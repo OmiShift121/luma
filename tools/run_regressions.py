@@ -41,6 +41,19 @@ def check_new_project(luma, root):
         raise SystemExit("Standalone build failed")
 
 
+def check_formatter(luma, root):
+    # A writer closing its pipe is normal EOF on both Windows and Unix.
+    raw = b"let x=1;x<<=2;x|=3;\r\n"
+    expected = b"let x = 1; x <<= 2; x |= 3;\n"
+    if subprocess.check_output([luma, "fmt", "--stdin"], input=raw, timeout=15) != expected:
+        raise SystemExit("Piped formatter input failed")
+    path = root / "format input.lm"
+    path.write_bytes(raw)
+    output = subprocess.check_output([luma, "fmt", path, "--stdout"], timeout=15)
+    if output != expected or path.read_bytes() != raw:
+        raise SystemExit("Trailing --stdout produced wrong output or rewrote its input")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=ROOT / "build" / ("luma" + SUFFIX))
@@ -57,6 +70,20 @@ def main():
             check_new_project(build[0], Path(tmp))
             passed += 1
             print("PASS new project, native builds, run and test discovery")
+            check_formatter(build[0], Path(tmp))
+            passed += 1
+            print("PASS formatter pipes and read-only output")
+
+        if args.target == "windows-x86_64" or (not args.target and SUFFIX == ".exe"):
+            for flags in ([], ["--release"]):
+                exe = Path(tmp) / "windows.exe"
+                subprocess.run([*build, *flags, ROOT / "tests/ffi/windows.lm", "-o", exe],
+                               check=True, stdout=subprocess.DEVNULL, timeout=30)
+                output = subprocess.check_output([*runner, exe], cwd=tmp, text=True, timeout=30)
+                if output != "Windows ABI OK\n":
+                    raise SystemExit(f"Windows ABI failed: {output!r}")
+                passed += 1
+            print("PASS Windows DLL imports, UTF-16 output buffers and mixed scalar calls")
 
         # Exercise quoted UTF-8 paths through the compiler, module loader and
         # output writer. Keep the executable suffix of the machine running it.

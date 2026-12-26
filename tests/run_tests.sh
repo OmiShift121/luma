@@ -1957,6 +1957,12 @@ else
     fail "windows-x86_64 PE32+ verification failed"
 fi
 
+if python3 "$ROOT/tests/ffi/check_windows.py" "$LUMA"; then
+    ok "Win64 DLL imports, multiple import pages, ABI diagnostics and unsafe calls"
+else
+    fail "Win64 foreign function regression"
+fi
+
 # v0.4.2 C/Rust FFI: System V xmm0..xmm7 float ABI, export "C" callbacks, addrOf, fnPtr, .bss in .o, and one-command -l linking
 if command -v cc >/dev/null 2>&1; then
     cat > "$TMP/ffi042.c" <<'EOF'

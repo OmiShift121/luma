@@ -1,0 +1,21 @@
+// Build with luma build --target windows-x86_64 windows_api.lm -o api.exe
+@target("windows-x86_64")
+
+extern "kernel32.dll" function GetCurrentProcess(): ptr;
+extern "kernel32.dll" function GetCurrentProcessId(): u32;
+extern "kernel32.dll" function GetProcessId(process: ptr): u32;
+extern "kernel32.dll" function GetStdHandle(which: u32): ptr;
+extern "kernel32.dll" function WriteFile(handle: ptr, data: str, size: u32, written: ptr, overlapped: ptr): i32;
+
+function main() {
+    unsafe {
+        assert(GetProcessId(GetCurrentProcess()) == GetCurrentProcessId());
+        const message = "Hello from Win32!\n";
+        const size = message.len() as u32;
+        const output = GetStdHandle((-11) as u32); // STD_OUTPUT_HANDLE
+        let written: u32 = 0;
+        const ok = WriteFile(output, message, size, addrOf(written), 0);
+        assert(ok != 0);
+        assert(written == size);
+    }
+}

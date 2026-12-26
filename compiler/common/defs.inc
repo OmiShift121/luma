@@ -355,7 +355,7 @@
 # --- AST Node Kinds ---
 .equ NODE_PROGRAM,          1
 .equ NODE_DIRECTIVE,        2
-.equ NODE_FN,               3
+.equ NODE_FN,               3    # D = DLL name token pointer for named externs, otherwise 0
 .equ NODE_PARAM,            4
 .equ NODE_BLOCK,            5
 .equ NODE_LET,              6
