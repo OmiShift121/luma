@@ -476,14 +476,9 @@ project_prepare_outpath:
     je .Lppo_efi
     cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
     je .Lppo_efi
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
-    je .Lppo_exe
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
-    je .Lppo_exe
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM32
-    je .Lppo_exe
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86
-    je .Lppo_exe
+    call target_is_windows
+    test eax, eax
+    jnz .Lppo_exe
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lppo_uf2
     cmp qword ptr [rip + g_target], TARGET_KERNEL
@@ -526,11 +521,15 @@ project_host_target_str:
     je 1f
     cmp eax, TARGET_MACOS_X64
     je 2f
+    cmp eax, TARGET_WINDOWS_X64
+    je 3f
     lea rax, [rip + .Ltn_x64]
     ret
 1:  lea rax, [rip + .Ltn_mac_arm]
     ret
 2:  lea rax, [rip + .Ltn_mac_x64]
+    ret
+3:  lea rax, [rip + .Ltn_win_x64]
     ret
 
 SEC_RODATA
@@ -542,6 +541,7 @@ SEC_RODATA
 .Ltpl_embedded: .asciz "embedded"
 
 .Ltn_x64:       .asciz "x86_64"
+.Ltn_win_x64:   .asciz "windows-x86_64"
 .Ltn_mac_x64:   .asciz "macos-x86_64"
 .Ltn_mac_arm:   .asciz "macos-arm64"
 .Ltn_mbr:       .asciz "mbr"
