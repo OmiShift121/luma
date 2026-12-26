@@ -15,7 +15,7 @@ luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
-luma build [--release] [--no-overflow-checks] [--lib] [--target T] [--obj|-c] [--single-core] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
+luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
 luma run   [--release] [--no-overflow-checks] [--single-core] [FILE]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
@@ -23,12 +23,27 @@ luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/m
 luma fmt   --stdin                        # Read stdin and print formatted source
 ```
 
+`luma new` requires a new directory under an existing parent. For a nested
+path such as `apps/demo`, the project name is `demo`. If creation stops
+partway through, inspect the reported path before retrying.
+
+`luma build` refuses to overwrite the main source, imported modules or the
+current `luma.toml`, including through symbolic or hard links. Use `-o` to
+choose the output. Native linking with `-l`, `-L`, `--link` or `--lib`
+requires a Linux x86_64 host and target. The CLI and manifest share a limit
+of 64 linker arguments. `--link` takes a file path. Linker response files
+and extra output options in `-Wl,...` are rejected. `--obj` emits a
+relocatable x86_64 ELF file without linking. `run` and `test` require a
+target that can execute on the host.
+
 `luma fmt` edits files in place by default. `--check` reports files that need
 formatting and exits 1 if any differ. `--stdout` prints the formatted files in
 argument order. Both modes leave files unchanged, even when the flag follows
 a filename. Combining modes or passing files with `--stdin` exits 2 before
-processing any input. Each input must be smaller than 2 MiB. Read errors,
-write errors, and oversized input or formatted output return exit code 1.
+processing any input. Each source file must be smaller than 2 MiB. If the
+formatted result reaches this limit, in-place formatting leaves the source
+unchanged. `--stdout` and `--stdin` can still print a larger result if it
+fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash

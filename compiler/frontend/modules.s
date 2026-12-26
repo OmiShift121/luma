@@ -104,6 +104,25 @@ modules_load:
     pop rbx
     ret
 
+# mod_find_identity(rdi=dev/ino pair) -> module id or g_mod_count if absent.
+# Imports and build outputs must agree on which paths name the same file.
+.global mod_find_identity
+mod_find_identity:
+    mov r8, qword ptr [rdi]
+    mov r9, qword ptr [rdi + 8]
+    xor eax, eax
+    lea rcx, [rip + g_mod_tab]
+1:  cmp rax, qword ptr [rip + g_mod_count]
+    jae 3f
+    cmp r8, qword ptr [rcx + MOD_OFF_DEV]
+    jne 2f
+    cmp r9, qword ptr [rcx + MOD_OFF_INO]
+    je 3f
+2:  inc rax
+    add rcx, 1 << MOD_SHIFT
+    jmp 1b
+3:  ret
+
 # mod_add(rdi=display path, rsi=normalized path) -> rax = module id; each file is read once, however
 # it is reached. -1 when it cannot be read or there are too many files.
 .global mod_add
@@ -118,36 +137,49 @@ mod_add:
     call sys_stat_dev_ino
     test rax, rax
     js .Lma_fail
-    mov r8, qword ptr [rip + md_stat]       # st_dev
-    mov r9, qword ptr [rip + md_stat + 8]   # st_ino
-    xor ebx, ebx
-    lea rcx, [rip + g_mod_tab]
-.Lma_find:
+    push rax
+    lea rdi, [rip + md_stat]
+    call mod_find_identity
+    pop rdi                                 # file size
+    mov rbx, rax
     cmp rbx, qword ptr [rip + g_mod_count]
-    jae .Lma_new
-    cmp r8, qword ptr [rcx + MOD_OFF_DEV]
-    jne 1f
-    cmp r9, qword ptr [rcx + MOD_OFF_INO]
-    je .Lma_found
-1:  inc rbx
-    add rcx, 1 << MOD_SHIFT
-    jmp .Lma_find
-.Lma_new:
+    jb .Lma_found
     cmp rbx, MOD_MAX
     jae .Lma_fail
-    mov rdx, SRC_BUF_CAP - 1
+    # Keep the size limit per file. Existing tokens point into the shared
+    # arena, so an import that won't fit needs its own stable allocation.
+    cmp rdi, SRC_BUF_CAP
+    jae .Lma_fail
+    mov edx, SRC_BUF_CAP
     sub rdx, qword ptr [rip + md_src_used]
-    jle .Lma_fail
+    cmp rdi, rdx
+    jb .Lma_shared
+    inc rdi                                 # reserve the terminator
+    push rdi
+    call sys_mmap_anon
+    pop rdx
+    test rax, rax
+    js .Lma_fail
+    mov rsi, rax
+    push 0
+    jmp .Lma_read
+.Lma_shared:
     mov rsi, qword ptr [rip + g_src_buf]
     add rsi, qword ptr [rip + md_src_used]
-    push rsi
+    push 1
+.Lma_read:
     push rsi
     mov rdi, r12
     call read_entire_file
     pop rsi
-    pop rsi
+    pop rcx
     test rax, rax
     js .Lma_fail
+    test ecx, ecx
+    jz 1f
+    lea rdx, [rax + 1]
+    add qword ptr [rip + md_src_used], rdx
+1:
     mov rcx, rbx
     shl rcx, MOD_SHIFT
     lea rdx, [rip + g_mod_tab]
@@ -161,8 +193,6 @@ mod_add:
     mov qword ptr [rcx + MOD_OFF_DEV], rdx
     mov rdx, qword ptr [rip + md_stat + 8]
     mov qword ptr [rcx + MOD_OFF_INO], rdx
-    lea rax, [rax + 1]
-    add qword ptr [rip + md_src_used], rax
     inc qword ptr [rip + g_mod_count]
 .Lma_found:
     mov rax, rbx

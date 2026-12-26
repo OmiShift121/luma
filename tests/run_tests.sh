@@ -114,6 +114,16 @@ else
 fi
 
 # 7. Cargo-style workflow: luma new, luma build, luma build --release, luma run, luma check
+if python3 "$ROOT/tests/cli/build_safety.py" "$LUMA"; then
+    ok "build and new preserve existing projects, source files and output aliases"
+else
+    fail "build output or project creation safety check failed"
+fi
+if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
+    ok "native linking, library output and test targets"
+else
+    fail "native linking or target selection"
+fi
 (
     cd "$TMP"
     "$LUMA" new demo_app >/dev/null
@@ -2211,6 +2221,33 @@ else
     fail "luma fmt failed: rc1=$FMT_RC1 rc2=$FMT_RC2 got=[$(cat "$TMP/fmt_raw.lm")] stdin=[$FMT_STDIN]"
 fi
 
+cat > "$TMP/fmt_block.lm" <<'EOF'
+/* start
+  */ function main(){
+/* more
+ */ println("/* }  ");/* again
+   a=b+1; {
+ */ }
+function f(){}
+EOF
+cat > "$TMP/fmt_block.expected" <<'EOF'
+/* start
+  */ function main() {
+    /* more
+ */ println("/* }  "); /* again
+   a=b+1; {
+ */ }
+function f() {}
+EOF
+if "$LUMA" fmt "$TMP/fmt_block.lm" \
+   && cmp -s "$TMP/fmt_block.expected" "$TMP/fmt_block.lm" \
+   && "$LUMA" check "$TMP/fmt_block.lm" >/dev/null \
+   && "$LUMA" fmt --check "$TMP/fmt_block.lm"; then
+    ok "luma fmt resumes code and comment scanning after multiline comments"
+else
+    fail "luma fmt after multiline comments"
+fi
+
 # Mode flags apply to every path, even when they follow an input file.
 printf 'let a=1;\n' > "$TMP/fmt_a.lm"
 printf 'let b=2;\n' > "$TMP/fmt_b.lm"
@@ -2276,6 +2313,15 @@ path = Path(sys.argv[2]) / "fmt_expand.lm"
 path.write_bytes(source)
 file_ok = fmt(path, "--stdout")
 assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
+for data in (source, b"function main(){\n" + b"//a\n" * 270000 + b"}\n"):
+    path.write_bytes(data)
+    rejected = fmt(path)
+    assert rejected.returncode == 1 and b"too large" in rejected.stderr
+    assert path.read_bytes() == data
+path.write_bytes(source[:-1])
+assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
+assert fmt("--check", path).returncode == 0
+subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
 assert fmt(path.parent, "--check").returncode == 1
 original = b"{\n" * 1300
 path.write_bytes(original)

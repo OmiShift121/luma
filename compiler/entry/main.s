@@ -15,15 +15,16 @@ m_argc:         .quad 0
 m_argv:         .quad 0
 m_in_file:      .quad 0
 m_out_file:     .quad 0
-m_template:     .quad 0
 m_link_count:   .quad 0
-m_link_args:    .space 64 * 8   # native linker flags/files (-l*, -L*, -Wl,*, --link <file>)
-m_cc_argv:      .space 72 * 8
+m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
+m_link_args:    .space LINK_ARG_CAP * 8
+m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
 m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
 m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
 m_build_lib:    .quad 0
+m_build_obj:    .quad 0
 
 SEC_TEXT
 
@@ -183,40 +184,29 @@ luma_entry:
 .Lcmd_new:
     cmp r12, 3
     jb .Lnew_missing
-    mov rbx, qword ptr [r13 + 16]           # project name
-    mov qword ptr [rip + m_template], 0
-    mov ecx, 3
-.Lnew_arg_loop:
-    cmp rcx, r12
-    jae .Lnew_exec
-    mov rdi, qword ptr [r13 + rcx * 8]
-    push rcx
+    mov rbx, qword ptr [r13 + 16]           # destination directory
+    cmp byte ptr [rbx], '-'; je .Lnew_missing
+    cmp byte ptr [rbx], 0; je .Lnew_missing
+    xor esi, esi
+    cmp r12, 3
+    je .Lnew_exec
+    cmp r12, 5
+    jne .Lnew_missing
+    mov rdi, qword ptr [r13 + 24]
     lea rsi, [rip + .Lf_template]
     call cstr_eq
-    pop rcx
     test eax, eax
-    jz .Lnew_next
-    inc rcx
-    cmp rcx, r12
-    jae .Lnew_exec
-    mov rax, qword ptr [r13 + rcx * 8]
-    mov qword ptr [rip + m_template], rax
-.Lnew_next:
-    inc rcx
-    jmp .Lnew_arg_loop
+    jz .Lnew_missing
+    mov rsi, qword ptr [r13 + 32]
 .Lnew_exec:
     mov rdi, rbx
-    mov rsi, qword ptr [rip + m_template]
     call project_new
     mov edi, eax
     call sys_exit
 
 .Lnew_missing:
-    mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_new_usage]
-    call write_cstr
-    mov edi, 1
-    call sys_exit
+    jmp .Lusage_error
 
 # --- `luma build [flags] [file.lm]` ---
 .Lcmd_build:
@@ -226,17 +216,15 @@ luma_entry:
     call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
-    # Native linking mode (-l / -L / --link): compile to ELF64 .o then invoke host `cc`
-    cmp qword ptr [rip + m_link_count], 0
-    je .Lcb_direct
-    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
-    je .Lcb_direct
-    mov rdi, r12
-    call resolve_output
-    mov qword ptr [rip + g_target], TARGET_OBJ
     call compile_pipeline
     test eax, eax
     jnz .Lexit_fail
+    # Resolve the final extension after processing any source @target.
+    mov rdi, r12
+    call resolve_output
+    call check_build_output
+    cmp qword ptr [rip + m_native_link], 0
+    je .Lcb_direct
     call link_with_cc
     test eax, eax
     jnz .Lexit_fail
@@ -244,13 +232,6 @@ luma_entry:
     call sys_exit
 
 .Lcb_direct:
-    call compile_pipeline
-    test eax, eax
-    jnz .Lexit_fail
-
-    # Resolve the default extension after processing any source @target.
-    mov rdi, r12
-    call resolve_output
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -335,6 +316,8 @@ luma_entry:
 .Lcmd_test:
     mov edi, 2
     call parse_common_flags
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Llib_not_runnable
     cmp qword ptr [rip + m_in_file], 0
     jne .Lct_run_file
     # Prefer the project's test file, falling back to src/main.lm.
@@ -368,6 +351,7 @@ luma_entry:
     call run_frontend_and_sema
     test eax, eax
     jnz .Lexit_fail
+    call require_runnable_target
 
     # Discover module-0 functions marked @test or named test_* (0 params)
     mov qword ptr [rip + m_test_count], 0
@@ -598,6 +582,8 @@ luma_entry:
     mov edi, STDERR_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
     jmp .Lcf_next_file
 .Lcf_write_back:
+    cmp r9, SRC_BUF_CAP
+    jae .Lcf_source_large
     mov rdi, rbx
     mov rsi, qword ptr [rip + g_out_buf]
     mov rdx, r9
@@ -606,6 +592,9 @@ luma_entry:
     test rax, rax
     jns .Lcf_next_file
     lea rsi, [rip + .Lfmt_write_err]
+    jmp .Lcf_file_err
+.Lcf_source_large:
+    lea rsi, [rip + .Lfmt_source_large]
     jmp .Lcf_file_err
 .Lcf_overflow:
     lea rsi, [rip + .Lfmt_output_large]
@@ -722,6 +711,7 @@ parse_common_flags:
     mov qword ptr [rip + g_no_ovf_checks], 0
     mov qword ptr [rip + m_link_count], 0
     mov qword ptr [rip + m_build_lib], 0
+    mov qword ptr [rip + m_build_obj], 0
 
 .Lpcf_loop:
     cmp r12, qword ptr [rip + m_argc]
@@ -750,7 +740,7 @@ parse_common_flags:
     cmp byte ptr [rbx + 2], 'l'
     jne 2f
     cmp byte ptr [rbx + 3], ','
-    je .Lpcf_link_push
+    je .Lpcf_link_options
 2:  cmp byte ptr [rbx + 1], 0
     jne .Lpcf_bad_flag
 1:  cmp qword ptr [rip + m_in_file], 0
@@ -758,34 +748,57 @@ parse_common_flags:
     mov qword ptr [rip + m_in_file], rbx
     jmp .Lpcf_next
 
+# A second output option would let the linker replace a different file from
+# the one checked by check_build_output. Inspect each comma-separated option.
+.Lpcf_link_options:
+    lea rdi, [rbx + 4]
+.Lpcf_link_item:
+    cmp byte ptr [rdi], '@'; je .Lpcf_link_redirect
+    cmp byte ptr [rdi], '-'; jne .Lpcf_link_scan
+    cmp byte ptr [rdi + 1], 'o'; je .Lpcf_link_redirect
+    lea rsi, [rip + .Lld_output]
+    xor ecx, ecx
+1:  mov al, byte ptr [rsi + rcx]
+    test al, al; jz 2f
+    cmp al, byte ptr [rdi + rcx]; jne .Lpcf_link_scan
+    inc rcx
+    jmp 1b
+2:  mov al, byte ptr [rdi + rcx]
+    test al, al; jz .Lpcf_link_redirect
+    cmp al, ','; je .Lpcf_link_redirect
+    cmp al, '='; je .Lpcf_link_redirect
+.Lpcf_link_scan:
+    mov al, byte ptr [rdi]
+    test al, al; jz .Lpcf_link_push
+    inc rdi
+    cmp al, ','; je .Lpcf_link_item
+    jmp .Lpcf_link_scan
+
 .Lpcf_link_flag:
     cmp byte ptr [rbx + 2], 0
     jne .Lpcf_link_push
     # Two-token form: -l <name> or -L <dir>
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 62; jae .Lpcf_next
+    cmp rax, LINK_ARG_CAP - 2; ja .Lpcf_too_many_links
     lea rcx, [rip + m_link_args]
     mov qword ptr [rcx + rax * 8], rbx
     inc rax
     mov qword ptr [rip + m_link_count], rax
-    inc r12
-    cmp r12, qword ptr [rip + m_argc]
-    jae .Lpcf_no_value
-    mov rbx, qword ptr [r13 + r12 * 8]
-.Lpcf_link_push:
-    mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 64; jae .Lpcf_next
-    lea rcx, [rip + m_link_args]
-    mov qword ptr [rcx + rax * 8], rbx
-    inc rax
-    mov qword ptr [rip + m_link_count], rax
-    jmp .Lpcf_next
 .Lpcf_link_file:
     inc r12
     cmp r12, qword ptr [rip + m_argc]
     jae .Lpcf_no_value
     mov rbx, qword ptr [r13 + r12 * 8]
-    jmp .Lpcf_link_push
+    cmp byte ptr [rbx], '-'; je .Lpcf_link_redirect
+    cmp byte ptr [rbx], '@'; je .Lpcf_link_redirect
+.Lpcf_link_push:
+    mov rax, qword ptr [rip + m_link_count]
+    cmp rax, LINK_ARG_CAP; jae .Lpcf_too_many_links
+    lea rcx, [rip + m_link_args]
+    mov qword ptr [rcx + rax * 8], rbx
+    inc rax
+    mov qword ptr [rip + m_link_count], rax
+    jmp .Lpcf_next
 
 .Lpcf_rel:
     mov qword ptr [rip + g_release], 1
@@ -797,7 +810,7 @@ parse_common_flags:
     mov qword ptr [rip + g_no_ovf_checks], 1
     jmp .Lpcf_next
 .Lpcf_obj:
-    mov qword ptr [rip + m_cli_target], TARGET_OBJ
+    mov qword ptr [rip + m_build_obj], 1
     jmp .Lpcf_next
 .Lpcf_lib:
     mov qword ptr [rip + m_build_lib], 1
@@ -822,6 +835,7 @@ parse_common_flags:
     call target_parse_cstr
     test rax, rax
     js .Lpcf_bad_target
+    cmp rax, TARGET_OBJ; je .Lpcf_obj
     mov qword ptr [rip + m_cli_target], rax
     jmp .Lpcf_next
 .Lpcf_out:
@@ -834,6 +848,15 @@ parse_common_flags:
     inc r12
     jmp .Lpcf_loop
 .Lpcf_done:
+    cmp qword ptr [rip + m_build_obj], 0
+    je 1f
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Lpcf_lib_obj
+    mov rax, qword ptr [rip + m_cli_target]
+    cmp rax, -1; je 2f
+    cmp rax, TARGET_X86_64; jne .Lpcf_obj_target
+2:  mov qword ptr [rip + m_cli_target], TARGET_OBJ
+1:
     pop r13
     pop r12
     pop rbx
@@ -870,6 +893,25 @@ parse_common_flags:
     call write_cstr
     mov edi, 2
     call sys_exit
+.Lpcf_too_many_links:
+    lea rsi, [rip + .Lerr_link_count]
+    jmp .Lusage_error
+.Lpcf_link_redirect:
+    lea rsi, [rip + .Lerr_link_redirect]
+    jmp .Lusage_error
+.Lpcf_obj_target:
+    lea rsi, [rip + .Lerr_obj_target]
+    jmp .Lusage_error
+.Lpcf_lib_obj:
+    lea rsi, [rip + .Lerr_lib_obj]
+    jmp .Lusage_error
+.Llib_not_runnable:
+    lea rsi, [rip + .Lerr_lib_run]
+.Lusage_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    mov edi, 2
+    call sys_exit
 
 # merge_proj_link_args(): appends [dependencies.native] flags from luma.toml into m_link_args
 merge_proj_link_args:
@@ -879,8 +921,8 @@ merge_proj_link_args:
 1:  cmp rcx, qword ptr [rip + g_proj_link_count]
     jae 2f
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 64
-    jae 2f
+    cmp rax, LINK_ARG_CAP
+    jae .Lpcf_too_many_links
     mov rdx, qword ptr [r8 + rcx * 8]
     mov qword ptr [r9 + rax * 8], rdx
     inc rax
@@ -922,6 +964,7 @@ resolve_output:
     jne .Lro_done
     test rdi, rdi
     jnz .Lro_standalone
+    mov edi, dword ptr [rip + m_build_lib]
     call project_prepare_outpath
     jmp .Lro_set
 .Lro_standalone:
@@ -945,6 +988,39 @@ resolve_output:
     mov qword ptr [rip + m_out_file], rax
 .Lro_done:
     ret
+
+# Check existing destinations after all imports have been loaded and before
+# either the compiler or the native linker can truncate a build input.
+check_build_output:
+    sub rsp, 40
+    mov rdi, qword ptr [rip + m_out_file]
+    mov rsi, rsp
+    call sys_stat_dev_ino
+    test rax, rax
+    js .Lout_ok
+    mov rdi, rsp
+    call mod_find_identity
+    cmp rax, qword ptr [rip + g_mod_count]
+    jb .Lout_collision
+    lea rdi, [rip + g_manifest_path]
+    lea rsi, [rsp + 16]
+    call sys_stat_dev_ino
+    test rax, rax
+    js .Lout_ok
+    mov rax, qword ptr [rsp]
+    cmp rax, qword ptr [rsp + 16]
+    jne .Lout_ok
+    mov rax, qword ptr [rsp + 8]
+    cmp rax, qword ptr [rsp + 24]
+    je .Lout_collision
+.Lout_ok:
+    add rsp, 40
+    ret
+.Lout_collision:
+    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_collision1]; call write_cstr
+    mov edi, STDERR_FD; mov rsi, qword ptr [rip + m_out_file]; call write_cstr
+    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_collision2]; call write_cstr
+    jmp .Lexit_fail
 
 # run_frontend_and_sema() -> loads file, runs lexer, parser, sema, opt
 run_frontend_and_sema:
@@ -985,59 +1061,87 @@ sema_and_opt_worker:
     call sema_run
     test rax, rax
     jnz .Lsow_done
+    # Directives and CLI overrides have now selected the final platform.
+    # Only the optimizer and backend need the intermediate object target.
+    cmp qword ptr [rip + m_native_link], 0
+    je .Lsow_opt
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne .Lsow_bad_link
+    mov edi, TARGET_X86_64
+    call sys_is_runnable_target
+    test eax, eax
+    jz .Lsow_bad_link
+    mov qword ptr [rip + g_target], TARGET_OBJ
+.Lsow_opt:
     call opt_run
 .Lsow_done:
     ret
+.Lsow_bad_link:
+    inc qword ptr [rip + g_err_count]
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_link_target]
+    jmp write_cstr
 
 # compile_pipeline() -> runs full frontend + sema + opt + target backend
 compile_pipeline:
+    # Explicit --obj stops before linking, even with project dependencies.
+    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
+    je 1f
+    cmp qword ptr [rip + m_link_count], 0
+    je 1f
+    mov qword ptr [rip + m_native_link], 1
+1:
     call run_frontend_and_sema
     test eax, eax
     jnz .Lcp_err
     call backend_emit_for_target
     test rax, rax
     jnz .Lcp_err
+    cmp qword ptr [rip + m_native_link], 0
+    je 2f
+    mov qword ptr [rip + g_target], TARGET_X86_64
+2:
     xor eax, eax
     ret
 .Lcp_err:
     mov eax, 1
     ret
 
-# do_run_mode() -> compiles in memory and immediately runs ELF64 (Python/Node style)
-do_run_mode:
-    call resolve_input_only
-    test eax, eax
-    jnz .Ldrm_err
-    # If native linker deps are present (-l/-L/--link or [dependencies.native]), link temp exe & run
-    cmp qword ptr [rip + m_link_count], 0
-    jne .Ldrm_linked
-    call compile_pipeline
-    test eax, eax
-    jnz .Ldrm_err
+# Check the resolved target before executing a program or starting a test.
+require_runnable_target:
     mov rdi, qword ptr [rip + g_target]
     call sys_is_runnable_target
     test eax, eax
-    jnz .Ldrm_exec
+    jnz 1f
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_run_nonhost]
     call write_cstr
-    mov eax, 1
-    ret
-.Ldrm_exec:
+    jmp .Lexit_fail
+1:  ret
+
+# do_run_mode() -> compile and run a host executable
+do_run_mode:
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Llib_not_runnable
+    call resolve_input_only
+    test eax, eax
+    jnz .Ldrm_err
+    call compile_pipeline
+    test eax, eax
+    jnz .Ldrm_err
+    call require_runnable_target
+    cmp qword ptr [rip + m_native_link], 0
+    jne .Ldrm_linked
     mov rdi, qword ptr [rip + g_out_buf]
     mov rsi, qword ptr [rip + g_out_len]
     call run_elf_in_memory
     ret
 .Ldrm_linked:
-    mov qword ptr [rip + g_target], TARGET_OBJ
-    call compile_pipeline
-    test eax, eax
-    jnz .Ldrm_err
-    call sys_getpid
     lea rdi, [rip + m_tmp_exe_path]
     lea rsi, [rip + .Ltmp_exe_pref]
     mov edx, 14
     call mem_copy
+    call sys_getpid                         # mem_copy returns the destination in rax
     lea rcx, [rip + m_tmp_exe_path + 14]
     sub rsp, 32
     lea r8, [rsp + 31]
@@ -1197,6 +1301,7 @@ SEC_RODATA
 .Lf_c:          .asciz "-c"
 .Lf_lib:        .asciz "--lib"
 .Lcc_shared:    .asciz "-shared"
+.Lld_output:    .asciz "--output"
 .Ldef_out_so:   .asciz "libluma.so"
 .Ldef_out_uf2:  .asciz "a.uf2"
 .Lf_j:          .asciz "-j"
@@ -1226,6 +1331,7 @@ SEC_RODATA
 .Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
 .Lfmt_read_err: .asciz "error: could not read source file: "
 .Lfmt_write_err: .asciz "error: could not write formatted source: "
+.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 2 MiB): "
 .Lfmt_output_large: .asciz "error: formatted output too large for: "
 .Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 2 MiB)\n"
 .Lfmt_stdin_err: .asciz "error: could not read stdin\n"
@@ -1234,6 +1340,12 @@ SEC_RODATA
 .Llnk_ok1:      .asciz "Linked -> "
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
+.Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
+.Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
+.Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
+.Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
+.Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
+.Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
 .Ls_one:        .asciz "1"
 
 .Lc_new:        .asciz "new"
@@ -1313,7 +1425,7 @@ SEC_RODATA
 
 .Lhelp_new:
     .ascii "Usage: luma new <name> [--template <template>]\n\n"
-    .ascii "Create a project directory <name> with luma.toml and src/main.lm.\n\n"
+    .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
     .ascii "Options:\n"
     .asciz "    --template <template>    app (default), lib, mbr, uefi, kernel, embedded\n"
 
@@ -1384,11 +1496,13 @@ SEC_RELRO
     .quad 0
 
 SEC_RODATA
-.Lerr_new_usage:.asciz "error: missing project name\n  usage: luma new <project-name> [--template app|lib|mbr|uefi|kernel|embedded]\n"
+.Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|lib|mbr|uefi|kernel|embedded]\n"
 .Lerr_no_input: .asciz "error: no input file provided and no 'luma.toml' found in current directory\n  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'\n"
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
 .Lerr_wout:     .asciz "error: failed to write output binary file\n"
+.Lerr_collision1: .asciz "error: refusing to overwrite build input '"
+.Lerr_collision2: .asciz "'\n  help / what you can do: choose a different output path with -o\n"
 .Lerr_oom:      .asciz "fatal: mmap arena allocation failed\n"
 .Lerr_run_nonhost: .asciz "error[E0501]: cannot run this target on the current host\n  help / what you can do: check the target in luma.toml or use 'luma build' to cross-compile\n"
 

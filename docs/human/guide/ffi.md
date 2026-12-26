@@ -29,6 +29,10 @@ The compiler writes the DLL imports into the executable. You can build without a
 Windows SDK, import library, or `-l` flag. Windows resolves the imports at startup,
 so the DLL must be installed or shipped with the application.
 
+Check that the installed DLL exports the function on your platform. For
+example, Wine 10's `msvcrt.dll` lacks `fabsf`. For absolute values, use
+`import * as math from "math";` and `math.abs(x)` with `f32` or `f64`.
+
 - Use up to 16 fixed scalar parameters. Match the Windows signature exactly:
   `DWORD` is `u32`, `BOOL` is `i32`, and handles and addresses use `ptr`.
   Use `addrOf` for output parameters. Structs by value, variadic calls, and
@@ -76,4 +80,6 @@ export "C" function lumaAdd(a: i64, b: i64): i64 {
 Compile with `--obj` (hosted Linux) or `--target linux-kernel` (freestanding, zero syscalls, `ud2` traps) and link the `.o` into your C project.
 
 On Linux x86_64, `luma build --lib app.lm -o libapp.so` creates a shared library.
+For a project named `demo`, `luma build --lib` writes `build/debug/demo.so`
+and leaves the executable `build/debug/demo` intact.
 Windows x64 supports importing DLLs only.

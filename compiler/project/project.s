@@ -14,8 +14,8 @@ g_proj_outpath: .space 512
 .global g_proj_link_count
 g_proj_link_count: .quad 0
 .global g_proj_link_args
-g_proj_link_args:  .space 32 * 8
-p_link_pool:    .space 2048
+g_proj_link_args:  .space LINK_ARG_CAP * 8
+p_link_pool:    .space 4096
 p_link_pool_len:.quad 0
 p_in_native:    .quad 0
 p_path_tmp:     .space 512
@@ -58,7 +58,6 @@ write_subpath_file:
     pop rbx
     ret
 
-# project_new(rdi=name_cstr, rsi=template_cstr_or_null) -> rax (0 ok, -1 err)
 # toml_append(rsi=a_cstr, rdx=b_cstr): appends a + b to p_toml_buf
 toml_append:
     push rsi
@@ -70,6 +69,8 @@ toml_append:
     lea rdi, [rip + p_toml_buf]
     add rdi, rax
     jmp cstr_concat
+
+# project_new(rdi=directory, rsi=template or NULL) -> 0 ok, 1 I/O error, 2 usage
 .global project_new
 project_new:
     push rbp
@@ -79,31 +80,20 @@ project_new:
     push r13
     push r14
 
-    mov r12, rdi            # project name
+    mov r12, rdi            # project directory
     mov r13, rsi            # template name (may be NULL -> "app")
     test r13, r13
-    jnz .Lpn_mkroot
+    jnz .Lpn_template
     lea r13, [rip + .Ltpl_app]
 
-.Lpn_mkroot:
-    # Create root dir & Cargo-style subdirs
-    mov rdi, r12
-    mov esi, 0755
-    call sys_mkdir
-
-    mov rdi, r12; lea rsi, [rip + .Ld_src];     call make_subpath_dir
-    mov rdi, r12; lea rsi, [rip + .Ld_libs];    call make_subpath_dir
-    mov rdi, r12; lea rsi, [rip + .Ld_tests];   call make_subpath_dir
-    mov rdi, r12; lea rsi, [rip + .Ld_build];   call make_subpath_dir
-    mov rdi, r12; lea rsi, [rip + .Ld_debug];   call make_subpath_dir
-    mov rdi, r12; lea rsi, [rip + .Ld_release]; call make_subpath_dir
-
-    # Select template main.lm and target name
+.Lpn_template:
+    # Select the template before creating anything.
     mov rdi, r13; lea rsi, [rip + .Ltpl_mbr];      call cstr_eq; test eax, eax; jnz .Lpn_t_mbr
     mov rdi, r13; lea rsi, [rip + .Ltpl_uefi];     call cstr_eq; test eax, eax; jnz .Lpn_t_uefi
     mov rdi, r13; lea rsi, [rip + .Ltpl_kernel];   call cstr_eq; test eax, eax; jnz .Lpn_t_kernel
     mov rdi, r13; lea rsi, [rip + .Ltpl_embedded]; call cstr_eq; test eax, eax; jnz .Lpn_t_emb
     mov rdi, r13; lea rsi, [rip + .Ltpl_lib];      call cstr_eq; test eax, eax; jnz .Lpn_t_lib
+    mov rdi, r13; lea rsi, [rip + .Ltpl_app];      call cstr_eq; test eax, eax; jz .Lpn_bad_template
 
     lea r14, [rip + .Lsrc_app]
     call project_host_target_str
@@ -132,10 +122,63 @@ project_new:
     mov rbx, rax
 
 .Lpn_write_files:
+    # Use only the final directory component in the manifest and output name.
+    mov rdi, r12
+    call cstr_len
+    cmp rax, 512 - 16                       # p_path_tmp minus "/libs/README.md" and NUL
+    ja .Lpn_bad_path
+    lea rsi, [r12 + rax]
+1:  cmp rsi, r12
+    je .Lpn_bad_path
+    cmp byte ptr [rsi - 1], '/'; je 2f
+    .if HOST_WIN64
+        cmp byte ptr [rsi - 1], 92; je 2f
+    .endif
+    jmp 3f
+2:  dec rsi
+    jmp 1b
+3:  mov rdx, rsi
+4:  cmp rsi, r12; je 5f
+    mov al, byte ptr [rsi - 1]
+    cmp al, '/'; je 5f
+    .if HOST_WIN64
+        cmp al, 92; je 5f
+    .else
+        cmp al, 92; je .Lpn_bad_path
+    .endif
+    cmp al, '"'; je .Lpn_bad_path
+    cmp al, 32; jb .Lpn_bad_path
+    dec rsi
+    jmp 4b
+5:  sub rdx, rsi
+    cmp rdx, 240; ja .Lpn_bad_path          # same limit as project_load_manifest
+    lea rdi, [rip + g_proj_name]
+    mov byte ptr [rdi + rdx], 0
+    call mem_copy
+
+    # An existing destination must never reach the truncating file writes.
+    mov rdi, r12
+    mov esi, 0755
+    call sys_mkdir
+    test eax, eax; jnz .Lpn_root_error
+
+    mov rdi, r12; lea rsi, [rip + .Ld_src];     call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+    mov rdi, r12; lea rsi, [rip + .Ld_libs];    call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+    mov rdi, r12; lea rsi, [rip + .Ld_tests];   call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+    mov rdi, r12; lea rsi, [rip + .Ld_build];   call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+    mov rdi, r12; lea rsi, [rip + .Ld_debug];   call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+    mov rdi, r12; lea rsi, [rip + .Ld_release]; call make_subpath_dir
+    test eax, eax; jnz .Lpn_sub_error
+
     # Build luma.toml content dynamically in p_toml_buf with project name & target
     lea rdi, [rip + p_toml_buf]
     lea rsi, [rip + .Ltoml_p1]
-    mov rdx, r12
+    lea rdx, [rip + g_proj_name]
     call cstr_concat
 
     lea rsi, [rip + .Ltoml_p2a]
@@ -152,10 +195,15 @@ project_new:
     call toml_append
 
     mov rdi, r12; lea rsi, [rip + .Lf_toml];   lea rdx, [rip + p_toml_buf]; call write_subpath_file
+    test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_main];   mov rdx, r14;                call write_subpath_file
+    test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_ignore]; lea rdx, [rip + .Lgi_body];  call write_subpath_file
+    test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_libs_r]; lea rdx, [rip + .Llibs_body];call write_subpath_file
+    test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_test];   lea rdx, [rip + .Ltest_body];call write_subpath_file
+    test eax, eax; jnz .Lpn_sub_error
 
     # Print friendly summary
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpn_ok1]; call write_cstr
@@ -165,12 +213,34 @@ project_new:
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpn_ok3]; call write_cstr
 
     xor eax, eax
+.Lpn_return:
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
     ret
+.Lpn_bad_template:
+    lea rsi, [rip + .Lpn_template_err]
+    jmp .Lpn_usage
+.Lpn_bad_path:
+    lea rsi, [rip + .Lpn_path_err]
+.Lpn_usage:
+    mov edi, STDERR_FD; call write_cstr
+    mov eax, 2
+    jmp .Lpn_return
+.Lpn_root_error:
+    mov edi, STDERR_FD; lea rsi, [rip + .Lpn_create_err]; call write_cstr
+    mov rsi, r12
+    jmp .Lpn_io_error
+.Lpn_sub_error:
+    mov edi, STDERR_FD; lea rsi, [rip + .Lpn_partial_err]; call write_cstr
+    lea rsi, [rip + p_path_tmp]
+.Lpn_io_error:
+    mov edi, STDERR_FD; call write_cstr
+    mov edi, STDERR_FD; lea rsi, [rip + .Lpn_nl]; call write_cstr
+    mov eax, 1
+    jmp .Lpn_return
 
 # project_load_manifest() -> reads ./luma.toml, populates g_proj_name (default "app")
 # and updates g_target if target = "..." is set. Returns 0 if luma.toml exists, -1 otherwise.
@@ -191,7 +261,7 @@ project_load_manifest:
     lea rdx, [rip + .Lempty_t]
     call cstr_concat
 
-    lea rdi, [rip + .Ltoml_file]
+    lea rdi, [rip + g_manifest_path]
     lea rsi, [rip + p_toml_buf]
     mov edx, 4095
     call read_entire_file
@@ -248,6 +318,7 @@ project_load_manifest:
     add r13, 4
     mov edi, 108                            # 'l' -> "-l<name>"
     call .Lplm_parse_str_list
+    test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
 1:  lea rdi, [rbx + r13]
     lea rsi, [rip + .Lk_paths]
@@ -258,6 +329,7 @@ project_load_manifest:
     add r13, 5
     mov edi, 76                             # 'L' -> "-L<dir>"
     call .Lplm_parse_str_list
+    test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
 
 .Lplm_skip_line:
@@ -353,6 +425,12 @@ project_load_manifest:
     mov rax, -2
     jmp .Lplm_ret
 
+.Lplm_link_error:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lnative_overflow]
+    call write_cstr
+    mov rax, -2
+    jmp .Lplm_ret
 .Lplm_ok:
     xor eax, eax
     jmp .Lplm_ret
@@ -397,10 +475,10 @@ project_load_manifest:
     inc r13                                 # past closing '"'
     test rcx, rcx; jz 3b
     mov rax, qword ptr [rip + g_proj_link_count]
-    cmp rax, 32; jae 3b
+    cmp rax, LINK_ARG_CAP; jae 8f
     mov rdx, qword ptr [rip + p_link_pool_len]
-    lea r8, [rdx + rcx + 4]
-    cmp r8, 2048; jae 3b
+    lea r8, [rdx + rcx + 3]                 # "-l" or "-L" plus NUL
+    cmp r8, 4096; ja 8f
     lea r9, [rip + p_link_pool]
     add r9, rdx
     mov byte ptr [r9], 45                   # '-'
@@ -419,7 +497,10 @@ project_load_manifest:
     inc rax
     mov qword ptr [rip + g_proj_link_count], rax
     jmp 3b
-9:  pop r15
+8:  mov eax, -1
+    jmp 10f
+9:  xor eax, eax
+10: pop r15
     pop r14
     ret
 
@@ -441,10 +522,11 @@ starts_with_n:
     xor eax, eax
     ret
 
-# project_prepare_outpath() -> ensures build/debug or build/release exists,
+# project_prepare_outpath(edi=build shared library) -> ensures build/debug or build/release exists,
 # writes output binary path into g_proj_outpath, returns ptr in rax.
 .global project_prepare_outpath
 project_prepare_outpath:
+    push rdi
     lea rdi, [rip + .Ldir_build]
     mov esi, 0755
     call sys_mkdir
@@ -470,6 +552,9 @@ project_prepare_outpath:
     call cstr_concat
 
 .Lppo_ext:
+    pop rax
+    test eax, eax
+    jnz .Lppo_so
     cmp qword ptr [rip + g_target], TARGET_MBR
     je .Lppo_bin
     cmp qword ptr [rip + g_target], TARGET_UEFI
@@ -497,6 +582,9 @@ project_prepare_outpath:
     jmp .Lppo_append_ext
 .Lppo_uf2:
     lea rsi, [rip + .Lext_uf2]
+    jmp .Lppo_append_ext
+.Lppo_so:
+    lea rsi, [rip + .Lext_so]
     jmp .Lppo_append_ext
 .Lppo_obj:
     lea rsi, [rip + .Lext_obj]
@@ -562,11 +650,13 @@ SEC_RODATA
 .Lf_libs_r:     .asciz "/libs/README.md"
 .Lf_test:       .asciz "/tests/basic.lm"
 
-.Ltoml_file:    .asciz "luma.toml"
+.global g_manifest_path
+g_manifest_path: .asciz "luma.toml"
 .Lk_name:       .asciz "name = \""
 .Lk_target:     .asciz "target = \""
 .Lk_luma_ver:   .asciz "luma_version = \""
 .Lk_sec_native: .asciz "[dependencies.native]"
+.Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
 .Lk_libs:       .asciz "libs"
 .Lk_paths:      .asciz "paths"
 .Lver_err1:     .asciz "error[E0502]: luma.toml requires a newer Luma compiler (>= "
@@ -580,6 +670,7 @@ SEC_RODATA
 .Lext_bin:      .asciz ".bin"
 .Lext_efi:      .asciz ".efi"
 .Lext_exe:      .asciz ".exe"
+.Lext_so:       .asciz ".so"
 .Lext_uf2:      .asciz ".uf2"
 .Lext_obj:      .asciz ".o"
 .Lempty_t:      .asciz ""
@@ -602,5 +693,10 @@ SEC_RODATA
 .Lsrc_emb:      .asciz "@target(\"arm-cortex-m\")\n@singleCore\n\n// ARM Cortex-M / Raspberry Pi Pico (RP2040) UF2 Firmware\nfunction main() {\n    const ledPin = 25;\n    println(\"Hello ARM Cortex-M from Luma!\");\n    println(ledPin);\n}\n"
 
 .Lpn_ok1:       .asciz "Created Luma project '"
+.Lpn_template_err: .asciz "error: unknown template; choose app, lib, mbr, uefi, kernel or embedded\n"
+.Lpn_path_err: .asciz "error: invalid project directory or project name too long\n"
+.Lpn_create_err: .asciz "error: cannot create project directory (choose a new path under an existing directory): "
+.Lpn_partial_err: .asciz "error: incomplete project; could not create: "
+.Lpn_nl:       .asciz "\n"
 .Lpn_ok2:       .asciz "' (template: "
 .Lpn_ok3:       .asciz ")\n  src/main.lm\n  luma.toml\n  libs/\n  tests/\n  build/{debug,release}/\n"

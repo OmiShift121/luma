@@ -27,7 +27,7 @@ sys_is_runnable_target:
     sete al
     ret
 
-# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (0 ok, <0 err)
+# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (file size or negative error)
 # Writes 64-bit st_dev at [rsi+0] and 64-bit st_ino at [rsi+8].
 .global sys_stat_dev_ino
 sys_stat_dev_ino:
@@ -45,7 +45,7 @@ sys_stat_dev_ino:
     mov qword ptr [rbx], rcx
     mov rcx, qword ptr [rbp - 160 + 8]
     mov qword ptr [rbx + 8], rcx
-    xor eax, eax
+    mov rax, qword ptr [rbp - 160 + 48]     # st_size
 1:  pop rbx
     leave
     ret

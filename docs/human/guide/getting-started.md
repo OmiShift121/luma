@@ -25,6 +25,10 @@ Run it directly:
 Luma compiles `hello.lm` straight into native machine code and runs it immediately.
 
 ## 3. Create a Project (Cargo Style)
+Choose a directory that doesn't exist yet. `luma new apps/my_app` creates
+`my_app` inside an existing `apps` directory. Running `luma new` again on
+the same path leaves the project untouched.
+
 ```bash
 ./build/luma new my_app
 cd my_app
