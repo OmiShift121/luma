@@ -48,6 +48,29 @@ UTF-8; Luma scans for the first NUL. The harness skips text cases beyond
 These tests use the OS page cache and do not call `fsync`. They do not
 measure cold storage latency or crash durability.
 
+## Linux x86_64 buffer alignment
+
+Linux x86_64 vector payloads now start 64 bytes into the mapping. The
+padding costs 48 bytes of usable capacity per mapping and can make a
+near-page-sized buffer grow sooner. It keeps the first byte of a file
+read aligned to a cache line on the Ryzen 9 5950X used here.
+
+These are warm tmpfs medians in microseconds per operation on CPU 4,
+with 40 timed rounds and Rust 1.99.1. The Rust column shows the fastest
+Rust implementation for each row. File alignment, CPU and filesystem
+can all change these results.
+
+| Operation | Payload | Luma defe998 | Luma aligned | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Read text | 4 KiB | 3.590 | 2.726 | 3.553 |
+| Read bytes | 4 KiB | 3.250 | 2.371 | 2.512 |
+| Read text | 60 KiB | 19.524 | 5.356 | 6.638 |
+| Read bytes | 60 KiB | 18.651 | 4.540 | 4.607 |
+| Read bytes | 1 MiB | 287.519 | 51.162 | 79.998 |
+
+To repeat the comparison, build commit `defe998` separately and run
+`python3 bench/compare/files/run.py --cpu 4 --rounds 40 --baseline /path/to/old/luma --cases read-text read-bytes write-bytes`.
+
 ## Linux x86_64 measurements
 
 Local test on an Intel Xeon (Sapphire Rapids) VPS, Linux 6.12, ext4, CPU 2,

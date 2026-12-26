@@ -22461,6 +22461,10 @@ X64_FS_HELPERS .Lmac, 1
 # --- Zero-Libc Dynamic Heap, Vec<T>, StringBuilder, str.split, and fs.readLine Helpers ---
 
 # __rt_vec_grow(rdi=&vec, rsi=min_cap, rdx=elem_size) on Linux x86_64
+# Keep payloads one cache line past the page-aligned mapping base.
+# This avoids split cache lines on bulk reads into Vec<u8> and file
+# scratch buffers. Capacity excludes the entire padded header.
+.equ LIN_VEC_HEADER, 64
 .Llin_vec_grow_start:
     cmp qword ptr [rdi + 16], rsi
     jae 9f
@@ -22483,7 +22487,7 @@ X64_FS_HELPERS .Lmac, 1
     js 8f
     imul rax, r13
     jo 8f
-    add rax, 4111
+    add rax, 4095 + LIN_VEC_HEADER
     jo 8f
     and rax, -4096
     mov r14, rax                            # mapped_bytes
@@ -22496,7 +22500,7 @@ X64_FS_HELPERS .Lmac, 1
     mov rsi, qword ptr [r12 + 8]
     cmp rsi, qword ptr [r12 + 16]
     jne .Lvg_alloc
-    sub rdi, 16
+    sub rdi, LIN_VEC_HEADER
     mov rsi, qword ptr [rdi]
     mov rdx, r14
     mov r10d, 1                             # MREMAP_MAYMOVE
@@ -22505,7 +22509,7 @@ X64_FS_HELPERS .Lmac, 1
     test rax, rax
     js .Lvg_alloc
     mov qword ptr [rax], r14
-    lea r15, [rax + 16]
+    lea r15, [rax + LIN_VEC_HEADER]
     jmp 2f
 .Lvg_alloc:
     xor edi, edi
@@ -22520,7 +22524,7 @@ X64_FS_HELPERS .Lmac, 1
     jle 8f
     mov qword ptr [rax], r14
     mov qword ptr [rax + 8], 0
-    lea r15, [rax + 16]                     # new_ptr
+    lea r15, [rax + LIN_VEC_HEADER]         # new_ptr
     mov rsi, qword ptr [r12]
     test rsi, rsi
     jz 2f
@@ -22529,11 +22533,11 @@ X64_FS_HELPERS .Lmac, 1
     mov rdi, r15
     rep movsb
     mov rdi, qword ptr [r12]
-    sub rdi, 16
+    sub rdi, LIN_VEC_HEADER
     mov rsi, qword ptr [rdi]
     mov eax, 11                             # SYS_munmap
     syscall
-2:  lea rax, [r14 - 16]
+2:  lea rax, [r14 - LIN_VEC_HEADER]
     xor edx, edx
     div r13
     mov qword ptr [r12], r15
@@ -22696,7 +22700,7 @@ X64_FS_HELPERS .Lmac, 1
     mov qword ptr [rdi + 8], 0
     mov qword ptr [rdi + 16], 0
     push rax
-    lea rdi, [rsi - 16]
+    lea rdi, [rsi - LIN_VEC_HEADER]
     mov rsi, qword ptr [rdi]
     mov eax, 11                             # SYS_munmap
     syscall
