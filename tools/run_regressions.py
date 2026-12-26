@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,11 @@ def main():
     passed = 0
     with tempfile.TemporaryDirectory(prefix="luma_regressions_") as tmp:
         if not args.target and not args.runner:
+            if sys.platform in ("win32", "darwin"):
+                subprocess.run([sys.executable, ROOT / "tests/cli/build_safety.py", build[0]],
+                               check=True, timeout=90)
+                passed += 1
+                print("PASS build output aliases")
             check_new_project(build[0], Path(tmp))
             passed += 1
             print("PASS new project, native builds, run and test discovery")

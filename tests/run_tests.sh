@@ -114,6 +114,11 @@ else
 fi
 
 # 7. Cargo-style workflow: luma new, luma build, luma build --release, luma run, luma check
+if python3 "$ROOT/tests/cli/build_safety.py" "$LUMA"; then
+    ok "build preserves source files, imports and manifests through output aliases"
+else
+    fail "build output aliases a compiler input"
+fi
 (
     cd "$TMP"
     "$LUMA" new demo_app >/dev/null

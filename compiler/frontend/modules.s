@@ -104,6 +104,25 @@ modules_load:
     pop rbx
     ret
 
+# mod_find_identity(rdi=dev/ino pair) -> module id or g_mod_count if absent.
+# Imports and build outputs must agree on which paths name the same file.
+.global mod_find_identity
+mod_find_identity:
+    mov r8, qword ptr [rdi]
+    mov r9, qword ptr [rdi + 8]
+    xor eax, eax
+    lea rcx, [rip + g_mod_tab]
+1:  cmp rax, qword ptr [rip + g_mod_count]
+    jae 3f
+    cmp r8, qword ptr [rcx + MOD_OFF_DEV]
+    jne 2f
+    cmp r9, qword ptr [rcx + MOD_OFF_INO]
+    je 3f
+2:  inc rax
+    add rcx, 1 << MOD_SHIFT
+    jmp 1b
+3:  ret
+
 # mod_add(rdi=display path, rsi=normalized path) -> rax = module id; each file is read once, however
 # it is reached. -1 when it cannot be read or there are too many files.
 .global mod_add
@@ -118,21 +137,11 @@ mod_add:
     call sys_stat_dev_ino
     test rax, rax
     js .Lma_fail
-    mov r8, qword ptr [rip + md_stat]       # st_dev
-    mov r9, qword ptr [rip + md_stat + 8]   # st_ino
-    xor ebx, ebx
-    lea rcx, [rip + g_mod_tab]
-.Lma_find:
+    lea rdi, [rip + md_stat]
+    call mod_find_identity
+    mov rbx, rax
     cmp rbx, qword ptr [rip + g_mod_count]
-    jae .Lma_new
-    cmp r8, qword ptr [rcx + MOD_OFF_DEV]
-    jne 1f
-    cmp r9, qword ptr [rcx + MOD_OFF_INO]
-    je .Lma_found
-1:  inc rbx
-    add rcx, 1 << MOD_SHIFT
-    jmp .Lma_find
-.Lma_new:
+    jb .Lma_found
     cmp rbx, MOD_MAX
     jae .Lma_fail
     # read_entire_file already reserves a terminator in the supplied capacity.

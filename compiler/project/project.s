@@ -191,7 +191,7 @@ project_load_manifest:
     lea rdx, [rip + .Lempty_t]
     call cstr_concat
 
-    lea rdi, [rip + .Ltoml_file]
+    lea rdi, [rip + g_manifest_path]
     lea rsi, [rip + p_toml_buf]
     mov edx, 4095
     call read_entire_file
@@ -562,7 +562,8 @@ SEC_RODATA
 .Lf_libs_r:     .asciz "/libs/README.md"
 .Lf_test:       .asciz "/tests/basic.lm"
 
-.Ltoml_file:    .asciz "luma.toml"
+.global g_manifest_path
+g_manifest_path: .asciz "luma.toml"
 .Lk_name:       .asciz "name = \""
 .Lk_target:     .asciz "target = \""
 .Lk_luma_ver:   .asciz "luma_version = \""

@@ -237,6 +237,7 @@ luma_entry:
     call compile_pipeline
     test eax, eax
     jnz .Lexit_fail
+    call check_build_output
     call link_with_cc
     test eax, eax
     jnz .Lexit_fail
@@ -251,6 +252,7 @@ luma_entry:
     # Resolve the default extension after processing any source @target.
     mov rdi, r12
     call resolve_output
+    call check_build_output
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -951,6 +953,39 @@ resolve_output:
 .Lro_done:
     ret
 
+# Check existing destinations after all imports have been loaded and before
+# either the compiler or the native linker can truncate a build input.
+check_build_output:
+    sub rsp, 40
+    mov rdi, qword ptr [rip + m_out_file]
+    mov rsi, rsp
+    call sys_stat_dev_ino
+    test rax, rax
+    js .Lout_ok
+    mov rdi, rsp
+    call mod_find_identity
+    cmp rax, qword ptr [rip + g_mod_count]
+    jb .Lout_collision
+    lea rdi, [rip + g_manifest_path]
+    lea rsi, [rsp + 16]
+    call sys_stat_dev_ino
+    test rax, rax
+    js .Lout_ok
+    mov rax, qword ptr [rsp]
+    cmp rax, qword ptr [rsp + 16]
+    jne .Lout_ok
+    mov rax, qword ptr [rsp + 8]
+    cmp rax, qword ptr [rsp + 24]
+    je .Lout_collision
+.Lout_ok:
+    add rsp, 40
+    ret
+.Lout_collision:
+    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_collision1]; call write_cstr
+    mov edi, STDERR_FD; mov rsi, qword ptr [rip + m_out_file]; call write_cstr
+    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_collision2]; call write_cstr
+    jmp .Lexit_fail
+
 # run_frontend_and_sema() -> loads file, runs lexer, parser, sema, opt
 run_frontend_and_sema:
     push rbx
@@ -1395,6 +1430,8 @@ SEC_RODATA
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
 .Lerr_wout:     .asciz "error: failed to write output binary file\n"
+.Lerr_collision1: .asciz "error: refusing to overwrite build input '"
+.Lerr_collision2: .asciz "'\n  help / what you can do: choose a different output path with -o\n"
 .Lerr_oom:      .asciz "fatal: mmap arena allocation failed\n"
 .Lerr_run_nonhost: .asciz "error[E0501]: cannot run this target on the current host\n  help / what you can do: check the target in luma.toml or use 'luma build' to cross-compile\n"
 
