@@ -141,7 +141,10 @@ def main():
     failed = 0
 
     with tempfile.TemporaryDirectory(prefix="luma_examples_") as tmpdir:
-        for idx, (rel_path, expected) in enumerate(RUNNABLE_EXAMPLES):
+        runnable = list(RUNNABLE_EXAMPLES)
+        if IS_WIN and args.target in (None, "windows-x86_64"):
+            runnable.append(("examples/scripts/windows_api.lm", "Hello from Win32!\n"))
+        for idx, (rel_path, expected) in enumerate(runnable):
             src = os.path.join(ROOT, rel_path)
             exe_ext = ".exe" if IS_WIN else ""
             out_bin = os.path.join(tmpdir, f"ex_{idx}{exe_ext}")

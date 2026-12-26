@@ -1,8 +1,50 @@
 # Using C, Rust & Native Libraries
 
-Luma supports `extern "C" function` declarations, `export "C" function` definitions, and relocatable ELF64 `.o` emission (`luma build --obj` / `-c`, or `--target linux-kernel` for freestanding kernel objects).
+The full compiler can import DLL functions on Windows x64 and link C libraries on Linux x86_64.
 
-## Calling C Libraries
+## Calling Windows APIs
+
+Name the DLL and use the exact exported function name. For example, save this as `pid.lm`:
+
+```ts
+extern "kernel32.dll" function GetCurrentProcessId(): u32;
+
+function main() {
+    unsafe {
+        println(GetCurrentProcessId());
+    }
+}
+```
+
+In PowerShell, run it directly or build a standalone executable:
+
+```powershell
+.\build\luma.exe pid.lm
+.\build\luma.exe build pid.lm -o pid.exe
+.\pid.exe
+```
+
+To cross-compile, use `./build/luma build --target windows-x86_64 pid.lm -o pid.exe`.
+The compiler writes the DLL imports into the executable. You can build without a
+Windows SDK, import library, or `-l` flag. Windows resolves the imports at startup,
+so the DLL must be installed or shipped with the application.
+
+- Use up to 16 fixed scalar parameters. Match the Windows signature exactly:
+  `DWORD` is `u32`, `BOOL` is `i32`, and handles and addresses use `ptr`.
+  Use `addrOf` for output parameters. Structs by value, variadic calls, and
+  Windows callbacks are unsupported.
+- `str` supplies a NUL-terminated UTF-8 pointer. Windows `W` functions expect
+  UTF-16 buffers. Use `MultiByteToWideChar` to convert UTF-8 first, as in the
+  [Unicode test](../../../tests/ffi/windows.lm). Use the `A` or `W` suffix where
+  the Windows headers would normally select one for you.
+- Use a DLL filename such as `user32.dll`, without a directory. The compiler
+  checks the Luma types and `unsafe` block. You are responsible for matching
+  the actual DLL signature and providing buffers of the required size.
+
+The [Win32 example](../../../examples/scripts/windows_api.lm) passes a handle
+and an output pointer to `WriteFile`.
+
+## Calling C Libraries on Linux
 
 Declare foreign C functions with `extern "C"` (up to 16 scalar System V AMD64 arguments) and call them inside `unsafe { ... }`:
 
@@ -33,4 +75,5 @@ export "C" function lumaAdd(a: i64, b: i64): i64 {
 
 Compile with `--obj` (hosted Linux) or `--target linux-kernel` (freestanding, zero syscalls, `ud2` traps) and link the `.o` into your C project.
 
-> Automatic `[dependencies.native]` resolution in `luma.toml` and direct `.so`/`.dll` emission (`luma build --lib`) are still planned.
+On Linux x86_64, `luma build --lib app.lm -o libapp.so` creates a shared library.
+Windows x64 supports importing DLLs only.

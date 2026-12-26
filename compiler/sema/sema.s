@@ -672,7 +672,7 @@ process_directive:
     pop rbx
     ret
 
-# sema_run() -> rax (0 ok, -1 err)
+# sema_run(rdi=CLI target override or -1) -> rax (0 ok, -1 err)
 .global sema_run
 sema_run:
     mov qword ptr [rip + g_recv_used], 0
@@ -683,6 +683,7 @@ sema_run:
     push r13
     push r14
     push r15
+    push rdi
 
     # --- Pass 1: Process directives & register all functions ---
     mov rax, qword ptr [rip + g_root_node]
@@ -852,12 +853,17 @@ sema_run:
 .Ls1_pt_extern_chk:
     cmp ebx, 16
     jbe .Ls1_next
+    lea rdx, [rip + .Le_ext_count]
+    lea rcx, [rip + .Le_ext_limit]
+    lea r8, [rip + .Le_ext_reduce]
+    jmp .Ls1_pt_report
 .Ls1_pt_too_many:
-    mov rdi, r14
-    lea rsi, [rip + .Le_np_code]
     lea rdx, [rip + .Le_np_title]
     lea rcx, [rip + .Le_np_cause]
     lea r8, [rip + .Le_np_help]
+.Ls1_pt_report:
+    mov rdi, r14
+    lea rsi, [rip + .Le_np_code]
     xor r9d, r9d
     push 0
     call diag_report_tok
@@ -868,6 +874,12 @@ sema_run:
     jmp .Ls1_loop
 
 .Ls1_done:
+    # Resolve --target after @target directives, before target-specific checks.
+    pop rax
+    cmp rax, -1
+    je 1f
+    mov qword ptr [rip + g_target], rax
+1:
     call resolve_imports
 
     # --- Pass 2: Type-check & safety-check every function body ---
@@ -882,10 +894,14 @@ sema_run:
     movzx edi, byte ptr [r13 + FN_OFF_MOD]
     call mod_set
 
-    # Extern declarations have no body to check
+    # Extern declarations have a signature but no body.
     test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN
-    jnz .Ls2_next
+    jz .Ls2_defined_fn
+    mov rdi, r13
+    call sema_check_extern
+    jmp .Ls2_next
 
+.Ls2_defined_fn:
     # Set current enclosing function for rich 'used by:' diagnostics
     mov eax, dword ptr [r13 + FN_OFF_DEF_TOK]
     inc eax
@@ -1009,6 +1025,82 @@ sema_run:
     pop r12
     pop rbx
     leave
+    ret
+
+# sema_check_extern(rdi=FnSym): Windows x64 imports use simple DLL basenames
+# and scalar values. In particular, a slice would occupy two ABI slots.
+sema_check_extern:
+    mov eax, dword ptr [rdi + FN_OFF_NODE]
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov rdx, qword ptr [rax + NODE_OFF_D]
+    test rdx, rdx
+    jz .Lext_types
+    mov ecx, dword ptr [rdx + TOK_OFF_LEN]
+    sub ecx, 2                               # strip quotes
+    cmp ecx, 5
+    jb .Lext_bad_name
+    mov rsi, qword ptr [rdx + TOK_OFF_PTR]
+    inc rsi
+    mov edx, dword ptr [rsi + rcx - 4]
+    or edx, 0x20202000
+    cmp edx, 0x6c6c642e                      # ".dll", case insensitive
+    jne .Lext_bad_name
+.Lext_name_char:
+    movzx edx, byte ptr [rsi]
+    inc rsi
+    cmp dl, '.'; je 1f
+    cmp dl, '_'; je 1f
+    cmp dl, '-'; je 1f
+    cmp dl, '0'; jb .Lext_bad_name
+    cmp dl, '9'; jbe 1f
+    or dl, 32
+    cmp dl, 'a'; jb .Lext_bad_name
+    cmp dl, 'z'; ja .Lext_bad_name
+1:  dec ecx
+    jnz .Lext_name_char
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne .Lext_bad_target
+.Lext_types:
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne .Lext_ok
+    cmp dword ptr [rdi + FN_OFF_RET_TYPE], TY_F64
+    ja .Lext_bad_type
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+.Lext_param:
+    cmp rcx, -1
+    je .Lext_ok
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rcx + NODE_OFF_TYPE]
+    dec eax
+    cmp eax, TY_F64 - 1
+    ja .Lext_bad_type
+    movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp .Lext_param
+.Lext_ok:
+    ret
+.Lext_bad_name:
+    lea rdx, [rip + .Le_dll_name]
+    lea rcx, [rip + .Le_dll_chars]
+    lea r8, [rip + .Le_dll_example]
+    jmp .Lext_report
+.Lext_bad_target:
+    lea rdx, [rip + .Le_dll_target]
+    lea rcx, [rip + .Le_dll_platform]
+    lea r8, [rip + .Le_dll_build]
+    jmp .Lext_report
+.Lext_bad_type:
+    lea rdx, [rip + .Le_dll_type]
+    lea rcx, [rip + .Le_dll_scalar]
+    lea r8, [rip + .Le_dll_ptr]
+.Lext_report:
+    mov edi, dword ptr [rdi + FN_OFF_DEF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
     ret
 
 # sema_block(rdi=block_node_idx)
@@ -6510,6 +6602,18 @@ SEC_RODATA
 .Le_m_undef_cause:   .asciz "this type does not provide the requested method"
 .Le_m_undef_help:    .asciz "str supports .len(), .slice(a, b), .startsWith(s), .endsWith(s), .contains(s), .indexOf(s), .toString(); scalars support .toString()"
 .Le_np_code:         .asciz "E0304"
+.Le_ext_count:       .asciz "too many foreign function parameters"
+.Le_ext_limit:       .asciz "extern calls support up to 16 scalar arguments"
+.Le_ext_reduce:      .asciz "use a wrapper accepting 16 or fewer arguments"
+.Le_dll_name:        .asciz "invalid extern library name"
+.Le_dll_chars:       .asciz "expected \"C\" or a .dll filename containing only ASCII letters, digits, dots, underscores and hyphens"
+.Le_dll_example:     .asciz "use a DLL name without a path, e.g. extern \"kernel32.dll\" function GetCurrentProcessId(): u32;"
+.Le_dll_target:      .asciz "DLL import requires windows-x86_64"
+.Le_dll_platform:    .asciz "this target does not support Windows x64 DLL calls"
+.Le_dll_build:       .asciz "compile with --target windows-x86_64"
+.Le_dll_type:        .asciz "unsupported Windows x64 foreign function signature"
+.Le_dll_scalar:      .asciz "only scalar arguments and scalar or void returns are supported"
+.Le_dll_ptr:         .asciz "pass a pointer to a buffer with addrOf instead of an aggregate"
 .Le_np_title:        .asciz "function has more than 6 parameters"
 .Le_np_cause:        .asciz "v0.1 passes arguments only in the 6 System V registers (rdi, rsi, rdx, rcx, r8, r9)"
 .Le_np_help:         .asciz "reduce the parameter count to 6 or fewer, e.g. by splitting the function"

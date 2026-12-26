@@ -1552,6 +1552,7 @@ parse_fn:
     push r13
     push r14
     push r15
+    push 0                  # optional DLL name token (zero for the default C ABI)
 
     xor r12d, r12d          # flags
     call peek_kind
@@ -1574,7 +1575,16 @@ parse_fn:
     call peek_kind
     cmp eax, TOK_STRING
     jne .Lpfn_chk_unsafe
-    call advance            # optional ABI string, e.g. extern "C" fn ...
+    call advance
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    cmp dword ptr [rax + TOK_OFF_LEN], 3
+    jne 1f
+    mov rcx, qword ptr [rax + TOK_OFF_PTR]
+    cmp byte ptr [rcx + 1], 'C'
+    je 2f
+1:  mov qword ptr [rsp], rax
+2:
     call peek_kind
 .Lpfn_chk_unsafe:
     cmp eax, TOK_UNSAFE
@@ -1717,12 +1727,15 @@ parse_fn:
     mov qword ptr [rdx + NODE_OFF_A], r13
     mov qword ptr [rdx + NODE_OFF_B], r8
     mov qword ptr [rdx + NODE_OFF_C], r14
+    mov rcx, qword ptr [rsp]
+    mov qword ptr [rdx + NODE_OFF_D], rcx
     mov dword ptr [rdx + NODE_OFF_EXTRA], r15d
     jmp .Lpfn_ret
 
 .Lpfn_err:
     mov rax, -1
 .Lpfn_ret:
+    add rsp, 8
     pop r15
     pop r14
     pop r13

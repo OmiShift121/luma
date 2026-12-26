@@ -121,9 +121,11 @@ jobs:
 
       - name: Verify runnable and build-only examples with full Windows x86_64 compiler
         shell: pwsh
-        run: |
-          python tools/run_examples.py --luma .\win_assets\luma-windows-x86_64.exe
-          python tools/run_regressions.py --luma .\win_assets\luma-windows-x86_64.exe
+        run: python tools/run_examples.py --luma .\win_assets\luma-windows-x86_64.exe
+
+      - name: Verify Windows projects, DLL imports and runtime regressions
+        shell: pwsh
+        run: python tools/run_regressions.py --luma .\win_assets\luma-windows-x86_64.exe
 
       - name: Download 32-bit Windows compiler for live smoke test
         uses: actions/download-artifact@v4
