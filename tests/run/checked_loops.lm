@@ -25,7 +25,19 @@ function vectorSum(data: Vec<i64>): i64 {
     return total;
 }
 
+function decimal(s: str): i64 {
+    let n = 0;
+    for (const i of 0..s.len()) {
+        const c = s[i] as i64;
+        if (c >= 48 && c <= 57) { n = n * 10 + (c - 48); }
+    }
+    return n;
+}
+
 function main() {
+    assert(decimal("") == 0);
+    assert(decimal("1.0,2") == 102);
+    assert(decimal("9223372036854775807") == i64.MAX);
     println(branch(12));
     println(branch(13));
     println(branch(21));

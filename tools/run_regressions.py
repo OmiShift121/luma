@@ -12,13 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct", "math",
             "radix_sort", "net_strings", "slice_fold", "mask_width",
-            "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append")
+            "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
+            "vec_sum")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",
          "overflow_counter", "overflow_fold", "overflow_fold_add",
          "index_local_string", "index_string_range", "index_string_alias",
-         "index_vec_rhs", "overflow_shift_product")
+         "index_vec_rhs", "overflow_shift_product", "overflow_decimal",
+         "index_vec_sum", "overflow_vec_sum", "overflow_vec_sum32")
 
 
 def check_new_project(luma, root):

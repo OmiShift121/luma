@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+function main() {
+    let xs = Vec<i64>.new();
+    let ys = Vec<i64>.new();
+    xs.push(10);
+    xs.push(20);
+    ys.push(30);
+    let sum = 0;
+    for (const i of 0..xs.len()) {
+        sum += ys[i];
+    }
+    println(sum);
+}

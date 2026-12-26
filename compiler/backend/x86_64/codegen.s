@@ -4036,6 +4036,104 @@ cg_try_range_fold:
     addsd xmm0, xmm1
 .Ldot_step_end:
 
+# r12 = range node, after the empty check for `0..v.len() { sum += v[i]; }`.
+# The only write is to an unaliased i64, so the original length bounds
+# every load. Keep each checked addition in order at the source operator.
+cg_try_vec_sum:
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lvs_no
+    test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lvs_no
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lvs_no
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    mov esi, -1; call cg_if_single_asg
+    cmp rax, -1; je .Lvs_no
+    mov r10, qword ptr [rip + g_nodes]
+    mov rsi, qword ptr [r12 + NODE_OFF_A]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_INT; jne .Lvs_no
+    test dword ptr [rsi + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lvs_no
+    cmp qword ptr [rsi + NODE_OFF_A], 0; jne .Lvs_no
+    mov rsi, qword ptr [r12 + NODE_OFF_B]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_LEN; jne .Lvs_no
+    mov r8d, dword ptr [rsi + NODE_OFF_SYM]
+    mov r9d, dword ptr [r12 + NODE_OFF_SYM]
+    cmp edx, CG_MAX_VARS; jae .Lvs_no
+    cmp r8d, CG_MAX_VARS; jae .Lvs_no
+    cmp r9d, CG_MAX_VARS; jae .Lvs_no
+    cmp edx, r9d; je .Lvs_no
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rdx], 0; jne .Lvs_no
+    cmp byte ptr [rcx + r8], 0; jne .Lvs_no
+    cmp byte ptr [rcx + r9], 0; jne .Lvs_no
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rcx + rdx * 4], TY_I64; jne .Lvs_no
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lvs_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Lvs_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lvs_no
+    mov rsi, qword ptr [rax + NODE_OFF_A]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_IDENT; jne .Lvs_no
+    cmp dword ptr [rsi + NODE_OFF_SYM], edx; jne .Lvs_no
+    mov rsi, qword ptr [rax + NODE_OFF_B]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    mov edi, TY_VEC_BASE + TY_I64
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_CAST; jne 1f
+    cmp dword ptr [rsi + NODE_OFF_AUX], TY_I32; jne .Lvs_no
+    cmp dword ptr [rsi + NODE_OFF_EXTRA], TY_I64; jne .Lvs_no
+    mov rsi, qword ptr [rsi + NODE_OFF_A]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    mov edi, TY_VEC_BASE + TY_I32
+1:  cmp dword ptr [rcx + r8 * 4], edi; jne .Lvs_no  # exclude VMETA_BYREF
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_INDEX; jne .Lvs_no
+    cmp dword ptr [rsi + NODE_OFF_AUX], edi; jne .Lvs_no
+    cmp dword ptr [rsi + NODE_OFF_SYM], r8d; jne .Lvs_no
+    mov rsi, qword ptr [rsi + NODE_OFF_A]
+    shl rsi, NODE_SHIFT; add rsi, r10
+    cmp dword ptr [rsi + NODE_OFF_KIND], NODE_IDENT; jne .Lvs_no
+    cmp dword ptr [rsi + NODE_OFF_SYM], r9d; jne .Lvs_no
+
+    push rbx
+    push r13
+    push r14
+    mov ebx, edx
+    mov r13d, edi
+    push rax
+    mov edi, r8d; call cg_emit_vec_ptr_rsi
+    pop rdi; call cg_set_loc
+    mov edi, ebx; call cg_load_var_rax
+    lea rdi, [rip + .Lvs_init]; mov esi, .Lvs_add64 - .Lvs_init; call emit_bytes
+    mov r14, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lvs_add64]; mov esi, .Lvs_add32 - .Lvs_add64
+    cmp r13d, TY_VEC_BASE + TY_I64; je 2f
+    lea rdi, [rip + .Lvs_add32]; mov esi, .Lvs_end - .Lvs_add32
+2:  call emit_bytes
+    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xFF; call emit_u8
+    mov edi, 0xC9; call emit_u8             # dec rcx
+    mov edi, 5; mov rsi, r14; call cg_emit_jcc_back
+    mov edi, ebx; call cg_store_var_rax
+    pop r14
+    pop r13
+    pop rbx
+    mov eax, 1
+    ret
+.Lvs_no:
+    xor eax, eax
+    ret
+.Lvs_init:
+    mov rcx, qword ptr [rsi + 8]
+    mov rsi, qword ptr [rsi]
+.Lvs_add64:
+    add rsi, 8
+    add rax, qword ptr [rsi - 8]
+.Lvs_add32:
+    movsxd rdx, dword ptr [rsi]
+    add rsi, 4
+    add rax, rdx
+.Lvs_end:
+
 # cg_fr_is_zero_fill(rdi=NODE_FOR_RANGE ptr) -> eax = 1 if `for (i of 0..[=]end) { s[i] = 0; }`
 # on a 1-byte or 8-byte slice/array (rdx = s0 ptr, ecx = elem_size 1 or 8)
 cg_fr_is_zero_fill:
@@ -12508,6 +12606,8 @@ cg_try_construct:
 1:  call emit_u8
     mov r14, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
+    call cg_try_vec_sum
+    test eax, eax; jnz .Lcs_loop_exit
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
 

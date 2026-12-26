@@ -1,0 +1,13 @@
+// expect-error: overflow_vec_sum.lm:10:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let xs = Vec<i64>.new();
+    xs.push(2);
+    xs.push(1);
+    xs.push(-1);
+    let sum = 9223372036854775805;
+    for (const i of 0..xs.len()) {
+        sum += xs[i];
+    }
+    println(sum);
+}
