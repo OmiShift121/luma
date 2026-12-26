@@ -107,12 +107,12 @@ FORCE:
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
-	clang -arch x86_64 -c -I . -o $@ $<
+	clang -arch x86_64 -x assembler -c -I . -o $@ $<
 
 $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
 	@mkdir -p $(dir $@)
 	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
-	clang -arch x86_64 -c -I . -o "$@" "$@.s"
+	clang -arch x86_64 -x assembler -c -I . -o "$@" "$@.s"
 
 mbr-demo: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
