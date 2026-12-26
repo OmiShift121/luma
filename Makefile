@@ -90,7 +90,7 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	clang -arch x86_64 -Wl,-dead_strip -o $@ $(OBJS)
 	@strip -x $@ 2>/dev/null || true
-	@printf "Built %s (%s bytes, luma %s, pure ASM macOS host)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
+	@printf "Built %s (%s bytes, luma %s, macOS)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
@@ -136,7 +136,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) -nostdlib -Wl,-e,mainCRTStartup -Wl,--gc-sections -o $@ $(OBJS) -lkernel32
-	@printf "Built %s (%s bytes, luma %s, pure ASM Windows x64 host)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
+	@printf "Built %s (%s bytes, luma %s, Windows x64)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
@@ -163,7 +163,7 @@ else ifneq ($(HOST_OS)/$(HOST_ARCH),Linux/x86_64)
 
 all:
 	@echo "Host $(HOST_OS)/$(HOST_ARCH): use the native standalone compiler binary for your platform" >&2
-	@echo "  build/dist/luma-<os>-<arch> (built via 'make dist-compilers' — zero C, zero libc, zero Docker)." >&2
+	@echo "  build/dist/luma-<os>-<arch> (built with 'make dist-compilers')." >&2
 	@echo "Supported native host binaries (12):" >&2
 	@echo "  linux-x86_64, linux-arm64, linux-arm32, linux-x86, linux-riscv64, linux-riscv32," >&2
 	@echo "  macos-arm64, macos-x86_64, windows-x86_64.exe, windows-x86.exe, windows-arm64.exe, windows-arm32.exe" >&2

@@ -6,8 +6,8 @@ LUMA="${LUMA:-$ROOT/build/luma}"
 TMP="$ROOT/build/bench_tmp"
 mkdir -p "$TMP"
 
-echo "=== Luma Compile-Speed & Binary-Size Benchmark ==="
-printf "Compiler binary size (pure ASM, zero libc): %s bytes\n" "$(stat -c%s "$LUMA")"
+echo "Measuring compile time and binary size"
+printf "Compiler size: %s bytes\n" "$(stat -c%s "$LUMA")"
 
 # Measure 50 full compiles from source -> ELF64
 START_NS=$(date +%s%N)

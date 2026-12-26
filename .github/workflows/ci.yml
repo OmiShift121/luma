@@ -34,7 +34,7 @@ jobs:
           fi
           echo "OK: 0 .c/.h files in compiler/"
 
-      - name: Build full pure-ASM compiler and verify zero-libc static binary
+      - name: Build the Linux compiler and check static linking
         run: |
           make clean && make
           ./build/luma -vV
@@ -72,7 +72,7 @@ jobs:
           update: false
           install: make mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-gcc
 
-      - name: Build full pure-ASM Windows x64 compiler (zero libc)
+      - name: Build the Windows x64 compiler
         shell: msys2 {0}
         run: |
           make clean && make
@@ -99,7 +99,7 @@ jobs:
             arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           fi
 
-      - name: Build full pure-ASM macOS compiler
+      - name: Build the macOS compiler
         run: |
           make clean && make
           ./build/luma -vV

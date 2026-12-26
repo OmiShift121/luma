@@ -1,8 +1,8 @@
-# Bare-Metal, MBR, UEFI, OS Kernels & Embedded
+# Boot sectors, firmware and kernels
 
-Luma emits tiny, freestanding machine code with zero runtime bloat — making it suitable for 512-byte Master Boot Records, OS kernels, UEFI firmware, Raspberry Pi Pico, ESP32, and aerospace/satellite controllers.
+A BIOS boot sector has to fit in 512 bytes, including its boot signature. The `mbr` target builds the entire sector from a Luma file. Other targets produce UEFI applications, kernel objects and Cortex-M firmware.
 
-## Building a Bootable 512-Byte MBR Boot Sector
+## Build a BIOS boot sector
 
 ```ts
 @target("mbr")
@@ -10,17 +10,19 @@ Luma emits tiny, freestanding machine code with zero runtime bloat — making it
 
 function main() {
     println("Luma MBR booted!");
-    println("Pure ASM -> 512-byte 16-bit Real Mode.");
+    println("Running in 16-bit real mode.");
 }
 ```
 
-Compile it:
+Save the example as `boot.lm` and compile it from the repository root.
+
 ```bash
-./build/luma build --target mbr examples/mbr_boot/src/main.lm -o boot.bin
+./build/luma build --target mbr boot.lm -o boot.bin
 ls -l boot.bin   # 512 bytes
 ```
 
-Boot it in QEMU:
+Boot the image in QEMU.
+
 ```bash
 qemu-system-x86_64 -drive format=raw,file=boot.bin
 ```

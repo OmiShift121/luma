@@ -47,7 +47,7 @@ jobs:
             binutils make gcc python3 \
             qemu-user qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64
 
-      - name: Build full pure-ASM Linux compiler & verify zero-libc
+      - name: Build the Linux compiler and check static linking
         run: |
           CH="$(find compiler/ -type f \( -name '*.c' -o -name '*.h' \))"
           test -z "$CH"
@@ -71,7 +71,7 @@ jobs:
         run: |
           make dist-compilers
           mkdir -p linux_assets
-          # Full pure-ASM optimizing compiler is the primary Linux x86_64 binary
+          # Use the optimizing compiler for Linux x86_64.
           cp build/luma linux_assets/luma-linux-x86_64
           # Copy standalone native binaries for ARM64, ARM32, RISC-V 64/32, x86 32-bit
           for b in \
@@ -111,7 +111,7 @@ jobs:
           update: false
           install: make mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-gcc
 
-      - name: Build full pure-ASM Windows x86_64 compiler
+      - name: Build the Windows x64 compiler
         shell: msys2 {0}
         run: |
           make clean && make
@@ -178,7 +178,7 @@ jobs:
             arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           fi
 
-      - name: Build full pure-ASM macOS compiler
+      - name: Build the macOS compiler
         run: |
           make clean && make
           ./build/luma -vV
@@ -271,26 +271,26 @@ jobs:
           cat release_assets/SHA256SUMS.txt
 
           cat > notes.md <<EOF
-          ## Luma ${TAG} — Pure-ASM Full & Native Compilers
+          ## Luma ${TAG}
 
-          Every desktop x86_64 release binary (\`luma-linux-x86_64\`, \`luma-windows-x86_64.exe\`, \`luma-macos-x86_64\`) is the **full optimizing pure-ASM compiler**. Each desktop job runs 11 examples, builds 5 interactive and firmware examples, and checks runtime behavior in debug and release modes before publication.
+          Choose the x86_64 compiler for the full language and all compilation targets. On Apple Silicon, this compiler runs under Rosetta and produces ARM64 programs by default. The self-hosted compilers run directly on their listed platforms and support a smaller set of language features.
 
-          ### Download for Your Platform
+          ### Downloads
 
-          | Platform | Architecture | Binary | Compiler Tier |
+          | Platform | Architecture | Binary | Compiler |
           | :--- | :--- | :--- | :--- |
-          | **Linux** | x86_64 | \`luma-linux-x86_64\` | **Full pure-ASM optimizing compiler** (zero libc, static ELF64, all targets + \`net\`/\`fs\`/\`os\`/\`Vec\`/\`Map\`/\`Set\`/\`f64\`/auto-MT) |
-          | **Windows** | 64-bit (x86_64) | \`luma-windows-x86_64.exe\` | **Full pure-ASM optimizing compiler** (zero libc, \`kernel32.dll\` only, 11 live examples and 5 build checks on Windows) |
-          | **macOS** | Intel & Apple Silicon | \`luma-macos-x86_64\` | **Full pure-ASM optimizing compiler** (defaults to native Apple Silicon ARM64 output on Apple Silicon, verified live on macOS) |
-          | **macOS** | Apple Silicon (ARM64) | \`luma-macos-arm64\` | Standalone native ARM64 self-hosted compiler (zero Rosetta, ad-hoc signed, verified live on Apple Silicon) |
-          | **Linux** | ARM64 (AArch64) | \`luma-linux-arm64\` | Standalone native ARM64 self-hosted compiler |
-          | **Linux** | ARM32 (ARMv7-A) | \`luma-linux-arm32\` | Standalone native ARM32 EABI5 self-hosted compiler |
-          | **Linux** | x86 (32-bit i386) | \`luma-linux-x86\` | Standalone native 32-bit ELF32 self-hosted compiler |
-          | **Linux** | RISC-V 64 (RV64IM) | \`luma-linux-riscv64\` | Standalone native RV64 self-hosted compiler |
-          | **Linux** | RISC-V 32 (RV32IM) | \`luma-linux-riscv32\` | Standalone native RV32 self-hosted compiler |
-          | **Windows** | 32-bit (x86) | \`luma-windows-x86.exe\` | Standalone native 32-bit PE32 self-hosted compiler (verified live on Windows) |
-          | **Windows** | ARM64 (\`0xAA64\`) | \`luma-windows-arm64.exe\` | Standalone native PE32+ ARM64 self-hosted compiler |
-          | **Windows** | ARM32 (\`0x01C4\`) | \`luma-windows-arm32.exe\` | Standalone native PE32 ARMNT Thumb-2 self-hosted compiler |
+          | **Linux** | x86_64 | \`luma-linux-x86_64\` | Optimizing compiler, statically linked |
+          | **Windows** | x86_64 | \`luma-windows-x86_64.exe\` | Optimizing compiler, links only to \`kernel32.dll\` |
+          | **macOS** | Intel and Apple Silicon | \`luma-macos-x86_64\` | Optimizing compiler |
+          | **macOS** | Apple Silicon | \`luma-macos-arm64\` | Self-hosted ARM64 compiler |
+          | **Linux** | ARM64 (AArch64) | \`luma-linux-arm64\` | Native ARM64 self-hosted compiler |
+          | **Linux** | ARM32 (ARMv7-A) | \`luma-linux-arm32\` | Native ARM32 EABI5 self-hosted compiler |
+          | **Linux** | x86 (32-bit i386) | \`luma-linux-x86\` | Native 32-bit ELF32 self-hosted compiler |
+          | **Linux** | RISC-V 64 (RV64IM) | \`luma-linux-riscv64\` | Native RV64 self-hosted compiler |
+          | **Linux** | RISC-V 32 (RV32IM) | \`luma-linux-riscv32\` | Native RV32 self-hosted compiler |
+          | **Windows** | 32-bit (x86) | \`luma-windows-x86.exe\` | Native 32-bit PE32 self-hosted compiler (verified live on Windows) |
+          | **Windows** | ARM64 (\`0xAA64\`) | \`luma-windows-arm64.exe\` | Native PE32+ ARM64 self-hosted compiler |
+          | **Windows** | ARM32 (\`0x01C4\`) | \`luma-windows-arm32.exe\` | Native PE32 ARMNT Thumb-2 self-hosted compiler |
 
           ### Quick Start
 

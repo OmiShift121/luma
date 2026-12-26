@@ -1,16 +1,26 @@
-# Getting Started with Luma
+# Getting started with Luma
 
-Welcome to **Luma**, a low-level language with TypeScript-style syntax, memory safety by default, and a compiler written in x86_64 assembly. See the README for current target coverage.
+You can run a single `.lm` file or create a project with a build configuration and tests. Both use the same compiler.
 
-## 1. Build the Compiler
-On Linux x86_64, only GNU `as` and `ld` are needed (no C compiler, no Rust, no LLVM). On macOS, `make` assembles the pure-ASM compiler directly against `libSystem`:
+## 1. Build the compiler
+
+Build requirements depend on your system.
+
+- **Linux x86_64** requires Make and GNU binutils (`as` and `ld`).
+- **macOS** requires the Xcode Command Line Tools. On Apple Silicon, the compiler runs under Rosetta and generates ARM64 executables by default.
+- **Windows x64** requires Make, GNU binutils and GCC in the MSYS2 UCRT64 shell.
+
+Run the following command from the repository root.
+
 ```bash
 make
 ```
-This produces `build/luma`. On Apple Silicon the full compiler runs through Rosetta and emits ARM64 programs by default. On Windows x64, use the MSYS2 UCRT64 shell with Make, GNU binutils and GCC installed. The output is `build/luma.exe`. Run `make test` with Python 3 available for desktop checks.
+Make writes the compiler to `build/luma` on Linux and macOS or `build/luma.exe` on Windows. Run `./build/luma --version` to check the build.
 
-## 2. Run Your First Script (Python/Node Style)
-Create `hello.lm`:
+## 2. Run a file
+
+Save this program as `hello.lm`.
+
 ```ts
 const name = "Luma";
 const answer = 21 * 2;
@@ -18,13 +28,17 @@ print("Hello from ");
 println(name);
 println(answer);
 ```
-Run it directly:
+
+Run it from the directory where you saved it.
+
 ```bash
 ./build/luma hello.lm
 ```
-Luma compiles `hello.lm` straight into native machine code and runs it immediately.
 
-## 3. Create a Project (Cargo Style)
+The program prints `Hello from Luma` and then `42`.
+
+## 3. Create a project
+
 Choose a directory that doesn't exist yet. `luma new apps/my_app` creates
 `my_app` inside an existing `apps` directory. Running `luma new` again on
 the same path leaves the project untouched.
@@ -91,7 +105,8 @@ function main() {
 The program prints `3` and `5`. Both functions preserve `f32` or `f64` precision.
 
 ## 7. Runtime Errors
-Luma checks every integer operation and array access. If something goes wrong the program stops with a message and exit code 101:
+By default, integer overflow and out-of-bounds access stop the program with exit code 101. The message includes the file, line and column.
+
 ```
 error: integer overflow at main.lm:4:22
 error: index out of bounds (index 5, length 3) at main.lm:9:13

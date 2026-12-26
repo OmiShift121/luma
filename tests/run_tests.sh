@@ -13,11 +13,12 @@ FAIL=0
 ok()   { printf "  [PASS] %s\n" "$1"; PASS=$((PASS + 1)); }
 fail() { printf "  [FAIL] %s\n" "$1"; FAIL=$((FAIL + 1)); }
 
-echo "=== Luma Pure-ASM Compiler Test Suite ==="
+printf "Running Luma compiler tests\n\n"
+SECONDS=0
 
 # 1. Compiler binary must be static with no dynamic dependencies
 if readelf -d "$LUMA" 2>&1 | grep -q "There is no dynamic section"; then
-    ok "Compiler binary is pure static ASM (zero libc/dynamic deps)"
+    ok "Linux compiler has no dynamic dependencies"
 else
     fail "Compiler binary has unexpected dynamic dependencies"
 fi
@@ -26,7 +27,7 @@ fi
 VER_OUT="$("$LUMA" --version)"
 VER_FILE="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 if echo "$VER_OUT" | grep -qE "^luma $VER_FILE \(([0-9a-f]{7} )?[0-9]{4}-[0-9]{2}-[0-9]{2}\)$"; then
-    ok "luma --version matches VERSION file ($VER_OUT)"
+    ok "luma --version matches VERSION ($VER_FILE)"
 else
     fail "luma --version unexpected output: $VER_OUT (VERSION=$VER_FILE)"
 fi
@@ -40,7 +41,7 @@ fi
 NOARG_RC=0; "$LUMA" >/dev/null 2>&1 || NOARG_RC=$?
 HELP_RC=0; HELP_OUT="$("$LUMA" help build)" || HELP_RC=$?
 if [ "$NOARG_RC" -eq 2 ] && [ "$HELP_RC" -eq 0 ] && echo "$HELP_OUT" | grep -q "^Usage: luma build"; then
-    ok "luma without arguments exits 2; luma help build prints command help"
+    ok "luma shows build help and exits with status 2 when run without arguments"
 else
     fail "CLI usage handling (no-arg rc=$NOARG_RC, help rc=$HELP_RC)"
 fi
@@ -61,7 +62,7 @@ fi
 # 3. Direct script mode (Python/Node style) — hello.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/hello.lm")"
 if echo "$OUT" | grep -q "Hello from Luma" && echo "$OUT" | grep -q "Answer = 42"; then
-    ok "Direct script execution (luma hello.lm) prints expected output"
+    ok "luma hello.lm prints the expected output"
 else
     fail "Direct script execution mismatch: $OUT"
 fi
@@ -69,7 +70,7 @@ fi
 # 4. Recursion, while loops, arithmetic, functions — fib.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/fib.lm")"
 if echo "$OUT" | grep -q "fib(10) = 55" && echo "$OUT" | grep -q "sum(1..100) = 5050"; then
-    ok "Functions, recursion, while loops, arithmetic (fib.lm -> 55, 5050)"
+    ok "fib.lm computes Fibonacci numbers and a running sum"
 else
     fail "fib.lm mismatch: $OUT"
 fi
@@ -77,7 +78,7 @@ fi
 # 5. Safe + explicit unsafe block + @singleCore — safety_demo.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/safety_demo.lm")"
 if echo "$OUT" | grep -q "Safe computation result = 42" && echo "$OUT" | grep -q "4096"; then
-    ok "Safe-by-default + explicit unsafe { ... } + @singleCore (safety_demo.lm)"
+    ok "safety_demo.lm runs with an unsafe block and @singleCore"
 else
     fail "safety_demo.lm mismatch: $OUT"
 fi
@@ -88,7 +89,7 @@ if echo "$OUT" | grep -q "sum(0..10) = 45" \
    && echo "$OUT" | grep -q "sumOdd(1..=9) = 25" \
    && echo "$OUT" | grep -q "nested(3x4) = 12" \
    && echo "$OUT" | grep -q "evensSkip4 = 16"; then
-    ok "For loops (range ../..=, classic TS for, ++/+=, nested, break/continue)"
+    ok "Range and counting loops support nesting, break and continue"
 else
     fail "loops.lm mismatch:\n$OUT"
 fi
@@ -98,7 +99,7 @@ rm -rf "$TMP/modules_proj"
 cp -r "$ROOT/examples/modules" "$TMP/modules_proj"
 OUT="$(cd "$TMP/modules_proj" && "$LUMA" run 2>&1 | tr '\n' ' ')"
 if [ "$OUT" = "false true 93 13 9 " ]; then
-    ok "Modules example project (export fn, import, nested directories)"
+    ok "Module imports work across nested directories"
 else
     fail "examples/modules mismatch: [$OUT]"
 fi
@@ -108,7 +109,7 @@ OUT="$("$LUMA" build --single-core "$ROOT/examples/scripts/hello.lm" -o "$TMP/he
 SIZE="$(stat -c%s "$TMP/hello_sc")"
 RUN_OUT="$("$TMP/hello_sc")"
 if echo "$OUT" | grep -q "single-core mode" && echo "$RUN_OUT" | grep -q "Answer = 42" && [ "$SIZE" -lt 1024 ]; then
-    ok "CLI --single-core build & native ELF64 (${SIZE} bytes)"
+    ok "--single-core builds an ELF64 executable ($SIZE bytes)"
 else
     fail "CLI --single-core build failed (size=$SIZE, out=$OUT, run=$RUN_OUT)"
 fi
@@ -147,7 +148,7 @@ if echo "$ERR_OUT" | grep -q "error\[E0201\]" \
    && echo "$ERR_OUT" | grep -q "defined at:" \
    && echo "$ERR_OUT" | grep -q "used by: function 'main'" \
    && echo "$ERR_OUT" | grep -q "help / what you can do:"; then
-    ok "Safety E0201 (const immutability) with full rich diagnostic output"
+    ok "E0201 identifies the reassignment of a constant"
 else
     fail "Safety E0201 diagnostic missing required fields:\n$ERR_OUT"
 fi
@@ -155,7 +156,7 @@ fi
 # 9. Memory Safety: unsafe operation outside unsafe block (E0101)
 ERR_OUT="$("$LUMA" check "$ROOT/tests/safety/unsafe_op_fail.lm" 2>&1 || true)"
 if echo "$ERR_OUT" | grep -q "error\[E0101\]" && echo "$ERR_OUT" | grep -q "memory-safe by default"; then
-    ok "Safety E0101 (memWrite outside unsafe block rejected)"
+    ok "E0101 rejects memWrite outside an unsafe block"
 else
     fail "Safety E0101 (memWrite) failed:\n$ERR_OUT"
 fi
@@ -163,7 +164,7 @@ fi
 # 10. Memory Safety: unsafe let accessed outside unsafe block (E0101)
 ERR_OUT="$("$LUMA" check "$ROOT/tests/safety/unsafe_var_fail.lm" 2>&1 || true)"
 if echo "$ERR_OUT" | grep -q "error\[E0101\]" && echo "$ERR_OUT" | grep -q "defined at:"; then
-    ok "Safety E0101 (unsafe let outside unsafe block rejected with defined-at)"
+    ok "E0101 points to the declaration of an unsafe binding"
 else
     fail "Safety E0101 (unsafe let) failed:\n$ERR_OUT"
 fi
@@ -206,7 +207,7 @@ for SRC in "$ROOT"/tests/run/*.lm; do
     MC_RC=0; MC_OUT="$("$LUMA" "$SRC" 2>&1)" || MC_RC=$?
     SC_RC=0; SC_OUT="$("$LUMA" "$SRC" --single-core 2>&1)" || SC_RC=$?
     if [ "$MC_RC" -eq 0 ] && [ "$SC_RC" -eq 0 ] && [ "$MC_OUT" = "$EXPECTED" ] && [ "$SC_OUT" = "$EXPECTED" ]; then
-        ok "run/$NAME: multi-core and single-core output match expected"
+        ok "run/$NAME matches expected output in both modes"
     else
         fail "run/$NAME mismatch (mc rc=$MC_RC, sc rc=$SC_RC) expected=[$EXPECTED] multi=[$MC_OUT] single=[$SC_OUT]"
     fi
@@ -353,7 +354,7 @@ fi
 if readelf -h "$TMP/mini_os.o" | grep -q "REL (Relocatable file)" \
    && readelf -S "$TMP/mini_os.o" | grep -q ".note.GNU-stack" \
    && ! objdump -d "$TMP/mini_os.o" | grep -qw "syscall"; then
-    ok "linux-kernel target emits freestanding ELF64 .o with zero syscalls"
+    ok "linux-kernel emits an ELF64 object without system calls"
 else
     fail "linux-kernel ELF64 .o validation failed"
 fi
@@ -1215,7 +1216,7 @@ PYEOF
     fi
 fi
 
-# 15. Pure-ASM ARM64 (linux-arm64 ELF64) & macOS signed Mach-O 64-bit (macos-arm64, macos-x86_64)
+# 15. ARM64 (linux-arm64 ELF64) & macOS signed Mach-O 64-bit (macos-arm64, macos-x86_64)
 "$LUMA" build --target linux-arm64 "$ROOT/examples/scripts/sort.lm" -o "$TMP/sort_a64" >/dev/null
 if readelf -h "$TMP/sort_a64" | grep -q "AArch64"; then
     ok "linux-arm64 emits valid static AArch64 ELF64 ($(stat -c%s "$TMP/sort_a64") bytes)"
@@ -1459,35 +1460,35 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
 
     "$LUMA" build --target linux-arm64 "$ROOT/tests/run/enums_switch.lm" -o "$TMP/enums_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/enums_a64")" = "$(cat "$ROOT/tests/run/enums_switch.out")" ]; then
-        ok "enum + tagged union + switch suite matches expected output on qemu-aarch64"
+        ok "ARM64 enums, tagged unions and switch statements"
     else
         fail "enum + tagged union + switch suite mismatch on qemu-aarch64"
     fi
 
     "$LUMA" build --target linux-arm64 "$ROOT/tests/run/structs.lm" -o "$TMP/structs_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/structs_a64")" = "$(cat "$ROOT/tests/run/structs.out")" ]; then
-        ok "struct + @packed + nested aggregate suite matches expected output on qemu-aarch64"
+        ok "ARM64 structs, packed fields and nested aggregates"
     else
         fail "struct + @packed + nested aggregate suite mismatch on qemu-aarch64"
     fi
 
     "$LUMA" build --target linux-arm64 "$ROOT/tests/run/optionals_result.lm" -o "$TMP/opt_res_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/opt_res_a64")" = "$(cat "$ROOT/tests/run/optionals_result.out")" ]; then
-        ok "optionals (T?) + narrowing + Result<T, E> + ? + try/catch suite matches on qemu-aarch64"
+        ok "ARM64 optional values, type narrowing and error propagation"
     else
         fail "optionals_result suite mismatch on qemu-aarch64"
     fi
 
     "$LUMA" build --target linux-arm64 "$ROOT/tests/run/strings_mut_struct.lm" -o "$TMP/str_mut_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/str_mut_a64")" = "$(cat "$ROOT/tests/run/strings_mut_struct.out")" ]; then
-        ok "UTF-8 strings + parse/toString + mut struct params suite matches on qemu-aarch64"
+        ok "ARM64 UTF-8 strings, numeric conversions and mutable struct parameters"
     else
         fail "strings_mut_struct suite mismatch on qemu-aarch64"
     fi
 
     "$LUMA" build --target linux-arm64 "$ROOT/tests/run/vec_sb.lm" -o "$TMP/vec_sb_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/vec_sb_a64")" = "$(cat "$ROOT/tests/run/vec_sb.out")" ]; then
-        ok "Vec<T> + StringBuilder + str.split + auto-drop suite matches on qemu-aarch64"
+        ok "ARM64 vector and string operations with automatic cleanup"
     else
         fail "vec_sb suite mismatch on qemu-aarch64"
     fi
@@ -1736,7 +1737,7 @@ FS_X64_OUT="$(LUMA_FSOS_ENV=okval "$TMP/fs_os_x64" one two)"
 FS_X64_EX=0
 "$TMP/fs_os_x64" quit >/dev/null || FS_X64_EX=$?
 if [ "$FS_X64_OUT" = "$FS_EXP" ] && [ "$FS_X64_EX" -eq 42 ]; then
-    ok "fs & os modules (readFile/writeFile/exists/remove/argc/arg/env/nowMs/exit) pass on x86_64"
+    ok "File operations, command-line arguments and environment variables on x86_64"
 else
     fail "fs & os x86_64 mismatch: rc=$FS_X64_EX out=[$FS_X64_OUT]"
 fi
@@ -1748,7 +1749,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     FS_A64_EX=0
     qemu-aarch64 "$TMP/fs_os_a64" quit >/dev/null || FS_A64_EX=$?
     if [ "$FS_A64_OUT" = "$FS_EXP" ] && [ "$FS_A64_EX" -eq 42 ]; then
-        ok "fs & os modules pass identically on qemu-aarch64"
+        ok "File and process operations on ARM64 under QEMU"
     else
         fail "fs & os arm64 mismatch: rc=$FS_A64_EX out=[$FS_A64_OUT]"
     fi
@@ -1822,7 +1823,7 @@ FSE_EXP="$(printf 'isdir:true:false\nisfile:true:false\nfsize:12\nren:false:true
 "$LUMA" build "$TMP/fs_os_ext.lm" -o "$TMP/fs_os_ext_x64" >/dev/null
 FSE_X64_OUT="$(LUMA_EXEC_ENV=env_ok_99 "$TMP/fs_os_ext_x64")"
 if [ "$FSE_X64_OUT" = "$FSE_EXP" ]; then
-    ok "extended fs (mkdir/rmdir/isDir/isFile/fileSize/rename/listDir) & os (pid/sleepMs/cwd/chdir/exec/execOutput) pass on x86_64"
+    ok "Directory operations, file metadata and child processes on x86_64"
 else
     fail "extended fs & os x86_64 mismatch: out=[$FSE_X64_OUT]"
 fi
@@ -1831,7 +1832,7 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     "$LUMA" build --target linux-arm64 "$TMP/fs_os_ext.lm" -o "$TMP/fs_os_ext_a64" >/dev/null
     FSE_A64_OUT="$(LUMA_EXEC_ENV=env_ok_99 qemu-aarch64 "$TMP/fs_os_ext_a64")"
     if [ "$FSE_A64_OUT" = "$FSE_EXP" ]; then
-        ok "extended fs & os modules pass identically on qemu-aarch64"
+        ok "Directory operations, file metadata and child processes on ARM64 under QEMU"
     else
         fail "extended fs & os arm64 mismatch: out=[$FSE_A64_OUT]"
     fi
@@ -1885,7 +1886,7 @@ missing = need - called
 assert not missing, f"missing Win64 IAT calls: {sorted(missing)}"
 PY
 then
-    ok "extended fs & os cross-compile cleanly to macOS ARM64/x86_64 and Windows PE32+ (all 15 new kernel32 IAT calls verified)"
+    ok "File and process APIs compile for macOS and Windows with the expected imports"
 else
     fail "extended fs & os macOS/Windows cross-build verification failed"
 fi
@@ -1968,7 +1969,7 @@ for idx, path in enumerate(sys.argv[1:]):
 PY
 then
     WIN_SZ="$(stat -c%s "$TMP/hello.exe")"
-    ok "windows-x86_64 PE32+ (.exe) verified (hello.exe=${WIN_SZ}B, all 15 kernel32.dll IAT calls incl. VirtualAlloc/VirtualFree + macOS builds)"
+    ok "Windows x64 executable ($WIN_SZ bytes) imports the expected kernel32 functions"
 else
     fail "windows-x86_64 PE32+ verification failed"
 fi
@@ -2034,7 +2035,7 @@ EOF
     "$LUMA" build "$ROOT/examples/scripts/ffi_math.lm" -lm -o "$TMP/ffi_math_bin" >/dev/null
     "$LUMA" check "$ROOT/examples/gui_sdl2/src/main.lm" >/dev/null
     if [ "$FFI042_OUT" = "$FFI042_EXP" ] && "$TMP/ffi_math_bin" | grep -q "hypot(3, 4) = 5"; then
-        ok "v0.4.2 C FFI (xmm0..7 floats, export \"C\" callbacks, addrOf, fnPtr, .bss, -lm/--link & GUI example check)"
+        ok "C interop supports floating-point arguments, callbacks, pointers and native linking"
     else
         fail "v0.4.2 C FFI mismatch: got=[$FFI042_OUT]"
     fi
@@ -2170,7 +2171,7 @@ if echo "$UT_PASS_OUT" | grep -q "test result: ok. 2 passed; 0 failed" \
    && [ "$UT_FAIL_RC" -eq 1 ] \
    && echo "$UT_FAIL_OUT" | grep -q "test secondStillRuns ... ok" \
    && echo "$UT_FAIL_OUT" | grep -q "test result: FAILED. 1 passed; 1 failed"; then
-    ok "luma test discovers @test & test_*, runs isolated per-test processes, and supports assert()"
+    ok "luma test runs each @test and test_* function in a separate process"
 else
     fail "luma test mismatch: pass=[$UT_PASS_OUT] fail_rc=$UT_FAIL_RC fail=[$UT_FAIL_OUT]"
 fi
@@ -2471,7 +2472,7 @@ done
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     "$LUMA" build --target linux-arm64 tests/run/map_set_str.lm -o "$TMP/ms_a64" >/dev/null
     if [ "$(qemu-aarch64 "$TMP/ms_a64")" = "$(cat tests/run/map_set_str.out)" ]; then
-        ok "Map<K, V> + Set<T> + str trim/replace/case + auto-drop suite matches on qemu-aarch64"
+        ok "ARM64 maps, sets, string methods and automatic cleanup"
     else
         fail "Map/Set/str suite mismatch on qemu-aarch64"
     fi
@@ -2600,7 +2601,7 @@ for p in sys.argv[1:]:
     assert len(m["ws2_32.dll"]) == 12
 PY
 then
-    ok "windows-x86_64 'net' module emits valid PE32+ ws2_32.dll IAT (12 WinSock2 imports, HTTP=3584B)"
+    ok "The Windows x64 network example imports 12 Winsock functions"
 else
     fail "windows-x86_64 WinSock2 IAT verification failed"
 fi
@@ -2651,7 +2652,7 @@ EOF
         [ "$TRC" -eq 101 ] || RV32_OK=0
     done
     if [ "$RV32_OK" -eq 1 ]; then
-        ok "riscv32 (RV32IM ELF32) passes hello/fib/loops/sort+slices/asm + div0/OOB/overflow traps live on qemu-riscv32"
+        ok "RISC-V 32 runs the examples and traps division by zero, invalid indices and overflow"
     else
         fail "riscv32 qemu-riscv32 verification failed"
     fi
@@ -2718,7 +2719,7 @@ if command -v qemu-system-arm >/dev/null 2>&1; then
     [ "$CM_GOT" = "$CM_EXP" ] || CM_OK=0
 fi
 if [ "$CM_OK" -eq 1 ]; then
-    ok "arm-cortex-m / pico (Thumb-2 + RP2040 UF2 + embedded project) boots live on qemu-system-arm (lm3s6965evb UART0)"
+    ok "The Cortex-M example boots under QEMU and writes to the serial port"
 else
     fail "arm-cortex-m / pico UF2 or QEMU Cortex-M3 boot verification failed"
 fi
@@ -2786,7 +2787,7 @@ for spec in "x86_64|" "linux-arm64|qemu-aarch64" "linux-arm32|qemu-arm" "linux-x
     [ -x "$TMP/v07_$tgt.bin" ] || V07_IO_OK=0
 done
 if [ "$V07_IO_OK" -eq 1 ]; then
-    ok "fs.readBytes/writeExec + os.argStr + 32-bit linux-x86 & linux-arm32 pass live across all 6 architectures"
+    ok "Binary file operations and os.argStr work on six Linux architectures"
 else
     fail "v0.7.0 binary I/O or 32-bit linux-x86/linux-arm32 live verification failed"
 fi
@@ -2807,12 +2808,12 @@ for tsrc in \
     done
 done
 if [ "$TR32_OK" -eq 1 ]; then
-    ok "32-bit linux-x86 (qemu-i386) and linux-arm32 (qemu-arm) enforce OOB/div0/overflow traps (exit 101)"
+    ok "32-bit Linux on x86 and ARM exits with status 101 on bounds and arithmetic errors"
 else
     fail "32-bit runtime trap check failed"
 fi
 
-# v0.7.0: windows-x86 PE32 (.exe) + >4KB stack probe + sys_win64.s pure-ASM host shim check
+# v0.7.0: windows-x86 PE32 (.exe) + >4KB stack probe + sys_win64.s host shim check
 WIN32_OK=1
 cat > "$TMP/w32_big.lm" <<'EOF'
 import * as fs from "fs";
@@ -2840,7 +2841,7 @@ if command -v as >/dev/null 2>&1; then
     as -64 -I . --defsym HOST_WIN64=1 -o "$TMP/sys_win64.o" compiler/common/sys_win64.s 2>/dev/null || WIN32_OK=0
 fi
 if [ "$WIN32_OK" -eq 1 ]; then
-    ok "windows-x86 PE32 (.exe, 32-bit kernel32 IAT, >4KB stack probe) and pure-ASM sys_win64.s host shim verified"
+    ok "Windows x86 executables use PE32, import kernel32 and probe large stack frames"
 else
     fail "windows-x86 PE32 or sys_win64.s check failed"
 fi
@@ -2942,7 +2943,7 @@ if command -v qemu-arm >/dev/null 2>&1; then
     [ "$WARC" -eq 107 ] || WINARM_OK=0
 fi
 if [ "$WINARM_OK" -eq 1 ]; then
-    ok "windows-arm64 (PE32+ 0xAA64) and windows-arm32 (PE32 0x01C4 Thumb-2, live qemu-arm exit 107) verified"
+    ok "Windows ARM64 and ARM32 executables use the expected PE formats"
 else
     fail "windows-arm64 / windows-arm32 verification failed"
 fi
@@ -3062,14 +3063,14 @@ for fname, chk in [
     assert chk(open(os.path.join(dist, fname), "rb").read()), f"host binary check failed: {fname}"
 PY
 if [ "$SH_OK" -eq 1 ]; then
-    ok "self-hosted Luma compiler builds all 12 native host binaries, runs direct/new/arrays/structs/traps live across 6 Linux archs, verifies macOS SHA-256 + 4 Windows PEs, and completes Stage-2 -> Stage-3 bootstrap"
+    ok "The self-hosted compiler builds for 12 platforms and reproduces itself on Linux"
 else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
 fi
 
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
 if python3 tools/run_examples.py --luma "$LUMA" >/dev/null 2>&1; then
-    ok "all runnable and build-only examples pass via tools/run_examples.py (incl. print/escapes, collections, fs/os, HTTP loopback, modules)"
+    ok "All examples build and the runnable examples produce the expected output"
 else
     fail "tools/run_examples.py failed"
 fi
@@ -3134,10 +3135,10 @@ for ex in [
         assert "48 8d 05 00 00 00 00" not in ln and "4c 8d 05 00 00 00 00" not in ln, f"unpatched RIP lea in {ex}: {ln}"
 PY
 if [ "$WIN_PE_OK" -eq 1 ]; then
-    ok "Windows x86_64 PE32+ static IAT & BSS patch verification passed across print, collections, fs/os, net loopback, and web_gui_counter"
+    ok "Windows x64 examples reference valid import and data addresses"
 else
     fail "Windows x86_64 PE32+ static IAT/BSS verification failed"
 fi
 
-echo "=== Summary: $PASS passed, $FAIL failed ==="
+printf "\nSummary: %d passed, %d failed in %ds\n" "$PASS" "$FAIL" "$SECONDS"
 [ "$FAIL" -eq 0 ]

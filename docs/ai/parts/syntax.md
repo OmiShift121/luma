@@ -19,9 +19,9 @@ Status: v0.8.0. Everything on this page compiles today unless marked **Not suppo
 | `f32` `f64` | IEEE-754 floating-point (x86_64 SSE2, ARM64 FP, RV64FD); float literals default to `f64` and adapt to `f32` |
 | `bool` | `true` / `false` (prints as `true` / `false`) |
 | `str` | immutable UTF-8 NUL-terminated string; supports `.len()`, `==`/`!=`, `+`, bounds-checked `s[i]: u8`, `.slice(a, b)`, `.split(delim): Vec<str>`, `.trim()`, `.replace(from, to)`, `.toUpper()`, `.toLower()`, `.startsWith()`, `.endsWith()`, `.contains()`, `.indexOf(): i64?`, `.toString()` |
-| `Vec<T>` | owned heap-backed growable array (`Vec<T>.new()`, `.push()`, `.pop(): T?`, `.len()`, `.cap()`, `.isEmpty()`, `.clear()`, bounds-checked `v[i]`/`v[i] = x`, `for (const x of v)`, slice coercion to `readonly T[]`/`T[]`, deterministic zero-GC auto-drop at scope exit) |
-| `Map<K, V>` | owned zero-GC hash map (`Map<K, V>.new()` or inferred `Map.new()`, `.set(k, v)`, `.get(k): V?`, `.has(k)`, `.remove(k)`, `.len()`, `.isEmpty()`, `.clear()`, `mut m: Map<K, V>` params, deterministic auto-drop) |
-| `Set<T>` | owned zero-GC hash set (`Set<T>.new()` or inferred `Set.new()`, `.add(v): bool`, `.has(v)`, `.remove(v)`, `.len()`, `.isEmpty()`, `.clear()`, `mut s: Set<T>` params, deterministic auto-drop) |
+| `Vec<T>` | owned heap-backed growable array (`Vec<T>.new()`, `.push()`, `.pop(): T?`, `.len()`, `.cap()`, `.isEmpty()`, `.clear()`, bounds-checked `v[i]`/`v[i] = x`, `for (const x of v)`, slice coercion to `readonly T[]`/`T[]`, automatic cleanup at scope exit) |
+| `Map<K, V>` | owned hash map (`Map<K, V>.new()` or inferred `Map.new()`, `.set(k, v)`, `.get(k): V?`, `.has(k)`, `.remove(k)`, `.len()`, `.isEmpty()`, `.clear()`, `mut m: Map<K, V>` params, deterministic auto-drop) |
+| `Set<T>` | owned hash set (`Set<T>.new()` or inferred `Set.new()`, `.add(v): bool`, `.has(v)`, `.remove(v)`, `.len()`, `.isEmpty()`, `.clear()`, `mut s: Set<T>` params, deterministic auto-drop) |
 | `StringBuilder` | owned mutable UTF-8 string builder (`StringBuilder.new()`, `.append(s)`, `.appendByte(b)`, `.appendInt(n)`, `.len()`, `.isEmpty()`, `.clear()`, `.toString()`, deterministic auto-drop) |
 | `struct` | value-typed record with C-ABI alignment (or `@packed`), `StructName.SIZE`, nested structs & enums, mutable `mut p: StructName` parameters |
 | `enum` | unit enum (64-bit tag, supports `==`/`!=`) or data-carrying tagged union (up to 4 scalar fields per variant) |
@@ -151,7 +151,7 @@ function demo() {
 ```
 - **No implicit `null`**: only `T?` may hold `null` (and `const x = null;` requires a type annotation like `const x: i64? = null;`).
 - **Control-flow narrowing**: `if (p != null)`, `if (p == null) { ... } else { ... }`, early-exit guards (`if (p == null) { return / break / continue / panic(...); }`), `while (p != null)`, and compound `&&` / `||` conditions (`a != null && b != null`, `a == null || b == null`) automatically narrow optional variables to `T`. Reassigning a mutable `let` optional un-narrows it until checked again.
-- **`try { ... } catch (e) { ... }`** is pure zero-cost syntax over `Result<T, E>` + `?` (no hidden exceptions or stack unwinding; works on freestanding/kernel targets). All `?` inside one `try` block must share the same error type `E`, which becomes the type of `e`. Inside a `Result`-returning function without an enclosing `try`, `?` returns `err(e)` directly from the function.
+- **`try { ... } catch (e) { ... }`** is pure syntax for `Result<T, E>` + `?` (no hidden exceptions or stack unwinding; works on freestanding/kernel targets). All `?` inside one `try` block must share the same error type `E`, which becomes the type of `e`. Inside a `Result`-returning function without an enclosing `try`, `?` returns `err(e)` directly from the function.
 - **`panic("msg")`**: prints `error: panic: <msg>` to stderr and exits with code 101 on hosted targets (writes to `ConOut` and aborts on UEFI; emits `ud2` on `linux-kernel`).
 
 ## Functions
@@ -198,7 +198,7 @@ for (let i = 0; i < 10; i += 2) { ... }
 - `ok(v)`, `err(e)`: construct `Result<T, E>` values (typed from context: `return`, typed `const`/`let`, or assignment).
 - `assert(cond: bool [, msg: str])`: panics (exit 101) if `cond` is false; used inside `@test` functions and runtime checks.
 - `panic(msg: str)`: prints `error: panic: <msg>` to stderr and exits 101 (`ud2` on `linux-kernel`).
-- Built-in `"fs"` module (`import * as fs from "fs"`): `readFile(path): Result<str, i64>`, `writeFile(path, data): Result<i64, i64>`, `exists(path): bool`, `remove(path): Result<i64, i64>`, `readLine(): str?`, `mkdir(path): Result<i64, i64>`, `rmdir(path): Result<i64, i64>`, `isDir(path): bool`, `isFile(path): bool`, `fileSize(path): Result<i64, i64>`, `rename(from, to): Result<i64, i64>`, `listDir(path): Vec<str>` (zero libc; Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64).
+- Built-in `"fs"` module (`import * as fs from "fs"`): `readFile(path): Result<str, i64>`, `writeFile(path, data): Result<i64, i64>`, `exists(path): bool`, `remove(path): Result<i64, i64>`, `readLine(): str?`, `mkdir(path): Result<i64, i64>`, `rmdir(path): Result<i64, i64>`, `isDir(path): bool`, `isFile(path): bool`, `fileSize(path): Result<i64, i64>`, `rename(from, to): Result<i64, i64>`, `listDir(path): Vec<str>` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64).
 - Built-in `"os"` module (`import * as os from "os"`): `argc(): i64`, `arg(i: i64): str?`, `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
 - Built-in `"net"` module (`import * as net from "net"` or named `import { ... } from "net"`): `tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv`.
 - `memRead(addr)`, `memWrite(addr, val)`: **unsafe** 64-bit raw memory access.

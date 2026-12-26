@@ -1,8 +1,8 @@
-# Luma Compiler & Language Architecture
+# How the Luma compiler works
 
-## 1. Pure-Assembly Compiler Pipeline
+## 1. From source to executable
 
-Luma's compiler (`compiler/`) is written in x86_64 assembly with no C, Rust, or libc dependencies. It emits machine code and executable formats directly in memory without calling an external assembler or linker.
+The compiler in `compiler/` is written in x86_64 assembly. For a standalone program, it generates the machine code and builds the executable in memory. It calls an external linker when you link native libraries.
 
 ```text
 Source (.lm)

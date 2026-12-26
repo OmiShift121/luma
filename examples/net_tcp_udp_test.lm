@@ -1,4 +1,4 @@
-// Native Zero-Libc TCP + UDP Loopback Test (Linux x86_64/ARM64 & macOS ARM64/x86_64)
+// TCP + UDP Loopback Test (Linux x86_64/ARM64 & macOS ARM64/x86_64)
 import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo, udpRecv } from "net";
 
 function main() {

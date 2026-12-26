@@ -1,10 +1,23 @@
-# luma ![WIP](https://img.shields.io/badge/status-WIP-yellow)
+# Luma
 
-> **Work In Progress** — Luma is in early development (`v0.8.0`, edition `2026`). Syntax, compiler internals, and backends will change. Many features described in the design docs are not implemented yet; see [Current Status](#current-status-v080) and the [roadmap](docs/architecture/roadmap.md).
+Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Empowering humans and machines to build small, fast, and clear software.
+Luma uses the 2026 edition. The language is still in development. See the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
-Luma is a low-level systems programming language with TypeScript-inspired syntax. Its compiler is written in x86_64 assembly (built with GNU `as` and `ld`, no C, Rust, or libc).
+## Usage
+
+From the repository root, build the compiler and run a file.
+
+```sh
+make
+./build/luma examples/scripts/hello.lm
+```
+
+On Linux x86_64, install Make and GNU binutils. On macOS, use the Xcode Command Line Tools. On Windows x64, run Make in the MSYS2 UCRT64 shell. The [getting started guide](docs/human/guide/getting-started.md) covers setup and project creation.
+
+## Reading Luma code
+
+This example sorts an array in place. The function takes a mutable slice, so the caller sees the changes. The loop starts at index 1 because the first element is already sorted.
 
 ```ts
 function insertionSort(xs: i64[]) {
@@ -23,34 +36,42 @@ function main() {
     let data = [5, 3, 8, 1, 9, 2];
     insertionSort(data);
     for (const v of data) { println(v); }
-    println(u8.MAX);   // 255
 }
 ```
 
-## Design Goals
+Use `const` for a binding that stays fixed and `let` for one you change. Here, `key` keeps its value while `j` moves left. The range `1..xs.len()` excludes the upper bound.
 
-- **Assembly compiler**: written in x86_64 assembly, emitting machine code and binary formats directly.
-- **Readable syntax**: TypeScript-style (`function`, `const`/`let`, `T[N]`, `T[]`, `readonly T[]`), intended to be straightforward for both humans and LLMs.
-- **Safe by default**: `const` is immutable and `let` is mutable (both memory-safe); integer overflow, division by zero and out-of-bounds indexing stop the program with a located error; raw memory and hardware access require explicit `unsafe`.
-- **Two CLI workflows**: run a file directly (`luma file.lm`) or use a Cargo-style project (`luma new`, `build`, `run`, `check`, `test`, `fmt`).
-- **Multi-core by default**: the Linux x86_64 backend parallelizes eligible reductions and recursion. Opt out with `--single-core` or `@singleCore`.
-- **Small, freestanding output**: native Linux `x86_64`/`arm64`/`arm32`/`x86`/`riscv64`/`riscv32` ELF, signed macOS `arm64`/`x86_64` Mach-O, standalone Windows `windows-x86_64`/`windows-arm64` PE32+ and `windows-x86`/`windows-arm32` (ARMNT Thumb-2) PE32 (`.exe` with `kernel32.dll` + `ws2_32.dll` IAT), native shared libraries (`--lib` -> `.so`), relocatable ELF64 `.o` (`--obj` / `--target linux-kernel`), `x86_64` & `AArch64` UEFI PE32+ (`.efi` with full `"uefi"` GOP/FS/Memory/Timer/ACPI runtime), ARM Cortex-M Thumb-2 UF2 firmware (`arm-cortex-m`/`pico`), 512-byte MBR boot sectors, and 12 standalone zero-dependency native self-hosted host compiler binaries (`make dist-compilers` -> `build/dist/`, zero C/libc/Docker/Rosetta) today; Xtensa is planned.
-- **Detailed diagnostics**: file, line, column, source highlight, cause, declaration site, enclosing function, and a suggested fix.
+By default, integer overflow, division by zero and out-of-bounds access stop the program and report the source location. Raw memory access requires an `unsafe` block. See the [memory safety guide](docs/human/guide/memory-safety.md) for examples.
 
-## Current Status (v0.8.0)
+## Working with a project
 
-### Working
+```sh
+./build/luma new hello_app
+cd hello_app
+../build/luma check
+../build/luma run
+../build/luma test
+```
+
+`luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
+
+## Current status (v0.8.0)
+
+The full compiler supports functions, structs, enums, fixed arrays, slices and dynamic collections. Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
+
+<details>
+<summary>Language features, tools and compilation targets</summary>
 
 | Area | What exists |
 | :--- | :--- |
 | Comments | `// line`, `/* block */` (not nestable) |
-| Types | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (plus `isize`/`usize`), `f32` `f64` (IEEE-754 SSE2 / ARM64 FP / RV64FD), `bool`, immutable UTF-8 `str` (`.len()`, `==`/`!=`, `+`, bounds-checked `s[i]: u8`, `.slice(a, b)`, `.split(delim): Vec<str>`, `.trim()`, `.replace(from, to)`, `.toUpper()`, `.toLower()`, `.startsWith()`, `.endsWith()`, `.contains()`, `.indexOf(): i64?`), owned heap-backed `Vec<T>`, `Map<K, V>`, `Set<T>`, & `StringBuilder` with zero-GC deterministic auto-drop (`mmap`/`munmap` on Linux/macOS, `VirtualAlloc`/`VirtualFree` on Windows), `struct` (`@packed` & C-ABI layout, `T.SIZE`, nested aggregates, `mut p: Struct` parameters), `enum` (unit + data-carrying tagged unions), optionals `T?` + `null` with TypeScript-style control-flow narrowing, built-in `Result<T, E>` (`ok`/`err`), fixed arrays `T[N]`, slice parameters `readonly T[]` / `T[]`. Type inference with `const`/`let`, `T.MIN` / `T.MAX`, `T.parse(s): Result<T, str>`, `.toString()` / `toString(x)`, `as` casts, lossless implicit integer widening. |
+| Types | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (plus `isize`/`usize`), `f32` `f64` (IEEE-754 SSE2 / ARM64 FP / RV64FD), `bool`, immutable UTF-8 `str` (`.len()`, `==`/`!=`, `+`, bounds-checked `s[i]: u8`, `.slice(a, b)`, `.split(delim): Vec<str>`, `.trim()`, `.replace(from, to)`, `.toUpper()`, `.toLower()`, `.startsWith()`, `.endsWith()`, `.contains()`, `.indexOf(): i64?`), owned heap-backed `Vec<T>`, `Map<K, V>`, `Set<T>`, & `StringBuilder` with automatic cleanup at scope exit (`mmap`/`munmap` on Linux/macOS, `VirtualAlloc`/`VirtualFree` on Windows), `struct` (`@packed` & C-ABI layout, `T.SIZE`, nested aggregates, `mut p: Struct` parameters), `enum` (unit + data-carrying tagged unions), optionals `T?` + `null` with TypeScript-style control-flow narrowing, built-in `Result<T, E>` (`ok`/`err`), fixed arrays `T[N]`, slice parameters `readonly T[]` / `T[]`. Type inference with `const`/`let`, `T.MIN` / `T.MAX`, `T.parse(s): Result<T, str>`, `.toString()` / `toString(x)`, `as` casts, lossless implicit integer widening. |
 | Operators | `+ - * / %` (float `+ - * /`, string `+`), wrapping `+% -% *%`, saturating `+\| -\| *\|`, bitwise `& \| ^ ~ << >>`, comparisons (NaN-safe float, string `==`/`!=`, unit-enum `==`/`!=`, optional `== null` / `!= null`), `&& \|\|` (short-circuit), `!`, nullish coalescing `??` (short-circuit & chainable), postfix `?` propagation, all compound assignments (`+= ... >>=`), `++ --` |
-| Arrays & Collections | Fixed arrays (`[1, 2, 3]`, `[0; 100]`), owned dynamic `Vec<T>` (`Vec<T>.new()`, `.push()`, `.pop(): T?`, `.len()`, `.cap()`, `.isEmpty()`, `.clear()`, bounds-checked `v[i]`/`v[i] = x`, `for (const x of v)`, slice coercion to `readonly T[]`/`T[]`, return-by-move, `mut v: Vec<T>`), owned hash `Map<K, V>` (`new`, `set`, `get(): V?`, `has`, `remove`, `len`, `isEmpty`, `clear`, `mut m`), owned hash `Set<T>` (`new`, `add`, `has`, `remove`, `len`, `isEmpty`, `clear`, `mut s`), owned `StringBuilder` (`.append()`, `.appendByte()`, `.appendInt()`, `.toString()`), zero-GC deterministic auto-drop |
+| Arrays & Collections | Fixed arrays (`[1, 2, 3]`, `[0; 100]`), owned dynamic `Vec<T>` (`Vec<T>.new()`, `.push()`, `.pop(): T?`, `.len()`, `.cap()`, `.isEmpty()`, `.clear()`, bounds-checked `v[i]`/`v[i] = x`, `for (const x of v)`, slice coercion to `readonly T[]`/`T[]`, return-by-move, `mut v: Vec<T>`), owned hash `Map<K, V>` (`new`, `set`, `get(): V?`, `has`, `remove`, `len`, `isEmpty`, `clear`, `mut m`), owned hash `Set<T>` (`new`, `add`, `has`, `remove`, `len`, `isEmpty`, `clear`, `mut s`), owned `StringBuilder` (`.append()`, `.appendByte()`, `.appendInt()`, `.toString()`), automatic cleanup at scope exit |
 | Structs & Enums | `struct Name { field: Type, ... }`, `@packed struct`, out-of-order struct literals, chained `.field` reads & compound mutations, mutable struct parameters (`function f(mut p: Point)` — enforced mutable at call site), unit & tagged-union `enum Name { A, B(T0, T1) }`, value copy semantics, aggregate parameters & `sret` return values |
 | Optionals & Results | explicit `T?` + `null` (no implicit null), narrowing in `if`/`else`/`while`/`&&`/`\|\|` and early-exit guards (`return`/`break`/`continue`/`panic`), short-circuit `??`, built-in `Result<T, E>` with `ok(v)` / `err(e)`, exhaustive `switch` (`case ok(v):` / `case err(e):`), postfix `?` propagation, zero-cost `try { ... } catch (e) { ... }` (no exceptions/unwinding), `assert(cond [, msg])`, `panic("msg")` |
 | Functions | `function` (`fn` alias accepted), typed params (6 argument registers, a slice uses 2, `mut` params by mutable ref) and scalar/struct/enum/optional/Result/`Vec`/`Map`/`Set`/`StringBuilder` return types, recursion, `unsafe function`, `@test` unit tests, implicit `main` for top-level scripts |
-| Modules | one module per file, `export function`, `import { a, b as c } from "./file.lm";`, namespace `import * as ns from ...;`, built-in `"math"` (`sqrt`, `abs` on `f32` and `f64`), zero-libc `"fs"` (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`), `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`), `"net"` (`tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv` — Linux, macOS, & Windows WinSock2 `ws2_32.dll`), and freestanding `"uefi"` (console, key input, GOP framebuffer, file/volume I/O, memory map, ACPI/SMBIOS, ExitBootServices, timers, power/reset) |
+| Modules | one module per file, `export function`, `import { a, b as c } from "./file.lm";`, namespace `import * as ns from ...;`, built-in `"math"` (`sqrt`, `abs` on `f32` and `f64`), `"fs"` (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`), `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`), `"net"` (`tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv` — Linux, macOS, & Windows WinSock2 `ws2_32.dll`), and freestanding `"uefi"` (console, key input, GOP framebuffer, file/volume I/O, memory map, ACPI/SMBIOS, ExitBootServices, timers, power/reset) |
 | Control flow | `if / else if / else`, `switch` (scalars, bools, exhaustive enum & `Result` payload destructuring with `E0404`), `try { ... } catch (e) { ... }`, `while`, C-style `for`, `for (const i of a..b)` and `a..=b`, `for (const v of xs)` (arrays, slices, `Vec<T>`), `break`, `continue`, `return` |
 | Safety | `const` (immutable) and `let` (mutable), `readonly T[]` slices, `mut` param enforcement (`E0201`), `unsafe { }` / `unsafe const` / `unsafe let` / `unsafe function` gates; runtime checks for overflow (ON by default, opt-out via `--no-overflow-checks`), division by zero, shift range and array/`Vec`/string bounds; deterministic auto-drop for owned collection buffers |
 | Builtins | `print`, `println` (ints, floats, bool, str), `toString(x)`, `strEq(a, b)`, `.len()`, `ok(v)`, `err(e)`, `assert(cond [, msg])`, `panic("msg")`, `memRead`/`memWrite` (8/16/32/64, `unsafe`), x86 `inb`/`outb` (`unsafe`), inline `asm("...")` (`unsafe`, x86_64/kernel/ARM64/RISC-V/Cortex-M), `addrOf(x)` & `fnPtr(f)` (`unsafe`) |
@@ -59,9 +80,13 @@ function main() {
 | Native Hosts | The full compiler runs on Linux x86_64, Windows x64 and macOS x86_64. Apple Silicon uses Rosetta for the compiler and defaults to native ARM64 output. The 12 self-hosted binaries implement a smaller language subset. |
 | FFI & GUI | [Windows x64 DLL imports](docs/human/guide/ffi.md#calling-windows-apis) with `extern "kernel32.dll" function` and the Microsoft x64 ABI. Linux x86_64 supports `extern "C"` and `export "C"` (System V AMD64), `.so` libraries via `--lib`, `.o` relocations, CLI linking (`-lSDL2 -lm --link helper.o`) and `[dependencies.native]` in `luma.toml`. Foreign calls require `unsafe`. |
 | Optimizer | x86_64 scalar floating-point expression trees and direct construction of fresh structs, register allocation (leaf + call-free non-leaf), constant folding/propagation, strength reduction, constant div/mod via multiply, tail-recursion & do-while fusion, Linux x86_64 work-stealing pool for pure `for .. of` reductions, binary recursion, divide-and-conquer slice recursion, and multi-worker `net.tcpAccept` loops |
-| Tooling | `luma new/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (pure-ASM comment-preserving formatter with `--check`/`--stdout`/`--stdin`), `luma.toml` (`edition`, `luma_version`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
+| Tooling | `luma new/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), `luma.toml` (`edition`, `luma_version`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
+
+</details>
 
 ### Choosing a target
+
+The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Silicon, it runs under Rosetta and emits ARM64 code by default. The [FFI guide](docs/human/guide/ffi.md) covers Windows DLLs and linking C and Rust libraries on Linux.
 
 All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile five interactive or firmware examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Some filesystem calls in generated Windows programs still use ANSI APIs.
 
@@ -69,7 +94,7 @@ The 32-bit backends use word-sized arithmetic and have limited library coverage.
 
 On x86_64 and ARM64, immutable strings created by the string allocator remain valid until exit. This prevents old strings and map keys from changing when the allocator fills. Memory usage grows with allocations. Reuse a `StringBuilder` and limit conversions to `str` in long-lived processes. [Storage and concurrency details](docs/architecture/memory-safety.md).
 
-### Not implemented yet
+### Planned features
 
 - `char`, returning fixed arrays, nested fixed arrays
 - Ownership/borrowing beyond slices, `mut` params, and `Vec`/`Map`/`Set`/`StringBuilder` auto-drop (see [docs/architecture/memory-safety.md](docs/architecture/memory-safety.md))
@@ -77,6 +102,8 @@ On x86_64 and ARM64, immutable strings created by the string allocator remain va
 - Xtensa (ESP32) and PowerPC backends
 
 ## Performance
+
+On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
 
 These medians come from one AMD Ryzen 9 5950X (16 cores, 32 threads) running Linux x86_64. The command was `python3 bench/compare/run_all.py -n 7 --http-reqs 5000`. The suite checks output and uses GCC 16.2, Rust 1.99.1, Go 1.27.4 and Python 3.14.10. Python uses fewer samples on the slow workloads.
 
@@ -93,40 +120,27 @@ The checked Luma builds keep overflow and bounds checks enabled. The optimized C
 
 For a portable CLI comparison, run `python3 bench/compare/logs/run.py -n 40`. On this machine the 60,000-byte log summary took 0.353 ms in Luma, 0.502 ms in C and 0.676 ms in Rust. Times include startup, file I/O, parsing and output. See [benchmark methodology and tradeoffs](bench/compare/README.md).
 
-## Usage
+## Building and testing the compiler
 
-```bash
-# Build the compiler (requires GNU as and ld)
-make
+Run these commands from the repository root. The [bare-metal guide](docs/human/guide/baremetal-and-mbr.md) explains how to run the firmware examples.
 
-# Run a single file directly
-./build/luma examples/scripts/hello.lm
-
-# Create and run a project
-./build/luma new hello_app
-cd hello_app && ../build/luma run
-
-# Build the 512-byte MBR boot sector and UEFI .efi examples
-make mbr-demo
-make uefi-demo
-make uefi-arm64-demo
-
-# Build all 12 native host compiler binaries (64-bit & 32-bit Linux/macOS/Windows) into build/dist/
-make dist-compilers
-
-# Run tests and benchmarks
-make test
-make bench
+```sh
+make test             # Run the compiler tests
+make bench            # Measure compile time and executable size
+make mbr-demo         # Build a 512-byte BIOS boot sector
+make uefi-demo        # Build the x86_64 UEFI example
+make uefi-arm64-demo  # Build the ARM64 UEFI example
+make dist-compilers   # Build the self-hosted compilers in build/dist/
 ```
 
 ## Layout
 
-- `compiler/` — pure-ASM compiler implementation (frontend, sema, diagnostics, optimizer, 18+ target backends, Linux/macOS/Win64 host shims, CLI).
-- `compiler_selfhost/` — standalone self-hosted Luma compiler cross-compiled into zero-dependency native host binaries for all 12 platforms (`make dist-compilers`).
-- `std/` — placeholders for the planned standard library (`core`, `sync`, `ffi`, `targets`).
-- `docs/` — `human/` (guides, website, playground), `ai/` (LLM reference), `architecture/` (design).
-- `templates/` — templates for `luma new` (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`). All 6 templates build today.
-- `examples/` — scripts and bare-metal examples.
-- `tests/`, `bench/`, `tools/` — test suite, benchmarks, and QEMU helper scripts.
+- `compiler/` contains the optimizing compiler, written in x86_64 assembly. The [architecture overview](docs/architecture/overview.md) follows a file from source to machine code.
+- `compiler_selfhost/` contains a smaller compiler written in Luma.
+- `std/` contains the standard library, including [integer sorting](std/core/sort.lm).
+- `docs/` contains the guides, website, reference material and design notes.
+- `templates/` contains the project templates used by `luma new`.
+- `examples/` contains scripts, projects and firmware examples.
+- `tests/`, `bench/` and `tools/` contain tests, benchmarks and development tools.
 
-The version is defined in [VERSION](VERSION).
+The compiler reads its version from [VERSION](VERSION).

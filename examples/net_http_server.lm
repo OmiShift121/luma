@@ -1,4 +1,4 @@
-// Native Zero-Libc HTTP/1.1 Server written in Luma (Linux x86_64/ARM64 & macOS ARM64/x86_64)
+// HTTP/1.1 Server written in Luma (Linux x86_64/ARM64 & macOS ARM64/x86_64)
 // Run:    ./build/luma examples/net_http_server.lm
 // Test:   curl -i http://127.0.0.1:8080/
 import * as net from "net";

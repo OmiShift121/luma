@@ -1,6 +1,6 @@
 # Memory Safety in Luma
 
-Every variable in Luma is **memory-safe by default** (checked arithmetic, checked shifts, bounds-checked arrays/slices). Use `const` for immutable bindings and `let` for mutable bindings, just like TypeScript:
+Use `const` when a binding should stay fixed. Use `let` when you need to change it.
 
 ```ts
 const num = 1;    // Safe and immutable
@@ -8,7 +8,7 @@ let x = 1;        // Safe and mutable
 x = x + 1;        // OK
 ```
 
-If you accidentally reassign `num` or write through a `readonly T[]` slice, Luma stops compilation with a clear, actionable diagnostic showing the exact line, where `num` was defined, which function used it, and how to fix it.
+The compiler rejects assignments to `num` and writes through a `readonly T[]` slice. If you need to change `num`, declare it with `let`.
 
 ## Opting into `unsafe`
 When talking directly to hardware registers, VGA video memory, kernel pointers, or C/Rust `.so`/`.dll` libraries, opt in explicitly:

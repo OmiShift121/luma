@@ -1,7 +1,7 @@
-// Single-file direct script mode (Python/Node style):
+// Run this file from the repository root.
 //   ./build/luma examples/scripts/hello.lm
 
-const greeting = "Hello from Luma (pure-ASM compiler)!";
+const greeting = "Hello from Luma!";
 const answer = 20 + 22;
 
 println(greeting);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cross-platform example compiler & runtime verifier (Linux, macOS, Windows).
 
-Compiles every runnable Luma example using the full pure-ASM compiler (checking
+Compiles every runnable Luma example using the full compiler (checking
 `luma check`, `luma build` + executing the built native binary, and direct
 `luma <file.lm>` run mode), and verifies exact expected stdout + exit code 0.
 Also build-verifies interactive/bare-metal examples so they never regress.
@@ -26,7 +26,7 @@ def norm_lines(raw: bytes) -> str:
 RUNNABLE_EXAMPLES = [
     (
         "examples/scripts/hello.lm",
-        "Hello from Luma (pure-ASM compiler)!\nAnswer = 42\n",
+        "Hello from Luma!\nAnswer = 42\n",
     ),
     (
         "examples/scripts/fib.lm",

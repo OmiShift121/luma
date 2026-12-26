@@ -77,7 +77,7 @@
       } else {
         outEl.className = '';
         outEl.textContent =
-          `OK — Static safety checks passed!\nTarget: ${target}\nConcurrency: ${cores}\n\nRun locally with the pure-ASM Luma compiler:\n  ./build/luma program.lm` +
+          `The preview found no issues.\nTarget: ${target}\nConcurrency: ${cores}\n\nRun the file locally with Luma.\n  ./build/luma program.lm` +
           (target.startsWith('mbr') ? '\n  ./build/luma build --target mbr program.lm -o boot.bin' : '');
       }
     }
