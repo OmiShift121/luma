@@ -245,6 +245,16 @@ luma_entry:
     test eax, eax
     jnz .Lexit_fail
 
+    # A source @target can change the platform after argument processing.
+    lea rax, [rip + .Ldef_out]
+    cmp qword ptr [rip + m_out_file], rax
+    jne .Lcb_mode
+    call target_is_windows
+    test eax, eax
+    jz .Lcb_mode
+    lea rax, [rip + .Ldef_out_exe]
+    mov qword ptr [rip + m_out_file], rax
+.Lcb_mode:
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -331,20 +341,21 @@ luma_entry:
     call parse_common_flags
     cmp qword ptr [rip + m_in_file], 0
     jne .Lct_run_file
-    # Project mode: try src/main.lm (or tests/basic.lm if src/main.lm has 0 tests)
+    # Prefer the project's test file, falling back to src/main.lm.
     call project_load_manifest
     cmp rax, -2
     je .Lexit_fail
     test eax, eax
     js .Lct_no_proj
     call merge_proj_link_args
-    lea rax, [rip + .Ldef_test_lm]
-    mov rdi, rax
-    mov rsi, qword ptr [rip + g_src_buf]
-    mov edx, 64
-    call read_entire_file
+    lea rdi, [rip + .Ldef_test_lm]
+    mov esi, O_RDONLY
+    xor edx, edx
+    call sys_open
     test rax, rax
     js 1f
+    mov rdi, rax
+    call sys_close
     lea rax, [rip + .Ldef_test_lm]
     mov qword ptr [rip + m_in_file], rax
     jmp .Lct_run_file
@@ -1280,6 +1291,7 @@ SEC_RODATA
 
 .Ldef_main_lm:  .asciz "src/main.lm"
 .Ldef_out:      .asciz "a.out"
+.Ldef_out_exe:  .asciz "a.exe"
 .Ldef_out_o:    .asciz "a.o"
 
 .Lf_vv1:        .asciz "-vV"
@@ -1355,12 +1367,12 @@ SEC_RODATA
     .ascii "Usage: luma build [options] [FILE]\n\n"
     .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
     .ascii "Options:\n"
-    .ascii "    -o <path>          output file (default: a.out, a.o with --obj, libluma.so with --lib)\n"
+    .ascii "    -o <path>          output file (default: a.exe for Windows, a.out for Unix, a.o with --obj, libluma.so with --lib)\n"
     .ascii "    --obj, -c          emit relocatable ELF64 .o for linking with C/system libraries\n"
     .ascii "    --lib              build a native shared library (.so) exporting 'export \"C\"' symbols\n"
     .ascii "    --release            smaller binary; runtime errors name the function, not the line\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
-    .ascii "    --target <target>    x86_64 (default), linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
+    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .asciz "    -j 1                 same as --single-core\n"
 
@@ -1424,7 +1436,7 @@ SEC_RODATA
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
 .Lerr_wout:     .asciz "error: failed to write output binary file\n"
 .Lerr_oom:      .asciz "fatal: mmap arena allocation failed\n"
-.Lerr_run_nonhost: .asciz "error[E0501]: cannot directly execute non-host bare-metal target on Linux\n  caused by: target produces bare-metal/firmware machine code (e.g. MBR or UEFI .efi) rather than a Linux ELF64 binary\n  help / what you can do: use 'luma build --target mbr -o boot.bin' or '--target uefi -o app.efi' and boot it with QEMU\n"
+.Lerr_run_nonhost: .asciz "error[E0501]: cannot run this target on the current host\n  help / what you can do: check the target in luma.toml or use 'luma build' to cross-compile\n"
 
 .Lb_ok1:        .asciz "Compiled -> "
 .Lb_ok2:        .asciz " ("
