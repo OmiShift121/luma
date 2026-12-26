@@ -558,6 +558,8 @@ SEC_RODATA
 .Lpe_ws_9:      .asciz "sendto"
 .Lpe_ws_10:     .asciz "recvfrom"
 .Lpe_ws_11:     .asciz "setsockopt"
+
+SEC_RELRO
 .p2align 3
 .Lpe_k32_names:
     .quad .Lpe_fn_0, .Lpe_fn_1, .Lpe_fn_2, .Lpe_fn_3
