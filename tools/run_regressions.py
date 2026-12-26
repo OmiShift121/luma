@@ -20,7 +20,7 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "overflow_counter", "overflow_fold", "overflow_fold_add",
          "index_local_string", "index_string_range", "index_string_alias",
          "index_vec_rhs", "overflow_shift_product", "overflow_decimal",
-         "index_vec_sum", "overflow_vec_sum", "overflow_vec_sum32")
+         "index_vec_sum", "overflow_vec_sum", "overflow_vec_sum32", "overflow_vec_append")
 
 
 def check_new_project(luma, root):

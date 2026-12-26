@@ -4134,6 +4134,141 @@ cg_try_vec_sum:
     add rax, rdx
 .Lvs_end:
 
+# After the range guard, carry a local vector's header in rdi and its
+# length in rsi when the entire body is one push of a scalar expression.
+# cg_spec_ok allows only expressions that preserve both registers, as for
+# conditional moves. In particular the item cannot observe the length.
+# Return one after emitting the loop, zero to use the ordinary body.
+cg_try_vec_append:
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lva_no
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lva_no
+    mov rdx, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [r12 + NODE_OFF_C]
+    shl rax, NODE_SHIFT; add rax, rdx
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lva_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    cmp rax, -1; je .Lva_no
+    shl rax, NODE_SHIFT; add rax, rdx
+    cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Lva_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT; jne .Lva_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, rdx
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_METHOD; jne .Lva_no
+    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_VEC_PUSH; jne .Lva_no
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, rdx
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lva_no
+    mov ecx, dword ptr [rcx + NODE_OFF_SYM]
+    cmp ecx, CG_MAX_VARS; jae .Lva_no
+    lea r8, [rip + cg_var_addr]
+    cmp byte ptr [r8 + rcx], 0; jne .Lva_no
+    mov r8, qword ptr [rip + cg_cur_vmeta]
+    test dword ptr [r8 + rcx * 4], VMETA_BYREF; jnz .Lva_no
+    push rbx
+    push r13
+    push r14
+    mov rbx, rax
+    mov r13d, ecx
+    mov edi, dword ptr [rbx + NODE_OFF_AUX]
+    call ty_is_int
+    test eax, eax; jz .Lva_reject
+    mov rdi, qword ptr [rbx + NODE_OFF_B]
+    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CAST; jne 1f
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lva_reject
+    # The width-specific store already truncates an i64 to the element type.
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    cmp ecx, dword ptr [rbx + NODE_OFF_AUX]; jne .Lva_reject
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+1:  mov r14, rdi
+    mov qword ptr [rip + cg_spec_budget], 12
+    call cg_spec_ok
+    test eax, eax; jz .Lva_reject
+
+    mov edi, r13d; call cg_get_var_loc
+    mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
+    mov edi, 0x08778B48; call emit_u32      # mov rsi, [rdi + 8]
+    call cg_align_loop
+    mov r13, qword ptr [rip + g_code_len]
+    push qword ptr [rip + cg_fact_n]
+    mov rdi, r12; call cg_range_loop_facts
+    mov rdi, r14; call cg_emit_expr
+    pop rdi; call cg_fact_undo
+    mov eax, dword ptr [rbx + NODE_OFF_AUX]
+    lea rcx, [rip + g_ty_size]
+    movzx ebx, byte ptr [rcx + rax]
+    lea rdi, [rip + .Lva_check]; mov esi, .Lva_ready - .Lva_check; call emit_bytes
+    mov r14, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lva_ready]; mov esi, .Lva_store - .Lva_ready; call emit_bytes
+    bsf eax, ebx
+    lea rdi, [rip + .Lva_store]
+    lea rdi, [rdi + rax * 4]
+    mov esi, 3
+    and eax, 1; add esi, eax
+    call emit_bytes
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xFF; call emit_u8
+    mov edi, 0xC6; call emit_u8             # inc rsi
+    call .Lfr_step
+    lea rdi, [rip + .Lva_publish]; mov esi, .Lva_grow - .Lva_publish; call emit_bytes
+    # Only the store, step and exit separate the short branch from growth.
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, r14
+    mov rdx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rdx + r14 - 1], al
+    lea rdi, [rip + .Lva_grow]; mov esi, .Lva_size - .Lva_grow; call emit_bytes
+    mov edi, ebx; call emit_u32
+    mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
+    lea rdi, [rip + .Lva_reload]; mov esi, .Lva_restart - .Lva_reload; call emit_bytes
+    lea rdi, [r14 - 4]
+    sub rdi, qword ptr [rip + g_code_len]
+    call emit_u32
+    mov eax, 1
+    pop r14
+    pop r13
+    pop rbx
+    ret
+.Lva_reject:
+    pop r14
+    pop r13
+    pop rbx
+.Lva_no:
+    xor eax, eax
+    ret
+.Lva_check:
+    cmp rsi, qword ptr [rdi + 16]
+    .byte 0x73, 0                           # jae grow
+.Lva_ready:
+    mov rdx, qword ptr [rdi]
+.Lva_store:                                 # 4-byte slots indexed by log2(element size)
+    mov byte ptr [rdx + rsi], al
+    nop
+    mov word ptr [rdx + rsi * 2], ax
+    mov dword ptr [rdx + rsi * 4], eax
+    nop
+    mov qword ptr [rdx + rsi * 8], rax
+.Lva_publish:
+    mov qword ptr [rdi + 8], rsi
+    jmp .Lva_done
+.Lva_grow:
+    mov qword ptr [rdi + 8], rsi           # publish length before a possible relocation
+    push rdi
+    push rax
+    inc rsi
+    .byte 0xBA                              # mov edx, element size
+.Lva_size:
+    .long 0
+    .byte 0xE8
+    .long 0
+.Lva_reload:
+    pop rax
+    pop rdi
+    mov rsi, qword ptr [rdi + 8]
+    .byte 0xE9                              # jmp ready
+.Lva_restart:
+    .long 0
+.Lva_done:
+
 # cg_fr_is_zero_fill(rdi=NODE_FOR_RANGE ptr) -> eax = 1 if `for (i of 0..[=]end) { s[i] = 0; }`
 # on a 1-byte or 8-byte slice/array (rdx = s0 ptr, ecx = elem_size 1 or 8)
 cg_fr_is_zero_fill:
@@ -12608,6 +12743,8 @@ cg_try_construct:
     xor edi, edi; call emit_u32
     call cg_try_vec_sum
     test eax, eax; jnz .Lcs_loop_exit
+    call cg_try_vec_append
+    test eax, eax; jnz .Lcs_loop_exit
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
 
@@ -12625,6 +12762,9 @@ cg_try_construct:
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
+    call .Lfr_step
+    jmp .Lcs_loop_exit
+.Lfr_step:
     # Increment `i` by 1 (in-register `add r_i, 1` or `[rbp+off] += 1`)
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_get_var_loc
@@ -12648,8 +12788,7 @@ cg_try_construct:
     jz 1f
     mov edi, 0xE                            # jle
 1:  mov rsi, r13
-    call cg_emit_jcc_back
-    jmp .Lcs_loop_exit
+    jmp cg_emit_jcc_back
 
 # --- Default Multi-Core Parallel `for (let i of start..[=]end)` Reduction ---
 .Lcs_for_range_par:

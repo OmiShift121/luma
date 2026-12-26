@@ -9,7 +9,36 @@ function appendPairs(mut xs: Vec<i16>, n: i64) {
     }
 }
 
+function fill(count: i64, seed: i64) {
+    let a = Vec<i64>.new();
+    let b = Vec<i32>.new();
+    let c = Vec<i16>.new();
+    let d = Vec<u8>.new();
+    a.push(-1);
+    for (const i of 0..count) { a.push((i ^ seed) + seed); }
+    for (const i of 0..count) { b.push((i * seed - 13) as i32); }
+    for (const i of 1..=count) { c.push((i - 1) as i16); }
+    for (const i of 0..count) { d.push((i % 251) as u8); }
+    assert(a.len() == count + 1 && a[0] == -1);
+    assert(b.len() == count && c.len() == count && d.len() == count);
+    for (const i of 0..count) {
+        assert(a[i + 1] == (i ^ seed) + seed);
+        assert(b[i] == (i * seed - 13) as i32);
+        assert(c[i] == i as i16);
+        assert(d[i] == (i % 251) as u8);
+    }
+    // A length read in the item must see every prior push.
+    for (const i of 0..7) { a.push(a.len()); }
+    assert(a[count + 7] == count + 7);
+    a.clear();
+    for (const i of 0..count) { a.push(i); }
+    assert(a.len() == count);
+}
+
 function main() {
+    fill(0, 9);
+    fill(1, -5);
+    fill(65539, 73);
     let bytes = Vec<u8>.new();
     let words = Vec<i16>.new();
     let ints = Vec<i32>.new();
