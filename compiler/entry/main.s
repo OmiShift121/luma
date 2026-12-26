@@ -222,7 +222,8 @@ luma_entry:
 .Lcmd_build:
     mov edi, 2
     call parse_common_flags
-    call resolve_input_and_output
+    mov r12, qword ptr [rip + m_in_file]    # NULL for a project build
+    call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
     # Native linking mode (-l / -L / --link): compile to ELF64 .o then invoke host `cc`
@@ -230,6 +231,8 @@ luma_entry:
     je .Lcb_direct
     cmp qword ptr [rip + m_cli_target], TARGET_OBJ
     je .Lcb_direct
+    mov rdi, r12
+    call resolve_output
     mov qword ptr [rip + g_target], TARGET_OBJ
     call compile_pipeline
     test eax, eax
@@ -245,16 +248,9 @@ luma_entry:
     test eax, eax
     jnz .Lexit_fail
 
-    # A source @target can change the platform after argument processing.
-    lea rax, [rip + .Ldef_out]
-    cmp qword ptr [rip + m_out_file], rax
-    jne .Lcb_mode
-    call target_is_windows
-    test eax, eax
-    jz .Lcb_mode
-    lea rax, [rip + .Ldef_out_exe]
-    mov qword ptr [rip + m_out_file], rax
-.Lcb_mode:
+    # Resolve the default extension after processing any source @target.
+    mov rdi, r12
+    call resolve_output
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -920,66 +916,34 @@ resolve_input_only:
     mov eax, 1
     ret
 
-# resolve_input_and_output() -> resolves both m_in_file and m_out_file
-resolve_input_and_output:
-    push rbx
-    mov ebx, 0              # 1 if in project mode
-    cmp qword ptr [rip + m_in_file], 0
-    jne .Lriao_chk_out
-    call project_load_manifest
-    cmp rax, -2
-    je .Lriao_ver_err
-    test eax, eax
-    js .Lriao_err
-    call merge_proj_link_args
-    mov ebx, 1
-    lea rax, [rip + .Ldef_main_lm]
-    mov qword ptr [rip + m_in_file], rax
-.Lriao_chk_out:
-    # Apply CLI target override before picking extension
-    mov rax, qword ptr [rip + m_cli_target]
-    cmp rax, -1
-    je .Lriao_out_chk2
-    mov qword ptr [rip + g_target], rax
-.Lriao_out_chk2:
+# resolve_output(rdi=explicit input path or NULL for project mode)
+resolve_output:
     cmp qword ptr [rip + m_out_file], 0
-    jne .Lriao_ok
-    test ebx, ebx
-    jz .Lriao_def_out
+    jne .Lro_done
+    test rdi, rdi
+    jnz .Lro_standalone
     call project_prepare_outpath
-    mov qword ptr [rip + m_out_file], rax
-    jmp .Lriao_ok
-.Lriao_def_out:
-    lea rax, [rip + .Ldef_out]
-    cmp qword ptr [rip + m_build_lib], 0
-    jne .Lriao_def_so
-    cmp qword ptr [rip + g_target], TARGET_ARM_CM
-    je .Lriao_def_uf2
-    cmp qword ptr [rip + g_target], TARGET_OBJ
-    je .Lriao_def_obj
-    cmp qword ptr [rip + g_target], TARGET_KERNEL
-    jne .Lriao_set_def
-.Lriao_def_obj:
-    lea rax, [rip + .Ldef_out_o]
-    jmp .Lriao_set_def
-.Lriao_def_uf2:
-    lea rax, [rip + .Ldef_out_uf2]
-    jmp .Lriao_set_def
-.Lriao_def_so:
+    jmp .Lro_set
+.Lro_standalone:
     lea rax, [rip + .Ldef_out_so]
-.Lriao_set_def:
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Lro_set
+    lea rax, [rip + .Ldef_out_uf2]
+    cmp qword ptr [rip + g_target], TARGET_ARM_CM
+    je .Lro_set
+    lea rax, [rip + .Ldef_out_o]
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    je .Lro_set
+    cmp qword ptr [rip + g_target], TARGET_KERNEL
+    je .Lro_set
+    call target_is_windows
+    test eax, eax
+    lea rax, [rip + .Ldef_out_exe]
+    jnz .Lro_set
+    lea rax, [rip + .Ldef_out]
+.Lro_set:
     mov qword ptr [rip + m_out_file], rax
-.Lriao_ok:
-    xor eax, eax
-    pop rbx
-    ret
-.Lriao_err:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_no_input]
-    call write_cstr
-.Lriao_ver_err:
-    mov eax, 1
-    pop rbx
+.Lro_done:
     ret
 
 # run_frontend_and_sema() -> loads file, runs lexer, parser, sema, opt
@@ -1003,12 +967,6 @@ run_frontend_and_sema:
     cmp qword ptr [rip + g_err_count], 0
     jne .Lrfs_err
 
-    # Re-apply explicit CLI --target override if user specified one
-    mov rax, qword ptr [rip + m_cli_target]
-    cmp rax, -1
-    je .Lrfs_ok
-    mov qword ptr [rip + g_target], rax
-.Lrfs_ok:
     xor eax, eax
     pop rbx
     ret
@@ -1023,14 +981,10 @@ run_frontend_and_sema:
     ret
 
 sema_and_opt_worker:
+    mov rdi, qword ptr [rip + m_cli_target]
     call sema_run
     test rax, rax
     jnz .Lsow_done
-    mov rax, qword ptr [rip + m_cli_target]
-    cmp rax, -1
-    je .Lsow_opt
-    mov qword ptr [rip + g_target], rax
-.Lsow_opt:
     call opt_run
 .Lsow_done:
     ret
@@ -1378,7 +1332,7 @@ SEC_RODATA
 
 .Lhelp_run:
     .ascii "Usage: luma run [options] [FILE]\n\n"
-    .ascii "Compile FILE, or the project in the current directory, and run it from memory.\n"
+    .ascii "Compile FILE, or the project in the current directory, and run it.\n"
     .ascii "`luma FILE` does the same.\n\n"
     .ascii "Options:\n"
     .ascii "    --release            same code as `luma build --release`\n"
