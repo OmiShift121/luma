@@ -1,0 +1,28 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function main() {
+    let buf: u8[4] = [1; 4];
+    const path = os.argStr(1);
+    const op = os.argStr(2);
+    if (op == "read") {
+        switch (fs.readFile(path)) {
+            case ok(_): { panic("unexpected readFile success: " + path); }
+            case err(e): { assert(e > 0); }
+        }
+        const n = fs.readBytes(path, buf);
+        if (n >= 0) { panic("readBytes(" + path + ") returned " + n.toString()); }
+    } else {
+        switch (fs.writeFile(path, "fail")) {
+            case ok(_): { panic("unexpected writeFile success: " + path); }
+            case err(e): { assert(e > 0); }
+        }
+        if (op == "partial") {
+            assert(fs.writeBytes("short-bytes", buf, 4) < 0);
+            assert(fs.writeExec("short-exec", buf, 4) < 0);
+        } else {
+            assert(fs.writeBytes(path, buf, 4) < 0);
+            assert(fs.writeExec(path, buf, 4) < 0);
+        }
+    }
+}
