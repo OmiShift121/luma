@@ -16610,6 +16610,15 @@ cg_known_cstr_len:
     mov eax, -1
     ret
 .Lcc_net_dynamic:
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne 1f
+    # The hosted length helper scans aligned blocks up to the first NUL.
+    # It preserves the payload in rsi and the send flags in r10.
+    mov edi, 0xF7894857; call emit_u32      # push rdi; mov rdi, rsi
+    mov edi, HELPER_STR_LEN; xor esi, esi; call emit_call_helper
+    mov edi, 0x5FC28948; call emit_u32      # mov rdx, rax; pop rdi
+    jmp .Lcc_net_call
+1:
     mov edi, 0x83; call emit_u8             # or edx, -1
     mov edi, 0xCA; call emit_u8
     mov edi, 0xFF; call emit_u8
@@ -24415,27 +24424,38 @@ X64_FS_HELPERS .Lmac, 1
 .L\pfx\()_tc_end:
 
 .L\pfx\()_sn_start:
+    .if \is_mac
     cmp edx, -1; jne 2f
     mov r8, rdi; mov rdi, rsi; xor eax, eax; mov rcx, -1
     repne scasb
     not rcx; dec rcx; mov rdx, rcx
     mov rdi, r8
-2:  xor eax, eax
+2:
+    .endif
+    xor eax, eax
     test rdx, rdx; jz 6f
     .if \is_mac
         push r12; mov r12, rdx              # Darwin can return a second result in rdx
+        push rsi
     .else
-        # r10d holds the send flags supplied by the call site.
+        # Linux sends the whole payload in one call in the common case.
+        # Keep r10d (MSG_NOSIGNAL and possibly MSG_MORE) on every retry.
         xor r8d, r8d; xor r9d, r9d
+1:      mov eax, 44
+        syscall
+        cmp rax, rdx; je 6f
+        cmp rax, -4; je 1b
+        test rax, rax; jle 6f
+        push rsi
+        jmp 5f
     .endif
-    push rsi
 3:  .if \is_mac
         mov rdx, r12
     .endif
     X64_NET_SYS \is_mac, 44, 4             # Linux sendto, Darwin write
     cmp rax, -4; je 3b                     # EINTR
     test rax, rax; jle 4f
-    add rsi, rax
+5:  add rsi, rax
     .if \is_mac
         sub r12, rax
     .else
