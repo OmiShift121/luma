@@ -2199,6 +2199,50 @@ else
     fail "luma fmt failed: rc1=$FMT_RC1 rc2=$FMT_RC2 got=[$(cat "$TMP/fmt_raw.lm")] stdin=[$FMT_STDIN]"
 fi
 
+# Mode flags apply to every path, even when they follow an input file.
+printf 'let a=1;\n' > "$TMP/fmt_a.lm"
+printf 'let b=2;\n' > "$TMP/fmt_b.lm"
+cp "$TMP/fmt_a.lm" "$TMP/fmt_a.orig"
+cp "$TMP/fmt_b.lm" "$TMP/fmt_b.orig"
+rc=0
+"$LUMA" fmt "$TMP/fmt_a.lm" --check "$TMP/fmt_b.lm" 2>"$TMP/fmt.err" || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "needs formatting: $TMP/fmt_a.lm" "$TMP/fmt.err" \
+   && grep -qF "needs formatting: $TMP/fmt_b.lm" "$TMP/fmt.err" \
+   && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm" && cmp -s "$TMP/fmt_b.orig" "$TMP/fmt_b.lm"; then
+    ok "luma fmt --check reports all changed files without writing them"
+else
+    fail "luma fmt --check with interleaved file arguments"
+fi
+if "$LUMA" fmt "$TMP/fmt_a.lm" "$TMP/fmt_b.lm" --stdout > "$TMP/fmt.out" \
+   && printf 'let a = 1;\nlet b = 2;\n' | cmp -s - "$TMP/fmt.out" \
+   && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm" && cmp -s "$TMP/fmt_b.orig" "$TMP/fmt_b.lm"; then
+    ok "luma fmt --stdout prints files in order without modifying them"
+else
+    fail "luma fmt with trailing --stdout"
+fi
+for flags in "--bogus" "--stdin" "--check --stdout" "--stdin --check"; do
+    cp "$TMP/fmt_a.orig" "$TMP/fmt_a.lm"
+    read -ra opts <<< "$flags"
+    rc=0
+    "$LUMA" fmt "$TMP/fmt_a.lm" "${opts[@]}" </dev/null >"$TMP/fmt.out" 2>"$TMP/fmt.err" || rc=$?
+    if [ "$rc" -eq 2 ] && [ ! -s "$TMP/fmt.out" ] && [ -s "$TMP/fmt.err" ] \
+       && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm"; then
+        ok "luma fmt rejects FILE $flags before modifying the file"
+    else
+        fail "luma fmt FILE $flags (rc=$rc)"
+    fi
+done
+
+mkdir -p "$TMP/fmt_project"
+printf '[package]\nname = "fmt_project"\n' > "$TMP/fmt_project/luma.toml"
+rc=0
+(cd "$TMP/fmt_project" && timeout 2 "$LUMA" fmt --check) 2>"$TMP/fmt.err" || rc=$?
+if [ "$rc" -eq 1 ] && [ "$(grep -cF 'src/main.lm' "$TMP/fmt.err")" -eq 1 ]; then
+    ok "luma fmt reports a missing project source once and exits"
+else
+    fail "luma fmt with missing src/main.lm (rc=$rc)"
+fi
+
 if command -v cc >/dev/null 2>&1; then
     rm -rf "$TMP/nat_proj" && mkdir -p "$TMP/nat_proj/src"
     cat > "$TMP/nat_proj/luma.toml" <<'EOF'
