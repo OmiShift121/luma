@@ -19777,14 +19777,18 @@ cg_patch_darwin_sys:
 # os.nowMs() -> rax=ms
 \pfx\()_os_nm_start:
     .if \is_mac
-        xor edi, edi
+        # Darwin gettimeofday writes a 64-bit tv_sec and 32-bit tv_usec.
+        sub rsp, 24
         xor esi, esi
         xor edx, edx
-        mov eax, 0x02000074                 # XNU gettimeofday(0,0,0) -> rax=tv_sec, edx=tv_usec
+        mov qword ptr [rsp], rsi
+        mov qword ptr [rsp + 8], rsi
+        mov rdi, rsp
+        mov eax, 0x02000074
         syscall
-        imul rax, rax, 1000
-        mov rcx, rax
-        mov eax, edx
+        imul rcx, qword ptr [rsp], 1000
+        mov eax, dword ptr [rsp + 8]
+        add rsp, 24
         xor edx, edx
         mov r8d, 1000
         div r8
