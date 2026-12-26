@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct", "math",
             "radix_sort", "net_strings", "slice_fold", "mask_width",
-            "index_updates", "range_folds", "checked_loops")
+            "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",
@@ -146,7 +146,7 @@ def main():
                                         if s.startswith(prefix))
                         ok = proc.returncode == 101 and expected in proc.stdout + proc.stderr
                     else:
-                        expected = src.with_suffix(".out").read_text()
+                        expected = src.with_suffix(".out").read_text(encoding="utf-8")
                         ok = proc.returncode == 0 and expected == proc.stdout and not proc.stderr
                     if not ok:
                         raise SystemExit(f"FAILED {cmd!r}\nexpected {expected!r}\n"

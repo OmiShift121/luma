@@ -15281,44 +15281,56 @@ cg_emit_expr:
     and eax, 15
     lea rcx, [rip + g_ty_size]
     movzx eax, byte ptr [rcx + rax]
-    cmp eax, 8; jne .Lcm_push_call
-    cmp qword ptr [rip + cg_loop_depth], 0; jne .Lcm_push_qword
+    cmp qword ptr [rip + cg_loop_depth], 0; je .Lcm_push_call
+    cmp eax, 8; je .Lcm_push8
+    cmp eax, 4; je .Lcm_push4
+    cmp eax, 2; je .Lcm_push2
+    cmp eax, 1; je .Lcm_push1
 .Lcm_push_call:
     push rax
     mov edi, 0xBA; call emit_u8
     pop rdi; call emit_u32
     mov edi, HELPER_VEC_PUSH; xor esi, esi; call emit_call_helper
     jmp .Lce_ret
-.Lcm_push_qword:
-    # Inline the capacity test and scaled store in loops. The cold grow
-    # call still owns all size, allocation and capacity checks.
-    lea rdi, [rip + .Lpush8]
-    mov esi, .Lpush8_call - .Lpush8; call emit_bytes
+
+# Specialize the store and index scale at compile time. Read the header
+# after evaluating the item, which may itself push to the same vector.
+.macro X64_VEC_PUSH size, width, item
+.Lcm_push\size:
+    .set .Lpush\size\()_prefix, .Lpush\size\()_call - .Lpush\size
+    .set .Lpush\size\()_suffix, .Lpush\size\()_end - .Lpush\size\()_after
+    lea rdi, [rip + .Lpush\size]
+    mov esi, offset .Lpush\size\()_prefix; call emit_bytes
     mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
-    lea rdi, [rip + .Lpush8_after]
-    mov esi, .Lpush8_end - .Lpush8_after; call emit_bytes
+    lea rdi, [rip + .Lpush\size\()_after]
+    mov esi, offset .Lpush\size\()_suffix; call emit_bytes
     jmp .Lce_ret
-.Lpush8:
+.Lpush\size:
     mov rcx, qword ptr [rdi + 8]
     cmp rcx, qword ptr [rdi + 16]
-    jb .Lpush8_store
+    jb .Lpush\size\()_store
     push rdi
     push rsi
     lea rsi, [rcx + 1]
-    mov edx, 8
-.Lpush8_call:
+    mov edx, \size
+.Lpush\size\()_call:
     .byte 0xE8
     .long 0
-.Lpush8_after:
+.Lpush\size\()_after:
     pop rsi
     pop rdi
     mov rcx, qword ptr [rdi + 8]
-.Lpush8_store:
+.Lpush\size\()_store:
     mov rax, qword ptr [rdi]
-    mov qword ptr [rax + rcx * 8], rsi
+    mov \width ptr [rax + rcx * \size], \item
     inc rcx
     mov qword ptr [rdi + 8], rcx
-.Lpush8_end:
+.Lpush\size\()_end:
+.endm
+X64_VEC_PUSH 8, qword, rsi
+X64_VEC_PUSH 4, dword, esi
+X64_VEC_PUSH 2, word, si
+X64_VEC_PUSH 1, byte, sil
 
 .Lcm_vec_pop:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
