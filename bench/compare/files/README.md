@@ -51,11 +51,12 @@ measure cold storage latency or crash durability.
 ## Linux x86_64 measurements
 
 Local test on an Intel Xeon (Sapphire Rapids) VPS, Linux 6.12, ext4, CPU 2,
-Rust 1.101.0. The table gives median microseconds per operation across 11
-timed rounds at 32 MiB per batch, subject to the caps above. The last column
-is the lower Rust median, including the in-place and reusable-buffer variants.
+Rust 1.101.0. Each timing is the median in **microseconds per operation (µs/op)**
+across 11 timed rounds. **Lower is faster.** Each batch targeted 32 MiB,
+subject to the caps above. The last column shows the lowest Rust median,
+including the in-place and reusable-buffer variants.
 
-| Case | Size | Luma `381da59` | Luma `10fc1f1` | Fastest Rust |
+| Case | Size | Luma `381da59` (µs/op) | Luma `10fc1f1` (µs/op) | Fastest Rust (µs/op) |
 | --- | ---: | ---: | ---: | ---: |
 | Read text | 64 B | 2.426 | 2.000 | 2.675 |
 | Read bytes | 64 B | 1.817 | 1.870 | 1.903 |
