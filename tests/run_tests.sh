@@ -1671,6 +1671,12 @@ else
 fi
 
 # Built-in "fs" and "os" modules on x86_64, qemu-aarch64, macOS, and Windows x86_64 PE32+ (.exe)
+if bash "$ROOT/tests/fs/run.sh" "$LUMA"; then
+    ok "x86_64 file overwrites, retained strings and I/O errors"
+else
+    fail "x86_64 file overwrites, retained strings or I/O errors"
+fi
+
 cat > "$TMP/fs_os_suite.lm" <<'EOF'
 import * as fs from "fs";
 import * as os from "os";
