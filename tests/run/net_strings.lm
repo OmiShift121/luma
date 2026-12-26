@@ -45,6 +45,10 @@ function main() {
     if (!strEq(net.recv(peer, 1), "z") || !strEq(a, first)) { return; }
     if (net.send(client, "abc") != 3) { return; }
     if (receiveLength(peer, 2) != 2 || receiveLength(peer, 4095) != 1) { return; }
+    // Include room for the terminator on exact vector boundaries.
+    if (net.send(client, first) != 16 || receiveLength(peer, 16) != 16) { return; }
+    if (net.send(client, first) != 16 || receiveLength(peer, 15) != 15) { return; }
+    if (receiveLength(peer, 16) != 1 || receiveLength(-1, 16) != 0) { return; }
     if (net.send(client, "q") != 1 || keepPayload(peer, 10) != 114) { return; }
     if (net.send(client, "k") != 1 || receiveLength(peer, 4096) != 1) { return; }
     const sent = net.send(peer, "done");

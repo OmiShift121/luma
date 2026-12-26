@@ -10279,9 +10279,11 @@ cg_try_recv_len:
     cmp rdx, 4094
     ja .Lrl_call
     mov edx, esi
-    lea rax, [rdx + 16]
-    and rax, -16
+    # Reserve the NUL first, then align the buffer itself so .Lhost_str_len
+    # skips its byte loop even when the saved rbx is eight bytes off alignment.
+    lea rax, [rdx + 1]
     sub rsp, rax
+    and rsp, -16
     mov rsi, rsp
     xor eax, eax
     syscall
