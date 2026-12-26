@@ -6180,6 +6180,65 @@ cg_walk_call_live:
 8:  mov dword ptr [r8 + rax * 4], edx
 9:  ret
 
+# Check a direct helper's entire body. The first parameter (esi) can
+# occur only as the implicit base of LEN or INDEX, never as a value.
+# No calls (including recursion, addrOf and FFI) except one-arg assert.
+# The callee's string index cache is cleared in .Lcf_params on every call.
+cg_read_scalar_body:
+    cmp rdi, -1; je .Lrs_no
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rdi + NODE_OFF_KIND]
+    cmp eax, NODE_INT; je .Lrs_yes
+    cmp eax, NODE_LEN; je .Lrs_read
+    cmp eax, NODE_INDEX; je .Lrs_read
+    cmp eax, NODE_CAST; je .Lrs_a
+    cmp eax, NODE_RETURN; je .Lrs_a
+    cmp eax, NODE_EXPR_STMT; je .Lrs_a
+    cmp eax, NODE_BINARY; je .Lrs_binary
+    cmp eax, NODE_BLOCK; je .Lrs_block
+    cmp eax, NODE_LET; je .Lrs_let
+    cmp eax, NODE_IDENT; je .Lrs_ident
+    cmp eax, NODE_CALL; jne .Lrs_no
+    cmp dword ptr [rdi + NODE_OFF_SYM], BUILTIN_ASSERT; jne .Lrs_no
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], 1; jne .Lrs_no
+    jmp .Lrs_a
+.Lrs_ident:
+    cmp dword ptr [rdi + NODE_OFF_SYM], esi; je .Lrs_no
+    cmp dword ptr [rdi + NODE_OFF_TYPE], TY_I64; je .Lrs_yes
+.Lrs_no:
+    xor eax, eax
+    ret
+.Lrs_read:
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_STR; jne .Lrs_no
+    cmp dword ptr [rdi + NODE_OFF_SYM], esi; jne .Lrs_no
+    cmp eax, NODE_LEN; je .Lrs_yes
+    jmp .Lrs_a                              # an index can itself contain calls
+.Lrs_let:
+    test dword ptr [rdi + NODE_OFF_FLAGS], FLAG_MUT; jnz .Lrs_no
+.Lrs_a:
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    jmp cg_read_scalar_body
+.Lrs_binary:
+    push qword ptr [rdi + NODE_OFF_B]
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    call cg_read_scalar_body
+    pop rdi
+    test eax, eax; jnz cg_read_scalar_body
+    ret
+.Lrs_block:
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+1:  cmp rdi, -1; je .Lrs_yes
+    push rdi
+    call cg_read_scalar_body
+    pop rdi
+    test eax, eax; jz .Lrs_no
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rdi + NODE_OFF_NEXT]
+    jmp 1b
+.Lrs_yes:
+    mov eax, 1
+    ret
+
 # cg_mark_var_reads(rdi=node_idx, esi=weight) - marks cg_var_read[v]=1 and accumulates loop-depth weight
 cg_mark_var_reads:
     push rbx
@@ -6318,6 +6377,48 @@ cg_mark_var_reads:
 1:  call .Lmvr_add_w                        # weight only; dead 0-read non-byref vars stay cg_var_read=0
     jmp .Lmvr_a
 .Lmvr_call:
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp rax, qword ptr [rip + g_fn_count]; jae .Lmvr_builtin
+    mov rbx, qword ptr [r12 + NODE_OFF_A]
+    cmp rbx, -1; je .Lmvr_ret
+    shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rbx + NODE_OFF_KIND], NODE_IDENT; jne .Lmvr_list
+    mov ecx, dword ptr [rbx + NODE_OFF_SYM]
+    cmp ecx, CG_MAX_VARS; jae .Lmvr_list
+    lea rdx, [rip + cg_read_buf]
+    cmp dword ptr [rdx + rcx * 4], 0; jle .Lmvr_list
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    # Only direct scalar readers: str followed by zero or more i64s.
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE | FLAG_EXPORT_C
+    jnz .Lmvr_list
+    cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_I64; jne .Lmvr_list
+    mov edx, dword ptr [rax + FN_OFF_NPARAMS]
+    test edx, edx; jz .Lmvr_list
+    cmp edx, dword ptr [r12 + NODE_OFF_EXTRA]; jne .Lmvr_list
+    mov eax, dword ptr [rax + FN_OFF_NODE]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rsi, qword ptr [rax + NODE_OFF_A]
+    cmp rsi, -1; je .Lmvr_list
+    shl rsi, NODE_SHIFT; add rsi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rsi + NODE_OFF_TYPE], TY_STR; jne .Lmvr_list
+    movsxd rdx, dword ptr [rsi + NODE_OFF_NEXT]
+1:  cmp rdx, -1; je 2f
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_TYPE], TY_I64; jne .Lmvr_list
+    movsxd rdx, dword ptr [rdx + NODE_OFF_NEXT]
+    jmp 1b
+2:  mov esi, dword ptr [rsi + NODE_OFF_SYM]
+    mov rdi, qword ptr [rax + NODE_OFF_B]
+    call cg_read_scalar_body
+    test eax, eax; jz .Lmvr_list
+    # Keep the ordinary argument walk for all remaining arguments.
+    mov eax, dword ptr [rbx + NODE_OFF_SYM]
+    lea rcx, [rip + cg_var_read]
+    mov byte ptr [rcx + rax], 1
+    call .Lmvr_add_w
+    movsxd rbx, dword ptr [rbx + NODE_OFF_NEXT]
+    jmp .Lmvr_list_next
+.Lmvr_builtin:
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_WRITE_FILE
     je .Lmvr_write_file
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_ADDR_OF
@@ -6469,6 +6570,7 @@ cg_mark_var_reads:
     jmp .Lmvr_ret
 .Lmvr_list:
     mov rbx, qword ptr [r12 + NODE_OFF_A]
+.Lmvr_list_next:
 5:  cmp rbx, -1; je .Lmvr_ret
     mov rdi, rbx; mov esi, r13d; call cg_mark_var_reads
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]

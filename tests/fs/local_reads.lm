@@ -1,11 +1,33 @@
 import * as fs from "fs";
 
+function first(s: str): i64 {
+    return s[0] as i64;
+}
+
+function edges(s: str, size: i64): i64 {
+    const n = s.len();
+    assert(n == size);
+    return (s[0] as i64) + (s[n - 1] as i64);
+}
+
+function keep(s: str): str {
+    return s;
+}
+
+function address(s: str): i64 {
+    unsafe { return addrOf(s[0]); }
+}
+
+function plus(s: str, value: i64): i64 {
+    return value + s.len();
+}
+
 function sample(): Result<i64, i64> {
     let total = 0;
     for (const i of 0..4) {
         const left = fs.readFile("large")?;
         const right = fs.readFile("second")?;
-        assert(left[0] == 97 && right[0] == 98);
+        assert(first(left) == 97 && right[0] == 98);
         total += left.len() + right.len();
     }
     return ok(total);
@@ -13,6 +35,8 @@ function sample(): Result<i64, i64> {
 
 function main() {
     try {
+        let saved = Vec<str>.new();
+        let previous = 0;
         let raw: u8[5] = [65, 0, 66, 67, 68];
         for (const i of 0..1024) {
             if (i == 1) { raw[1] = 88; }
@@ -20,6 +44,15 @@ function main() {
                 let len = 5;
                 if (i == 2) { len = 2; }
                 assert(fs.writeBytes("varying", raw, len) == len);
+                const retained = fs.readFile("varying")?;
+                assert(first(retained) == 65);
+                saved.push(keep(retained));
+                // The second argument exposes the buffer even though plus
+                // only inspects the length of its first argument.
+                const exposed = fs.readFile("varying")?;
+                const current = plus(exposed, address(exposed)) - exposed.len();
+                assert(current != previous);
+                previous = current;
             }
             let path = "varying";
             if (i >= 3) { path = "large"; }
@@ -30,7 +63,9 @@ function main() {
             if (i == 1) { assert(n == 5 && text[4] == 68); }
             if (i == 2) { assert(n == 2 && text[1] == 88); }
             if (i >= 3) { assert(n == 61440 && text[n - 1] == 97); }
+            assert(edges(text, n) == (text[0] as i64) + (text[n - 1] as i64));
         }
+        assert(saved[0] == "A" && saved[1] == "AXBCD" && saved[2] == "AX");
         for (const i of 0..256) {
             assert(sample()? == 491520);
         }
