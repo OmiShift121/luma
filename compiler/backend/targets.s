@@ -84,6 +84,19 @@ target_parse_cstr:
     pop rbx
     ret
 
+# target_is_windows() -> eax (1 for Windows executable targets)
+.global target_is_windows
+target_is_windows:
+    mov rax, qword ptr [rip + g_target]
+    cmp eax, TARGET_WINDOWS_X64; je 1f
+    cmp eax, TARGET_WINDOWS_X86; je 1f
+    cmp eax, TARGET_WINDOWS_ARM64; je 1f
+    cmp eax, TARGET_WINDOWS_ARM32; je 1f
+    xor eax, eax
+    ret
+1:  mov eax, 1
+    ret
+
 # backend_emit_for_target() -> rax (0 ok, -1 err)
 .global backend_emit_for_target
 backend_emit_for_target:

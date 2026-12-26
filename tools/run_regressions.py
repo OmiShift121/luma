@@ -16,6 +16,31 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_scatter")
 
 
+def check_new_project(luma, root):
+    def run(cwd, *cmd):
+        return subprocess.check_output(cmd, cwd=cwd, text=True, encoding="utf-8", timeout=30)
+
+    run(root, luma, "new", "demo")
+    project = root / "demo"
+    expected = "Hello from Luma!\n42\n"
+    run(project, luma, "check")
+    for profile in ("debug", "release"):
+        flags = ["--release"] if profile == "release" else []
+        run(project, luma, "build", *flags)
+        exe = project / "build" / profile / ("demo" + SUFFIX)
+        if run(project, exe) != expected:
+            raise SystemExit(f"New {profile} executable failed: {exe}")
+    if run(project, luma, "run") != expected:
+        raise SystemExit("luma run failed in a new project")
+    tests = run(project, luma, "test")
+    if "test_basic ... ok" not in tests or "1 passed; 0 failed" not in tests:
+        raise SystemExit(f"luma test missed the generated test: {tests!r}")
+    run(project, luma, "build", "src/main.lm")
+    standalone = project / ("a.exe" if SUFFIX else "a.out")
+    if run(project, standalone) != expected:
+        raise SystemExit("Standalone build failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=ROOT / "build" / ("luma" + SUFFIX))
@@ -28,6 +53,11 @@ def main():
     runner = [args.runner] if args.runner else []
     passed = 0
     with tempfile.TemporaryDirectory(prefix="luma_regressions_") as tmp:
+        if not args.target and not args.runner:
+            check_new_project(build[0], Path(tmp))
+            passed += 1
+            print("PASS new project, native builds, run and test discovery")
+
         # Exercise quoted UTF-8 paths through the compiler, module loader and
         # output writer. Keep the executable suffix of the machine running it.
         project = Path(tmp) / "ลูมา Ω 😀"
