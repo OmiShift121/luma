@@ -23,9 +23,6 @@ m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
 m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
-m_fmt_check:    .quad 0
-m_fmt_stdout:   .quad 0
-m_fmt_stdin:    .quad 0
 m_build_lib:    .quad 0
 
 SEC_TEXT
@@ -469,26 +466,78 @@ luma_entry:
     setnz dil
     call sys_exit
 
-# --- `luma fmt [--check | --stdout | --stdin] [file.lm ...]` ---
+# --- `luma fmt [--check | --stdout] [file.lm ...]` / `luma fmt --stdin` ---
+.equ FMT_CHECK,  1
+.equ FMT_STDOUT, 2
+.equ FMT_STDIN,  3
 .Lcmd_fmt:
-    mov qword ptr [rip + m_fmt_check], 0
-    mov qword ptr [rip + m_fmt_stdout], 0
-    mov qword ptr [rip + m_fmt_stdin], 0
-    xor r14d, r14d                          # files processed
-    xor r15d, r15d                          # any needs-formatting / error count
+    # A mode flag can follow a filename. Validate all arguments before writing.
+    xor r14d, r14d                          # default: format in place
+    xor r15d, r15d                          # saw a file argument
     mov r12d, 2
 .Lcf_arg_loop:
     cmp r12, qword ptr [rip + m_argc]
     jae .Lcf_after_args
-    mov rcx, qword ptr [rip + m_argv]
-    mov rbx, qword ptr [rcx + r12 * 8]
+    mov rbx, qword ptr [r13 + r12 * 8]
+    inc r12
+    cmp byte ptr [rbx], '-'
+    je .Lcf_flag
+    mov r15d, 1
+    jmp .Lcf_arg_loop
+.Lcf_flag:
     mov rdi, rbx; lea rsi, [rip + .Lf_check];  call cstr_eq; test eax, eax; jnz .Lcf_set_chk
     mov rdi, rbx; lea rsi, [rip + .Lf_stdout]; call cstr_eq; test eax, eax; jnz .Lcf_set_out
     mov rdi, rbx; lea rsi, [rip + .Lf_stdin];  call cstr_eq; test eax, eax; jnz .Lcf_set_in
-    cmp byte ptr [rbx], 45                  # '-'
-    je .Lcf_bad_flag
-    # Format file rbx
-    inc r14
+    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_flag1]; call write_cstr
+    mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
+    lea rsi, [rip + .Lfmt_bad_flag]
+    jmp .Lcf_usage_err
+.Lcf_set_chk:
+    mov eax, FMT_CHECK
+    jmp .Lcf_set_mode
+.Lcf_set_out:
+    mov eax, FMT_STDOUT
+    jmp .Lcf_set_mode
+.Lcf_set_in:
+    mov eax, FMT_STDIN
+.Lcf_set_mode:
+    test r14d, r14d
+    jz 1f
+    cmp r14d, eax
+    je .Lcf_arg_loop
+    lea rsi, [rip + .Lfmt_bad_mode]
+.Lcf_usage_err:
+    mov edi, STDERR_FD
+    call write_cstr
+    mov edi, 2
+    call sys_exit
+1:  mov r14d, eax
+    jmp .Lcf_arg_loop
+
+.Lcf_after_args:
+    cmp r14d, FMT_STDIN
+    je .Lcf_stdin
+    test r15d, r15d
+    jnz .Lcf_files
+    # With no explicit files, r12 is already at argc: process the default once.
+    call project_load_manifest
+    cmp rax, -2
+    je .Lexit_fail
+    test eax, eax
+    js .Lct_no_proj
+    lea rbx, [rip + .Ldef_main_lm]
+    jmp .Lcf_file
+.Lcf_files:
+    xor r15d, r15d                          # accumulated failures
+    mov r12d, 2
+.Lcf_next_file:
+    cmp r12, qword ptr [rip + m_argc]
+    jae .Lcf_done
+    mov rbx, qword ptr [r13 + r12 * 8]
+    inc r12
+    cmp byte ptr [rbx], '-'
+    je .Lcf_next_file
+.Lcf_file:
     mov rdi, rbx
     mov rsi, qword ptr [rip + g_src_buf]
     mov edx, SRC_BUF_CAP - 1
@@ -505,35 +554,30 @@ luma_entry:
     test rax, rax
     js .Lcf_open_err
     mov r9, rax                             # new_len
-    cmp qword ptr [rip + m_fmt_stdout], 0
-    je .Lcf_chk_diff
+    cmp r14d, FMT_STDOUT
+    jne .Lcf_chk_diff
     mov edi, STDOUT_FD
     mov rsi, qword ptr [rip + g_out_buf]
     mov rdx, r9
     call sys_write
-    jmp .Lcf_next_arg
+    jmp .Lcf_next_file
 .Lcf_chk_diff:
-    cmp r8, r9
-    jne .Lcf_changed
-    # Bytewise compare g_src_buf and g_out_buf
     mov rdi, qword ptr [rip + g_src_buf]
-    mov rsi, qword ptr [rip + g_out_buf]
-    xor ecx, ecx
-1:  cmp rcx, r8
-    jae .Lcf_next_arg                       # identical -> no rewrite needed
-    mov dl, byte ptr [rdi + rcx]
-    cmp dl, byte ptr [rsi + rcx]
-    jne .Lcf_changed
-    inc rcx
-    jmp 1b
-.Lcf_changed:
-    cmp qword ptr [rip + m_fmt_check], 0
-    je .Lcf_write_back
+    mov rsi, r8
+    mov rdx, qword ptr [rip + g_out_buf]
+    mov rcx, r9
+    push r9
+    call slice_eq
+    pop r9
+    test eax, eax
+    jnz .Lcf_next_file
+    cmp r14d, FMT_CHECK
+    jne .Lcf_write_back
     inc r15
     mov edi, STDERR_FD; lea rsi, [rip + .Lfmt_need]; call write_cstr
     mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
     mov edi, STDERR_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
-    jmp .Lcf_next_arg
+    jmp .Lcf_next_file
 .Lcf_write_back:
     mov rdi, rbx
     mov rsi, qword ptr [rip + g_out_buf]
@@ -541,35 +585,23 @@ luma_entry:
     mov ecx, 0644
     call write_entire_file
     test rax, rax
-    jns .Lcf_next_arg
+    jns .Lcf_next_file
 .Lcf_open_err:
     inc r15
     mov edi, STDERR_FD; lea rsi, [rip + .Lerr_open1]; call write_cstr
     mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
     mov edi, STDERR_FD; lea rsi, [rip + .Lerr_open2]; call write_cstr
-    jmp .Lcf_next_arg
-.Lcf_set_chk:
-    mov qword ptr [rip + m_fmt_check], 1
-    jmp .Lcf_next_arg
-.Lcf_set_out:
-    mov qword ptr [rip + m_fmt_stdout], 1
-    jmp .Lcf_next_arg
-.Lcf_set_in:
-    mov qword ptr [rip + m_fmt_stdin], 1
-    jmp .Lcf_next_arg
-.Lcf_bad_flag:
-    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_flag1]; call write_cstr
-    mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
-    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_flag2]; call write_cstr
-    mov edi, 2
+    jmp .Lcf_next_file
+.Lcf_done:
+    xor edi, edi
+    test r15, r15
+    setnz dil
     call sys_exit
-.Lcf_next_arg:
-    inc r12
-    jmp .Lcf_arg_loop
 
-.Lcf_after_args:
-    cmp qword ptr [rip + m_fmt_stdin], 0
-    je .Lcf_chk_none
+.Lcf_stdin:
+    lea rsi, [rip + .Lfmt_stdin_files]
+    test r15d, r15d
+    jnz .Lcf_usage_err
     # Read stdin into g_src_buf and write formatted output to stdout
     xor r12d, r12d
 .Lcf_sin_loop:
@@ -597,55 +629,6 @@ luma_entry:
     mov rdx, rax
     call sys_write
     xor edi, edi
-    call sys_exit
-.Lcf_chk_none:
-    test r14, r14
-    jnz .Lcf_done
-    # Default in project mode: format src/main.lm
-    call project_load_manifest
-    test eax, eax
-    js .Lct_no_proj
-    lea rbx, [rip + .Ldef_main_lm]
-    mov rdi, rbx
-    mov rsi, qword ptr [rip + g_src_buf]
-    mov edx, SRC_BUF_CAP - 1
-    call read_entire_file
-    test rax, rax
-    js .Lcf_open_err
-    mov rdi, qword ptr [rip + g_src_buf]
-    mov rsi, rax
-    push rax
-    mov rdx, qword ptr [rip + g_out_buf]
-    mov ecx, OUT_BUF_CAP - 1
-    call luma_format_source
-    pop r8
-    test rax, rax
-    js .Lexit_fail
-    mov r9, rax
-    cmp qword ptr [rip + m_fmt_stdout], 0
-    je 1f
-    mov edi, STDOUT_FD; mov rsi, qword ptr [rip + g_out_buf]; mov rdx, r9; call sys_write
-    jmp .Lcf_done
-1:  cmp r8, r9
-    jne 2f
-    mov rdi, qword ptr [rip + g_src_buf]; mov rsi, qword ptr [rip + g_out_buf]
-    xor ecx, ecx
-3:  cmp rcx, r8; jae .Lcf_done
-    mov dl, byte ptr [rdi + rcx]; cmp dl, byte ptr [rsi + rcx]; jne 2f
-    inc rcx; jmp 3b
-2:  cmp qword ptr [rip + m_fmt_check], 0
-    je 4f
-    inc r15
-    mov edi, STDERR_FD; lea rsi, [rip + .Lfmt_need]; call write_cstr
-    mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
-    mov edi, STDERR_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
-    jmp .Lcf_done
-4:  mov rdi, rbx; mov rsi, qword ptr [rip + g_out_buf]; mov rdx, r9; mov ecx, 0644
-    call write_entire_file
-.Lcf_done:
-    xor edi, edi
-    test r15, r15
-    setnz dil
     call sys_exit
 
 .Lerr_write_out:
@@ -1250,6 +1233,9 @@ SEC_RODATA
 .Ltst_p:        .asciz " passed; "
 .Ltst_f:        .asciz " failed\n"
 .Lfmt_need:     .asciz "needs formatting: "
+.Lfmt_bad_flag: .asciz "'\n  Run 'luma help fmt' for the list of flags.\n"
+.Lfmt_bad_mode: .asciz "error: choose only one of --check, --stdout or --stdin\n"
+.Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
 .Lcc_arg0:      .asciz "cc"
 .Llnk_ok1:      .asciz "Linked -> "
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
@@ -1368,8 +1354,11 @@ SEC_RODATA
     .asciz "Inside a project, runs tests/basic.lm (or src/main.lm) when FILE is omitted.\n"
 
 .Lhelp_fmt:
-    .ascii "Usage: luma fmt [--check | --stdout | --stdin] [FILE...]\n\n"
-    .ascii "Format Luma source files with 4-space indentation while preserving comments.\n\n"
+    .ascii "Usage: luma fmt [--check | --stdout] [FILE...]\n"
+    .ascii "       luma fmt --stdin\n\n"
+    .ascii "Format files in place using 4-space indentation and preserving comments.\n"
+    .ascii "With no files, format src/main.lm in the current project.\n"
+    .ascii "The mode flag applies to all files, regardless of its position.\n\n"
     .ascii "Options:\n"
     .ascii "    --check     exit 1 if any file is not formatted\n"
     .ascii "    --stdout    print formatted output to stdout without modifying files\n"
