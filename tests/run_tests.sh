@@ -1318,10 +1318,10 @@ else
 fi
 
 # 17. Built-in "net" module (TCP/UDP/HTTP, `import * as net`, `import { ... } from "net"`, `strEq`)
-if python3 "$ROOT/tests/net/tcp_spin.py" "$LUMA"; then
-    ok "Bounded TCP receive polling handles queued data, short reads, EOF and blocking fallback"
+if python3 "$ROOT/tests/net/linux_io.py" "$LUMA"; then
+    ok "TCP receive polling, blocking fallback, partial sends and closed peers"
 else
-    fail "TCP polling or --tcp-spin validation failed"
+    fail "Linux socket I/O or --tcp-spin validation failed"
 fi
 NET_EXP="$(printf 'PING_TCP_LUMA\ntrue\nPONG_TCP_LUMA\ntrue\nHELLO_UDP_LUMA\ntrue\n40')"
 NET_X64_OUT="$("$LUMA" "$ROOT/examples/net_tcp_udp_test.lm")"

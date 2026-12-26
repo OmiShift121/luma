@@ -1,6 +1,7 @@
-"""Check bounded polling and the blocking fallback on Linux x86-64."""
+"""Check Linux x86-64 stream I/O and bounded TCP receive polling."""
 
 from pathlib import Path
+import errno
 import select
 import shutil
 import socket
@@ -100,6 +101,51 @@ function main() {{
                     assert calls.count(f"read({datagram},") == 1
 
 
+def check_send(cc, root):
+    # Constrain the kernel buffer so a nonblocking send makes some progress
+    # and then hits EAGAIN. Check both the returned count and the actual bytes.
+    payload = b"abcdefghijk0123456789" * 3000 + b"end"
+    for mode in ("partial", "complete", "closed"):
+        tx, rx = socket.socketpair()
+        with tx, rx:
+            fd = tx.fileno()
+            (root / "receiver.lm").write_text(f'''import * as net from "net";
+import * as os from "os";
+function main() {{
+    const message = os.argStr(1);
+    println(net.send({fd}, message));
+}}
+''')
+            exe = build(cc, root)
+            if mode == "partial":
+                tx.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+                tx.setblocking(False)
+            elif mode == "closed":
+                rx.close()
+            if mode == "complete":
+                rx.settimeout(5)
+                with subprocess.Popen([exe, payload], pass_fds=(fd,), stdout=subprocess.PIPE) as proc:
+                    tx.close()
+                    try:
+                        with rx.makefile("rb") as stream:
+                            assert stream.read() == payload
+                        out, _ = proc.communicate(timeout=5)
+                        assert proc.returncode == 0 and int(out) == len(payload)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                continue
+            sent = int(subprocess.check_output([exe, payload], pass_fds=(fd,), timeout=5))
+            if mode == "closed":
+                assert sent == -errno.EPIPE
+                continue
+            assert 0 < sent < len(payload)
+            tx.shutdown(socket.SHUT_WR)
+            rx.settimeout(5)
+            with rx.makefile("rb") as stream:
+                assert stream.read() == payload[:sent]
+
+
 def main():
     cc = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
@@ -123,6 +169,7 @@ def main():
                 assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
         for attempts in (0, 1, 64, 128):
             check_receives(cc, root, attempts)
+        check_send(cc, root)
         if shutil.which("strace") and subprocess.run(
                 ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:
             check_budget(cc, root)
