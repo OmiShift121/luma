@@ -540,10 +540,11 @@ luma_entry:
 .Lcf_file:
     mov rdi, rbx
     mov rsi, qword ptr [rip + g_src_buf]
-    mov edx, SRC_BUF_CAP - 1
+    mov edx, SRC_BUF_CAP
     call read_entire_file
     test rax, rax
     js .Lcf_open_err
+.Lcf_format:
     mov rdi, qword ptr [rip + g_src_buf]
     mov rsi, rax
     push rax
@@ -552,15 +553,26 @@ luma_entry:
     call luma_format_source
     pop r8                                  # orig_len
     test rax, rax
-    js .Lcf_open_err
+    js .Lcf_overflow
     mov r9, rax                             # new_len
     cmp r14d, FMT_STDOUT
-    jne .Lcf_chk_diff
-    mov edi, STDOUT_FD
-    mov rsi, qword ptr [rip + g_out_buf]
+    jb .Lcf_chk_diff
+    # Both --stdout and --stdin may need several writes to drain a pipe.
+    mov rbx, qword ptr [rip + g_out_buf]
     mov rdx, r9
+.Lcf_stdout:
+    test rdx, rdx
+    jz .Lcf_next_file
+    mov edi, STDOUT_FD
+    mov rsi, rbx
+    push rdx
     call sys_write
-    jmp .Lcf_next_file
+    pop rdx
+    test rax, rax
+    jle .Lcf_stdout_err
+    add rbx, rax
+    sub rdx, rax
+    jmp .Lcf_stdout
 .Lcf_chk_diff:
     mov rdi, qword ptr [rip + g_src_buf]
     mov rsi, r8
@@ -586,11 +598,18 @@ luma_entry:
     call write_entire_file
     test rax, rax
     jns .Lcf_next_file
+    lea rsi, [rip + .Lfmt_write_err]
+    jmp .Lcf_file_err
+.Lcf_overflow:
+    lea rsi, [rip + .Lfmt_output_large]
+    jmp .Lcf_file_err
 .Lcf_open_err:
+    lea rsi, [rip + .Lfmt_read_err]
+.Lcf_file_err:
     inc r15
-    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_open1]; call write_cstr
+    mov edi, STDERR_FD; call write_cstr
     mov edi, STDERR_FD; mov rsi, rbx; call write_cstr
-    mov edi, STDERR_FD; lea rsi, [rip + .Lerr_open2]; call write_cstr
+    mov edi, STDERR_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
     jmp .Lcf_next_file
 .Lcf_done:
     xor edi, edi
@@ -602,34 +621,38 @@ luma_entry:
     lea rsi, [rip + .Lfmt_stdin_files]
     test r15d, r15d
     jnz .Lcf_usage_err
-    # Read stdin into g_src_buf and write formatted output to stdout
+    # The last byte distinguishes an exact fit followed by EOF from overflow.
+    lea rbx, [rip + .Lf_stdin]
     xor r12d, r12d
 .Lcf_sin_loop:
-    mov rdx, SRC_BUF_CAP - 1
+    mov edx, SRC_BUF_CAP
     sub rdx, r12
-    jbe .Lcf_sin_done
+    jz .Lcf_stdin_large
     xor edi, edi                            # STDIN_FD
     mov rsi, qword ptr [rip + g_src_buf]
     add rsi, r12
     call sys_read
     test rax, rax
-    jle .Lcf_sin_done
+    js .Lcf_stdin_err
+    jz .Lcf_sin_done
     add r12, rax
     jmp .Lcf_sin_loop
 .Lcf_sin_done:
-    mov rdi, qword ptr [rip + g_src_buf]
-    mov rsi, r12
-    mov rdx, qword ptr [rip + g_out_buf]
-    mov ecx, OUT_BUF_CAP - 1
-    call luma_format_source
-    test rax, rax
-    js .Lexit_fail
-    mov edi, STDOUT_FD
-    mov rsi, qword ptr [rip + g_out_buf]
-    mov rdx, rax
-    call sys_write
-    xor edi, edi
-    call sys_exit
+    mov rax, r12
+    mov r12, qword ptr [rip + m_argc]
+    jmp .Lcf_format
+.Lcf_stdin_large:
+    lea rsi, [rip + .Lfmt_input_large]
+    jmp .Lcf_stream_err
+.Lcf_stdin_err:
+    lea rsi, [rip + .Lfmt_stdin_err]
+    jmp .Lcf_stream_err
+.Lcf_stdout_err:
+    lea rsi, [rip + .Lfmt_stdout_err]
+.Lcf_stream_err:
+    mov edi, STDERR_FD
+    call write_cstr
+    jmp .Lexit_fail
 
 .Lerr_write_out:
     mov edi, STDERR_FD
@@ -1236,6 +1259,12 @@ SEC_RODATA
 .Lfmt_bad_flag: .asciz "'\n  Run 'luma help fmt' for the list of flags.\n"
 .Lfmt_bad_mode: .asciz "error: choose only one of --check, --stdout or --stdin\n"
 .Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
+.Lfmt_read_err: .asciz "error: could not read source file: "
+.Lfmt_write_err: .asciz "error: could not write formatted source: "
+.Lfmt_output_large: .asciz "error: formatted output too large for: "
+.Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 2 MiB)\n"
+.Lfmt_stdin_err: .asciz "error: could not read stdin\n"
+.Lfmt_stdout_err: .asciz "error: could not write stdout\n"
 .Lcc_arg0:      .asciz "cc"
 .Llnk_ok1:      .asciz "Linked -> "
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"

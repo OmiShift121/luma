@@ -38,6 +38,8 @@ luma_format_source:
     xor ebx, ebx                            # pos in src
 
 .Lfmt_line_loop:
+    cmp r14, r15
+    jae .Lfmt_ovf
     cmp rbx, qword ptr [rbp - 16]
     jae .Lfmt_eof
 
@@ -562,6 +564,9 @@ luma_format_source:
 9:  ret
 
 .Lfmt_line_done:
+    # A full buffer may end in partial indentation. Never trim it into success.
+    cmp r14, r15
+    jae .Lfmt_ovf
     # Strip any trailing spaces accidentally emitted on this line
 .Lfmt_strip_sp:
     test r14, r14

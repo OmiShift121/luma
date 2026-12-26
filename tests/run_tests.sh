@@ -2243,6 +2243,48 @@ else
     fail "luma fmt with missing src/main.lm (rc=$rc)"
 fi
 
+if python3 - "$LUMA" "$TMP" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+def fmt(*args, **kwargs):
+    kwargs.setdefault("stdout", subprocess.PIPE)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=5, **kwargs)
+
+limit = 2 * 1024 * 1024
+source = b"//" + b"x" * (limit - 3)
+ok = fmt("--stdin", input=source)
+assert ok.returncode == 0 and ok.stdout == source + b"\n"
+for data in (source + b"x", source + b"xy"):
+    oversized = fmt("--stdin", input=data)
+    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr
+
+path = Path(sys.argv[2]) / "fmt_expand.lm"
+path.write_bytes(source)
+file_ok = fmt(path, "--stdout")
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
+assert fmt(path.parent, "--check").returncode == 1
+original = b"{\n" * 1300
+path.write_bytes(original)
+expanded = fmt(path)
+assert expanded.returncode == 1 and b"too large" in expanded.stderr
+assert path.read_bytes() == original
+with open("/dev/null", "wb") as unreadable:
+    bad = fmt("--stdin", stdin=unreadable)
+    assert bad.returncode == 1 and not bad.stdout and b"stdin" in bad.stderr
+path.write_bytes(b"let a=1;\n")
+with open("/dev/full", "wb") as full:
+    for args in (["--stdin"], ["--stdout", path]):
+        bad = fmt(*args, input=b"let a=1;\n", stdout=full)
+        assert bad.returncode == 1 and b"stdout" in bad.stderr
+PY
+then
+    ok "luma fmt rejects truncated input, output overflow and failed stream I/O"
+else
+    fail "luma fmt stream and size checks"
+fi
+
 if command -v cc >/dev/null 2>&1; then
     rm -rf "$TMP/nat_proj" && mkdir -p "$TMP/nat_proj/src"
     cat > "$TMP/nat_proj/luma.toml" <<'EOF'

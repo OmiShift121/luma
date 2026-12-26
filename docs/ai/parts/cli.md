@@ -27,7 +27,8 @@ luma fmt   --stdin                        # Read stdin and print formatted sourc
 formatting and exits 1 if any differ. `--stdout` prints the formatted files in
 argument order. Both modes leave files unchanged, even when the flag follows
 a filename. Combining modes or passing files with `--stdin` exits 2 before
-processing any input.
+processing any input. Each input must be smaller than 2 MiB. Read errors,
+write errors, and oversized input or formatted output return exit code 1.
 
 ## Info
 ```bash
