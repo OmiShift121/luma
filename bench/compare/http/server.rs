@@ -1,28 +1,33 @@
 use std::env;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
+
+mod probe;
 
 const RESP: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello Luma\n";
 
 fn main() {
-    let port = env::args().nth(1).unwrap_or_else(|| "18953".to_string());
+    let mut args = env::args().skip(1);
+    let port = args.next().unwrap_or_else(|| "18953".to_string());
     let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).expect("bind failed");
-    let workers = env::args().nth(2).map_or(1, |s| s.parse::<usize>().unwrap());
+    let workers = args.next().map_or(1, |s| s.parse::<usize>().unwrap());
+    let probes = args.next().map_or(0, |s| s.parse::<usize>().unwrap());
     assert!((1..=128).contains(&workers));
+    assert!(probes <= 128);
     for _ in 1..workers {
         let shared = listener.try_clone().unwrap();
-        std::thread::spawn(move || serve(shared));
+        std::thread::spawn(move || serve(shared, probes));
     }
-    serve(listener);
+    serve(listener, probes);
 }
 
-fn serve(listener: TcpListener) {
+fn serve(listener: TcpListener, probes: usize) {
     let mut buf = [0u8; 1024];
     for stream in listener.incoming() {
         if let Ok(mut s) = stream {
             let _ = s.set_nodelay(true);
-            let _ = s.read(&mut buf);
+            let _ = probe::receive(&mut s, &mut buf, probes);
             let _ = s.write_all(RESP);
         }
     }

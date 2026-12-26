@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
@@ -14,6 +15,10 @@
 static const char REQ[] = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
 static const char EXPECT[] =
     "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello Luma\n";
+
+#ifdef SYNC_CLIENTS
+static pthread_barrier_t barrier;
+#endif
 
 struct worker_args {
     struct sockaddr_in addr;
@@ -33,6 +38,10 @@ static void *worker(void *arg) {
     struct worker_args *w = (struct worker_args *)arg;
     char buf[512];
     int one = 1;
+#ifdef SYNC_CLIENTS
+    pthread_barrier_wait(&barrier); // Ready
+    pthread_barrier_wait(&barrier); // Timer started
+#endif
     for (int i = 0; i < w->reqs; i++) {
         uint64_t t0 = now_ns();
         int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -63,6 +72,9 @@ static void *worker(void *arg) {
             w->errs++;
         }
     }
+#ifdef SYNC_CLIENTS
+    pthread_barrier_wait(&barrier);
+#endif
     return NULL;
 }
 
@@ -73,18 +85,31 @@ static int cmp_double(const void *a, const void *b) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: %s <port> <total_reqs> <threads>\n", argv[0]);
+        fprintf(stderr, "usage: %s <port[,port...]> <total_reqs> <threads>\n", argv[0]);
         return 1;
     }
-    int port = atoi(argv[1]);
+    // Assign each client to one loopback listener for the whole run.
+    uint16_t ports[128];
+    int listeners = 0;
+    const char *p = argv[1];
+    for (;;) {
+        char *end;
+        errno = 0;
+        long port = strtol(p, &end, 10);
+        if (errno || p == end || port < 1 || port > 65535 || listeners == 128) return 1;
+        ports[listeners++] = htons((uint16_t)port);
+        if (!*end) break;
+        if (*end != ',') return 1;
+        p = end + 1;
+    }
     int total_reqs = atoi(argv[2]);
     int threads = atoi(argv[3]);
     if (threads < 1) threads = 1;
+    if (threads < listeners || total_reqs < listeners) return 1;
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons((uint16_t)port);
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
     pthread_t *tids = calloc((size_t)threads, sizeof(pthread_t));
@@ -96,17 +121,33 @@ int main(int argc, char **argv) {
     int off = 0;
     for (int t = 0; t < threads; t++) {
         args[t].addr = addr;
+        args[t].addr.sin_port = ports[t % listeners];
         args[t].reqs = base + (t < rem ? 1 : 0);
         args[t].lat_us = all_lat + off;
         off += args[t].reqs;
     }
 
+#ifdef SYNC_CLIENTS
+    if (pthread_barrier_init(&barrier, NULL, (unsigned)threads + 1)) return 1;
+#else
     uint64_t t0 = now_ns();
+#endif
     for (int t = 0; t < threads; t++) {
         if (pthread_create(&tids[t], NULL, worker, &args[t]) != 0) return 1;
     }
-    for (int t = 0; t < threads; t++) pthread_join(tids[t], NULL);
+#ifdef SYNC_CLIENTS
+    pthread_barrier_wait(&barrier);
+    uint64_t t0 = now_ns();
+    pthread_barrier_wait(&barrier);
+    pthread_barrier_wait(&barrier);
     uint64_t t1 = now_ns();
+#endif
+    for (int t = 0; t < threads; t++) pthread_join(tids[t], NULL);
+#ifdef SYNC_CLIENTS
+    pthread_barrier_destroy(&barrier);
+#else
+    uint64_t t1 = now_ns();
+#endif
 
     int ok = 0, errs = 0;
     double *valid = calloc((size_t)total_reqs, sizeof(double));

@@ -1,0 +1,58 @@
+import * as net from "net";
+import * as os from "os";
+
+function number(s: str): i64 {
+    try {
+        return i64.parse(s)?;
+    } catch (e) {
+        panic(e);
+    }
+    return 0;
+}
+
+function echo(fd: i64, count: i64) {
+    for (let i = 0; i < count; i++) {
+        let ping = net.recv(fd, 4);
+        while (ping.len() < 4) {
+            if (ping.len() == 0) { panic("short ping"); }
+            const part = net.recv(fd, 4 - ping.len());
+            if (part.len() == 0) { panic("short ping"); }
+            ping = ping + part;
+        }
+        assert(net.send(fd, ping) == 4);
+    }
+}
+
+// Fixed GET frame only; neither server parses arbitrary HTTP.
+function http(fd: i64, count: i64) {
+    const request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    const response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: keep-alive\r\n\r\nHello Luma\n";
+    for (let i = 0; i < count; i++) {
+        let remaining = request.len();
+        while (remaining > 0) {
+            const part = net.recv(fd, remaining);
+            const n = part.len();
+            if (n == 0) { panic("short request"); }
+            remaining -= n;
+        }
+        assert(net.send(fd, response) == response.len());
+    }
+}
+
+function main() {
+    const port = number(os.argStr(1));
+    const count = number(os.argStr(2));
+    const srv = net.tcpListen("127.0.0.1", port);
+    assert(srv >= 0);
+    println("ready");
+    const fd = net.tcpAccept(srv);
+    net.close(srv);
+    assert(fd >= 0);
+    if (strEq(os.argStr(3), "tcp")) {
+        echo(fd, count);
+    } else {
+        http(fd, count);
+    }
+    assert(net.recv(fd, 1).len() == 0);
+    net.close(fd);
+}
