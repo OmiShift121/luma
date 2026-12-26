@@ -1,0 +1,66 @@
+// The first multiply must still accept an unmasked negative seed.
+function roll(seed: i64): i64 {
+    let h = seed;
+    for (const x of 17..21) {
+        for (const i of 0..=39) {
+            h = (h * 13 + (x ^ i)) & 4095;
+        }
+        for (const i of 0..48) {
+            h = (h * 3 + (i | x)) & 65535;
+        }
+        for (const i of 0..56) {
+            h = (h * 7 + (i & x)) & 2047;
+        }
+    }
+    for (const i of 0..64) {
+        h = (h * 19 + i) & 2147483647;
+    }
+    return h;
+}
+
+// A mask with holes, a partial group, and a non-invariant operand.
+function unusual(x: i64): i64 {
+    let h = 5;
+    for (const i of 0..32) {
+        h = (h * 11 + (x ^ i)) & 131;
+    }
+    for (const i of 0..37) {
+        h = (h * 5 + i) & 255;
+    }
+    for (const i of 0..40) {
+        h = (h * 3 + (i | h)) & 63;
+    }
+    return h;
+}
+
+function dot() {
+    let a = [0.0; 24];
+    let b = [0.0; 24];
+    for (const i of 0..24) {
+        a[i] = (i + 1) as f64;
+        b[i] = (24 - i) as f64;
+    }
+    let total = 0.5;
+    for (const row of 0..3) {
+        for (const col of 0..3) {
+            for (const k of 0..=7) {
+                total += a[row * 8 + k] * b[k * 3 + col];
+            }
+        }
+    }
+    println(total as i64);
+    // Summing in pairs would lose the last unit.
+    let c = [10000000000000000.0, 1.0, -10000000000000000.0, 1.0];
+    let ones = [1.0; 4];
+    let sum = 0.0;
+    for (const k of 0..4) {
+        sum += c[k] * ones[k];
+    }
+    println(sum as i64);
+}
+
+function main() {
+    println(roll(-77));
+    println(unusual(-42));
+    dot();
+}

@@ -1,0 +1,9 @@
+// expect-error: overflow_fold.lm:6:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let h = 9223372036854775807;
+    for (const i of 0..40) {
+        h = (h * 17 + i) & 255;
+    }
+    println(h);
+}

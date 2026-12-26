@@ -1,0 +1,13 @@
+// expect-error: index out of bounds (index 12, length 12) at
+// expect-release: index out of bounds (index 12, length 12) in function
+function main() {
+    let a = [1.0; 12];
+    let b = [2.0; 4];
+    let s = 0.0;
+    for (const row of 0..4) {
+        for (const k of 0..4) {
+            s += a[row * 4 + k] * b[k];
+        }
+    }
+    println(s as i64);
+}

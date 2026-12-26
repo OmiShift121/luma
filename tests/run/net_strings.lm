@@ -4,6 +4,18 @@ function forward(fd: i64, message: str): i64 {
     return net.send(fd, message);
 }
 
+function receiveLength(fd: i64, limit: i64): i64 {
+    const part = net.recv(fd, limit);
+    const count = part.len();
+    return count;
+}
+
+function keepPayload(fd: i64, limit: i64): i64 {
+    const part = net.recv(fd, limit);
+    const count = part.len();
+    return count + (part[0] as i64);
+}
+
 function main() {
     const srv = net.tcpListen("127.0.0.1", 18926);
     if (srv < 0) { return; }
@@ -31,9 +43,14 @@ function main() {
     const unused = net.recv(peer, 1);
     net.recv(peer, 1);
     if (!strEq(net.recv(peer, 1), "z") || !strEq(a, first)) { return; }
+    if (net.send(client, "abc") != 3) { return; }
+    if (receiveLength(peer, 2) != 2 || receiveLength(peer, 4095) != 1) { return; }
+    if (net.send(client, "q") != 1 || keepPayload(peer, 10) != 114) { return; }
+    if (net.send(client, "k") != 1 || receiveLength(peer, 4096) != 1) { return; }
     const sent = net.send(peer, "done");
     net.close(peer);
     println(sent == 4 && strEq(net.recv(client, 4), "done"));
+    println(receiveLength(client, 128));
     net.close(client);
     net.close(srv);
 }

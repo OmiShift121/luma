@@ -1,0 +1,40 @@
+function update(i: i64, j: i64) {
+    let a = [10, 20, 30, 40];
+    a[i] -= 3;
+    let v = a[i];
+    a[j] += 7;
+    const other = a[i];
+    println(v);
+    println(other);
+    println(a[j]);
+}
+
+function check(x: i64): i64 {
+    let n = 0;
+    if (x >= 7 && x <= 12) { n += 1; }
+    if (x == 7 || x == 13) { n += 2; }
+    if (x >= 9 && x <= 4) { n += 4; }
+    return n;
+}
+
+function main() {
+    update(1, 2);
+    update(3, 3);
+    println(check(-9223372036854775808));
+    println(check(7));
+    println(check(12));
+    println(check(13));
+    println(check(9223372036854775807));
+    let data = Vec<i64>.new();
+    for (const i of 0..8193) {
+        data.push(i * 7);
+    }
+    let total = 0;
+    for (const i of 0..8193) {
+        total += data[i];
+    }
+    println(total);
+    const s = "1234567890123456789012345678901\0more";
+    println(s.len());
+    println(s[30] as i64);
+}

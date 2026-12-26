@@ -1,0 +1,11 @@
+// expect-error: index out of bounds (index 4, length 4) at
+// expect-release: index out of bounds (index 4, length 4) in function
+function dec(i: i64) {
+    let bins = [10; 4];
+    bins[i] -= 1;
+    let x = bins[i];
+    println(x);
+}
+function main() {
+    dec(4);
+}

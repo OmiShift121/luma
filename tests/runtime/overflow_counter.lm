@@ -1,0 +1,11 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function
+function dec(i: i64) {
+    let bins = [-9223372036854775808; 4];
+    bins[i] -= 1;
+    const x = bins[i];
+    println(x);
+}
+function main() {
+    dec(1);
+}

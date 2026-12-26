@@ -104,6 +104,9 @@ cg_rel_le_b:         .quad 0        # var_id b
 cg_var_call_live:    .space CG_MAX_VARS
 cg_var_read:         .space CG_MAX_VARS
 cg_var_addr:         .space CG_MAX_VARS
+cg_range_depth:      .quad 0
+cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
+cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
 cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
 cg_var_is_param:     .space CG_MAX_VARS
 cg_ext_off:          .space 16 * 4       # temp byte offsets for extern "C" call args
@@ -1764,7 +1767,7 @@ cg_mentions:
     cmp ecx, NODE_BOOL;         je 9f
     cmp ecx, NODE_BREAK;        je 9f
     cmp ecx, NODE_CONTINUE;     je 9f
-    cmp ecx, NODE_LEN;          je 9f
+    cmp ecx, NODE_LEN;          je .Lmn_sym
     cmp ecx, NODE_IDENT;        je .Lmn_sym
     cmp ecx, NODE_BLOCK;        je .Lmn_list
     cmp ecx, NODE_CALL;         je .Lmn_list
@@ -1773,9 +1776,9 @@ cg_mentions:
     cmp ecx, NODE_CAST;         je .Lmn_a
     cmp ecx, NODE_RETURN;       je .Lmn_a
     cmp ecx, NODE_EXPR_STMT;    je .Lmn_a
-    cmp ecx, NODE_INDEX;        je .Lmn_a
+    cmp ecx, NODE_INDEX;        je .Lmn_sym_a
     cmp ecx, NODE_BINARY;       je .Lmn_ab
-    cmp ecx, NODE_INDEX_ASSIGN; je .Lmn_ab
+    cmp ecx, NODE_INDEX_ASSIGN; je .Lmn_sym_ab
     cmp ecx, NODE_WHILE;        je .Lmn_ab
     cmp ecx, NODE_IF;           je .Lmn_abc
     cmp ecx, NODE_FOR;          je .Lmn_abcd
@@ -1784,6 +1787,10 @@ cg_mentions:
     cmp ecx, NODE_FOR_RANGE;    je .Lmn_sym_abc
     cmp ecx, NODE_FOR_EACH;     je .Lmn_sym_ac
     jmp 8f
+.Lmn_sym_ab:
+    cmp dword ptr [r12 + NODE_OFF_SYM], r13d
+    je 8f
+    jmp .Lmn_ab
 .Lmn_sym:
     cmp dword ptr [r12 + NODE_OFF_SYM], r13d
     je 8f
@@ -3625,6 +3632,389 @@ cg_fr_const_end:
     cmp rcx, rdx; jne 9f
     mov eax, 1
 9:  ret
+
+# For a fixed f64 array, recognize an index made of one or two scaled
+# range counters. rsi = inner counter id, edx = iteration count.
+# Result eax = positive element stride or 0. [rcx] receives the base
+# variable id, scale and array id. A zero scale means no base term.
+cg_dot_operand:
+    mov dword ptr [rcx + 4], 0
+    xor r8d, r8d                            # inner coefficient
+    xor r9d, r9d                            # maximum index
+    xor r10d, r10d                          # optional second term
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_INDEX; jne .Ldot_bad
+    cmp byte ptr [rdi + NODE_OFF_AUX], TY_ARRAY_BASE + TY_F64; jne .Ldot_bad
+    mov eax, dword ptr [rdi + NODE_OFF_SYM]
+    mov dword ptr [rcx + 8], eax
+    movzx r11d, word ptr [rdi + NODE_OFF_AUX + 2]
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Ldot_term
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_PLUS; jne .Ldot_term
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_I64; jne .Ldot_bad
+    mov r10, qword ptr [rdi + NODE_OFF_B]
+    shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+.Ldot_term:
+    mov eax, 1
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IDENT; je .Ldot_ident
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Ldot_bad
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_STAR; jne .Ldot_bad
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_I64; jne .Ldot_bad
+    mov rax, qword ptr [rdi + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Ldot_bad
+    test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Ldot_bad
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    test rax, rax; jz .Ldot_bad
+    cmp rax, 65535; ja .Ldot_bad
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IDENT; jne .Ldot_bad
+.Ldot_ident:
+    cmp dword ptr [rdi + NODE_OFF_TYPE], TY_I64; jne .Ldot_bad
+    mov edi, dword ptr [rdi + NODE_OFF_SYM]
+    cmp edi, esi; jne .Ldot_outer
+    add r8d, eax
+    lea edi, [rdx - 1]
+    jmp .Ldot_max
+.Ldot_outer:
+    # Only immutable, unaliased enclosing counters with active range facts.
+    push rsi
+    lea rsi, [rip + cg_range_level]
+    cmp byte ptr [rsi + rdi], 0; je .Ldot_reject
+    lea rsi, [rip + cg_var_addr]
+    cmp byte ptr [rsi + rdi], 0; jne .Ldot_reject
+    lea rsi, [rip + cg_fact_lo]
+    cmp qword ptr [rsi + rdi * 8], 0; jl .Ldot_reject
+    mov dword ptr [rcx], edi
+    mov dword ptr [rcx + 4], eax
+    lea rsi, [rip + cg_fact_hi]
+    mov rdi, qword ptr [rsi + rdi * 8]
+    pop rsi
+    cmp rdi, 65535; ja .Ldot_bad
+.Ldot_max:
+    # Both factors are in [0,65535]. Thus even the intermediate
+    # products and sum fit i64. Check the inclusive maximum against N.
+    imul rax, rdi
+    add r9, rax
+    cmp r9, r11; jae .Ldot_bad
+    mov rdi, r10
+    xor r10d, r10d
+    test rdi, rdi; jnz .Ldot_term
+    mov eax, r8d
+    ret
+.Ldot_reject:
+    pop rsi
+.Ldot_bad:
+    xor eax, eax
+    ret
+
+# Emit the starting pointer in rdi or rsi (esi = hardware register).
+cg_dot_base:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12d, esi
+    mov edi, dword ptr [rbx + 8]; call cg_get_var_loc
+    mov esi, eax
+    mov edi, r12d
+    call cg_emit_lea_rbp
+    cmp dword ptr [rbx + 4], 0; je 1f
+    mov edi, dword ptr [rbx]; call cg_load_var_rax
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x69; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    mov edi, dword ptr [rbx + 4]; shl edi, 3; call emit_u32
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x01; call emit_u8
+    lea edi, [r12 + 0xC0]; call emit_u8
+1:  pop r12
+    pop rbx
+    ret
+
+# A masked rolling recurrence h = (h * c + f(i)) & (2^b - 1).
+# f is the counter, optionally combined with an invariant by &, | or ^.
+# For i divisible by 8 and 0 <= t < 8, f(i+t) splits into the high bits
+# of f(i) and the low bits of f(t). Fold the latter polynomial once in
+# the first eight iterations. The remaining eight-step transition is
+# h*c^8 + (f(i)&-8)*(1+c+...+c^7) + low, modulo 2^b.
+#
+# Only the incoming seed can be unbounded. Run the first group with
+# checked i64 arithmetic, trapping at the original multiply or add.
+# Thereafter h, c and f are all in [0,2^31), so neither i64 operation
+# can overflow. Low 32 bits suffice to compute the final residue.
+# r12=range, r13=count, rbx=destination, rax=RHS.
+cg_try_masked_fold:
+    cmp r13, 32; jb .Lmf_no
+    cmp r13, 0x7FFFFFFF; ja .Lmf_no
+    test r13b, 7; jnz .Lmf_no
+    cmp rbx, qword ptr [rip + cg_par_acc_id]; je .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_AMP; jne .Lmf_no
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    call cg_fold_literal
+    jc .Lmf_no
+    mov r14d, ecx                           # mask
+    inc ecx
+    test ecx, r14d; jnz .Lmf_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Lmf_no
+    mov r8, rax                             # addition site
+    mov r9, qword ptr [rax + NODE_OFF_A]
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Lmf_no
+    cmp dword ptr [r9 + NODE_OFF_AUX], TY_I64; jne .Lmf_no
+    cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_STAR; jne .Lmf_no
+    mov rcx, qword ptr [r9 + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lmf_no
+    cmp dword ptr [rcx + NODE_OFF_SYM], ebx; jne .Lmf_no
+    mov rcx, qword ptr [r9 + NODE_OFF_B]
+    call cg_fold_literal
+    jc .Lmf_no
+    mov r15d, ecx                           # multiplier
+    mov rax, qword ptr [rax + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    xor r10d, r10d                          # optional operation on edx, esi
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lmf_bin
+    cmp dword ptr [rax + NODE_OFF_SYM], edx; jne .Lmf_no
+    jmp .Lmf_emit
+.Lmf_bin:
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lmf_no
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    mov r10d, 0x31
+    cmp ecx, TOK_CARET; je 1f
+    mov r10d, 0x21
+    cmp ecx, TOK_AMP; je 1f
+    mov r10d, 0x09
+    cmp ecx, TOK_PIPE; jne .Lmf_no
+1:  mov rcx, qword ptr [rax + NODE_OFF_A]
+    mov rax, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lmf_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lmf_no
+    mov ecx, dword ptr [rcx + NODE_OFF_SYM]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    cmp ecx, edx; je 2f
+    xchg ecx, edi
+    cmp ecx, edx; jne .Lmf_no
+2:  cmp edi, edx; je .Lmf_no
+    lea rcx, [rip + cg_range_level]
+    cmp byte ptr [rcx + rdi], 0; je .Lmf_no
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rdi], 0; jne .Lmf_no
+    lea rcx, [rip + cg_fact_lo]
+    cmp qword ptr [rcx + rdi * 8], 0; jl .Lmf_no
+    lea rcx, [rip + cg_fact_hi]
+    cmp qword ptr [rcx + rdi * 8], 0x7FFFFFFF; ja .Lmf_no
+.Lmf_emit:
+    push r8
+    push r9
+    mov r12d, r10d
+    test r12d, r12d; jz 1f
+    call cg_load_var_rax
+    mov edi, 0x89; call emit_u8
+    mov edi, 0xC6; call emit_u8             # mov esi, eax
+1:  mov edi, ebx; call cg_load_var_rax
+    mov edi, 0xFF31C931; call emit_u32      # xor ecx, ecx / xor edi, edi
+    push qword ptr [rip + g_code_len]
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x69; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    mov edi, r15d; call emit_u32            # imul rax, rax, c
+    mov rdi, qword ptr [rsp + 8]; call cg_set_loc
+    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    call .Lmf_term
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x01; call emit_u8
+    mov edi, 0xD0; call emit_u8             # add rax, rdx
+    mov rdi, qword ptr [rsp + 16]; call cg_set_loc
+    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    mov edi, 0x25; call emit_u8
+    mov edi, r14d; call emit_u32
+    mov edi, 0x6907E283; call emit_u32      # and edx, 7 / imul edi, edi, c
+    mov edi, 0xFF; call emit_u8
+    mov edi, r15d; call emit_u32
+    mov edi, 0xC1FFD701; call emit_u32      # add edi, edx / inc ecx
+    mov edi, 0x83; call emit_u8
+    mov edi, 0xF9; call emit_u8
+    mov edi, 8; call emit_u8
+    pop rsi
+    add rsp, 16
+    mov edi, 2; call cg_emit_jcc_back
+    mov eax, 1
+    xor edx, edx
+    mov ecx, 8
+2:  add edx, eax
+    imul eax, r15d
+    dec ecx; jnz 2b
+    push rax
+    push rdx
+    call cg_align_loop
+    mov r15, qword ptr [rip + g_code_len]
+    call .Lmf_term
+    mov edi, 0x69F8E283; call emit_u32      # and edx, -8 / imul edx, edx, sum
+    mov edi, 0xD2; call emit_u8
+    pop rdi; call emit_u32
+    mov edi, 0x69; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    pop rdi; call emit_u32                  # imul eax, eax, c^8
+    lea rdi, [rip + .Lmf_update]
+    mov esi, .Lmf_end - .Lmf_update; call emit_bytes
+    mov edi, r13d; call emit_u32
+    mov edi, 2; mov rsi, r15; call cg_emit_jcc_back
+    mov edi, 0x25; call emit_u8
+    mov edi, r14d; call emit_u32
+    mov edi, ebx; call cg_store_var_rax
+    mov edi, ebx; call cg_fact_kill
+    mov eax, 1
+    ret
+.Lmf_no:
+    xor eax, eax
+    ret
+.Lmf_term:
+    mov edi, 0x89; call emit_u8
+    mov edi, 0xCA; call emit_u8             # mov edx, ecx
+    test r12d, r12d; jz 1f
+    mov edi, r12d; call emit_u8
+    mov edi, 0xF2; call emit_u8             # op edx, esi
+1:  ret
+.Lmf_update:
+    add eax, edx
+    add eax, edi
+    add ecx, 8
+    .byte 0x81, 0xF9                        # cmp ecx, count
+.Lmf_end:
+
+# rcx = literal expression index, returns a positive i32 or sets CF.
+cg_fold_literal:
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne 1f
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 1f
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    test rcx, rcx; jle 1f
+    cmp rcx, 0x7FFFFFFF; ja 1f
+    clc
+    ret
+1:  stc
+    ret
+
+# Recognize a single nonescaping accumulator update over 0..N. Only a
+# single assignment with no other observable work can bypass the loop.
+cg_try_range_fold:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32
+    mov r12, rdi
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz .Ldot_no
+    call cg_fr_const_end
+    test eax, eax; jz .Ldot_no
+    mov r13, rdx
+    test dword ptr [r12 + NODE_OFF_EXTRA], 1; jz 1f
+    inc r13
+1:  cmp r13, 4; jl .Ldot_no
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Ldot_no
+    test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Ldot_no
+    cmp qword ptr [rax + NODE_OFF_A], 0; jne .Ldot_no
+    mov rax, qword ptr [r12 + NODE_OFF_C]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Ldot_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    cmp rax, -1; je .Ldot_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Ldot_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_ASSIGN; jne .Ldot_no
+    mov ebx, dword ptr [rax + NODE_OFF_SYM]
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rbx], 0; jne .Ldot_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rcx + rbx * 4], TY_I64; jne 2f
+    call cg_try_masked_fold
+    jmp .Ldot_ret
+    # The strict f64 dot product keeps each multiply and add in source
+    # order. No reassociation or contraction into FMA is permitted.
+2:  cmp dword ptr [rcx + rbx * 4], TY_F64; jne .Ldot_no
+    cmp r13, 65535; ja .Ldot_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Ldot_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Ldot_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_F64; jne .Ldot_no
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Ldot_no
+    cmp dword ptr [rcx + NODE_OFF_SYM], ebx; jne .Ldot_no
+    mov r14, qword ptr [rax + NODE_OFF_B]
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_BINARY; jne .Ldot_no
+    cmp dword ptr [r14 + NODE_OFF_EXTRA], TOK_STAR; jne .Ldot_no
+    cmp dword ptr [r14 + NODE_OFF_AUX], TY_F64; jne .Ldot_no
+    mov rdi, qword ptr [r14 + NODE_OFF_A]
+    mov esi, dword ptr [r12 + NODE_OFF_SYM]
+    mov edx, r13d
+    mov rcx, rsp
+    call cg_dot_operand
+    test eax, eax; jz .Ldot_no
+    mov r15d, eax
+    mov rdi, qword ptr [r14 + NODE_OFF_B]
+    mov esi, dword ptr [r12 + NODE_OFF_SYM]
+    mov edx, r13d
+    lea rcx, [rsp + 16]
+    call cg_dot_operand
+    test eax, eax; jz .Ldot_no
+    mov r14d, eax
+    mov rdi, rsp; mov esi, 7; call cg_dot_base
+    lea rdi, [rsp + 16]; mov esi, 6; call cg_dot_base
+    mov edi, ebx; call cg_load_var_rax
+    lea rdi, [rip + .Lmb_f64_in]; mov esi, 5; call emit_bytes
+    mov edi, 0xB9; call emit_u8
+    mov edi, r13d; call emit_u32
+    mov r12, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Ldot_step]
+    mov esi, .Ldot_step_end - .Ldot_step; call emit_bytes
+    lea edi, [r15 * 8]; call emit_u32
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x81; call emit_u8
+    mov edi, 0xC6; call emit_u8
+    lea edi, [r14 * 8]; call emit_u32
+    mov edi, 0xFF; call emit_u8
+    mov edi, 0xC9; call emit_u8             # dec ecx
+    mov edi, 5; mov rsi, r12; call cg_emit_jcc_back
+    lea rdi, [rip + .Lmb_f64_out]; mov esi, 5; call emit_bytes
+    mov edi, ebx; call cg_store_var_rax
+    mov eax, 1
+    jmp .Ldot_ret
+.Ldot_no:
+    xor eax, eax
+.Ldot_ret:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Ldot_step:
+    movsd xmm1, qword ptr [rdi]
+    mulsd xmm1, qword ptr [rsi]
+    addsd xmm0, xmm1
+    .byte 0x48, 0x81, 0xC7                 # add rdi, stride
+.Ldot_step_end:
 
 # cg_fr_is_zero_fill(rdi=NODE_FOR_RANGE ptr) -> eax = 1 if `for (i of 0..[=]end) { s[i] = 0; }`
 # on a 1-byte or 8-byte slice/array (rdx = s0 ptr, ecx = elem_size 1 or 8)
@@ -5805,19 +6195,14 @@ cg_mark_var_reads:
     call .Lmvr_add_w
     jmp .Lmvr_ret
 .Lmvr_sym2:
-    mov eax, dword ptr [r12 + NODE_OFF_SYM]
-    cmp eax, CG_MAX_VARS; jae .Lmvr_a
-    lea rcx, [rip + cg_var_read]
-    mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
-    inc eax
-    cmp eax, CG_MAX_VARS; jae .Lmvr_a
-    mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
-    jmp .Lmvr_a
 .Lmvr_idx:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     lea rcx, [rip + cg_var_read]
     cmp eax, CG_MAX_VARS; jae .Lmvr_a
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
+    # Only a slice has a second variable for the length.
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_SLICE_BASE; jb .Lmvr_a
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE; jae .Lmvr_a
     inc eax; cmp eax, CG_MAX_VARS; jae .Lmvr_a
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     jmp .Lmvr_a
@@ -5826,6 +6211,8 @@ cg_mark_var_reads:
     lea rcx, [rip + cg_var_read]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ab
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_SLICE_BASE; jb .Lmvr_ab
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE; jae .Lmvr_ab
     inc eax; cmp eax, CG_MAX_VARS; jae .Lmvr_ab
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     jmp .Lmvr_ab
@@ -5909,12 +6296,20 @@ cg_mark_var_reads:
 10: mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r13d; call cg_mark_var_reads
     jmp .Lmvr_ret
 .Lmvr_fr_norm:
+    inc qword ptr [rip + cg_range_depth]
     push r13
     mov r13d, r14d                          # loop vars get inner-loop weight
     lea rcx, [rip + cg_var_read]
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
+    call .Lmvr_add_w                        # back-edge compare and increment
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP
+    jnz 1f
+    mov rdx, qword ptr [rip + cg_range_depth]
+    cmp rdx, CG_MAX_VARS; jae 1f
+    lea rcx, [rip + cg_range_level]
+    mov byte ptr [rcx + rax], dl
 1:  mov rdi, r12; call cg_fr_const_end
     test eax, eax; jnz 2f                   # const imm32 bound needs no end_var register
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
@@ -5929,6 +6324,7 @@ cg_mark_var_reads:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_mark_var_reads
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r13d; call cg_mark_var_reads
     mov rdi, qword ptr [r12 + NODE_OFF_C]; mov esi, r14d; call cg_mark_var_reads
+    dec qword ptr [rip + cg_range_depth]
     jmp .Lmvr_ret
 .Lmvr_fe:
     push r13
@@ -6350,23 +6746,11 @@ cg_emit_slice_bchk_rax:
     pop r14
     jmp cg_emit_skip_trap_px
 
-# cg_emit_elem_addr(edi=base var id, esi=array/slice/vec type, edx=1 to bounds-check)
-# Input: rax = index. Output: rsi = element address. Uses rcx, rdx. cg_trap_loc must be set.
-cg_emit_elem_addr:
-    push rbx
+# Bounds check the index in rax against a packed fixed array type in edi.
+cg_array_check:
     push r12
-    push r13
     push r14
-    mov ebx, edi
-    mov r12d, esi
-    mov r13d, edx
-    movzx eax, r12b
-    cmp eax, TY_SLICE_BASE
-    jb .Lea_vec
-    cmp eax, TY_ARRAY_BASE
-    jb .Lea_slice
-    test r13d, r13d
-    jz .Lea_arr_addr
+    mov r12d, edi
     # cmp rax, N; jae -> cold stub { mov rdx, rax; mov ecx, N; trap }
     mov edi, 0x48; call emit_u8
     mov edi, 0x3D; call emit_u8
@@ -6385,6 +6769,78 @@ cg_emit_elem_addr:
     mov esi, TRAP_INDEX
     mov rdx, r14
     call cg_emit_skip_trap_px
+    pop r14
+    pop r12
+    ret
+
+# A single immutable range counter, optionally offset or reversed by
+# an i64 literal. Only skip the array check if the complete interval
+# fits. The index expression itself retains its arithmetic checks.
+cg_counter_in_bounds:
+    mov r8, qword ptr [rdi + NODE_OFF_A]
+    mov rax, r8; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; je 2f
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne 9f
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne 9f
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; je 1f
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_MINUS; jne 9f
+1:  mov rcx, qword ptr [rax + NODE_OFF_B]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; je 3f
+    xchg rcx, rax
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne 9f
+3:  test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 9f
+2:  mov eax, dword ptr [rax + NODE_OFF_SYM]
+    lea rcx, [rip + cg_range_level]
+    cmp byte ptr [rcx + rax], 0; je 9f
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rax], 0; jne 9f
+    push rdi
+    mov rdi, r8; call cg_expr_range
+    pop rdi
+    test rax, rax; js 9f
+    movzx ecx, word ptr [rdi + NODE_OFF_AUX + 2]
+    xor eax, eax
+    cmp rdx, rcx; setb al
+    ret
+9:  xor eax, eax
+    ret
+
+# cg_check_fixed_index(rdi=index node): preserve rax for a scaled load
+# or store. A failed proof uses the same trap prefix as cg_emit_elem_addr.
+cg_check_fixed_index:
+    call cg_counter_in_bounds
+    test eax, eax; jnz 1f
+    push rdi
+    call cg_masked_array
+    pop rdi
+    test eax, eax; jnz 1f
+    mov edi, dword ptr [rdi + NODE_OFF_AUX]
+    jmp cg_array_check
+1:  ret
+
+# cg_emit_elem_addr(edi=base var id, esi=array/slice/vec type, edx=1 to bounds-check)
+# Input: rax = index. Output: rsi = element address. Uses rcx, rdx. cg_trap_loc must be set.
+cg_emit_elem_addr:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov ebx, edi
+    mov r12d, esi
+    mov r13d, edx
+    movzx eax, r12b
+    cmp eax, TY_SLICE_BASE
+    jb .Lea_vec
+    cmp eax, TY_ARRAY_BASE
+    jb .Lea_slice
+    test r13d, r13d
+    jz .Lea_arr_addr
+    mov edi, r12d
+    call cg_array_check
 .Lea_arr_addr:
     mov edi, ebx
     call cg_get_var_loc
@@ -7620,6 +8076,17 @@ x86_64_codegen:
     lea edi, [r13 + .Lsa_bss - .Lrt_str_alloc_start + 3]
     mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lsa_grow - .Lrt_str_alloc_start - 4]
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne 6f
+    # Route the slab allocation through the Linux refill path below.
+    # Its final jump shares the existing Vec allocation fallback.
+    mov rax, qword ptr [rip + g_code_buf]
+    mov ecx, .Lrt_str_alloc_end - .Lsa_grow
+    mov dword ptr [rax + rdi], ecx
+    lea rdi, [rip + .Llin_slab]
+    mov esi, .Llin_slab_end - .Llin_slab; call emit_bytes
+    mov edi, dword ptr [rip + g_code_len]; sub edi, 4
+6:
     mov esi, PATCH_HELPER
     mov edx, HELPER_VEC_GROW
     xor ecx, ecx
@@ -7632,6 +8099,15 @@ x86_64_codegen:
     mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
     lea rdi, [rip + .Lrt_str_len_start]
     mov esi, .Lrt_str_len_end - .Lrt_str_len_start
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+1:  lea rdi, [rip + .Lhost_str_len]
+    mov esi, .Lhost_str_len_end - .Lhost_str_len
+2:
     call emit_bytes
 
 .Lcg_ch_scat:
@@ -8851,6 +9327,10 @@ cg_emit_fn:
 .Lcf_alloc_vars:
     # Mark every referenced variable and accumulate loop-depth weights; dead 0-read vars get 0 regs/stack
     push rbx; push rcx; push rdx
+    mov qword ptr [rip + cg_range_depth], 0
+    lea rdi, [rip + cg_range_level]
+    mov esi, CG_MAX_VARS * 2
+    call mem_zero
     lea rdi, [rip + cg_var_read]
     mov esi, CG_MAX_VARS
     call mem_zero
@@ -9007,6 +9487,28 @@ cg_emit_fn:
     jae .Lcf_av_done2
     lea rdi, [rip + cg_var_order]
     movzx r8d, word ptr [rdi + rsi * 2]     # var_id
+    # Sibling range counters have disjoint lexical lifetimes. In a leaf
+    # function they also have identical register constraints. Never share
+    # counters whose address escapes or counters at different depths.
+    lea rdi, [rip + .Lpool_leaf9]
+    cmp rbx, rdi; jne .Lcf_av_caller
+    lea rdi, [rip + cg_range_level]
+    movzx edx, byte ptr [rdi + r8]
+    test edx, edx; jz .Lcf_av_caller
+    lea rdi, [rip + cg_var_addr]
+    cmp byte ptr [rdi + r8], 0; jne .Lcf_av_caller
+    lea rdi, [rip + cg_range_reg]
+    movzx eax, byte ptr [rdi + rdx]
+    test eax, eax; jnz 1f
+    cmp r11d, ecx; jae .Lcf_av_spill
+    movzx eax, byte ptr [rbx + r11]
+    inc eax
+    mov byte ptr [rdi + rdx], al
+    jmp .Lcf_av_norm
+1:  dec eax
+    mov dword ptr [r10 + r8 * 4], eax
+    jmp .Lcf_av_next
+.Lcf_av_caller:
     # Non-leaf caller-saved fast path: if var is NOT live across any call (0 or 2), assign r10/r11/r8/r9!
     mov rax, qword ptr [rsp + 24]           # max_caller
     test eax, eax
@@ -9468,6 +9970,176 @@ cg_same_step_assign:
 9:  xor eax, eax
     ret
 
+# cg_counter_imm(rdi=index assignment) -> eax=1, edx=sign-extended
+# imm8 for a local i64 array. Slices, vectors and narrow types stay generic.
+cg_counter_imm:
+    xor eax, eax
+    cmp byte ptr [rdi + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne 9f
+    cmp dword ptr [rdi + NODE_OFF_TYPE], TY_I64; jne 9f
+    mov rcx, qword ptr [rdi + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne 9f
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
+    movsx rdx, byte ptr [rcx + NODE_OFF_A]
+    cmp rdx, qword ptr [rcx + NODE_OFF_A]
+    sete al
+9:  ret
+
+# Fuse adjacent a[i] +/-= literal and let x = a[i]. Only a direct local
+# index can be reused. The checked update finishes before either store.
+# r12 = first statement, r14 = second. Return eax=0 for normal emission.
+cg_try_counter_load:
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; je 1f
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_MINUS; jne 9f
+1:  cmp dword ptr [r14 + NODE_OFF_KIND], NODE_LET; jne 9f
+    mov rdi, r12; call cg_counter_imm
+    test eax, eax; jz 9f
+    mov rcx, qword ptr [r14 + NODE_OFF_A]
+    cmp rcx, -1; je 9f
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INDEX; jne 9f
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp eax, dword ptr [rcx + NODE_OFF_SYM]; jne 9f
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    cmp eax, dword ptr [rcx + NODE_OFF_AUX]; jne 9f
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne 9f
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 9f
+    mov eax, dword ptr [rax + NODE_OFF_SYM]
+    cmp eax, dword ptr [rcx + NODE_OFF_SYM]; jne 9f
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rax], 0; jne 9f
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rcx + rax * 4], TY_I64; jne 9f
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]
+    cmp dword ptr [rcx + rdi * 4], TY_I64; jne 9f
+    call cg_get_var_loc
+    cmp eax, -0x1000000; je 9f
+    push rdx
+    mov qword ptr [rip + cg_rax_end], -1
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov rdi, r12; call cg_set_loc
+    mov rdi, r12; call cg_check_fixed_index
+    mov edi, 0xC58C8D48; call emit_u32      # lea rcx, [rbp + rax*8 + disp32]
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
+    mov edi, eax; call emit_u32
+    mov edi, 0x48018B48; call emit_u32      # mov rax, [rcx] + REX.W
+    mov edi, 0x83; call emit_u8
+    mov edi, 0xC0
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; je 2f
+    mov edi, 0xE8
+2:  call emit_u8
+    pop rdi; call emit_u8
+    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x89; call emit_u8
+    mov edi, 0x01; call emit_u8             # mov [rcx], rax
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_store_var_rax
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_fact_kill
+    mov eax, 1
+    ret
+9:  xor eax, eax
+    ret
+
+# A receive immediately consumed only by .len() needs no persistent
+# buffer. Keep the ring helper for escaped results, unknown uses, and
+# limits outside the small-stack path. Never substitute the raw byte
+# count for the first NUL. r12 and r14 are adjacent statements.
+cg_try_recv_len:
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne .Lrl_no
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz .Lrl_no
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_LET; jne .Lrl_no
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, -1; je .Lrl_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lrl_no
+    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_NET_RECV; jne .Lrl_no
+    mov rcx, qword ptr [r14 + NODE_OFF_A]
+    cmp rcx, -1; je .Lrl_no
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_LEN; je 1f
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_METHOD; jne .Lrl_no
+    cmp dword ptr [rcx + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .Lrl_no
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lrl_no
+1:  mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp edx, dword ptr [rcx + NODE_OFF_SYM]; jne .Lrl_no
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rdx], 0; jne .Lrl_no
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rcx + rdi * 4], TY_I64; jne .Lrl_no
+    cmp dword ptr [rcx + rdx * 4], TY_STR; jne .Lrl_no
+    call cg_get_var_loc
+    cmp eax, -0x1000000; je .Lrl_no
+    movsxd r13, dword ptr [r14 + NODE_OFF_NEXT]
+2:  cmp r13, -1; je 3f
+    mov rdi, r13
+    mov esi, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_mentions
+    test eax, eax; jnz .Lrl_no
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    jmp 2b
+3:  mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov r13, qword ptr [rax + NODE_OFF_A]
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    mov rdi, r13; call cg_net_arg_reg
+    js .Lrl_no
+    movsxd rdi, dword ptr [r13 + NODE_OFF_NEXT]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call cg_net_arg_reg
+    js .Lrl_no
+    mov esi, eax; mov edi, 1; call emit_mov_abi_from_reg
+    mov rdi, r13; call cg_net_arg_reg
+    mov esi, eax; xor edi, edi; call emit_mov_abi_from_reg
+    lea rdi, [rip + .Lrl_read]; mov esi, .Lrl_call - .Lrl_read; call emit_bytes
+    mov edi, HELPER_NET_RECV; mov esi, HBIT_NET_RECV; call emit_call_helper
+    lea rdi, [rip + .Lrl_after]; mov esi, .Lrl_len - .Lrl_after; call emit_bytes
+    mov edi, HELPER_STR_LEN; xor esi, esi; call emit_call_helper
+    lea rdi, [rip + .Lrl_restore]; mov esi, .Lrl_end - .Lrl_restore; call emit_bytes
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_store_var_rax
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_fact_kill
+    mov eax, 1
+    ret
+.Lrl_no:
+    xor eax, eax
+    ret
+.Lrl_read:
+    push rbx
+    mov rbx, rsp
+    lea rdx, [rsi - 1]
+    cmp rdx, 4094
+    ja .Lrl_call
+    mov edx, esi
+    lea rax, [rdx + 16]
+    and rax, -16
+    sub rsp, rax
+    mov rsi, rsp
+    xor eax, eax
+    syscall
+    test rax, rax
+    jns 1f
+    xor eax, eax
+1:  mov byte ptr [rsp + rax], 0
+    mov rdi, rsp
+    jmp .Lrl_len
+.Lrl_call:
+    .byte 0xE8
+    .long 0
+.Lrl_after:
+    mov rdi, rax
+.Lrl_len:
+.Lrl_restore:
+    mov rsp, rbx
+    pop rbx
+.Lrl_end:
+
 # cg_emit_stmts(rdi=first statement idx): a statement list linked by NODE_OFF_NEXT
 cg_emit_stmts:
     push rbx
@@ -9480,9 +10152,27 @@ cg_emit_stmts:
     je .Lcb_ret
     cmp rbx, qword ptr [rip + cg_sdc_stop_stmt]
     je .Lcb_ret
-    # Fuse `v += c; while (cond) { v += c; }` into a single-branch do-while loop
+    # Adjacent statement fusion must stay inside this statement list.
     mov r12, rbx; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
-    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_ASSIGN
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_INDEX_ASSIGN
+    je 2f
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_LET
+    jne 1f
+    cmp qword ptr [rip + g_recv_used], 0; je .Lcb_single
+2:
+    movsxd r13, dword ptr [r12 + NODE_OFF_NEXT]
+    cmp r13, -1; je .Lcb_single
+    cmp r13, qword ptr [rip + cg_sdc_stop_stmt]; je .Lcb_single
+    mov r14, r13; shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_LET; je 3f
+    call cg_try_counter_load
+    jmp 4f
+3:  call cg_try_recv_len
+4:  test eax, eax; jz .Lcb_single
+    movsxd rbx, dword ptr [r14 + NODE_OFF_NEXT]
+    jmp .Lcb_loop
+    # Fuse `v += c; while (cond) { v += c; }` into a do-while loop.
+1:  cmp dword ptr [r12 + NODE_OFF_KIND], NODE_ASSIGN
     jne .Lcb_single
     movsxd r13, dword ptr [r12 + NODE_OFF_NEXT]
     cmp r13, -1; je .Lcb_single
@@ -9540,6 +10230,34 @@ cg_emit_stmts:
     pop rbx
     ret
 
+# Match a direct i64 local compared with a signed immediate. The caller
+# keeps rdi (the original condition) for fallback. No calls or loads
+# through an alias can occur between the two comparisons.
+# rax = expression index or -1, ecx = variable, rdx = immediate.
+cg_local_cmp:
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne 9f
+    cmp dword ptr [rax + NODE_OFF_EXTRA], esi; jne 9f
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne 9f
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; jne 9f
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
+    movsxd rcx, dword ptr [rdx + NODE_OFF_A]
+    cmp rcx, qword ptr [rdx + NODE_OFF_A]; jne 9f
+    mov rdx, rcx
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    mov rcx, rax; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne 9f
+    mov ecx, dword ptr [rcx + NODE_OFF_SYM]
+    mov rsi, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rsi + rcx * 4], TY_I64; jne 9f
+    lea rsi, [rip + cg_var_addr]
+    cmp byte ptr [rsi + rcx], 0; jne 9f
+    ret
+9:  mov rax, -1
+    ret
+
 # cg_emit_branch_if_false(rdi=cond_node_idx) -> rax = jcc rel32 patch offset
 # Fuses comparisons (and 1-cycle `x % 2 == 0` / `!= 0`) directly into conditional jumps
 cg_emit_branch_if_false:
@@ -9560,6 +10278,8 @@ cg_emit_branch_if_false:
     jne .Lbif_fallback
 
     mov ebx, dword ptr [r12 + NODE_OFF_EXTRA]
+    cmp ebx, TOK_AND; je .Lbif_pair
+    cmp ebx, TOK_OR;  je .Lbif_pair
     cmp ebx, TOK_EQ;  jb .Lbif_fallback
     cmp ebx, TOK_GE;  ja .Lbif_fallback
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_F32; je .Lbif_fallback
@@ -9631,6 +10351,55 @@ cg_emit_branch_if_false:
     mov edi, 0x85; jmp .Lbif_emit_jcc_end   # jnz
 .Lbif_m2_neq:
     mov edi, 0x84; jmp .Lbif_emit_jcc_end   # jz
+
+.Lbif_pair:
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    mov esi, TOK_EQ
+    cmp ebx, TOK_OR; je 1f
+    mov esi, TOK_GE
+1:  call cg_local_cmp
+    cmp rax, -1; je .Lbif_fallback
+    mov r13, rdx
+    mov r14d, ecx
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    mov esi, TOK_EQ
+    cmp ebx, TOK_OR; je 2f
+    mov esi, TOK_LE
+2:  call cg_local_cmp
+    cmp rax, -1; je .Lbif_fallback
+    cmp ecx, r14d; jne .Lbif_fallback
+    mov r14, rdx
+    cmp ebx, TOK_OR; je .Lbif_either
+    # lo <= x <= hi iff unsigned(x - lo) <= hi - lo, even at i64 limits.
+    sub r14, r13
+    cmp r14, 0x7FFFFFFF; ja .Lbif_fallback
+    mov rdi, rax; call cg_emit_expr
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x2D; call emit_u8
+    mov edi, r13d; call emit_u32
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x3D; call emit_u8
+    mov edi, r14d; call emit_u32
+    mov edi, 0x0F; call emit_u8
+    mov edi, 0x87; jmp .Lbif_emit_jcc_end   # ja
+.Lbif_either:
+    # x == a || x == b. The first match leaves ZF set, so the same
+    # jcc works in both forward branches and rotated loops.
+    mov rdi, rax; call cg_emit_expr
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x3D; call emit_u8
+    mov edi, r13d; call emit_u32
+    lea rdi, [rip + .Leither_test]
+    mov esi, .Leither_imm - .Leither_test; call emit_bytes
+    mov edi, r14d; call emit_u32
+    mov edi, 0x0F; call emit_u8
+    jmp .Lj_ne
+.Leither_test:
+    je .Leither_done
+    .byte 0x48, 0x3D                        # cmp rax, imm32
+.Leither_imm:
+    .long 0
+.Leither_done:
 
 .Lbif_cmp:
     # Emit fused `cmp lhs, rhs` without stack push/pop when rhs is simple
@@ -11354,6 +12123,10 @@ cg_try_construct:
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_PAR_LOOP
     jnz .Lcs_for_range_par
 
+    mov rdi, r12
+    call cg_try_range_fold
+    test eax, eax; jnz .Lcs_ret
+
     # Hardware ERMS `rep stosb`/`rep stosq` for `for (i of 0..[=]end) { s[i] = 0; }`
     mov rdi, r12
     call cg_try_for_zero_fill
@@ -12032,21 +12805,19 @@ cg_try_construct:
 9:  pop r9; pop rdx; pop rcx
 
 .Lcs_ia_generic:
-    # Checked local histogram updates: add [rbp + rax*8 + disp32], imm8.
-    # Keep the original overflow trap and never modify shared storage early.
-    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; jne .Lcs_ia_mov
-    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne .Lcs_ia_slow
-    mov rax, qword ptr [r12 + NODE_OFF_B]
-    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lcs_ia_slow
-    mov r13, qword ptr [rax + NODE_OFF_A]
-    movsx rcx, r13b
-    cmp rcx, r13; jne .Lcs_ia_slow
-    mov rdi, r12; call cg_masked_array
+    # A local i64 counter updated by a small literal needs no RHS spill.
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; je 1f
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_MINUS; jne .Lcs_ia_mov
+1:  mov rdi, r12; call cg_counter_imm
     test eax, eax; jz .Lcs_ia_slow
+    mov r13d, edx
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov rdi, r12; call cg_set_loc
-    mov edi, 0xC5848348; call emit_u32
+    mov rdi, r12; call cg_check_fixed_index
+    mov edi, 0xC5848348                      # add [rbp + rax*8 + disp32], imm8
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; je 2f
+    mov edi, 0xC5AC8348                      # sub [rbp + rax*8 + disp32], imm8
+2:  call emit_u32
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
     mov edi, eax; call emit_u32
     mov edi, r13d; call emit_u8
@@ -12727,8 +13498,8 @@ cg_emit_expr:
     mov rdi, r12
     call cg_set_loc
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
-    mov rdi, r12; call cg_masked_array
-    test eax, eax; jz 1f
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne 1f
+    mov rdi, r12; call cg_check_fixed_index
     mov edi, 0xC5848B48; call emit_u32      # mov rax, [rbp + rax*8 + disp32]
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
     mov edi, eax; call emit_u32
@@ -12746,24 +13517,21 @@ cg_emit_expr:
     # Bounds-checked UTF-8 byte indexing `s[i] -> u8`: TRAP_INDEX expects rdx=idx, rcx=len
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push rax (idx)
+    mov edi, 0x48; call emit_u8             # mov rdx, rax (index)
+    mov edi, 0x89; call emit_u8
+    mov edi, 0xC2; call emit_u8
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_load_var_rax                    # rax = s
-    mov edi, 0x50; call emit_u8             # push rax (s)
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
     call cg_emit_str_length
-    # mov rcx, rax (48 89 C1); pop rsi (5E = s); pop rdx (5A = idx); cmp rdx, rcx (48 39 CA)
+    # Both length helpers and the cache probe preserve rdi and rdx.
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
-    mov edi, 0x5E; call emit_u8
-    mov edi, 0x5A; call emit_u8
     mov edi, 0x48; call emit_u8; mov edi, 0x39; call emit_u8; mov edi, 0xCA; call emit_u8
     mov rdi, r12; call cg_set_loc
     mov edi, 0x72                           # jb ok
     mov esi, TRAP_INDEX
     call cg_emit_skip_trap
-    # movzx eax, byte ptr [rsi + rdx] (0F B6 04 16)
-    mov edi, 0x0F; call emit_u8; mov edi, 0xB6; call emit_u8
-    mov edi, 0x04; call emit_u8; mov edi, 0x16; call emit_u8
+    mov edi, 0x1704B60F; call emit_u32      # movzx eax, byte ptr [rdi + rdx]
     jmp .Lce_ret
 
 .Lce_len:
@@ -13853,6 +14621,8 @@ cg_emit_expr:
     mov rdi, r13; call cg_emit_expr
     # A scalar right operand can go straight to rcx after evaluating lhs.
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; je .Lb_gen_index
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; je .Lb_gen_pair
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
     cmp r15d, TY_I64; je 1f
     cmp r15d, TY_U64; jne .Lb_gen_push
@@ -13865,6 +14635,66 @@ cg_emit_expr:
     mov edi, 0x8B; call emit_u8
     mov edi, 0x8D; call emit_u8
     mov edi, r14d; call emit_u32
+    jmp .Lb_gen_ready
+.Lb_gen_index:
+    cmp r15d, TY_I64; jne .Lb_gen_push
+    cmp byte ptr [rax + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne .Lb_gen_push
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
+    mov rdi, rax; call cg_counter_in_bounds
+    test eax, eax; jz .Lb_gen_push
+    mov r14, rdi
+    mov rcx, qword ptr [r14 + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [rcx + NODE_OFF_SYM]; call cg_get_var_loc
+    test eax, eax; js 1f
+    mov esi, eax; mov edi, 0x8B; mov edx, 1; call emit_rex_op_rm
+    jmp 2f
+1:  push rax
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x8B; call emit_u8
+    mov edi, 0x8D; call emit_u8
+    pop rdi; call emit_u32
+2:  mov edi, 0xCD8C8B48; call emit_u32      # mov rcx, [rbp + rcx*8 + disp32]
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_get_var_loc
+    mov edi, eax; call emit_u32
+    jmp .Lb_gen_ready
+.Lb_gen_pair:
+    # Two register operands can form the RHS directly in rcx. Limit this
+    # to full-width operations with no traps or implicit conversions.
+    cmp r15d, TY_I64; jne .Lb_gen_push
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lb_gen_push
+    mov edx, dword ptr [rax + NODE_OFF_EXTRA]
+    mov r8d, 0x33
+    cmp edx, TOK_CARET; je 1f
+    mov r8d, 0x23
+    cmp edx, TOK_AMP; je 1f
+    mov r8d, 0x0B
+    cmp edx, TOK_PIPE; je 1f
+    mov r8d, 0x03
+    cmp edx, TOK_PLUS_WRAP; je 1f
+    mov r8d, 0x2B
+    cmp edx, TOK_MINUS_WRAP; jne .Lb_gen_push
+1:  mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
+    mov edi, dword ptr [rcx + NODE_OFF_SYM]
+    call cg_get_var_loc
+    test eax, eax; js .Lb_gen_push
+    mov esi, eax
+    mov edi, dword ptr [rdx + NODE_OFF_SYM]
+    call cg_get_var_loc
+    test eax, eax; js .Lb_gen_push
+    push r8
+    push rax
+    mov edi, 0x8B; mov edx, 1; call emit_rex_op_rm
+    pop rsi
+    pop rdi
+    mov edx, 1; call emit_rex_op_rm
     jmp .Lb_gen_ready
 .Lb_gen_push:
     mov edi, 0x50; call emit_u8
@@ -14132,11 +14962,44 @@ cg_emit_expr:
     and eax, 15
     lea rcx, [rip + g_ty_size]
     movzx eax, byte ptr [rcx + rax]
+    cmp eax, 8; jne .Lcm_push_call
+    cmp qword ptr [rip + cg_loop_depth], 0; jne .Lcm_push_qword
+.Lcm_push_call:
     push rax
     mov edi, 0xBA; call emit_u8
     pop rdi; call emit_u32
     mov edi, HELPER_VEC_PUSH; xor esi, esi; call emit_call_helper
     jmp .Lce_ret
+.Lcm_push_qword:
+    # Inline the capacity test and scaled store in loops. The cold grow
+    # call still owns all size, allocation and capacity checks.
+    lea rdi, [rip + .Lpush8]
+    mov esi, .Lpush8_call - .Lpush8; call emit_bytes
+    mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
+    lea rdi, [rip + .Lpush8_after]
+    mov esi, .Lpush8_end - .Lpush8_after; call emit_bytes
+    jmp .Lce_ret
+.Lpush8:
+    mov rcx, qword ptr [rdi + 8]
+    cmp rcx, qword ptr [rdi + 16]
+    jb .Lpush8_store
+    push rdi
+    push rsi
+    lea rsi, [rcx + 1]
+    mov edx, 8
+.Lpush8_call:
+    .byte 0xE8
+    .long 0
+.Lpush8_after:
+    pop rsi
+    pop rdi
+    mov rcx, qword ptr [rdi + 8]
+.Lpush8_store:
+    mov rax, qword ptr [rdi]
+    mov qword ptr [rax + rcx * 8], rsi
+    inc rcx
+    mov qword ptr [rdi + 8], rcx
+.Lpush8_end:
 
 .Lcm_vec_pop:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
@@ -20404,7 +21267,8 @@ X64_FS_HELPERS .Lmac, 1
 
 # __rt_str_alloc(rdi=size) -> rax. Immutable strings can escape through
 # containers, returns and slices. Never relocate or recycle live storage.
-# +0 lock, +8 cursor, +16 remaining. The first slab uses demand-zero BSS.
+# +0 lock, +8 cursor, +16 remaining, +24 Linux refill count.
+# The first slab uses demand-zero BSS.
 .Lrt_str_alloc_start:
     add rdi, 7
     jo .Lsa_bad
@@ -20468,6 +21332,45 @@ X64_FS_HELPERS .Lmac, 1
     ud2
 .Lrt_str_alloc_end:
 
+# The caller holds the arena lock. r8 points to the arena, rdi to a
+# temporary empty byte vector. After sustained allocation, use 2 MiB
+# slabs to amortize mmap calls and allow transparent huge pages. These
+# strings live for the process lifetime, so no Vec header is needed.
+.Llin_slab:
+    cmp byte ptr [r8 + 24], 4
+    jae 1f
+    inc byte ptr [r8 + 24]
+    jmp .Llin_slab_normal
+1:  cmp rsi, 2097152
+    ja .Llin_slab_normal
+    push rdi
+    push rsi
+    xor edi, edi
+    mov esi, 2097152
+    mov edx, 3                              # PROT_READ | PROT_WRITE
+    mov r10d, 0x22                          # MAP_PRIVATE | MAP_ANONYMOUS
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9                              # mmap
+    syscall
+    pop rsi
+    pop rdi
+    test rax, rax
+    jle 2f
+    mov qword ptr [rdi], rax
+    mov qword ptr [rdi + 16], 2097152
+    mov rdi, rax
+    mov esi, 2097152
+    mov edx, 14                             # MADV_HUGEPAGE (optional)
+    mov eax, 28                             # madvise
+    syscall
+    ret
+2:  mov edx, 1
+.Llin_slab_normal:
+    .byte 0xE9
+    .long 0                                 # jmp __rt_vec_grow
+.Llin_slab_end:
+
 # __rt_str_len(rdi=s) -> rax=byte length
 .Lrt_str_len_start:
     xor eax, eax
@@ -20477,6 +21380,33 @@ X64_FS_HELPERS .Lmac, 1
     jmp 1b
 2:  ret
 .Lrt_str_len_end:
+
+# Hosted x86-64 has SSE2 and page sizes divisible by 16. Peel up to
+# alignment so no load crosses a page or starts before the string.
+# Keep the first NUL semantics, including for embedded zero bytes.
+.Lhost_str_len:
+    push rdx
+    mov rdx, rdi
+1:  test dl, 15
+    jz 2f
+    cmp byte ptr [rdx], 0
+    je 4f
+    inc rdx
+    jmp 1b
+2:  pxor xmm0, xmm0
+    pcmpeqb xmm0, xmmword ptr [rdx]
+    pmovmskb eax, xmm0
+    test eax, eax
+    jnz 3f
+    add rdx, 16
+    jmp 2b
+3:  bsf eax, eax
+    add rdx, rax
+4:  mov rax, rdx
+    sub rax, rdi
+    pop rdx
+    ret
+.Lhost_str_len_end:
 
 # __rt_str_concat(rdi=s1, rsi=s2) -> rax=new NUL-terminated str
 .Lrt_str_concat_start:
@@ -20972,6 +21902,27 @@ X64_FS_HELPERS .Lmac, 1
     jo 8f
     and rax, -4096
     mov r14, rax                            # mapped_bytes
+    # A full buffer has no unused elements to clear. Move its anonymous
+    # mapping with the header, keeping growth zero-filled. If remapping
+    # is unavailable the original mapping is still valid for copying.
+    mov rdi, qword ptr [r12]
+    test rdi, rdi
+    jz .Lvg_alloc
+    mov rsi, qword ptr [r12 + 8]
+    cmp rsi, qword ptr [r12 + 16]
+    jne .Lvg_alloc
+    sub rdi, 16
+    mov rsi, qword ptr [rdi]
+    mov rdx, r14
+    mov r10d, 1                             # MREMAP_MAYMOVE
+    mov eax, 25                             # SYS_mremap (Linux x86-64)
+    syscall
+    test rax, rax
+    js .Lvg_alloc
+    mov qword ptr [rax], r14
+    lea r15, [rax + 16]
+    jmp 2f
+.Lvg_alloc:
     xor edi, edi
     mov rsi, r14
     mov edx, 3                              # PROT_READ | PROT_WRITE

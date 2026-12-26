@@ -1,0 +1,10 @@
+// expect-error: index out of bounds (index -1, length 4) at
+// expect-release: index out of bounds (index -1, length 4) in function
+function main() {
+    let a = [7; 4];
+    let s = 0;
+    for (const i of 0..=4) {
+        s += a[3 - i];
+    }
+    println(s);
+}
