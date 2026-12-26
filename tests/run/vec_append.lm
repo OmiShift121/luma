@@ -1,0 +1,50 @@
+function addPair(mut xs: Vec<i16>, x: i16): i16 {
+    xs.push(x);
+    return xs[0];
+}
+
+function appendPairs(mut xs: Vec<i16>, n: i64) {
+    for (const i of 0..n) {
+        xs.push(addPair(xs, i as i16));
+    }
+}
+
+function main() {
+    let bytes = Vec<u8>.new();
+    let words = Vec<i16>.new();
+    let ints = Vec<i32>.new();
+    let longs = Vec<i64>.new();
+    for (const i of 0..8193) {
+        bytes.push(i as u8);
+        words.push((i - 4096) as i16);
+        ints.push((i * 100000) as i32);
+        longs.push(i * 1000000000);
+    }
+    println(bytes[4095]);
+    println(bytes[8192]);
+    println(words[0]);
+    println(words[8192]);
+    println(ints[8192]);
+    println(longs[8192]);
+
+    words.clear();
+    words.push(-7);
+    appendPairs(words, 0);
+    println(words.len());
+    appendPairs(words, 8193);
+    println(words.len());
+    println(words[16385]);
+    println(words[16386]);
+    let fresh = Vec<i16>.new();
+    appendPairs(fresh, 8193);
+    println(fresh.len());
+    println(fresh[16384]);
+    println(fresh[16385]);
+
+    let flags = Vec<bool>.new();
+    while (flags.len() < 5000) {
+        flags.push(flags.len() % 2 == 0);
+    }
+    println(flags[0]);
+    println(flags[4999]);
+}
