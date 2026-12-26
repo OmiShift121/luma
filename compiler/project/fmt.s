@@ -80,35 +80,13 @@ luma_format_source:
     jmp .Lfmt_trim_right
 .Lfmt_tr_done:
 
-    # If continuing inside a multi-line /* ... */ block comment, copy line verbatim (trimmed right)
+    # Keep continuation indentation. The body scanner copies through */ and
+    # processes any remaining code or comments on the same line.
     cmp qword ptr [rbp - 32], 0
     je .Lfmt_code_line
     mov qword ptr [rbp - 40], 0
     mov qword ptr [rbp - 48], 1
-.Lfmt_bc_copy:
-    cmp rbx, r12
-    jae .Lfmt_bc_nl
-    movzx eax, byte ptr [r8 + rbx]
-    call fmt_emit_byte
-    cmp eax, 42                             # '*'
-    jne 2f
-    lea rcx, [rbx + 1]
-    cmp rcx, r12
-    jae 2f
-    cmp byte ptr [r8 + rcx], 47             # '/'
-    jne 2f
-    mov eax, 47
-    call fmt_emit_byte
-    mov qword ptr [rbp - 32], 0
-    add rbx, 2
-    jmp .Lfmt_bc_copy
-2:  inc rbx
-    jmp .Lfmt_bc_copy
-.Lfmt_bc_nl:
-    mov eax, 10
-    call fmt_emit_byte
-    mov rbx, qword ptr [rbp - 56]
-    jmp .Lfmt_line_loop
+    jmp .Lfmt_body_init
 
 .Lfmt_code_line:
     # Trim leading whitespace

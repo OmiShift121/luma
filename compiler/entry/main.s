@@ -598,6 +598,8 @@ luma_entry:
     mov edi, STDERR_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
     jmp .Lcf_next_file
 .Lcf_write_back:
+    cmp r9, SRC_BUF_CAP
+    jae .Lcf_source_large
     mov rdi, rbx
     mov rsi, qword ptr [rip + g_out_buf]
     mov rdx, r9
@@ -606,6 +608,9 @@ luma_entry:
     test rax, rax
     jns .Lcf_next_file
     lea rsi, [rip + .Lfmt_write_err]
+    jmp .Lcf_file_err
+.Lcf_source_large:
+    lea rsi, [rip + .Lfmt_source_large]
     jmp .Lcf_file_err
 .Lcf_overflow:
     lea rsi, [rip + .Lfmt_output_large]
@@ -1226,6 +1231,7 @@ SEC_RODATA
 .Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
 .Lfmt_read_err: .asciz "error: could not read source file: "
 .Lfmt_write_err: .asciz "error: could not write formatted source: "
+.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 2 MiB): "
 .Lfmt_output_large: .asciz "error: formatted output too large for: "
 .Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 2 MiB)\n"
 .Lfmt_stdin_err: .asciz "error: could not read stdin\n"

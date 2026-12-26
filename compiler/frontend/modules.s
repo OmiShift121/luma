@@ -135,7 +135,8 @@ mod_add:
 .Lma_new:
     cmp rbx, MOD_MAX
     jae .Lma_fail
-    mov rdx, SRC_BUF_CAP - 1
+    # read_entire_file already reserves a terminator in the supplied capacity.
+    mov edx, SRC_BUF_CAP
     sub rdx, qword ptr [rip + md_src_used]
     jle .Lma_fail
     mov rsi, qword ptr [rip + g_src_buf]
