@@ -1,0 +1,10 @@
+// expect-error: overflow_adjusted_rhs.lm:4:26
+// expect-release: integer overflow in function
+function adjust(a: i64, b: i64): i64 {
+    return (a * 10) + (b - 48);
+}
+
+function main() {
+    // The final mathematical sum fits, but b - 48 must trap first.
+    println(adjust(5, i64.MIN));
+}

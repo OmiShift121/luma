@@ -2656,6 +2656,15 @@ cg_bin_range:
 # cg_try_lea(rsi=disp32) -> eax = 1 after emitting `lea rax, [reg + disp]` for the i64 node in
 # r12 (`reg + c` or `reg - c`) when it is proven not to overflow
 cg_try_lea:
+    call cg_lea_operand
+    test eax, eax; jz 9f
+    call cg_rax_lea
+    mov eax, 1
+9:  ret
+
+# cg_lea_operand(r12=add/sub node, rsi=signed displacement) -> eax=1,
+# edi=base hardware register and rsi=disp32 if LEA preserves checked semantics.
+cg_lea_operand:
     xor eax, eax
     test rsi, rsi
     jz 9f
@@ -2688,7 +2697,6 @@ cg_try_lea:
 7:  lea rcx, [rip + .Lreg_hw]
     movzx edi, byte ptr [rcx + r13]
     mov rsi, rbx
-    call cg_rax_lea
     mov eax, 1
 8:  pop r13
     pop rbx
@@ -10938,32 +10946,45 @@ cg_emit_branch_if_false:
     sub r14, r13
     cmp r14, 0x7FFFFFFF; ja .Lbif_fallback
     mov rdi, rax; call cg_emit_expr
+    movsx rax, r13b
+    cmp rax, r13; jne 1f
+    mov edi, r13d; shl edi, 24
+    or edi, 0xE88348; call emit_u32         # sub rax, imm8
+    jmp 2f
+1:
     mov edi, 0x48; call emit_u8
     mov edi, 0x2D; call emit_u8
     mov edi, r13d; call emit_u32
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x3D; call emit_u8
-    mov edi, r14d; call emit_u32
+2:  mov edi, r14d; call emit_cmp_rax_imm
     mov edi, 0x0F; call emit_u8
     mov edi, 0x87; jmp .Lbif_emit_jcc_end   # ja
 .Lbif_either:
     # x == a || x == b. The first match leaves ZF set, so the same
     # jcc works in both forward branches and rotated loops.
     mov rdi, rax; call cg_emit_expr
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x3D; call emit_u8
-    mov edi, r13d; call emit_u32
-    lea rdi, [rip + .Leither_test]
-    mov esi, .Leither_imm - .Leither_test; call emit_bytes
-    mov edi, r14d; call emit_u32
+    mov edi, r13d; call emit_cmp_rax_imm
+    mov edi, 0x74; call emit_u8             # je after the second compare
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u8
+    mov edi, r14d; call emit_cmp_rax_imm
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, r13; dec eax
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rcx + r13], al
     mov edi, 0x0F; call emit_u8
     jmp .Lj_ne
-.Leither_test:
-    je .Leither_done
-    .byte 0x48, 0x3D                        # cmp rax, imm32
-.Leither_imm:
-    .long 0
-.Leither_done:
+
+# edi is a signed imm32. Use the shorter sign-extended imm8 where possible.
+emit_cmp_rax_imm:
+    movsx eax, dil
+    cmp eax, edi; jne 1f
+    shl edi, 24
+    or edi, 0xF88348
+    jmp emit_u32
+1:  push rdi
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x3D; call emit_u8
+    pop rdi; jmp emit_u32
 
 .Lbif_cmp:
     # Emit fused `cmp lhs, rhs` without stack push/pop when rhs is simple
@@ -11064,17 +11085,7 @@ cg_emit_branch_if_false:
     mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xC0; call emit_u8
     jmp .Lbif_jcc_op
 .Lbif_cmp_imm_nz:
-    movsx rdx, r14b
-    cmp rdx, r14
-    jne .Lbif_cmp_imm32
-    # cmp rax, imm8 (48 83 F8 <imm8>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xF8; call emit_u8
-    mov edi, r14d; call emit_u8
-    jmp .Lbif_jcc_op
-.Lbif_cmp_imm32:
-    # cmp rax, imm32 (48 3D <imm32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x3D; call emit_u8
-    mov edi, r14d; call emit_u32
+    mov edi, r14d; call emit_cmp_rax_imm
     jmp .Lbif_jcc_op
 
 .Lbif_chk_rhs_reg:
@@ -15377,11 +15388,12 @@ cg_emit_expr:
     mov edi, 0xD60C8B48; call emit_u32      # mov rcx, [rsi + rdx*8]
     jmp .Lb_gen_ready
 .Lb_gen_pair:
-    # Two register operands can form the RHS directly in rcx. Limit this
-    # to full-width operations with no traps or implicit conversions.
+    # Form a full-width, nontrapping RHS in rcx without spilling the LHS.
     cmp r15d, TY_I64; jne .Lb_gen_push
     cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lb_gen_push
     mov edx, dword ptr [rax + NODE_OFF_EXTRA]
+    cmp edx, TOK_PLUS; je .Lb_gen_disp
+    cmp edx, TOK_MINUS; je .Lb_gen_disp
     mov r8d, 0x33
     cmp edx, TOK_CARET; je 1f
     mov r8d, 0x23
@@ -15411,6 +15423,24 @@ cg_emit_expr:
     pop rsi
     pop rdi
     mov edx, 1; call emit_rex_op_rm
+    jmp .Lb_gen_ready
+.Lb_gen_disp:
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lb_gen_push
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lb_gen_push
+    mov rsi, qword ptr [rcx + NODE_OFF_A]
+    cmp edx, TOK_MINUS; jne 1f
+    neg rsi
+1:  push r12
+    mov r12, rax
+    call cg_lea_operand
+    pop r12
+    test eax, eax; jz .Lb_gen_push
+    mov rdx, rsi
+    mov esi, edi
+    mov edi, 1
+    call emit_lea_hw
     jmp .Lb_gen_ready
 .Lb_gen_push:
     mov edi, 0x50; call emit_u8

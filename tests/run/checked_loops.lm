@@ -34,7 +34,21 @@ function decimal(s: str): i64 {
     return n;
 }
 
+function classify(x: i64): i64 {
+    let result = 0;
+    if (x >= -128 && x <= -1) { result += 1; }
+    if (x == -129 || x == 127) { result += 2; }
+    if (x == -128 || x == 128) { result += 4; }
+    if (x >= -129 && x <= 128) { result += 8; }
+    return result;
+}
+
 function main() {
+    // Both operand orders across the signed imm8 boundary.
+    assert(classify(-129) == 10 && classify(-128) == 13);
+    assert(classify(-1) == 9 && classify(0) == 8);
+    assert(classify(127) == 10 && classify(128) == 12);
+    assert(classify(i64.MIN) == 0 && classify(i64.MAX) == 0);
     assert(decimal("") == 0);
     assert(decimal("1.0,2") == 102);
     assert(decimal("9223372036854775807") == i64.MAX);
