@@ -14,7 +14,8 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
   luma run
   luma check
   luma test [file.lm]
-  luma fmt [--check | --stdout | --stdin] [file.lm...]
+  luma fmt [--check | --stdout] [file.lm...]
+  luma fmt --stdin
   ```
   All 6 project templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` emits RP2040 UF2 firmware).
 
