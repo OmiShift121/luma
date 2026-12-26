@@ -18,6 +18,28 @@ python3 bench/compare/files/run.py --rounds 11
 - The log benchmark measures a complete CLI invocation including process startup, a warmed file read, integer parsing, aggregation and output. It generates 750, 3,000 and 6,000 records and independently checks all three totals for every run. It shuffles program order with a fixed seed. It accepts `--luma PATH` and the `CC` environment variable. It can run separately on Windows and macOS with the full compiler, Rust and a C compiler installed.
 - The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. It compares Luma to Rust's standard file APIs and includes Rust implementations that reuse buffers or overwrite in place.
 
+## Checked x86_64 loops and recursion
+
+On a Ryzen 9 5950X running Linux, each program ran once to warm up and
+40 more times in shuffled order on CPU 4. Times include process launch.
+The table gives median / minimum milliseconds. All outputs matched byte
+for byte. Luma used `--release --single-core`, GCC 16.2 used `-O3` and
+Rust 1.99.1 used `-C opt-level=3`.
+
+| Program | Luma 5a6e6f3 | Luma after | C | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Integer math | 46.41 / 46.17 | 38.66 / 38.40 | 46.73 / 46.39 | 51.25 / 50.85 |
+| Algorithms | 18.22 / 17.96 | 18.16 / 17.92 | 26.83 / 26.36 | 27.44 / 26.84 |
+| Quicksort | 16.93 / 16.77 | 16.93 / 16.84 | 17.32 / 17.22 | 16.59 / 16.25 |
+
+Integer math includes recursive Fibonacci. For pure additive recurrences
+with two constant decrements, the compiler now evaluates up to 12 results
+above the base case at compile time. It stops before any overflowing sum.
+This reduces the number of runtime calls, so the timing measures the
+complete computation and cannot be used to estimate the cost of one call.
+The compiler also uses unsigned 32-bit division when both operands fit
+and keeps signed 64-bit division for other inputs.
+
 ## Local comparison with 9bfbd8d
 
 These results are from a Ryzen 9 5950X with 32 logical CPUs running Linux x86_64. Each row uses one warmup and 40 timed runs per binary, in shuffled order. Times are wall-clock milliseconds including launch. All four builds of `math/math.lm` produced identical output and checksum `337164071`. Overflow checking was enabled throughout.

@@ -1,0 +1,12 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+function main() {
+    let text = "long";
+    for (const j of 0..2) {
+        const local = text;
+        for (const i of 0..2) {
+            println(local[i]);
+        }
+        text = "x";
+    }
+}

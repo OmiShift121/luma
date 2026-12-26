@@ -1,0 +1,9 @@
+// expect-error: integer overflow
+// expect-release: integer overflow
+function product(n: i64): i64 {
+    return n * 31;
+}
+
+function main() {
+    println(product(297528130221121801));
+}

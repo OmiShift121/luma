@@ -1,0 +1,69 @@
+// Cross the last folded input, including negative base values.
+function branch(n: i64): i64 {
+    if (n <= 0) { return n; }
+    return branch(n - 2) + branch(n - 5);
+}
+
+function divide(x: i64, y: i64) {
+    let q = 0;
+    let r = 0;
+    for (const i of 0..3) {
+        q += x / y;
+        r += x % y;
+    }
+    println(q);
+    println(r);
+}
+
+function product(x: i64): i64 {
+    return x * 31;
+}
+
+function vectorSum(data: Vec<i64>): i64 {
+    let total = 0;
+    for (const i of 0..data.len()) { total = total + data[i]; }
+    return total;
+}
+
+function main() {
+    println(branch(12));
+    println(branch(13));
+    println(branch(21));
+    divide(4294967295, 3);
+    divide(4294967296, 3);
+    divide(4294967297, 4294967296);
+    divide(-37, 5);
+    divide(37, -5);
+    // The intermediate left shift would overflow but the product fits.
+    println(product(297528130221121800));
+    println(product(-297528130221121800));
+
+    let data = Vec<i64>.new();
+    for (const i of 0..1025) { data.push(i * 7 - 8); }
+    let sum = 0;
+    for (const i of 0..1025) { sum = sum + data[i]; }
+    println(sum);
+    println(vectorSum(data));
+    const left = "abcdef";
+    const right = "ABCDEF";
+    for (const i of 0..6) {
+        sum += left[i] as i64;
+        sum += right[i] as i64;
+    }
+    println(sum);
+    let a = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let b = [6.0, 7.0, 8.0, 9.0, 10.0];
+    let dot = 0.0;
+    for (const i of 0..5) {
+        dot += a[i] * b[i];
+    }
+    println(dot as i64);
+    // Reassociation would lose the final unit or combine the two units.
+    let c = [18014398509481984.0, 1.0, -18014398509481984.0, 1.0];
+    let ones = [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+    let ordered = 0.0;
+    for (const i of 0..4) {
+        ordered = ordered + c[i] * ones[i * 2];
+    }
+    println(ordered as i64);
+}
