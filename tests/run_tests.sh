@@ -119,6 +119,11 @@ if python3 "$ROOT/tests/cli/build_safety.py" "$LUMA"; then
 else
     fail "build output aliases a compiler input"
 fi
+if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
+    ok "native linking, library output and test targets"
+else
+    fail "native linking or target selection"
+fi
 (
     cd "$TMP"
     "$LUMA" new demo_app >/dev/null

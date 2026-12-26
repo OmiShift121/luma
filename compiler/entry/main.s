@@ -17,6 +17,7 @@ m_in_file:      .quad 0
 m_out_file:     .quad 0
 m_template:     .quad 0
 m_link_count:   .quad 0
+m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
 m_link_args:    .space 64 * 8   # native linker flags/files (-l*, -L*, -Wl,*, --link <file>)
 m_cc_argv:      .space 72 * 8
 m_tmp_obj_path: .space 128
@@ -226,18 +227,15 @@ luma_entry:
     call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
-    # Native linking mode (-l / -L / --link): compile to ELF64 .o then invoke host `cc`
-    cmp qword ptr [rip + m_link_count], 0
-    je .Lcb_direct
-    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
-    je .Lcb_direct
-    mov rdi, r12
-    call resolve_output
-    mov qword ptr [rip + g_target], TARGET_OBJ
     call compile_pipeline
     test eax, eax
     jnz .Lexit_fail
+    # Resolve the final extension after processing any source @target.
+    mov rdi, r12
+    call resolve_output
     call check_build_output
+    cmp qword ptr [rip + m_native_link], 0
+    je .Lcb_direct
     call link_with_cc
     test eax, eax
     jnz .Lexit_fail
@@ -245,14 +243,6 @@ luma_entry:
     call sys_exit
 
 .Lcb_direct:
-    call compile_pipeline
-    test eax, eax
-    jnz .Lexit_fail
-
-    # Resolve the default extension after processing any source @target.
-    mov rdi, r12
-    call resolve_output
-    call check_build_output
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -337,6 +327,8 @@ luma_entry:
 .Lcmd_test:
     mov edi, 2
     call parse_common_flags
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Llib_not_runnable
     cmp qword ptr [rip + m_in_file], 0
     jne .Lct_run_file
     # Prefer the project's test file, falling back to src/main.lm.
@@ -370,6 +362,7 @@ luma_entry:
     call run_frontend_and_sema
     test eax, eax
     jnz .Lexit_fail
+    call require_runnable_target
 
     # Discover module-0 functions marked @test or named test_* (0 params)
     mov qword ptr [rip + m_test_count], 0
@@ -770,7 +763,7 @@ parse_common_flags:
     jne .Lpcf_link_push
     # Two-token form: -l <name> or -L <dir>
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 62; jae .Lpcf_next
+    cmp rax, 62; ja .Lpcf_too_many_links
     lea rcx, [rip + m_link_args]
     mov qword ptr [rcx + rax * 8], rbx
     inc rax
@@ -781,7 +774,7 @@ parse_common_flags:
     mov rbx, qword ptr [r13 + r12 * 8]
 .Lpcf_link_push:
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 64; jae .Lpcf_next
+    cmp rax, 64; jae .Lpcf_too_many_links
     lea rcx, [rip + m_link_args]
     mov qword ptr [rcx + rax * 8], rbx
     inc rax
@@ -841,6 +834,11 @@ parse_common_flags:
     inc r12
     jmp .Lpcf_loop
 .Lpcf_done:
+    cmp qword ptr [rip + m_build_lib], 0
+    je 1f
+    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
+    je .Lpcf_lib_obj
+1:
     pop r13
     pop r12
     pop rbx
@@ -877,6 +875,19 @@ parse_common_flags:
     call write_cstr
     mov edi, 2
     call sys_exit
+.Lpcf_too_many_links:
+    lea rsi, [rip + .Lerr_link_count]
+    jmp .Lusage_error
+.Lpcf_lib_obj:
+    lea rsi, [rip + .Lerr_lib_obj]
+    jmp .Lusage_error
+.Llib_not_runnable:
+    lea rsi, [rip + .Lerr_lib_run]
+.Lusage_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    mov edi, 2
+    call sys_exit
 
 # merge_proj_link_args(): appends [dependencies.native] flags from luma.toml into m_link_args
 merge_proj_link_args:
@@ -887,7 +898,7 @@ merge_proj_link_args:
     jae 2f
     mov rax, qword ptr [rip + m_link_count]
     cmp rax, 64
-    jae 2f
+    jae .Lpcf_too_many_links
     mov rdx, qword ptr [r8 + rcx * 8]
     mov qword ptr [r9 + rax * 8], rdx
     inc rax
@@ -929,6 +940,7 @@ resolve_output:
     jne .Lro_done
     test rdi, rdi
     jnz .Lro_standalone
+    mov edi, dword ptr [rip + m_build_lib]
     call project_prepare_outpath
     jmp .Lro_set
 .Lro_standalone:
@@ -1025,59 +1037,87 @@ sema_and_opt_worker:
     call sema_run
     test rax, rax
     jnz .Lsow_done
+    # Directives and CLI overrides have now selected the final platform.
+    # Only the optimizer and backend need the intermediate object target.
+    cmp qword ptr [rip + m_native_link], 0
+    je .Lsow_opt
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne .Lsow_bad_link
+    mov edi, TARGET_X86_64
+    call sys_is_runnable_target
+    test eax, eax
+    jz .Lsow_bad_link
+    mov qword ptr [rip + g_target], TARGET_OBJ
+.Lsow_opt:
     call opt_run
 .Lsow_done:
     ret
+.Lsow_bad_link:
+    inc qword ptr [rip + g_err_count]
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_link_target]
+    jmp write_cstr
 
 # compile_pipeline() -> runs full frontend + sema + opt + target backend
 compile_pipeline:
+    # Explicit --obj stops before linking, even with project dependencies.
+    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
+    je 1f
+    cmp qword ptr [rip + m_link_count], 0
+    je 1f
+    mov qword ptr [rip + m_native_link], 1
+1:
     call run_frontend_and_sema
     test eax, eax
     jnz .Lcp_err
     call backend_emit_for_target
     test rax, rax
     jnz .Lcp_err
+    cmp qword ptr [rip + m_native_link], 0
+    je 2f
+    mov qword ptr [rip + g_target], TARGET_X86_64
+2:
     xor eax, eax
     ret
 .Lcp_err:
     mov eax, 1
     ret
 
-# do_run_mode() -> compiles in memory and immediately runs ELF64 (Python/Node style)
-do_run_mode:
-    call resolve_input_only
-    test eax, eax
-    jnz .Ldrm_err
-    # If native linker deps are present (-l/-L/--link or [dependencies.native]), link temp exe & run
-    cmp qword ptr [rip + m_link_count], 0
-    jne .Ldrm_linked
-    call compile_pipeline
-    test eax, eax
-    jnz .Ldrm_err
+# Check the resolved target before executing a program or starting a test.
+require_runnable_target:
     mov rdi, qword ptr [rip + g_target]
     call sys_is_runnable_target
     test eax, eax
-    jnz .Ldrm_exec
+    jnz 1f
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_run_nonhost]
     call write_cstr
-    mov eax, 1
-    ret
-.Ldrm_exec:
+    jmp .Lexit_fail
+1:  ret
+
+# do_run_mode() -> compile and run a host executable
+do_run_mode:
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Llib_not_runnable
+    call resolve_input_only
+    test eax, eax
+    jnz .Ldrm_err
+    call compile_pipeline
+    test eax, eax
+    jnz .Ldrm_err
+    call require_runnable_target
+    cmp qword ptr [rip + m_native_link], 0
+    jne .Ldrm_linked
     mov rdi, qword ptr [rip + g_out_buf]
     mov rsi, qword ptr [rip + g_out_len]
     call run_elf_in_memory
     ret
 .Ldrm_linked:
-    mov qword ptr [rip + g_target], TARGET_OBJ
-    call compile_pipeline
-    test eax, eax
-    jnz .Ldrm_err
-    call sys_getpid
     lea rdi, [rip + m_tmp_exe_path]
     lea rsi, [rip + .Ltmp_exe_pref]
     mov edx, 14
     call mem_copy
+    call sys_getpid                         # mem_copy returns the destination in rax
     lea rcx, [rip + m_tmp_exe_path + 14]
     sub rsp, 32
     lea r8, [rsp + 31]
@@ -1275,6 +1315,10 @@ SEC_RODATA
 .Llnk_ok1:      .asciz "Linked -> "
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
+.Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
+.Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
+.Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
+.Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
 .Ls_one:        .asciz "1"
 
 .Lc_new:        .asciz "new"

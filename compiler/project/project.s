@@ -441,10 +441,11 @@ starts_with_n:
     xor eax, eax
     ret
 
-# project_prepare_outpath() -> ensures build/debug or build/release exists,
+# project_prepare_outpath(edi=build shared library) -> ensures build/debug or build/release exists,
 # writes output binary path into g_proj_outpath, returns ptr in rax.
 .global project_prepare_outpath
 project_prepare_outpath:
+    push rdi
     lea rdi, [rip + .Ldir_build]
     mov esi, 0755
     call sys_mkdir
@@ -470,6 +471,9 @@ project_prepare_outpath:
     call cstr_concat
 
 .Lppo_ext:
+    pop rax
+    test eax, eax
+    jnz .Lppo_so
     cmp qword ptr [rip + g_target], TARGET_MBR
     je .Lppo_bin
     cmp qword ptr [rip + g_target], TARGET_UEFI
@@ -497,6 +501,9 @@ project_prepare_outpath:
     jmp .Lppo_append_ext
 .Lppo_uf2:
     lea rsi, [rip + .Lext_uf2]
+    jmp .Lppo_append_ext
+.Lppo_so:
+    lea rsi, [rip + .Lext_so]
     jmp .Lppo_append_ext
 .Lppo_obj:
     lea rsi, [rip + .Lext_obj]
@@ -581,6 +588,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lext_bin:      .asciz ".bin"
 .Lext_efi:      .asciz ".efi"
 .Lext_exe:      .asciz ".exe"
+.Lext_so:       .asciz ".so"
 .Lext_uf2:      .asciz ".uf2"
 .Lext_obj:      .asciz ".o"
 .Lempty_t:      .asciz ""
