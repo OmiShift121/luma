@@ -8699,7 +8699,21 @@ x86_64_codegen:
     jnc .Lcg_fs_raw_io
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_CASE * 8], r13
-    lea rdi, [rip + .Lrt_str_case_start]; mov esi, .Lrt_str_case_end - .Lrt_str_case_start; call emit_bytes
+    lea rdi, [rip + .Lrt_str_case_start]
+    mov esi, .Lcas_vec - .Lrt_str_case_start
+    call emit_bytes
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+1:  lea rdi, [rip + .Lcas_vec]
+    mov esi, .Lcas_tail - .Lcas_vec
+    call emit_bytes
+2:  lea rdi, [rip + .Lcas_tail]
+    mov esi, .Lrt_str_case_end - .Lcas_tail
+    call emit_bytes
     lea edi, [r13 + .Lcas_p_len - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lcas_p_sa  - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
 
@@ -23866,23 +23880,51 @@ X64_FS_HELPERS .Lmac, 1
     lea rdi, [r13 + 1]
     .byte 0xE8; .long 0
 .Lcas_p_sa:
+    shl ebx, 5
+    add ebx, 65                         # first source letter: 'A' or 'a'
     xor ecx, ecx
-1:  cmp rcx, r13
-    jae 4f
-    movzx edx, byte ptr [r12 + rcx]
-    test ebx, ebx
-    jnz 2f
-    cmp edx, 65; jb 3f
-    cmp edx, 90; ja 3f
-    add edx, 32
-    jmp 3f
-2:  cmp edx, 97; jb 3f
-    cmp edx, 122; ja 3f
-    sub edx, 32
-3:  mov byte ptr [rax + rcx], dl
+.Lcas_vec:
+    mov rdi, r13
+    and rdi, -16
+    jz .Lcas_tail
+    # Bias the 26 target bytes into [-128,-103]. All other bytes,
+    # including UTF-8, compare greater and therefore get a zero XOR mask.
+    mov edx, 128
+    sub edx, ebx
+    imul edx, edx, 0x01010101
+    movd xmm2, edx
+    pshufd xmm2, xmm2, 0
+    mov edx, 0x99999999
+    movd xmm3, edx
+    pshufd xmm3, xmm3, 0
+    mov edx, 0x20202020
+    movd xmm4, edx
+    pshufd xmm4, xmm4, 0
+1:  movdqu xmm0, [r12 + rcx]
+    movdqa xmm1, xmm0
+    paddb xmm1, xmm2
+    pcmpgtb xmm1, xmm3
+    pandn xmm1, xmm4
+    pxor xmm0, xmm1
+    movdqu [rax + rcx], xmm0
+    add rcx, 16
+    cmp rcx, rdi
+    jb 1b
+.Lcas_tail:
+    cmp rcx, r13
+    je 2f
+1:  movzx edx, byte ptr [r12 + rcx]
+    mov edi, edx
+    sub edi, ebx
+    cmp edi, 26
+    sbb edi, edi
+    and edi, 32
+    xor edx, edi
+    mov byte ptr [rax + rcx], dl
     inc rcx
-    jmp 1b
-4:  mov byte ptr [rax + r13], 0
+    cmp rcx, r13
+    jb 1b
+2:  mov byte ptr [rax + r13], 0
     pop r13
     pop r12
     pop rbx
