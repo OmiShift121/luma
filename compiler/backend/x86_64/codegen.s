@@ -109,6 +109,8 @@ cg_var_addr:         .space CG_MAX_VARS
 cg_range_depth:      .quad 0
 cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
 cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
+cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
+cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
 cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
 cg_var_is_param:     .space CG_MAX_VARS
 cg_ext_off:          .space 16 * 4       # temp byte offsets for extern "C" call args
@@ -6281,13 +6283,17 @@ cg_mark_var_reads:
     cmp eax, NODE_RES_OK;       je .Lmvr_a
     cmp eax, NODE_RES_ERR;      je .Lmvr_a
     cmp eax, NODE_TRY_OP;       je .Lmvr_a
-    cmp eax, NODE_BINARY;       je .Lmvr_ab
+    cmp eax, NODE_BINARY;       je .Lmvr_binary
     cmp eax, NODE_FIELD_ASSIGN; je .Lmvr_ab
     cmp eax, NODE_TRY;          je .Lmvr_ab
     cmp eax, NODE_COALESCE;     je .Lmvr_coalesce
     cmp eax, NODE_METHOD;       je .Lmvr_method
     cmp eax, NODE_IF;           je .Lmvr_abc
     jmp .Lmvr_ret
+.Lmvr_binary:
+    cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR; jne .Lmvr_ab
+    inc qword ptr [rip + cg_body_calls]     # string comparison/concatenation helper
+    jmp .Lmvr_ab
 .Lmvr_sym:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
@@ -6372,11 +6378,15 @@ cg_mark_var_reads:
     mov rdx, qword ptr [rip + cg_cur_vmeta]
     test dword ptr [rdx + rax * 4], VMETA_BYREF
     jz 1f
+    # Assignment through an aggregate parameter can call free and clone
+    # even in a function with no owned locals or explicit calls.
+    inc qword ptr [rip + cg_body_calls]
     lea rcx, [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
 1:  call .Lmvr_add_w                        # weight only; dead 0-read non-byref vars stay cg_var_read=0
     jmp .Lmvr_a
 .Lmvr_call:
+    inc qword ptr [rip + cg_body_calls]
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp rax, qword ptr [rip + g_fn_count]; jae .Lmvr_builtin
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -6493,6 +6503,7 @@ cg_mark_var_reads:
     call .Lmvr_add_w
     jmp .Lmvr_ab
 .Lmvr_method:
+    inc qword ptr [rip + cg_body_calls]
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_mark_var_reads
     mov rbx, qword ptr [r12 + NODE_OFF_B]
 1:  cmp rbx, -1; je .Lmvr_ret
@@ -6535,14 +6546,52 @@ cg_mark_var_reads:
     lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
 2:  test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_PAR_LOOP
     jz 21f
+    inc qword ptr [rip + cg_body_calls]
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
     cmp eax, CG_MAX_VARS; jae 21f
     lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
 21: pop r13
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_mark_var_reads
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r13d; call cg_mark_var_reads
+    push qword ptr [rip + cg_body_calls]
     mov rdi, qword ptr [r12 + NODE_OFF_C]; mov esi, r14d; call cg_mark_var_reads
+    pop rcx
     dec qword ptr [rip + cg_range_depth]
+    # In `for (const i of k..s.len())`, the loop test proves s[i] safe
+    # for k >= 0 if neither binding nor the backing bytes can change.
+    # An unsafe call, even through an alias, could shorten the string.
+    cmp rcx, qword ptr [rip + cg_body_calls]; jne .Lmvr_ret
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lmvr_ret
+    test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lmvr_ret
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Lmvr_ret
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Lmvr_ret
+    mov edx, dword ptr [rax + NODE_OFF_SYM]
+    cmp edx, CG_MAX_VARS; jae .Lmvr_ret
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lmvr_ret
+    test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lmvr_ret
+    cmp qword ptr [rax + NODE_OFF_A], 0; jl .Lmvr_ret
+    lea rcx, [rip + cg_var_is_param]
+    cmp byte ptr [rcx + rdx], 0; jne 3f
+    lea rcx, [rip + cg_var_init]
+    cmp qword ptr [rcx + rdx * 8], 0; je .Lmvr_ret
+3:  mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae .Lmvr_ret
+    lea rcx, [rip + cg_str_range]
+    inc edx
+    mov dword ptr [rcx + rax * 4], edx
+    # The counter and hidden end are private to this range. The length
+    # helpers preserve the entire register pool. Exclude implicit drops.
+    cmp qword ptr [rip + cg_cur_fn_has_drop], 0; jne .Lmvr_ret
+    mov rdx, qword ptr [r12 + NODE_OFF_D]
+    shr rdx, 32
+    cmp edx, CG_MAX_VARS; jae .Lmvr_ret
+    lea rcx, [rip + cg_var_call_live]
+    mov byte ptr [rcx + rax], 2
+    mov byte ptr [rcx + rdx], 2
     jmp .Lmvr_ret
 .Lmvr_fe:
     push r13
@@ -9586,6 +9635,10 @@ cg_emit_fn:
     mov qword ptr [rip + cg_range_depth], 0
     lea rdi, [rip + cg_range_level]
     mov esi, CG_MAX_VARS * 2
+    call mem_zero
+    mov qword ptr [rip + cg_body_calls], 0
+    lea rdi, [rip + cg_str_range]
+    mov esi, CG_MAX_VARS * 4
     call mem_zero
     lea rdi, [rip + cg_var_read]
     mov esi, CG_MAX_VARS
@@ -13804,28 +13857,46 @@ cg_emit_expr:
     jmp .Lce_ret
 
 .Lce_idx_str:
-    # An immutable binding has a private length, cleared on every
-    # declaration. An unsigned comparison handles negative indices, empty
-    # strings and a cold cache. Compute the length lazily so untaken
-    # branches never scan a string. Keep the original trap arguments.
     cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lce_str_general
     cmp dword ptr [rip + cg_str_cache_off], 0; je .Lce_str_general
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, CG_MAX_VARS; jae .Lce_str_general
-    lea rcx, [rip + cg_local_len]
-    mov r13d, dword ptr [rcx + rdi * 4]
-    test r13d, r13d; jns .Lce_str_general
     call cg_get_var_loc
-    cmp eax, 4; jl .Lce_str_general
     mov r14d, eax
     mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lce_str_general
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Lce_str_general
     mov edi, dword ptr [rax + NODE_OFF_SYM]
+    cmp edi, CG_MAX_VARS; jae .Lce_str_general
     call cg_get_var_loc
-    cmp eax, 4; jl .Lce_str_general
+    test eax, eax; js .Lce_str_general
     mov r15d, eax
+    # Match variable IDs, since sibling counters can share a register.
+    # Check address-taking after the full function has been visited.
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    lea rcx, [rip + cg_str_range]
+    mov eax, dword ptr [rcx + rdi * 4]
+    dec eax
+    cmp eax, edx; jne .Lce_str_cached
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rdi], 0; jne .Lce_str_cached
+    cmp byte ptr [rcx + rdx], 0; jne .Lce_str_cached
+    cmp qword ptr [rip + cg_guard], 0; jne .Lce_str_cached
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lce_str_cached
+    test r14d, r14d; jns .Lce_str_load
+    mov edi, edx; call cg_load_var_rax
+    lea r8, [rip + .Lreg_hw]
+    xor edx, edx                            # spilled string base now in rax
+    jmp .Lce_str_load_idx
+.Lce_str_cached:
+    # Otherwise, check the index against a private length, cleared on
+    # every declaration. Compute it lazily, preserving the trap arguments.
+    cmp r14d, 4; jl .Lce_str_general
+    cmp r15d, 4; jl .Lce_str_general
+    lea rcx, [rip + cg_local_len]
+    mov r13d, dword ptr [rcx + rdx * 4]
+    test r13d, r13d; jns .Lce_str_general
     lea rcx, [rip + .Lreg_hi]
     movzx edi, byte ptr [rcx + r15]
     lea edi, [rdi * 4 + 0x48]; call emit_u8
@@ -13858,8 +13929,10 @@ cg_emit_expr:
     dec eax
     mov rdx, qword ptr [rip + g_code_buf]
     mov byte ptr [rdx + rcx], al
+.Lce_str_load:
     lea r8, [rip + .Lreg_hw]
     movzx edx, byte ptr [r8 + r14]
+.Lce_str_load_idx:
     movzx ecx, byte ptr [r8 + r15]
     mov edi, 2; xor esi, esi; call emit_sib1_op
     jmp .Lce_ret

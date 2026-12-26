@@ -17,7 +17,8 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",
          "overflow_counter", "overflow_fold", "overflow_fold_add",
-         "index_local_string", "index_vec_rhs", "overflow_shift_product")
+         "index_local_string", "index_string_range", "index_string_alias",
+         "index_vec_rhs", "overflow_shift_product")
 
 
 def check_new_project(luma, root):
