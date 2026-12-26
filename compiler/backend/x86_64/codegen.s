@@ -44,6 +44,8 @@ cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
 cg_str_cache_off:    .quad 0        # negative rbp offset of (pointer, byte length), or zero
+cg_read_buf:         .space CG_MAX_VARS * 4  # binding -> result ID + 1, then result ID -> negative Vec offset
+cg_write_len:        .space CG_MAX_VARS * 4  # repeated write of a constant str -> length cache offset
 cg_frame_bytes:      .quad 0        # aligned spill bytes for current function
 cg_pad_rsp:          .quad 0        # 1 if extra `sub rsp, 8` needed for 16B align
 cg_cur_tre_kind:     .quad 0        # 0=none, 1=direct, 2=additive
@@ -5255,6 +5257,7 @@ cg_emit_try:
 # The leaf length helper preserves rsi and rdi. No bounds check is removed.
 cg_emit_str_length:
     mov esi, dword ptr [rip + cg_str_cache_off]
+cg_emit_str_length_at:
     test esi, esi
     jz .Lstrlen_uncached
     push rbx
@@ -5279,6 +5282,15 @@ cg_emit_str_length:
     je .Lstrlen_end + 9                     # skip call and store on a hit
     mov qword ptr [rsi], rdi
 .Lstrlen_end:
+
+# Emit mov qword ptr [rbp + disp32], 0 for a (pointer, length) cache.
+cg_clear_length_cache:
+    push rdi
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xC7; call emit_u8
+    mov edi, 0x85; call emit_u8
+    pop rdi; call emit_u32
+    xor edi, edi; jmp emit_u32
 
 # cg_emit_lea_rbp(edi=register field (0=rax, 6=rsi, 7=rdi), esi=disp32): lea reg, [rbp + disp32]
 cg_emit_lea_rbp:
@@ -6183,6 +6195,10 @@ cg_mark_var_reads:
 .Lmvr_sym:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
+    # NODE_LEN and NODE_INDEX consume bytes locally. Any use of the string
+    # value itself (copy, argument, return, capture) rules out reuse.
+    lea rcx, [rip + cg_read_buf]
+    mov dword ptr [rcx + rax * 4], 0
     lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     mov rdx, qword ptr [rip + cg_cur_vmeta]
@@ -6228,6 +6244,19 @@ cg_mark_var_reads:
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     lea rdx, [rip + cg_var_init]
     mov qword ptr [rdx + rax * 8], rcx
+    # Only a loop-local `const s = fs.readFile(path)?` can own scratch.
+    # Variable IDs are unique and the declaration precedes all its uses.
+    cmp r13d, 1; jbe .Lmvr_weight
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_TRY_OP; jne .Lmvr_weight
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_CALL; jne .Lmvr_weight
+    cmp dword ptr [rcx + NODE_OFF_SYM], BUILTIN_FS_READ_FILE; jne .Lmvr_weight
+    mov ecx, dword ptr [rcx + NODE_OFF_D]   # hidden Result slot
+    cmp ecx, CG_MAX_VARS; jae .Lmvr_weight
+    inc ecx
+    lea rdx, [rip + cg_read_buf]
+    mov dword ptr [rdx + rax * 4], ecx
 .Lmvr_weight:
     mov rdx, qword ptr [rip + cg_cur_vmeta]
     test dword ptr [rdx + rax * 4], VMETA_BYREF
@@ -6237,11 +6266,21 @@ cg_mark_var_reads:
 1:  call .Lmvr_add_w                        # weight only; dead 0-read non-byref vars stay cg_var_read=0
     jmp .Lmvr_a
 .Lmvr_call:
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_WRITE_FILE
+    je .Lmvr_write_file
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_ADDR_OF
     jne .Lmvr_list
     mov rax, qword ptr [r12 + NODE_OFF_A]
     cmp rax, -1; je .Lmvr_list
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX
+    jne 1f
+    mov eax, dword ptr [rax + NODE_OFF_SYM]  # addrOf(s[i]) exposes the buffer
+    cmp eax, CG_MAX_VARS; jae .Lmvr_list
+    lea rcx, [rip + cg_read_buf]
+    mov dword ptr [rcx + rax * 4], 0
+    jmp .Lmvr_list
+1:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
     jne .Lmvr_list
     mov eax, dword ptr [rax + NODE_OFF_SYM]
@@ -6251,6 +6290,32 @@ cg_mark_var_reads:
     lea rcx, [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
     jmp .Lmvr_list
+.Lmvr_write_file:
+    # The synchronous writer never retains a direct string argument. Other
+    # expressions still undergo the normal walk, including any nested calls.
+    mov rbx, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, rbx; mov esi, r13d; call cg_mark_var_reads
+    shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rbx + NODE_OFF_NEXT]
+    mov rcx, rdi; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT
+    jne 1f
+    mov eax, dword ptr [rcx + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae .Lmvr_ret
+    lea rcx, [rip + cg_var_read]
+    mov byte ptr [rcx + rax], 1
+    call .Lmvr_add_w
+    cmp r13d, 1; jbe .Lmvr_ret
+    cmp qword ptr [rip + g_recv_used], 0; jne .Lmvr_ret
+    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rcx + rax * 8]
+    test rcx, rcx; jz .Lmvr_ret
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_STR; je .Lmvr_ret
+    lea rcx, [rip + cg_write_len]
+    mov dword ptr [rcx + rax * 4], 1
+    jmp .Lmvr_ret
+1:  mov esi, r13d; call cg_mark_var_reads
+    jmp .Lmvr_ret
 .Lmvr_switch:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
@@ -8048,8 +8113,7 @@ x86_64_codegen:
     bt rbx, HELPER_OS_ENV;       jnc 2f
 1:  bts rbx, HELPER_STR_ALLOC
 2:  bt rbx, HELPER_STR_SLICE;    jc 3f
-    bt rbx, HELPER_STR_ENDS;     jc 3f
-    bt rbx, HELPER_FS_WRITE_FILE;jnc 4f
+    bt rbx, HELPER_STR_ENDS;     jnc 4f
 3:  bts rbx, HELPER_STR_LEN
 4:  mov qword ptr [rip + g_used_helpers], rbx
 
@@ -8219,11 +8283,15 @@ x86_64_codegen:
     lea rdi, [rip + .Llin_fs_rf_start]; mov esi, .Llin_fs_rf_end - .Llin_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Llin_fs_rf_pa - .Llin_fs_rf_start - 4]
     mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Llin_fs_rf_grow - .Llin_fs_rf_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_mac:
     lea rdi, [rip + .Lmac_fs_rf_start]; mov esi, .Lmac_fs_rf_end - .Lmac_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Lmac_fs_rf_pa - .Lmac_fs_rf_start - 4]
     mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmac_fs_rf_grow - .Lmac_fs_rf_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_win:
     lea rdi, [rip + .Lwin_fs_rf_start]; mov esi, .Lwin_fs_rf_end - .Lwin_fs_rf_start; call emit_bytes
@@ -8231,9 +8299,10 @@ x86_64_codegen:
     lea edi, [r13 + .Lwfrf_p_gle - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_gfs - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_al - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_grow - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_rf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_ch1 - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_ch2 - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_size_err - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_ch - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
 
 .Lcg_fo_wf:
     bt rbx, HELPER_FS_WRITE_FILE
@@ -8245,17 +8314,12 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_wf_mac
     lea rdi, [rip + .Llin_fs_wf_start]; mov esi, .Llin_fs_wf_end - .Llin_fs_wf_start; call emit_bytes
-    lea edi, [r13 + .Llin_fs_wf_pl - .Llin_fs_wf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
     jmp .Lcg_fo_ex
 .Lcg_fo_wf_mac:
     lea rdi, [rip + .Lmac_fs_wf_start]; mov esi, .Lmac_fs_wf_end - .Lmac_fs_wf_start; call emit_bytes
-    lea edi, [r13 + .Lmac_fs_wf_pl - .Lmac_fs_wf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
     jmp .Lcg_fo_ex
 .Lcg_fo_wf_win:
     lea rdi, [rip + .Lwin_fs_wf_start]; mov esi, .Lwin_fs_wf_end - .Lwin_fs_wf_start; call emit_bytes
-    lea edi, [r13 + .Lwfwf_p_pl - .Lwin_fs_wf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_cf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_gle - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_wf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
@@ -8603,12 +8667,11 @@ x86_64_codegen:
     jmp .Lcg_fs_path_op
 .Lcg_fs_raw_win:
     lea rdi, [rip + .Lwin_fs_raw_start]; mov esi, .Lwin_fs_raw_end - .Lwin_fs_raw_start; call emit_bytes
-    lea edi, [r13 + .Lwfraw_p_cf1 - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_cf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfraw_p_rf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE;     xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_ch1 - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_cf2 - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_gle - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfraw_p_wf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_ch2 - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_ch  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
 
 .Lcg_fs_path_op:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_PATH_OP
@@ -9086,6 +9149,9 @@ cg_emit_epilogue:
 1:  xor r13d, r13d
 2:  cmp r13d, r12d
     jae 4f
+    lea rcx, [rip + cg_read_buf]
+    mov esi, dword ptr [rcx + r13 * 4]
+    test esi, esi; js .Lepi_free_slot
     mov rcx, qword ptr [rip + cg_cur_vmeta]
     mov eax, dword ptr [rcx + r13 * 4]
     test eax, VMETA_BYREF
@@ -9098,6 +9164,7 @@ cg_emit_epilogue:
     mov edi, r13d
     call cg_get_var_loc
     mov esi, eax
+.Lepi_free_slot:
     mov edi, 7                              # lea rdi, [rbp + slot]
     call cg_emit_lea_rbp
     mov edi, HELPER_VEC_FREE
@@ -9340,6 +9407,12 @@ cg_emit_fn:
     lea rdi, [rip + cg_var_init]
     mov esi, CG_MAX_VARS * 8
     call mem_zero
+    lea rdi, [rip + cg_read_buf]
+    mov esi, CG_MAX_VARS * 4
+    call mem_zero
+    lea rdi, [rip + cg_write_len]
+    mov esi, CG_MAX_VARS * 4
+    call mem_zero
     lea rdi, [rip + cg_var_is_param]
     mov esi, CG_MAX_VARS
     call mem_zero
@@ -9395,6 +9468,27 @@ cg_emit_fn:
 .Lcf_av_scan:
     cmp r8d, r13d; jae .Lcf_av_sort
     cmp r8d, CG_MAX_VARS; jae .Lcf_av_sort
+    # Give each proven local read its own Vec<u8> header. Its temporary
+    # result ID is distinct from the binding, even inside nested loops.
+    lea rdi, [rip + cg_read_buf]
+    mov eax, dword ptr [rdi + r8 * 4]
+    test eax, eax; jle 1f
+    mov dword ptr [rdi + r8 * 4], 0
+    add r9d, 24
+    mov edx, r9d
+    neg edx
+    mov dword ptr [rdi + rax * 4 - 4], edx
+    mov qword ptr [rip + cg_cur_fn_has_drop], 1
+1:  lea rdi, [rip + cg_write_len]
+    cmp dword ptr [rdi + r8 * 4], 0; je 2f
+    lea rax, [rip + cg_var_addr]
+    mov dword ptr [rdi + r8 * 4], 0
+    cmp byte ptr [rax + r8], 0; jne 2f
+    add r9d, 16
+    mov edx, r9d
+    neg edx
+    mov dword ptr [rdi + r8 * 4], edx
+2:
     mov eax, dword ptr [rsi + r8 * 4]
     movzx edx, al
     cmp edx, TY_SB; jb .Lcf_av_sc_chk
@@ -9675,13 +9769,10 @@ cg_emit_fn:
     mov edi, 0xEC; call emit_u8; mov edi, 0x08; call emit_u8
 
 .Lcf_params:
-    cmp dword ptr [rip + cg_str_cache_off], 0
+    mov edi, dword ptr [rip + cg_str_cache_off]
+    test edi, edi
     je .Lcf_copy_params
-    mov edi, 0x48; call emit_u8
-    mov edi, 0xC7; call emit_u8
-    mov edi, 0x85; call emit_u8
-    mov edi, dword ptr [rip + cg_str_cache_off]; call emit_u32
-    xor edi, edi; call emit_u32             # mov qword [rbp + cache_off], 0
+    call cg_clear_length_cache
 .Lcf_copy_params:
     # Copy incoming SysV ABI params (rdi, rsi, rdx, rcx, r8, r9) into their variables;
     # a slice parameter arrives as (pointer, length) in two consecutive registers
@@ -9759,6 +9850,9 @@ cg_emit_fn:
 1:  xor ebx, ebx
 2:  cmp ebx, r14d
     jae .Lcf_zvec_done
+    lea rcx, [rip + cg_read_buf]
+    mov r15d, dword ptr [rcx + rbx * 4]
+    test r15d, r15d; js .Lcf_zero_slot
     mov rcx, qword ptr [rip + cg_cur_vmeta]
     mov eax, dword ptr [rcx + rbx * 4]
     test eax, VMETA_BYREF
@@ -9771,6 +9865,7 @@ cg_emit_fn:
     mov edi, ebx
     call cg_get_var_loc
     mov r15d, eax
+.Lcf_zero_slot:
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
     mov edi, r15d; call emit_u32
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
@@ -10761,6 +10856,14 @@ cg_emit_stmt:
 
 # --- Optimized Let / Assignment (Direct reg moves, imm loads, in-place += / -= / ++) ---
 .Lcs_let_or_assign:
+    # A declaration can execute again with new bytes at the same address.
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae 1f
+    lea rcx, [rip + cg_write_len]
+    mov edi, dword ptr [rcx + rax * 4]
+    test edi, edi; jns 1f
+    call cg_clear_length_cache
+1:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_var_type
     push rax
@@ -16182,34 +16285,46 @@ cg_emit_expr:
     call cg_tcp_send_flags
 1:  # Pass edx = byte count, or -1 for a runtime C string scan.
     mov rdi, rbx; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call cg_known_cstr_len
+    test eax, eax
+    js .Lcc_net_dynamic
+    mov ebx, eax
+    mov edi, 0xBA; call emit_u8             # mov edx, imm32
+    mov edi, ebx; call emit_u32
+    jmp .Lcc_net_call
+
+# cg_known_cstr_len(rdi=argument node) -> eax = length or -1. Only follow
+# immutable initializers whose address cannot have been used to rebind them.
+cg_known_cstr_len:
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_STR
-    je .Lcc_net_literal
+    je .Lknown_literal
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IDENT
-    jne .Lcc_net_dynamic
+    jne .Lunknown_len
     mov eax, dword ptr [rdi + NODE_OFF_SYM]
-    cmp eax, CG_MAX_VARS; jae .Lcc_net_dynamic
+    cmp eax, CG_MAX_VARS; jae .Lunknown_len
     lea rcx, [rip + cg_var_addr]
-    cmp byte ptr [rcx + rax], 0; jne .Lcc_net_dynamic
+    cmp byte ptr [rcx + rax], 0; jne .Lunknown_len
     lea rcx, [rip + cg_var_init]
     mov rdi, qword ptr [rcx + rax * 8]
-    test rdi, rdi; jz .Lcc_net_dynamic
+    test rdi, rdi; jz .Lunknown_len
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_STR
-    jne .Lcc_net_dynamic
-.Lcc_net_literal:
+    jne .Lunknown_len
+.Lknown_literal:
     mov rcx, qword ptr [rdi + NODE_OFF_B]
     mov rdi, qword ptr [rdi + NODE_OFF_A]
-    mov rbx, rdi
+    mov rdx, rdi
     xor eax, eax
     test rcx, rcx
     jz 1f
     repne scasb
     jne 1f
     dec rdi                                 # first NUL ends the payload
-1:  sub rdi, rbx
-    mov rbx, rdi
-    mov edi, 0xBA; call emit_u8             # mov edx, imm32
-    mov edi, ebx; call emit_u32
-    jmp .Lcc_net_call
+1:  mov rax, rdi
+    sub rax, rdx
+    ret
+.Lunknown_len:
+    mov eax, -1
+    ret
 .Lcc_net_dynamic:
     mov edi, 0x83; call emit_u8             # or edx, -1
     mov edi, 0xCA; call emit_u8
@@ -16446,6 +16561,22 @@ cg_emit_expr:
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_get_var_loc
     mov esi, eax; mov edi, 6; call cg_emit_lea_rbp  # rsi = &out_slot
+    cmp r14d, HELPER_FS_READ_FILE
+    jne 2f
+    mov eax, dword ptr [r12 + NODE_OFF_D]
+    cmp eax, CG_MAX_VARS; jae 1f
+    lea rcx, [rip + cg_read_buf]
+    mov esi, dword ptr [rcx + rax * 4]
+    test esi, esi; jns 1f
+    mov edi, 2; call cg_emit_lea_rbp         # rdx = &local buffer state
+    mov edi, dword ptr [rip + cg_str_cache_off]
+    test edi, edi
+    je 2f
+    # The address can stay the same while the first NUL changes.
+    call cg_clear_length_cache
+    jmp 2f
+1:  mov edi, 0x31; call emit_u8; mov edi, 0xD2; call emit_u8  # xor edx, edx
+2:
     mov edi, r14d; xor esi, esi; call emit_call_helper
     jmp .Lce_ret
 
@@ -16454,9 +16585,31 @@ cg_emit_expr:
     mov rdi, r13; call cg_emit_expr
     mov edi, 0x50; call emit_u8                     # push path
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14
     call cg_emit_expr
+    mov rdi, r14; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call cg_known_cstr_len
+    test eax, eax
+    js .Lcc_wf_scan
+    mov r14d, eax
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax (data)
+    mov edi, 0xB9; call emit_u8
+    mov edi, r14d; call emit_u32                    # mov ecx, literal byte length
+    jmp .Lcc_wf_ready
+.Lcc_wf_scan:
+    mov edi, 7; call cg_rax_take                    # mov rdi, rax
+    xor esi, esi
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_IDENT; jne 1f
+    mov eax, dword ptr [r14 + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae 1f
+    lea rcx, [rip + cg_write_len]
+    mov esi, dword ptr [rcx + rax * 4]
+1:  call cg_emit_str_length_at
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xFE; call emit_u8 # mov rsi, rdi
+.Lcc_wf_ready:
     mov edi, 0x5F; call emit_u8                     # pop rdi (path)
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_get_var_loc
     mov esi, eax; mov edi, 2; call cg_emit_lea_rbp  # rdx = &out_slot
@@ -19245,8 +19398,118 @@ cg_patch_darwin_sys:
 .Lrt_win_trap_end:
 
 # --- Pure-ASM "fs" & "os" Runtime Helpers (Linux x86_64, macOS x86_64, Windows x86_64) ---
+# Inlined into both independently emitted Linux helpers.
+# rsi=path, r10=mode, r8=data, r9=len -> rax=len or -errno.
+.macro X64_LINUX_WRITE_FILE
+    mov edi, -100                           # AT_FDCWD
+    mov edx, 0x41                           # O_WRONLY | O_CREAT
+    test r9, r9
+    jnz 10f
+    or edx, 0x200                           # O_TRUNC for empty output
+10: mov eax, 257                            # openat
+    syscall
+    cmp rax, -4                             # EINTR
+    je 10b
+    test rax, rax
+    js 19f
+    mov rdi, rax
+    test r9, r9
+    jz 16f
+    xor r10d, r10d                          # no old suffix unless we keep the allocation
+
+    # Keep the file offset at zero and never truncate devices or pipes.
+    sub rsp, 144                            # Linux x86_64 struct stat
+    mov rsi, rsp
+11: mov eax, 5                              # fstat
+    syscall
+    cmp rax, -4
+    je 11b
+    test rax, rax
+    js 20f
+    mov edx, [rsp + 24]                     # st_mode
+    mov rsi, [rsp + 48]                     # st_size
+20:
+    add rsp, 144
+    test rax, rax
+    js 17f
+    and edx, 0xf000
+    cmp edx, 0x8000                         # S_IFREG
+    jne 13f
+    test rsi, rsi                           # new or already empty
+    jz 13f
+    cmp rsi, r9                             # overwrite same-size files in place
+    jne 21f
+    mov r10d, 1
+    jmp 13f
+21:
+    xor esi, esi
+12: mov eax, 77                             # ftruncate(fd, 0)
+    syscall
+    cmp rax, -4
+    je 12b
+    test rax, rax
+    js 17f
+
+13: mov rsi, r8
+    mov rdx, r9
+14: mov eax, 1                              # write
+    syscall
+    test rax, rax
+    jle 15f
+    add rsi, rax
+    sub rdx, rax
+    jnz 14b
+    jmp 16f
+15: cmp rax, -4
+    je 14b
+    test rax, rax
+    jnz 22f
+    mov rax, -5                             # EIO: no progress
+22: test r10d, r10d
+    jz 17f
+    # A failed replacement must not leave an old tail after the new prefix.
+    # Best effort, preserving the original write error.
+    mov r8, rax
+    mov rsi, r9
+    sub rsi, rdx
+23: mov eax, 77
+    syscall
+    cmp rax, -4; je 23b
+    jmp 18f
+16: mov rax, r9
+17: mov r8, rax
+18: mov eax, 3                              # close once, preserve earlier errors
+    syscall
+    test rax, rax
+    cmovns rax, r8
+    test r8, r8
+    cmovs rax, r8
+19:
+.endm
+
+# r13 = size, r14 = optional local Vec<u8>. Its length stays zero, so a
+# resize never copies stale file contents. Escaping strings use the arena.
+.macro X64_FILE_BUFFER after_alloc, after_grow
+    lea rdi, [r13 + 1]
+    test r14, r14
+    jz 31f
+    cmp qword ptr [r14 + 16], rdi
+    jae 32f
+    mov rsi, rdi
+    mov rdi, r14
+    mov edx, 1
+    .byte 0xE8; .long 0                      # HELPER_VEC_GROW
+\after_grow:
+32: mov r14, qword ptr [r14]
+    jmp 33f
+31: .byte 0xE8; .long 0                      # HELPER_STR_ALLOC
+\after_alloc:
+    mov r14, rax
+33:
+.endm
+
 .macro X64_FS_HELPERS pfx, is_mac
-# fs.readFile(rdi=path, rsi=out_res) -> rax=out_res (Result<str, i64>)
+# fs.readFile(rdi=path, rsi=out_res, rdx=scratch or NULL) -> rax=out_res
 \pfx\()_fs_rf_start:
     push rbx
     push r12
@@ -19254,10 +19517,11 @@ cg_patch_darwin_sys:
     push r14
     push r15
     mov r12, rsi                            # out_res
+    mov r14, rdx
     .if \is_mac
         xor esi, esi                        # O_RDONLY
         xor edx, edx
-        mov eax, 0x02000005                 # open(path, 0, 0)
+    10: mov eax, 0x02000005                 # open(path, 0, 0)
         syscall
         jnc 1f
         neg rax
@@ -19267,13 +19531,14 @@ cg_patch_darwin_sys:
         mov edi, -100                       # AT_FDCWD
         xor edx, edx                        # O_RDONLY
         xor r10d, r10d
-        mov eax, 257                        # openat
+    10: mov eax, 257                        # openat
         syscall
     .endif
+    cmp rax, -4; je 10b                     # EINTR
     test rax, rax
     js 8f                                   # open error
     mov rbx, rax                            # fd
-    # Determine size via lseek(fd, 0, SEEK_END)
+    # Linux can read at an explicit offset after SEEK_END, saving a rewind.
     mov rdi, rbx
     xor esi, esi
     mov edx, 2                              # SEEK_END
@@ -19284,39 +19549,36 @@ cg_patch_darwin_sys:
         mov rax, -1
     2:
     .else
-        mov eax, 8                          # lseek
+    11: mov eax, 8                          # lseek
         syscall
+        cmp rax, -4; je 11b
+        mov r15d, 17                        # pread64
     .endif
     test rax, rax
     jns 3f
     mov r13d, 4096                          # pipe/proc fallback cap
+    xor r15d, r15d                          # read on a non-seekable descriptor
     jmp 4f
 3:  mov r13, rax                            # file size
-    mov rdi, rbx
-    xor esi, esi
-    xor edx, edx                            # SEEK_SET
     .if \is_mac
+        mov rdi, rbx
+        xor esi, esi
+        xor edx, edx                        # SEEK_SET
         mov eax, 0x020000C7
-    .else
-        mov eax, 8
+        syscall
+        jnc 12f
+        neg rax
+        jmp 7f
+    12:
     .endif
-    syscall
     cmp r13, 0xFF00
     jbe 4f
-    mov rdi, rbx
-    .if \is_mac
-        mov eax, 0x02000006
-    .else
-        mov eax, 3
-    .endif
-    syscall
     mov rax, -27                            # EFBIG
-    jmp 8f
-4:  lea rdi, [r13 + 1]
-    .byte 0xE8
-    .long 0                                 # call HELPER_STR_ALLOC
-\pfx\()_fs_rf_pa:
-    mov r14, rax                            # buf
+    jmp 7f
+4:  X64_FILE_BUFFER \pfx\()_fs_rf_pa, \pfx\()_fs_rf_grow
+    .if !\is_mac
+        mov r9d, r15d
+    .endif
     xor r15d, r15d                          # total read
 5:  cmp r15, r13
     jae 6f
@@ -19331,14 +19593,19 @@ cg_patch_darwin_sys:
         neg rax
     51:
     .else
-        xor eax, eax                        # read
+        mov r10, r15                        # file offset, ignored by read
+        mov eax, r9d
         syscall
     .endif
+    cmp rax, -4; je 5b
     test rax, rax
-    jle 6f
+    js 7f
+    jz 6f
     add r15, rax
     jmp 5b
 6:  mov byte ptr [r14 + r15], 0
+    xor eax, eax
+7:  mov r15, rax                            # preserve the first error
     mov rdi, rbx
     .if \is_mac
         mov eax, 0x02000006                 # close
@@ -19346,6 +19613,15 @@ cg_patch_darwin_sys:
         mov eax, 3                          # close
     .endif
     syscall
+    .if \is_mac
+        jnc 71f
+        neg rax
+    71:
+    .endif
+    test r15, r15
+    cmovs rax, r15
+    test rax, rax
+    js 8f
     mov qword ptr [r12], 0                  # ok
     mov qword ptr [r12 + 8], r14
     jmp 9f
@@ -19361,7 +19637,7 @@ cg_patch_darwin_sys:
     ret
 \pfx\()_fs_rf_end:
 
-# fs.writeFile(rdi=path, rsi=data, rdx=out_res) -> rax=out_res (Result<i64, i64>)
+# fs.writeFile(rdi=path, rsi=data, rdx=out_res, rcx=len) -> rax=out_res
 \pfx\()_fs_wf_start:
     push rbx
     push r12
@@ -19371,75 +19647,66 @@ cg_patch_darwin_sys:
     mov r12, rdx                            # out_res
     mov r13, rdi                            # path
     mov r14, rsi                            # data
-    mov rdi, rsi
-    .byte 0xE8
-    .long 0                                 # call HELPER_STR_LEN
-\pfx\()_fs_wf_pl:
-    mov r15, rax                            # len
+    mov r15, rcx                            # len
     .if \is_mac
         mov rdi, r13
         mov esi, 0x601                      # O_WRONLY | O_CREAT | O_TRUNC
         mov edx, 0644
-        mov eax, 0x02000005                 # open
+    10: mov eax, 0x02000005                 # open
         syscall
         jnc 1f
+        cmp eax, 4; je 10b
         neg rax
     1:
-    .else
-        mov edi, -100                       # AT_FDCWD
-        mov rsi, r13
-        mov edx, 0x241                      # O_WRONLY | O_CREAT | O_TRUNC
-        mov r10d, 0644
-        mov eax, 257                        # openat
-        syscall
-    .endif
-    test rax, rax
-    js 8f
-    mov rbx, rax                            # fd
-    xor r8d, r8d                            # written
-2:  cmp r8, r15
-    jae 4f
-    push r8
-    mov rdi, rbx
-    lea rsi, [r14 + r8]
-    mov rdx, r15
-    sub rdx, r8
-    .if \is_mac
+        test rax, rax
+        js 8f
+        mov rbx, rax                        # fd
+        xor r8d, r8d                        # written
+    2:  cmp r8, r15
+        jae 4f
+        push r8
+        mov rdi, rbx
+        lea rsi, [r14 + r8]
+        mov rdx, r15
+        sub rdx, r8
         mov eax, 0x02000004                 # write
         syscall
         jnc 3f
         neg rax
     3:
-    .else
-        mov eax, 1                          # write
-        syscall
-    .endif
-    pop r8
-    test rax, rax
-    js 7f
-    add r8, rax
-    jmp 2b
-4:  mov rdi, rbx
-    .if \is_mac
+        pop r8
+        cmp rax, -4; je 2b
+        test rax, rax
+        js 7f
+        jz 6f
+        add r8, rax
+        jmp 2b
+    4:  mov rdi, rbx
         mov eax, 0x02000006
+        syscall
+        jc 81f
     .else
-        mov eax, 3
+        mov rsi, r13
+        mov r10d, 0644
+        mov r8, r14
+        mov r9, r15
+        X64_LINUX_WRITE_FILE
+        test rax, rax
+        js 8f
     .endif
-    syscall
     mov qword ptr [r12], 0
     mov qword ptr [r12 + 8], r15
     jmp 9f
-7:  push rax
-    mov rdi, rbx
     .if \is_mac
+    6:  mov rax, -5                         # EIO: no progress
+    7:  push rax
+        mov rdi, rbx
         mov eax, 0x02000006
-    .else
-        mov eax, 3
+        syscall
+        pop rax
     .endif
-    syscall
-    pop rax
 8:  neg rax
-    mov qword ptr [r12], 1
+81: mov qword ptr [r12], 1
     mov qword ptr [r12 + 8], rax
 9:  mov rax, r12
     pop r15
@@ -19615,7 +19882,7 @@ X64_FS_HELPERS .Lmac, 1
 .Lpos_os_ev_end:
 
 # --- Windows x86_64 "fs" & "os" Helpers (kernel32.dll IAT) ---
-# fs.readFile(rdi=path, rsi=out_res) -> rax=out_res
+# fs.readFile(rdi=path, rsi=out_res, rdx=scratch or NULL) -> rax=out_res
 .Lwin_fs_rf_start:
     push rbp
     mov rbp, rsp
@@ -19624,6 +19891,7 @@ X64_FS_HELPERS .Lmac, 1
     push r13
     push r14
     mov r12, rsi                            # out_res
+    mov r14, rdx
     and rsp, -16
     sub rsp, 64
     mov rcx, rdi                            # lpFileName
@@ -19636,52 +19904,53 @@ X64_FS_HELPERS .Lmac, 1
     .byte 0xFF, 0x15
     .long 0
 .Lwfrf_p_cf:
-    cmp rax, -1
-    jne 1f
-    .byte 0xFF, 0x15
-    .long 0
-.Lwfrf_p_gle:
-    mov qword ptr [r12], 1
-    mov qword ptr [r12 + 8], rax
-    jmp 9f
-1:  mov rbx, rax                            # hFile
+    mov rbx, rax
+    cmp rbx, -1; je 7f
     mov rcx, rbx
-    xor edx, edx
+    lea rdx, [rsp + 56]
     .byte 0xFF, 0x15
     .long 0
 .Lwfrf_p_gfs:
-    mov r13d, eax                           # file size
-    cmp r13, 0xFF00
-    jbe 2f
-    mov rcx, rbx
-    .byte 0xFF, 0x15
-    .long 0
-.Lwfrf_p_ch1:
-    mov qword ptr [r12], 1
-    mov qword ptr [r12 + 8], 27
-    jmp 9f
-2:  lea rdi, [r13 + 1]
-    .byte 0xE8
-    .long 0
-.Lwfrf_p_al:
-    mov r14, rax                            # buf
-    mov dword ptr [rsp + 56], 0
-    mov rcx, rbx
-    mov rdx, r14
+    mov r13d, eax
+    cmp eax, -1; jne 1f
+    .byte 0xFF, 0x15; .long 0
+.Lwfrf_p_size_err:
+    test eax, eax; jnz 8f                  # 0xffffffff can be a valid size
+1:  mov eax, 27
+    cmp dword ptr [rsp + 56], 0; jne 8f
+    cmp r13d, 0xFF00; ja 8f
+    X64_FILE_BUFFER .Lwfrf_p_al, .Lwfrf_p_grow
+    mov rdi, r14                            # cursor (nonvolatile on Win64)
+    test r13d, r13d; jz 3f
+2:  mov rcx, rbx
+    mov rdx, rdi
     mov r8d, r13d
     lea r9, [rsp + 56]
     mov qword ptr [rsp + 32], 0
     .byte 0xFF, 0x15
     .long 0
 .Lwfrf_p_rf:
+    test eax, eax; jz 7f
     mov eax, dword ptr [rsp + 56]
-    mov byte ptr [r14 + rax], 0
-    mov rcx, rbx
-    .byte 0xFF, 0x15
-    .long 0
-.Lwfrf_p_ch2:
+    test eax, eax; jz 5f
+    add rdi, rax
+    sub r13d, eax; jnz 2b
+3:  mov byte ptr [rdi], 0
     mov qword ptr [r12], 0
     mov qword ptr [r12 + 8], r14
+    jmp 6f
+5:  mov eax, 38                             # ERROR_HANDLE_EOF before expected size
+    jmp 8f
+7:  .byte 0xFF, 0x15; .long 0
+.Lwfrf_p_gle:
+8:  mov qword ptr [r12], 1
+    mov qword ptr [r12 + 8], rax
+    cmp rbx, -1; je 9f
+6:  mov rcx, rbx
+    mov rbx, -1
+    .byte 0xFF, 0x15; .long 0
+.Lwfrf_p_ch:
+    test eax, eax; jz 7b
 9:  mov rax, r12
     lea rsp, [rbp - 32]
     pop r14
@@ -19692,7 +19961,7 @@ X64_FS_HELPERS .Lmac, 1
     ret
 .Lwin_fs_rf_end:
 
-# fs.writeFile(rdi=path, rsi=data, rdx=out_res) -> rax=out_res
+# fs.writeFile(rdi=path, rsi=data, rdx=out_res, rcx=len) -> rax=out_res
 .Lwin_fs_wf_start:
     push rbp
     mov rbp, rsp
@@ -19704,11 +19973,7 @@ X64_FS_HELPERS .Lmac, 1
     mov r12, rdx                            # out_res
     mov r13, rdi                            # path
     mov r14, rsi                            # data
-    mov rdi, rsi
-    .byte 0xE8
-    .long 0
-.Lwfwf_p_pl:
-    mov r15, rax                            # len
+    mov r15, rcx                            # len
     and rsp, -16
     sub rsp, 64
     mov rcx, r13
@@ -19721,31 +19986,39 @@ X64_FS_HELPERS .Lmac, 1
     .byte 0xFF, 0x15
     .long 0
 .Lwfwf_p_cf:
-    cmp rax, -1
-    jne 1f
-    .byte 0xFF, 0x15
-    .long 0
-.Lwfwf_p_gle:
-    mov qword ptr [r12], 1
-    mov qword ptr [r12 + 8], rax
-    jmp 9f
-1:  mov rbx, rax
-    mov dword ptr [rsp + 56], 0
-    mov rcx, rbx
+    mov rbx, rax
+    cmp rbx, -1; je 7f
+    mov r13, r15                            # remaining
+    test r13, r13; jz 2f
+1:  mov rcx, rbx
     mov rdx, r14
-    mov r8d, r15d
+    mov r8d, 0x7fffffff
+    cmp r13, r8; cmovb r8, r13
     lea r9, [rsp + 56]
     mov qword ptr [rsp + 32], 0
     .byte 0xFF, 0x15
     .long 0
 .Lwfwf_p_wf:
-    mov rcx, rbx
-    .byte 0xFF, 0x15
-    .long 0
-.Lwfwf_p_ch:
+    test eax, eax; jz 7f
     mov eax, dword ptr [rsp + 56]
-    mov qword ptr [r12], 0
+    test eax, eax; jz 5f
+    add r14, rax
+    sub r13, rax; jnz 1b
+2:  mov qword ptr [r12], 0
+    mov qword ptr [r12 + 8], r15
+    jmp 6f
+5:  mov eax, 29                             # ERROR_WRITE_FAULT: no progress
+    jmp 8f
+7:  .byte 0xFF, 0x15; .long 0
+.Lwfwf_p_gle:
+8:  mov qword ptr [r12], 1
     mov qword ptr [r12 + 8], rax
+    cmp rbx, -1; je 9f
+6:  mov rcx, rbx
+    mov rbx, -1
+    .byte 0xFF, 0x15; .long 0
+.Lwfwf_p_ch:
+    test eax, eax; jz 7b
 9:  mov rax, r12
     lea rsp, [rbp - 40]
     pop r15
@@ -19758,30 +20031,35 @@ X64_FS_HELPERS .Lmac, 1
 .Lwin_fs_wf_end:
 
 .Llin_fs_raw_start:
-    push rbx; push r12; push r13; push r14
-    mov r12, rsi; mov r13, rdx; mov r14, rcx
-    test r14, r14; jnz 5f
-    mov eax, 2; xor esi, esi; xor edx, edx; syscall
+    mov r8, rsi                             # caller's byte buffer
+    mov r9, rdx                             # capacity or requested byte count
+    test rcx, rcx; jnz 5f
+    xor esi, esi
+1:  mov eax, 2; syscall                     # open(path, O_RDONLY)
+    cmp rax, -4; je 1b
     test rax, rax; js 8f
-    mov rbx, rax; xor r14d, r14d
-1:  cmp r14, r13; jae 2f
-    xor eax, eax; mov rdi, rbx; lea rsi, [r12 + r14]; mov rdx, r13; sub rdx, r14; syscall
-    test rax, rax; jle 2f
-    add r14, rax; jmp 1b
-2:  mov eax, 3; mov rdi, rbx; syscall
-    mov rax, r14; jmp 9f
-5:  mov eax, 2; mov esi, 0x241; mov rdx, r14; syscall
+    mov rdi, rax
+    mov rsi, r8
+    test rdx, rdx; jz 3f
+2:  xor eax, eax; syscall                   # read(fd, cursor, remaining)
+    cmp rax, -4; je 2b
+    test rax, rax; js 4f
+    jz 3f
+    add rsi, rax
+    sub rdx, rax
+    jnz 2b
+3:  mov eax, 3; syscall
     test rax, rax; js 8f
-    mov rbx, rax; xor r14d, r14d
-6:  cmp r14, r13; jae 7f
-    mov eax, 1; mov rdi, rbx; lea rsi, [r12 + r14]; mov rdx, r13; sub rdx, r14; syscall
-    test rax, rax; js 71f
-    add r14, rax; jmp 6b
-7:  mov eax, 3; mov rdi, rbx; syscall
-    mov rax, r14; jmp 9f
-71: mov eax, 3; mov rdi, rbx; syscall
+    mov rax, r9; sub rax, rdx
+    ret
+4:  mov eax, 3; syscall
+    jmp 8f
+5:  mov rsi, rdi
+    mov r10, rcx
+    X64_LINUX_WRITE_FILE
+    test rax, rax; jns 9f
 8:  mov rax, -1
-9:  pop r14; pop r13; pop r12; pop rbx; ret
+9:  ret
 .Llin_fs_raw_end:
 
 .Lmac_fs_raw_start:
@@ -19793,19 +20071,27 @@ X64_FS_HELPERS .Lmac, 1
     mov rbx, rax; xor r14d, r14d
 1:  cmp r14, r13; jae 2f
     mov eax, 0x2000003; mov rdi, rbx; lea rsi, [r12 + r14]; mov rdx, r13; sub rdx, r14; syscall
-    jc 2f
+    jnc 11f
+    cmp eax, 4; je 1b
+    jmp 71f
+11:
     test rax, rax; jz 2f
     add r14, rax; jmp 1b
 2:  mov eax, 0x2000006; mov rdi, rbx; syscall
+    jc 8f
     mov rax, r14; jmp 9f
 5:  mov eax, 0x2000005; mov esi, 0x601; mov rdx, r14; syscall
     jc 8f
     mov rbx, rax; xor r14d, r14d
 6:  cmp r14, r13; jae 7f
     mov eax, 0x2000004; mov rdi, rbx; lea rsi, [r12 + r14]; mov rdx, r13; sub rdx, r14; syscall
-    jc 71f
+    jnc 61f
+    cmp eax, 4; je 6b
+    jmp 71f
+61: test rax, rax; jz 71f
     add r14, rax; jmp 6b
 7:  mov eax, 0x2000006; mov rdi, rbx; syscall
+    jc 8f
     mov rax, r14; jmp 9f
 71: mov eax, 0x2000006; mov rdi, rbx; syscall
 8:  mov rax, -1
@@ -19817,35 +20103,45 @@ X64_FS_HELPERS .Lmac, 1
     push rbx; push r12; push r13; push r14
     mov r12, rsi; mov r13, rdx; mov r14, rcx
     and rsp, -16; sub rsp, 64
-    test r14, r14; jnz 5f
-    mov rcx, rdi; mov edx, 0x80000000; mov r8d, 1; xor r9d, r9d
-    mov qword ptr [rsp + 32], 3; mov qword ptr [rsp + 40], 0x80; mov qword ptr [rsp + 48], 0
+    test r13, r13; js 8f
+    mov rcx, rdi; xor r9d, r9d
+    test r14, r14; jnz 1f
+    mov edx, 0x80000000; mov r8d, 1
+    mov qword ptr [rsp + 32], 3; jmp 2f
+1:  mov edx, 0x40000000; xor r8d, r8d
+    mov qword ptr [rsp + 32], 2
+2:  mov qword ptr [rsp + 40], 0x80; mov qword ptr [rsp + 48], 0
     .byte 0xFF, 0x15; .long 0
-.Lwfraw_p_cf1:
+.Lwfraw_p_cf:
     cmp rax, -1; je 8f
-    mov rbx, rax; mov dword ptr [rsp + 56], 0
-    mov rcx, rbx; mov rdx, r12; mov r8d, r13d; lea r9, [rsp + 56]; mov qword ptr [rsp + 32], 0
+    mov rbx, rax; xor edi, edi              # total transferred
+    test r13, r13; jz 7f
+3:  mov rcx, rbx; lea rdx, [r12 + rdi]
+    mov r8d, 0x7fffffff
+    cmp r13, r8; cmovb r8, r13
+    lea r9, [rsp + 56]; mov qword ptr [rsp + 32], 0
+    test r14, r14; jnz 4f
     .byte 0xFF, 0x15; .long 0
 .Lwfraw_p_rf:
-    mov r14d, dword ptr [rsp + 56]
-    mov rcx, rbx
+    test eax, eax; jnz 5f
     .byte 0xFF, 0x15; .long 0
-.Lwfraw_p_ch1:
-    mov rax, r14; jmp 9f
-5:  mov rcx, rdi; mov edx, 0x40000000; xor r8d, r8d; xor r9d, r9d
-    mov qword ptr [rsp + 32], 2; mov qword ptr [rsp + 40], 0x80; mov qword ptr [rsp + 48], 0
-    .byte 0xFF, 0x15; .long 0
-.Lwfraw_p_cf2:
-    cmp rax, -1; je 8f
-    mov rbx, rax; mov dword ptr [rsp + 56], 0
-    mov rcx, rbx; mov rdx, r12; mov r8d, r13d; lea r9, [rsp + 56]; mov qword ptr [rsp + 32], 0
-    .byte 0xFF, 0x15; .long 0
+.Lwfraw_p_gle:
+    cmp eax, 109; je 7f                     # ERROR_BROKEN_PIPE is EOF
+    jmp 6f
+4:  .byte 0xFF, 0x15; .long 0
 .Lwfraw_p_wf:
-    mov r14d, dword ptr [rsp + 56]
-    mov rcx, rbx
+5:  test eax, eax; jz 6f
+    mov eax, dword ptr [rsp + 56]
+    test eax, eax; jnz 51f
+    test r14, r14; jz 7f                    # EOF; a stalled write fails
+6:  mov rdi, -1; jmp 7f
+51: add rdi, rax
+    sub r13, rax; jnz 3b
+7:  mov rcx, rbx
     .byte 0xFF, 0x15; .long 0
-.Lwfraw_p_ch2:
-    mov rax, r14; jmp 9f
+.Lwfraw_p_ch:
+    test eax, eax; jz 8f
+    mov rax, rdi; jmp 9f
 8:  mov rax, -1
 9:  lea rsp, [rbp - 32]
     pop r14; pop r13; pop r12; pop rbx; pop rbp; ret
@@ -21399,7 +21695,22 @@ X64_FS_HELPERS .Lmac, 1
     test eax, eax
     jnz 3f
     add rdx, 16
-    jmp 2b
+    test dl, 63
+    jnz 2b
+    # Reduce four aligned blocks to one zero test. Only revisit the line
+    # containing a NUL to find the exact byte. Never cross a page boundary.
+    pxor xmm1, xmm1
+5:  movdqa xmm0, xmmword ptr [rdx]
+    movdqa xmm2, xmmword ptr [rdx + 32]
+    pminub xmm0, xmmword ptr [rdx + 16]
+    pminub xmm2, xmmword ptr [rdx + 48]
+    pminub xmm0, xmm2
+    pcmpeqb xmm0, xmm1
+    pmovmskb eax, xmm0
+    test eax, eax
+    jnz 2b
+    add rdx, 64
+    jmp 5b
 3:  bsf eax, eax
     add rdx, rax
 4:  mov rax, rdx

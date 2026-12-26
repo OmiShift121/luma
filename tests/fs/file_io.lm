@@ -1,0 +1,70 @@
+import * as fs from "fs";
+
+function nested(first: str): Result<str, i64> {
+    const second = fs.readFile("other")?;
+    return ok(first + second);
+}
+
+function main() {
+    try {
+        let data: u8[6] = [65, 0, 255, 66, 10, 99];
+        let buf: u8[8] = [77; 8];
+        const literal = "abc\0ignored";
+        assert(fs.writeFile("literal", literal)? == 3);
+        assert(fs.fileSize("literal")? == 3);
+        let sizes: i64[5] = [5, 3, 3, 5, 0];
+        let words: str[5] = ["start", "abc", "xyz", "longer", ""];
+        for (const i of 0..5) {
+            const n = sizes[i];
+            data[0] = (65 + i) as u8;
+            assert(fs.writeBytes("binary", data, n) == n);
+            assert(fs.writeExec("program", data, n) == n);
+            assert(fs.readBytes("binary", buf) == n);
+            for (const j of 0..n) { assert(buf[j] == data[j]); }
+            assert(fs.readBytes("program", buf) == n);
+            for (const j of 0..n) { assert(buf[j] == data[j]); }
+            const word = words[i];
+            const count = fs.writeFile("text", word)?;
+            assert(count == word.len());
+            const content = fs.readFile("text")?;
+            assert(content == word);
+            assert(content.len() == count);
+            if (count > 0) { assert(content[count - 1] == word[count - 1]); }
+            const size = fs.fileSize("text")?;
+            assert(size == count);
+        }
+
+        // Same byte count, moving first NUL; the last read is shorter.
+        let raw: u8[5] = [65, 0, 66, 67, 0];
+        let saved = Vec<str>.new();
+        const path = "changing";
+        for (const i of 0..3) {
+            if (i == 1) { raw[1] = 88; }
+            let size = 5;
+            if (i == 2) { size = 2; }
+            assert(fs.writeBytes(path, raw, size) == size);
+            const text = fs.readFile(path)?;
+            const n = text.len();
+            println(n);
+            println(text[n - 1]);
+            saved.push(text);
+        }
+        const written = fs.writeFile("other", "é!")?;
+        assert(written == 3);
+        const joined = nested(fs.readFile(path)?)?;
+        println(joined);
+        for (const s of saved) { println(s); }
+        let utf: u8[5] = [195, 169, 33, 0, 90];
+        assert(fs.writeBytes("binary", utf, 5) == 5);
+        assert(fs.writeExec("program", utf, 5) == 5);
+        const prefix = fs.readFile("binary")?;
+        println(prefix.len());
+        println(prefix[0]);
+        println(prefix[1]);
+        println(prefix);
+        const copied = fs.writeFile("text", prefix)?;
+        assert(copied == 3);
+        assert(fs.readBytes("binary", buf) == 5);
+        assert(buf[3] == 0 && buf[4] == 90 && buf[5] == 77);
+    } catch (e) { panic("unexpected file error: " + e.toString()); }
+}

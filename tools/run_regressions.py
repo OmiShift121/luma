@@ -48,6 +48,23 @@ def main():
         passed += 1
         print("PASS Unicode and space-containing project paths")
 
+        # Linux also runs these in tests/fs/run.sh with POSIX-specific checks.
+        if args.target in ("windows-x86_64", "macos-x86_64") or (not args.target and SUFFIX):
+            fixtures = ROOT / "tests" / "fs"
+            (Path(tmp) / "large").write_bytes(b"a" * 61440)
+            (Path(tmp) / "second").write_bytes(b"b" * 61440)
+            expected = (fixtures / "file_io.out").read_text(encoding="utf-8")
+            for name, want in (("file_io", expected), ("local_reads", "")):
+                exe = Path(tmp) / (name + SUFFIX)
+                subprocess.run([*build, "--release", fixtures / (name + ".lm"), "-o", exe],
+                               check=True, stdout=subprocess.DEVNULL, timeout=30)
+                output = subprocess.check_output([*runner, exe], cwd=tmp, text=True,
+                                                 encoding="utf-8", timeout=60)
+                if output != want:
+                    raise SystemExit(f"FAILED {name}: expected {want!r}, got {output!r}")
+                passed += 1
+                print(f"PASS {name}")
+
         for name in PROGRAMS + TRAPS:
             trap = name in TRAPS
             src = ROOT / "tests" / ("runtime" if trap else "run") / (name + ".lm")
