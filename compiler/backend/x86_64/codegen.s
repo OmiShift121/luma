@@ -9321,6 +9321,9 @@ cg_emit_fn:
     lea rdi, [rip + cg_local_len]
     mov esi, CG_MAX_VARS * 4
     call mem_zero
+    lea rdi, [rip + cg_var_init]
+    mov esi, CG_MAX_VARS * 8
+    call mem_zero
 
     # If pure binary recursive (tre_kind == 3), emit parallel fork-join wrapper + step_fn,
     # then emit fast sequential additive-TRE body (`tre_kind = 2`) at cg_cur_seq_off
@@ -9485,9 +9488,6 @@ cg_emit_fn:
     call mem_zero
     lea rdi, [rip + cg_var_addr]
     mov esi, CG_MAX_VARS
-    call mem_zero
-    lea rdi, [rip + cg_var_init]
-    mov esi, CG_MAX_VARS * 8
     call mem_zero
     lea rdi, [rip + cg_var_is_param]
     mov esi, CG_MAX_VARS
@@ -13802,10 +13802,22 @@ cg_emit_expr:
     mov edi, 0x46; call emit_u8; mov edi, 0x08; call emit_u8 # mov rax, [rsi + 8]
     jmp .Lce_ret
 .Lce_len_str:
+    # Programs that receive network data cannot cache arbitrary lengths.
+    # Immutable literals still have the same byte count at every use.
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne 1f
+    cmp qword ptr [rip + cg_str_cache_off], 0; jne 1f
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_known_binding_len
+    test eax, eax; jns .Lce_known_len
+1:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_load_var_rax
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8
     call cg_emit_str_length
+    jmp .Lce_ret
+.Lce_known_len:
+    mov edi, eax
+    call emit_load_imm_rax
     jmp .Lce_ret
 .Lce_len_slice:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
@@ -15385,6 +15397,13 @@ cg_emit_expr:
     jmp .Lce_ret
 
 .Lcm_str_len:
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne 1f
+    cmp qword ptr [rip + cg_str_cache_off], 0; jne 1f
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call cg_known_cstr_len
+    test eax, eax; jns .Lce_known_len
+1:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8
     call cg_emit_str_length
@@ -16585,6 +16604,7 @@ cg_known_cstr_len:
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IDENT
     jne .Lunknown_len
     mov eax, dword ptr [rdi + NODE_OFF_SYM]
+cg_known_binding_len:
     cmp eax, CG_MAX_VARS; jae .Lunknown_len
     lea rcx, [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne .Lunknown_len

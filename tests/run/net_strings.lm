@@ -24,11 +24,16 @@ function main() {
     const peer = net.tcpAccept(srv);
     if (peer < 0) { return; }
     const first = "0123456789abcdef";
+    const withNul = "abc\0unused";
+    assert(first.len() == 16 && withNul.len() == 3);
+    assert("λ\0ignored".len() == 2);
     println(net.send(client, ""));
     if (net.send(client, first) != 16) { return; }
     const a = net.recv(peer, 16);
     let text = "short";
+    assert(text.len() == 5);
     text = first + "!";
+    assert(text.len() == 17);
     if (net.send(client, text) != 17) { return; }
     const b = net.recv(peer, 32);
     println(strEq(a, first));
