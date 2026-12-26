@@ -1,0 +1,75 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function number(s: str): i64 {
+    try {
+        return i64.parse(s)?;
+    } catch (e) {
+        panic(e);
+    }
+    return 0;
+}
+
+function start() {
+    println("ready");
+    assert((fs.readLine() ?? "") == "go");
+}
+
+function main() {
+    const op = os.argStr(1);
+    const size = number(os.argStr(2));
+    const count = number(os.argStr(3));
+    let total = 0;
+    try {
+        if (op == "read-text") {
+            start();
+            for (const i of 0..count) {
+                const s = fs.readFile("text")?;
+                const n = s.len();
+                assert(n == size);
+                total += n + (s[0] as i64) + (s[n / 2] as i64) + (s[n - 1] as i64);
+            }
+        } else if (op == "write-text") {
+            const a = fs.readFile("text")?;
+            const b = fs.readFile("other")?;
+            start();
+            for (const i of 0..count) {
+                if ((i & 1) == 0) {
+                    total += fs.writeFile("out", a)?;
+                } else {
+                    total += fs.writeFile("out", b)?;
+                }
+            }
+        } else {
+            let buf = Vec<u8>.new();
+            for (const i of 0..size) { buf.push(0); }
+            assert(fs.readBytes("bytes", buf) == size);
+            if (op == "read-bytes") {
+                start();
+                for (const i of 0..count) {
+                    const n = fs.readBytes("bytes", buf);
+                    assert(n == size);
+                    total += n + (buf[0] as i64) + (buf[n / 2] as i64) + (buf[n - 1] as i64);
+                }
+            } else {
+                const create = op == "create-bytes";
+                let paths = Vec<str>.new();
+                if (create) {
+                    for (const i of 0..count) { paths.push("new-" + i.toString()); }
+                }
+                start();
+                for (const i of 0..count) {
+                    buf[0] = (i & 1) as u8;
+                    if (create) {
+                        total += fs.writeBytes(paths[i], buf, size);
+                    } else {
+                        total += fs.writeBytes("out", buf, size);
+                    }
+                }
+            }
+        }
+        println(total);
+    } catch (e) {
+        panic("file I/O failed");
+    }
+}

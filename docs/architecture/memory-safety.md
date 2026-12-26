@@ -8,6 +8,15 @@ The x86_64 and ARM64 backends represent a string as a pointer to NUL-terminated 
 
 An immutable string returned by concatenation, conversion or a case transform may escape through a return value, a struct or a collection. The runtime reserves the first slab in BSS and grows with fresh allocations of at least 64 KiB. It keeps these slabs until process exit. This prevents reuse of live bytes but can exhaust memory under sustained allocation. Capacity overflow or failed slab allocation causes a fatal machine trap. Collection buffers have separate automatic cleanup. Appending an integer directly to a builder avoids creating a temporary string.
 
+On hosted x86_64 targets, a loop-local `const text = fs.readFile(path)?` can
+use a private byte vector when the code only reads its length, indexes its
+bytes, or passes it directly to `fs.writeFile` as data. Each eligible read
+site owns a separate vector in each function invocation. Refilling invalidates
+the cached string length, and function exit frees the vector. Returning,
+copying or storing the string, passing it to an arbitrary function, or taking
+its address keeps the usual process-lifetime storage. A repeated write of an
+immutable string can cache its length until the declaration runs again.
+
 Network receive buffers are reusable scratch space. Copy a received value before retaining it across receives. The compiler disables the length cache for programs using receive or TCP accept. Foreign code and unsafe memory operations must preserve string immutability.
 
 ## Core Rules

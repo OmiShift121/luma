@@ -1,0 +1,88 @@
+# File reads and writes
+
+Run from the repository root with Python 3.9+, `rustc` and a built Luma compiler:
+
+```sh
+python3 bench/compare/files/run.py --rounds 11 --json files.json
+python3 bench/compare/run_all.py --only files -n 5
+```
+
+On Linux, `--cpu 2` pins the process and its children to CPU 2. Choose a CPU
+available on your system. Set `TMPDIR` to a directory on the filesystem you
+want to measure. Add `--baseline /path/to/older/luma` to compile the same
+source with an earlier compiler. `--sizes` takes byte counts, and `--cases`
+selects operations.
+
+## What is timed
+
+Both programs run single-threaded. The harness builds Luma with `--release --single-core`
+and Rust with `-C opt-level=3 -C target-cpu=native`. It generates
+the input once, runs one warmup per case, and shuffles the order of the
+programs each round. Each child signals readiness after setup. The clock
+starts when the harness sends `go` and stops when it receives the result.
+The median is the elapsed time per batch divided by its operation count.
+This includes one exchange over pipes per batch. Small batches are noisier.
+
+Every iteration opens the file, transfers the data and closes the handle.
+Read tests check the byte count and sample the first, middle and last bytes.
+The harness verifies the accumulated result and compares the entire final
+output of each write batch, including every file created. The default batch
+targets 32 MiB, capped at 16,384 reads, 1,024 overwrites or 256 creations.
+
+| Case | Luma | Rust comparisons |
+| --- | --- | --- |
+| `read-text` | `fs.readFile` + `.len()` and byte indexing | `fs::read_to_string` and `File::read_to_string` into a cleared, reusable `String` |
+| `read-bytes` | `fs.readBytes` into a pre-sized `Vec<u8>` | `File::read_exact` into a reusable buffer and `fs::read` into an owned vector |
+| `write-text` | `fs.writeFile` alternating two strings | `fs::write` and `OpenOptions` with a size check and `write_all` |
+| `write-bytes` | `fs.writeBytes` alternating the first byte | The same two Rust write strategies |
+| `create-bytes` | `fs.writeBytes` to distinct, absent paths | `fs::write` to the same absent paths |
+
+The reported ratio uses the **fastest Rust median** for that row. A ratio above
+1 means Luma took less time. Same-size writes start with an existing file.
+Rust's `fs::write` truncates it on each open; the in-place control and Linux
+x86_64 Luma keep the allocation. The difference can dominate on some filesystems.
+
+Text fixtures contain printable ASCII without embedded NULs. Rust validates
+UTF-8; Luma scans for the first NUL. The harness skips text cases beyond
+`fs.readFile`'s 65,280-byte limit. Binary fixtures include arbitrary bytes.
+These tests use the OS page cache and do not call `fsync`. They do not
+measure cold storage latency or crash durability.
+
+## Linux x86_64 measurements
+
+Local test on an Intel Xeon (Sapphire Rapids) VPS, Linux 6.12, ext4, CPU 2,
+Rust 1.101.0. Each timing is the median in **microseconds per operation (µs/op)**
+across 11 timed rounds. **Lower is faster.** Each batch targeted 32 MiB,
+subject to the caps above. The last column shows the lowest Rust median,
+including the in-place and reusable-buffer variants.
+
+| Case | Size | Luma `381da59` (µs/op) | Luma `10fc1f1` (µs/op) | Fastest Rust (µs/op) |
+| --- | ---: | ---: | ---: | ---: |
+| Read text | 64 B | 2.426 | 2.000 | 2.675 |
+| Read bytes | 64 B | 1.817 | 1.870 | 1.903 |
+| Replace text | 64 B | 186.812 | 2.402 | 2.629 |
+| Replace bytes | 64 B | 163.960 | 2.475 | 2.578 |
+| Create | 64 B | 11.092 | 10.777 | 10.893 |
+| Read text | 4 KiB | 3.773 | 2.146 | 2.843 |
+| Read bytes | 4 KiB | 1.956 | 1.835 | 1.958 |
+| Replace text | 4 KiB | 167.741 | 2.382 | 2.567 |
+| Replace bytes | 4 KiB | 164.842 | 2.502 | 2.724 |
+| Create | 4 KiB | 12.901 | 13.932 | 12.511 |
+| Read text | 60 KiB | 34.354 | 6.498 | 7.610 |
+| Read bytes | 60 KiB | 4.601 | 4.632 | 4.427 |
+| Replace text | 60 KiB | 352.165 | 6.799 | 7.042 |
+| Replace bytes | 60 KiB | 311.008 | 6.782 | 6.628 |
+| Create | 60 KiB | 37.628 | 38.749 | 36.473 |
+| Read bytes | 1 MiB | 81.768 | 88.027 | 88.690 |
+| Replace bytes | 1 MiB | 1732.476 | 137.855 | 140.896 |
+| Create | 1 MiB | 518.196 | 520.688 | 512.874 |
+
+Luma recorded lower medians in 13 of these 18 cases. A second run with
+`--rounds 9 --mib 64 --sizes 1024 16384 32768 262144 4194304` gave lower
+medians in 17 of 21 cases. Text reads led at all six tested sizes. New-file
+creation was mixed: checking an open descriptor's size adds work for an
+empty file. Small differences can reverse between runs on a shared VPS.
+
+For example, 4 KiB text replacement took 172.361 µs using `std::fs::write`
+and 2.567 µs with the in-place Rust implementation. Most of the gain over
+the previous Luma version came from preserving the file allocation.
