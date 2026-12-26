@@ -14,8 +14,8 @@ g_proj_outpath: .space 512
 .global g_proj_link_count
 g_proj_link_count: .quad 0
 .global g_proj_link_args
-g_proj_link_args:  .space 32 * 8
-p_link_pool:    .space 2048
+g_proj_link_args:  .space LINK_ARG_CAP * 8
+p_link_pool:    .space 4096
 p_link_pool_len:.quad 0
 p_in_native:    .quad 0
 p_path_tmp:     .space 512
@@ -318,6 +318,7 @@ project_load_manifest:
     add r13, 4
     mov edi, 108                            # 'l' -> "-l<name>"
     call .Lplm_parse_str_list
+    test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
 1:  lea rdi, [rbx + r13]
     lea rsi, [rip + .Lk_paths]
@@ -328,6 +329,7 @@ project_load_manifest:
     add r13, 5
     mov edi, 76                             # 'L' -> "-L<dir>"
     call .Lplm_parse_str_list
+    test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
 
 .Lplm_skip_line:
@@ -423,6 +425,12 @@ project_load_manifest:
     mov rax, -2
     jmp .Lplm_ret
 
+.Lplm_link_error:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lnative_overflow]
+    call write_cstr
+    mov rax, -2
+    jmp .Lplm_ret
 .Lplm_ok:
     xor eax, eax
     jmp .Lplm_ret
@@ -467,10 +475,10 @@ project_load_manifest:
     inc r13                                 # past closing '"'
     test rcx, rcx; jz 3b
     mov rax, qword ptr [rip + g_proj_link_count]
-    cmp rax, 32; jae 3b
+    cmp rax, LINK_ARG_CAP; jae 8f
     mov rdx, qword ptr [rip + p_link_pool_len]
-    lea r8, [rdx + rcx + 4]
-    cmp r8, 2048; jae 3b
+    lea r8, [rdx + rcx + 3]                 # "-l" or "-L" plus NUL
+    cmp r8, 4096; ja 8f
     lea r9, [rip + p_link_pool]
     add r9, rdx
     mov byte ptr [r9], 45                   # '-'
@@ -489,7 +497,10 @@ project_load_manifest:
     inc rax
     mov qword ptr [rip + g_proj_link_count], rax
     jmp 3b
-9:  pop r15
+8:  mov eax, -1
+    jmp 10f
+9:  xor eax, eax
+10: pop r15
     pop r14
     ret
 
@@ -645,6 +656,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_target:     .asciz "target = \""
 .Lk_luma_ver:   .asciz "luma_version = \""
 .Lk_sec_native: .asciz "[dependencies.native]"
+.Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
 .Lk_libs:       .asciz "libs"
 .Lk_paths:      .asciz "paths"
 .Lver_err1:     .asciz "error[E0502]: luma.toml requires a newer Luma compiler (>= "

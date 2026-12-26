@@ -106,6 +106,7 @@
 
 # --- Arena Capacities ---
 .equ SRC_BUF_CAP,           0x200000  # 2 MiB source buffer
+.equ LINK_ARG_CAP,          64        # combined CLI and manifest linker arguments
 .equ TOK_BUF_CAP,           0x400000  # 4 MiB = 131072 tokens
 .equ NODE_BUF_CAP,          0x800000  # 8 MiB = 131072 AST nodes
 .equ FN_BUF_CAP,            0x20000   # 128 KiB = 2048 functions

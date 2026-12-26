@@ -17,13 +17,14 @@ m_in_file:      .quad 0
 m_out_file:     .quad 0
 m_link_count:   .quad 0
 m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
-m_link_args:    .space 64 * 8   # native linker flags/files (-l*, -L*, -Wl,*, --link <file>)
-m_cc_argv:      .space 72 * 8
+m_link_args:    .space LINK_ARG_CAP * 8
+m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
 m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
 m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
 m_build_lib:    .quad 0
+m_build_obj:    .quad 0
 
 SEC_TEXT
 
@@ -710,6 +711,7 @@ parse_common_flags:
     mov qword ptr [rip + g_no_ovf_checks], 0
     mov qword ptr [rip + m_link_count], 0
     mov qword ptr [rip + m_build_lib], 0
+    mov qword ptr [rip + m_build_obj], 0
 
 .Lpcf_loop:
     cmp r12, qword ptr [rip + m_argc]
@@ -738,7 +740,7 @@ parse_common_flags:
     cmp byte ptr [rbx + 2], 'l'
     jne 2f
     cmp byte ptr [rbx + 3], ','
-    je .Lpcf_link_push
+    je .Lpcf_link_options
 2:  cmp byte ptr [rbx + 1], 0
     jne .Lpcf_bad_flag
 1:  cmp qword ptr [rip + m_in_file], 0
@@ -746,34 +748,57 @@ parse_common_flags:
     mov qword ptr [rip + m_in_file], rbx
     jmp .Lpcf_next
 
+# A second output option would let the linker replace a different file from
+# the one checked by check_build_output. Inspect each comma-separated option.
+.Lpcf_link_options:
+    lea rdi, [rbx + 4]
+.Lpcf_link_item:
+    cmp byte ptr [rdi], '@'; je .Lpcf_link_redirect
+    cmp byte ptr [rdi], '-'; jne .Lpcf_link_scan
+    cmp byte ptr [rdi + 1], 'o'; je .Lpcf_link_redirect
+    lea rsi, [rip + .Lld_output]
+    xor ecx, ecx
+1:  mov al, byte ptr [rsi + rcx]
+    test al, al; jz 2f
+    cmp al, byte ptr [rdi + rcx]; jne .Lpcf_link_scan
+    inc rcx
+    jmp 1b
+2:  mov al, byte ptr [rdi + rcx]
+    test al, al; jz .Lpcf_link_redirect
+    cmp al, ','; je .Lpcf_link_redirect
+    cmp al, '='; je .Lpcf_link_redirect
+.Lpcf_link_scan:
+    mov al, byte ptr [rdi]
+    test al, al; jz .Lpcf_link_push
+    inc rdi
+    cmp al, ','; je .Lpcf_link_item
+    jmp .Lpcf_link_scan
+
 .Lpcf_link_flag:
     cmp byte ptr [rbx + 2], 0
     jne .Lpcf_link_push
     # Two-token form: -l <name> or -L <dir>
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 62; ja .Lpcf_too_many_links
+    cmp rax, LINK_ARG_CAP - 2; ja .Lpcf_too_many_links
     lea rcx, [rip + m_link_args]
     mov qword ptr [rcx + rax * 8], rbx
     inc rax
     mov qword ptr [rip + m_link_count], rax
-    inc r12
-    cmp r12, qword ptr [rip + m_argc]
-    jae .Lpcf_no_value
-    mov rbx, qword ptr [r13 + r12 * 8]
-.Lpcf_link_push:
-    mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 64; jae .Lpcf_too_many_links
-    lea rcx, [rip + m_link_args]
-    mov qword ptr [rcx + rax * 8], rbx
-    inc rax
-    mov qword ptr [rip + m_link_count], rax
-    jmp .Lpcf_next
 .Lpcf_link_file:
     inc r12
     cmp r12, qword ptr [rip + m_argc]
     jae .Lpcf_no_value
     mov rbx, qword ptr [r13 + r12 * 8]
-    jmp .Lpcf_link_push
+    cmp byte ptr [rbx], '-'; je .Lpcf_link_redirect
+    cmp byte ptr [rbx], '@'; je .Lpcf_link_redirect
+.Lpcf_link_push:
+    mov rax, qword ptr [rip + m_link_count]
+    cmp rax, LINK_ARG_CAP; jae .Lpcf_too_many_links
+    lea rcx, [rip + m_link_args]
+    mov qword ptr [rcx + rax * 8], rbx
+    inc rax
+    mov qword ptr [rip + m_link_count], rax
+    jmp .Lpcf_next
 
 .Lpcf_rel:
     mov qword ptr [rip + g_release], 1
@@ -785,7 +810,7 @@ parse_common_flags:
     mov qword ptr [rip + g_no_ovf_checks], 1
     jmp .Lpcf_next
 .Lpcf_obj:
-    mov qword ptr [rip + m_cli_target], TARGET_OBJ
+    mov qword ptr [rip + m_build_obj], 1
     jmp .Lpcf_next
 .Lpcf_lib:
     mov qword ptr [rip + m_build_lib], 1
@@ -810,6 +835,7 @@ parse_common_flags:
     call target_parse_cstr
     test rax, rax
     js .Lpcf_bad_target
+    cmp rax, TARGET_OBJ; je .Lpcf_obj
     mov qword ptr [rip + m_cli_target], rax
     jmp .Lpcf_next
 .Lpcf_out:
@@ -822,10 +848,14 @@ parse_common_flags:
     inc r12
     jmp .Lpcf_loop
 .Lpcf_done:
-    cmp qword ptr [rip + m_build_lib], 0
+    cmp qword ptr [rip + m_build_obj], 0
     je 1f
-    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
-    je .Lpcf_lib_obj
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Lpcf_lib_obj
+    mov rax, qword ptr [rip + m_cli_target]
+    cmp rax, -1; je 2f
+    cmp rax, TARGET_X86_64; jne .Lpcf_obj_target
+2:  mov qword ptr [rip + m_cli_target], TARGET_OBJ
 1:
     pop r13
     pop r12
@@ -866,6 +896,12 @@ parse_common_flags:
 .Lpcf_too_many_links:
     lea rsi, [rip + .Lerr_link_count]
     jmp .Lusage_error
+.Lpcf_link_redirect:
+    lea rsi, [rip + .Lerr_link_redirect]
+    jmp .Lusage_error
+.Lpcf_obj_target:
+    lea rsi, [rip + .Lerr_obj_target]
+    jmp .Lusage_error
 .Lpcf_lib_obj:
     lea rsi, [rip + .Lerr_lib_obj]
     jmp .Lusage_error
@@ -885,7 +921,7 @@ merge_proj_link_args:
 1:  cmp rcx, qword ptr [rip + g_proj_link_count]
     jae 2f
     mov rax, qword ptr [rip + m_link_count]
-    cmp rax, 64
+    cmp rax, LINK_ARG_CAP
     jae .Lpcf_too_many_links
     mov rdx, qword ptr [r8 + rcx * 8]
     mov qword ptr [r9 + rax * 8], rdx
@@ -1265,6 +1301,7 @@ SEC_RODATA
 .Lf_c:          .asciz "-c"
 .Lf_lib:        .asciz "--lib"
 .Lcc_shared:    .asciz "-shared"
+.Lld_output:    .asciz "--output"
 .Ldef_out_so:   .asciz "libluma.so"
 .Ldef_out_uf2:  .asciz "a.uf2"
 .Lf_j:          .asciz "-j"
@@ -1305,6 +1342,8 @@ SEC_RODATA
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
+.Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
+.Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
 .Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
 .Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
 .Ls_one:        .asciz "1"
