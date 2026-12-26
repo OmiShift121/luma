@@ -217,7 +217,7 @@ read_entire_file:
     sub rdx, r13
     call sys_read
     test rax, rax
-    jle .Lref_done
+    jle .Lref_close_err     # file ended before the size reported by fstat
     add r13, rax
     jmp .Lref_loop
 

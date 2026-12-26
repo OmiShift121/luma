@@ -19,6 +19,7 @@
 .equ W64_MEM_COM_RES,   0x3000
 .equ W64_PAGE_RW,       4
 .equ W64_INFINITE,      0xFFFFFFFF
+.equ W64_ERROR_BROKEN_PIPE, 109
 
 SEC_BSS
 .p2align 3
@@ -189,7 +190,13 @@ sys_read:
     lea r9,  [rbp - 24]
     mov qword ptr [rsp + 32], 0
     call ReadFile
-    test eax, eax; jz 9f
+    test eax, eax; jnz 1f
+    # A closed writer on a Windows anonymous pipe is normal EOF.
+    call GetLastError
+    cmp eax, W64_ERROR_BROKEN_PIPE; jne 9f
+    xor eax, eax
+    leave; ret
+1:
     mov eax, dword ptr [rbp - 24]
     leave; ret
 9:  mov rax, -1; leave; ret
@@ -403,8 +410,7 @@ read_entire_file:
     cmp r14, r13; jae .Lwref_close_err
     mov edi, ebx
     lea rsi, [r12 + r14]
-    mov rdx, r13; sub rdx, r14; dec rdx     # leave room for NUL
-    test rdx, rdx; jz .Lwref_close_err
+    mov rdx, r13; sub rdx, r14              # filling the buffer fails at loop head
     call sys_read
     test rax, rax; js .Lwref_close_err
     jz .Lwref_done
