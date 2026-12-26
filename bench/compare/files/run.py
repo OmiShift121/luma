@@ -9,50 +9,15 @@ import platform
 import random
 import statistics
 import subprocess
+import sys
 import tempfile
-import threading
-import time
 
 
 HERE = Path(__file__).resolve().parent
-EXE = ".exe" if os.name == "nt" else ""
-CASES = ("read-text", "read-bytes", "write-text", "write-bytes", "create-bytes")
+sys.path.insert(0, str(HERE.parent))
+import batch
 
-
-def build(args, directory):
-    programs = {}
-    for name, compiler in (("Luma", args.luma), ("Before", args.baseline)):
-        if compiler:
-            binary = directory / (name + EXE)
-            subprocess.run([compiler.resolve(), "build", "--release", "--single-core",
-                            HERE / "io.lm", "-o", binary], check=True)
-            programs[name] = binary
-    programs["Rust"] = directory / ("Rust" + EXE)
-    subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native",
-                    HERE / "io.rs", "-o", programs["Rust"]], check=True)
-    return programs
-
-
-def timed_run(directory, program, op, size, count, expected):
-    cmd = [program, op, str(size), str(count)]
-    with subprocess.Popen(cmd, cwd=directory, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
-        timer = threading.Timer(60, child.kill)
-        timer.start()
-        try:
-            if child.stdout.readline().strip() != b"ready":
-                raise RuntimeError(f"{cmd}: setup failed")
-            start = time.perf_counter_ns()
-            child.stdin.write(b"go\n")
-            child.stdin.flush()
-            result = child.stdout.readline().strip()
-            elapsed = time.perf_counter_ns() - start
-            if child.wait() or result != str(expected).encode():
-                raise RuntimeError(f"{cmd}: expected {expected}, got {result!r} (exit {child.returncode})")
-            return elapsed
-        finally:
-            timer.cancel()
-            if child.poll() is None:
-                child.kill()
+CASES = ("read-text", "read-helper-text", "read-bytes", "write-text", "write-bytes", "create-bytes")
 
 
 def compare(args, programs, directory, size, op):
@@ -60,7 +25,9 @@ def compare(args, programs, directory, size, op):
     cap = 16384 if op.startswith("read") else 256 if op == "create-bytes" else 1024
     count = min(cap, max(1, args.mib * 1024 * 1024 // size))
     variants = {name: (path, op) for name, path in programs.items()}
-    if op == "read-text":
+    if op in ("read-text", "read-helper-text"):
+        # Rust's read-text already passes each string to sample().
+        variants["Rust"] = programs["Rust"], "read-text"
         variants["Rust-reuse"] = programs["Rust"], "reuse-text"
     if op == "read-bytes":
         variants["Rust-owned"] = programs["Rust"], "read-owned"
@@ -83,7 +50,8 @@ def compare(args, programs, directory, size, op):
         for name in order:
             if op.startswith("write"):
                 out.write_bytes(b"!" * size)
-            elapsed = timed_run(directory, *variants[name], size, count, expected)
+            cmd = [*variants[name], str(size), str(count)]
+            elapsed = batch.timed_run(directory, cmd, expected)
             if op == "create-bytes":
                 for i in range(count):
                     path = directory / f"new-{i}"
@@ -98,16 +66,16 @@ def compare(args, programs, directory, size, op):
             if run:
                 samples[name].append(elapsed / count)
     medians = {name: statistics.median(values) for name, values in samples.items()}
-    times = "  ".join(f"{name} {ns/1000:.3f}" for name, ns in medians.items())
+    times = "  ".join(f"{name} {ns/1000:.3f} us/op" for name, ns in medians.items())
     best = min(ns for name, ns in medians.items() if name.startswith("Rust"))
-    print(f"{op:12} {size:8} B x {count:5}   {times}   best Rust/Luma {best/medians['Luma']:.2f}x",
+    print(f"{op:16} {size:8} B x {count:5}   {times}   best Rust/Luma {best/medians['Luma']:.2f}x",
           flush=True)
     return dict(op=op, bytes=size, count=count, ns_per_op=samples, median_ns=medians)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--luma", type=Path, default=HERE.parents[2] / "build" / ("luma" + EXE))
+    parser.add_argument("--luma", type=Path, default=batch.LUMA)
     parser.add_argument("--baseline", type=Path, help="Earlier Luma compiler for the same source")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--mib", type=int, default=32, help="Target MiB per batch, subject to operation caps")
@@ -129,7 +97,7 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix="luma-io-") as tmp:
         directory = Path(tmp).resolve()
-        programs = build(args, directory)
+        programs = batch.build(args, directory, HERE / "io")
         print(f"Median microseconds per operation, warm cache, no fsync, directory {directory}")
         for size in args.sizes:
             rng = random.Random(size)
@@ -139,7 +107,7 @@ def main():
                     bytes(32 + i % 95 for i in range(256))))
             for op in args.cases:
                 if size > 0xFF00 and op.endswith("text"):
-                    print(f"{op:12} {size:8} B: exceeds the fs.readFile limit")
+                    print(f"{op:16} {size:8} B: exceeds the fs.readFile limit")
                     continue
                 results.append(compare(args, programs, directory, size, op))
     if args.json:

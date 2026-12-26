@@ -15,6 +15,12 @@ function start() {
     assert((fs.readLine() ?? "") == "go");
 }
 
+function sample(s: str, size: i64): i64 {
+    const n = s.len();
+    assert(n == size);
+    return n + (s[0] as i64) + (s[n / 2] as i64) + (s[n - 1] as i64);
+}
+
 function main() {
     const op = os.argStr(1);
     const size = number(os.argStr(2));
@@ -28,6 +34,12 @@ function main() {
                 const n = s.len();
                 assert(n == size);
                 total += n + (s[0] as i64) + (s[n / 2] as i64) + (s[n - 1] as i64);
+            }
+        } else if (op == "read-helper-text") {
+            start();
+            for (const i of 0..count) {
+                const s = fs.readFile("text")?;
+                total += sample(s, size);
             }
         } else if (op == "write-text") {
             const a = fs.readFile("text")?;

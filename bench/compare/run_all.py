@@ -634,7 +634,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run full Luma cross-language benchmark & safety suite")
     parser.add_argument("-n", "--runs", type=int, default=5, help="Timed runs per benchmark (default: 5)")
     parser.add_argument("--http-reqs", type=int, default=5000, help="HTTP requests per mode (default: 5000)")
-    parser.add_argument("--only", choices=["all", "math", "sort", "algo", "safety", "logs", "files", "http"], default="all")
+    parser.add_argument("--only", choices=["all", "math", "sort", "algo", "safety", "logs", "files", "processing", "http"], default="all")
     args = parser.parse_args()
     if args.runs < 1 or args.http_reqs < 1:
         parser.error("runs and HTTP request counts must be positive")
@@ -660,6 +660,11 @@ def main() -> None:
         section("FILE I/O (warm reads, overwrites and new files)")
         sys.stdout.flush()
         subprocess.run([sys.executable, str(ROOT / "files" / "run.py"),
+                        "--luma", str(LUMA), "--rounds", str(args.runs)], check=True)
+    if args.only in ("all", "processing"):
+        section("VECTORS, JSON INTEGERS AND ASCII FOLDING (single-core)")
+        sys.stdout.flush()
+        subprocess.run([sys.executable, str(ROOT / "processing" / "run.py"),
                         "--luma", str(LUMA), "--rounds", str(args.runs)], check=True)
     if args.only in ("all", "http"):
         run_http_bench(args.http_reqs, args.http_reqs, args.runs)
