@@ -156,6 +156,11 @@ of tuned C in 19 of the 40 paired rounds.
 
 ## HTTP keep-alive
 
+For four-byte TCP echoes, fixed HTTP keep-alive, or a fresh-connection
+comparison with one process per CPU, see [the Linux networking runners](http/README.md).
+They support a baseline compiler, tuned Rust and Luma controls, exact reply
+checks and server CPU measurements.
+
 Run `python3 bench/compare/http/keepalive.py -n 40` to time a single
 checked Luma worker with 11-byte and 16 KiB static bodies. Use
 `--baseline /path/to/older/luma` to build both versions and shuffle
