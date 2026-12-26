@@ -284,6 +284,8 @@ SEC_RODATA
 .Lp32_fn_27:    .asciz "GetExitCodeProcess"
 .Lp32_fn_28:    .asciz "CreatePipe"
 .Lp32_fn_29:    .asciz "SetHandleInformation"
+
+SEC_RELRO
 .p2align 3
 .Lp32_k32_names:
     .quad .Lp32_fn_0, .Lp32_fn_1, .Lp32_fn_2, .Lp32_fn_3
