@@ -1,0 +1,21 @@
+@target("windows-x86_64")
+
+extern "kernel32.dll" function MultiByteToWideChar(page: u32, flags: u32, text: str, len: i32, out: ptr, cap: i32): i32;
+extern "msvcrt.dll" function ldexp(x: f64, power: i32): f64;
+extern "kernel32.dll" function lstrlenW(text: ptr): i32;
+extern "msvcrt.dll" function abs(x: i32): i32;
+extern "unused.dll" function NeverCalled(): void;
+extern "C" function GetCurrentProcessId(): u32;
+
+function main() {
+    unsafe {
+        assert(GetCurrentProcessId() != 0);
+        let wide: i64 = 0;
+        const n = MultiByteToWideChar(65001, 0, "λ😀", -1, addrOf(wide), 4);
+        assert(n == 4);
+        assert(lstrlenW(addrOf(wide)) == 3);
+        assert(ldexp(1.5, abs(-2)) == 6.0);
+        assert(ldexp(2.0, -1) == 1.0);
+        println("Windows ABI OK");
+    }
+}

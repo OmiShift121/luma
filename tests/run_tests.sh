@@ -1963,6 +1963,12 @@ else
     fail "windows-x86_64 PE32+ verification failed"
 fi
 
+if python3 "$ROOT/tests/ffi/check_windows.py" "$LUMA"; then
+    ok "Win64 DLL imports, multiple import pages, ABI diagnostics and unsafe calls"
+else
+    fail "Win64 foreign function regression"
+fi
+
 # v0.4.2 C/Rust FFI: System V xmm0..xmm7 float ABI, export "C" callbacks, addrOf, fnPtr, .bss in .o, and one-command -l linking
 if command -v cc >/dev/null 2>&1; then
     cat > "$TMP/ffi042.c" <<'EOF'
@@ -2163,6 +2169,8 @@ cat > "$TMP/fmt_raw.lm" <<'EOF'
 // top comment
 function   add( a : i64 ,b:i64 ) : i64{
 let x=a + b ; // side comment
+x&=15;x|=8;x^=4;x<<=2;x>>=1; // x<<=2
+println("x|=8; x>>=1;");
     if(x==42){
         /* multi
            block */
@@ -2177,6 +2185,8 @@ FMT_EXP="$(cat <<'EOF'
 // top comment
 function add(a: i64, b: i64): i64 {
     let x = a + b; // side comment
+    x &= 15; x |= 8; x ^= 4; x <<= 2; x >>= 1; // x<<=2
+    println("x|=8; x>>=1;");
     if (x == 42) {
         /* multi
            block */
@@ -2194,10 +2204,97 @@ FMT_RC2=0; "$LUMA" fmt --check "$TMP/fmt_raw.lm" >/dev/null 2>&1 || FMT_RC2=$?
 FMT_STDIN="$(printf 'function f(x:i64):i64{\nreturn x;\n}\n' | "$LUMA" fmt --stdin)"
 if [ "$FMT_RC1" -eq 1 ] && [ "$FMT_RC2" -eq 0 ] \
    && [ "$(cat "$TMP/fmt_raw.lm")" = "$FMT_EXP" ] \
+   && "$LUMA" check "$TMP/fmt_raw.lm" >/dev/null \
    && [ "$FMT_STDIN" = "$(printf 'function f(x: i64): i64 {\n    return x;\n}')" ]; then
-    ok "luma fmt formats with 4-space indent, preserves comments, supports --check & --stdin, and is idempotent"
+    ok "luma fmt preserves compound assignments, strings and comments, supports --check & --stdin, and is idempotent"
 else
     fail "luma fmt failed: rc1=$FMT_RC1 rc2=$FMT_RC2 got=[$(cat "$TMP/fmt_raw.lm")] stdin=[$FMT_STDIN]"
+fi
+
+# Mode flags apply to every path, even when they follow an input file.
+printf 'let a=1;\n' > "$TMP/fmt_a.lm"
+printf 'let b=2;\n' > "$TMP/fmt_b.lm"
+cp "$TMP/fmt_a.lm" "$TMP/fmt_a.orig"
+cp "$TMP/fmt_b.lm" "$TMP/fmt_b.orig"
+rc=0
+"$LUMA" fmt "$TMP/fmt_a.lm" --check "$TMP/fmt_b.lm" 2>"$TMP/fmt.err" || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF "needs formatting: $TMP/fmt_a.lm" "$TMP/fmt.err" \
+   && grep -qF "needs formatting: $TMP/fmt_b.lm" "$TMP/fmt.err" \
+   && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm" && cmp -s "$TMP/fmt_b.orig" "$TMP/fmt_b.lm"; then
+    ok "luma fmt --check reports all changed files without writing them"
+else
+    fail "luma fmt --check with interleaved file arguments"
+fi
+if "$LUMA" fmt "$TMP/fmt_a.lm" "$TMP/fmt_b.lm" --stdout > "$TMP/fmt.out" \
+   && printf 'let a = 1;\nlet b = 2;\n' | cmp -s - "$TMP/fmt.out" \
+   && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm" && cmp -s "$TMP/fmt_b.orig" "$TMP/fmt_b.lm"; then
+    ok "luma fmt --stdout prints files in order without modifying them"
+else
+    fail "luma fmt with trailing --stdout"
+fi
+for flags in "--bogus" "--stdin" "--check --stdout" "--stdin --check"; do
+    cp "$TMP/fmt_a.orig" "$TMP/fmt_a.lm"
+    read -ra opts <<< "$flags"
+    rc=0
+    "$LUMA" fmt "$TMP/fmt_a.lm" "${opts[@]}" </dev/null >"$TMP/fmt.out" 2>"$TMP/fmt.err" || rc=$?
+    if [ "$rc" -eq 2 ] && [ ! -s "$TMP/fmt.out" ] && [ -s "$TMP/fmt.err" ] \
+       && cmp -s "$TMP/fmt_a.orig" "$TMP/fmt_a.lm"; then
+        ok "luma fmt rejects FILE $flags before modifying the file"
+    else
+        fail "luma fmt FILE $flags (rc=$rc)"
+    fi
+done
+
+mkdir -p "$TMP/fmt_project"
+printf '[package]\nname = "fmt_project"\n' > "$TMP/fmt_project/luma.toml"
+rc=0
+(cd "$TMP/fmt_project" && timeout 2 "$LUMA" fmt --check) 2>"$TMP/fmt.err" || rc=$?
+if [ "$rc" -eq 1 ] && [ "$(grep -cF 'src/main.lm' "$TMP/fmt.err")" -eq 1 ]; then
+    ok "luma fmt reports a missing project source once and exits"
+else
+    fail "luma fmt with missing src/main.lm (rc=$rc)"
+fi
+
+if python3 - "$LUMA" "$TMP" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+def fmt(*args, **kwargs):
+    kwargs.setdefault("stdout", subprocess.PIPE)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=5, **kwargs)
+
+limit = 2 * 1024 * 1024
+source = b"//" + b"x" * (limit - 3)
+ok = fmt("--stdin", input=source)
+assert ok.returncode == 0 and ok.stdout == source + b"\n"
+for data in (source + b"x", source + b"xy"):
+    oversized = fmt("--stdin", input=data)
+    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr
+
+path = Path(sys.argv[2]) / "fmt_expand.lm"
+path.write_bytes(source)
+file_ok = fmt(path, "--stdout")
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
+assert fmt(path.parent, "--check").returncode == 1
+original = b"{\n" * 1300
+path.write_bytes(original)
+expanded = fmt(path)
+assert expanded.returncode == 1 and b"too large" in expanded.stderr
+assert path.read_bytes() == original
+with open("/dev/null", "wb") as unreadable:
+    bad = fmt("--stdin", stdin=unreadable)
+    assert bad.returncode == 1 and not bad.stdout and b"stdin" in bad.stderr
+path.write_bytes(b"let a=1;\n")
+with open("/dev/full", "wb") as full:
+    for args in (["--stdin"], ["--stdout", path]):
+        bad = fmt(*args, input=b"let a=1;\n", stdout=full)
+        assert bad.returncode == 1 and b"stdout" in bad.stderr
+PY
+then
+    ok "luma fmt rejects truncated input, output overflow and failed stream I/O"
+else
+    fail "luma fmt stream and size checks"
 fi
 
 if command -v cc >/dev/null 2>&1; then

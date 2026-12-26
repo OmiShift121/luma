@@ -1,5 +1,18 @@
 # Luma FFI (`docs/ai/parts/ffi.md`)
 
+## Windows x64
+
+Use `extern "kernel32.dll" function GetCurrentProcessId(): u32;` and call
+`GetCurrentProcessId()` inside `unsafe { ... }`. The full compiler emits PE32+
+imports by name for `windows-x86_64`. Use the DLL filename and exact export
+name. Unqualified `extern` or `extern "C"` can also use the compiler's existing
+kernel32 imports. The Microsoft x64 ABI supports up to 16 fixed scalar arguments,
+with positional integer or XMM register slots, 32 bytes of shadow space and
+remaining arguments on the stack. See [Windows APIs](../../human/guide/ffi.md#calling-windows-apis)
+for types, buffers and limitations.
+
+## Linux x86_64
+
 Implemented for Linux `x86_64` via relocatable ELF64 `.o` output (`luma build --obj` / `-c` or `--target linux-kernel`), native shared library emission (`luma build --lib` -> `.so`), CLI linking (`-l<lib>` / `-L<dir>` / `--link <file>`), and declarative `[dependencies.native]` in `luma.toml`:
 
 - Foreign functions: `extern "C" function name(a: T, ...): R;` (up to 16 mixed int/float System V AMD64 ABI args in `rdi..r9`, `xmm0..xmm7`, and stack overflow, `al = xmm_count`, `xmm0` float return, narrow integer sign/zero extension). Must be called inside `unsafe { ... }`.

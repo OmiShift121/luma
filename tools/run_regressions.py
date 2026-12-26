@@ -18,6 +18,44 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "overflow_counter", "overflow_fold", "overflow_fold_add")
 
 
+def check_new_project(luma, root):
+    def run(cwd, *cmd):
+        return subprocess.check_output(cmd, cwd=cwd, text=True, encoding="utf-8", timeout=30)
+
+    run(root, luma, "new", "demo")
+    project = root / "demo"
+    expected = "Hello from Luma!\n42\n"
+    run(project, luma, "check")
+    for profile in ("debug", "release"):
+        flags = ["--release"] if profile == "release" else []
+        run(project, luma, "build", *flags)
+        exe = project / "build" / profile / ("demo" + SUFFIX)
+        if run(project, exe) != expected:
+            raise SystemExit(f"New {profile} executable failed: {exe}")
+    if run(project, luma, "run") != expected:
+        raise SystemExit("luma run failed in a new project")
+    tests = run(project, luma, "test")
+    if "test_basic ... ok" not in tests or "1 passed; 0 failed" not in tests:
+        raise SystemExit(f"luma test missed the generated test: {tests!r}")
+    run(project, luma, "build", "src/main.lm")
+    standalone = project / ("a.exe" if SUFFIX else "a.out")
+    if run(project, standalone) != expected:
+        raise SystemExit("Standalone build failed")
+
+
+def check_formatter(luma, root):
+    # A writer closing its pipe is normal EOF on both Windows and Unix.
+    raw = b"let x=1;x<<=2;x|=3;\r\n"
+    expected = b"let x = 1; x <<= 2; x |= 3;\n"
+    if subprocess.check_output([luma, "fmt", "--stdin"], input=raw, timeout=15) != expected:
+        raise SystemExit("Piped formatter input failed")
+    path = root / "format input.lm"
+    path.write_bytes(raw)
+    output = subprocess.check_output([luma, "fmt", path, "--stdout"], timeout=15)
+    if output != expected or path.read_bytes() != raw:
+        raise SystemExit("Trailing --stdout produced wrong output or rewrote its input")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=ROOT / "build" / ("luma" + SUFFIX))
@@ -30,6 +68,25 @@ def main():
     runner = [args.runner] if args.runner else []
     passed = 0
     with tempfile.TemporaryDirectory(prefix="luma_regressions_") as tmp:
+        if not args.target and not args.runner:
+            check_new_project(build[0], Path(tmp))
+            passed += 1
+            print("PASS new project, native builds, run and test discovery")
+            check_formatter(build[0], Path(tmp))
+            passed += 1
+            print("PASS formatter pipes and read-only output")
+
+        if args.target == "windows-x86_64" or (not args.target and SUFFIX == ".exe"):
+            for flags in ([], ["--release"]):
+                exe = Path(tmp) / "windows.exe"
+                subprocess.run([*build, *flags, ROOT / "tests/ffi/windows.lm", "-o", exe],
+                               check=True, stdout=subprocess.DEVNULL, timeout=30)
+                output = subprocess.check_output([*runner, exe], cwd=tmp, text=True, timeout=30)
+                if output != "Windows ABI OK\n":
+                    raise SystemExit(f"Windows ABI failed: {output!r}")
+                passed += 1
+            print("PASS Windows DLL imports, UTF-16 output buffers and mixed scalar calls")
+
         # Exercise quoted UTF-8 paths through the compiler, module loader and
         # output writer. Keep the executable suffix of the machine running it.
         project = Path(tmp) / "ลูมา Ω 😀"

@@ -9007,6 +9007,12 @@ x86_64_codegen:
     lea edi, [r13 + .Lwus_p_snd - .Lwin_us_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SENDTO;        xor ecx, ecx; call patch_add
 
 .Lcg_patch:
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne 1f
+    call pe64_plan_imports
+    test eax, eax
+    js .Lcg_ret
+1:
     xor r12d, r12d
     mov r13, qword ptr [rip + g_patch_count]
     mov r14, qword ptr [rip + g_code_buf]
@@ -9048,6 +9054,13 @@ x86_64_codegen:
     lea r9, [rip + g_helper_offs]
     mov rax, qword ptr [r9 + r8 * 8]; jmp .Lcg_p_apply
 .Lcg_p_extern:
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne 1f
+    shl r8, FN_SHIFT
+    add r8, qword ptr [rip + g_fns]
+    mov r8d, dword ptr [r8 + FN_OFF_CODE_OFF]   # import address table slot
+    jmp .Lcg_p_iat
+1:
     cmp qword ptr [rip + g_target], TARGET_OBJ
     je .Lcg_p_next
     cmp qword ptr [rip + g_target], TARGET_KERNEL
@@ -15401,8 +15414,76 @@ cg_emit_expr:
     cmp eax, 2; je .Lcc_arg2_try
     jmp .Lcc_args_stack
 
-# --- System V C-ABI Call for extern "C" (0..16 int/float args, rdi..r9 + xmm0..xmm7 + stack, 16B aligned) ---
 .Lcc_extern_call:
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne .Lcc_sysv_call
+    # The PE writer groups referenced declarations by DLL before patching.
+    mov dword ptr [rax + FN_OFF_CODE_OFF], -1
+    lea rdi, [rip + .Lwin_call_frame]
+    mov esi, .Lwin_call_frame_end - .Lwin_call_frame
+    call emit_bytes
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r14d, r14d                          # argument position
+    xor r15d, r15d                          # positions using XMM registers
+.Lcc_win_eval:
+    cmp r13, -1
+    je .Lcc_win_regs
+    mov rdi, r13
+    call cg_emit_expr
+    # Evaluate left to right into home slots 0..3 and stack slots 4..15.
+    mov edi, 0x24448948                     # mov [rsp + disp8], rax
+    call emit_u32
+    lea edi, [r14 * 8]
+    call emit_u8
+    shl r13, NODE_SHIFT
+    add r13, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [r13 + NODE_OFF_TYPE]
+    cmp eax, TY_F32; je 1f
+    cmp eax, TY_F64; jne 2f
+1:  bts r15d, r14d
+2:  inc r14d
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    jmp .Lcc_win_eval
+.Lcc_win_regs:
+    xor r13d, r13d
+.Lcc_win_load:
+    cmp r13d, r14d
+    jae .Lcc_win_call
+    cmp r13d, 4
+    jae .Lcc_win_call
+    bt r15d, r13d
+    jc .Lcc_win_xmm
+    lea rax, [rip + .Lwin_arg_loads]
+    mov edi, dword ptr [rax + r13 * 4]
+    call emit_u32
+    jmp .Lcc_win_disp
+.Lcc_win_xmm:
+    mov edi, 0x447E0FF3                     # movq xmmN, [rsp + disp8]
+    mov eax, r13d
+    shl eax, 27
+    or edi, eax
+    call emit_u32
+    mov edi, 0x24
+    call emit_u8
+.Lcc_win_disp:
+    lea edi, [r13 * 8]
+    call emit_u8
+    inc r13d
+    jmp .Lcc_win_load
+.Lcc_win_call:
+    mov edi, 0xFF; call emit_u8             # call qword ptr [rip + IAT slot]
+    mov edi, 0x15; call emit_u8
+    mov r14, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; xor ecx, ecx
+    call patch_add
+    lea rdi, [rip + .Lwin_call_restore]
+    mov esi, .Lwin_call_restore_end - .Lwin_call_restore
+    call emit_bytes
+    jmp .Lcc_ext_ret_ext
+
+# System V AMD64: independent integer and floating-point register sequences.
+.Lcc_sysv_call:
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]  # N = arg count
     test r14d, r14d
     jz .Lcc_ext_do_call_0
@@ -25898,6 +25979,22 @@ SEC_RODATA
 .Lpool_caller4:  .byte 0, 1, 2, 3
 
 # SysV ABI C call reg load encodings: mov <rdi,rsi,rdx,rcx,r8,r9>, [rsp + disp8/32]
+# Nested expressions may have pushed an odd number of words. Save the exact
+# stack pointer above all 16 argument slots, outside the callee's shadow space.
+.Lwin_call_frame:
+    mov r11, rsp
+    and rsp, -16
+    sub rsp, 144
+    mov qword ptr [rsp + 128], r11
+.Lwin_call_frame_end:
+.Lwin_call_restore:
+    mov rsp, qword ptr [rsp + 128]
+.Lwin_call_restore_end:
+.Lwin_arg_loads:                             # mov rcx/rdx/r8/r9, [rsp + disp8]
+    .byte 0x48, 0x8B, 0x4C, 0x24
+    .byte 0x48, 0x8B, 0x54, 0x24
+    .byte 0x4C, 0x8B, 0x44, 0x24
+    .byte 0x4C, 0x8B, 0x4C, 0x24
 .Lext_reg_rex:   .byte 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C
 .Lext_reg_mod:   .byte 0x7C, 0x74, 0x54, 0x4C, 0x44, 0x4C
 

@@ -19,8 +19,16 @@ luma build [--release] [--no-overflow-checks] [--lib] [--target T] [--obj|-c] [-
 luma run   [--release] [--no-overflow-checks] [--single-core] [FILE]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
-luma fmt   [--check | --stdout | --stdin] [FILE...]  # Pure-ASM comment-preserving formatter
+luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/main.lm
+luma fmt   --stdin                        # Read stdin and print formatted source
 ```
+
+`luma fmt` edits files in place by default. `--check` reports files that need
+formatting and exits 1 if any differ. `--stdout` prints the formatted files in
+argument order. Both modes leave files unchanged, even when the flag follows
+a filename. Combining modes or passing files with `--stdin` exits 2 before
+processing any input. Each input must be smaller than 2 MiB. Read errors,
+write errors, and oversized input or formatted output return exit code 1.
 
 ## Info
 ```bash
