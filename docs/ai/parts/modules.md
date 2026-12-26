@@ -57,6 +57,22 @@ import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo
 - `"os"` (zero libc across hosted targets): `argc(): i64`, `arg(i: i64): str?`, `argStr(i: i64): str` (returns `""` if out of range), `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
 - `"net"` (zero libc on Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`.
 
+## File I/O on x86_64
+
+`readFile` accepts regular files up to 65,280 bytes. Text uses Luma's
+NUL-terminated string representation. For larger files or embedded zero bytes,
+pass a pre-sized `Vec<u8>` or mutable byte array to `readBytes` and check
+the returned count. `readBytes` reads up to the buffer length and returns a
+negative value on failure. `writeBytes` clamps the requested length to the
+available bytes.
+
+On Linux, `writeFile`, `writeBytes` and `writeExec` overwrite a same-sized
+regular file in place. They still write all requested bytes and preserve the
+inode. A different size replaces the old contents, including for empty output.
+The operations are buffered and non-atomic: readers may see a partial update.
+Check the result before using the file. A successful write does not guarantee
+that the data has reached permanent storage.
+
 ## Errors
 | Code | When |
 | :--- | :--- |
