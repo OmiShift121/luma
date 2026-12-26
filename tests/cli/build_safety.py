@@ -1,4 +1,4 @@
-"""Check that luma build preserves its inputs, including output aliases."""
+"""Check that luma build and luma new preserve existing files."""
 
 import os
 from pathlib import Path
@@ -7,6 +7,57 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def check_new(compiler, root, failures):
+    def invoke(cwd, *args):
+        return subprocess.run([compiler, *args], cwd=cwd, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, errors="replace", timeout=15)
+
+    def snapshot():
+        return {p.relative_to(root): p.read_bytes() if p.is_file() else None
+                for p in root.rglob("*")}
+
+    def reject(*args):
+        before = snapshot()
+        result = invoke(root, "new", *args)
+        changed = before != snapshot()
+        if (changed or result.returncode == 0 or not result.stdout.strip()
+                or "created luma project" in result.stdout.lower()):
+            failures.append(f"new {' '.join(args)}: exit {result.returncode}, "
+                            f"tree changed: {changed}\n{result.stdout}")
+
+    demo = root / "demo"
+    invoke(root, "new", "demo").check_returncode()
+    for path in demo.rglob("*"):
+        if path.is_file():
+            marker = b"//" if path.suffix == ".lm" else b"#"
+            path.write_bytes(path.read_bytes() + b"\n" + marker + b" user edits\n")
+    reject("demo")
+    (root / "file").write_bytes(b"keep me")
+    reject("file")
+    (root / "existing").mkdir()
+    reject("existing")
+    reject("missing/child")
+    reject("flag", "--bogus")
+    reject("unknown", "--template", "bogus")
+    reject("incomplete", "--template")
+    reject("first", "second")
+    reject("too-long-" + "x" * 232)
+
+    (root / "nested").mkdir()
+    lib = root / "nested" / "demo_lib"
+    result = invoke(root, "new", "nested/demo_lib", "--template", "lib")
+    manifest = lib / "luma.toml"
+    source = lib / "src/main.lm"
+    if (result.returncode or not manifest.is_file() or not source.is_file()
+            or 'name = "demo_lib"' not in manifest.read_text().splitlines()
+            or "export function" not in source.read_text()):
+        failures.append(f"Invalid nested library project: {result.stdout}")
+    if lib.is_dir():
+        result = invoke(lib, "build")
+        if result.returncode:
+            failures.append(f"Nested library build failed: {result.stdout}")
 
 
 def run(luma):
@@ -71,6 +122,8 @@ def run(luma):
     if sys.platform == "linux" and platform.machine() in ("x86_64", "amd64") and shutil.which("cc"):
         check("main.lm", "-lm")
     check(default, replace=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        check_new(compiler, Path(tmp), failures)
     if failures:
         raise AssertionError("\n".join(failures))
 

@@ -15,7 +15,6 @@ m_argc:         .quad 0
 m_argv:         .quad 0
 m_in_file:      .quad 0
 m_out_file:     .quad 0
-m_template:     .quad 0
 m_link_count:   .quad 0
 m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
 m_link_args:    .space 64 * 8   # native linker flags/files (-l*, -L*, -Wl,*, --link <file>)
@@ -184,40 +183,29 @@ luma_entry:
 .Lcmd_new:
     cmp r12, 3
     jb .Lnew_missing
-    mov rbx, qword ptr [r13 + 16]           # project name
-    mov qword ptr [rip + m_template], 0
-    mov ecx, 3
-.Lnew_arg_loop:
-    cmp rcx, r12
-    jae .Lnew_exec
-    mov rdi, qword ptr [r13 + rcx * 8]
-    push rcx
+    mov rbx, qword ptr [r13 + 16]           # destination directory
+    cmp byte ptr [rbx], '-'; je .Lnew_missing
+    cmp byte ptr [rbx], 0; je .Lnew_missing
+    xor esi, esi
+    cmp r12, 3
+    je .Lnew_exec
+    cmp r12, 5
+    jne .Lnew_missing
+    mov rdi, qword ptr [r13 + 24]
     lea rsi, [rip + .Lf_template]
     call cstr_eq
-    pop rcx
     test eax, eax
-    jz .Lnew_next
-    inc rcx
-    cmp rcx, r12
-    jae .Lnew_exec
-    mov rax, qword ptr [r13 + rcx * 8]
-    mov qword ptr [rip + m_template], rax
-.Lnew_next:
-    inc rcx
-    jmp .Lnew_arg_loop
+    jz .Lnew_missing
+    mov rsi, qword ptr [r13 + 32]
 .Lnew_exec:
     mov rdi, rbx
-    mov rsi, qword ptr [rip + m_template]
     call project_new
     mov edi, eax
     call sys_exit
 
 .Lnew_missing:
-    mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_new_usage]
-    call write_cstr
-    mov edi, 1
-    call sys_exit
+    jmp .Lusage_error
 
 # --- `luma build [flags] [file.lm]` ---
 .Lcmd_build:
@@ -1398,7 +1386,7 @@ SEC_RODATA
 
 .Lhelp_new:
     .ascii "Usage: luma new <name> [--template <template>]\n\n"
-    .ascii "Create a project directory <name> with luma.toml and src/main.lm.\n\n"
+    .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
     .ascii "Options:\n"
     .asciz "    --template <template>    app (default), lib, mbr, uefi, kernel, embedded\n"
 
@@ -1469,7 +1457,7 @@ SEC_RELRO
     .quad 0
 
 SEC_RODATA
-.Lerr_new_usage:.asciz "error: missing project name\n  usage: luma new <project-name> [--template app|lib|mbr|uefi|kernel|embedded]\n"
+.Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|lib|mbr|uefi|kernel|embedded]\n"
 .Lerr_no_input: .asciz "error: no input file provided and no 'luma.toml' found in current directory\n  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'\n"
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
