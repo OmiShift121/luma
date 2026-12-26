@@ -129,7 +129,7 @@
 .equ MOD_SHIFT,             6
 .equ MOD_OFF_DISP,          0    # path as shown in messages
 .equ MOD_OFF_KEY,           8    # normalized path, imports inside the file resolve against it
-.equ MOD_OFF_TEXT,          16   # source text inside g_src_buf
+.equ MOD_OFF_TEXT,          16   # stable source text for this module
 .equ MOD_OFF_LEN,           24
 .equ MOD_OFF_TOK0,          32   # u32: first token
 .equ MOD_OFF_TOK1,          36   # u32: one past the last token (its EOF)

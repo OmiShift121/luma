@@ -166,7 +166,7 @@ sys_exit:
     call __exit
     ud2
 
-# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (0 ok, <0 err)
+# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (file size or negative error)
 .global sys_stat_dev_ino
 sys_stat_dev_ino:
     push rbp
@@ -183,7 +183,7 @@ sys_stat_dev_ino:
     mov qword ptr [rbx], rax
     mov rcx, qword ptr [rbp - 168 + 8]  # st_ino (uint64_t at +8)
     mov qword ptr [rbx + 8], rcx
-    xor eax, eax
+    mov rax, qword ptr [rbp - 168 + DARWIN_STAT_SIZE_OFF]
     jmp 2f
 1:  mov rax, -1
 2:  lea rsp, [rbp - 8]

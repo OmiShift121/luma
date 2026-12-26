@@ -308,7 +308,7 @@ sys_getpid:
     call GetCurrentProcessId
     leave; ret
 
-# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (0 ok, -1 err)
+# sys_stat_dev_ino(rdi=path, rsi=out_16B) -> rax (file size or negative error)
 .global sys_stat_dev_ino
 sys_stat_dev_ino:
     push rbp; mov rbp, rsp
@@ -340,7 +340,11 @@ sys_stat_dev_ino:
     mov ecx, dword ptr [rbp - 96 + 48]      # nFileIndexLow
     or rax, rcx
     mov qword ptr [r12 + 8], rax
-    xor eax, eax; jmp 1f
+    mov eax, dword ptr [rbp - 96 + 32]      # nFileSizeHigh
+    shl rax, 32
+    mov ecx, dword ptr [rbp - 96 + 36]      # nFileSizeLow
+    or rax, rcx
+    jmp 1f
 9:  mov rax, -1
 1:  lea rsp, [rbp - 24]
     pop r13; pop r12; pop rbx

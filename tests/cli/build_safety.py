@@ -60,6 +60,27 @@ def check_new(compiler, root, failures):
             failures.append(f"Nested library build failed: {result.stdout}")
 
 
+def check_module_sizes(compiler, root):
+    # Each file fits, but the formatter's final newline fills the shared
+    # source buffer before the imported module's terminator.
+    limit = 2 * 1024 * 1024
+    header = b'import { answer } from "./helper.lm";\nprintln(answer());\n//'
+    module = b'export function answer(): i64 { return 42; }\n'
+    main = root / "main.lm"
+    helper = root / "helper.lm"
+    main.write_bytes(header + b"x" * (limit - len(header) - len(module) - 2))
+    helper.write_bytes(module)
+    for command in ("check", "fmt", "check"):
+        subprocess.run([compiler, command, main.name], cwd=root, check=True,
+                       stdout=subprocess.DEVNULL, timeout=15)
+    assert main.read_bytes().endswith(b"\n")
+    assert helper.read_bytes() == module
+    helper.write_bytes(module + b"//" + b"x" * (limit - len(module) - 2))
+    result = subprocess.run([compiler, "check", main.name], cwd=root,
+                            capture_output=True, timeout=15)
+    assert result.returncode == 1
+
+
 def run(luma):
     compiler = str(Path(luma).resolve())
     default = "a.exe" if os.name == "nt" else "a.out"
@@ -124,6 +145,8 @@ def run(luma):
     check(default, replace=True)
     with tempfile.TemporaryDirectory() as tmp:
         check_new(compiler, Path(tmp), failures)
+    with tempfile.TemporaryDirectory() as tmp:
+        check_module_sizes(compiler, Path(tmp))
     if failures:
         raise AssertionError("\n".join(failures))
 

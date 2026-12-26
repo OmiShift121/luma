@@ -137,27 +137,49 @@ mod_add:
     call sys_stat_dev_ino
     test rax, rax
     js .Lma_fail
+    push rax
     lea rdi, [rip + md_stat]
     call mod_find_identity
+    pop rdi                                 # file size
     mov rbx, rax
     cmp rbx, qword ptr [rip + g_mod_count]
     jb .Lma_found
     cmp rbx, MOD_MAX
     jae .Lma_fail
-    # read_entire_file already reserves a terminator in the supplied capacity.
+    # Keep the size limit per file. Existing tokens point into the shared
+    # arena, so an import that won't fit needs its own stable allocation.
+    cmp rdi, SRC_BUF_CAP
+    jae .Lma_fail
     mov edx, SRC_BUF_CAP
     sub rdx, qword ptr [rip + md_src_used]
-    jle .Lma_fail
+    cmp rdi, rdx
+    jb .Lma_shared
+    inc rdi                                 # reserve the terminator
+    push rdi
+    call sys_mmap_anon
+    pop rdx
+    test rax, rax
+    js .Lma_fail
+    mov rsi, rax
+    push 0
+    jmp .Lma_read
+.Lma_shared:
     mov rsi, qword ptr [rip + g_src_buf]
     add rsi, qword ptr [rip + md_src_used]
-    push rsi
+    push 1
+.Lma_read:
     push rsi
     mov rdi, r12
     call read_entire_file
     pop rsi
-    pop rsi
+    pop rcx
     test rax, rax
     js .Lma_fail
+    test ecx, ecx
+    jz 1f
+    lea rdx, [rax + 1]
+    add qword ptr [rip + md_src_used], rdx
+1:
     mov rcx, rbx
     shl rcx, MOD_SHIFT
     lea rdx, [rip + g_mod_tab]
@@ -171,8 +193,6 @@ mod_add:
     mov qword ptr [rcx + MOD_OFF_DEV], rdx
     mov rdx, qword ptr [rip + md_stat + 8]
     mov qword ptr [rcx + MOD_OFF_INO], rdx
-    lea rax, [rax + 1]
-    add qword ptr [rip + md_src_used], rax
     inc qword ptr [rip + g_mod_count]
 .Lma_found:
     mov rax, rbx
