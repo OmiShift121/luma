@@ -267,11 +267,24 @@ luma_format_source:
     cmp eax, 58                             # ':'
     je .Lfmt_colon
 
-    # Multi-char operators: ==, !=, <=, >=, +=, -=, *=, /=, %=, &&, ||, ??
+    # Match <<= and >>= before their trailing <= or >= can be split off.
     lea rcx, [rbx + 1]
     cmp rcx, r12
     jae .Lfmt_chk_eq1
     movzx edx, byte ptr [r8 + rcx]
+    cmp eax, edx
+    jne .Lfmt_op2
+    cmp eax, '<'; je .Lfmt_shift
+    cmp eax, '>'; jne .Lfmt_op2
+.Lfmt_shift:
+    inc rcx
+    cmp rcx, r12
+    jae .Lfmt_ord
+    cmp byte ptr [r8 + rcx], '='
+    jne .Lfmt_ord
+    mov ecx, 3
+    jmp .Lfmt_spaced
+.Lfmt_op2:
     cmp eax, 43; jne 30f; cmp edx, 43; je .Lfmt_tight2 # '++'
 30: cmp eax, 45; jne 31f; cmp edx, 45; je .Lfmt_tight2 # '--'
 31: cmp edx, 61                             # '?='
@@ -285,6 +298,9 @@ luma_format_source:
     cmp eax, 42; je .Lfmt_spaced2           # '*='
     cmp eax, 47; je .Lfmt_spaced2           # '/='
     cmp eax, 37; je .Lfmt_spaced2           # '%='
+    cmp eax, '&'; je .Lfmt_spaced2
+    cmp eax, '|'; je .Lfmt_spaced2
+    cmp eax, '^'; je .Lfmt_spaced2
 32: cmp eax, 38; jne 33f; cmp edx, 38; je .Lfmt_spaced2 # '&&'
 33: cmp eax, 124; jne 34f; cmp edx, 124; je .Lfmt_spaced2 # '||'
 34: cmp eax, 63; jne 35f; cmp edx, 63; je .Lfmt_spaced2 # '??'
@@ -513,33 +529,22 @@ luma_format_source:
     jmp .Lfmt_char_loop
 
 .Lfmt_spaced2:
-    push rax
-    push rdx
-    cmp qword ptr [rbp - 80], 0
-    je 1f
-    mov eax, 32
-    call fmt_emit_byte
-1:  pop rdx
-    pop rax
-    call fmt_emit_byte
-    mov eax, edx
-    call fmt_emit_byte
-    mov qword ptr [rbp - 80], rdx
-    mov qword ptr [rbp - 88], 1
-    add rbx, 2
-    jmp .Lfmt_char_loop
-
+    mov ecx, 2
+    jmp .Lfmt_spaced
 .Lfmt_spaced1:
-    push rax
+    mov ecx, 1
+.Lfmt_spaced:
     cmp qword ptr [rbp - 80], 0
     je 1f
     mov eax, 32
     call fmt_emit_byte
-1:  pop rax
+1:  movzx eax, byte ptr [r8 + rbx]
     call fmt_emit_byte
+    inc rbx
+    dec ecx
+    jnz 1b
     mov qword ptr [rbp - 80], rax
     mov qword ptr [rbp - 88], 1
-    inc rbx
     jmp .Lfmt_char_loop
 
 # Helper: emit one space if pending_space != 0 and last_out allows it

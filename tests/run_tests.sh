@@ -2157,6 +2157,8 @@ cat > "$TMP/fmt_raw.lm" <<'EOF'
 // top comment
 function   add( a : i64 ,b:i64 ) : i64{
 let x=a + b ; // side comment
+x&=15;x|=8;x^=4;x<<=2;x>>=1; // x<<=2
+println("x|=8; x>>=1;");
     if(x==42){
         /* multi
            block */
@@ -2171,6 +2173,8 @@ FMT_EXP="$(cat <<'EOF'
 // top comment
 function add(a: i64, b: i64): i64 {
     let x = a + b; // side comment
+    x &= 15; x |= 8; x ^= 4; x <<= 2; x >>= 1; // x<<=2
+    println("x|=8; x>>=1;");
     if (x == 42) {
         /* multi
            block */
@@ -2188,8 +2192,9 @@ FMT_RC2=0; "$LUMA" fmt --check "$TMP/fmt_raw.lm" >/dev/null 2>&1 || FMT_RC2=$?
 FMT_STDIN="$(printf 'function f(x:i64):i64{\nreturn x;\n}\n' | "$LUMA" fmt --stdin)"
 if [ "$FMT_RC1" -eq 1 ] && [ "$FMT_RC2" -eq 0 ] \
    && [ "$(cat "$TMP/fmt_raw.lm")" = "$FMT_EXP" ] \
+   && "$LUMA" check "$TMP/fmt_raw.lm" >/dev/null \
    && [ "$FMT_STDIN" = "$(printf 'function f(x: i64): i64 {\n    return x;\n}')" ]; then
-    ok "luma fmt formats with 4-space indent, preserves comments, supports --check & --stdin, and is idempotent"
+    ok "luma fmt preserves compound assignments, strings and comments, supports --check & --stdin, and is idempotent"
 else
     fail "luma fmt failed: rc1=$FMT_RC1 rc2=$FMT_RC2 got=[$(cat "$TMP/fmt_raw.lm")] stdin=[$FMT_STDIN]"
 fi
