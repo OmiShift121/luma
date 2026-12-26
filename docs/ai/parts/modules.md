@@ -57,6 +57,12 @@ import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo
 - `"os"`: `argc(): i64`, `arg(i: i64): str?`, `argStr(i: i64): str` (returns `""` if out of range), `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
 - `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`.
 
+`net.recv` can return a short read. Accumulate fragments until a complete
+message arrives. The returned string ends at the first NUL; EOF and
+errors produce an empty string. The full compiler's optional
+[`--tcp-spin N`](cli.md) setting changes how a standalone Linux x86_64
+program waits for TCP data. It does not set a timeout or combine reads.
+
 ## File I/O on x86_64
 
 `readFile` accepts regular files up to 65,280 bytes. Text uses Luma's

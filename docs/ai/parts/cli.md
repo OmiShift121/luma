@@ -15,8 +15,8 @@ luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
-luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
-luma run   [--release] [--no-overflow-checks] [--single-core] [FILE]
+luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
+luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N] [FILE]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
 luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/main.lm
@@ -35,6 +35,15 @@ of 64 linker arguments. `--link` takes a file path. Linker response files
 and extra output options in `-Wl,...` are rejected. `--obj` emits a
 relocatable x86_64 ELF file without linking. `run` and `test` require a
 target that can execute on the host.
+
+For standalone Linux x86_64 TCP programs, `--tcp-spin N` lets `net.recv`
+try up to N nonblocking reads before the usual blocking read. N is an
+integer from 0 to 128. The default is 0. A nonzero value requires the
+full compiler and excludes native linking. This can reduce wakeup latency
+on a busy connection with a dedicated CPU. It costs extra CPU time when
+data is not already queued. Compare both throughput and CPU use with the
+default before enabling it. It leaves `net.udpRecv` and listening sockets
+blocking and does not change socket flags.
 
 `luma fmt` edits files in place by default. `--check` reports files that need
 formatting and exits 1 if any differ. `--stdout` prints the formatted files in

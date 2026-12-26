@@ -8990,6 +8990,7 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
     lea rdi, [rip + .Llin_rv_start]; mov esi, .Llin_rv_end - .Llin_rv_start; call emit_bytes
+    mov edi, .Llin_rv_end - .Llin_rv_read; call cg_patch_tcp_read
     lea edi, [r13 + .Llin_rv_bss - .Llin_rv_start + 3]; jmp 2f
 1:  lea rdi, [rip + .Lmac_rv_start]; mov esi, .Lmac_rv_end - .Lmac_rv_start; call emit_bytes
     lea edi, [r13 + .Lmac_rv_bss - .Lmac_rv_start + 3]
@@ -9059,6 +9060,14 @@ x86_64_codegen:
     lea edi, [r13 + .Lwus_p_snd - .Lwin_us_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SENDTO;        xor ecx, ecx; call patch_add
 
 .Lcg_patch:
+    test qword ptr [rip + g_used_helpers2], HBIT2_TCP_READ
+    jz 2f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_TCP_READ * 8], rax
+    lea rdi, [rip + .Ltcp_read]
+    mov esi, .Ltcp_read_end - .Ltcp_read
+    call emit_bytes
+2:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     jne 1f
     call pe64_plan_imports
@@ -10260,7 +10269,9 @@ cg_try_recv_len:
     mov esi, eax; mov edi, 1; call emit_mov_abi_from_reg
     mov rdi, r13; call cg_net_arg_reg
     mov esi, eax; xor edi, edi; call emit_mov_abi_from_reg
+    mov edi, BUILTIN_NET_RECV; call cg_emit_recv_probes
     lea rdi, [rip + .Lrl_read]; mov esi, .Lrl_call - .Lrl_read; call emit_bytes
+    mov edi, .Lrl_call - .Lrl_sys; call cg_patch_tcp_read
     mov edi, HELPER_NET_RECV; mov esi, HBIT_NET_RECV; call emit_call_helper
     lea rdi, [rip + .Lrl_after]; mov esi, .Lrl_len - .Lrl_after; call emit_bytes
     mov edi, HELPER_STR_LEN; xor esi, esi; call emit_call_helper
@@ -10285,7 +10296,8 @@ cg_try_recv_len:
     sub rsp, rax
     and rsp, -16
     mov rsi, rsp
-    xor eax, eax
+.Lrl_sys:
+    xor rax, rax
     syscall
     test rax, rax
     jns 1f
@@ -16608,6 +16620,7 @@ cg_known_cstr_len:
     # Require the entire RHS to be this call and the binding to be dead.
     # Nested uses, variable limits and larger buffers keep the ring helper.
     cmp qword ptr [rip + g_target], TARGET_X86_64; jne .Lcc_net_helper
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_emit_recv_probes
     mov rax, qword ptr [rip + cg_list_stmt]
     test rax, rax; jz .Lcc_net_helper
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT; je 1f
@@ -16628,6 +16641,7 @@ cg_known_cstr_len:
     lea rdi, [rip + .Llin_read_drop]
     mov esi, .Llin_read_drop_end - .Llin_read_drop
     call emit_bytes
+    mov edi, .Llin_read_drop_end - .Llin_read_drop_sys; call cg_patch_tcp_read
     jmp .Lce_ret
 .Lcc_net_helper:
     mov edi, r14d; mov esi, r15d; call emit_call_helper
@@ -17452,6 +17466,33 @@ cg_known_cstr_len:
     pop rbx
     leave
     ret
+
+# Linux net.recv and net.udpRecv share the same receive helpers. Only
+# opt-in TCP reads get a nonzero probe budget, passed in volatile r10d.
+cg_emit_recv_probes:
+    mov rsi, qword ptr [rip + g_tcp_spin]
+    test rsi, rsi; jz 2f
+    cmp edi, BUILTIN_NET_RECV; je 1f
+    xor esi, esi
+1:  mov edi, 10
+    jmp emit_mov_hw_imm
+2:  ret
+
+# edi = distance back to the Linux read sequence. xor rax,rax; syscall
+# and call rel32 are both five bytes, so local branches need no fixup.
+cg_patch_tcp_read:
+    cmp qword ptr [rip + g_tcp_spin], 0; je 1f
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rdi
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rcx + rax], 0xE8
+    or qword ptr [rip + g_used_helpers2], HBIT2_TCP_READ
+    lea edi, [rax + 1]
+    mov esi, PATCH_HELPER
+    mov edx, HELPER_TCP_READ
+    xor ecx, ecx
+    jmp patch_add
+1:  ret
 
 # Linux sendto flags. MSG_MORE lets the TCP stack coalesce the last
 # payload with FIN. Use it only for an entire statement followed by
@@ -24271,15 +24312,43 @@ X64_FS_HELPERS .Lmac, 1
     mov qword ptr [rsp + 8], 0
 .endm
 
-# Linux read(fd, stack, size) preserves rdx. No calls while rsp is adjusted.
+# Linux read(fd, stack, size) and the optional probe helper preserve rdx.
 .Llin_read_drop:
     mov edx, esi
     sub rsp, rdx
     mov rsi, rsp
-    xor eax, eax
+.Llin_read_drop_sys:
+    xor rax, rax
     syscall
     add rsp, rdx
 .Llin_read_drop_end:
+
+# rdi = fd, rsi = buffer, rdx = limit, r10d = max probes. MSG_DONTWAIT
+# applies to a single receive, leaving the socket's blocking mode intact.
+.Ltcp_read:
+    test r10d, r10d
+    jz 3f
+    push rbx
+    mov ebx, r10d
+    mov r10d, 0x40                         # MSG_DONTWAIT
+    xor r8d, r8d
+    xor r9d, r9d
+1:  mov eax, 45                            # SYS_recvfrom
+    syscall
+    cmp rax, -11                           # EAGAIN
+    jne 2f
+    pause
+    dec ebx
+    jnz 1b
+    pop rbx
+    jmp 3f
+2:  pop rbx
+    cmp rax, -88                           # ENOTSOCK: keep read() semantics
+    jne 4f
+3:  xor eax, eax
+    syscall
+4:  ret
+.Ltcp_read_end:
 
 .macro DEF_X64_NET_HELPERS pfx, is_mac
 .L\pfx\()_tl_start:
@@ -24394,7 +24463,13 @@ X64_FS_HELPERS .Lmac, 1
     lock xadd qword ptr [r8], rax
     and eax, 0x3FFFF
     lea rsi, [r8 + rax + 16]                # 256 KiB ring + 64 KiB tail
-    X64_NET_SYS \is_mac, 0, 3
+.L\pfx\()_rv_read:
+    .if \is_mac
+        X64_NET_SYS \is_mac, 0, 3
+    .else
+        xor rax, rax
+        syscall
+    .endif
     test rax, rax; jns 4f
     xor eax, eax
 4:  mov byte ptr [rsi + rax], 0

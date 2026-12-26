@@ -709,6 +709,7 @@ parse_common_flags:
     mov qword ptr [rip + g_release], 0
     mov qword ptr [rip + g_single_core], 0
     mov qword ptr [rip + g_no_ovf_checks], 0
+    mov qword ptr [rip + g_tcp_spin], 0
     mov qword ptr [rip + m_link_count], 0
     mov qword ptr [rip + m_build_lib], 0
     mov qword ptr [rip + m_build_obj], 0
@@ -720,6 +721,7 @@ parse_common_flags:
 
     mov rdi, rbx; lea rsi, [rip + .Lf_release]; call cstr_eq; test eax, eax; jnz .Lpcf_rel
     mov rdi, rbx; lea rsi, [rip + .Lf_sc];      call cstr_eq; test eax, eax; jnz .Lpcf_sc
+    mov rdi, rbx; lea rsi, [rip + .Lf_tcp_spin]; call cstr_eq; test eax, eax; jnz .Lpcf_tcp_spin
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
     mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
     mov rdi, rbx; lea rsi, [rip + .Lf_out];     call cstr_eq; test eax, eax; jnz .Lpcf_out
@@ -809,6 +811,24 @@ parse_common_flags:
 .Lpcf_no_ovf:
     mov qword ptr [rip + g_no_ovf_checks], 1
     jmp .Lpcf_next
+.Lpcf_tcp_spin:
+    inc r12
+    cmp r12, qword ptr [rip + m_argc]; jae .Lpcf_no_value
+    mov rdi, qword ptr [r13 + r12 * 8]
+    xor eax, eax
+1:  movzx edx, byte ptr [rdi]
+    sub edx, '0'
+    cmp edx, 9; ja .Lpcf_bad_spin
+    imul eax, eax, 10
+    add eax, edx
+    cmp eax, 128; ja .Lpcf_bad_spin
+    inc rdi
+    cmp byte ptr [rdi], 0; jne 1b
+    mov qword ptr [rip + g_tcp_spin], rax
+    jmp .Lpcf_next
+.Lpcf_bad_spin:
+    lea rsi, [rip + .Lerr_tcp_spin]
+    jmp .Lusage_error
 .Lpcf_obj:
     mov qword ptr [rip + m_build_obj], 1
     jmp .Lpcf_next
@@ -1073,6 +1093,15 @@ sema_and_opt_worker:
     jz .Lsow_bad_link
     mov qword ptr [rip + g_target], TARGET_OBJ
 .Lsow_opt:
+    cmp qword ptr [rip + g_tcp_spin], 0; je 1f
+    cmp qword ptr [rip + m_link_count], 0; jne .Lsow_bad_spin
+    cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
+.Lsow_bad_spin:
+    inc qword ptr [rip + g_err_count]
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_spin_target]
+    jmp write_cstr
+1:
     call opt_run
 .Lsow_done:
     ret
@@ -1294,6 +1323,7 @@ SEC_RODATA
 .Lf_v:          .asciz "-V"
 .Lf_release:    .asciz "--release"
 .Lf_sc:         .asciz "--single-core"
+.Lf_tcp_spin:   .asciz "--tcp-spin"
 .Lf_no_ovf:     .asciz "--no-overflow-checks"
 .Lf_target:     .asciz "--target"
 .Lf_out:        .asciz "-o"
@@ -1344,6 +1374,8 @@ SEC_RODATA
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
+.Lerr_tcp_spin: .asciz "error: --tcp-spin expects an integer from 0 to 128\n"
+.Lerr_spin_target: .asciz "error[E0501]: --tcp-spin requires a standalone Linux x86_64 executable without native linking\n"
 .Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
 .Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
 .Ls_one:        .asciz "1"
@@ -1440,6 +1472,7 @@ SEC_RODATA
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
+    .ascii "    --tcp-spin N         try N nonblocking TCP reads before blocking (0-128, default 0; standalone Linux x86_64)\n"
     .asciz "    -j 1                 same as --single-core\n"
 
 .Lhelp_run:
@@ -1448,6 +1481,7 @@ SEC_RODATA
     .ascii "`luma FILE` does the same.\n\n"
     .ascii "Options:\n"
     .ascii "    --release            same code as `luma build --release`\n"
+    .ascii "    --tcp-spin N         try N nonblocking TCP reads before blocking (0-128, default 0; standalone Linux x86_64)\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)\n"
     .asciz "    --single-core        do not run loops on several cores\n"
 

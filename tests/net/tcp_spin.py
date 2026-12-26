@@ -1,0 +1,132 @@
+"""Check bounded polling and the blocking fallback on Linux x86-64."""
+
+from pathlib import Path
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+
+def build(cc, root, *flags):
+    exe = root / "receiver"
+    subprocess.run([cc, "build", "--release", "--single-core", root / "receiver.lm",
+                    *flags, "-o", exe], check=True, stdout=subprocess.DEVNULL, timeout=15)
+    return exe
+
+
+def check_receives(cc, root, attempts):
+    with socket.socket() as listener, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        udp.bind(("127.0.0.1", 0))
+        with socket.create_connection(listener.getsockname(), timeout=5) as client:
+            peer, _ = listener.accept()
+            with peer:
+                fd = peer.fileno()
+                src = root / "receiver.lm"
+                src.write_text(f'''import * as net from "net";
+function length(fd: i64, limit: i64): i64 {{
+    const part = net.recv(fd, limit);
+    const n = part.len();
+    return n;
+}}
+function main() {{
+    const fd = {fd};
+    const kept = net.recv(fd, 2);
+    net.recv(fd, 1);
+    assert(length(fd, 4) == 1);
+    assert(length(fd, 65536) == 1);
+    assert(strEq(kept, "ab"));
+    assert(strEq(net.udpRecv({udp.fileno()}, 8), "ok"));
+    println("waiting");
+    assert(strEq(net.recv(fd, 16), "z"));
+    assert(length(fd, 4) == 0);
+    assert(net.recv(-1, 8).len() == 0);
+    println("done");
+}}
+''')
+                exe = build(cc, root, "--tcp-spin", str(attempts))
+                client.sendall(b"ab!c\0def")
+                udp.sendto(b"ok", udp.getsockname())
+                with subprocess.Popen([exe], stdout=subprocess.PIPE,
+                                      pass_fds=(fd, udp.fileno())) as proc:
+                    try:
+                        if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline() != b"waiting\n":
+                            raise AssertionError("queued data or embedded NUL handling failed")
+                        # With no data queued the bounded probes must give way to a blocking read.
+                        if select.select([proc.stdout], [], [], 0.05)[0]:
+                            raise AssertionError("empty receive returned before the client sent data")
+                        client.sendall(b"z")
+                        client.shutdown(socket.SHUT_WR)
+                        out, _ = proc.communicate(timeout=5)
+                        if proc.returncode or out != b"done\n":
+                            raise AssertionError((attempts, proc.returncode, out))
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+
+
+def check_budget(cc, root):
+    # Nonblocking descriptors force every retry and make the final read
+    # return immediately. The UDP descriptor must skip all probes.
+    with socket.socket() as listener, socket.socket(type=socket.SOCK_DGRAM) as udp:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        udp.bind(("127.0.0.1", 0))
+        with socket.create_connection(listener.getsockname(), timeout=5):
+            peer, _ = listener.accept()
+            with peer:
+                peer.setblocking(False)
+                udp.setblocking(False)
+                fd, datagram = peer.fileno(), udp.fileno()
+                (root / "receiver.lm").write_text(f'''import * as net from "net";
+function main() {{
+    net.recv({fd}, 4);
+    assert(net.recv({fd}, 8).len() == 0);
+    assert(net.udpRecv({datagram}, 8).len() == 0);
+}}
+''')
+                log = root / "syscalls"
+                for budget in (0, 3, 128):
+                    exe = build(cc, root, "--tcp-spin", str(budget))
+                    subprocess.run(["strace", "-qq", "-e", "trace=read,recvfrom", "-o", log, exe],
+                                   pass_fds=(fd, datagram), check=True, timeout=10)
+                    calls = log.read_text()
+                    assert calls.count(f"recvfrom({fd},") == 2 * budget
+                    assert calls.count("MSG_DONTWAIT") == 2 * budget
+                    assert calls.count(f"read({fd},") == 2
+                    assert calls.count(f"read({datagram},") == 1
+
+
+def main():
+    cc = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "receiver.lm"
+        source.write_text('import * as net from "net";\nfunction main() { println(net.recv(-1, 1)); }\n')
+        plain = build(cc, root).read_bytes()
+        assert build(cc, root, "--tcp-spin", "0").read_bytes() == plain
+        assert build(cc, root, "--tcp-spin", "64").read_bytes() != plain
+        for value in ("", "-1", "+1", "129", "32x", "4294967297"):
+            p = subprocess.run([cc, "check", source, "--tcp-spin", value],
+                               capture_output=True, timeout=10)
+            assert p.returncode == 2 and b"--tcp-spin" in p.stderr, (value, p)
+        p = subprocess.run([cc, "check", source, "--tcp-spin"], capture_output=True, timeout=10)
+        assert p.returncode == 2 and b"needs a value" in p.stderr, p
+        for flags in (["--target", "windows-x86_64"], ["--target", "linux-arm64"],
+                      ["--target", "macos-x86_64"], ["--lib"], ["-lm"], ["--obj"]):
+            for command in ("check", "build"):
+                p = subprocess.run([cc, command, source, "--tcp-spin", "1", *flags],
+                                   cwd=root, capture_output=True, timeout=10)
+                assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
+        for attempts in (0, 1, 64, 128):
+            check_receives(cc, root, attempts)
+        if shutil.which("strace") and subprocess.run(
+                ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:
+            check_budget(cc, root)
+
+
+if __name__ == "__main__":
+    main()
