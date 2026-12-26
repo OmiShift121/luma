@@ -9120,11 +9120,14 @@ a64_emit_str_helpers:
     mov edi, 0x8B0A0120; call a64_emit32    # add x0, x9, x10
     mov edi, 0xD65F03C0; call a64_emit32    # ret
 .Lafo_nm_mac:
-    # macOS ARM64: gettimeofday(0, 0, 0) (syscall 116) -> x0=tv_sec, x1=tv_usec
-    mov edi, 0xD2800000; call a64_emit32    # x0 = 0
+    # Darwin gettimeofday writes a 64-bit tv_sec and 32-bit tv_usec.
+    mov edi, 0xA9BF7FFF; call a64_emit32    # stp xzr, xzr, [sp, #-16]!
+    mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
     mov edi, 0xD2800001; call a64_emit32    # x1 = 0
     mov edi, 0xD2800002; call a64_emit32    # x2 = 0
     mov edi, 113; mov esi, 116; call a64_emit_syscall
+    mov edi, 0xB9400BE1; call a64_emit32    # ldr w1, [sp, #8]
+    mov edi, 0xF84107E0; call a64_emit32    # ldr x0, [sp], #16
     mov edi, 11; mov esi, 1000; call a64_mov_imm64
     mov edi, 0x9B0B7C09; call a64_emit32    # mul x9, x0, x11
     mov edi, 0x9ACB082A; call a64_emit32    # udiv x10, x1, x11
