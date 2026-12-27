@@ -61,7 +61,8 @@ record headers. The server skips documents that do not fit. Imports use
 the open buffer when its file path matches the resolved import. Closing
 that buffer restores the file on disk. Package manifests are read from disk.
 After a dot, the server uses the receiver's type to suggest fields and methods.
-For incomplete expressions it can recover explicit types and simple initializers.
+Completion hides mutating methods on read-only collections. An incomplete
+expression may have no suggestions if the type cannot be determined.
 
 `luma new` requires a new directory under an existing parent. For a nested
 path such as `apps/demo`, the project name is `demo`. If creation stops
@@ -96,9 +97,9 @@ fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.1 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.2 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.1 (hash date) linux/x86_64
+luma version                         # luma version 0.10.2 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 

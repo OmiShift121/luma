@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.1 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.1) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.2 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.2) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -14,6 +14,29 @@ make
 ```
 
 On Linux x86_64, install Make and GNU binutils. On macOS, use the Xcode Command Line Tools. On Windows x64, run Make in the MSYS2 UCRT64 shell. The [getting started guide](docs/human/guide/getting-started.md) covers setup and project creation.
+
+### Run a script
+
+The full compiler passes arguments after the file name to the program.
+From a checkout, try this local server and send it a request from another terminal.
+
+```sh
+./build/luma examples/scripts/http_server.lm 8080 --once
+```
+
+```sh
+curl http://127.0.0.1:8080/health
+# {"ok":true}
+```
+
+The [server](examples/scripts/http_server.lm) listens on loopback and handles one client at a time.
+Omit `--once` to keep it running. A slow client can block it, so use it for local tests.
+To count status codes without printing IP addresses or requests, run
+`./build/luma examples/scripts/access_log.lm < access.log` with a Common or Combined Log Format file.
+
+The [health checker](examples/healthcheck/) is a complete project. It checks readiness files, worker counters and file sizes. Validate its sample configuration with
+`./build/luma run examples/healthcheck/src/main.lm -- --check --json examples/healthcheck/sample.conf`.
+Use `--` to pass an option that Luma also recognizes, such as `--release`.
 
 ## Reading Luma code
 
@@ -79,7 +102,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.1)
+## Current status (v0.10.2)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -110,14 +133,22 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 
 **Upgrading from 0.10.0** — If you use format on save, update the compiler
 your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
-a file with text from another open file. Version 0.10.1 keeps each buffer
+a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
+
+### Changes in 0.10.2
+
+- Direct scripts and `luma run` accept program arguments. Windows x64 programs read UTF-8 arguments, including empty strings and quoted paths.
+- Nested types like `Vec<Result<i64, str>>` no longer need a space between the closing brackets.
+- In the editor, typing `item.` suggests fields and methods for the type of `item`. Go to definition follows unsaved edits in an imported file. Closing the file restores the version on disk.
+- The x86_64 compiler recognizes more ways to write [trial division and decimal parsing loops](bench/compare/processing/README.md#changing-one-expression). Each expression keeps its own overflow checks.
+- The [Linux benchmark runner](bench/race/README.md) uses kernel timestamps for checksum writes. A delay in the Python reader no longer shortens the next measurement.
 
 ### Choosing a target
 
 The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Silicon, it runs under Rosetta and emits ARM64 code by default. The [FFI guide](docs/human/guide/ffi.md) covers Windows DLLs and linking C and Rust libraries on Linux.
 
-All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile five interactive or firmware examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Some filesystem calls in generated Windows programs still use ANSI APIs.
+All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile eight additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Some filesystem calls in generated Windows programs still use ANSI APIs.
 
 The 32-bit backends use word-sized arithmetic and have limited library coverage. They report `E0501` for unsupported float expressions, values wider than one word and unavailable calls. The RISC-V 64 backend supports hardware floats and a subset of the standard library. The self-hosted compiler currently builds 5 of the 11 runnable examples. Use the full compiler for the complete frontend and optimizer.
 
@@ -145,6 +176,17 @@ On a Ryzen 9 5950X running Linux, the table below shows the median time for 100 
 | --- | ---: | ---: |
 | `c >= 65 && c <= 90` | 13.42 ms | 13.48 ms |
 | `c <= 90 && c >= 65` | 125.85 ms | 13.44 ms |
+
+The [loop comparison](bench/compare/processing/README.md#changing-one-expression)
+uses two equivalent versions of each workload. These are median times per
+call over 40 rounds on one pinned Linux x86_64 core with `--release --single-core`.
+The original trial division and decimal loops took 0.616 ms and 0.271 ms
+respectively with the new compiler.
+
+| Alternate loop | 0.10.1 | 0.10.2 |
+| --- | ---: | ---: |
+| Trial division | 1.892 ms | 0.616 ms |
+| Decimal scan | 0.747 ms | 0.272 ms |
 
 ### Earlier cross-language results
 

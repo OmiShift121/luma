@@ -1,8 +1,9 @@
 # Luma language reference
 
-This reference covers Luma 0.10.1.
+This reference covers Luma 0.10.2.
 
 ## Language basics
+- The full compiler accepts `luma file.lm 8080` or `luma run -- 8080`. The source path is `os.argStr(0)` and the first program argument is `os.argStr(1)`.
 - **File extension**: `.lm`
 - **Syntax family**: TypeScript-style (`const` immutable, `let` mutable, `function name(a: i64): i64 { ... }` — `fn` also accepted as a transition alias, `if (...)`, `for (const i of 0..n)`).
 - **Naming**: `camelCase` functions and variables, `PascalCase` types.
@@ -22,7 +23,7 @@ This reference covers Luma 0.10.1.
 - Linux x86_64 and ARM64 support threads, channels, atomics and mutexes in `"sync"` and nonblocking sockets with `epoll` in `"net"`.
 - `luma lsp` starts the editor language server over standard input and output.
 - Import local `.lm` files by path. In the full compiler, use `luma install --path DIR` to add an editable local dependency to a project. Luma cannot read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
-- Unsupported in 0.10.1 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, remote packages and Xtensa targets.
+- Unsupported in 0.10.2 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, remote packages and Xtensa targets.
 
 ## Reference Parts
 - [skills.md](skills.md): rules for writing and debugging Luma.
