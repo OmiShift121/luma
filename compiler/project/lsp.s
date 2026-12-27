@@ -41,6 +41,7 @@ lsp_shutdown:   .quad 0
 lsp_docs:       .space LSP_CACHE_CAP
 lsp_used:       .quad 0
 lsp_active:     .quad 0
+lsp_analyzed_ok:.quad 0                    # sema ran for the active document
 
 SEC_TEXT
 
@@ -172,11 +173,14 @@ lsp_run:
     call lsp_send_null_result
     jmp .Llsp_main_loop
 
-# A cache entry has two lengths followed by the exact decoded URI and UTF-8
-# source, without terminators. The compiler's analysis belongs to lsp_active.
+# Each entry contains a header, NUL-terminated source and the exact URI.
+# The lexer can borrow imported text until the next cache edit.
 .equ LD_URI,    0
 .equ LD_TEXT,   8
-.equ LD_DATA,   16
+.equ LD_DEV,    16
+.equ LD_INO,    24
+.equ LD_DATA,   32
+.equ LD_FIXED,  LD_DATA + 1                 # header and text terminator
 
 # lsp_lookup() -> rax=record or zero, rdx=textDocument or zero for invalid URI.
 lsp_lookup:
@@ -206,13 +210,14 @@ lsp_lookup:
     mov rcx, qword ptr [rbx + LD_URI]
     cmp rcx, qword ptr [rip + lsp_doc_uri_len]; jne .Llookup_next
     lea rdi, [rip + lsp_doc_uri]
-    lea rsi, [rbx + LD_DATA]
+    mov rsi, qword ptr [rbx + LD_TEXT]
+    lea rsi, [rbx + rsi + LD_FIXED]
     repe cmpsb
     je .Llookup_found
 .Llookup_next:
     mov rax, qword ptr [rbx + LD_URI]
     add rax, qword ptr [rbx + LD_TEXT]
-    lea rbx, [rbx + rax + LD_DATA]
+    lea rbx, [rbx + rax + LD_FIXED]
     jmp .Llookup_loop
 .Llookup_found:
     mov rax, rbx
@@ -228,13 +233,49 @@ lsp_lookup:
     pop rbx
     ret
 
+# lsp_open_source(rdi=path, rsi=device/inode or NULL) -> rax=source or NULL, rdx=length.
+# Prefer the requested path. A hard link or symlink may also name an open file.
+.global lsp_open_source
+lsp_open_source:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r12, rdi
+    mov r14, rsi
+    xor r15d, r15d
+    lea rbx, [rip + lsp_docs]
+    mov r13, rbx; add r13, qword ptr [rip + lsp_used]
+1:  cmp rbx, r13; jae 4f
+    mov rcx, qword ptr [rbx + LD_URI]
+    mov rsi, qword ptr [rbx + LD_TEXT]
+    lea rsi, [rbx + rsi + LD_FIXED]
+    lea rdi, [rip + lsp_tmp_str]
+    call lsp_decode_path
+    lea rdi, [rip + lsp_tmp_str]
+    mov rsi, r12
+    call cstr_eq
+    test eax, eax; jnz 5f
+    test r14, r14; jz 3f
+    mov rax, qword ptr [r14]
+    cmp rax, qword ptr [rbx + LD_DEV]; jne 3f
+    mov rax, qword ptr [r14 + 8]
+    cmp rax, qword ptr [rbx + LD_INO]; cmove r15, rbx
+3:  mov rax, qword ptr [rbx + LD_URI]
+    add rax, qword ptr [rbx + LD_TEXT]
+    lea rbx, [rbx + rax + LD_FIXED]
+    jmp 1b
+4:  xor eax, eax
+    mov rbx, r15
+    test rbx, rbx; jz 6f
+5:  lea rax, [rbx + LD_DATA]
+    mov rdx, qword ptr [rbx + LD_TEXT]
+6:  pop r15; pop r14; pop r13; pop r12; pop rbx; ret
+
 # lsp_remove(rdi=record or 0): compact the cache, invalidating moved pointers.
 lsp_remove:
     mov qword ptr [rip + lsp_active], 0
     test rdi, rdi; jz 1f
     mov rax, qword ptr [rdi + LD_URI]
     add rax, qword ptr [rdi + LD_TEXT]
-    add rax, LD_DATA
+    add rax, LD_FIXED
     lea rsi, [rdi + rax]
     lea rcx, [rip + lsp_docs]
     add rcx, qword ptr [rip + lsp_used]
@@ -260,11 +301,15 @@ lsp_activate:
     mov rcx, qword ptr [rax + LD_TEXT]
     mov qword ptr [rip + lsp_doc_len], rcx
     lea rsi, [rax + LD_DATA]
-    add rsi, qword ptr [rax + LD_URI]
     lea rdi, [rip + lsp_doc_buf]
     rep movsb
     mov byte ptr [rdi], 0
     call lsp_uri_to_path
+    mov rsi, qword ptr [rip + lsp_active]
+    mov qword ptr [rsi + LD_DEV], -1
+    add rsi, LD_DEV
+    lea rdi, [rip + lsp_doc_path]
+    call sys_stat_dev_ino
     jmp lsp_analyze_doc
 
 .Lh_did_open:
@@ -306,6 +351,16 @@ lsp_activate:
     call json_extract_str
     test rax, rax; js .Lupdate_drop
     mov r12, rax
+    # The lexer counts LF. Map lone CR to LF without moving any byte offsets.
+    lea rdi, [rip + lsp_fmt_buf]
+    mov rcx, r12
+    mov al, 13
+1:  jrcxz 2f
+    repne scasb
+    jne 2f
+    cmp byte ptr [rdi], 10; je 1b
+    mov byte ptr [rdi - 1], 10; jmp 1b
+2:
     mov rdi, r14
     call lsp_remove
     mov rax, qword ptr [rip + lsp_used]
@@ -313,17 +368,18 @@ lsp_activate:
     add rdi, rax
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
     add rax, rcx
-    lea rax, [rax + r12 + LD_DATA]
+    lea rax, [rax + r12 + LD_FIXED]
     cmp rax, LSP_CACHE_CAP; ja .Lupdate_clear
     mov qword ptr [rip + lsp_used], rax
     mov rax, rdi
     mov qword ptr [rdi + LD_URI], rcx
     mov qword ptr [rdi + LD_TEXT], r12
     add rdi, LD_DATA
-    lea rsi, [rip + lsp_doc_uri]
-    rep movsb
-    mov rcx, r12
+    lea rcx, [r12 + 1]                     # include the terminator
     lea rsi, [rip + lsp_fmt_buf]
+    rep movsb
+    mov rcx, qword ptr [rip + lsp_doc_uri_len]
+    lea rsi, [rip + lsp_doc_uri]
     rep movsb
 .Lupdate_analyze:
     call lsp_activate
@@ -549,16 +605,19 @@ lsp_activate:
     lea rdi, [rip + lsp_doc_uri]; mov rsi, qword ptr [rip + lsp_doc_uri_len]; call lsp_out_json_str
     jmp .Ldef_range
 .Ldef_ext_uri:
-    # Build "file://<key>" in lsp_tmp_str
-    lea rdi, [rip + lsp_tmp_str]
-    lea rsi, [rip + .Ls_file_pfx]; mov ecx, 7; rep movsb
     mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]
-    mov rsi, qword ptr [rcx + rax + MOD_OFF_KEY]
-    push rsi; mov rdi, rsi; call cstr_len; mov rcx, rax; pop rsi
-    cmp rcx, 1900; jbe 3f; mov ecx, 1900
-3:  lea rdi, [rip + lsp_tmp_str + 7]
-    push rcx; rep movsb; pop rcx
-    lea rdi, [rip + lsp_tmp_str]; lea rsi, [rcx + 7]; call lsp_out_json_str
+    add rax, rcx
+    cmp qword ptr [rax + MOD_OFF_DEV], -1; jne 3f
+    # Keep the client's exact URI spelling for open modules.
+    mov rax, qword ptr [rax + MOD_OFF_INO]
+    sub rax, LD_DATA
+    mov rsi, qword ptr [rax + LD_URI]
+    mov rdi, qword ptr [rax + LD_TEXT]
+    lea rdi, [rax + rdi + LD_FIXED]
+    call lsp_out_json_str
+    jmp .Ldef_range
+3:  mov rdi, qword ptr [rax + MOD_OFF_KEY]
+    call lsp_out_file_uri
 .Ldef_range:
     lea rdi, [rip + .Lr_def_rng]; call lsp_out_cstr
     mov rdi, r12; call lsp_out_u64
@@ -658,11 +717,40 @@ lsp_activate:
     call lsp_is_after_dot
     test eax, eax; jz .Lcmp_general
 
-    # Dot-member completion: struct fields + Vec/Optional/String methods!
-    xor ebx, ebx
+    call lsp_receiver_type
+    # Compound types encode the element type or array length in the high bits.
+    movzx eax, al
+    lea rbx, [rip + .Ldm_str_tab]
+    cmp eax, TY_STR; je .Lcmp_dm_loop
+    test eax, eax; jz .Lcmp_done
+    cmp eax, TY_PTR; je .Lcmp_done
+    lea rbx, [rip + .Ldm_scalar_tab]
+    cmp eax, TY_F64; jbe .Lcmp_dm_loop
+    lea rbx, [rip + .Ldm_sb_tab]
+    cmp eax, TY_SB; je .Lcmp_owned
+    jb .Lcmp_done
+    lea rbx, [rip + .Ldm_vec_tab]
+    cmp eax, TY_MAP; jb .Lcmp_owned
+    lea rbx, [rip + .Ldm_map_tab]
+    je .Lcmp_owned
+    lea rbx, [rip + .Ldm_set_tab]
+    cmp eax, TY_SET; je .Lcmp_owned
+    lea rbx, [rip + .Ldm_collection_tab]
+    cmp eax, TY_OPT_BASE; jb .Lcmp_dm_loop
+    lea rbx, [rip + .Ldm_opt_tab]
+    cmp eax, TY_RES_BASE; jb .Lcmp_dm_loop
+
+    mov r14d, eax
+    sub eax, TY_STRUCT_BASE
+    cmp rax, qword ptr [rip + g_struct_count]; jae .Lcmp_done
+    shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]; add rax, rcx
+    mov r13, rax
+    mov ebx, dword ptr [rax + STRUCT_OFF_FSTART]
+    mov r12d, dword ptr [rax + STRUCT_OFF_FCOUNT]
+    add r12, rbx
 .Lcmp_sf_loop:
-    cmp rbx, qword ptr [rip + g_sfield_count]
-    jae .Lcmp_dot_methods
+    cmp rbx, r12; jae .Lcmp_struct_methods
+    cmp rbx, qword ptr [rip + g_sfield_count]; jae .Lcmp_done
     mov rax, rbx; shl rax, SFIELD_SHIFT; lea rcx, [rip + g_sfields]; add rax, rcx
     mov rdi, qword ptr [rax + SFIELD_OFF_NAME_PTR]
     mov esi, dword ptr [rax + SFIELD_OFF_NAME_LEN]
@@ -672,8 +760,38 @@ lsp_activate:
     inc r15d
     inc rbx; jmp .Lcmp_sf_loop
 
-.Lcmp_dot_methods:
-    lea rbx, [rip + .Ldot_methods_tab]
+.Lcmp_struct_methods:
+    # sema accepts Struct$method in the defining module with Struct as param 0.
+    xor ebx, ebx
+.Lcmp_sm_loop:
+    cmp rbx, qword ptr [rip + g_fn_count]; jae .Lcmp_done
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    inc rbx
+    cmp dword ptr [rax + FN_OFF_NPARAMS], 0; je .Lcmp_sm_loop
+    cmp byte ptr [rax + FN_OFF_PTYPES], r14b; jne .Lcmp_sm_loop
+    mov dl, byte ptr [r13 + STRUCT_OFF_FLAGS + 2]
+    cmp byte ptr [rax + FN_OFF_MOD], dl; jne .Lcmp_sm_loop
+    mov ecx, dword ptr [r13 + STRUCT_OFF_NAME_LEN]
+    mov edx, dword ptr [rax + FN_OFF_NAME_LEN]
+    sub edx, ecx; jbe .Lcmp_sm_loop
+    dec edx; jz .Lcmp_sm_loop
+    mov rsi, qword ptr [r13 + STRUCT_OFF_NAME_PTR]
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    repe cmpsb; jne .Lcmp_sm_loop
+    cmp byte ptr [rdi], '$'; jne .Lcmp_sm_loop
+    inc rdi; mov esi, edx; mov edx, 2
+    lea rcx, [rip + .Ld_fn]
+    call lsp_emit_comp_item
+    inc r15d; jmp .Lcmp_sm_loop
+
+.Lcmp_owned:
+    # Each owned collection table points past its mutating methods.
+    call lsp_receiver_binding
+    test rdx, rdx; jz .Lcmp_readonly
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; jz .Lcmp_readonly
+    add rbx, 8; jmp .Lcmp_dm_loop
+.Lcmp_readonly:
+    mov rbx, qword ptr [rbx]
 .Lcmp_dm_loop:
     mov rdi, qword ptr [rbx]
     test rdi, rdi; jz .Lcmp_done
@@ -760,6 +878,7 @@ lsp_activate:
 
 lsp_analyze_doc:
     push rbx
+    mov qword ptr [rip + lsp_analyzed_ok], 0
     mov qword ptr [rip + g_lsp_mode], 1
     mov qword ptr [rip + g_lsp_diag_cnt], 0
     call arena_reset
@@ -767,13 +886,16 @@ lsp_analyze_doc:
     cmp byte ptr [rdi], 0
     jne 1f
     lea rdi, [rip + .Ls_default_path]
-1:  lea rsi, [rip + lsp_doc_buf]
+1:  # Use the same buffer identity if an import refers back to module 0.
+    mov rsi, qword ptr [rip + lsp_active]
+    add rsi, LD_DATA
     mov rdx, qword ptr [rip + lsp_doc_len]
     call modules_load_mem
     test rax, rax
     jnz 2f
     mov rdi, -1
     call sema_run
+    mov qword ptr [rip + lsp_analyzed_ok], 1
 2:  pop rbx
     ret
 
@@ -1177,7 +1299,7 @@ lsp_is_internal_name:
 2:  xor eax, eax; ret
 1:  mov eax, 1; ret
 
-# lsp_is_after_dot(edi=line0, esi=col0) -> eax (1 if preceding non-ident char on that line is '.')
+# lsp_is_after_dot(line0, byte_col0) -> eax=1 and edi/esi=1-based dot position
 lsp_is_after_dot:
     lea r8, [rip + lsp_doc_buf]
     mov r9, qword ptr [rip + lsp_doc_len]
@@ -1188,10 +1310,11 @@ lsp_is_after_dot:
     cmp byte ptr [r8 + rcx], 10; jne 11f
     inc r10d
 11: inc rcx; jmp 1b
-2:  add rcx, rsi                            # cursor byte offset
+2:  mov r11, rcx                            # line start
+    add rcx, rsi                            # cursor byte offset
     cmp rcx, r9; jbe 3f; mov rcx, r9
 3:  # Walk backward over identifier chars to check for '.'
-    test rcx, rcx; jz 9f
+    cmp rcx, r11; jbe 9f
     dec rcx
     movzx eax, byte ptr [r8 + rcx]
     cmp al, '.'; je 8f
@@ -1203,7 +1326,133 @@ lsp_is_after_dot:
     cmp al, 'a'; jb 9f
     cmp al, 'z'; jbe 3b
 9:  xor eax, eax; ret
-8:  mov eax, 1; ret
+8:  inc edi
+    sub rcx, r11
+    lea esi, [rcx + 1]
+    mov eax, 1; ret
+
+# lsp_receiver_binding(r9=receiver token) -> rdx=visible let/param node or null.
+# Walk back over closed blocks before considering declarations in outer scopes.
+lsp_receiver_binding:
+    mov r10, r9
+    shl r10, TOK_SHIFT; add r10, qword ptr [rip + g_toks]
+    mov r11, r10
+    xor r8d, r8d
+.Lbind_prev:
+    cmp r10, qword ptr [rip + g_toks]; jbe .Lbind_none
+    sub r10, TOK_SIZE
+    mov eax, dword ptr [r10 + TOK_OFF_KIND]
+    cmp eax, TOK_FN; je .Lbind_none
+    cmp eax, TOK_RBRACE; jne 1f
+    inc r8d; jmp .Lbind_prev
+1:  test r8d, r8d; jz 2f
+    cmp eax, TOK_LBRACE; jne .Lbind_prev
+    dec r8d; jmp .Lbind_prev
+2:  cmp eax, TOK_IDENT; jne .Lbind_prev
+    # Avoid scanning all nodes for every intervening use of this identifier.
+    cmp dword ptr [r10 + TOK_SIZE + TOK_OFF_KIND], TOK_COLON; je 5f
+    cmp r10, qword ptr [rip + g_toks]; je .Lbind_none
+    mov eax, dword ptr [r10 - TOK_SIZE + TOK_OFF_KIND]
+    cmp eax, TOK_LET; je 5f
+    cmp eax, TOK_CONST; jne .Lbind_prev
+5:
+    mov ecx, dword ptr [r11 + TOK_OFF_LEN]
+    cmp ecx, dword ptr [r10 + TOK_OFF_LEN]; jne .Lbind_prev
+    mov rdi, qword ptr [r11 + TOK_OFF_PTR]
+    mov rsi, qword ptr [r10 + TOK_OFF_PTR]
+    repe cmpsb
+    jne .Lbind_prev
+    # Ignore uses of the same name. Only declaration tokens own a binding.
+    mov rax, r10; sub rax, qword ptr [rip + g_toks]; shr rax, TOK_SHIFT
+    mov rdx, qword ptr [rip + g_nodes]
+    mov rcx, qword ptr [rip + g_node_count]
+.Lbind_node:
+    test rcx, rcx; jz .Lbind_prev
+    cmp dword ptr [rdx + NODE_OFF_TOK], eax; jne 3f
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_LET; je 4f
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_PARAM; je 4f
+3:  add rdx, NODE_SIZE
+    dec rcx; jmp .Lbind_node
+.Lbind_none:
+    xor edx, edx
+4:  ret
+
+# lsp_receiver_type(dot_line, dot_col) -> eax=type or TY_UNKNOWN, r9=receiver token.
+# Match the actual use, so shadowing and optional narrowing follow sema.
+lsp_receiver_type:
+    call lsp_tok_at_pos
+    cmp rax, -1; je .Lrecv_unknown
+    test eax, eax; jz .Lrecv_unknown
+    mov rcx, rax; shl rcx, TOK_SHIFT; add rcx, qword ptr [rip + g_toks]
+    cmp dword ptr [rcx + TOK_OFF_KIND], TOK_DOT; jne .Lrecv_unknown
+    dec eax
+    mov r9d, eax
+    sub rcx, TOK_SIZE
+    cmp dword ptr [rcx + TOK_OFF_KIND], TOK_STRING; je .Lrecv_str
+    cmp dword ptr [rcx + TOK_OFF_KIND], TOK_IDENT; jne .Lrecv_unknown
+    cmp qword ptr [rip + lsp_analyzed_ok], 0; je .Lrecv_decl
+    mov rdx, qword ptr [rip + g_nodes]
+    mov r8, qword ptr [rip + g_node_count]
+.Lrecv_scan:
+    test r8, r8; jz .Lrecv_unknown
+    cmp dword ptr [rdx + NODE_OFF_TOK], eax; jne .Lrecv_next
+    mov ecx, dword ptr [rdx + NODE_OFF_KIND]
+    cmp ecx, NODE_IDENT; je .Lrecv_type
+    cmp ecx, NODE_OPT_UNWRAP; je .Lrecv_type
+    cmp ecx, NODE_FIELD; je .Lrecv_checked
+    cmp ecx, NODE_LEN; je .Lrecv_aux       # xs.len() has no separate receiver node
+.Lrecv_next:
+    add rdx, NODE_SIZE
+    dec r8; jmp .Lrecv_scan
+
+.Lrecv_decl:
+    # A missing member name stops the parser before sema. Recover explicit
+    # types and simple initializers from declarations already parsed.
+    cmp eax, 0; je 1f
+    cmp dword ptr [rcx - TOK_SIZE + TOK_OFF_KIND], TOK_DOT; je .Lrecv_unknown
+1:  call lsp_receiver_binding
+    test rdx, rdx; jz .Lrecv_unknown
+    cmp dword ptr [rdx + NODE_OFF_TYPE], TY_UNKNOWN; jne .Lrecv_checked
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_LET; jne .Lrecv_unknown
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rdx, qword ptr [rip + g_node_count]; jae .Lrecv_unknown
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov eax, TY_I64
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; je .Lrecv_ret
+    mov eax, TY_BOOL
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BOOL; je .Lrecv_ret
+    mov eax, TY_F64
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_FLOAT; je .Lrecv_ret
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_STR; je .Lrecv_str
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_STRUCT_LIT; je .Lrecv_type
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_CALL; jne .Lrecv_unknown
+    cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW; je .Lrecv_aux
+    cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .Lrecv_unknown
+.Lrecv_aux:
+    mov eax, dword ptr [rdx + NODE_OFF_AUX]; ret
+.Lrecv_checked:
+    # Unknown fields and invalid annotations recover as i64. Suppress the
+    # synthetic type only when the diagnostic points at this field/type.
+    cmp dword ptr [rdx + NODE_OFF_TYPE], TY_I64; jne .Lrecv_type
+    mov eax, dword ptr [rdx + NODE_OFF_TOK]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_FIELD; je 1f
+    add eax, 2                             # name ':' type
+1:  cmp rax, qword ptr [rip + g_tok_count]; jae .Lrecv_unknown
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rax, qword ptr [rax + TOK_OFF_LINE] # packed line and column
+    lea rcx, [rip + g_lsp_diags]
+    mov r8, qword ptr [rip + g_lsp_diag_cnt]
+2:  test r8, r8; jz .Lrecv_type
+    cmp rax, qword ptr [rcx]; je .Lrecv_unknown
+    add rcx, 40; dec r8; jmp 2b
+.Lrecv_type:
+    mov eax, dword ptr [rdx + NODE_OFF_TYPE]
+.Lrecv_ret:
+    ret
+.Lrecv_str:
+    mov eax, TY_STR; ret
+.Lrecv_unknown:
+    mov eax, TY_UNKNOWN; ret
 
 # lsp_emit_doc_sym(rdi=name_ptr, esi=name_len, edx=kind, ecx=def_tok_idx) (r15d = emitted count)
 lsp_emit_doc_sym:
@@ -1384,18 +1633,55 @@ lsp_get_position:
     mov eax, -1; xor edx, edx
     pop r12; pop rbx; ret
 
-# lsp_uri_to_path(): decodes file:///... from lsp_doc_uri -> lsp_doc_path (handles %XX escapes)
+# Emit a complete URI. Escape UTF-8 bytes so e.g. '#' in a directory name
+# cannot turn the rest of the imported path into a fragment.
+lsp_out_file_uri:
+    push rbx; push r12; push r13
+    mov rbx, rdi
+    lea r13, [rip + .Ls_hex_digits]
+    mov edi, '"'; call lsp_out_ch
+    lea rdi, [rip + .Ls_file_pfx]; mov esi, 7; call lsp_out_bytes
+.if HOST_WIN64
+    cmp byte ptr [rbx + 1], ':'; jne 1f
+    mov edi, '/'; call lsp_out_ch
+.endif
+1:  movzx r12d, byte ptr [rbx]
+    test r12d, r12d; jz 4f
+    inc rbx
+    mov edi, r12d
+    cmp dil, '/'; je 3f
+.if HOST_WIN64
+    cmp dil, ':'; je 3f
+.endif
+    cmp dil, '-'; je 3f
+    cmp dil, '.'; je 3f
+    cmp dil, '_'; je 3f
+    cmp dil, '~'; je 3f
+    lea eax, [rdi - '0']; cmp eax, 9; jbe 3f
+    mov eax, edi; or eax, 32; sub eax, 'a'; cmp eax, 25; jbe 3f
+    mov edi, '%'; call lsp_out_ch
+    mov eax, r12d; shr eax, 4
+    movzx edi, byte ptr [r13 + rax]; call lsp_out_ch
+    and r12d, 15
+    movzx edi, byte ptr [r13 + r12]
+3:  call lsp_out_ch
+    jmp 1b
+4:  mov edi, '"'; call lsp_out_ch
+    pop r13; pop r12; pop rbx; ret
+
 lsp_uri_to_path:
+    lea rdi, [rip + lsp_doc_path]
     lea rsi, [rip + lsp_doc_uri]
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
+# lsp_decode_path(rdi=destination, rsi=URI, rcx=length)
+lsp_decode_path:
     cmp rcx, 7; jb 1f
     # Check "file://"
     cmp dword ptr [rsi], 0x656C6966; jne 1f # "file"
     cmp word ptr [rsi + 4], 0x2F3A; jne 1f  # ":/"
     cmp byte ptr [rsi + 6], '/'; jne 1f
     add rsi, 7; sub rcx, 7
-1:  lea rdi, [rip + lsp_doc_path]
-    xor r8d, r8d                            # src idx
+1:  xor r8d, r8d                            # src idx
     xor r9d, r9d                            # dst idx
 2:  cmp r8, rcx; jae 9f
     cmp r9, LSP_URI_CAP - 1; jae 9f
@@ -1409,6 +1695,17 @@ lsp_uri_to_path:
 3:  mov byte ptr [rdi + r9], al
     inc r8; inc r9; jmp 2b
 9:  mov byte ptr [rdi + r9], 0
+.if HOST_WIN64
+    # file:///C:/... and file:///c%3A/... both name drive paths.
+    cmp r9, 4; jb 4f
+    cmp byte ptr [rdi], '/'; jne 4f
+    cmp word ptr [rdi + 2], 0x2f3a; jne 4f
+    movzx eax, byte ptr [rdi + 1]
+    or eax, 32; sub eax, 'a'; cmp eax, 25; ja 4f
+    lea rsi, [rdi + 1]
+    mov rcx, r9; rep movsb                  # include NUL
+4:
+.endif
     ret
 
 lsp_hex_nib:
@@ -1855,6 +2152,7 @@ SEC_RODATA
 .Ls_cl_lower:   .ascii "content-length:"
 .Ls_cl_hdr:     .ascii "Content-Length: "
 .Ls_file_pfx:   .ascii "file://"
+.Ls_hex_digits: .ascii "0123456789ABCDEF"
 .Ls_default_path:.asciz "<lsp>.lm"
 .Ls_e0000:      .asciz "E0000"
 .Ls_colon_sp:   .asciz ": "
@@ -1986,11 +2284,14 @@ SEC_RODATA
 .Ldm_clear:     .asciz "clear"
 .Ldm_clear_d:   .asciz "clear(): void"
 .Ldm_map:       .asciz "map"
-.Ldm_map_d:     .asciz "map(fn: (T) => U): Vec<U> | U?"
+.Ldm_map_d:     .asciz "map(fn: (T) => U): Vec<U>"
+.Ldm_opt_map_d: .asciz "map(fn: (T) => U): U?"
 .Ldm_filter:    .asciz "filter"
 .Ldm_filter_d:  .asciz "filter(pred: (T) => bool): Vec<T>"
 .Ldm_reduce:    .asciz "reduce"
 .Ldm_reduce_d:  .asciz "reduce(init: U, fn: (U, T) => U): U"
+.Ldm_fold:      .asciz "fold"
+.Ldm_fold_d:    .asciz "fold(init: U, fn: (U, T) => U): U"
 .Ldm_foreach:   .asciz "forEach"
 .Ldm_foreach_d: .asciz "forEach(fn: (T) => void): void"
 .Ldm_any:       .asciz "any"
@@ -2017,6 +2318,28 @@ SEC_RODATA
 .Ldm_starts_d:  .asciz "startsWith(pfx: str): bool"
 .Ldm_ends:      .asciz "endsWith"
 .Ldm_ends_d:    .asciz "endsWith(sfx: str): bool"
+.Ldm_slice:     .asciz "slice"
+.Ldm_slice_d:   .asciz "slice(start: i64, end: i64): str"
+.Ldm_indexof:   .asciz "indexOf"
+.Ldm_indexof_d: .asciz "indexOf(sub: str): i64?"
+.Ldm_tostr:     .asciz "toString"
+.Ldm_tostr_d:   .asciz "toString(): str"
+.Ldm_append:    .asciz "append"
+.Ldm_append_d:  .asciz "append(value: str): void"
+.Ldm_byte:      .asciz "appendByte"
+.Ldm_byte_d:    .asciz "appendByte(value: u8): void"
+.Ldm_int:       .asciz "appendInt"
+.Ldm_int_d:     .asciz "appendInt(value: i64): void"
+.Ldm_set:       .asciz "set"
+.Ldm_set_d:     .asciz "set(key: K, value: V): void"
+.Ldm_get:       .asciz "get"
+.Ldm_get_d:     .asciz "get(key: K): V?"
+.Ldm_add:       .asciz "add"
+.Ldm_add_d:     .asciz "add(value: T): bool"
+.Ldm_has:       .asciz "has"
+.Ldm_has_d:     .asciz "has(key: K): bool"
+.Ldm_remove:    .asciz "remove"
+.Ldm_remove_d:  .asciz "remove(key: K): bool"
 
 .Lkw_fn:        .asciz "function"
 .Lkw_const:     .asciz "const"
@@ -2053,21 +2376,65 @@ SEC_RELRO
     .quad .Lp_void, .Lp_i64, .Lp_bool, .Lp_str, .Lp_ptr
     .quad .Lp_i8, .Lp_i16, .Lp_i32, .Lp_u8, .Lp_u16, .Lp_u32, .Lp_u64, .Lp_f32, .Lp_f64
 
-.Ldot_methods_tab:
+.Ldm_vec_tab:
+    .quad .Ldm_vec_ro
     .quad .Ldm_push, .Ldm_push_d
     .quad .Ldm_pop, .Ldm_pop_d
-    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_clear, .Ldm_clear_d
+.Ldm_vec_ro:
     .quad .Ldm_cap, .Ldm_cap_d
     .quad .Ldm_isempty, .Ldm_isempty_d
-    .quad .Ldm_clear, .Ldm_clear_d
+.Ldm_collection_tab:
+    .quad .Ldm_len, .Ldm_len_d
     .quad .Ldm_map, .Ldm_map_d
     .quad .Ldm_filter, .Ldm_filter_d
     .quad .Ldm_reduce, .Ldm_reduce_d
+    .quad .Ldm_fold, .Ldm_fold_d
     .quad .Ldm_foreach, .Ldm_foreach_d
     .quad .Ldm_any, .Ldm_any_d
     .quad .Ldm_all, .Ldm_all_d
     .quad .Ldm_find, .Ldm_find_d
+    .quad 0, 0
+.Ldm_opt_tab:
+    .quad .Ldm_map, .Ldm_opt_map_d
     .quad .Ldm_unwrapor, .Ldm_unwrapor_d
+    .quad 0, 0
+.Ldm_map_tab:
+    .quad .Ldm_map_ro
+    .quad .Ldm_set, .Ldm_set_d
+    .quad .Ldm_remove, .Ldm_remove_d
+    .quad .Ldm_clear, .Ldm_clear_d
+.Ldm_map_ro:
+    .quad .Ldm_get, .Ldm_get_d
+    .quad .Ldm_has, .Ldm_has_d
+    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_isempty, .Ldm_isempty_d
+    .quad 0, 0
+.Ldm_set_tab:
+    .quad .Ldm_set_ro
+    .quad .Ldm_add, .Ldm_add_d
+    .quad .Ldm_remove, .Ldm_remove_d
+    .quad .Ldm_clear, .Ldm_clear_d
+.Ldm_set_ro:
+    .quad .Ldm_has, .Ldm_has_d
+    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_isempty, .Ldm_isempty_d
+    .quad 0, 0
+.Ldm_sb_tab:
+    .quad .Ldm_sb_ro
+    .quad .Ldm_append, .Ldm_append_d
+    .quad .Ldm_byte, .Ldm_byte_d
+    .quad .Ldm_int, .Ldm_int_d
+    .quad .Ldm_clear, .Ldm_clear_d
+.Ldm_sb_ro:
+    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_isempty, .Ldm_isempty_d
+    .quad .Ldm_tostr, .Ldm_tostr_d
+    .quad 0, 0
+.Ldm_str_tab:
+    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_slice, .Ldm_slice_d
+    .quad .Ldm_indexof, .Ldm_indexof_d
     .quad .Ldm_trim, .Ldm_trim_d
     .quad .Ldm_split, .Ldm_split_d
     .quad .Ldm_replace, .Ldm_replace_d
@@ -2076,6 +2443,8 @@ SEC_RELRO
     .quad .Ldm_contains, .Ldm_contains_d
     .quad .Ldm_starts, .Ldm_starts_d
     .quad .Ldm_ends, .Ldm_ends_d
+.Ldm_scalar_tab:
+    .quad .Ldm_tostr, .Ldm_tostr_d
     .quad 0, 0
 
 .Lkw_comp_tab:

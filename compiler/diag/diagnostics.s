@@ -163,6 +163,11 @@ diag_report_loc:
     # LSP mode: capture structured diagnostic in-memory without writing ANSI text to stderr
     cmp qword ptr [rip + g_lsp_mode], 0
     je .Ldrl_cli
+    # publishDiagnostics is scoped to module 0. Imported files get their
+    # own diagnostics when opened or changed, with their own line offsets.
+    mov rax, qword ptr [rip + g_src_text]
+    cmp rax, qword ptr [rip + g_mod_tab + MOD_OFF_TEXT]
+    jne .Ldrl_end
     mov rax, qword ptr [rip + g_lsp_diag_cnt]
     cmp rax, 64
     jae .Ldrl_end
