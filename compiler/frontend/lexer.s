@@ -14,6 +14,9 @@
 
 SEC_BSS
 lx_num_ovf:     .byte 0
+.p2align 2
+lx_tpl_depth:   .long 0
+lx_tpl_braces:  .space 64   # 16 x u32 brace nesting count inside active ${...}
 
 SEC_TEXT
 
@@ -282,6 +285,7 @@ lexer_run:
     xor r14d, r14d
     mov r15d, 1
     mov ebx, 1
+    mov dword ptr [rip + lx_tpl_depth], 0
 
 .Llex_loop:
     cmp r14, r13
@@ -387,6 +391,8 @@ lexer_run:
 .Lchk_str:
     cmp al, '"'
     je .Llex_str
+    cmp al, '`'
+    je .Llex_tpl_start
 
     # Punctuation & operators
     lea rcx, [r12 + r14]    # start ptr
@@ -864,11 +870,121 @@ lexer_run:
     add rsp, 24
     jmp .Llex_eof
 
+# --- Template Strings (`...${expr}...`) ---
+.Llex_tpl_start:
+    mov r8, r14             # start pos (at opening `)
+    mov r9d, ebx            # start col
+    mov r10d, r15d          # start line
+    xor r11d, r11d          # is_cont = 0 (head/plain)
+    inc r14
+    inc ebx
+    jmp .Ltpl_scan
+.Llex_tpl_cont:
+    mov r8, r14             # start pos (at closing } of ${...})
+    mov r9d, ebx            # start col
+    mov r10d, r15d          # start line
+    mov r11d, 1             # is_cont = 1 (mid/tail)
+    inc r14
+    inc ebx
+.Ltpl_scan:
+    cmp r14, r13
+    jae .Lstr_unterm
+    movzx eax, byte ptr [r12 + r14]
+    cmp al, 10                          # '\n' allowed inside backtick strings
+    jne 1f
+    inc r14
+    inc r15d
+    mov ebx, 1
+    jmp .Ltpl_scan
+1:  cmp al, 92                          # '\\'
+    jne 2f
+    lea rcx, [r14 + 1]
+    cmp rcx, r13
+    jae .Lstr_unterm
+    cmp byte ptr [r12 + rcx], 10
+    jne 11f
+    add r14, 2
+    inc r15d
+    mov ebx, 1
+    jmp .Ltpl_scan
+11: add r14, 2
+    add ebx, 2
+    jmp .Ltpl_scan
+2:  cmp al, '`'
+    je .Ltpl_close
+    cmp al, '$'
+    jne 3f
+    lea rcx, [r14 + 1]
+    cmp rcx, r13
+    jae 3f
+    cmp byte ptr [r12 + rcx], '{'
+    je .Ltpl_interp
+3:  inc r14
+    inc ebx
+    jmp .Ltpl_scan
+.Ltpl_interp:
+    add r14, 2
+    add ebx, 2
+    mov edi, TOK_TPL_HEAD
+    test r11d, r11d
+    jz 4f
+    mov edi, TOK_TPL_MID
+    jmp 5f
+4:  mov eax, dword ptr [rip + lx_tpl_depth]
+    cmp eax, 16
+    jae .Lstr_unterm
+    lea rcx, [rip + lx_tpl_braces]
+    mov dword ptr [rcx + rax * 4], 0
+    inc eax
+    mov dword ptr [rip + lx_tpl_depth], eax
+5:  mov esi, r10d
+    mov edx, r9d
+    lea rcx, [r12 + r8]
+    mov rax, r14
+    sub rax, r8
+    mov r8d, eax
+    xor r9d, r9d
+    call emit_tok
+    jmp .Llex_loop
+.Ltpl_close:
+    inc r14
+    inc ebx
+    mov edi, TOK_TPL_STR
+    test r11d, r11d
+    jz 6f
+    mov edi, TOK_TPL_TAIL
+    dec dword ptr [rip + lx_tpl_depth]
+6:  mov esi, r10d
+    mov edx, r9d
+    lea rcx, [r12 + r8]
+    mov rax, r14
+    sub rax, r8
+    mov r8d, eax
+    xor r9d, r9d
+    call emit_tok
+    jmp .Llex_loop
+
 # --- Punctuation helpers ---
 .Lp_lparen:  mov edi, TOK_LPAREN;   jmp .Lp_emit1
 .Lp_rparen:  mov edi, TOK_RPAREN;   jmp .Lp_emit1
-.Lp_lbrace:  mov edi, TOK_LBRACE;   jmp .Lp_emit1
-.Lp_rbrace:  mov edi, TOK_RBRACE;   jmp .Lp_emit1
+.Lp_lbrace:
+    mov eax, dword ptr [rip + lx_tpl_depth]
+    test eax, eax
+    jz 1f
+    lea r8, [rip + lx_tpl_braces]
+    inc dword ptr [r8 + rax * 4 - 4]
+1:  mov edi, TOK_LBRACE;   jmp .Lp_emit1
+.Lp_rbrace:
+    mov eax, dword ptr [rip + lx_tpl_depth]
+    test eax, eax
+    jz 1f
+    lea r8, [rip + lx_tpl_braces]
+    mov r9d, dword ptr [r8 + rax * 4 - 4]
+    test r9d, r9d
+    jz .Llex_tpl_cont
+    dec r9d
+    mov dword ptr [r8 + rax * 4 - 4], r9d
+1:  mov edi, TOK_RBRACE;   jmp .Lp_emit1
 .Lp_lbrack:  mov edi, TOK_LBRACKET; jmp .Lp_emit1
 .Lp_rbrack:  mov edi, TOK_RBRACKET; jmp .Lp_emit1
 .Lp_semi:    mov edi, TOK_SEMI;     jmp .Lp_emit1

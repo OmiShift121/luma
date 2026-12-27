@@ -13,7 +13,8 @@ SUFFIX = ".exe" if os.name == "nt" else ""
 PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct", "math",
             "radix_sort", "net_strings", "slice_fold", "mask_width",
             "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
-            "vec_sum", "opt_edge_cases", "str_reclaim")
+            "vec_sum", "opt_edge_cases", "str_reclaim",
+            "template_strings", "struct_methods", "generics")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",

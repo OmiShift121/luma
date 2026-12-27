@@ -1,0 +1,27 @@
+// v0.9 Template / Format Strings: `...${expr}...` (nested, expressions, escapes, methods)
+function greet(name: str, age: i64): str {
+    return `Hello, ${name}! Age=${age}, next=${age + 1}`;
+}
+
+function main() {
+    const user = "Luma";
+    const x = 19;
+    const y = 23;
+    const ok = true;
+    const pi = 3.5;
+
+    println(`plain backtick string`);
+    println(greet(user, 9));
+    println(`${x} + ${y} = ${x + y}`);
+    println(`bool=${ok}, float=${pi}, upper=${`hi ${user}`.toUpper()}`);
+    println(`escaped: \${not_interp}, \`tick\`, $dollar`);
+    println(`len=${`abc${123}`.len()}`);
+
+    // Non-escaping loop with template strings -> reclaims arena cleanly!
+    let total = 0;
+    for (let i of 0..1000) {
+        const msg = `row-${i}:${i * 2}`;
+        total += msg.len();
+    }
+    println(total);
+}

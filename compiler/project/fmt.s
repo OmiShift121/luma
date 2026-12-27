@@ -19,7 +19,7 @@ fmt_emit_byte:
 luma_format_source:
     push rbp
     mov rbp, rsp
-    sub rsp, 96
+    sub rsp, 128
     push rbx
     push r12
     push r13
@@ -146,8 +146,10 @@ luma_format_source:
     mov qword ptr [rbp - 72], 0             # line_rbraces
     mov qword ptr [rbp - 80], 0             # last_out (char)
     mov qword ptr [rbp - 88], 0             # pending_space (0/1)
-    xor r10d, r10d                          # in_str (0/1)
+    xor r10d, r10d                          # in_str (0=code, 34=double-quote, 96=template)
     xor r11d, r11d                          # in_line_comment (0/1)
+    mov qword ptr [rbp - 96], 0             # tpl_brace_depth (nested ${...} inside `)
+    mov qword ptr [rbp - 104], 0            # tpl_inner_str (0/34/96 while tpl_brace_depth > 0)
 
 .Lfmt_char_loop:
     cmp rbx, r12
@@ -182,7 +184,7 @@ luma_format_source:
 10: inc rbx
     jmp .Lfmt_char_loop
 2:
-    # Inside string literal: verbatim with \" / \\ escapes
+    # Inside string literal or template string: verbatim with escapes + nested ${...}
     test r10d, r10d
     jz .Lfmt_code_char
     call fmt_emit_byte
@@ -195,10 +197,42 @@ luma_format_source:
     call fmt_emit_byte
     add rbx, 2
     jmp .Lfmt_char_loop
-20: cmp eax, 34                             # '"'
+20: cmp r10d, 34
+    jne 22f
+    cmp eax, 34
     jne 21f
-    xor r10d, r10d
     mov qword ptr [rbp - 80], 34
+    xor r10d, r10d
+    jmp 21f
+22: # Template string (r10d == 96): track nested ${...} braces and inner quotes
+    mov rcx, qword ptr [rbp - 96]
+    test rcx, rcx
+    jnz 24f
+    cmp eax, 96                             # closing outer '`'
+    jne 23f
+    mov qword ptr [rbp - 80], 96
+    xor r10d, r10d
+    jmp 21f
+23: cmp eax, 36                             # '$' -> check '${'
+    jne 21f
+    lea rcx, [rbx + 1]
+    cmp rcx, r12
+    jae 21f
+    cmp byte ptr [r8 + rcx], 123            # '{'
+    jne 21f
+    mov eax, 123
+    call fmt_emit_byte
+    inc qword ptr [rbp - 96]
+    add rbx, 2
+    jmp .Lfmt_char_loop
+24: # Inside ${...} (copied verbatim): track { and } so nested `...` doesn't close outer `
+    cmp eax, 123                            # '{'
+    jne 25f
+    inc qword ptr [rbp - 96]
+    jmp 21f
+25: cmp eax, 125                            # '}'
+    jne 21f
+    dec qword ptr [rbp - 96]
 21: inc rbx
     jmp .Lfmt_char_loop
 
@@ -209,9 +243,11 @@ luma_format_source:
     cmp eax, 9
     je .Lfmt_ws
 
-    # String start '"'
+    # String start '"' or template string '`'
     cmp eax, 34
     je .Lfmt_str_start
+    cmp eax, 96
+    je .Lfmt_tpl_start
 
     # Comments: // or /*
     cmp eax, 47                             # '/'
@@ -304,6 +340,7 @@ luma_format_source:
     cmp rcx, 41; je .Lfmt_spaced1           # ')'
     cmp rcx, 93; je .Lfmt_spaced1           # ']'
     cmp rcx, 34; je .Lfmt_spaced1           # '"'
+    cmp rcx, 96; je .Lfmt_spaced1           # '`'
     cmp rcx, 101; je .Lfmt_chk_sci          # 'e'
     cmp rcx, 69;  je .Lfmt_chk_sci          # 'E'
     cmp rcx, 48; jb .Lfmt_ord
@@ -342,7 +379,16 @@ luma_format_source:
     call .Lfmt_flush_sp
     mov eax, 34
     call fmt_emit_byte
-    mov r10d, 1
+    mov r10d, 34
+    mov qword ptr [rbp - 88], 0
+    inc rbx
+    jmp .Lfmt_char_loop
+
+.Lfmt_tpl_start:
+    call .Lfmt_flush_sp
+    mov eax, 96
+    call fmt_emit_byte
+    mov r10d, 96
     mov qword ptr [rbp - 88], 0
     inc rbx
     jmp .Lfmt_char_loop

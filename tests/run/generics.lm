@@ -1,0 +1,84 @@
+// v0.9 Basic Generics: monomorphized generic functions (explicit + inferred) and generic structs
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+struct Box<T> {
+    val: T
+}
+
+function maxOf<T>(a: T, b: T): T {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+function minOf<T>(a: T, b: T): T {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+// Nested generic calls (explicit + inferred)
+function clamp<T>(v: T, lo: T, hi: T): T {
+    return minOf<T>(maxOf<T>(v, lo), hi);
+}
+
+// Generic readonly slice + mutable slice
+function firstOf<T>(xs: readonly T[]): T {
+    return xs[0];
+}
+
+function swapAt<T>(xs: T[], i: i64, j: i64) {
+    const tmp: T = xs[i];
+    xs[i] = xs[j];
+    xs[j] = tmp;
+}
+
+// Multi-type-parameter generic function
+function pickSecond<A, B>(a: A, b: B): B {
+    return b;
+}
+
+function makePair(n: i64, label: str): Pair<i64, str> {
+    return Pair<i64, str> { first: n, second: label };
+}
+
+function main() {
+    // 1. Explicit and inferred generic functions across i64, u8, f64
+    println(maxOf<i64>(10, 42));
+    println(maxOf(100, 25));
+    println(maxOf<u8>(7, 200));
+    println(maxOf(1.5, 3.25));
+
+    // 2. Nested generic calls
+    println(clamp<i64>(50, 0, 30));
+    println(clamp(-5, 0, 30));
+    println(clamp(2.75, 0.0, 2.5));
+
+    // 3. Generic slices (readonly + mutable)
+    let nums = [10, 20, 30];
+    println(firstOf(nums));
+    swapAt(nums, 0, 2);
+    println(`${nums[0]},${nums[1]},${nums[2]}`);
+
+    let tags = ["alpha", "beta"];
+    swapAt(tags, 0, 1);
+    println(`${firstOf(tags)},${tags[1]}`);
+
+    // 4. Generic structs + nested generic struct + multi-param generic fn
+    const p = makePair(99, "luma");
+    println(`${p.first}:${p.second}`);
+
+    const q = Pair<f64, bool> { first: 4.5, second: true };
+    println(`${q.first}:${q.second}`);
+
+    const boxed = Box<Pair<i64, str>> { val: p };
+    println(`${boxed.val.first}:${boxed.val.second}`);
+
+    println(pickSecond(123, "second"));
+    println(pickSecond("ignored", 777));
+}

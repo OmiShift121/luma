@@ -1,0 +1,7 @@
+plain backtick string
+Hello, Luma! Age=9, next=10
+19 + 23 = 42
+bool=true, float=3.5, upper=HI LUMA
+escaped: ${not_interp}, `tick`, $dollar
+len=6
+11335

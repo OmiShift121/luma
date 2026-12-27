@@ -24,6 +24,10 @@ s_narrow_id:     .space 64 * 4
 s_narrow_ty:     .space 64 * 4
 s_try_depth:     .quad 0    # nesting depth of try { ... } blocks
 s_try_err_ty:    .quad 0    # inferred error type E for current try block
+s_gfn_count:     .quad 0    # generic function templates (up to 32)
+s_gfns:          .space 32 * 32   # { node(4), ntparams(4), name_ptr(8), name_len(4), def_tok(4), mod(4), pad(4) }
+s_gfn_inst_cnt:  .quad 0    # monomorphization cache entries (up to 128)
+s_gfn_insts:     .space 128 * 24  # { gfn_idx(4), targs[4](16), fn_idx(4) }
 
 SEC_TEXT
 
@@ -676,6 +680,8 @@ process_directive:
 .global sema_run
 sema_run:
     mov qword ptr [rip + g_recv_used], 0
+    mov qword ptr [rip + s_gfn_count], 0
+    mov qword ptr [rip + s_gfn_inst_cnt], 0
     push rbp
     mov rbp, rsp
     push rbx
@@ -708,6 +714,34 @@ sema_run:
 .Ls1_chk_fn:
     cmp eax, NODE_FN
     jne .Ls1_next
+
+    # Generic function template: store in s_gfns (monomorphized on demand in Pass 2)
+    test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_GENERIC
+    jz .Ls1_non_generic
+    mov edi, dword ptr [r13 + NODE_OFF_TOK]
+    call mod_of_tok
+    mov rdx, rax
+    mov rbx, qword ptr [rip + s_gfn_count]
+    cmp rbx, 32
+    jae .Ls1_next
+    inc qword ptr [rip + s_gfn_count]
+    shl rbx, 5                              # 32B per GFn entry
+    lea rcx, [rip + s_gfns]
+    add rcx, rbx
+    mov eax, dword ptr [r13 + NODE_OFF_TOK]
+    mov dword ptr [rcx + 20], eax           # def_tok
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov r8, qword ptr [rax + TOK_OFF_PTR]
+    mov r9d, dword ptr [rax + TOK_OFF_LEN]
+    mov dword ptr [rcx + 0], r12d           # node_idx
+    mov eax, dword ptr [r13 + NODE_OFF_D]
+    mov dword ptr [rcx + 4], eax            # ntparams
+    mov qword ptr [rcx + 8], r8             # name_ptr
+    mov dword ptr [rcx + 16], r9d           # name_len
+    mov dword ptr [rcx + 24], edx           # mod
+    jmp .Ls1_next
+.Ls1_non_generic:
 
     mov edi, dword ptr [r13 + NODE_OFF_TOK]
     call mod_of_tok
@@ -3803,13 +3837,30 @@ sema_expr:
 .Lse_bi_utab_done:
 
     # User-defined function or imported builtin (e.g. `import { tcpListen } from "net"`)
+    cmp qword ptr [r12 + NODE_OFF_C], 0
+    jne .Lse_c_try_gfn
     mov rdi, r14
     mov rsi, r15
     call sema_find_fn
     cmp rax, -1
-    je .Lse_c_undef
+    je .Lse_c_try_gfn
     cmp rax, 0x10000
     jae .Lse_bi_net
+    jmp .Lse_c_user
+
+.Lse_c_try_gfn:
+    # Monomorphize generic function call (`maxOf<i64>(a, b)` or inferred `maxOf(a, b)`)
+    mov rdi, r14
+    mov rsi, r15
+    call sema_find_gfn
+    cmp rax, -1
+    je .Lse_c_undef
+    mov edi, eax
+    mov rsi, r12
+    call sema_call_gfn
+    cmp rax, -1
+    je .Lse_c_undef
+    mov qword ptr [r12 + NODE_OFF_C], 0
     jmp .Lse_c_user
 
 .Lse_c_ns:
@@ -3819,10 +3870,26 @@ sema_expr:
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
+    push rdi
+    push rsi
     call sema_find_ns_import
+    pop rsi
+    pop rdi
     test rax, rax
-    js .Lse_c_ns_undef
-    shl rax, IMP_SHIFT
+    jns 10f
+    # Static associated struct method: `StructName.method(...)`
+    call struct_find
+    cmp eax, -1
+    je .Lse_c_ns_undef
+    mov edi, eax
+    mov rsi, r14
+    mov edx, r15d
+    call sema_find_struct_method
+    test rax, rax
+    js .Lse_c_undef
+    mov qword ptr [r12 + NODE_OFF_B], 0
+    jmp .Lse_c_user
+10: shl rax, IMP_SHIFT
     lea rcx, [rip + g_imp_tab]
     mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
     cmp eax, MOD_BUILTIN_NET
@@ -4209,12 +4276,27 @@ sema_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
     mov r13d, eax                           # receiver type
-    mov eax, dword ptr [r12 + NODE_OFF_TOK]
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
+    jne 10f
+    lea r14, [rip + .Lbi_to_string]
+    mov r15d, 8
+    cmp r13d, TY_STRUCT_BASE
+    jb .Lse_m_to_string
+    cmp r13d, TY_ENUM_BASE
+    jae .Lse_m_to_string
+    jmp .Lse_m_struct
+10: mov eax, dword ptr [r12 + NODE_OFF_TOK]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov r14, qword ptr [rax + TOK_OFF_PTR]
     mov r15d, dword ptr [rax + TOK_OFF_LEN]
 
+    # Struct instance methods first (allows custom `toString(self): str` + `${s}` templates!)
+    cmp r13d, TY_STRUCT_BASE
+    jb 11f
+    cmp r13d, TY_ENUM_BASE
+    jb .Lse_m_struct
+11:
     # .toString() on StringBuilder, int, float, bool, str
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_to_string]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_to_string
@@ -4235,6 +4317,40 @@ sema_expr:
     jb .Lse_m_chk_str
     cmp r13d, TY_MAP
     jb .Lse_m_vec
+    jmp .Lse_m_chk_str
+
+.Lse_m_struct:
+    # Struct instance methods: `s.method(args...)` -> desugar in-place to `StructName$method(s, args...)`
+    lea edi, [r13d - TY_STRUCT_BASE]
+    mov rsi, r14
+    mov edx, r15d
+    call sema_find_struct_method
+    test rax, rax
+    js .Lse_m_struct_miss
+    # Verify method takes receiver struct as param 0 (not a static associated method)
+    mov rcx, rax
+    shl rcx, FN_SHIFT
+    add rcx, qword ptr [rip + g_fns]
+    cmp dword ptr [rcx + FN_OFF_NPARAMS], 0
+    je .Lse_m_struct_miss
+    movzx edx, byte ptr [rcx + FN_OFF_PTYPES]
+    cmp edx, r13d
+    jne .Lse_m_struct_miss
+    # Rewrite NODE_METHOD -> NODE_CALL with receiver prepended to argument list
+    mov rcx, qword ptr [r12 + NODE_OFF_A]   # recv node idx
+    mov rdx, qword ptr [r12 + NODE_OFF_B]   # orig arg list head
+    mov r8, rcx
+    shl r8, NODE_SHIFT
+    add r8, qword ptr [rip + g_nodes]
+    mov dword ptr [r8 + NODE_OFF_NEXT], edx
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_CALL
+    mov qword ptr [r12 + NODE_OFF_B], 0
+    inc dword ptr [r12 + NODE_OFF_EXTRA]
+    jmp .Lse_c_user
+.Lse_m_struct_miss:
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
+    je .Lse_m_to_string
+    jmp .Lse_m_unknown
 
 .Lse_m_chk_str:
     # Remaining methods require `str` receiver
@@ -5620,6 +5736,545 @@ sema_cache_loop_len:
 .Lse_ret_void:
     mov eax, TY_VOID
     jmp .Lse_ret
+
+# --- Generic Function Monomorphization (compile-time specialization) ---
+# sema_find_gfn(rdi=ptr, rsi=len) -> rax (gfn_idx 0..31 or -1)
+sema_find_gfn:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    xor ebx, ebx
+1:  cmp rbx, qword ptr [rip + s_gfn_count]
+    jae 2f
+    mov rax, rbx
+    shl rax, 5
+    lea r8, [rip + s_gfns]
+    add r8, rax
+    mov rdi, qword ptr [r8 + 8]
+    mov esi, dword ptr [r8 + 16]
+    mov rdx, r12
+    mov ecx, r13d
+    call slice_eq
+    test eax, eax
+    jnz 3f
+    inc rbx
+    jmp 1b
+2:  mov rax, -1
+    jmp 4f
+3:  mov rax, rbx
+4:  pop r13
+    pop r12
+    pop rbx
+    ret
+
+# sema_clone_list(rdi=head_node_idx, rsi=targs_ptr) -> rax (new_head_idx or -1)
+sema_clone_list:
+    cmp rdi, -1
+    jne 1f
+    mov rax, -1
+    ret
+1:  push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi                            # cur orig idx
+    mov r12, rsi                            # targs_ptr
+    mov r13, -1                             # new head
+    mov r14, -1                             # new tail
+.Lscl_loop:
+    cmp rbx, -1
+    je .Lscl_done
+    mov rdi, rbx
+    mov rsi, r12
+    call sema_clone_ast
+    mov r15, rax                            # new node idx
+    cmp r13, -1
+    jne 2f
+    mov r13, r15
+    mov r14, r15
+    jmp 3f
+2:  mov rcx, r14
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov r14, r15
+3:  mov rax, rbx
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
+    jmp .Lscl_loop
+.Lscl_done:
+    mov rax, r13
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+# sema_clone_ast(rdi=orig_node_idx, rsi=targs_ptr) -> rax (new_node_idx or -1)
+sema_clone_ast:
+    cmp rdi, -1
+    jne 1f
+    mov rax, -1
+    ret
+1:  push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                            # orig idx
+    mov r13, rsi                            # targs_ptr
+    # Allocate fresh 64B node and memcpy raw fields from orig
+    mov rax, r12
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [rax + NODE_OFF_KIND]
+    mov esi, dword ptr [rax + NODE_OFF_TOK]
+    call node_alloc
+    mov r14, rax                            # new idx
+    mov r15, rdx                            # new ptr
+    mov rbx, r12
+    shl rbx, NODE_SHIFT
+    add rbx, qword ptr [rip + g_nodes]      # orig ptr
+    # Copy 8 qwords (64 bytes)
+    mov rcx, 8
+    mov rdi, r15
+    mov rsi, rbx
+    rep movsq
+    mov dword ptr [r15 + NODE_OFF_NEXT], -1
+    # Substitute NODE_OFF_TYPE
+    mov edi, dword ptr [r15 + NODE_OFF_TYPE]
+    mov rsi, r13
+    call ty_subst_raw
+    mov dword ptr [r15 + NODE_OFF_TYPE], eax
+
+    mov eax, dword ptr [r15 + NODE_OFF_KIND]
+    cmp eax, NODE_FN;           je .Lsca_fn
+    cmp eax, NODE_CAST;         je .Lsca_cast
+    cmp eax, NODE_CALL;         je .Lsca_call
+    cmp eax, NODE_METHOD;       je .Lsca_meth
+    cmp eax, NODE_BLOCK;        je .Lsca_list_a
+    cmp eax, NODE_ARRAY_LIT;    je .Lsca_list_a
+    cmp eax, NODE_STRUCT_LIT;   je .Lsca_list_a
+    cmp eax, NODE_ENUM_VAL;     je .Lsca_list_a
+    cmp eax, NODE_SWITCH;       je .Lsca_sw
+    cmp eax, NODE_CASE;         je .Lsca_case
+    cmp eax, NODE_IF;           je .Lsca_abc
+    cmp eax, NODE_FOR_RANGE;    je .Lsca_abc
+    cmp eax, NODE_FOR;          je .Lsca_abcd
+    cmp eax, NODE_FOR_EACH;     je .Lsca_ac
+    cmp eax, NODE_WHILE;        je .Lsca_ab
+    cmp eax, NODE_TRY;          je .Lsca_ab
+    cmp eax, NODE_BINARY;       je .Lsca_ab
+    cmp eax, NODE_COALESCE;     je .Lsca_ab
+    cmp eax, NODE_INDEX_ASSIGN; je .Lsca_ab
+    cmp eax, NODE_FIELD_ASSIGN; je .Lsca_ab
+    cmp eax, NODE_LET;          je .Lsca_a
+    cmp eax, NODE_ASSIGN;       je .Lsca_a
+    cmp eax, NODE_RETURN;       je .Lsca_a
+    cmp eax, NODE_EXPR_STMT;    je .Lsca_a
+    cmp eax, NODE_UNARY;        je .Lsca_a
+    cmp eax, NODE_INDEX;        je .Lsca_a
+    cmp eax, NODE_FIELD;        je .Lsca_a
+    cmp eax, NODE_FIELD_INIT;   je .Lsca_a
+    cmp eax, NODE_OPT_WRAP;     je .Lsca_a
+    cmp eax, NODE_RES_OK;       je .Lsca_a
+    cmp eax, NODE_RES_ERR;      je .Lsca_a
+    cmp eax, NODE_TRY_OP;       je .Lsca_a
+    jmp .Lsca_done
+
+.Lsca_fn:
+    and dword ptr [r15 + NODE_OFF_FLAGS], ~FLAG_GENERIC
+    mov edi, dword ptr [r15 + NODE_OFF_C]
+    mov rsi, r13
+    call ty_subst_raw
+    mov qword ptr [r15 + NODE_OFF_C], rax
+    mov qword ptr [r15 + NODE_OFF_D], 0
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_list
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_B], rax
+    jmp .Lsca_done
+.Lsca_cast:
+    mov edi, dword ptr [r15 + NODE_OFF_EXTRA]
+    mov rsi, r13
+    call ty_subst_raw
+    mov dword ptr [r15 + NODE_OFF_EXTRA], eax
+    jmp .Lsca_a
+.Lsca_call:
+    # Substitute explicit nested generic call type args if NODE_OFF_C != 0
+    mov rcx, qword ptr [r15 + NODE_OFF_C]
+    test rcx, rcx
+    jz .Lsca_list_a
+    dec rcx
+    mov rax, qword ptr [rip + g_call_targ_cnt]
+    cmp rax, 256; jae .Lsca_list_a
+    inc qword ptr [rip + g_call_targ_cnt]
+    lea rdx, [rax + 1]
+    mov qword ptr [r15 + NODE_OFF_C], rdx
+    imul r8, rcx, 24
+    imul r9, rax, 24
+    lea r10, [rip + g_call_targs]
+    add r8, r10
+    add r9, r10
+    mov edx, dword ptr [r8 + 0]
+    mov dword ptr [r9 + 0], edx
+    xor ecx, ecx
+.Lsca_ct_loop:
+    cmp ecx, edx; jae .Lsca_list_a
+    push rcx; push rdx; push r8; push r9
+    mov edi, dword ptr [r8 + 4 + rcx * 4]
+    mov rsi, r13
+    call ty_subst_raw
+    pop r9; pop r8; pop rdx; pop rcx
+    mov dword ptr [r9 + 4 + rcx * 4], eax
+    inc ecx
+    jmp .Lsca_ct_loop
+.Lsca_meth:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; mov rsi, r13; call sema_clone_list
+    mov qword ptr [r15 + NODE_OFF_B], rax
+    jmp .Lsca_done
+.Lsca_sw:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; mov rsi, r13; call sema_clone_list
+    mov qword ptr [r15 + NODE_OFF_B], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_C]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_C], rax
+    jmp .Lsca_done
+.Lsca_case:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; mov rsi, r13; call sema_clone_list
+    mov qword ptr [r15 + NODE_OFF_B], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_C]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_C], rax
+    jmp .Lsca_done
+.Lsca_list_a:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_list
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    jmp .Lsca_done
+.Lsca_abcd:
+    mov rdi, qword ptr [rbx + NODE_OFF_D]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_D], rax
+.Lsca_abc:
+    mov rdi, qword ptr [rbx + NODE_OFF_C]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_C], rax
+.Lsca_ab:
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_B], rax
+.Lsca_a:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    jmp .Lsca_done
+.Lsca_ac:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_A], rax
+    mov rdi, qword ptr [rbx + NODE_OFF_C]; mov rsi, r13; call sema_clone_ast
+    mov qword ptr [r15 + NODE_OFF_C], rax
+.Lsca_done:
+    mov rax, r14
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+# sema_call_gfn(edi=gfn_idx, rsi=call_node_ptr) -> rax (concrete fn_idx or -1)
+sema_call_gfn:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 32                             # [rsp+0..15]=targs[4], [rsp+16]=gfn_idx, [rsp+24]=gfn_ptr
+    mov eax, edi
+    mov qword ptr [rsp + 16], rax
+    shl rax, 5
+    lea rcx, [rip + s_gfns]
+    add rax, rcx
+    mov qword ptr [rsp + 24], rax
+    mov r12, rax                            # gfn_ptr
+    mov r13, rsi                            # call_node_ptr
+    mov r14d, dword ptr [r12 + 4]           # ntparams
+    mov dword ptr [rsp + 0], -1
+    mov dword ptr [rsp + 4], -1
+    mov dword ptr [rsp + 8], -1
+    mov dword ptr [rsp + 12], -1
+
+    # 1. Explicit type args (`NODE_OFF_C != 0`) or automatic inference from evaluated arg types
+    mov rcx, qword ptr [r13 + NODE_OFF_C]
+    test rcx, rcx
+    jz .Lscg_infer
+    dec rcx
+    imul rcx, rcx, 24
+    lea rax, [rip + g_call_targs]
+    add rax, rcx
+    cmp dword ptr [rax + 0], r14d
+    jne .Lscg_err
+    xor ecx, ecx
+1:  cmp ecx, r14d; jae .Lscg_have_targs
+    mov edx, dword ptr [rax + 4 + rcx * 4]
+    mov dword ptr [rsp + rcx * 4], edx
+    inc ecx
+    jmp 1b
+
+.Lscg_infer:
+    # Walk template NODE_PARAM list alongside call argument list
+    mov eax, dword ptr [r12 + 0]            # template NODE_FN idx
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov r8, qword ptr [rax + NODE_OFF_A]    # cur param idx
+    mov r9, qword ptr [r13 + NODE_OFF_A]    # cur arg idx
+.Lscg_inf_loop:
+    cmp r8, -1; je .Lscg_inf_chk
+    cmp r9, -1; je .Lscg_inf_chk
+    mov rax, r8; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rdx, r9; shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE] # param type
+    mov ebx, dword ptr [rdx + NODE_OFF_TYPE] # concrete arg type
+    movsxd r8, dword ptr [rax + NODE_OFF_NEXT]
+    movsxd r9, dword ptr [rdx + NODE_OFF_NEXT]
+    test ecx, TY_TPARAM_FLAG
+    jz .Lscg_inf_loop
+    mov r10d, ecx
+    and r10d, 3                             # tparam idx
+    shr ecx, 8
+    and ecx, 15                             # wrap kind
+    test ecx, ecx
+    jnz 2f
+    # Direct T -> bind arg_ty
+    cmp dword ptr [rsp + r10 * 4], -1
+    jne .Lscg_inf_loop
+    mov dword ptr [rsp + r10 * 4], ebx
+    jmp .Lscg_inf_loop
+2:  cmp ecx, 1; jne 3f
+    # Vec<T>
+    cmp ebx, TY_VEC_BASE + 1; jb .Lscg_inf_loop
+    cmp ebx, TY_MAP; jae .Lscg_inf_loop
+    sub ebx, TY_VEC_BASE
+    jmp 5f
+3:  cmp ecx, 2; je 31f
+    cmp ecx, 3; jne 4f
+31: # readonly T[] or T[] (also accepts fixed array T[N])
+    movzx ebx, bl
+    cmp ebx, TY_SLICE_BASE; jb .Lscg_inf_loop
+    cmp ebx, TY_ARRAY_BASE + 16; jae .Lscg_inf_loop
+    and ebx, 15
+    jmp 5f
+4:  # T?
+    cmp ebx, TY_OPT_BASE; jb .Lscg_inf_loop
+    cmp ebx, TY_OPT_BASE + 16; jae .Lscg_inf_loop
+    sub ebx, TY_OPT_BASE
+5:  cmp dword ptr [rsp + r10 * 4], -1
+    jne .Lscg_inf_loop
+    mov dword ptr [rsp + r10 * 4], ebx
+    jmp .Lscg_inf_loop
+
+.Lscg_inf_chk:
+    xor ecx, ecx
+6:  cmp ecx, r14d; jae .Lscg_have_targs
+    cmp dword ptr [rsp + rcx * 4], -1
+    je .Lscg_err
+    inc ecx
+    jmp 6b
+
+.Lscg_have_targs:
+    # 2. Check monomorphization cache s_gfn_insts
+    mov r15d, dword ptr [rsp + 16]          # gfn_idx
+    xor ebx, ebx
+.Lscg_cache:
+    cmp rbx, qword ptr [rip + s_gfn_inst_cnt]
+    jae .Lscg_mono
+    imul rcx, rbx, 24
+    lea r8, [rip + s_gfn_insts]
+    add r8, rcx
+    cmp dword ptr [r8 + 0], r15d
+    jne .Lscg_cnext
+    xor ecx, ecx
+.Lscg_ccmp:
+    cmp ecx, r14d; jae .Lscg_chit
+    mov edx, dword ptr [r8 + 4 + rcx * 4]
+    cmp edx, dword ptr [rsp + rcx * 4]
+    jne .Lscg_cnext
+    inc ecx
+    jmp .Lscg_ccmp
+.Lscg_chit:
+    mov eax, dword ptr [r8 + 20]            # cached concrete fn_idx
+    jmp .Lscg_ret
+.Lscg_cnext:
+    inc rbx
+    jmp .Lscg_cache
+
+.Lscg_mono:
+    # 3. Clone template AST with concrete type substitutions
+    mov edi, dword ptr [r12 + 0]            # template NODE_FN idx
+    mov rsi, rsp                            # targs_ptr
+    call sema_clone_ast
+    mov r13, rax                            # cloned NODE_FN idx
+    # Register cloned NODE_FN into g_fns[g_fn_count++] (Pass 2 loop checks it automatically!)
+    mov rbx, qword ptr [rip + g_fn_count]
+    inc qword ptr [rip + g_fn_count]
+    mov rax, r13
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov dword ptr [rax + NODE_OFF_SYM], ebx
+    # Build mangled concrete fn name "origName$<fn_idx>" in str_pool
+    push rax                                # save cloned node ptr
+    mov ecx, dword ptr [r12 + 16]           # orig name_len
+    lea edi, [ecx + 10]
+    call str_pool_alloc
+    mov r8, rax
+    mov rdi, r8
+    mov rsi, qword ptr [r12 + 8]
+    mov ecx, dword ptr [r12 + 16]
+    rep movsb
+    mov byte ptr [rdi], '$'
+    inc rdi
+    mov eax, ebx
+    mov ecx, 100
+    xor edx, edx
+    div ecx
+    add al, '0'; mov byte ptr [rdi], al
+    mov eax, edx; mov ecx, 10; xor edx, edx; div ecx
+    add al, '0'; mov byte ptr [rdi + 1], al
+    add dl, '0'; mov byte ptr [rdi + 2], dl
+    mov r9d, dword ptr [r12 + 16]
+    add r9d, 4
+    pop r10                                 # cloned NODE_FN ptr
+    # Fill FnSym entry in g_fns[rbx]
+    mov r15, rbx
+    shl r15, FN_SHIFT
+    add r15, qword ptr [rip + g_fns]
+    mov qword ptr [r15 + FN_OFF_NAME_PTR], r8
+    mov dword ptr [r15 + FN_OFF_NAME_LEN], r9d
+    mov eax, dword ptr [r12 + 20]
+    mov dword ptr [r15 + FN_OFF_DEF_TOK], eax
+    mov dword ptr [r15 + FN_OFF_NODE], r13d
+    mov eax, dword ptr [r10 + NODE_OFF_C]
+    mov dword ptr [r15 + FN_OFF_RET_TYPE], eax
+    mov eax, dword ptr [r10 + NODE_OFF_EXTRA]
+    mov dword ptr [r15 + FN_OFF_NPARAMS], eax
+    mov eax, dword ptr [r10 + NODE_OFF_FLAGS]
+    mov dword ptr [r15 + FN_OFF_FLAGS], eax
+    mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
+    mov dword ptr [r15 + FN_OFF_FRAME], 0
+    mov dword ptr [r15 + FN_OFF_VMETA], 0
+    mov dword ptr [r15 + FN_OFF_CALLED], 0
+    mov eax, dword ptr [r12 + 24]
+    mov byte ptr [r15 + FN_OFF_MOD], al
+    # Set FLAG_FN_SRET if aggregate return
+    mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 7f
+    or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_FN_HAS_ARR
+7:  # Populate FN_OFF_PTYPES & FLAG_FN_SLICE_PARAMS from cloned NODE_PARAM list
+    mov rcx, qword ptr [r10 + NODE_OFF_A]
+    xor edx, edx
+8:  cmp rcx, -1; je 9f
+    mov rax, rcx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov r8d, dword ptr [rax + NODE_OFF_TYPE]
+    movzx r9d, r8b
+    cmp r9d, TY_SLICE_BASE; jb 81f
+    cmp r9d, TY_ARRAY_BASE; jae 81f
+    or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
+81: cmp edx, 8; jae 82f
+    mov byte ptr [r15 + FN_OFF_PTYPES + rdx], r8b
+    inc edx
+82: movsxd rcx, dword ptr [rax + NODE_OFF_NEXT]
+    jmp 8b
+9:  # Record cache entry in s_gfn_insts
+    mov rcx, qword ptr [rip + s_gfn_inst_cnt]
+    cmp rcx, 128; jae 91f
+    inc qword ptr [rip + s_gfn_inst_cnt]
+    imul rcx, rcx, 24
+    lea r8, [rip + s_gfn_insts]
+    add r8, rcx
+    mov eax, dword ptr [rsp + 16]
+    mov dword ptr [r8 + 0], eax
+    mov eax, dword ptr [rsp + 0];  mov dword ptr [r8 + 4], eax
+    mov eax, dword ptr [rsp + 4];  mov dword ptr [r8 + 8], eax
+    mov eax, dword ptr [rsp + 8];  mov dword ptr [r8 + 12], eax
+    mov eax, dword ptr [rsp + 12]; mov dword ptr [r8 + 16], eax
+    mov dword ptr [r8 + 20], ebx
+91: mov rax, rbx
+    jmp .Lscg_ret
+.Lscg_err:
+    mov rax, -1
+.Lscg_ret:
+    add rsp, 32
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+# sema_find_struct_method(edi=sid, rsi=mname_ptr, edx=mname_len) -> rax (fn_idx or -1)
+sema_find_struct_method:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 272
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov eax, edi
+    shl rax, STRUCT_SHIFT
+    lea rcx, [rip + g_structs]
+    add rcx, rax
+    mov r12, qword ptr [rcx + STRUCT_OFF_NAME_PTR]
+    mov r13d, dword ptr [rcx + STRUCT_OFF_NAME_LEN]
+    mov ebx, dword ptr [rcx + STRUCT_OFF_FLAGS]
+    shr ebx, 16
+    and ebx, 0xFF                           # struct's defining module id
+    lea eax, [r13d + edx + 1]
+    cmp eax, 256
+    jae .Lsfsm_none
+    mov r14d, eax                           # total mangled len
+    lea rdi, [rbp - 264]
+    push rsi
+    push rdx
+    mov rsi, r12
+    mov ecx, r13d
+    rep movsb
+    mov byte ptr [rdi], '$'
+    inc rdi
+    pop rcx
+    pop rsi
+    rep movsb
+    push qword ptr [rip + g_cur_mod]
+    mov qword ptr [rip + g_cur_mod], rbx
+    lea rdi, [rbp - 264]
+    mov esi, r14d
+    call sema_find_fn
+    pop qword ptr [rip + g_cur_mod]
+    cmp rax, 0x10000
+    jae .Lsfsm_none
+    jmp .Lsfsm_ret
+.Lsfsm_none:
+    mov rax, -1
+.Lsfsm_ret:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .Lse_c_user:
     mov dword ptr [r12 + NODE_OFF_SYM], eax

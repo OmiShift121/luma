@@ -231,6 +231,10 @@
 .equ TOK_CATCH,             88
 .equ TOK_QUESTION,          89   # ?
 .equ TOK_QQ,                90   # ??
+.equ TOK_TPL_STR,           91   # `plain template string`
+.equ TOK_TPL_HEAD,          92   # `prefix${
+.equ TOK_TPL_MID,           93   # }middle${
+.equ TOK_TPL_TAIL,          94   # }suffix`
 
 # --- Token Struct (32 bytes = 1 << 5) ---
 .equ TOK_OFF_KIND,          0
@@ -272,6 +276,7 @@
 .equ TY_STRUCT_BASE,        128  # struct types (128..191, up to 64 structs)
 .equ TY_ENUM_BASE,          192  # enum types   (192..253, up to 62 enums)
 .equ VMETA_BYREF,           0x80000000 # g_var_meta bit 31: aggregate param passed as pointer
+.equ TY_TPARAM_FLAG,        0x40000000 # generic type parameter placeholder: bit30 | (wrap<<8) | idx(0..3)
 
 # --- Result Table Constants ---
 .equ RES_MAX,               32
@@ -348,6 +353,7 @@
 .equ FLAG_EXPORT_C,         65536 # FnSym flag: export "C" function (System V xmm float params/return)
 .equ FLAG_FN_STR_INDEX,     262144 # string subscript or loop length read
 .equ FLAG_TEST,             131072 # FnSym/NODE_FN flag: @test unit test function
+.equ FLAG_GENERIC,          524288 # NODE_FN flag: generic function template (monomorphized on call)
 .equ FN_MUT_SHIFT,          24    # FnSym flags bits 24..31: mut-param bitmask for params 0..7
 .equ FLAG_UNWRAP_OPT,       16384 # NODE_IDENT flag: narrowed T? variable (load [ptr + 8])
 .equ FLAG_CASE_ENUM,        1     # NODE_CASE flag: enum variant pattern (vs scalar literal)
