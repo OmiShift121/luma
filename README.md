@@ -105,20 +105,26 @@ On x86_64 and ARM64, immutable strings created by the string allocator remain va
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
 
-These medians come from one AMD Ryzen 9 5950X (16 cores, 32 threads) running Linux x86_64. The command was `python3 bench/compare/run_all.py -n 7 --http-reqs 5000`. The suite checks output and uses GCC 16.2, Rust 1.99.1, Go 1.27.4 and Python 3.14.10. Python uses fewer samples on the slow workloads.
+These medians come from one AMD Ryzen 9 5950X (16 cores, 32 threads) running Linux x86_64 (`v0.8.1`). The command was `python3 bench/compare/run_all.py -n 5 --http-reqs 5000`, using GCC 16.2, Rust 1.100.1, Go 1.27 and Python 3.14.11. Python uses fewer samples on the slow workloads.
 
 | Workload | Luma checked | Luma overflow off | GCC -O3 | Rust -O3 | Go | Python 3 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Integer math, one core | 47.38 ms | 47.33 ms | 47.74 ms | 52.25 ms | 75.76 ms | 2583.29 ms |
-| Integer math, multi-core | 4.97 ms | 5.07 ms | 22.50 ms | 23.71 ms | 15.36 ms | 352.59 ms |
-| Sorting 40 × 10k integers, one core | 18.27 ms | 18.20 ms | 18.17 ms | 17.86 ms | 20.56 ms | 579.85 ms |
-| Systems algorithms, one core | 18.74 ms | 18.90 ms | 27.54 ms | 27.76 ms | 35.07 ms | 2421.16 ms |
-| HTTP, 8 connections, 1 worker (req/s) | 52,590 | — | 53,546 | 53,642 | 37,822 | 40,559 |
-| HTTP, 8 connections, 8 workers (req/s) | 83,030 | — | 98,599 | 83,255 | — | — |
+| Integer math, one core | **40.91 ms** | 40.07 ms | 48.65 ms | 53.13 ms | 76.17 ms | 2533.93 ms |
+| Integer math, multi-core | **3.42 ms** | 3.61 ms | 6.30 ms | 7.26 ms | 9.23 ms | 316.45 ms |
+| Sorting 40 × 10k integers, one core | **17.64 ms** | 17.94 ms | 18.04 ms | 17.42 ms | 20.11 ms | 555.33 ms |
+| Systems algorithms, one core | **18.87 ms** | 19.27 ms | 28.20 ms | 28.37 ms | 34.90 ms | 2433.40 ms |
+| HTTP, 8 connections, 1 worker (req/s) | **91,793** | — | 55,746 | 57,999 | 39,134 | 42,121 |
+| HTTP, 8 connections, 8 workers (req/s) | **112,831** | — | 102,787 | 100,635 | — | — |
 
-The checked Luma builds keep overflow and bounds checks enabled. The optimized C and Rust baselines use their default overflow behavior. Rust with overflow checking took 21.67 ms on the systems workload. The multi-core math implementations differ in how they create and reuse threads. Luma's parallel sort took 11.35 ms. The HTTP rows use a separate seven-round rerun with live worker count verification. The comparison uses a fixed response over loopback and includes a fresh TCP connection for every request. Small differences between runs can reverse the order.
+The checked Luma builds keep overflow and bounds checks enabled. The optimized C and Rust baselines use their default overflow behavior. Rust with overflow checking took 21.45 ms on the systems workload and 72.77 ms on single-core math; C with `MSG_MORE` coalescing took 94,823 req/s on 1-worker HTTP. Luma's parallel sort took **10.61 ms**. The HTTP rows use a fixed response over loopback with a fresh TCP connection for every request.
 
-For a portable CLI comparison, run `python3 bench/compare/logs/run.py -n 40`. On this machine the 60,000-byte log summary took 0.353 ms in Luma, 0.502 ms in C and 0.676 ms in Rust. Times include startup, file I/O, parsing and output. See [benchmark methodology and tradeoffs](bench/compare/README.md).
+Additional `v0.8.1` comparisons on the same host (pinned CPU 2, 21 rounds, checked Luma vs `-C target-cpu=native` Rust and `-O3 -march=native` GCC):
+- **CLI CSV log summary** (60,000 B, startup + I/O + parse + output): Luma **0.325 ms**, C 0.563 ms, Rust 0.774 ms.
+- **Vectors & JSON integers** ([processing](bench/compare/processing/README.md)): `append` i64 **0.884 ms** (GCC 0.966, Rust 0.977), `append32` i32 **0.521 ms** (Rust 0.574, GCC 0.598), signed `json` **0.394 ms** (Rust 0.522, GCC 0.683), holdout nonnegative `json` **0.057 ms** (Rust 0.108, GCC 0.149).
+- **Warm file I/O** (32 KiB, [files](bench/compare/files/README.md)): Luma wins all 5/5 cases (`read-text` 4.68 vs 6.09 µs, `read-bytes` 3.71 vs 3.84 µs, `write-text` 4.81 vs 5.11/16.45 µs, `write-bytes` 4.88 vs 5.20/16.40 µs).
+- **Persistent TCP/HTTP round trips** ([http](bench/compare/http/README.md)): Luma 72,489 rt/s (89,350 req/s with `--tcp-spin 128`) vs Rust 72,246 (88,871 spun).
+
+See [benchmark methodology and tradeoffs](bench/compare/README.md).
 
 ## Building and testing the compiler
 
