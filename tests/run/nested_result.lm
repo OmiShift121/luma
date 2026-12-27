@@ -1,0 +1,6 @@
+function main() {
+    let answers: Vec<Result<i64, str>> = Vec<Result<i64, str>>.new();
+    answers.push(i64.parse("42"));
+    println(answers.len());
+    println(16 >> 2);
+}

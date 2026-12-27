@@ -356,9 +356,7 @@ parse_type_name:
     call expect
     call parse_type_name
     mov r12d, eax                   # err_ty
-    mov edi, TOK_GT
-    lea rsi, [rip + .Lerr_exp_gt]
-    call expect
+    call expect_gt
     mov edi, ebx
     mov esi, r12d
     call result_intern
