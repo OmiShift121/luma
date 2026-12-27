@@ -7347,7 +7347,7 @@ cg_try_str_hash:
 #   for (const i of start..end) {
 #       let c = (text[i] as i64);
 #       if ((c == D1) [|| (c == D2)]) { s = (((s * C) + v) & M); v = 0; }
-#       else { v = (((v * 10) + c) - 48); }
+#       else { v = (((v * 10) + c) - 48); }  # or (v * 10) + (c - 48)
 #   }
 # where start >= 0, end - start >= 16, D1,D2 not in '0'..'9', 1 <= C <= 2^31-1, M = 2^b - 1 (b <= 31).
 # Hoists strlen(text) >= end & 0 <= s <= 2^31-1 (exact slow loop fallback otherwise). Uses exact
@@ -7367,7 +7367,7 @@ cg_try_delim_dec:
     # [rsp+40] = s_reg, [rsp+44] = v_reg, [rsp+48] = D1, [rsp+52] = D2 (-1 if none)
     # [rsp+56] = C, [rsp+60] = M
     # [rsp+64] = mulC_node, [rsp+72] = addv_node
-    # [rsp+80] = mul10_node, [rsp+88] = addc_node, [rsp+96] = sub48_node
+    # [rsp+80] = mul10_node, [rsp+88] = add_node, [rsp+96] = trailing sub48_node or NULL
     # Patch offsets:
     # [rsp+104] = slow_all_1 (jb), [rsp+112] = slow_all_2 (ja)
     # [rsp+120] = scalar_chk_1, [rsp+128] = scalar_chk_2, [rsp+136] = scalar_one_1
@@ -7553,7 +7553,7 @@ cg_try_delim_dec:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Ldd_no
     cmp dword ptr [rcx + NODE_OFF_SYM], r13d; jne .Ldd_no
 
-    # Else-block: single `v = (((v * 10) + c) - 48)`
+    # Else-block: single assignment. Keep the original operator nodes for traps.
     mov rax, qword ptr [rbx + NODE_OFF_C]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Ldd_no
@@ -7566,17 +7566,30 @@ cg_try_delim_dec:
     mov r8, qword ptr [rax + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Ldd_no
     cmp dword ptr [r8 + NODE_OFF_AUX], TY_I64; jne .Ldd_no
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_PLUS; je .Ldd_grouped
     cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_MINUS; jne .Ldd_no
     mov qword ptr [rsp + 96], r8            # sub48_node
-    mov rax, qword ptr [r8 + NODE_OFF_B]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Ldd_no
-    cmp qword ptr [rax + NODE_OFF_A], 48; jne .Ldd_no
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Ldd_no
     cmp dword ptr [r9 + NODE_OFF_AUX], TY_I64; jne .Ldd_no
     cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_PLUS; jne .Ldd_no
-    mov qword ptr [rsp + 88], r9            # addc_node
-    mov rax, qword ptr [r9 + NODE_OFF_B]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rdx, qword ptr [r9 + NODE_OFF_B]
+    jmp .Ldd_digit
+.Ldd_grouped:
+    mov qword ptr [rsp + 96], 0
+    mov r9, r8
+    mov r8, qword ptr [r9 + NODE_OFF_B]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Ldd_no
+    cmp dword ptr [r8 + NODE_OFF_AUX], TY_I64; jne .Ldd_no
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_MINUS; jne .Ldd_no
+    mov rdx, qword ptr [r8 + NODE_OFF_A]
+.Ldd_digit:
+    # r8 = subtraction, r9 = addition, rdx = candidate c index
+    mov qword ptr [rsp + 88], r9
+    mov rax, qword ptr [r8 + NODE_OFF_B]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Ldd_no
+    cmp qword ptr [rax + NODE_OFF_A], 48; jne .Ldd_no
+    mov rax, rdx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Ldd_no
     cmp dword ptr [rax + NODE_OFF_SYM], r15d; jne .Ldd_no
     mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
@@ -7786,7 +7799,7 @@ cg_try_delim_dec:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 32], rax # done_5
     xor edi, edi; call emit_u32
 
-    # Cold .Ldd_slow_digit: exact checked v = ((v * 10) + c) - 48 (rax = c)
+    # Cold .Ldd_slow_digit: preserve checked evaluation order (rax = c).
     mov rax, qword ptr [rip + g_code_len]
     lea r9, [r13 + 4]; sub rax, r9
     mov r10, qword ptr [rip + g_code_buf]; mov dword ptr [r10 + r13], eax
@@ -7794,12 +7807,19 @@ cg_try_delim_dec:
     mov edi, 0x0AD26B48; call emit_u32      # imul rdx, rdx, 10
     mov rdi, qword ptr [rsp + 136]; call cg_set_loc # mul10 ([rsp+80]+56)
     mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    # c is a zero-extended byte: c - 48 always fits, but adding c before
+    # subtracting 48 can overflow even when adding (c - 48) would succeed.
+    cmp qword ptr [rsp + 152], 0; jne .Ldd_add
+    mov edi, 0x30E88348; call emit_u32      # sub rax, 48
+.Ldd_add:
     mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xC2; call emit_u8 # add rdx, rax
     mov rdi, qword ptr [rsp + 144]; call cg_set_loc # addc ([rsp+88]+56)
     mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+    cmp qword ptr [rsp + 152], 0; je .Ldd_store_digit
     mov edi, 0x30EA8348; call emit_u32      # sub rdx, 48
     mov rdi, qword ptr [rsp + 152]; call cg_set_loc # sub48 ([rsp+96]+56)
     mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+.Ldd_store_digit:
     mov edi, 0x89; mov esi, dword ptr [rsp + 100]; mov edx, 2; call emit_rex_op_rm # mov v_reg, rdx
     mov edi, 0x48; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xC7; call emit_u8 # inc rdi
     mov edi, 0x48; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8 # dec rcx
@@ -15636,19 +15656,23 @@ cg_try_trial_div:
     mov qword ptr [rsp + 8], r14
     shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_WHILE; jne .Ltd_no
-    # s1 cond: d * d <= x
+    # s1 cond: d * d <= x or x >= d * d. Keep the AST intact for slow64.
     mov rax, qword ptr [r14 + NODE_OFF_A]
     cmp rax, -1; je .Ltd_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Ltd_no
     cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Ltd_no
-    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_LE; jne .Ltd_no
-    push rax
-    mov rdi, qword ptr [rax + NODE_OFF_A]; mov esi, r13d; call cg_is_var_sq
-    mov ecx, eax
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_LE; je .Ltd_square
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_GE; jne .Ltd_no
+    xchg rdi, rdx
+.Ltd_square:
+    push rdx
+    mov esi, r13d; call cg_is_var_sq
+    test eax, eax
     pop rax
-    test ecx, ecx; jz .Ltd_no
-    mov rax, qword ptr [rax + NODE_OFF_B]
+    jz .Ltd_no
     cmp rax, -1; je .Ltd_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Ltd_no

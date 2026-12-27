@@ -1433,6 +1433,12 @@ else
     fail "net diagnostics mismatch: nk=[$ERR_NK] nu=[$ERR_NU]"
 fi
 
+if python3 "$ROOT/tests/cli/loop_shapes.py" "$LUMA"; then
+    ok "x86-64 trial division and decimal loop spellings"
+else
+    fail "x86-64 loop selection or runtime semantics"
+fi
+
 # --no-overflow-checks opt-out: default traps overflow (exit 101); --no-overflow-checks wraps
 # arithmetic while keeping array bounds checks and division-by-zero checks ON (x86_64 + arm64)
 cat > "$TMP/no_ovf_wrap.lm" <<'EOF'
