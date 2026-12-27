@@ -81,3 +81,35 @@ in the first run. Both Rust builds remained faster on text; the checked
 build had the lowest inline median on the second input. See
 [warm file reads](../files/README.md) for the effect of moving string
 checks into a separate helper.
+
+## Changing one expression
+
+`loop_shapes.py` takes two functions from the [race emitter](../../race/build.py)
+and changes one expression in each. Run on Linux x86-64 with Python 3.11+:
+
+```sh
+python3 bench/compare/processing/loop_shapes.py --baseline /path/to/older/luma \
+  --cpu 2 --rounds 32 --json loops-2.json
+python3 bench/compare/processing/loop_shapes.py --baseline /path/to/older/luma \
+  --cpu 1 --rounds 32 --json loops-1.json
+```
+
+Both compilers use `--release --single-core` with checks on. Each process
+runs seeds 1 through 14 after the `go` signal. The timer includes one pipe
+exchange and any file reads. The script checks the sum against the Python
+kernels, drops one warmup process per build, then rotates all four builds
+through each position. Each cell is the median elapsed time per call over
+32 processes on a Linux 6.12 Xeon (Sapphire Rapids) VM. Baseline: `30a2fde`.
+
+| CPU | Kernel | Original before (ms) | Original after (ms) | Variant before (ms) | Variant after (ms) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 2 | Primes | 0.9889 | 0.9855 | 3.0991 | 1.0070 |
+| 2 | Decimal scan | 0.4015 | 0.3899 | 1.4608 | 0.3926 |
+| 1 | Primes | 0.9968 | 1.0157 | 3.1732 | 1.0071 |
+| 1 | Decimal scan | 0.3776 | 0.3779 | 1.4062 | 0.3775 |
+
+The variants put `x` first in `x >= d * d` or group `c - 48` before adding
+it to `value * 10`. Both decimal expressions agree for these five-digit
+inputs. Near `i64` limits the intermediate sum can overflow in just one
+spelling. The [codegen tests](../../../tests/cli/loop_shapes.py) check
+both paths and the location of the failing operator.
