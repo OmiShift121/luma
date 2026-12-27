@@ -2144,6 +2144,24 @@ fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null
 "$LUMA" build --target windows-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_win.exe" >/dev/null
+python3 - "$TMP/readline_mac_a64" <<'PYEOF' || RL_OK=0
+# Both Darwin read error (carry set) and EOF (zero bytes) must
+# reach the same pending-line check, even when cross-compiling.
+from pathlib import Path
+import struct, sys
+
+data = Path(sys.argv[1]).read_bytes()
+read = data.index(struct.pack("<II", 0xd2800070, 0xd4001001))  # read, svc #0x80
+def target(offset, condition):
+    word, = struct.unpack_from("<I", data, offset)
+    assert word & 0xff00001f == 0x54000000 | condition
+    imm = (word >> 5) & 0x7ffff
+    return offset + 4 * ((imm ^ 0x40000) - 0x40000)
+
+error = target(read + 8, 2)   # b.hs
+eof = target(read + 16, 1)    # b.ne
+assert error == eof and eof > read, (read, error, eof)
+PYEOF
 if [ "$RL_OK" -eq 1 ]; then
     ok "fs.readLine() strips CRLF/LF and returns null at EOF on x86_64, qemu-aarch64, macOS, and Windows"
 else

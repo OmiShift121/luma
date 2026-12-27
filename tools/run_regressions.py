@@ -103,6 +103,21 @@ def main():
             passed += 1
             print("PASS formatter pipes and read-only output")
 
+        # A final partial line must be returned once, followed by EOF.
+        source = Path(tmp) / "stdin.lm"
+        source.write_text('import * as fs from "fs";\n'
+                          'while (true) { const line = fs.readLine(); '
+                          'if (line == null) { break; } println(line); }\n'
+                          'println("done");\n', encoding="utf-8")
+        reader = Path(tmp) / ("stdin" + SUFFIX)
+        subprocess.run([*build, source, "-o", reader], cwd=tmp, check=True,
+                       stdout=subprocess.DEVNULL, timeout=30)
+        for data in (b"", b"\n", b"one\r\nlast", b"two\n", b"x" * 5000):
+            output = subprocess.check_output([*runner, reader], input=data, cwd=tmp, timeout=15)
+            assert output.splitlines() == [*data.splitlines(), b"done"], output[:100]
+        print("PASS stdin EOF and final partial lines")
+        passed += 1
+
         if args.target == "windows-x86_64" or (not args.target and SUFFIX == ".exe"):
             for flags in ([], ["--release"]):
                 exe = Path(tmp) / "windows.exe"

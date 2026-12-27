@@ -10866,11 +10866,13 @@ a64_emit_str_helpers:
     mov edi, 1; call a64_emit_bcond_ph; push rax # [4] finish
     mov edi, 0xF90007E9; call a64_emit32    # str x9, [sp, #8]
     call a64_emit_b_ph; push rax            # [5] finish
-    # eof:
-    mov rax, qword ptr [rip + g_code_len]
+    # Both syscall errors and zero-byte reads finish a pending line.
+    # a64_patch_b19 replaces rax with the code buffer, so keep the
+    # shared destination in r13 after emitting the loop back edge.
+    mov r13, qword ptr [rip + g_code_len]
     test r14, r14; jz 2f
-    mov edi, r14d; mov rsi, rax; call a64_patch_b19
-2:  mov rdi, qword ptr [rsp + 24]; mov rsi, rax; call a64_patch_b19 # [1]
+    mov edi, r14d; mov rsi, r13; call a64_patch_b19
+2:  mov rdi, qword ptr [rsp + 24]; mov rsi, r13; call a64_patch_b19 # [1]
     mov edi, 20; call a64_emit_cbnz_ph; push rax # [6] finish
     mov edi, 0xF900027F; call a64_emit32    # str xzr, [x19, #0]
     mov edi, 0xF900067F; call a64_emit32    # str xzr, [x19, #8]
