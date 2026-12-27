@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Integration test: event-driven non-blocking epoll TCP server in Luma handling 128 concurrent clients."""
+
+import concurrent.futures
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SERVER_SRC = """\
+import * as net from "net";
+import * as os from "os";
+
+function main() {
+    let port = 0;
+    try {
+        port = i64.parse(os.argStr(1))?;
+    } catch (e) {
+        os.exit(3);
+    }
+    const srv = net.tcpListen("127.0.0.1", port);
+    if (srv < 0) {
+        os.exit(2);
+    }
+    net.setNonBlocking(srv);
+    const ep = net.epollCreate();
+    net.epollAdd(ep, srv, 1);
+
+    let events: i64[64] = [0; 64];
+    let served = 0;
+    while (served < 128) {
+        const n = net.epollWait(ep, events, 5000);
+        if (n <= 0) {
+            break;
+        }
+        for (let i of 0..n) {
+            const fd = events[i];
+            if (fd == srv) {
+                while (true) {
+                    const cli = net.tcpAccept(srv);
+                    if (cli < 0) {
+                        break;
+                    }
+                    net.setNonBlocking(cli);
+                    net.epollAdd(ep, cli, 1);
+                }
+            } else {
+                const msg = net.recv(fd, 1024);
+                if (msg.len() == 0) {
+                    net.epollDel(ep, fd);
+                    net.close(fd);
+                } else {
+                    net.send(fd, `ECHO:${msg}`);
+                    net.epollDel(ep, fd);
+                    net.close(fd);
+                    served += 1;
+                }
+            }
+        }
+    }
+    net.close(ep);
+    net.close(srv);
+    println(`served=${served}`);
+}
+"""
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def client_call(port: int, idx: int) -> None:
+    payload = f"client-{idx}".encode()
+    expected = f"ECHO:client-{idx}".encode()
+    for _ in range(30):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+                s.sendall(payload)
+                got = b""
+                while len(got) < len(expected):
+                    chunk = s.recv(1024)
+                    if not chunk:
+                        break
+                    got += chunk
+                assert got == expected, f"client {idx}: expected {expected!r}, got {got!r}"
+                return
+        except ConnectionRefusedError:
+            time.sleep(0.02)
+    raise AssertionError(f"client {idx}: could not connect to port {port}")
+
+
+def main() -> None:
+    luma = sys.argv[1] if len(sys.argv) > 1 else "./build/luma"
+    with tempfile.TemporaryDirectory(prefix="luma_epoll_") as tmp:
+        src = Path(tmp) / "server.lm"
+        exe = Path(tmp) / "server"
+        src.write_text(SERVER_SRC, encoding="utf-8")
+        subprocess.run([luma, "build", "--release", str(src), "-o", str(exe)],
+                       check=True, stdout=subprocess.DEVNULL)
+        port = find_free_port()
+        proc = subprocess.Popen([str(exe), str(port)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+                futs = [pool.submit(client_call, port, i) for i in range(128)]
+                for f in futs:
+                    f.result()
+            out, err = proc.communicate(timeout=10)
+            assert proc.returncode == 0, f"server rc={proc.returncode}, err={err!r}"
+            assert out.strip() == "served=128", f"unexpected server output: {out!r}"
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    print("PASS epoll non-blocking server handled 128 concurrent clients cleanly!")
+
+
+if __name__ == "__main__":
+    main()

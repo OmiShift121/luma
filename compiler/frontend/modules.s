@@ -246,6 +246,12 @@ mod_import:
     lea rdx, [rip + .Lmd_uefi2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uefi
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_uefi3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uefi
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_sync1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_sync2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_sync3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
     pop rdx
     pop rsi
     pop rdi
@@ -286,6 +292,10 @@ mod_import:
 .Lmi_is_uefi:
     add rsp, 24
     mov eax, MOD_BUILTIN_UEFI
+    jmp .Lmi_ret
+.Lmi_is_sync:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_SYNC
     jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
@@ -525,3 +535,6 @@ SEC_RODATA
 .Lmd_uefi1:     .asciz "uefi"
 .Lmd_uefi2:     .asciz "std/uefi"
 .Lmd_uefi3:     .asciz "luma/uefi"
+.Lmd_sync1:     .asciz "sync"
+.Lmd_sync2:     .asciz "std/sync"
+.Lmd_sync3:     .asciz "luma/sync"

@@ -1,0 +1,134 @@
+// v0.9 Concurrency Stress Test: OS threads (spawn/join), Atomics, Futex Mutex, Bounded MPMC Channel
+import * as sync from "sync";
+
+// Pack two handles (mutex/atomic + shared counter ptr) in a small heap struct?
+// Even simpler: pass an atomic or channel handle directly!
+
+function atomicWorker(counter: i64): i64 {
+    let i = 0;
+    while (i < 10000) {
+        const _ = sync.atomicAdd(counter, 1);
+        i += 1;
+    }
+    return 10000;
+}
+
+function casWorker(counter: i64): i64 {
+    let i = 0;
+    while (i < 5000) {
+        while (true) {
+            const cur = sync.atomicLoad(counter);
+            if (sync.atomicCas(counter, cur, cur + 1)) {
+                break;
+            }
+        }
+        i += 1;
+    }
+    return 5000;
+}
+
+function mutexWorker(pair: i64): i64 {
+    // pair encodes (mutexHandle) in low cell and (non-atomic counter) in [pair+8]
+    let mtx = 0;
+    unsafe { mtx = memRead(pair); }
+    let i = 0;
+    while (i < 5000) {
+        sync.mutexLock(mtx);
+        unsafe {
+            const v = memRead(pair + 8);
+            memWrite(pair + 8, v + 1);
+        }
+        sync.mutexUnlock(mtx);
+        i += 1;
+    }
+    return 1;
+}
+
+function producerWorker(ch: i64): i64 {
+    let i = 1;
+    while (i <= 250) {
+        if (!sync.chanSend(ch, i)) {
+            return -1;
+        }
+        i += 1;
+    }
+    return 250;
+}
+
+function consumerWorker(ch: i64): i64 {
+    let sum = 0;
+    while (true) {
+        const item = sync.chanRecv(ch);
+        if (item == null) {
+            break;
+        }
+        const v: i64 = item;
+        sum += v;
+    }
+    return sum;
+}
+
+function main() {
+    // 1. 8 OS threads hammering atomicAdd (8 * 10,000 = 80,000)
+    const ac = sync.atomicNew(0);
+    let ts: i64[8] = [0; 8];
+    for (let i of 0..8) {
+        ts[i] = sync.spawn(atomicWorker, ac);
+    }
+    let retSum = 0;
+    for (let i of 0..8) {
+        retSum += sync.join(ts[i]);
+    }
+    println(`atomic=${sync.atomicLoad(ac)},ret=${retSum}`);
+    sync.atomicFree(ac);
+
+    // 2. 4 OS threads hammering atomicCas (4 * 5,000 = 20,000)
+    const cc = sync.atomicNew(0);
+    for (let i of 0..4) {
+        ts[i] = sync.spawn(casWorker, cc);
+    }
+    for (let i of 0..4) {
+        const _ = sync.join(ts[i]);
+    }
+    println(`cas=${sync.atomicLoad(cc)}`);
+    sync.atomicFree(cc);
+
+    // 3. 8 OS threads hammering futex Mutex guarding non-atomic counter (8 * 5,000 = 40,000)
+    const mtx = sync.mutexNew();
+    const box = sync.atomicNew(mtx); // 4 KiB page: [box+0]=mtx, [box+8]=shared non-atomic counter
+    unsafe { memWrite(box + 8, 0); }
+    for (let i of 0..8) {
+        ts[i] = sync.spawn(mutexWorker, box);
+    }
+    for (let i of 0..8) {
+        const _ = sync.join(ts[i]);
+    }
+    let mval = 0;
+    unsafe { mval = memRead(box + 8); }
+    println(`mutex=${mval}`);
+    sync.atomicFree(box);
+    sync.mutexFree(mtx);
+
+    // 4. Bounded MPMC Channel (cap=8): 4 producers x (1..250) + 4 consumers -> exact sum 125,500
+    const ch = sync.chanNew(8);
+    let prods: i64[4] = [0; 4];
+    let cons: i64[4] = [0; 4];
+    for (let i of 0..4) {
+        cons[i] = sync.spawn(consumerWorker, ch);
+    }
+    for (let i of 0..4) {
+        prods[i] = sync.spawn(producerWorker, ch);
+    }
+    for (let i of 0..4) {
+        const _ = sync.join(prods[i]);
+    }
+    sync.chanClose(ch);
+    let chSum = 0;
+    for (let i of 0..4) {
+        chSum += sync.join(cons[i]);
+    }
+    // Sending after close returns false
+    const afterClose = sync.chanSend(ch, 999);
+    println(`chan=${chSum},closed_send=${afterClose}`);
+    sync.chanFree(ch);
+}

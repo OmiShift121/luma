@@ -9559,7 +9559,12 @@ cg_detect_prog_mt:
     jz 5f
     mov qword ptr [rip + cg_prog_has_unsafe], 1
     jmp 5f
-31: cmp qword ptr [rip + g_single_core], 0
+31: cmp r8d, NODE_CALL; jne 32f
+    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_SYNC_SPAWN
+    jne 5f
+    mov qword ptr [rip + cg_prog_is_mt], 1
+    jmp 5f
+32: cmp qword ptr [rip + g_single_core], 0
     jne 5f
     cmp r8d, NODE_FOR_RANGE; jne 4f
     test dword ptr [rax + NODE_OFF_FLAGS], FLAG_PAR_LOOP
@@ -14130,6 +14135,22 @@ x86_64_codegen:
     xor ecx, ecx
     call patch_add
 21:
+    test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
+    jz 22f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], rax
+    lea rdi, [rip + .Lrt_sync_op_start]
+    mov esi, .Lrt_sync_op_end - .Lrt_sync_op_start
+    call emit_bytes
+22:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
+    jz 23f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_EPOLL * 8], rax
+    lea rdi, [rip + .Lrt_net_epoll_start]
+    mov esi, .Lrt_net_epoll_end - .Lrt_net_epoll_start
+    call emit_bytes
+23:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     jne 1f
     call pe64_plan_imports
@@ -21525,6 +21546,29 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_INB;             je .Lcc_inb
     cmp ebx, BUILTIN_OUTB;            je .Lcc_outb
     cmp ebx, BUILTIN_ASM;             je .Lcc_asm
+    cmp ebx, BUILTIN_NET_SET_NONBLOCK;je .Lcc_net_set_nb
+    cmp ebx, BUILTIN_NET_EPOLL_CREATE;je .Lcc_net_ep_create
+    cmp ebx, BUILTIN_NET_EPOLL_ADD;   je .Lcc_net_ep_add
+    cmp ebx, BUILTIN_NET_EPOLL_MOD;   je .Lcc_net_ep_mod
+    cmp ebx, BUILTIN_NET_EPOLL_DEL;   je .Lcc_net_ep_del
+    cmp ebx, BUILTIN_NET_EPOLL_WAIT;  je .Lcc_net_ep_wait
+    cmp ebx, BUILTIN_SYNC_SPAWN;      je .Lcc_sync_spawn
+    cmp ebx, BUILTIN_SYNC_JOIN;       je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_NEW; je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD;je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_STORE;je .Lcc_sync_2
+    cmp ebx, BUILTIN_SYNC_ATOMIC_ADD; je .Lcc_sync_2
+    cmp ebx, BUILTIN_SYNC_ATOMIC_CAS; je .Lcc_sync_3
+    cmp ebx, BUILTIN_SYNC_ATOMIC_FREE;je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_NEW;  je .Lcc_sync_0
+    cmp ebx, BUILTIN_SYNC_MUTEX_LOCK; je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_UNLOCK;je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_FREE; je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_CHAN_NEW;   je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_CHAN_SEND;  je .Lcc_sync_2
+    cmp ebx, BUILTIN_SYNC_CHAN_RECV;  je .Lcc_sync_chan_recv
+    cmp ebx, BUILTIN_SYNC_CHAN_CLOSE; je .Lcc_sync_1
+    cmp ebx, BUILTIN_SYNC_CHAN_FREE;  je .Lcc_sync_1
 
     mov rax, rbx
     shl rax, FN_SHIFT
@@ -23384,6 +23428,139 @@ cg_known_binding_len:
     mov edx, dword ptr [r12 + NODE_OFF_AUX]
     xor ecx, ecx
     call patch_add
+    jmp .Lce_ret
+
+# --- Non-blocking epoll networking builtins ---
+.Lcc_net_set_nb:
+    xor r14d, r14d; jmp .Lcc_ep_1
+.Lcc_net_ep_create:
+    mov edi, 0xBF; call emit_u8; mov edi, 1; call emit_u32
+    mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_net_ep_del:
+    mov r14d, 4; jmp .Lcc_ep_2
+.Lcc_net_ep_add:
+    mov r14d, 2; jmp .Lcc_ep_3
+.Lcc_net_ep_mod:
+    mov r14d, 3; jmp .Lcc_ep_3
+.Lcc_ep_1:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_ep_2:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push a1
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax
+    mov edi, 0x5E; call emit_u8             # pop rsi
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_ep_3:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push a1
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push a2
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax
+    mov edi, 0x5A; call emit_u8             # pop rdx
+    mov edi, 0x5E; call emit_u8             # pop rsi
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_net_ep_wait:
+    # (ep: i64, outFds: i64[], timeoutMs: i64) -> HELPER_NET_EPOLL(5, ep, ptr, len, timeoutMs)
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push ep
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call .Lcc_push_u8buf      # pushes ptr, then len
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC0; call emit_u8 # mov r8, rax (timeout)
+    mov edi, 0x59; call emit_u8             # pop rcx (len)
+    mov edi, 0x5A; call emit_u8             # pop rdx (ptr)
+    mov edi, 0x5E; call emit_u8             # pop rsi (ep)
+    mov edi, 0xBF; call emit_u8; mov edi, 5; call emit_u32
+    mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
+    jmp .Lce_ret
+
+# --- Concurrency ("sync") builtins -> HELPER_SYNC_OP(rdi=op, rsi=a1, rdx=a2, rcx=a3) ---
+.Lcc_sync_spawn:
+    # arg in NODE_OFF_A -> rdx; worker fn_idx in NODE_OFF_AUX -> lea rsi, [rip + fn]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x35; call emit_u8 # lea rsi, [rip + 0]
+    mov rbx, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx; call patch_add
+    mov edi, 0x31; call emit_u8; mov edi, 0xFF; call emit_u8 # xor edi, edi (op=0: spawn)
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_sync_0:
+    # op = ebx - BUILTIN_SYNC_SPAWN
+    lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_sync_1:
+    lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_sync_2:
+    lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax
+    mov edi, 0x5E; call emit_u8             # pop rsi
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_sync_3:
+    lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax
+    mov edi, 0x5A; call emit_u8             # pop rdx
+    mov edi, 0x5E; call emit_u8             # pop rsi
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    jmp .Lce_ret
+.Lcc_sync_chan_recv:
+    # HELPER_SYNC_OP(14, ch, &out_opt) -> rax = &out_opt
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax (ch)
+    mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_get_var_loc
+    mov esi, eax; mov edi, 2; call cg_emit_lea_rbp # rdx = &out_opt
+    mov edi, 0xBF; call emit_u8; mov edi, 14; call emit_u32
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 
 # x86 bare-metal port I/O: inb(port: u16): u8 -> mov edx, eax; xor eax, eax; in al, dx
@@ -28040,6 +28217,360 @@ X64_FS_HELPERS .Lmac, 1
     pop rax
     ret
 .Lrt_str_scope_end:
+
+# --- Linux x86_64 Non-Blocking & Epoll Networking Helper ---
+# HELPER_NET_EPOLL(edi=op, rsi=a1, rdx=a2, rcx=a3, r8=a4) -> rax
+# op: 0=setNonBlocking(fd), 1=epollCreate(), 2=epollAdd(ep,fd,ev),
+#     3=epollMod(ep,fd,ev), 4=epollDel(ep,fd), 5=epollWait(ep,ptr,len,timeout)
+.Lrt_net_epoll_start:
+    cmp edi, 0; je .Lne_snb
+    cmp edi, 1; je .Lne_create
+    cmp edi, 2; je .Lne_add
+    cmp edi, 3; je .Lne_mod
+    cmp edi, 4; je .Lne_del
+    cmp edi, 5; je .Lne_wait
+    mov rax, -1
+    ret
+.Lne_snb:
+    push rbx
+    mov rbx, rsi                            # fd
+    mov rdi, rbx; mov esi, 3; xor edx, edx; mov eax, 72; syscall # fcntl(F_GETFL)
+    test rax, rax; js 1f
+    or rax, 0x800                           # O_NONBLOCK
+    mov rdi, rbx; mov esi, 4; mov rdx, rax; mov eax, 72; syscall # fcntl(F_SETFL)
+1:  pop rbx
+    ret
+.Lne_create:
+    mov edi, 0x80000                        # EPOLL_CLOEXEC
+    mov eax, 291                            # SYS_epoll_create1
+    syscall
+    ret
+.Lne_add:
+    mov r9d, 1                              # EPOLL_CTL_ADD
+    jmp .Lne_ctl
+.Lne_mod:
+    mov r9d, 3                              # EPOLL_CTL_MOD
+.Lne_ctl:
+    sub rsp, 16                             # Linux x86_64 packed epoll_event: [0..3]=u32 events, [4..11]=u64 data
+    test ecx, ecx
+    jnz 2f
+    mov ecx, 1                              # default EPOLLIN
+2:  mov dword ptr [rsp], ecx
+    mov qword ptr [rsp + 4], rdx            # data.u64 = fd
+    mov rdi, rsi                            # epfd
+    mov esi, r9d                            # op
+    # rdx already = fd
+    mov r10, rsp                            # &ev
+    mov eax, 233                            # SYS_epoll_ctl
+    syscall
+    add rsp, 16
+    ret
+.Lne_del:
+    mov rdi, rsi                            # epfd
+    mov esi, 2                              # EPOLL_CTL_DEL
+    xor r10d, r10d
+    mov eax, 233                            # SYS_epoll_ctl
+    syscall
+    ret
+.Lne_wait:
+    # rsi=epfd, rdx=out_fds_ptr, rcx=out_len, r8=timeout_ms
+    push rbx
+    push r12
+    push r13
+    sub rsp, 784                            # 64 * 12 = 768 bytes + align
+    mov r12, rdx                            # out_fds_ptr
+    cmp rcx, 0; jle .Lne_w_zero
+    cmp rcx, 64; jbe 3f
+    mov ecx, 64
+3:  mov rbx, rcx                            # maxevents
+    mov r13, r8                             # timeout_ms
+4:  mov rdi, rsi                            # epfd (keep rsi across EINTR retry)
+    push rsi
+    mov rsi, rsp; add rsi, 8                # &events[0]
+    mov rdx, rbx                            # maxevents
+    mov r10, r13                            # timeout_ms
+    mov eax, 232                            # SYS_epoll_wait
+    syscall
+    pop rsi
+    cmp rax, -4; je 4b                      # retry EINTR
+    test rax, rax; jle .Lne_w_ret
+    xor ecx, ecx
+5:  cmp rcx, rax; jae .Lne_w_ret
+    imul r9, rcx, 12
+    mov r10, qword ptr [rsp + r9 + 4]       # packed epoll_event.data.u64
+    mov qword ptr [r12 + rcx * 8], r10
+    inc rcx
+    jmp 5b
+.Lne_w_zero:
+    xor eax, eax
+.Lne_w_ret:
+    add rsp, 784
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lrt_net_epoll_end:
+
+# --- Linux x86_64 Zero-Libc Concurrency Helper ("sync": Threads, Atomics, Futex Mutex, Bounded MPMC Channel) ---
+# HELPER_SYNC_OP(edi=op, rsi=a1, rdx=a2, rcx=a3) -> rax
+# op = BUILTIN_SYNC_* - BUILTIN_SYNC_SPAWN:
+#   0:spawn(fn,arg) 1:join(h) 2:atomicNew(v) 3:atomicLoad(a) 4:atomicStore(a,v)
+#   5:atomicAdd(a,d) 6:atomicCas(a,exp,des) 7:atomicFree(a) 8:mutexNew()
+#   9:mutexLock(m) 10:mutexUnlock(m) 11:mutexFree(m) 12:chanNew(cap)
+#   13:chanSend(ch,v) 14:chanRecv(ch,&opt) 15:chanClose(ch) 16:chanFree(ch)
+.Lrt_sync_op_start:
+    cmp edi, 0;  je .Lso_spawn
+    cmp edi, 1;  je .Lso_join
+    cmp edi, 2;  je .Lso_anew
+    cmp edi, 3;  je .Lso_aload
+    cmp edi, 4;  je .Lso_astore
+    cmp edi, 5;  je .Lso_aadd
+    cmp edi, 6;  je .Lso_acas
+    cmp edi, 7;  je .Lso_free4k
+    cmp edi, 8;  je .Lso_mnew
+    cmp edi, 9;  je .Lso_mlock
+    cmp edi, 10; je .Lso_munlock
+    cmp edi, 11; je .Lso_free4k
+    cmp edi, 12; je .Lso_cnew
+    cmp edi, 13; je .Lso_csend
+    cmp edi, 14; je .Lso_crecv
+    cmp edi, 15; je .Lso_cclose
+    cmp edi, 16; je .Lso_cfree
+    xor eax, eax
+    ret
+
+# Thread spawn(rsi=fn_ptr, rdx=arg) -> rax=handle (1 MiB mmap TCB + stack)
+.Lso_spawn:
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi                            # fn_ptr
+    mov r13, rdx                            # arg
+    xor edi, edi
+    mov esi, 0x100000                       # 1 MiB stack + TCB
+    mov edx, 3                              # PROT_RW
+    mov r10d, 0x22                          # MAP_PRIVATE | MAP_ANONYMOUS
+    mov r8, -1; xor r9d, r9d
+    mov eax, 9; syscall                     # SYS_mmap
+    test rax, rax; jle .Lso_sp_fail
+    mov rbx, rax                            # TCB base
+    mov dword ptr [rbx + 0], 1              # cleartid = 1 (kernel clears to 0 + futex_wake on exit)
+    mov qword ptr [rbx + 8], r12            # fn_ptr
+    mov qword ptr [rbx + 16], r13           # arg
+    mov qword ptr [rbx + 24], 0             # ret_val
+    lea rsi, [rbx + 0x100000 - 16]          # 16B-aligned child stack
+    mov qword ptr [rsi], rbx                # pass TCB base on child stack
+    mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
+    xor edx, edx                            # ptid = NULL
+    mov r10, rbx                            # ctid = &tcb.cleartid
+    xor r8d, r8d                            # tls = 0
+    mov eax, 56; syscall                    # SYS_clone
+    test rax, rax
+    jz .Lso_child
+    js .Lso_sp_unmap
+    mov rax, rbx                            # parent returns handle
+    pop r13; pop r12; pop rbx; ret
+.Lso_child:
+    mov r12, qword ptr [rsp]
+    add rsp, 16                             # rsp % 16 == 0 before call!
+    mov rdi, qword ptr [r12 + 16]
+    call qword ptr [r12 + 8]
+    mov qword ptr [r12 + 24], rax
+    mfence
+    xor edi, edi
+    mov eax, 60; syscall                    # SYS_exit (thread only!)
+.Lso_sp_unmap:
+    mov rdi, rbx; mov esi, 0x100000; mov eax, 11; syscall
+.Lso_sp_fail:
+    xor eax, eax
+    pop r13; pop r12; pop rbx; ret
+
+# Thread join(rsi=handle) -> rax=ret_val
+.Lso_join:
+    test rsi, rsi; jz .Lso_ret0
+    push rbx
+    mov rbx, rsi
+1:  mov edx, dword ptr [rbx]
+    test edx, edx; jz 2f
+    mov rdi, rbx; xor esi, esi              # FUTEX_WAIT = 0
+    xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # SYS_futex
+    jmp 1b
+2:  push qword ptr [rbx + 24]
+    mov rdi, rbx; mov esi, 0x100000; mov eax, 11; syscall # SYS_munmap
+    pop rax
+    pop rbx
+    ret
+
+# Atomics
+.Lso_anew:
+    push rsi
+    xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x22; mov r8, -1; xor r9d, r9d
+    mov eax, 9; syscall
+    pop rdx
+    test rax, rax; jle .Lso_ret0
+    mov qword ptr [rax], rdx
+    ret
+.Lso_aload:
+    mfence
+    mov rax, qword ptr [rsi]
+    ret
+.Lso_astore:
+    mov rax, rdx
+    xchg qword ptr [rsi], rax
+    ret
+.Lso_aadd:
+    mov rax, rdx
+    lock xadd qword ptr [rsi], rax
+    ret
+.Lso_acas:
+    mov rax, rdx
+    lock cmpxchg qword ptr [rsi], rcx
+    sete al
+    movzx eax, al
+    ret
+.Lso_free4k:
+    test rsi, rsi; jz .Lso_ret0
+    mov rdi, rsi; mov esi, 4096; mov eax, 11; syscall
+    ret
+
+# Futex Mutex (Drepper 3-state: 0=free, 1=locked, 2=contended)
+.Lso_mnew:
+    xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x22; mov r8, -1; xor r9d, r9d
+    mov eax, 9; syscall
+    ret
+.Lso_mlock:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg dword ptr [rsi], ecx
+    je .Lso_ret0
+    push rbx
+    mov rbx, rsi
+    cmp eax, 2; je 2f
+1:  mov eax, 2
+    xchg dword ptr [rbx], eax
+    test eax, eax; jz 3f
+2:  mov rdi, rbx; xor esi, esi; mov edx, 2; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # FUTEX_WAIT(m, 2)
+    jmp 1b
+3:  pop rbx
+    ret
+.Lso_munlock:
+    mov eax, -1
+    lock xadd dword ptr [rsi], eax
+    cmp eax, 1; je .Lso_ret0
+    mov dword ptr [rsi], 0
+    mov rdi, rsi; mov esi, 1; mov edx, 1; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # FUTEX_WAKE(m, 1)
+    ret
+
+# Bounded MPMC Channel:
+# [0]=u32 lock, [4]=u32 closed, [8]=u32 ne_seq, [12]=u32 nf_seq,
+# [16]=cap, [24]=len, [32]=head, [40]=tail, [48]=mapped, [64..]=i64 ring[cap]
+.Lso_cnew:
+    cmp rsi, 1; jge 1f
+    mov esi, 1
+1:  push rsi
+    lea rsi, [rsi * 8 + 64 + 4095]
+    and rsi, -4096
+    push rsi                                # mapped
+    xor edi, edi; mov edx, 3; mov r10d, 0x22; mov r8, -1; xor r9d, r9d
+    mov eax, 9; syscall
+    pop rdx                                 # mapped
+    pop rcx                                 # cap
+    test rax, rax; jle .Lso_ret0
+    mov qword ptr [rax + 16], rcx
+    mov qword ptr [rax + 48], rdx
+    ret
+
+.Lso_csend:
+    # rsi=ch, rdx=val -> rax=1(sent)|0(closed)
+    push rbx; push r12
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lso_mlock
+    cmp dword ptr [rbx + 4], 0; jne 4f      # closed -> return 0
+    mov rax, qword ptr [rbx + 24]           # len
+    cmp rax, qword ptr [rbx + 16]; jae 3f   # full -> wait
+    mov rcx, qword ptr [rbx + 40]           # tail
+    mov qword ptr [rbx + 64 + rcx * 8], r12
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 40], rcx
+    inc qword ptr [rbx + 24]                # len++
+    inc dword ptr [rbx + 8]                 # ne_seq++
+    mov rsi, rbx; call .Lso_munlock
+    lea rdi, [rbx + 8]; mov esi, 1; mov edx, 1; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # wake 1 receiver
+    mov eax, 1
+    pop r12; pop rbx; ret
+3:  mov eax, dword ptr [rbx + 12]           # snapshot nf_seq under lock
+    push rax
+    mov rsi, rbx; call .Lso_munlock
+    pop rdx                                 # expected nf_seq
+    lea rdi, [rbx + 12]; xor esi, esi; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # FUTEX_WAIT(&nf_seq, seq)
+    jmp 1b
+4:  mov rsi, rbx; call .Lso_munlock
+    xor eax, eax
+    pop r12; pop rbx; ret
+
+.Lso_crecv:
+    # rsi=ch, rdx=&out_opt -> rax=&out_opt ({tag:u64, val:i64})
+    push rbx; push r12; push r13
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lso_mlock
+    cmp qword ptr [rbx + 24], 0; jz 3f      # empty
+    mov rcx, qword ptr [rbx + 32]           # head
+    mov r13, qword ptr [rbx + 64 + rcx * 8] # val
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 32], rcx
+    dec qword ptr [rbx + 24]                # len--
+    inc dword ptr [rbx + 12]                # nf_seq++
+    mov rsi, rbx; call .Lso_munlock
+    lea rdi, [rbx + 12]; mov esi, 1; mov edx, 1; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # wake 1 sender
+    mov qword ptr [r12 + 0], 1
+    mov qword ptr [r12 + 8], r13
+    mov rax, r12
+    pop r13; pop r12; pop rbx; ret
+3:  cmp dword ptr [rbx + 4], 0; jne 4f      # empty & closed -> null
+    mov r13d, dword ptr [rbx + 8]           # snapshot ne_seq under lock
+    mov rsi, rbx; call .Lso_munlock
+    lea rdi, [rbx + 8]; xor esi, esi; mov edx, r13d; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall                   # FUTEX_WAIT(&ne_seq, seq)
+    jmp 1b
+4:  mov rsi, rbx; call .Lso_munlock
+    mov qword ptr [r12 + 0], 0
+    mov qword ptr [r12 + 8], 0
+    mov rax, r12
+    pop r13; pop r12; pop rbx; ret
+
+.Lso_cclose:
+    push rbx
+    mov rbx, rsi
+    mov rsi, rbx; call .Lso_mlock
+    mov dword ptr [rbx + 4], 1
+    inc dword ptr [rbx + 8]
+    inc dword ptr [rbx + 12]
+    mov rsi, rbx; call .Lso_munlock
+    lea rdi, [rbx + 8]; mov esi, 1; mov edx, 0x7FFFFFFF; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall
+    lea rdi, [rbx + 12]; mov esi, 1; mov edx, 0x7FFFFFFF; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
+    mov eax, 202; syscall
+    pop rbx
+    ret
+
+.Lso_cfree:
+    test rsi, rsi; jz .Lso_ret0
+    mov rdi, rsi; mov rsi, qword ptr [rsi + 48]; mov eax, 11; syscall
+    ret
+.Lso_ret0:
+    xor eax, eax
+    ret
+.Lrt_sync_op_end:
 
 # The caller holds the arena lock. r8 points to the arena, rdi to a
 # temporary empty byte vector. After sustained allocation, use 2 MiB

@@ -3154,5 +3154,29 @@ else
     fail "Windows x86_64 PE32+ static IAT/BSS verification failed"
 fi
 
+# v0.9 Concurrency ("sync": OS threads, Atomics, futex Mutex, bounded MPMC Channel)
+SYNC_OK=1
+"$LUMA" build --release tests/sync/sync_conc.lm -o "$TMP/sync_conc" >/dev/null 2>&1 || SYNC_OK=0
+if [ "$SYNC_OK" -eq 1 ]; then
+    SYNC_OUT="$("$TMP/sync_conc" 2>&1)" || SYNC_OK=0
+    SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
+    [ "$SYNC_OUT" = "$SYNC_EXP" ] || SYNC_OK=0
+fi
+# Freestanding linux-kernel must reject "sync" with E0501
+"$LUMA" check --target linux-kernel tests/sync/sync_conc.lm >"$TMP/sync_kern.err" 2>&1 && SYNC_OK=0
+grep -q "E0501" "$TMP/sync_kern.err" || SYNC_OK=0
+if [ "$SYNC_OK" -eq 1 ]; then
+    ok "Concurrency module \"sync\" (OS threads, Atomics, futex Mutex, bounded MPMC Channel) passes stress test & E0501 check"
+else
+    fail "Concurrency module \"sync\" test failed: $SYNC_OUT"
+fi
+
+# v0.9 Non-blocking epoll networking (128 simultaneous concurrent clients)
+if python3 tests/net/epoll_test.py "$LUMA" >/dev/null 2>&1; then
+    ok "Non-blocking epoll TCP server handles 128 concurrent clients cleanly"
+else
+    fail "Non-blocking epoll networking test failed"
+fi
+
 printf "\nSummary: %d passed, %d failed in %ds\n" "$PASS" "$FAIL" "$SECONDS"
 [ "$FAIL" -eq 0 ]

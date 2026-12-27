@@ -254,6 +254,8 @@ resolve_imports:
     je .Lri_math_named
     cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_UEFI
     je .Lri_uefi_named
+    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_SYNC
+    je .Lri_sync_named
 
     mov eax, dword ptr [r12 + IMP_OFF_TARGET]
     mov qword ptr [rip + g_cur_mod], rax
@@ -328,6 +330,9 @@ resolve_imports:
     jmp .Lri_bi_named
 .Lri_uefi_named:
     lea rdx, [rip + .Lbi_uefi_tab]
+    jmp .Lri_bi_named
+.Lri_sync_named:
+    lea rdx, [rip + .Lbi_sync_tab]
 .Lri_bi_named:
     push rdx
     mov eax, dword ptr [r12 + IMP_OFF_MOD]
@@ -3721,9 +3726,7 @@ sema_expr:
 
 # --- Function Call Resolution & Safety Gate ---
 .Lse_call:
-    # Intercept `fnPtr(funcName)` before evaluating args as variables
-    cmp qword ptr [r12 + NODE_OFF_B], 0
-    jne .Lse_c_args_start
+    # Intercept `fnPtr(funcName)` and `sync.spawn(workerFn, arg)` before evaluating arg 0 as variable
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_INT_PARSE
     je .Lse_c_args_start
     mov eax, dword ptr [r12 + NODE_OFF_TOK]
@@ -3731,10 +3734,38 @@ sema_expr:
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
+    cmp qword ptr [r12 + NODE_OFF_B], 0
+    jne .Lse_c_chk_ns_spawn
+    push rdi; push rsi
     lea rdx, [rip + .Lbi_fn_ptr]
     call slice_eq_cstr
+    pop rsi; pop rdi
     test eax, eax
     jnz .Lse_bi_fn_ptr
+    # Named import `import { spawn } from "sync"; spawn(worker, arg)`
+    call sema_find_fn
+    cmp rax, BUILTIN_SYNC_SPAWN
+    je .Lse_bi_sync_spawn
+    jmp .Lse_c_args_start
+.Lse_c_chk_ns_spawn:
+    # Qualified `sync.spawn(worker, arg)`
+    lea rdx, [rip + .Lbi_sync_sp]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lse_c_args_start
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    dec rax
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call sema_find_ns_import
+    test rax, rax
+    js .Lse_c_args_start
+    shl rax, IMP_SHIFT
+    lea rcx, [rip + g_imp_tab]
+    cmp dword ptr [rcx + rax + IMP_OFF_TARGET], MOD_BUILTIN_SYNC
+    je .Lse_bi_sync_spawn
 
 .Lse_c_args_start:
     # First type-check all argument expressions
@@ -3902,6 +3933,8 @@ sema_expr:
     je .Lse_c_ns_math
     cmp eax, MOD_BUILTIN_UEFI
     je .Lse_c_ns_uefi
+    cmp eax, MOD_BUILTIN_SYNC
+    je .Lse_c_ns_sync
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -3956,6 +3989,14 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     call sema_uefi_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_sync:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_sync_tab]
+    call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
     jmp .Lse_c_undef
@@ -4607,6 +4648,28 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
     cmp ebx, BUILTIN_OS_EXEC;        je .Lsbo_exec
     cmp ebx, BUILTIN_OS_EXEC_OUT;    je .Lsbo_exec_out
+    cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lsbn_i64_1
+    cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lsbn_i64_0
+    cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lsbn_i64_3
+    cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lsbn_i64_3
+    cmp ebx, BUILTIN_NET_EPOLL_DEL;    je .Lsbn_i64_2
+    cmp ebx, BUILTIN_NET_EPOLL_WAIT;   je .Lsbn_epoll_wait
+    cmp ebx, BUILTIN_SYNC_JOIN;        je .Lsbs_i64_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_NEW;  je .Lsbs_i64_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD; je .Lsbs_i64_1
+    cmp ebx, BUILTIN_SYNC_ATOMIC_STORE;je .Lsbs_void_2
+    cmp ebx, BUILTIN_SYNC_ATOMIC_ADD;  je .Lsbs_i64_2
+    cmp ebx, BUILTIN_SYNC_ATOMIC_CAS;  je .Lsbs_bool_3
+    cmp ebx, BUILTIN_SYNC_ATOMIC_FREE; je .Lsbs_void_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_NEW;   je .Lsbs_i64_0
+    cmp ebx, BUILTIN_SYNC_MUTEX_LOCK;  je .Lsbs_void_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_UNLOCK;je .Lsbs_void_1
+    cmp ebx, BUILTIN_SYNC_MUTEX_FREE;  je .Lsbs_void_1
+    cmp ebx, BUILTIN_SYNC_CHAN_NEW;    je .Lsbs_i64_1
+    cmp ebx, BUILTIN_SYNC_CHAN_SEND;   je .Lsbs_bool_2
+    cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lsbs_chan_recv
+    cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lsbs_void_1
+    cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lsbs_void_1
     jmp .Lse_arity_err_bi
 
 # math.sqrt and math.abs preserve the argument precision.
@@ -4637,6 +4700,183 @@ sema_cache_loop_len:
 .Lsbn_i64_1:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.epollCreate(): i64 / sync.mutexNew(): i64
+.Lsbs_i64_0:
+    call .Lsbf_check_hosted
+.Lsbn_i64_0:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 0; jne .Lse_arity_err_bi
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+.Lsbs_i64_1:
+    call .Lsbf_check_hosted
+    jmp .Lsbn_i64_1
+
+# (a: i64, b: i64) -> i64
+.Lsbs_i64_2:
+    call .Lsbf_check_hosted
+.Lsbn_i64_2:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# (a: i64, b: i64, c: i64) -> i64
+.Lsbn_i64_3:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.epollWait(ep: i64, outFds: i64[], timeoutMs: i64): i64
+.Lsbn_epoll_wait:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT] # arg1: outFds
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_MSLICE_BASE + TY_I64; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_I64; je 10f
+    cmp ecx, TY_VEC_BASE + TY_I64; jne .Lsbn_tyerr
+10: cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsbn_tyerr
+    mov eax, dword ptr [rax + NODE_OFF_TOK]
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]; mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call find_var
+    cmp rax, -1; je .Lsbn_tyerr
+    shl rax, VAR_SHIFT; add rax, qword ptr [rip + g_vars]
+    test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT; jnz 1f
+    mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]; inc r9
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_immut_code]; lea rdx, [rip + .Le_immut_title]
+    lea rcx, [rip + .Le_immut_cause]; lea r8, [rip + .Le_immut_help]
+    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT] # arg2: timeoutMs
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# sync void(i64) / void(i64, i64) / bool(i64, i64) / bool(i64, i64, i64) / i64?(i64)
+.Lsbs_void_1:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_VOID
+    jmp .Lse_ret
+.Lsbs_void_2:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_VOID
+    jmp .Lse_ret
+.Lsbs_bool_2:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL
+    jmp .Lse_ret
+.Lsbs_bool_3:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL
+    jmp .Lse_ret
+.Lsbs_chan_recv:
+    call .Lsbf_check_hosted
+    mov r15d, TY_OPT_BASE + TY_I64
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov eax, r15d
+    jmp .Lse_ret
+
+# sync.spawn(workerFn, arg: i64): i64 — safe compile-time checked OS thread spawn!
+.Lse_bi_sync_spawn:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_SYNC_SPAWN
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
+    jne .Lse_arity_err_bi
+    mov r13, qword ptr [r12 + NODE_OFF_A]   # arg0: workerFn ident
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
+    jne .Lse_fp_bad
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT] # arg1: i64 arg
+    mov eax, dword ptr [rax + NODE_OFF_TOK]
+    push rax
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call sema_find_fn
+    pop rcx
+    test rax, rax; js .Lse_fp_undef
+    cmp rax, 0x10000; jae .Lse_fp_undef
+    mov rdx, rax; shl rdx, FN_SHIFT; add rdx, qword ptr [rip + g_fns]
+    test dword ptr [rdx + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE
+    jnz .Lse_fp_bad
+    cmp dword ptr [rdx + FN_OFF_NPARAMS], 1; jne .Lse_fp_bad
+    cmp byte ptr [rdx + FN_OFF_PTYPES], TY_I64; jne .Lse_fp_bad
+    cmp dword ptr [rdx + FN_OFF_RET_TYPE], TY_I64; jne .Lse_fp_bad
+    inc dword ptr [rdx + FN_OFF_CALLED]
+    mov dword ptr [r12 + NODE_OFF_AUX], eax # worker fn_idx
+    mov qword ptr [r12 + NODE_OFF_A], r14   # replace arg list with arg1
+    mov qword ptr [r12 + NODE_OFF_B], 0
+    mov rdi, r14; call sema_expr
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
@@ -7040,6 +7280,31 @@ SEC_RELRO
     .quad .Lbi_net_ub;       .long BUILTIN_NET_UDP_BIND,   0
     .quad .Lbi_net_us;       .long BUILTIN_NET_UDP_SENDTO, 0
     .quad .Lbi_net_ur;       .long BUILTIN_NET_UDP_RECV,   0
+    .quad .Lbi_net_snb;      .long BUILTIN_NET_SET_NONBLOCK, 0
+    .quad .Lbi_net_epc;      .long BUILTIN_NET_EPOLL_CREATE, 0
+    .quad .Lbi_net_epa;      .long BUILTIN_NET_EPOLL_ADD,    0
+    .quad .Lbi_net_epm;      .long BUILTIN_NET_EPOLL_MOD,    0
+    .quad .Lbi_net_epd;      .long BUILTIN_NET_EPOLL_DEL,    0
+    .quad .Lbi_net_epw;      .long BUILTIN_NET_EPOLL_WAIT,   0
+    .quad 0, 0
+.Lbi_sync_tab:
+    .quad .Lbi_sync_sp;      .long BUILTIN_SYNC_SPAWN,       0
+    .quad .Lbi_sync_jn;      .long BUILTIN_SYNC_JOIN,        0
+    .quad .Lbi_sync_an;      .long BUILTIN_SYNC_ATOMIC_NEW,  0
+    .quad .Lbi_sync_al;      .long BUILTIN_SYNC_ATOMIC_LOAD, 0
+    .quad .Lbi_sync_as;      .long BUILTIN_SYNC_ATOMIC_STORE,0
+    .quad .Lbi_sync_aa;      .long BUILTIN_SYNC_ATOMIC_ADD,  0
+    .quad .Lbi_sync_ac;      .long BUILTIN_SYNC_ATOMIC_CAS,  0
+    .quad .Lbi_sync_af;      .long BUILTIN_SYNC_ATOMIC_FREE, 0
+    .quad .Lbi_sync_mn;      .long BUILTIN_SYNC_MUTEX_NEW,   0
+    .quad .Lbi_sync_ml;      .long BUILTIN_SYNC_MUTEX_LOCK,  0
+    .quad .Lbi_sync_mu;      .long BUILTIN_SYNC_MUTEX_UNLOCK,0
+    .quad .Lbi_sync_mf;      .long BUILTIN_SYNC_MUTEX_FREE,  0
+    .quad .Lbi_sync_cn;      .long BUILTIN_SYNC_CHAN_NEW,    0
+    .quad .Lbi_sync_cs;      .long BUILTIN_SYNC_CHAN_SEND,   0
+    .quad .Lbi_sync_cr;      .long BUILTIN_SYNC_CHAN_RECV,   0
+    .quad .Lbi_sync_cc;      .long BUILTIN_SYNC_CHAN_CLOSE,  0
+    .quad .Lbi_sync_cf;      .long BUILTIN_SYNC_CHAN_FREE,   0
     .quad 0, 0
 .Lbi_fs_tab:
     .quad .Lbi_fs_rf;        .long BUILTIN_FS_READ_FILE,   0
@@ -7074,6 +7339,29 @@ SEC_RELRO
     .quad 0, 0
 .Lbi_sqrt: .asciz "sqrt"
 .Lbi_abs:  .asciz "abs"
+.Lbi_net_snb:  .asciz "setNonBlocking"
+.Lbi_net_epc:  .asciz "epollCreate"
+.Lbi_net_epa:  .asciz "epollAdd"
+.Lbi_net_epm:  .asciz "epollMod"
+.Lbi_net_epd:  .asciz "epollDel"
+.Lbi_net_epw:  .asciz "epollWait"
+.Lbi_sync_sp:  .asciz "spawn"
+.Lbi_sync_jn:  .asciz "join"
+.Lbi_sync_an:  .asciz "atomicNew"
+.Lbi_sync_al:  .asciz "atomicLoad"
+.Lbi_sync_as:  .asciz "atomicStore"
+.Lbi_sync_aa:  .asciz "atomicAdd"
+.Lbi_sync_ac:  .asciz "atomicCas"
+.Lbi_sync_af:  .asciz "atomicFree"
+.Lbi_sync_mn:  .asciz "mutexNew"
+.Lbi_sync_ml:  .asciz "mutexLock"
+.Lbi_sync_mu:  .asciz "mutexUnlock"
+.Lbi_sync_mf:  .asciz "mutexFree"
+.Lbi_sync_cn:  .asciz "chanNew"
+.Lbi_sync_cs:  .asciz "chanSend"
+.Lbi_sync_cr:  .asciz "chanRecv"
+.Lbi_sync_cc:  .asciz "chanClose"
+.Lbi_sync_cf:  .asciz "chanFree"
 .balign 8
 .Lbi_math_tab:
     .quad .Lbi_sqrt; .long BUILTIN_MATH_SQRT, 0
