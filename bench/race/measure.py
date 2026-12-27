@@ -6,6 +6,7 @@ import os
 import platform
 import random
 import subprocess as sp
+import sys
 import time
 from pathlib import Path
 
@@ -34,6 +35,50 @@ def time_build(folder, e, cmd, prefix):
     return samples
 
 
+def peak_rss_kib(pid):
+    # A process can exit before the reader consumes the last buffered answers.
+    # Its status may disappear or survive briefly without memory accounting.
+    try:
+        lines = Path(f"/proc/{pid}/status").read_bytes().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == b"VmHWM:" and fields[2] == b"kB":
+            if fields[1].isdigit() and len(fields[1]) <= 20:
+                return int(fields[1])
+    return None
+
+
+def measure_compute(lang, command):
+    count = WARM + SAMPLES
+    total = len(kernels.TESTS) * count
+    ticks, answers, peaks = [], [], []
+    with sp.Popen(command, stdout=sp.PIPE, stderr=sp.STDOUT, bufsize=0) as proc:
+        if proc.stdout.readline().strip() != b"0":
+            raise ValueError(f"no start marker from {lang}")
+        ticks.append(time.monotonic_ns())
+        for i in range(total):
+            buf = proc.stdout.readline()
+            ticks.append(time.monotonic_ns())
+            answers.append(int(buf))
+            # Sample during warmup and after the final timed result. Reading
+            # procfs between timed answers would inflate the following sample.
+            if i % count == WARM - 2 or i == total - 1:
+                rss = peak_rss_kib(proc.pid)
+                if rss is not None:
+                    peaks.append(rss)
+        if proc.wait(timeout=10):
+            raise ValueError(f"{lang} failed")
+    if not peaks:
+        print(f"{lang} memory unavailable (no VmHWM sample)", file=sys.stderr)
+    measurements = [
+        [(ticks[j + 1] - ticks[j]) / 1e6 for j in range(i + WARM, i + count)]
+        for i in range(0, total, count)
+    ]
+    return measurements, answers, [max(peaks)] if peaks else []
+
+
 def cpu(out, core):
     out.mkdir(exist_ok=True, parents=True)
     os.chdir(out)
@@ -42,7 +87,6 @@ def cpu(out, core):
     order = LANGS.copy()
     rng.shuffle(order)
     results = {}
-    count = WARM + SAMPLES
     prefix = ["taskset", "-c", str(core)]
     reference = None
     for lang in order:
@@ -55,47 +99,30 @@ def cpu(out, core):
         launches = []
         allowed = os.sched_getaffinity(0)
         os.sched_setaffinity(0, {core})
-        for j in range(16):
-            start = time.monotonic_ns()
-            s = sp.check_output(run, timeout=None, stderr=sp.STDOUT)
-            dt = (time.monotonic_ns() - start) / 1e6
-            if s.strip() != b"42":
-                raise ValueError((lang, s))
-            if j:
-                launches.append(dt)
-        os.sched_setaffinity(0, allowed)
+        try:
+            for j in range(16):
+                start = time.monotonic_ns()
+                s = sp.check_output(run, timeout=None, stderr=sp.STDOUT)
+                dt = (time.monotonic_ns() - start) / 1e6
+                if s.strip() != b"42":
+                    raise ValueError((lang, s))
+                if j:
+                    launches.append(dt)
+        finally:
+            os.sched_setaffinity(0, allowed)
         file = tiny / {"java": "Race.class", "cs": "bin/race/Race.dll"}.get(e, "app")
         size = [file.stat().st_size] if cmd else []
         cmd, run = prepare(lang, folder, source(e))
         if cmd:
             sp.run(cmd, cwd=folder, stdout=sp.DEVNULL, check=True, timeout=120)
-        # Timestamp flushed, newline-terminated checksums in the reader. Ignore
-        # process launch and the first five results of each kernel.
-        ticks, answers = [], []
-        with sp.Popen([*prefix, *run], stdout=sp.PIPE, stderr=sp.STDOUT, bufsize=0) as proc:
-            if proc.stdout.readline().strip() != b"0":
-                raise ValueError(f"no start marker from {lang}")
-            ticks.append(time.monotonic_ns())
-            for i in range(len(kernels.TESTS) * count):
-                buf = proc.stdout.readline()
-                ticks.append(time.monotonic_ns())
-                answers.append(int(buf))
-                if i == len(kernels.TESTS) * count - 2:
-                    status = Path(f"/proc/{proc.pid}/status").read_text()
-                    rss = int(status.split("VmHWM:")[1].split()[0])
-            if proc.wait(timeout=10):
-                raise ValueError(f"{lang} failed")
+        measurements, answers, memory = measure_compute(lang, [*prefix, *run])
         if reference is None:
             reference = answers
         if answers != reference:
             raise ValueError(
                 (lang, [(i, x, y) for i, (x, y) in enumerate(zip(answers, reference)) if x != y][:5])
             )
-        measurements = [
-            [(ticks[j + 1] - ticks[j]) / 1e6 for j in range(i + WARM, i + count)]
-            for i in range(0, len(answers), count)
-        ]
-        results[lang] = measurements + [launches, [rss], size, builds]
+        results[lang] = measurements + [launches, memory, size, builds]
         save(out / "compute.json", results)
     save(out / "checksums.json", reference)
     versions = {}

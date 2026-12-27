@@ -35,7 +35,7 @@ def measure_rss_kib(cmd: list[str]) -> int:
             stderr=subprocess.DEVNULL,
             check=False,
         )
-        txt = Path(tpath).read_text().strip()
+        txt = Path(tpath).read_bytes().strip()
         for line in reversed(txt.splitlines()):
             if line.strip().isdigit():
                 return int(line.strip())
@@ -66,11 +66,11 @@ def compile_cmd(cmd: list[str]) -> float:
 
 def read_vmhwm_kib(pid: int) -> int:
     try:
-        text = Path(f"/proc/{pid}/status").read_text()
-        m = re.search(r"^VmHWM:\s+(\d+)\s+kB", text, re.M)
+        text = Path(f"/proc/{pid}/status").read_bytes()
+        m = re.search(rb"^VmHWM:\s+(\d+)\s+kB", text, re.M)
         if m:
             return int(m.group(1))
-        m = re.search(r"^VmRSS:\s+(\d+)\s+kB", text, re.M)
+        m = re.search(rb"^VmRSS:\s+(\d+)\s+kB", text, re.M)
         if m:
             return int(m.group(1))
     except OSError:

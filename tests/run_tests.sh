@@ -114,6 +114,12 @@ else
     fail "CLI --single-core build failed (size=$SIZE, out=$OUT, run=$RUN_OUT)"
 fi
 
+if python3 "$ROOT/tests/cli/bench_memory.py"; then
+    ok "Benchmark measurements survive missing process memory statistics"
+else
+    fail "Benchmark memory sampling"
+fi
+
 # 7. Cargo-style workflow: luma new, luma build, luma build --release, luma run, luma check
 if python3 "$ROOT/tests/cli/build_safety.py" "$LUMA"; then
     ok "build and new preserve existing projects, source files and output aliases"
