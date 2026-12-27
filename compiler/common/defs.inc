@@ -236,6 +236,8 @@
 .equ TOK_TPL_HEAD,          92   # `prefix${
 .equ TOK_TPL_MID,           93   # }middle${
 .equ TOK_TPL_TAIL,          94   # }suffix`
+.equ TOK_FAT_ARROW,         95   # =>
+.equ TOK_PIPE_GT,           96   # |>
 
 # --- Token Struct (32 bytes = 1 << 5) ---
 .equ TOK_OFF_KIND,          0
@@ -275,7 +277,8 @@
 .equ TY_OPT_BASE,           80   # T?           optional scalar (80..95, 16 bytes: tag + val)
 .equ TY_RES_BASE,           96   # Result<T, E> (96..127, up to 32 distinct instantiations)
 .equ TY_STRUCT_BASE,        128  # struct types (128..191, up to 64 structs)
-.equ TY_ENUM_BASE,          192  # enum types   (192..253, up to 62 enums)
+.equ TY_ENUM_BASE,          192  # enum types   (192..223, up to 32 enums)
+.equ TY_FN_BASE,            224  # closure/fn types (224..253, up to 30 distinct signatures; 16B: fn_ptr+env_ptr)
 .equ VMETA_BYREF,           0x80000000 # g_var_meta bit 31: aggregate param passed as pointer
 .equ TY_TPARAM_FLAG,        0x40000000 # generic type parameter placeholder: bit30 | (wrap<<8) | idx(0..3)
 
@@ -288,8 +291,17 @@
 .equ RES_SIZE,              16
 .equ RES_SHIFT,             4
 
-# --- Enum & Struct Table Constants ---
-.equ ENUM_MAX,              62
+# --- Enum, Struct & Function Type Table Constants ---
+.equ ENUM_MAX,              32
+.equ FNTYPE_MAX,            30
+.equ FNTYPE_OFF_NPARAMS,    0    # u8: 0..4
+.equ FNTYPE_OFF_RET,        1    # u8: return type_id
+.equ FNTYPE_OFF_PTYPES,     2    # 6 x u8 param type_ids
+.equ FNTYPE_SIZE,           16
+.equ FNTYPE_SHIFT,          4
+.equ CAP_MAX,               128
+.equ CAP_ENTRY_SIZE,        160  # { count(4), env_bytes(4), pad(8), var_ids[8](32), var_tys[8](32), offs[8](32), defs[8](32) }
+.equ FLAG_CLOSURE_EXPR,     1    # NODE_CLOSURE flag: B is single expression (not block)
 .equ ENUM_OFF_NAME_PTR,     0
 .equ ENUM_OFF_NAME_LEN,     8
 .equ ENUM_OFF_DEF_TOK,      12
@@ -355,6 +367,7 @@
 .equ FLAG_FN_STR_INDEX,     262144 # string subscript or loop length read
 .equ FLAG_TEST,             131072 # FnSym/NODE_FN flag: @test unit test function
 .equ FLAG_GENERIC,          524288 # NODE_FN flag: generic function template (monomorphized on call)
+.equ FLAG_FN_CHECKED,       1048576 # FnSym flag: synthesized lambda already Pass-2 checked
 .equ FN_MUT_SHIFT,          24    # FnSym flags bits 24..31: mut-param bitmask for params 0..7
 .equ FLAG_UNWRAP_OPT,       16384 # NODE_IDENT flag: narrowed T? variable (load [ptr + 8])
 .equ FLAG_CASE_ENUM,        1     # NODE_CASE flag: enum variant pattern (vs scalar literal)
@@ -406,6 +419,9 @@
 .equ NODE_TRY_OP,           43   # A = Result expr, TYPE = ok_ty, AUX = err_ty, EXTRA = res_ty, SYM = 0(fn)/1(try)
 .equ NODE_OPT_UNWRAP,       44   # SYM = narrowed T? var_id, TYPE = inner T (loads [opt_ptr + 8])
 .equ NODE_METHOD,           45   # TOK = method tok, A = receiver expr, B = arg list/-1, EXTRA = argc, SYM = BUILTIN_*
+.equ NODE_CLOSURE,          46   # A=params/-1, B=body, C=ret_ty, D=temp slot var_id, EXTRA=nparams, SYM=fn_idx, AUX=cap_id+1
+.equ NODE_CALL_IND,         47   # A=callee expr, B=arg list/-1, C=fn_ty, D=sret temp slot, EXTRA=argc
+.equ NODE_CAP_LOAD,         48   # EXTRA=byte offset in __env (param 0), TYPE=captured type
 
 # --- Node Struct (64 bytes = 1 << 6) ---
 .equ NODE_OFF_KIND,         0

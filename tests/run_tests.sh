@@ -3178,5 +3178,47 @@ else
     fail "Non-blocking epoll networking test failed"
 fi
 
+# Functional programming compile-time memory safety & formatter checks
+FP_OK=1
+cat << 'EOF' > "$TMP/fp_mut_cap.lm"
+function main(): i64 { let x = 1; const f = (y: i64) => { x = y; return x; }; return f(2); }
+EOF
+"$LUMA" check "$TMP/fp_mut_cap.lm" >"$TMP/fp_mut_cap.err" 2>&1 && FP_OK=0
+grep -q "E0201" "$TMP/fp_mut_cap.err" || FP_OK=0
+
+cat << 'EOF' > "$TMP/fp_vec_cap.lm"
+function main(): i64 { let v: Vec<i64> = Vec<i64>.new(); v.push(1); const f = (i: i64) => v[i]; return f(0); }
+EOF
+"$LUMA" check "$TMP/fp_vec_cap.lm" >"$TMP/fp_vec_cap.err" 2>&1 && FP_OK=0
+grep -q "E0401" "$TMP/fp_vec_cap.err" || FP_OK=0
+
+cat << 'EOF' > "$TMP/fp_slice_cap.lm"
+function bad(xs: readonly i64[]): (i64) => i64 { return (i) => xs[i]; }
+function main(): i64 { return 0; }
+EOF
+"$LUMA" check "$TMP/fp_slice_cap.lm" >"$TMP/fp_slice_cap.err" 2>&1 && FP_OK=0
+grep -q "E0401" "$TMP/fp_slice_cap.err" || FP_OK=0
+
+cat << 'EOF' > "$TMP/fp_arity.lm"
+function main(): i64 { const f = (x: i64) => x + 1; return f(1, 2); }
+EOF
+"$LUMA" check "$TMP/fp_arity.lm" >"$TMP/fp_arity.err" 2>&1 && FP_OK=0
+grep -q "E0303" "$TMP/fp_arity.err" || FP_OK=0
+
+cat << 'EOF' > "$TMP/fp_unsafe_cap.lm"
+function main(): i64 { unsafe let s = 7; const f = () => s; return f(); }
+EOF
+"$LUMA" check "$TMP/fp_unsafe_cap.lm" >"$TMP/fp_unsafe_cap.err" 2>&1 && FP_OK=0
+grep -q "E0101" "$TMP/fp_unsafe_cap.err" || FP_OK=0
+
+FP_FMT="$(printf 'const f=(x:i64)=>x+2;const y=5|>f;\n' | "$LUMA" fmt --stdin 2>&1)" || FP_OK=0
+[ "$FP_FMT" = 'const f = (x: i64) => x + 2; const y = 5 |> f;' ] || FP_OK=0
+
+if [ "$FP_OK" -eq 1 ]; then
+    ok "Functional programming safety checks (E0201 mut-capture, E0401 Vec/slice capture, E0303 arity, E0101 unsafe capture, luma fmt => & |>)"
+else
+    fail "Functional programming safety/formatter check failed (fmt=$FP_FMT)"
+fi
+
 printf "\nSummary: %d passed, %d failed in %ds\n" "$PASS" "$FAIL" "$SECONDS"
 [ "$FAIL" -eq 0 ]

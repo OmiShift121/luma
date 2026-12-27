@@ -1,0 +1,162 @@
+struct Point {
+    x: i64,
+    y: i64
+}
+
+struct Handler {
+    transform: (i64) => i64,
+    bias: i64
+
+    function run(self, v: i64, post: (i64) => i64): i64 {
+        return post(self.transform(v) + self.bias);
+    }
+}
+
+function double(x: i64): i64 {
+    return x * 2;
+}
+
+function inc(x: i64): i64 {
+    return x + 1;
+}
+
+function add(a: i64, b: i64): i64 {
+    return a + b;
+}
+
+function apply(v: i64, f: (i64) => i64): i64 {
+    return f(v);
+}
+
+function applyF64(v: f64, f: (f64) => f64): f64 {
+    return f(v);
+}
+
+function compose(f: (i64) => i64, g: (i64) => i64): (i64) => i64 {
+    return (x) => f(g(x));
+}
+
+function makeAdder(n: i64): (i64) => i64 {
+    return (x) => x + n;
+}
+
+function makeScaler(k: f64): (f64) => f64 {
+    return (x) => x * k;
+}
+
+function makeGreeter(prefix: str): (str) => str {
+    return (name) => prefix + name + "!";
+}
+
+function main(): i64 {
+    // 1. First-class named functions & composition
+    const f = double;
+    println(f(7));
+    println(apply(5, double));
+    println(apply(5, (x) => x * 3));
+    const incThenDouble = compose(double, inc);
+    const doubleThenInc = compose(inc, double);
+    println(incThenDouble(5));
+    println(doubleThenInc(5));
+
+    // 2. Arrow lambdas: annotated, inferred, block body, 0-arg, mutable fn var
+    const sq = (x: i64) => x * x;
+    println(sq(6));
+    const cube: (i64) => i64 = (x) => x * x * x;
+    println(cube(3));
+    const clamp = (x: i64, lo: i64, hi: i64) => {
+        if (x < lo) { return lo; }
+        if (x > hi) { return hi; }
+        return x;
+    };
+    println(clamp(-5, 0, 10));
+    println(clamp(42, 0, 10));
+    const answer = () => 42;
+    println(answer());
+    let op: (i64) => i64 = (x) => x + 1;
+    op = (x) => x * 10;
+    println(op(4));
+
+    // 3. Float f64 & str closures (tests ARM64 AAPCS64 d0..d3 + str capture)
+    const times25 = makeScaler(2.5);
+    println(times25(4.0) as i64);
+    println((applyF64(3.0, (v) => v + 1.5) * 10.0) as i64);
+    const greet = makeGreeter("Hi, ");
+    println(greet("Luma"));
+
+    // 4. Currying, multi-level nesting, struct capture & snapshot isolation
+    println(makeAdder(10)(5));
+    const add3 = (a: i64) => (b: i64) => (c: i64) => a + b + c;
+    println(add3(10)(20)(12));
+
+    const pt = Point { x: 3, y: 4 };
+    const k = 10;
+    const scorePt = (bonus: i64) => pt.x * k + pt.y + bonus;
+    println(scorePt(8));
+
+    let base = 100;
+    const snap = (x: i64) => base + x;
+    base = 999;
+    println(snap(5));
+
+    // 5. Closures in struct fields & struct methods
+    const h = Handler { transform: (x) => x * 3, bias: 7 };
+    println(h.transform(10));
+    println(h.run(10, (x) => x + 5));
+
+    // 6. Pipe operator |>
+    println(5 |> inc |> double);
+    println(10 |> add(5) |> double);
+    println(7 |> (v) => v * 3 |> (v) => v + 1);
+
+    // 7. Chainable collection combinators on Vec<T> & fixed arrays
+    let xs: Vec<i64> = Vec<i64>.new();
+    for (let i of 1..=6) {
+        xs.push(i);
+    }
+    const evenSqSum = xs
+        .filter((x) => x % 2 == 0)
+        .map((x) => x * x)
+        .reduce(0, (acc, x) => acc + x);
+    println(evenSqSum);
+
+    const fact = xs.fold(1, (acc, x) => acc * x);
+    println(fact);
+
+    const joined = xs
+        .filter((x) => x <= 3)
+        .map((x) => x.toString())
+        .reduce("", (acc, s) => acc + s);
+    println(joined);
+
+    println(xs.any((x) => x > 5));
+    println(xs.any((x) => x > 99));
+    println(xs.all((x) => x > 0));
+    println(xs.all((x) => x < 5));
+    println(xs.find((x) => x > 3).unwrapOr(-1));
+    println(xs.find((x) => x > 99).unwrapOr(-1));
+
+    const arr = [1, 2, 3, 4, 5];
+    const arrSum = arr.map(double).filter((x) => x >= 6).reduce(0, add);
+    println(arrSum);
+
+    // forEach prints elements of a small array
+    const small = [7, 8];
+    small.forEach((x) => println(x));
+
+    // 8. Optional T? combinators (.map, .unwrapOr)
+    const someVal: i64? = 21;
+    const noneVal: i64? = null;
+    println(someVal.map((x) => x * 2).unwrapOr(0));
+    println(noneVal.map((x) => x * 2).unwrapOr(-7));
+    println(xs.find((x) => x == 4).map((x) => x * 10).unwrapOr(0));
+
+    // 9. Loop-scoped non-escaping capturing closures (50,000 iterations)
+    let total = 0;
+    for (let i of 1..=50000) {
+        const step = (x: i64) => x + i;
+        total += step(0);
+    }
+    println(total);
+    return 0;
+}

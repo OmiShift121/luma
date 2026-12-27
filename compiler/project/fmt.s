@@ -319,7 +319,9 @@ luma_format_source:
     cmp eax, '^'; je .Lfmt_spaced2
 32: cmp eax, 38; jne 33f; cmp edx, 38; je .Lfmt_spaced2 # '&&'
 33: cmp eax, 124; jne 34f; cmp edx, 124; je .Lfmt_spaced2 # '||'
-34: cmp eax, 63; jne 35f; cmp edx, 63; je .Lfmt_spaced2 # '??'
+34: cmp eax, 63; jne 341f; cmp edx, 63; je .Lfmt_spaced2 # '??'
+341: cmp eax, 61; jne 342f; cmp edx, 62; je .Lfmt_spaced2 # '=>'
+342: cmp eax, 124; jne 35f; cmp edx, 62; je .Lfmt_spaced2 # '|>'
 35: cmp edx, 37                             # '+%' '-%' '*%'
     jne 36f
     cmp eax, 43; je .Lfmt_spaced2

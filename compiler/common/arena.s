@@ -121,6 +121,14 @@ g_sfield_count: .quad 0
 g_results:      .space RES_MAX * RES_SIZE
 .global g_result_count
 g_result_count: .quad 0
+.global g_fntypes
+g_fntypes:      .space FNTYPE_MAX * FNTYPE_SIZE
+.global g_fntype_count
+g_fntype_count: .quad 0
+.global g_captures
+g_captures:     .space CAP_MAX * CAP_ENTRY_SIZE
+.global g_capture_count
+g_capture_count:.quad 0
 
 SEC_TEXT
 
@@ -220,6 +228,8 @@ arena_reset:
     mov qword ptr [rip + g_os_used], rax
     mov qword ptr [rip + g_cur_fn_tok], rax
     mov qword ptr [rip + g_enum_count], rax
+    mov qword ptr [rip + g_fntype_count], rax
+    mov qword ptr [rip + g_capture_count], rax
     mov qword ptr [rip + g_evar_count], rax
     mov qword ptr [rip + g_struct_count], rax
     mov qword ptr [rip + g_sfield_count], rax
@@ -245,6 +255,8 @@ ty_agg_size:
     jb .Ltas_opt
     cmp ecx, TY_STRUCT_BASE
     jb .Ltas_res
+    cmp ecx, TY_FN_BASE
+    jae .Ltas_opt                           # closure/fn value = 16 bytes { fn_ptr, env_ptr }
     cmp ecx, TY_ENUM_BASE
     jae .Ltas_enum
     sub ecx, TY_STRUCT_BASE
@@ -339,6 +351,61 @@ result_intern:
     jmp 9f
 8:  mov eax, -1
 9:  pop r13
+    pop r12
+    pop rbx
+    ret
+
+# fntype_intern(edi=nparams(0..4), esi=ret_ty, rdx=ptypes_u8_ptr) -> eax (TY_FN_BASE + fid, or -1)
+.global fntype_intern
+fntype_intern:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, edi
+    mov r13d, esi
+    mov r14, rdx
+    xor ebx, ebx
+1:  cmp rbx, qword ptr [rip + g_fntype_count]
+    jae 2f
+    mov rax, rbx
+    shl rax, FNTYPE_SHIFT
+    lea rcx, [rip + g_fntypes]
+    add rcx, rax
+    movzx eax, byte ptr [rcx + FNTYPE_OFF_NPARAMS]
+    cmp eax, r12d; jne 3f
+    movzx eax, byte ptr [rcx + FNTYPE_OFF_RET]
+    cmp eax, r13d; jne 3f
+    xor r8d, r8d
+11: cmp r8d, r12d; jae 4f
+    movzx eax, byte ptr [rcx + FNTYPE_OFF_PTYPES + r8]
+    cmp al, byte ptr [r14 + r8]; jne 3f
+    inc r8d
+    jmp 11b
+3:  inc rbx
+    jmp 1b
+4:  lea eax, [ebx + TY_FN_BASE]
+    jmp 9f
+2:  cmp rbx, FNTYPE_MAX
+    jae 8f
+    inc qword ptr [rip + g_fntype_count]
+    mov rax, rbx
+    shl rax, FNTYPE_SHIFT
+    lea rcx, [rip + g_fntypes]
+    add rcx, rax
+    mov byte ptr [rcx + FNTYPE_OFF_NPARAMS], r12b
+    mov byte ptr [rcx + FNTYPE_OFF_RET], r13b
+    xor r8d, r8d
+21: cmp r8d, r12d; jae 22f
+    mov al, byte ptr [r14 + r8]
+    mov byte ptr [rcx + FNTYPE_OFF_PTYPES + r8], al
+    inc r8d
+    jmp 21b
+22: lea eax, [ebx + TY_FN_BASE]
+    jmp 9f
+8:  mov eax, -1
+9:  pop r14
+    pop r13
     pop r12
     pop rbx
     ret

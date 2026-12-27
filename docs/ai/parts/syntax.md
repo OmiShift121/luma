@@ -165,8 +165,14 @@ function fib(n: i64): i64 {
 - At most 6 argument registers for Luma functions (a slice uses two, `E0304` otherwise); `extern "C"` declarations support up to 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file; `export function` lets other files `import` them (see [modules.md](modules.md)), and `export "C" function` / `export function` emits `STB_GLOBAL` symbols when building `.o` with `--obj` or `--target linux-kernel`.
-- **Not supported:** default parameters, closures.
+- **Not supported:** default parameters.
 - **Supported in v0.9.0:**
+  - **Functional programming (x86_64 & ARM64):**
+    - First-class function/closure types `(T1, T2) => R`, `() => R`, and nested `(i64) => (i64) => i64` (works in variables, params, returns, struct fields, and `Result<Fn, E>`).
+    - Arrow lambdas `(x) => x * 2` and block bodies `(x: i64): i64 => { ... }` with bidirectional parameter and return type inference, plus first-class named function values (`apply(5, double)`).
+    - **Safe by-value capturing closures:** captured outer variables are snapshotted into an immutable heap environment (never dangling on return/currying; automatically reclaimed per iteration for non-escaping closures inside loops). Mutating a captured variable is rejected with `E0201`, and capturing owned containers (`Vec`/`Map`/`Set`/`StringBuilder`) or borrowed slices/arrays is rejected with `E0401` to prevent UAF/double-free.
+    - **Pipe operator `|>`:** `x |> f |> g`, `x |> add(10)`, and `x |> (v) => v * 3` (left-associative).
+    - **Chainable combinators:** `.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find` on `Vec<T>`, slices, and fixed arrays, plus `T?.map` and `T?.unwrapOr` on optionals.
   - **Template / format strings:** `` `hello ${name}, sum=${a + b}` `` (nested templates, expressions, `\${` / `` \` `` escapes, and custom struct `toString(self): str`).
   - **Struct methods & `impl` blocks:** inline `function m(self, ...)` / `function m(mut self, ...)` inside `struct Name { ... }`, standalone `impl Name { ... }`, and static associated methods `Name.make(...)`. Calling a `mut self` method on a `const` struct fails with `E0201`.
   - **Monomorphized generics:** generic functions `function maxOf<T>(a: T, b: T): T` (explicit `maxOf<i64>(a, b)` or inferred `maxOf(a, b)`) and generic structs `struct Pair<A, B> { first: A, second: B }` (including nested `Box<Pair<i64, str>>`).

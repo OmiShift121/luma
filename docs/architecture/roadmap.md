@@ -120,6 +120,7 @@ function main() {
 | | Owned `Vec<T>`, `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 | — |
 | | Structs (C-ABI + `@packed` + nested + `mut` params + inline/`impl` methods + `self`/`mut self` + custom `toString()`) | ✅ v0.3.0 / v0.4.0 / v0.9.0 | — |
 | | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` with explicit/inferred type args) | ✅ v0.9.0 | trait bounds |
+| | Functional programming: first-class `(T) => R` closures, arrow lambdas, safe by-value captures, currying, pipe `\|>`, collection & optional combinators (`.map`/`.filter`/`.reduce`/`.fold`/`.forEach`/`.any`/`.all`/`.find`/`T?.map`/`T?.unwrapOr`) | ✅ v0.9.0 (x86_64 & ARM64) | — |
 | | UTF-8 strings (`len`, `==`, `+`, template strings `` `...${expr}...` ``, `s[i]`, `slice`, `split`, `trim`, `replace`, `toUpper`/`toLower`, `startsWith`/`endsWith`/`contains`/`indexOf`, scoped loop reclamation) | ✅ v0.4.0–v0.9.0 | — |
 | | Enums with data + exhaustive `switch` | ✅ v0.3.0 | — |
 | | No implicit null (`T?` + narrowing + `??`) | ✅ v0.3.1 | — |
@@ -157,8 +158,8 @@ flowchart LR
     D --> E["v0.6 Map/Set, --lib, Inline ASM & MCUs (done)"]
     E --> F["v0.7 32-bit Targets, Win64 Host & Self-Hosted Compilers (done)"]
     F --> G["v0.8 Windows ARM64/ARM32, UEFI Runtime, Extended fs/os & 12 Compiler Hosts (done)"]
-    G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Template Strings, Methods, Generics, Sync & Epoll (done)"]
-    H --> I["v1.0 Closures, Cross-OS Sync, Package Registry & Full LSP"]
+    G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Templates, Methods, Generics, Functional Programming, Sync & Epoll (done)"]
+    H --> I["v1.0 Cross-OS Sync, Package Registry & Full LSP"]
 ```
 
 | Version | Scope |
@@ -174,7 +175,7 @@ flowchart LR
 | **v0.6.0 Map/Set, `--lib`, inline ASM & MCUs** ✅ released | owned `Map<K, V>` and `Set<T>` with deterministic auto-drop, `str` ergonomics (`.trim()`, `.replace()`, `.toUpper()`, `.toLower()`), native shared library emission (`luma build --lib` -> `.so`), inline `unsafe { asm("..."); }` across x86_64/kernel/ARM64/RISC-V/Cortex-M, Windows WinSock2 (`ws2_32.dll` IAT for `"net"`), native RISC-V 32 (`riscv32`, RV32IM static ELF32), native ARM Cortex-M Thumb-2 + RP2040 UF2 (`arm-cortex-m` / `pico`, verified live on QEMU Cortex-M3 UART0), and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.6.0 |
 | **v0.7.0 32-bit targets, Win64 host & all-platform native compilers** ✅ released | binary I/O (`fs.readBytes`, `fs.writeBytes`, `fs.writeExec`, `os.argStr`) + Windows >4 KB stack probes across all backends; native 32-bit x86 Linux (`linux-x86` ELF32, verified live on `qemu-i386`) and 32-bit Windows (`windows-x86` PE32 `.exe` with 32-bit `kernel32.dll` IAT); native 32-bit ARMv7-A Linux (`linux-arm32` ELF32 EABI5, verified live on `qemu-arm`); Windows x64 host shim (`compiler/common/sys_win64.s`, `-lkernel32` only); self-hosted multi-target Luma compiler (`compiler_selfhost/`) cross-compiled via `make dist-compilers` into standalone native compiler binaries for all 10 64-bit & 32-bit Linux/macOS/Windows hosts (`build/dist/`, 128–347 KB each, verified live across all 6 QEMU/native architectures + cryptographic SHA-256 macOS signing); and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.7.0 |
 | **v0.8.0 Windows ARM64/ARM32, UEFI runtime, extended `fs`/`os` & 12 compiler hosts** ✅ released | native Windows ARM64 (`windows-arm64`, PE32+ `0xAA64`, 30 `kernel32.dll` imports, >4 KB stack guard probe) and Windows ARM32 (`windows-arm32`, PE32 `0x01C4` ARMNT 100% Thumb-2, hardware `sdiv`/`mls`, verified live on `qemu-arm`); full `"uefi"` bootloader/runtime APIs for `uefi` x86_64 and `uefi-arm64` (console, GOP framebuffer, FS/volume I/O, memory map, ACPI/SMBIOS, ExitBootServices, timers); extended `"fs"` (`mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) and `"os"` (`pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`); upgraded self-hosted compiler (`compiler_selfhost/`) with 56 KB/64 KB buffers, direct `luma <file.lm>` / `luma run` / `luma new` / `luma build` (`luma.toml`), multi-file builds, bounds-checked arrays/slices, structs, `switch`, `as` casts, strings, `windows-arm64`/`windows-arm32` codegen, Stage-2 -> Stage-3 native bootstrap verification, and all **12** standalone native host binaries (`build/dist/`); Docker wrapper removed; and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 |
-| **v0.9 Concurrency, generics & LSP** | explicit threads/channels/atomics, user-defined generics, closures, remote package registry, full LSP server, Xtensa (ESP32) |
+| **v0.9 Concurrency, generics & functional programming** | explicit threads/channels/atomics (`"sync"`), non-blocking `epoll`, user-defined monomorphized generics, struct methods/`impl`, template strings, first-class closures/lambdas/pipe/combinators (done); remote package registry, full LSP server, Xtensa (ESP32) planned |
 
 > [!WARNING]
 > Everything has to be written in x86_64 assembly. Floats (SSE codegen), generics for `Vec<T>`/`Result<T, E>`, ownership checking and an LSP server are each large pieces of assembly work. This roadmap covers many months of work, not days.

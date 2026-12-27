@@ -9650,7 +9650,14 @@ cg_lstr_walk:
     cmp edx, BUILTIN_SB_TO_STR; jne .Llsw_kids
 31: mov qword ptr [rip + cg_lstr_has_alloc], 1
     jmp .Llsw_kids
-4:  cmp eax, NODE_CALL; jne .Llsw_kids
+4:  cmp eax, NODE_CLOSURE; jne 40f
+    cmp dword ptr [r12 + NODE_OFF_AUX], 0; je .Llsw_kids
+    mov qword ptr [rip + cg_lstr_has_alloc], 1
+    jmp .Llsw_kids
+40: cmp eax, NODE_CALL_IND; jne 401f
+    mov qword ptr [rip + cg_lstr_has_alloc], 1
+    jmp .Llsw_kids
+401: cmp eax, NODE_CALL; jne .Llsw_kids
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
     cmp edx, BUILTIN_FS_READ_FILE; je 41f
     cmp edx, BUILTIN_FS_READ_LINE; je 41f
@@ -9730,7 +9737,10 @@ cg_lstr_walk:
     lea rcx, [rip + cg_lstr_local]
     cmp byte ptr [rcx + rdx], 0; je .Llsw_bad
     jmp .Llsw_kids
-25: cmp eax, NODE_CALL; jne .Llsw_kids
+25: cmp eax, NODE_CALL_IND; jne 250f
+    cmp qword ptr [rip + cg_prog_has_unsafe], 0; jne .Llsw_bad
+    jmp .Llsw_kids
+250: cmp eax, NODE_CALL; jne .Llsw_kids
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
     cmp edx, 0x10000; jb 251f
     cmp edx, BUILTIN_ADDR_OF; je .Llsw_bad
@@ -9765,6 +9775,7 @@ cg_lstr_walk:
     cmp eax, NODE_ENUM_VAL; je .Llsw_list_a
     cmp eax, NODE_CALL; je .Llsw_list_a
     cmp eax, NODE_METHOD; je .Llsw_meth
+    cmp eax, NODE_CALL_IND; je .Llsw_meth
     cmp eax, NODE_SWITCH; je .Llsw_sw
     cmp eax, NODE_IF; je .Llsw_abc
     cmp eax, NODE_FOR; je .Llsw_abcd
@@ -10382,6 +10393,15 @@ cg_node_has_call:
     je .Lnhc_ab
     cmp eax, NODE_METHOD
     je .Lnhc_yes
+    cmp eax, NODE_CALL_IND
+    je .Lnhc_yes
+    cmp eax, NODE_CLOSURE
+    jne 201f
+    cmp dword ptr [r12 + NODE_OFF_AUX], 0
+    jne .Lnhc_yes
+    xor eax, eax
+    jmp .Lnhc_ret
+201:
     cmp eax, NODE_BINARY
     jne 21f
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR
@@ -10592,6 +10612,8 @@ cg_mark_subtree_cl:
     je .Lmsc_sym_only
     cmp eax, NODE_OPT_UNWRAP
     je .Lmsc_sym_only
+    cmp eax, NODE_CAP_LOAD
+    je .Lmsc_sym_only
     cmp eax, NODE_LEN
     je .Lmsc_sym_only
     cmp eax, NODE_LET
@@ -10636,6 +10658,10 @@ cg_mark_subtree_cl:
     je .Lmsc_sym_ab
     cmp eax, NODE_METHOD
     je .Lmsc_method
+    cmp eax, NODE_CALL_IND
+    je .Lmsc_method
+    cmp eax, NODE_CLOSURE
+    je .Lmsc_closure
     cmp eax, NODE_RETURN
     je .Lmsc_a
     cmp eax, NODE_EXPR_STMT
@@ -10661,6 +10687,21 @@ cg_mark_subtree_cl:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_mark_var_cl
     jmp .Lmsc_ret
+.Lmsc_closure:
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    test eax, eax
+    jz .Lmsc_ret
+    dec eax
+    imul rbx, rax, CAP_ENTRY_SIZE
+    lea rcx, [rip + g_captures]
+    add rbx, rcx
+    xor r12d, r12d
+1:  cmp r12d, dword ptr [rbx + 0]
+    jae .Lmsc_ret
+    mov edi, dword ptr [rbx + 16 + r12 * 4]
+    call cg_mark_var_cl
+    inc r12d
+    jmp 1b
 .Lmsc_sym_a:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_mark_var_cl
@@ -10989,6 +11030,7 @@ cg_mark_var_reads:
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
     cmp eax, NODE_IDENT;        je .Lmvr_sym
     cmp eax, NODE_OPT_UNWRAP;   je .Lmvr_sym
+    cmp eax, NODE_CAP_LOAD;     je .Lmvr_sym
     cmp eax, NODE_LEN;          je .Lmvr_sym2
     cmp eax, NODE_INDEX;        je .Lmvr_idx
     cmp eax, NODE_INDEX_ASSIGN; je .Lmvr_idxa
@@ -11020,12 +11062,35 @@ cg_mark_var_reads:
     cmp eax, NODE_TRY;          je .Lmvr_ab
     cmp eax, NODE_COALESCE;     je .Lmvr_coalesce
     cmp eax, NODE_METHOD;       je .Lmvr_method
+    cmp eax, NODE_CALL_IND;     je .Lmvr_method
+    cmp eax, NODE_CLOSURE;      je .Lmvr_closure
     cmp eax, NODE_IF;           je .Lmvr_abc
     jmp .Lmvr_ret
 .Lmvr_binary:
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR; jne .Lmvr_ab
     inc qword ptr [rip + cg_body_calls]     # string comparison/concatenation helper
     jmp .Lmvr_ab
+.Lmvr_closure:
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    test eax, eax
+    jz .Lmvr_ret
+    inc qword ptr [rip + cg_body_calls]     # HELPER_STR_ALLOC call
+    dec eax
+    imul rbx, rax, CAP_ENTRY_SIZE
+    lea rcx, [rip + g_captures]
+    add rbx, rcx
+    xor r12d, r12d
+1:  cmp r12d, dword ptr [rbx + 0]
+    jae .Lmvr_ret
+    mov eax, dword ptr [rbx + 16 + r12 * 4]
+    cmp eax, CG_MAX_VARS; jae 2f
+    lea rcx, [rip + cg_read_buf]; mov dword ptr [rcx + rax * 4], 0
+    lea rcx, [rip + cg_wrap_buf]; mov dword ptr [rcx + rax * 4], 0
+    lea rcx, [rip + cg_case_buf]; mov dword ptr [rcx + rax * 4], 0
+    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    call .Lmvr_add_w
+2:  inc r12d
+    jmp 1b
 .Lmvr_sym:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
@@ -19453,6 +19518,9 @@ cg_emit_expr:
     cmp eax, NODE_RES_ERR; je .Lce_res_ctor
     cmp eax, NODE_TRY_OP; je .Lce_try_op
     cmp eax, NODE_METHOD; je .Lce_method
+    cmp eax, NODE_CLOSURE; je .Lce_closure
+    cmp eax, NODE_CAP_LOAD; je .Lce_cap_load
+    cmp eax, NODE_CALL_IND; je .Lce_call_ind
     jmp .Lce_ret
 
 .Lce_index:
@@ -19970,6 +20038,179 @@ cg_emit_expr:
 2:  # mov rax, qword ptr [rax + 8] (48 8B 40 08)
     mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8
     mov edi, 0x40; call emit_u8; mov edi, 0x08; call emit_u8
+    jmp .Lce_ret
+
+# --- Closure Construction (`NODE_CLOSURE`: 16B `{ fn_ptr, env_ptr }`) ---
+.Lce_closure:
+    mov rdi, qword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov r13d, eax                           # negative [rbp + r13d] offset of 16B closure slot
+    # lea rax, [rip + target_fn] (PATCH_CALL_FN)
+    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x05; call emit_u8
+    mov rbx, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, ebx
+    mov esi, PATCH_CALL_FN
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    xor ecx, ecx
+    call patch_add
+    # mov qword ptr [rbp + r13d], rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
+    mov edi, r13d; call emit_u32
+
+    mov r14d, dword ptr [r12 + NODE_OFF_AUX]
+    test r14d, r14d
+    jnz .Lce_cl_capturing
+    # Non-capturing: mov qword ptr [rbp + r13d + 8], 0
+    mov edi, 0x48; call emit_u8; mov edi, 0xC7; call emit_u8; mov edi, 0x85; call emit_u8
+    lea edi, [r13d + 8]; call emit_u32
+    xor edi, edi; call emit_u32
+    jmp .Lce_cl_ret
+
+.Lce_cl_capturing:
+    dec r14d
+    imul r15, r14, CAP_ENTRY_SIZE
+    lea rax, [rip + g_captures]
+    add r15, rax                            # r15 = CapEntry ptr
+    # Allocate immutable capture env on heap via HELPER_STR_ALLOC(env_bytes)
+    mov edi, 0xBF; call emit_u8             # mov edi, imm32
+    mov edi, dword ptr [r15 + 4]; call emit_u32
+    mov edi, HELPER_STR_ALLOC
+    xor esi, esi
+    call emit_call_helper                   # rax = env_ptr
+    # mov qword ptr [rbp + r13d + 8], rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
+    lea edi, [r13d + 8]; call emit_u32
+
+    # Snapshot every captured outer variable into [env + off]
+    xor ebx, ebx
+.Lce_cl_loop:
+    cmp ebx, dword ptr [r15 + 0]
+    jae .Lce_cl_ret
+    mov edi, dword ptr [r15 + 48 + rbx * 4] # cap_ty
+    call ty_agg_size
+    test eax, eax
+    jnz .Lce_cl_agg
+    # 8-byte scalar / float / bool / str / unit-enum capture
+    mov edi, dword ptr [r15 + 16 + rbx * 4] # outer var_id
+    call cg_load_var_rax
+    # mov rcx, qword ptr [rbp + r13d + 8]
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x8D; call emit_u8
+    lea edi, [r13d + 8]; call emit_u32
+    # mov qword ptr [rcx + env_off], rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x81; call emit_u8
+    mov edi, dword ptr [r15 + 80 + rbx * 4]; call emit_u32
+    jmp .Lce_cl_next
+.Lce_cl_agg:
+    push rax                                # save agg_sz
+    mov edi, dword ptr [r15 + 16 + rbx * 4] # outer var_id
+    push rdi
+    call cg_var_type
+    pop rdi
+    test eax, VMETA_BYREF
+    jz 1f
+    call cg_load_var_rax                    # rax = byref ptr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
+    jmp 2f
+1:  call cg_get_var_loc
+    mov esi, eax
+    mov edi, 6                              # rsi = lea [rbp + loc]
+    call cg_emit_lea_rbp
+2:  # mov rdi, qword ptr [rbp + r13d + 8]
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0xBD; call emit_u8
+    lea edi, [r13d + 8]; call emit_u32
+    mov eax, dword ptr [r15 + 80 + rbx * 4] # env_off
+    test eax, eax
+    jz 3f
+    push rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xC7; call emit_u8 # add rdi, imm32
+    pop rdi; call emit_u32
+3:  pop rdi                                 # agg_sz
+    call cg_emit_rep_movsb
+.Lce_cl_next:
+    inc ebx
+    jmp .Lce_cl_loop
+
+.Lce_cl_ret:
+    xor edi, edi
+    mov esi, r13d
+    call cg_emit_lea_rbp                    # rax = &{fn_ptr, env_ptr}
+    jmp .Lce_ret
+
+# --- Captured Variable Load inside Lambda (`NODE_CAP_LOAD`) ---
+.Lce_cap_load:
+    mov edi, dword ptr [r12 + NODE_OFF_SYM] # __env var_id (0 or 1 if sret)
+    call cg_load_var_rax                    # rax = env_ptr
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jnz .Lce_cap_agg
+    # Scalar / float / str: mov rax, qword ptr [rax + env_off]
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x80; call emit_u8
+    mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; call emit_u32
+    jmp .Lce_ret
+.Lce_cap_agg:
+    mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
+    test eax, eax
+    jz .Lce_ret
+    mov edi, eax
+    call cg_emit_add_rax_imm32
+    jmp .Lce_ret
+
+# --- Indirect Closure Call (`NODE_CALL_IND`) ---
+.Lce_call_ind:
+    # Free previous temp Vec/SB/Map/Set slot if returning an owned container
+    mov eax, dword ptr [r12 + NODE_OFF_TYPE]
+    movzx eax, al
+    cmp eax, TY_SB; jb 1f
+    cmp eax, TY_SLICE_BASE; jae 1f
+    mov rdi, qword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
+    mov edi, HELPER_VEC_FREE; xor esi, esi; call emit_call_helper
+1:  # Evaluate callee -> rax = &{fn_ptr, env_ptr}
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_emit_expr
+    # push qword ptr [rax] (fn_ptr); mov rcx, qword ptr [rax + 8] (env_ptr)
+    mov edi, 0xFF; call emit_u8; mov edi, 0x30; call emit_u8
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x48; call emit_u8; mov edi, 0x08; call emit_u8
+    xor r14d, r14d                          # pushed ABI arg count
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 2f
+    # Aggregate return: push &sret_temp as ABI arg 0 (does not clobber rcx)
+    mov rdi, qword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax; xor edi, edi; call cg_emit_lea_rbp
+    mov edi, 0x50; call emit_u8             # push rax (&sret)
+    inc r14d
+2:  # Push env_ptr (rcx) as next ABI arg
+    mov edi, 0x51; call emit_u8             # push rcx (env_ptr)
+    inc r14d
+    # Evaluate & push user args left-to-right
+    mov r13, qword ptr [r12 + NODE_OFF_B]
+3:  cmp r13, -1
+    je 4f
+    mov rdi, r13
+    call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push rax
+    inc r14d
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    jmp 3b
+4:  # Pop ABI regs in reverse order: r14d-1 down to 0
+    dec r14d
+5:  cmp r14d, 0
+    jl 6f
+    lea rcx, [rip + .Labi_hw]
+    movzx edi, byte ptr [rcx + r14]
+    call emit_pop_hw
+    dec r14d
+    jmp 5b
+6:  # pop r11 (41 5B); call r11 (41 FF D3)
+    mov edi, 0x41; call emit_u8; mov edi, 0x5B; call emit_u8
+    mov edi, 0x41; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xD3; call emit_u8
     jmp .Lce_ret
 
 .Lce_coalesce:

@@ -276,6 +276,7 @@ opt_fold_prop:
     cmp eax, NODE_COALESCE;  je .Lofp_while
     cmp eax, NODE_TRY;       je .Lofp_while
     cmp eax, NODE_METHOD;    je .Lofp_method
+    cmp eax, NODE_CALL_IND;  je .Lofp_method
     cmp eax, NODE_FIELD_ASSIGN; je .Lofp_while
     cmp eax, NODE_ARRAY_LIT; je .Lofp_list_a
     cmp eax, NODE_STRUCT_LIT; je .Lofp_list_a
@@ -537,6 +538,8 @@ opt_collect_call_args:
     cmp eax, NODE_COALESCE;  je .Loca_ab
     cmp eax, NODE_TRY;       je .Loca_ab
     cmp eax, NODE_METHOD;    je .Loca_method
+    cmp eax, NODE_CALL_IND;  je .Loca_method
+    cmp eax, NODE_CLOSURE;   je .Loca_closure
     cmp eax, NODE_FIELD_ASSIGN; je .Loca_ab
     cmp eax, NODE_ARRAY_LIT; je .Loca_list_a
     cmp eax, NODE_STRUCT_LIT; je .Loca_list_a
@@ -592,6 +595,17 @@ opt_collect_call_args:
 
 .Loca_case:
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call opt_collect_call_args; jmp .Loca_ret
+
+.Loca_closure:
+    # Closure target is invoked indirectly; prevent interprocedural const-arg specialization
+    mov r13d, dword ptr [r12 + NODE_OFF_SYM]
+    cmp r13d, OPT_MAX_FNS
+    jae .Loca_ret
+    shl r13, 3
+    lea r8, [rip + opt_pstate]
+    mov rax, 0x0202020202020202
+    mov qword ptr [r8 + r13], rax
+    jmp .Loca_ret
 
 .Loca_call:
     # First recurse into arguments
@@ -691,6 +705,8 @@ opt_analyze_fn:
     cmp eax, NODE_COALESCE;  je .Loaf_ab
     cmp eax, NODE_TRY;       je .Loaf_ab
     cmp eax, NODE_METHOD;    je .Loaf_method
+    cmp eax, NODE_CALL_IND;  je .Loaf_method
+    cmp eax, NODE_CLOSURE;   je .Loaf_closure
     cmp eax, NODE_FIELD_ASSIGN; je .Loaf_ab
     cmp eax, NODE_ARRAY_LIT; je .Loaf_list_a
     cmp eax, NODE_STRUCT_LIT; je .Loaf_list_a
@@ -717,6 +733,12 @@ opt_analyze_fn:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_analyze_fn
     mov rbx, qword ptr [r12 + NODE_OFF_B]
     jmp .Loaf_la_loop
+
+.Loaf_closure:
+    cmp dword ptr [r12 + NODE_OFF_AUX], 0
+    je .Loaf_ret
+    inc qword ptr [rip + opt_call_cnt]
+    jmp .Loaf_ret
 
 .Loaf_bin:
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR
@@ -1111,6 +1133,9 @@ opt_check_fn_pure:
     cmp eax, NODE_RES_ERR;   je .Lcfp_a
     cmp eax, NODE_TRY_OP;    je .Lcfp_impure
     cmp eax, NODE_METHOD;    je .Lcfp_impure
+    cmp eax, NODE_CALL_IND;  je .Lcfp_impure
+    cmp eax, NODE_CLOSURE;   je .Lcfp_impure
+    cmp eax, NODE_CAP_LOAD;  je .Lcfp_impure
     cmp eax, NODE_COALESCE;  je .Lcfp_ab
     cmp eax, NODE_TRY;       je .Lcfp_ab
     cmp eax, NODE_FIELD_ASSIGN; je .Lcfp_impure
@@ -1275,6 +1300,7 @@ opt_ctx_walk:
     cmp eax, NODE_COALESCE;  je .Lcw_ab
     cmp eax, NODE_TRY;       je .Lcw_ab
     cmp eax, NODE_METHOD;    je .Lcw_method
+    cmp eax, NODE_CALL_IND;  je .Lcw_method
     cmp eax, NODE_FIELD_ASSIGN; je .Lcw_ab
     cmp eax, NODE_ARRAY_LIT; je .Lcw_list
     cmp eax, NODE_STRUCT_LIT; je .Lcw_list
@@ -1667,6 +1693,9 @@ opt_check_par_expr:
     cmp eax, NODE_RES_ERR; je .Lcpe_bad
     cmp eax, NODE_TRY_OP; je .Lcpe_bad
     cmp eax, NODE_METHOD; je .Lcpe_bad
+    cmp eax, NODE_CALL_IND; je .Lcpe_bad
+    cmp eax, NODE_CLOSURE; je .Lcpe_bad
+    cmp eax, NODE_CAP_LOAD; je .Lcpe_bad
     jmp .Lcpe_ret
 
 .Lcpe_ident:

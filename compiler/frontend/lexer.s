@@ -1127,16 +1127,17 @@ lexer_run:
     jmp .Llex_loop
 
 .Lp_eq_or_assign:
-    lea rax, [r14 + 1]
-    cmp rax, r13
-    jae .Lp_is_assign
-    cmp byte ptr [r12 + rax], '='
-    jne .Lp_is_assign
-    mov edi, TOK_EQ
-    jmp .Lp_emit2
-.Lp_is_assign:
+    PEEK 1
+    cmp al, '='; je .Lp_is_eq
+    cmp al, '>'; je .Lp_is_fat_arrow
     mov edi, TOK_ASSIGN
     jmp .Lp_emit1
+.Lp_is_eq:
+    mov edi, TOK_EQ
+    jmp .Lp_emit2
+.Lp_is_fat_arrow:
+    mov edi, TOK_FAT_ARROW
+    jmp .Lp_emit2
 
 .Lp_neq_or_bang:
     lea rax, [r14 + 1]
@@ -1205,6 +1206,7 @@ lexer_run:
     PEEK 1
     cmp al, '|'; je .Lp_is_lor
     cmp al, '='; je .Lp_is_pipeeq
+    cmp al, '>'; je .Lp_is_pipegt
     mov edi, TOK_PIPE
     jmp .Lp_emit1
 .Lp_is_lor:
@@ -1212,6 +1214,9 @@ lexer_run:
     jmp .Lp_emit2
 .Lp_is_pipeeq:
     mov edi, TOK_PIPEEQ
+    jmp .Lp_emit2
+.Lp_is_pipegt:
+    mov edi, TOK_PIPE_GT
     jmp .Lp_emit2
 
 .Lp_question:

@@ -400,6 +400,9 @@ a64_scan_node:
     cmp eax, NODE_TRY;         je .Lasn_try
     cmp eax, NODE_CALL;        je .Lasn_call
     cmp eax, NODE_METHOD;      je .Lasn_method
+    cmp eax, NODE_CALL_IND;    je .Lasn_method
+    cmp eax, NODE_CLOSURE;     je .Lasn_closure
+    cmp eax, NODE_CAP_LOAD;    je .Lasn_ident
     cmp eax, NODE_INDEX;       je .Lasn_index
     cmp eax, NODE_INDEX_ASSIGN;je .Lasn_idx_asg
     cmp eax, NODE_LEN;         je .Lasn_len
@@ -712,6 +715,24 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_list
     jmp .Lasn_ret
+
+.Lasn_closure:
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    test eax, eax
+    jz .Lasn_ret
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+    dec eax
+    imul rbx, rax, CAP_ENTRY_SIZE
+    lea rcx, [rip + g_captures]
+    add rbx, rcx
+    xor r12d, r12d
+1:  cmp r12d, dword ptr [rbx + 0]
+    jae .Lasn_ret
+    mov edi, dword ptr [rbx + 16 + r12 * 4]
+    mov esi, r13d
+    call a64_add_weight
+    inc r12d
+    jmp 1b
 
 .Lasn_index:
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR
