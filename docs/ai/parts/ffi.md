@@ -1,5 +1,11 @@
 # Luma FFI (`docs/ai/parts/ffi.md`)
 
+## Headers and native libraries
+
+Luma cannot import a C header. Match each exported symbol’s argument and return types in an external declaration. For a macro or a `static inline` function, include the header in a C file and expose a wrapper with an external symbol. Keep calls inside `unsafe` and check pointer lifetimes and ownership against the native API.
+
+On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma.mindhas403.dev/learn/libraries/).
+
 ## Windows x64
 
 Use `extern "kernel32.dll" function GetCurrentProcessId(): u32;` and call
@@ -8,7 +14,7 @@ imports by name for `windows-x86_64`. Use the DLL filename and exact export
 name. Unqualified `extern` or `extern "C"` can also use the compiler's existing
 kernel32 imports. The Microsoft x64 ABI supports up to 16 fixed scalar arguments,
 with positional integer or XMM register slots, 32 bytes of shadow space and
-remaining arguments on the stack. See [Windows APIs](../../human/guide/ffi.md#calling-windows-apis)
+remaining arguments on the stack. See [Windows APIs](https://github.com/PopsukKlinmonta/luma/blob/main/docs/human/guide/ffi.md#calling-windows-apis)
 for types, buffers and limitations.
 
 ## Linux x86_64

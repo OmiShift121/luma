@@ -1,6 +1,7 @@
-(* Luma Formal Grammar v0.9.0 - EBNF *)
+(* Luma 0.10.0 core syntax. See parts/syntax.md for type restrictions,
+   inference, template string escapes and target-specific support. *)
 
-program        = { directive | import_decl | enum_decl | struct_decl | function_decl | stmt } EOF ;
+program        = { directive | import_decl | enum_decl | struct_decl | impl_decl | function_decl | stmt } EOF ;
                  (* stmt only in the main file *)
 
 (* Built-in module paths such as "math" use ordinary string imports. *)
@@ -16,12 +17,17 @@ enum_decl      = [ "export" ] "enum" IDENT "{"
                  enum_variant { "," enum_variant } [ "," ] "}" ;
 enum_variant   = IDENT [ "(" [ type_name { "," type_name } [ "," ] ] ")" ] ;
 
-struct_decl    = [ "@packed" ] [ "export" ] "struct" IDENT "{"
-                 struct_field { ( "," | ";" ) struct_field } [ "," | ";" ] "}" ;
+type_params    = "<" IDENT { "," IDENT } ">" ;
+type_args      = "<" type_name { "," type_name } ">" ;
+struct_decl    = [ "@packed" ] [ "export" ] "struct" IDENT [ type_params ] "{"
+                 struct_field { ( "," | ";" ) struct_field } [ "," | ";" ] { method_decl } "}" ;
 struct_field   = IDENT ":" type_name ;
+impl_decl      = "impl" IDENT "{" { method_decl } "}" ;
+method_decl    = "function" IDENT "(" [ [ "mut" ] "self" [ "," param_list ] | param_list ] ")"
+                 [ ":" type_name ] block ;
 
 function_decl  = [ "@test" ] [ ( "export" | "extern" ) [ STRING ] ] [ "unsafe" ] ( "function" | "fn" ) IDENT
-                 "(" [ param_list ] ")" [ ":" type_name ] ( block | ";" ) ;
+                 [ type_params ] "(" [ param_list ] ")" [ ":" type_name ] ( block | ";" ) ;
 
 param_list     = param { "," param } [ "," ] ;
 param          = [ "mut" ] IDENT ":" type_name ;
@@ -29,10 +35,12 @@ param          = [ "mut" ] IDENT ":" type_name ;
 base_type      = "i8" | "i16" | "i32" | "i64" | "isize"
                | "u8" | "u16" | "u32" | "u64" | "usize"
                | "f32" | "f64" | "bool" | "str" | "void" | "ptr" | "StringBuilder"
-               | IDENT ;                              (* declared struct or enum *)
+               | IDENT [ type_args ] ;                (* named type or type parameter *)
+function_type  = "(" [ type_name { "," type_name } ] ")" "=>" type_name ;
 type_name      = base_type
-               | base_type "?"                        (* optional scalar: T? *)
-               | "Vec" "<" base_type ">"              (* owned dynamic array: Vec<T> *)
+               | base_type "?"
+               | function_type | "(" function_type ")" "?"
+               | "Vec" "<" type_name ">"              (* element restrictions in parts/syntax.md *)
                | "Map" "<" base_type "," base_type ">" (* owned hash map: Map<K, V> *)
                | "Set" "<" base_type ">"              (* owned hash set: Set<T> *)
                | "Result" "<" type_name "," type_name ">"
@@ -62,7 +70,8 @@ let_stmt       = [ "unsafe" ] ( "const" | "let" ) IDENT
 
 assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "%="
                | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-assign_stmt    = IDENT ( assign_op ( expr | array_lit ) | "++" | "--" ) ";" ;
+assign_no_semi = IDENT ( assign_op ( expr | array_lit ) | "++" | "--" ) ;
+assign_stmt    = assign_no_semi ";" ;
 index_assign_stmt = IDENT "[" expr "]" ( assign_op expr | "++" | "--" ) ";" ;
 field_assign_stmt = expr "." IDENT ( assign_op expr | "++" | "--" ) ";" ;
 return_stmt    = "return" [ expr ] ";" ;
@@ -87,7 +96,7 @@ array_lit      = "[" expr { "," expr } [ "," ] "]"
                | "[" expr ";" INT "]" ;
 
 (* Precedence, lowest first *)
-expr           = coalesce ;
+expr           = coalesce { "|>" coalesce } ;
 coalesce       = logic_or { "??" logic_or } ;
 logic_or       = logic_and { "||" logic_and } ;
 logic_and      = equality { "&&" equality } ;
@@ -103,19 +112,21 @@ cast           = unary { "as" type_name } ;
 unary          = ( "-" | "!" | "~" ) unary | postfix ;
 postfix        = primary { "." IDENT [ "(" [ arg_list ] ")" ] | "?" } ;
 
-primary        = INT | FLOAT | STRING
+lambda_param   = IDENT [ ":" type_name ] ;
+lambda         = "(" [ lambda_param { "," lambda_param } ] ")" [ ":" type_name ] "=>" ( expr | block ) ;
+primary        = INT | FLOAT | STRING | TEMPLATE_STRING | lambda
                | "true" | "false" | "null"
-               | "Vec" "<" base_type ">" "." "new" "(" ")"
+               | "Vec" "<" type_name ">" "." "new" "(" ")"
                | "Map" [ "<" base_type "," base_type ">" ] "." "new" "(" ")"
                | "Set" [ "<" base_type ">" ] "." "new" "(" ")"
                | "StringBuilder" "." "new" "(" ")"
                | ( "ok" | "err" ) "(" expr ")"
                | IDENT "." ( "MIN" | "MAX" | "SIZE" ) (* type limits & struct size *)
                | IDENT "." IDENT [ "(" [ arg_list ] ")" ] (* enum val or qualified call *)
-               | IDENT "{" [ field_init { "," field_init } [ "," ] ] "}" (* struct literal *)
+               | IDENT [ type_args ] "{" [ field_init { "," field_init } [ "," ] ] "}" (* struct literal *)
                | IDENT "." "len" "(" ")"
                | IDENT "[" expr "]"
-               | IDENT [ "(" [ arg_list ] ")" ]
+               | IDENT [ [ type_args ] "(" [ arg_list ] ")" ]
                | "(" expr ")" ;
 
 field_init     = IDENT ":" expr ;

@@ -55,6 +55,8 @@ cd hello_app
 
 `luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
 
+To share a Luma function, mark it `export` and import it by path. The [library guide](https://luma.mindhas403.dev/learn/libraries/) shows how to wrap a C header, link a Rust archive and call Luma from Python. Luma 0.10.0 uses local files and installed libraries. [Package installation](https://luma.mindhas403.dev/roadmap/packages/) is a proposal.
+
 ## Current status (v0.10.0)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.

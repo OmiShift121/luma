@@ -15,4 +15,4 @@ Runtime checks (ON by default in debug and `--release`, exit 101): integer overf
 
 Rule of thumb for LLMs: Prefer `const` and `readonly T[]` unless mutation is needed; keep all application logic safe and isolate raw address/MMIO/FFI calls inside minimal `unsafe { ... }` blocks.
 
-On x86_64 and ARM64, strings created by the string allocator live until exit. Owned collection buffers have separate lifetimes. Reuse builders and avoid repeated conversions in long-running loops. Network receive buffers can be overwritten by later calls. Copy their contents before retaining them.
+On x86_64, the compiler can reclaim temporary strings after each iteration of a single-threaded loop if those strings stay inside the loop. Allocated strings that escape the loop and strings allocated on ARM64 live until exit. Owned collection buffers have separate lifetimes. Reuse builders and avoid repeated conversions in long-running loops. Network receive buffers can be overwritten by later calls. Copy their contents before retaining them.

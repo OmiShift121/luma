@@ -1,6 +1,6 @@
 # Luma language reference
 
-This reference covers Luma 0.9.0.
+This reference covers Luma 0.10.0.
 
 ## Language basics
 - **File extension**: `.lm`
@@ -15,17 +15,22 @@ This reference covers Luma 0.9.0.
 - **Coverage** — The full compiler runs under Rosetta on Apple Silicon. Native self-hosted binaries implement a smaller language subset. 32-bit targets have word-sized arithmetic and limited library support. Build for the intended target to check backend availability.
 - The full compiler runs on Linux x86_64, Windows x64 and macOS. Run `make dist-compilers` to build the self-hosted compiler for 12 platforms in `build/dist/`. See [the CLI reference](parts/cli.md) for the target list.
 - **Modules**: one per file; `export function`, `import { f, g as h } from "./file.lm";`, `import * as ns from ...;`, plus built-in `"math"` (hardware `sqrt` and `abs` on floats), `"fs"` (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`), `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`), `"net"` (`tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv` — Linux, macOS, and Windows WinSock2), and freestanding `"uefi"`. See [parts/modules.md](parts/modules.md).
-- **FFI & Native Linking**: `extern "C"` (16 int/float System V args in `rdi..r9` + `xmm0..xmm7` + stack, `xmm0` float return), `export "C"` callbacks, `luma build --lib` (`.so` shared libraries), `addrOf(x)`, `fnPtr(f)`, CLI flags `-l<lib>` / `-L<dir>` / `--link <file.o>`, and declarative `[dependencies.native]` (`libs = [...]`, `paths = [...]`) in `luma.toml`.
-- **Tooling**: `luma test [file.lm]` (`@test` & `test_*` isolated runner with `assert()`), `luma fmt [--check | --stdout] [file.lm...]` or `luma fmt --stdin` (formatter that preserves comments), plus [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0.
-- **Not available yet**: `char`, user-defined generics, closures, explicit thread/channel API, remote package registry, Xtensa/ESP32 classic backend.
+- **Linux x86_64 native linking**: `extern "C"` (16 int/float System V args in `rdi..r9` + `xmm0..xmm7` + stack, `xmm0` float return), `export "C"` callbacks, `luma build --lib` (`.so` shared libraries), `addrOf(x)`, `fnPtr(f)`, CLI flags `-l<lib>` / `-L<dir>` / `--link <file.o>`, and declarative `[dependencies.native]` (`libs = [...]`, `paths = [...]`) in `luma.toml`.
+- **Tooling**: `luma test [file.lm]` (`@test` & `test_*` isolated runner with `assert()`), `luma fmt [--check | --stdout] [file.lm...]` or `luma fmt --stdin` (formatter that preserves comments), plus [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode).
+- Use generic functions and structs, methods in a struct or an `impl` block, and template strings. Use `mut self` for a method that changes its receiver.
+- On x86_64 and ARM64, use `(T) => U` for function types and `(x: i64) => x * 2` for a closure. Captures are by value. The pipe `x |> f` calls `f(x)`. Collections support `map`, `filter` and `reduce`. Vectors and optionals can hold structs, enums and closures.
+- Linux x86_64 and ARM64 support threads, channels, atomics and mutexes in `"sync"` and nonblocking sockets with `epoll` in `"net"`.
+- `luma lsp` starts the editor language server over standard input and output.
+- Import local `.lm` files by path. Luma does not install packages or read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
+- Unsupported in 0.10.0 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, remote packages and Xtensa targets.
 
 ## Reference Parts
 - [skills.md](skills.md): rules for writing and debugging Luma.
-- [grammar.ebnf](grammar.ebnf): formal grammar.
+- [grammar.ebnf](grammar.ebnf): core grammar and expression precedence.
 - [parts/syntax.md](parts/syntax.md): types, operators, `Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder`, arrays, slices, functions, control flow, directives, builtins.
-- [parts/modules.md](parts/modules.md): `export function`, `import`, built-in `"math"`/`"fs"`/`"os"`/`"net"`, path rules, per-file privacy.
+- [parts/modules.md](parts/modules.md): `export function`, `import`, built-in `"math"`/`"fs"`/`"os"`/`"net"`/`"sync"`, path rules, per-file privacy.
 - [parts/safety.md](parts/safety.md): safe-by-default rules and `unsafe` boundaries.
 - [parts/baremetal.md](parts/baremetal.md): MBR, UEFI, `linux-kernel`, `riscv64`, `riscv32`, `arm-cortex-m`/`pico` UF2, inline `asm()`, x86 `inb`/`outb`.
 - [parts/ffi.md](parts/ffi.md): `extern "C"`, `export "C"` callbacks, `luma build --lib` (`.so`), `addrOf`/`fnPtr`, `-l`/`-L` linking, and `[dependencies.native]`.
-- [parts/cli.md](parts/cli.md): `luma file.lm`, `luma new/build/run/check/test/fmt`.
+- [parts/cli.md](parts/cli.md): `luma file.lm`, `luma new/build/run/check/test/fmt/lsp`.
 - [parts/errors.md](parts/errors.md): compile-time error codes and runtime errors.
