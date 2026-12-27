@@ -108,7 +108,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.8.1)
+## 2. Status (as of v0.9.0)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -118,8 +118,9 @@ function main() {
 | | `T.MIN` / `T.MAX` / `Struct.SIZE` | ✅ v0.2.0 / v0.3.0 | — |
 | | Fixed arrays, slice parameters | ✅ v0.2.0 | — |
 | | Owned `Vec<T>`, `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 | — |
-| | Structs (C-ABI + `@packed` + nested + `mut` params) | ✅ v0.3.0 / v0.4.0 | — |
-| | UTF-8 strings (`len`, `==`, `+`, `s[i]`, `slice`, `split`, `trim`, `replace`, `toUpper`/`toLower`, `startsWith`/`endsWith`/`contains`/`indexOf`) | ✅ v0.4.0–v0.6.0 | — |
+| | Structs (C-ABI + `@packed` + nested + `mut` params + inline/`impl` methods + `self`/`mut self` + custom `toString()`) | ✅ v0.3.0 / v0.4.0 / v0.9.0 | — |
+| | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` with explicit/inferred type args) | ✅ v0.9.0 | trait bounds |
+| | UTF-8 strings (`len`, `==`, `+`, template strings `` `...${expr}...` ``, `s[i]`, `slice`, `split`, `trim`, `replace`, `toUpper`/`toLower`, `startsWith`/`endsWith`/`contains`/`indexOf`, scoped loop reclamation) | ✅ v0.4.0–v0.9.0 | — |
 | | Enums with data + exhaustive `switch` | ✅ v0.3.0 | — |
 | | No implicit null (`T?` + narrowing + `??`) | ✅ v0.3.1 | — |
 | | `Result<T, E>`, `?`, `try/catch`, `assert`, `panic("msg")` | ✅ v0.3.1 / v0.5.0 | — |
@@ -130,10 +131,10 @@ function main() {
 | | C / Rust FFI & native linking | ✅ v0.4.0–v0.6.0 (`xmm0..7`, `export "C"`, `luma build --lib` `.so`, `addrOf`, `fnPtr`, `-l`/`-L`/`--link`, `[dependencies.native]`) | Windows `.dll` in v0.7 |
 | **Std lib** | Heap allocator, `Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder` | ✅ v0.5.0 / v0.6.0 (Linux/macOS/Windows) | — |
 | | Built-in `"fs"` module (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) | ✅ v0.4.0–v0.8 (Linux/macOS/Windows) | — |
-| | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`) | ✅ v0.4.0 | format strings in v0.8 |
-| | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll`) | ✅ v0.4.0–v0.8 (Linux/macOS/Windows) | — |
+| | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`, template strings `` `...${expr}...` ``) | ✅ v0.4.0 / v0.9.0 | — |
+| | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux non-blocking `epoll`) | ✅ v0.4.0–v0.9.0 (Linux/macOS/Windows) | — |
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
-| | Threads, channels, atomics | Automatic parallel loops on Linux x86_64 | Planned |
+| | Threads, channels, atomics, mutexes | ✅ v0.9.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
 | **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"` | — |
 | | Build system + VS Code extension | ✅ `luma new/build/run/check/test/fmt` + [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 | remote registry v0.9 |
 | | Formatter (`luma fmt`) | ✅ v0.5.0 (`--check`, `--stdout`, `--stdin`, Format on Save in VS Code) | — |
@@ -156,7 +157,8 @@ flowchart LR
     D --> E["v0.6 Map/Set, --lib, Inline ASM & MCUs (done)"]
     E --> F["v0.7 32-bit Targets, Win64 Host & Self-Hosted Compilers (done)"]
     F --> G["v0.8 Windows ARM64/ARM32, UEFI Runtime, Extended fs/os & 12 Compiler Hosts (done)"]
-    G --> H["v0.9 Concurrency, Generics & LSP"]
+    G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Template Strings, Methods, Generics, Sync & Epoll (done)"]
+    H --> I["v1.0 Closures, Cross-OS Sync, Package Registry & Full LSP"]
 ```
 
 | Version | Scope |

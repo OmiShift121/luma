@@ -1,6 +1,6 @@
 # Luma Syntax Reference (`docs/ai/parts/syntax.md`)
 
-Status: v0.8.1. Everything on this page compiles today unless marked **Not supported**.
+Status: v0.9.0. Everything on this page compiles today unless marked **Not supported**.
 
 ## Naming
 `camelCase` for functions and variables, `PascalCase` for types (`struct` and `enum`).
@@ -165,7 +165,11 @@ function fib(n: i64): i64 {
 - At most 6 argument registers for Luma functions (a slice uses two, `E0304` otherwise); `extern "C"` declarations support up to 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file; `export function` lets other files `import` them (see [modules.md](modules.md)), and `export "C" function` / `export function` emits `STB_GLOBAL` symbols when building `.o` with `--obj` or `--target linux-kernel`.
-- **Not supported:** default parameters, closures, generics.
+- **Not supported:** default parameters, closures.
+- **Supported in v0.9.0:**
+  - **Template / format strings:** `` `hello ${name}, sum=${a + b}` `` (nested templates, expressions, `\${` / `` \` `` escapes, and custom struct `toString(self): str`).
+  - **Struct methods & `impl` blocks:** inline `function m(self, ...)` / `function m(mut self, ...)` inside `struct Name { ... }`, standalone `impl Name { ... }`, and static associated methods `Name.make(...)`. Calling a `mut self` method on a `const` struct fails with `E0201`.
+  - **Monomorphized generics:** generic functions `function maxOf<T>(a: T, b: T): T` (explicit `maxOf<i64>(a, b)` or inferred `maxOf(a, b)`) and generic structs `struct Pair<A, B> { first: A, second: B }` (including nested `Box<Pair<i64, str>>`).
 
 ## Top-Level Scripts
 Top-level statements without `function main()` are wrapped in an implicit `main()`.
@@ -183,7 +187,7 @@ for (let i = 0; i < 10; i += 2) { ... }
 `break` and `continue` work in all loops. **Not supported:** `do-while`, labeled `break`.
 
 ## Directives
-- `@luma("0.8.1")`: minimum compiler version (`E0502` if older).
+- `@luma("0.9.0")`: minimum compiler version (`E0502` if older).
 - `@packed`: pack struct fields with 1-byte alignment (placed immediately before `struct`).
 - `@test`: mark a zero-argument function as a unit test discovered and executed by `luma test`.
 - `@singleCore`: disable automatic parallelization (`@single_core` still accepted).
@@ -200,7 +204,8 @@ for (let i = 0; i < 10; i += 2) { ... }
 - `panic(msg: str)`: prints `error: panic: <msg>` to stderr and exits 101 (`ud2` on `linux-kernel`).
 - Built-in `"fs"` module (`import * as fs from "fs"`): `readFile(path): Result<str, i64>`, `writeFile(path, data): Result<i64, i64>`, `exists(path): bool`, `remove(path): Result<i64, i64>`, `readLine(): str?`, `mkdir(path): Result<i64, i64>`, `rmdir(path): Result<i64, i64>`, `isDir(path): bool`, `isFile(path): bool`, `fileSize(path): Result<i64, i64>`, `rename(from, to): Result<i64, i64>`, `listDir(path): Vec<str>` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64).
 - Built-in `"os"` module (`import * as os from "os"`): `argc(): i64`, `arg(i: i64): str?`, `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
-- Built-in `"net"` module (`import * as net from "net"` or named `import { ... } from "net"`): `tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv`.
+- Built-in `"net"` module (`import * as net from "net"` or named `import { ... } from "net"`): `tcpListen`, `tcpAccept`, `tcpConnect`, `send`, `recv`, `close`, `udpBind`, `udpSendTo`, `udpRecv`, plus Linux non-blocking event loop APIs `setNonBlocking(fd)`, `epollCreate()`, `epollAdd(ep, fd, events)`, `epollMod(ep, fd, events)`, `epollDel(ep, fd)`, `epollWait(ep, outFds: i64[], timeoutMs)`.
+- Built-in `"sync"` module (`import * as sync from "sync"` or named `import { ... } from "sync"`, Linux x86_64): `spawn(workerFn, arg): i64` (compile-time checked `(i64) -> i64` OS thread), `join(handle): i64`, `atomicNew(init)` / `atomicLoad` / `atomicStore` / `atomicAdd` / `atomicCas` / `atomicFree`, futex `mutexNew()` / `mutexLock` / `mutexUnlock` / `mutexFree`, bounded MPMC `chanNew(cap)` / `chanSend(ch, val): bool` / `chanRecv(ch): i64?` / `chanClose(ch)` / `chanFree(ch)`.
 - `memRead(addr)`, `memWrite(addr, val)`: **unsafe** 64-bit raw memory access.
 - `memRead8/16/32(addr)`, `memWrite8/16/32(addr, val)`: **unsafe** 8/16/32-bit raw memory access (`memRead8/16/32` return `u8`/`u16`/`u32`).
 - `inb(port: u16): u8`, `outb(port: u16, val: u8): void`: **unsafe** x86 hardware port I/O (`in al, dx` / `out dx, al`; rejected on non-x86 targets with `E0501`).

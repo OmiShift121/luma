@@ -42,20 +42,23 @@ println(greatestCommon(10, 4));
 - `from` is only special inside an import; it stays a normal name elsewhere. `import` is a keyword.
 
 ## Built-in modules and namespace imports
-Namespace imports work for built-in `"math"`, `"fs"`, `"os"`, `"net"` and `"uefi"` (and `"std/..."` / `"luma/..."` aliases) as well as local modules:
+Namespace imports work for built-in `"math"`, `"fs"`, `"os"`, `"net"`, `"sync"` and `"uefi"` (and `"std/..."` / `"luma/..."` aliases) as well as local modules:
 ```ts
 import * as math from "math";
 import * as fs from "fs";
 import * as os from "os";
 import * as net from "net";
+import * as sync from "sync";
 // or named imports:
 import { readFile, writeFile, exists, remove, readLine } from "fs";
-import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo, udpRecv } from "net";
+import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo, udpRecv, setNonBlocking, epollCreate, epollAdd, epollMod, epollDel, epollWait } from "net";
+import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, chanNew, chanSend, chanRecv, chanClose } from "sync";
 ```
 - `"math"` provides `sqrt(x)` and `abs(x)` for `f32` or `f64` on x86_64, ARM64 and RISC-V 64. The return type matches the argument. A negative square root produces NaN. Cast integers explicitly. Named imports and the `std/math` and `luma/math` aliases work.
 - `"fs"`: `readFile(path): Result<str, i64>`, `writeFile(path, data): Result<i64, i64>`, `readBytes(path, buf: u8[]): i64`, `writeBytes(path, buf: readonly u8[], len: i64): i64`, `writeExec(path, buf: readonly u8[], len: i64): i64` (0755 mode on POSIX), `exists(path): bool`, `remove(path): Result<i64, i64>`, `readLine(): str?` (reads one line from stdin stripping CR/LF, returns `null` on EOF), `mkdir(path): Result<i64, i64>`, `rmdir(path): Result<i64, i64>`, `isDir(path): bool`, `isFile(path): bool`, `fileSize(path): Result<i64, i64>`, `rename(from, to): Result<i64, i64>`, `listDir(path): Vec<str>`.
 - `"os"`: `argc(): i64`, `arg(i: i64): str?`, `argStr(i: i64): str` (returns `""` if out of range), `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
-- `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`.
+- `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`. On Linux x86_64, also provides non-blocking `epoll` event loop APIs: `setNonBlocking(fd): i64`, `epollCreate(): i64`, `epollAdd(ep, fd, events): i64`, `epollMod(ep, fd, events): i64`, `epollDel(ep, fd): i64`, `epollWait(ep, outFds: i64[], timeoutMs): i64`.
+- `"sync"` (Linux x86_64, zero-libc `clone`/`futex` concurrency): `spawn(workerFn, arg: i64): i64` (compile-time checked `(i64) -> i64` OS thread), `join(handle: i64): i64`, `atomicNew(init: i64): i64`, `atomicLoad(a): i64`, `atomicStore(a, val)`, `atomicAdd(a, delta): i64`, `atomicCas(a, expected, desired): bool`, `atomicFree(a)`, `mutexNew(): i64`, `mutexLock(m)`, `mutexUnlock(m)`, `mutexFree(m)`, `chanNew(cap: i64): i64`, `chanSend(ch, val): bool`, `chanRecv(ch): i64?`, `chanClose(ch)`, `chanFree(ch)`.
 
 `net.recv` can return a short read. Accumulate fragments until a complete
 message arrives. The returned string ends at the first NUL; EOF and
