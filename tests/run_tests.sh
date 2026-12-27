@@ -3204,8 +3204,8 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
 fi
 
 # v0.10 Built-in Language Server Protocol (`luma lsp`) integration test
-if python3 tests/cli/lsp_test.py "$LUMA" >/dev/null 2>&1; then
-    ok "Built-in Language Server (luma lsp) passes all 12 LSP 3.17 protocol checks"
+if python3 tests/cli/lsp_test.py "$LUMA" >/dev/null; then
+    ok "LSP protocol, open documents and UTF-16 positions"
 else
     fail "Built-in Language Server (luma lsp) test failed"
 fi

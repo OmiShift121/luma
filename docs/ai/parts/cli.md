@@ -37,6 +37,13 @@ luma fmt   --stdin                        # Read stdin and print formatted sourc
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
 
+On `main`, `luma lsp` uses full text synchronization and UTF-16 positions.
+Send the same document URI on open, change, save, requests and close.
+Formatting a closed or unknown URI returns no edits. Each JSON-RPC body
+must be under 512 KiB. Open documents share 8 MiB for text, URIs and
+record headers. The server skips documents that do not fit. Imports are
+read from disk, so save changes before checking a dependent file.
+
 `luma new` requires a new directory under an existing parent. For a nested
 path such as `apps/demo`, the project name is `demo`. If creation stops
 partway through, inspect the reported path before retrying.

@@ -8,8 +8,8 @@ import tempfile
 from pathlib import Path
 
 
-def send_msg(proc: subprocess.Popen, payload: dict) -> None:
-    body = json.dumps(payload).encode("utf-8")
+def send_msg(proc: subprocess.Popen, payload: dict, *, ensure_ascii=True) -> None:
+    body = json.dumps(payload, ensure_ascii=ensure_ascii).encode("utf-8")
     header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
     assert proc.stdin is not None
     proc.stdin.write(header + body)
@@ -38,6 +38,106 @@ def recv_msg(proc: subprocess.Popen) -> dict:
     return json.loads(body.decode("utf-8"))
 
 
+def check_documents(proc, root):
+    def request(method, uri, position=None, *, line=0):
+        params = {"textDocument": {"uri": uri}}
+        if position is not None:
+            params["position"] = {"line": line, "character": position}
+        if method == "formatting":
+            params["options"] = {"tabSize": 4, "insertSpaces": True}
+        send_msg(proc, {"jsonrpc": "2.0", "id": 20, "method": "textDocument/" + method,
+                        "params": params})
+        response = recv_msg(proc)
+        assert response["id"] == 20, response
+        return response["result"]
+
+    def update(method, uri, text=None, *, raw=False):
+        doc = {"uri": uri}
+        params = {"textDocument": doc}
+        if method == "didOpen":
+            doc.update(languageId="luma", version=1, text=text)
+        elif method == "didChange":
+            doc["version"] = 2
+            params["contentChanges"] = text if isinstance(text, list) else [{"text": text}]
+        elif text is not None:
+            params["text"] = text
+        send_msg(proc, {"jsonrpc": "2.0", "method": "textDocument/" + method,
+                        "params": params}, ensure_ascii=not raw)
+        message = recv_msg(proc)
+        assert message["method"] == "textDocument/publishDiagnostics", message
+        assert message["params"]["uri"] == uri, message
+        return message["params"]["diagnostics"]
+
+    def units(text):
+        return len(text.encode("utf-16-le")) // 2
+
+    a = (root / "alpha.lm").as_uri()
+    b = (root / "bravo.lm").as_uri()
+    unknown = (root / "unknown.lm").as_uri()
+    alpha = "function alpha() { println(1); }"
+    bravo = "function bravo() { println(2); }"
+    assert not update("didOpen", a, alpha)
+    assert not update("didOpen", b, bravo)
+    assert "alpha" in request("formatting", a)[0]["newText"]
+    assert [s["name"] for s in request("documentSymbol", b)] == ["bravo"]
+    assert "alpha" in request("hover", a, 10)["contents"]["value"]
+    assert request("formatting", unknown) == []
+    assert request("hover", unknown, 10) is None
+    assert request("documentSymbol", unknown) == []
+    assert request("completion", unknown, 0) == []
+    assert not update("didSave", b, bravo.replace("bravo", "saved"))
+    assert not update("didChange", a, alpha.replace("alpha", "changed"))
+    assert not update("didSave", b)
+    assert "saved" in request("formatting", b)[0]["newText"]
+    assert "changed" in request("formatting", a)[0]["newText"]
+    assert not update("didClose", b)
+    assert request("formatting", b) == []
+    assert "changed" in request("formatting", a)[0]["newText"]
+    changes = [{"text": 'println("} ] {");'}, {"text": alpha}]
+    assert not update("didChange", a, changes)
+    assert "alpha" in request("formatting", a)[0]["newText"]
+    partial = [{"range": {"start": {"line": 0, "character": 0},
+                          "end": {"line": 0, "character": 0}}, "text": bravo}]
+    assert not update("didChange", a, partial)
+    assert request("formatting", a) == []
+    assert not update("didOpen", a, alpha)
+    assert request("formatting", a + "a" * 2048) == []
+    assert "alpha" in request("formatting", a)[0]["newText"]
+    assert not update("didChange", a, alpha + "\ud800")
+    assert request("formatting", a) == []
+
+    # Both JSON spellings must represent the same UTF-8 text. The emoji takes
+    # two UTF-16 units and four bytes. The combining accent is a separate unit.
+    prefix = '/* ภาษาไทย é e\u0301 😀 */ '
+    text = prefix + 'function compute(): i64 { return 42; } function main() { println(compute()); }'
+    for raw in [False, True]:
+        assert not update("didOpen", a, text, raw=raw)
+        cursor = units(text[:text.rindex("compute")]) + 1
+        hover = request("hover", a, cursor)
+        assert "compute" in hover["contents"]["value"], hover
+        loc = request("definition", a, cursor)
+        syms = request("documentSymbol", a)
+        assert loc["uri"] == a and loc["range"] == syms[0]["selectionRange"], (loc, syms)
+        start = units(prefix + "function ")
+        assert loc["range"] == {"start": {"line": 0, "character": start},
+                                "end": {"line": 0, "character": start + 7}}, loc
+        edit = request("formatting", a)[0]
+        assert prefix.strip() in edit["newText"], edit
+        assert edit["range"]["end"] == {"line": 0, "character": units(text)}, edit
+        dot = prefix + 'const s = "hello"; println(s.len());'
+        update("didChange", a, dot, raw=raw)
+        labels = {item["label"] for item in request("completion", a, units(dot[:dot.index("len")]))}
+        assert {"push", "pop", "map"}.issubset(labels), labels
+        bad = prefix + "println(missing);"
+        errors = update("didChange", a, bad, raw=raw)
+        start = units(prefix + "println(")
+        assert errors[0]["range"]["start"]["character"] == start, errors
+        assert errors[0]["range"]["end"]["character"] == start + 7, errors
+        assert not update("didChange", a, "// first line\r\n" + text, raw=raw)
+        assert "compute" in request("hover", a, cursor, line=1)["contents"]["value"]
+        assert not update("didClose", a)
+
+
 def main() -> None:
     luma = sys.argv[1] if len(sys.argv) > 1 else "./build/luma"
 
@@ -48,8 +148,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="luma_lsp_") as tmp:
         tmp_path = Path(tmp)
         helper_file = tmp_path / "helper.lm"
+        helper_prefix = "/* ไทย 😀 */ export function "
         helper_file.write_text(
-            "export function helperDouble(n: i64): i64 {\n"
+            helper_prefix + "helperDouble(n: i64): i64 {\n"
             "    return n * 2;\n"
             "}\n",
             encoding="utf-8",
@@ -75,6 +176,7 @@ def main() -> None:
             assert resp["id"] == 1
             caps = resp["result"]["capabilities"]
             assert caps["textDocumentSync"] == 1
+            assert caps["positionEncoding"] == "utf-16"
             assert caps["hoverProvider"] is True
             assert caps["definitionProvider"] is True
             assert caps["documentFormattingProvider"] is True
@@ -215,7 +317,9 @@ def main() -> None:
             })
             def_ext = recv_msg(proc)
             assert def_ext["result"]["uri"].endswith("/helper.lm"), f"bad cross-file uri: {def_ext}"
-            assert def_ext["result"]["range"]["start"]["line"] == 0
+            assert def_ext["result"]["range"]["start"] == {
+                "line": 0, "character": len(helper_prefix.encode("utf-16-le")) // 2,
+            }, def_ext
 
             # 7. documentSymbol
             send_msg(proc, {
@@ -299,6 +403,8 @@ def main() -> None:
             assert close_diag["method"] == "textDocument/publishDiagnostics"
             assert close_diag["params"]["diagnostics"] == []
 
+            check_documents(proc, tmp_path)
+
             # 12. shutdown + exit
             send_msg(proc, {"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": None})
             sh_resp = recv_msg(proc)
@@ -311,7 +417,7 @@ def main() -> None:
                 proc.kill()
                 proc.wait()
 
-    print("PASS built-in `luma lsp` passed all 12 LSP 3.17 protocol checks (diagnostics, hover, definition, cross-file def, documentSymbol, completion, formatting, shutdown/exit)!")
+    print("PASS LSP protocol, open documents and UTF-16 positions")
 
 
 if __name__ == "__main__":

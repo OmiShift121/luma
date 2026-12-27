@@ -1,13 +1,14 @@
-# compiler/project/lsp.s - Pure-ASM Built-in Luma Language Server (LSP 3.17, Zero libc)
+# compiler/project/lsp.s - Luma language server (LSP 3.17)
 # JSON-RPC 2.0 over stdio: initialize, didOpen/didChange/didSave/didClose,
 # publishDiagnostics, hover, definition, formatting, documentSymbol, completion, shutdown/exit.
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
 .equ LSP_IN_CAP,        524288          # 512 KiB max incoming JSON-RPC message
-.equ LSP_OUT_CAP,       1048576         # 1 MiB outgoing JSON response buffer
 .equ LSP_DOC_CAP,       524288          # 512 KiB open document source buffer
+.equ LSP_OUT_CAP,       2 * LSP_DOC_CAP + 4096  # escaped formatting edit plus JSON envelope
 .equ LSP_RBUF_CAP,      4096            # 4 KiB stdin read buffer
+.equ LSP_CACHE_CAP,     8388608         # 8 MiB for open URIs and source text
 .equ LSP_URI_CAP,       2048
 
 SEC_BSS
@@ -37,8 +38,9 @@ lsp_tmp_str:    .space 2048
 lsp_hover_buf:  .space 8192
 lsp_hover_len:  .quad 0
 lsp_shutdown:   .quad 0
-lsp_has_doc:    .quad 0
-lsp_analyzed_ok:.quad 0
+lsp_docs:       .space LSP_CACHE_CAP
+lsp_used:       .quad 0
+lsp_active:     .quad 0
 
 SEC_TEXT
 
@@ -58,8 +60,8 @@ lsp_run:
     mov qword ptr [rip + lsp_rpos], 0
     mov qword ptr [rip + lsp_rlen], 0
     mov qword ptr [rip + lsp_shutdown], 0
-    mov qword ptr [rip + lsp_has_doc], 0
-    mov qword ptr [rip + lsp_analyzed_ok], 0
+    mov qword ptr [rip + lsp_used], 0
+    mov qword ptr [rip + lsp_active], 0
     mov qword ptr [rip + g_lsp_mode], 1
 
 .Llsp_main_loop:
@@ -80,6 +82,7 @@ lsp_run:
     lea rsi, [rip + lsp_method_buf]
     mov edx, 127
     call json_extract_str
+    test rax, rax; js .Llsp_main_loop
     mov qword ptr [rip + lsp_method_len], rax
 
     mov qword ptr [rip + lsp_id_len], 0
@@ -169,96 +172,194 @@ lsp_run:
     call lsp_send_null_result
     jmp .Llsp_main_loop
 
-.Lh_did_open:
+# A cache entry has two lengths followed by the exact decoded URI and UTF-8
+# source, without terminators. The compiler's analysis belongs to lsp_active.
+.equ LD_URI,    0
+.equ LD_TEXT,   8
+.equ LD_DATA,   16
+
+# lsp_lookup() -> rax=record or zero, rdx=textDocument or zero for invalid URI.
+lsp_lookup:
+    push rbx
+    push r12
+    push r13
     call lsp_get_params
-    test rax, rax; jz .Llsp_main_loop
-    mov r12, rax                            # params_ptr
-    lea r13, [rip + lsp_in_buf]
-    add r13, qword ptr [rip + lsp_in_len]
-    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_textDoc]
+    test rax, rax; jz .Llookup_invalid
+    lea r12, [rip + lsp_in_buf]
+    add r12, qword ptr [rip + lsp_in_len]
+    mov rdi, rax; mov rsi, r12; lea rdx, [rip + .Ls_k_textDoc]
     call json_find_obj_key
-    test rax, rax; jz .Llsp_main_loop
-    mov r14, rax                            # textDocument obj
-    mov rdi, r14; mov rsi, r13; lea rdx, [rip + .Ls_k_uri]
+    test rax, rax; jz .Llookup_invalid
+    mov r13, rax
+    mov rdi, rax; mov rsi, r12; lea rdx, [rip + .Ls_k_uri]
     call json_find_obj_key
-    test rax, rax; jz 1f
+    test rax, rax; jz .Llookup_invalid
     mov rdi, rax; lea rsi, [rip + lsp_doc_uri]; mov edx, LSP_URI_CAP - 1
     call json_extract_str
+    test rax, rax; jle .Llookup_invalid
     mov qword ptr [rip + lsp_doc_uri_len], rax
+    lea rbx, [rip + lsp_docs]
+    mov r12, rbx
+    add r12, qword ptr [rip + lsp_used]
+.Llookup_loop:
+    cmp rbx, r12; jae .Llookup_absent
+    mov rcx, qword ptr [rbx + LD_URI]
+    cmp rcx, qword ptr [rip + lsp_doc_uri_len]; jne .Llookup_next
+    lea rdi, [rip + lsp_doc_uri]
+    lea rsi, [rbx + LD_DATA]
+    repe cmpsb
+    je .Llookup_found
+.Llookup_next:
+    mov rax, qword ptr [rbx + LD_URI]
+    add rax, qword ptr [rbx + LD_TEXT]
+    lea rbx, [rbx + rax + LD_DATA]
+    jmp .Llookup_loop
+.Llookup_found:
+    mov rax, rbx
+    jmp .Llookup_ret
+.Llookup_invalid:
+    xor r13d, r13d
+.Llookup_absent:
+    xor eax, eax
+.Llookup_ret:
+    mov rdx, r13
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+# lsp_remove(rdi=record or 0): compact the cache, invalidating moved pointers.
+lsp_remove:
+    mov qword ptr [rip + lsp_active], 0
+    test rdi, rdi; jz 1f
+    mov rax, qword ptr [rdi + LD_URI]
+    add rax, qword ptr [rdi + LD_TEXT]
+    add rax, LD_DATA
+    lea rsi, [rdi + rax]
+    lea rcx, [rip + lsp_docs]
+    add rcx, qword ptr [rip + lsp_used]
+    sub rcx, rsi
+    sub qword ptr [rip + lsp_used], rax
+    rep movsb
+1:  ret
+
+# lsp_request_doc() -> 1 if the request names an open document, else 0.
+lsp_request_doc:
+    sub rsp, 8
+    call lsp_lookup
+    test rax, rax; jz 2f
+    cmp rax, qword ptr [rip + lsp_active]; je 1f
+    call lsp_activate
+1:  mov eax, 1
+2:  add rsp, 8
+    ret
+
+# lsp_activate(rax=record): the analysis arenas hold one document at a time.
+lsp_activate:
+    mov qword ptr [rip + lsp_active], rax
+    mov rcx, qword ptr [rax + LD_TEXT]
+    mov qword ptr [rip + lsp_doc_len], rcx
+    lea rsi, [rax + LD_DATA]
+    add rsi, qword ptr [rax + LD_URI]
+    lea rdi, [rip + lsp_doc_buf]
+    rep movsb
+    mov byte ptr [rdi], 0
     call lsp_uri_to_path
-1:  mov rdi, r14; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
-    call json_find_obj_key
-    test rax, rax; jz .Llsp_main_loop
-    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
-    call json_extract_str
-    mov qword ptr [rip + lsp_doc_len], rax
-    mov qword ptr [rip + lsp_has_doc], 1
-    call lsp_analyze_doc
-    call lsp_publish_diagnostics
-    jmp .Llsp_main_loop
+    jmp lsp_analyze_doc
+
+.Lh_did_open:
+    call lsp_lookup
+    test rdx, rdx; jz .Llsp_main_loop
+    mov r14, rax
+    mov rdi, rdx
+    jmp .Lupdate_text
 
 .Lh_did_change:
-    call lsp_get_params
+    call lsp_lookup
     test rax, rax; jz .Llsp_main_loop
-    mov r12, rax
+    mov r14, rax
+    call lsp_get_params
     lea r13, [rip + lsp_in_buf]
     add r13, qword ptr [rip + lsp_in_len]
-    # Update URI if provided
-    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_textDoc]
-    call json_find_obj_key
-    test rax, rax; jz 1f
-    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_uri]
-    call json_find_obj_key
-    test rax, rax; jz 1f
-    mov rdi, rax; lea rsi, [rip + lsp_doc_uri]; mov edx, LSP_URI_CAP - 1
-    call json_extract_str
-    mov qword ptr [rip + lsp_doc_uri_len], rax
-    call lsp_uri_to_path
-1:  mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_changes]
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_changes]
     call json_find_obj_key
     test rax, rax; jz .Llsp_main_loop
     mov rdi, rax; mov rsi, r13
-    call json_array_first
+    call json_last_change
     test rax, rax; jz .Llsp_main_loop
-    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
+    # Full synchronization: never treat an incremental edit as an entire file.
+    mov r12, rax
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_range]
     call json_find_obj_key
-    test rax, rax; jz .Llsp_main_loop
-    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
+    test rax, rax; jnz .Lupdate_drop
+    mov rdi, r12
+.Lupdate_text:
+    lea rsi, [rip + lsp_in_buf]
+    add rsi, qword ptr [rip + lsp_in_len]
+    lea rdx, [rip + .Ls_k_text]
+    call json_find_obj_key
+    test rax, rax; jz .Lupdate_drop
+.Lupdate_store:
+    mov rdi, rax
+    lea rsi, [rip + lsp_fmt_buf]
+    mov edx, LSP_DOC_CAP - 1
     call json_extract_str
-    mov qword ptr [rip + lsp_doc_len], rax
-    mov qword ptr [rip + lsp_has_doc], 1
-    call lsp_analyze_doc
+    test rax, rax; js .Lupdate_drop
+    mov r12, rax
+    mov rdi, r14
+    call lsp_remove
+    mov rax, qword ptr [rip + lsp_used]
+    lea rdi, [rip + lsp_docs]
+    add rdi, rax
+    mov rcx, qword ptr [rip + lsp_doc_uri_len]
+    add rax, rcx
+    lea rax, [rax + r12 + LD_DATA]
+    cmp rax, LSP_CACHE_CAP; ja .Lupdate_clear
+    mov qword ptr [rip + lsp_used], rax
+    mov rax, rdi
+    mov qword ptr [rdi + LD_URI], rcx
+    mov qword ptr [rdi + LD_TEXT], r12
+    add rdi, LD_DATA
+    lea rsi, [rip + lsp_doc_uri]
+    rep movsb
+    mov rcx, r12
+    lea rsi, [rip + lsp_fmt_buf]
+    rep movsb
+.Lupdate_analyze:
+    call lsp_activate
     call lsp_publish_diagnostics
     jmp .Llsp_main_loop
 
 .Lh_did_save:
+    call lsp_lookup
+    test rax, rax; jz .Llsp_main_loop
+    mov r14, rax
     call lsp_get_params
-    test rax, rax; jz 1f
-    mov r12, rax
-    lea r13, [rip + lsp_in_buf]
-    add r13, qword ptr [rip + lsp_in_len]
-    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
+    mov rdi, rax
+    lea rsi, [rip + lsp_in_buf]
+    add rsi, qword ptr [rip + lsp_in_len]
+    lea rdx, [rip + .Ls_k_text]
     call json_find_obj_key
-    test rax, rax; jz 1f
-    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
-    call json_extract_str
-    mov qword ptr [rip + lsp_doc_len], rax
-    mov qword ptr [rip + lsp_has_doc], 1
-1:  cmp qword ptr [rip + lsp_has_doc], 0
-    je .Llsp_main_loop
-    call lsp_analyze_doc
-    call lsp_publish_diagnostics
-    jmp .Llsp_main_loop
+    test rax, rax; jnz .Lupdate_store
+    mov rax, r14
+    jmp .Lupdate_analyze
 
 .Lh_did_close:
+    call lsp_lookup
+    test rax, rax; jz .Llsp_main_loop
+    mov r14, rax
+.Lupdate_drop:
+    mov rdi, r14
+    call lsp_remove
+.Lupdate_clear:
     mov qword ptr [rip + g_lsp_diag_cnt], 0
-    mov qword ptr [rip + lsp_has_doc], 0
     call lsp_publish_diagnostics
     jmp .Llsp_main_loop
 
 # --- textDocument/formatting ---
 .Lh_formatting:
-    cmp qword ptr [rip + lsp_has_doc], 0
+    call lsp_request_doc
+    test eax, eax
     je .Lh_fmt_empty
     lea rdi, [rip + lsp_doc_buf]
     mov rsi, qword ptr [rip + lsp_doc_len]
@@ -281,7 +382,10 @@ lsp_run:
     inc ebx; xor r13d, r13d; jmp 4f
 3:  inc r13d
 4:  inc rcx; jmp 1b
-2:
+2:  mov edi, ebx
+    mov esi, r13d
+    call lsp_doc_column
+    mov r13d, eax
     call lsp_out_reset
     lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
     lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
@@ -304,7 +408,8 @@ lsp_run:
 
 # --- textDocument/hover ---
 .Lh_hover:
-    cmp qword ptr [rip + lsp_has_doc], 0
+    call lsp_request_doc
+    test eax, eax
     je .Lh_null_reply
     call lsp_get_position                   # eax=line0, edx=col0 (or -1)
     test eax, eax; js .Lh_null_reply
@@ -372,7 +477,8 @@ lsp_run:
 
 # --- textDocument/definition ---
 .Lh_definition:
-    cmp qword ptr [rip + lsp_has_doc], 0
+    call lsp_request_doc
+    test eax, eax
     je .Lh_null_reply
     call lsp_get_position
     test eax, eax; js .Lh_null_reply
@@ -431,7 +537,8 @@ lsp_run:
     dec r13d
     test r13d, r13d; jns 2f; xor r13d, r13d
 2:  mov r14d, dword ptr [rax + TOK_OFF_LEN]
-    add r14d, r13d
+    mov edi, ebx
+    call lsp_tok_range
 
     call lsp_out_reset
     lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
@@ -467,6 +574,8 @@ lsp_run:
 
 # --- textDocument/documentSymbol ---
 .Lh_doc_symbol:
+    call lsp_request_doc
+    test eax, eax; jz .Lh_fmt_empty
     call lsp_out_reset
     lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
     lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
@@ -534,6 +643,8 @@ lsp_run:
 
 # --- textDocument/completion ---
 .Lh_completion:
+    call lsp_request_doc
+    test eax, eax; jz .Lh_fmt_empty
     call lsp_out_reset
     lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
     lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
@@ -651,7 +762,6 @@ lsp_analyze_doc:
     push rbx
     mov qword ptr [rip + g_lsp_mode], 1
     mov qword ptr [rip + g_lsp_diag_cnt], 0
-    mov qword ptr [rip + lsp_analyzed_ok], 0
     call arena_reset
     lea rdi, [rip + lsp_doc_path]
     cmp byte ptr [rdi], 0
@@ -664,7 +774,6 @@ lsp_analyze_doc:
     jnz 2f
     mov rdi, -1
     call sema_run
-    mov qword ptr [rip + lsp_analyzed_ok], 1
 2:  pop rbx
     ret
 
@@ -690,12 +799,17 @@ lsp_publish_diagnostics:
 3:  lea rdi, [rip + .Lr_diag_pre]; call lsp_out_cstr
     mov rdi, r13; call lsp_out_u64
     lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
-    mov rdi, r14; call lsp_out_u64
+    mov edi, r13d
+    mov esi, r14d
+    call lsp_doc_column
+    mov rdi, rax; call lsp_out_u64
     lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
     mov rdi, r13; call lsp_out_u64
     lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
-    mov eax, dword ptr [r12 + 8]
-    add eax, r14d
+    mov edi, r13d
+    mov esi, dword ptr [r12 + 8]
+    add esi, r14d
+    call lsp_doc_column
     mov rdi, rax; call lsp_out_u64
     lea rdi, [rip + .Lr_diag_mid]; call lsp_out_cstr
     mov rdi, qword ptr [r12 + 16]           # code_cstr
@@ -1106,7 +1220,10 @@ lsp_emit_doc_sym:
     shl rbx, TOK_SHIFT; add rbx, qword ptr [rip + g_toks]
     mov r12d, dword ptr [rbx + TOK_OFF_LINE]; dec r12d; test r12d, r12d; jns 21f; xor r12d, r12d
 21: mov r13d, dword ptr [rbx + TOK_OFF_COL];  dec r13d; test r13d, r13d; jns 22f; xor r13d, r13d
-22: mov r14d, dword ptr [rbx + TOK_OFF_LEN];  add r14d, r13d
+22: mov r14d, dword ptr [rbx + TOK_OFF_LEN]
+    mov rax, rbx
+    xor edi, edi
+    call lsp_tok_range
 2:  lea rdi, [rip + .Lr_sym_rng]; call lsp_out_cstr
     mov rdi, r12; call lsp_out_u64; lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
     mov rdi, r13; call lsp_out_u64; lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
@@ -1148,7 +1265,89 @@ lsp_get_params:
     lea rdx, [rip + .Ls_k_params]
     jmp json_find_obj_key
 
-# lsp_get_position() -> eax=line0, edx=col0 (or eax=-1)
+# lsp_column(rdi=UTF-8 text, rsi=length, edx=line0, ecx=column, r8d=direction)
+# Convert an editor column to a byte offset (1), or bytes to UTF-16 units (0).
+# Count the leading byte of each character, twice for a supplementary scalar.
+lsp_column:
+    add rsi, rdi
+1:  test edx, edx; jz .Lcolumn_start
+    cmp rdi, rsi; jae .Lcolumn_missing
+    inc rdi
+    cmp byte ptr [rdi - 1], 10; jne 1b
+    dec edx
+    jmp 1b
+.Lcolumn_start:
+    xor eax, eax                            # byte column
+    xor edx, edx                            # UTF-16 column
+.Lcolumn_next:
+    cmp rdi, rsi; jae .Lcolumn_done
+    movzx r9d, byte ptr [rdi]
+    cmp r9b, 10; je .Lcolumn_done
+    cmp r9b, 13; je .Lcolumn_done
+    test r8d, r8d; jnz 1f
+    cmp eax, ecx; jae .Lcolumn_done
+1:  cmp r9b, 0x80; jb 2f
+    cmp r9b, 0xc0; jb .Lcolumn_byte
+2:  test r8d, r8d; jz 3f
+    cmp edx, ecx; jae .Lcolumn_done
+3:  inc edx
+    cmp r9b, 0xf0; jb .Lcolumn_byte
+    inc edx
+.Lcolumn_byte:
+    inc eax
+    inc rdi
+    jmp .Lcolumn_next
+.Lcolumn_done:
+    test r8d, r8d
+    cmovz eax, edx
+    ret
+.Lcolumn_missing:
+    xor eax, eax
+    ret
+
+# lsp_doc_column(edi=line0, esi=byte column) -> UTF-16 column in active file.
+lsp_doc_column:
+    mov edx, edi
+    mov ecx, esi
+    lea rdi, [rip + lsp_doc_buf]
+    mov rsi, qword ptr [rip + lsp_doc_len]
+    xor r8d, r8d
+    jmp lsp_column
+
+# lsp_tok_range(rax=token, edi=module, r13d=byte column, r14d=byte length)
+# -> r13d=start, r14d=end in UTF-16. The lexer keeps pointers into module text.
+lsp_tok_range:
+    push rbx
+    mov rbx, qword ptr [rax + TOK_OFF_PTR]
+    # Synthetic tokens may have no corresponding line in the module.
+    shl rdi, MOD_SHIFT
+    lea rcx, [rip + g_mod_tab]
+    add rcx, rdi
+    mov rdx, qword ptr [rcx + MOD_OFF_TEXT]
+    mov rdi, rbx
+    sub rdi, r13
+    cmp rdi, rdx; jb 1f
+    add rdx, qword ptr [rcx + MOD_OFF_LEN]
+    lea rax, [rbx + r14]
+    cmp rax, rdx; ja 1f
+    mov rsi, r13
+    mov ecx, r13d
+    xor edx, edx
+    xor r8d, r8d
+    call lsp_column
+    mov r13d, eax
+    mov rdi, rbx
+    mov rsi, r14
+    mov ecx, r14d
+    xor edx, edx
+    xor r8d, r8d
+    call lsp_column
+    mov r14d, eax
+1:  add r14d, r13d
+    pop rbx
+    ret
+
+# lsp_get_position() -> eax=line0, edx=byte column (or eax=-1)
 lsp_get_position:
     push rbx; push r12
     call lsp_get_params
@@ -1167,8 +1366,18 @@ lsp_get_position:
     call json_find_obj_key
     test rax, rax; jz 1f
     mov rdi, rax; call json_extract_int
-    mov rdx, rax
-    pop rax
+    mov rcx, rax
+    pop rbx
+    mov eax, 0x7fffffff
+    cmp rcx, rax; ja .Lgp_none
+    cmp rbx, rax; ja .Lgp_none
+    mov edx, ebx
+    lea rdi, [rip + lsp_doc_buf]
+    mov rsi, qword ptr [rip + lsp_doc_len]
+    mov r8d, 1
+    call lsp_column
+    mov edx, eax
+    mov eax, ebx
     pop r12; pop rbx; ret
 1:  pop rax
 .Lgp_none:
@@ -1289,56 +1498,133 @@ json_find_obj_key:
     xor eax, eax
     pop r14; pop r13; pop r12; pop rbx; ret
 
-# json_array_first(rdi=arr_ptr, rsi=end_ptr) -> rax (first element ptr, or 0)
-json_array_first:
-1:  cmp rdi, rsi; jae 9f
-    movzx eax, byte ptr [rdi]
-    cmp al, '['; je 2f
-    cmp al, ' '; je 11f; cmp al, 9; je 11f; cmp al, 10; je 11f; cmp al, 13; je 11f
-    jmp 9f
-11: inc rdi; jmp 1b
-2:  inc rdi
-3:  cmp rdi, rsi; jae 9f
-    movzx eax, byte ptr [rdi]
-    cmp al, ' '; je 31f; cmp al, 9; je 31f; cmp al, 10; je 31f; cmp al, 13; je 31f
-    cmp al, ']'; je 9f
-    mov rax, rdi; ret
-31: inc rdi; jmp 3b
-9:  xor eax, eax; ret
+# json_last_change(rdi=contentChanges, rsi=end) -> final change object or 0.
+# Each full change supersedes all earlier ones, including in a single message.
+json_last_change:
+    xor eax, eax
+    cmp rdi, rsi; jae 9f
+    cmp byte ptr [rdi], '['; jne 9f
+    mov ecx, 1
+1:  inc rdi
+    cmp rdi, rsi; jae 8f
+    mov dl, byte ptr [rdi]
+    cmp dl, '"'; je 5f
+    cmp dl, '{'; jne 2f
+    cmp ecx, 1; cmove rax, rdi
+    jmp 3f
+2:  cmp dl, '['; jne 4f
+3:  inc ecx
+    jmp 1b
+4:  cmp dl, '}'; je 6f
+    cmp dl, ']'; jne 1b
+6:  dec ecx; jnz 1b
+    ret
+5:  inc rdi
+    cmp rdi, rsi; jae 8f
+    cmp byte ptr [rdi], '"'; je 1b
+    cmp byte ptr [rdi], 92; jne 5b
+    inc rdi; jmp 5b
+8:  xor eax, eax
+9:  ret
 
-# json_extract_str(rdi=val_ptr, rsi=dst_buf, rdx=dst_cap) -> rax (len)
+# json_hex4(r12=last byte before four hex digits) -> eax=code unit or -1.
+json_hex4:
+    xor r8d, r8d
+    mov r9d, 4
+1:  inc r12
+    movzx eax, byte ptr [r12]
+    sub eax, '0'
+    cmp eax, 9; jbe 2f
+    or eax, 32
+    sub eax, 'a' - '0'
+    cmp eax, 5; ja 3f
+    add eax, 10
+2:  shl r8d, 4
+    or r8d, eax
+    dec r9d; jnz 1b
+    mov eax, r8d
+    ret
+3:  mov eax, -1
+    ret
+
+# json_extract_str(rdi=value, rsi=destination, rdx=capacity without terminator)
+# -> UTF-8 byte length or -1. Reject partial strings and unpaired surrogates.
 json_extract_str:
     push rbx; push r12; push r13
     mov r12, rdi; mov r13, rsi; mov rbx, rdx
-    xor ecx, ecx                            # out len
-    cmp byte ptr [r12], '"'; jne .Ljes_done
+    xor ecx, ecx
+    cmp byte ptr [r12], '"'; jne .Ljes_bad
     inc r12
 .Ljes_loop:
     movzx eax, byte ptr [r12]
-    test al, al; jz .Ljes_done
+    cmp al, 32; jb .Ljes_bad
     cmp al, '"'; je .Ljes_done
-    cmp al, '\\'; jne .Ljes_emit
+    cmp al, 92; jne .Ljes_emit
     inc r12
     movzx eax, byte ptr [r12]
-    test al, al; jz .Ljes_done
+    cmp al, 92; je .Ljes_emit
+    cmp al, '"'; je .Ljes_emit
+    cmp al, '/'; je .Ljes_emit
     cmp al, 'n'; jne 1f; mov al, 10; jmp .Ljes_emit
 1:  cmp al, 'r'; jne 2f; mov al, 13; jmp .Ljes_emit
 2:  cmp al, 't'; jne 3f; mov al, 9;  jmp .Ljes_emit
 3:  cmp al, 'b'; jne 4f; mov al, 8;  jmp .Ljes_emit
 4:  cmp al, 'f'; jne 5f; mov al, 12; jmp .Ljes_emit
-5:  cmp al, 'u'; jne .Ljes_emit
-    # \uXXXX: decode low byte for ASCII (\u00XX)
-    movzx edx, byte ptr [r12 + 3]; call lsp_hex_nib; shl eax, 4; mov r8d, eax
-    movzx edx, byte ptr [r12 + 4]; call lsp_hex_nib; or eax, r8d
-    add r12, 4
+5:  cmp al, 'u'; jne .Ljes_bad
+    call json_hex4
+    test eax, eax; jle .Ljes_bad
+    cmp eax, 0x80; jb .Ljes_emit
+    cmp eax, 0xd800; jb .Ljes_utf8
+    cmp eax, 0xe000; jae .Ljes_utf8
+    cmp eax, 0xdc00; jae .Ljes_bad
+    cmp byte ptr [r12 + 1], 92; jne .Ljes_bad
+    cmp byte ptr [r12 + 2], 'u'; jne .Ljes_bad
+    add r12, 2
+    sub eax, 0xd800
+    shl eax, 10
+    mov r10d, eax
+    call json_hex4
+    sub eax, 0xdc00
+    cmp eax, 0x3ff; ja .Ljes_bad
+    lea eax, [rax + r10 + 0x10000]
+.Ljes_utf8:
+    mov edx, 2
+    mov r8d, 0xc0
+    cmp eax, 0x800; jb 1f
+    inc edx
+    mov r8d, 0xe0
+    cmp eax, 0x10000; jb 1f
+    inc edx
+    mov r8d, 0xf0
+1:  lea r9, [rcx + rdx]
+    cmp r9, rbx; ja .Ljes_bad
+    lea rdi, [r13 + rcx]
+    mov rcx, r9
+2:  mov r9d, eax
+    and r9d, 63
+    or r9d, 0x80
+    dec edx
+    mov byte ptr [rdi + rdx], r9b
+    shr eax, 6
+    cmp edx, 1; ja 2b
+    or eax, r8d
+    mov byte ptr [rdi], al
+    jmp .Ljes_next
 .Ljes_emit:
-    cmp rcx, rbx; jae 6f
+    cmp rcx, rbx; jae .Ljes_bad
     mov byte ptr [r13 + rcx], al
     inc rcx
-6:  inc r12; jmp .Ljes_loop
+.Ljes_next:
+    inc r12
+    jmp .Ljes_loop
+.Ljes_bad:
+    mov byte ptr [r13], 0
+    mov rax, -1
+    jmp .Ljes_ret
 .Ljes_done:
     mov byte ptr [r13 + rcx], 0
     mov rax, rcx
+.Ljes_ret:
     pop r13; pop r12; pop rbx; ret
 
 # json_extract_raw(rdi=val_ptr, rsi=dst_buf, rdx=dst_cap) -> rax (len) (copies number or quoted string)
@@ -1442,8 +1728,8 @@ lsp_read_msg:
 
 .Lrm_read_body:
     test r12, r12; jle .Lrm_hdr_line
-    cmp r12, LSP_IN_CAP - 1; jb 5f
-    mov r12, LSP_IN_CAP - 1
+    cmp r12, LSP_IN_CAP; jb 5f
+    jmp .Lrm_eof                          # never dispatch a truncated update
 5:  xor r13d, r13d
     lea rbx, [rip + lsp_in_buf]
 6:  cmp r13, r12; jae 7f
@@ -1582,6 +1868,7 @@ SEC_RODATA
 .Ls_k_textDoc:  .asciz "textDocument"
 .Ls_k_uri:      .asciz "uri"
 .Ls_k_text:     .asciz "text"
+.Ls_k_range:    .asciz "range"
 .Ls_k_changes:  .asciz "contentChanges"
 .Ls_k_pos:      .asciz "position"
 .Ls_k_line:     .asciz "line"
@@ -1607,7 +1894,7 @@ SEC_RODATA
 .Lr_arr_pre:    .asciz ",\"result\":["
 .Lr_arr_post:   .asciz "]}"
 .Lr_err_nofn:   .asciz ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
-.Lr_init_pre:   .asciz ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},\"serverInfo\":{\"name\":\"luma-lsp\",\"version\":"
+.Lr_init_pre:   .asciz ",\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},\"serverInfo\":{\"name\":\"luma-lsp\",\"version\":"
 .Lr_init_post:  .asciz "}}}"
 
 .Lr_pub_pre:    .asciz "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"

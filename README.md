@@ -104,9 +104,14 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 | Native Hosts | The full compiler runs on Linux x86_64, Windows x64 and macOS x86_64. Apple Silicon uses Rosetta for the compiler and defaults to native ARM64 output. The 12 self-hosted binaries implement a smaller language subset. |
 | FFI & GUI | [Windows x64 DLL imports](docs/human/guide/ffi.md#calling-windows-apis) with `extern "kernel32.dll" function` and the Microsoft x64 ABI. Linux x86_64 supports `extern "C"` and `export "C"` (System V AMD64), `.so` libraries via `--lib`, `.o` relocations, CLI linking (`-lSDL2 -lm --link helper.o`) and `[dependencies.native]` in `luma.toml`. Foreign calls require `unsafe`. |
 | Optimizer | x86_64 runtime CPUID-dispatched AVX2 (with portable SSE2 fallback) for `Vec<i32>` sums, `toLower`/`toUpper`, and `strlen`; ARM64 NEON for `strlen`, `toLower`/`toUpper`, `Vec<i32>` sums, plus Linux ARM64 `mremap`/Vec recycling cache and 4 KiB buffered `readLine()`; automatic loop-scoped string arena reclamation for non-escaping loops; x86_64 scalar floating-point expression trees and direct construction of fresh structs, register allocation, constant folding/propagation, strength reduction, constant div/mod via multiply, tail-recursion & do-while fusion, Linux x86_64 work-stealing pool for pure `for .. of` reductions, binary recursion, divide-and-conquer slice recursion, and multi-worker `net.tcpAccept` loops |
-| Tooling | `luma new/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), built-in `luma lsp` (zero-libc LSP 3.17 stdio server: live diagnostics, hover, cross-file go-to-definition, documentSymbol, completion incl. `.` members, formatting), `luma.toml` (`edition`, `luma_version`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
+| Tooling | `luma new/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), `luma lsp` (diagnostics, hover, cross-file definitions, document symbols, member completion and formatting), `luma.toml` (`edition`, `luma_version`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
 
 </details>
+
+**Editor fixes on `main`** — `luma lsp` keeps unsaved changes separate for each
+open file. Formatting uses the file you requested. Hover and diagnostics use
+UTF-16 positions, including after emoji. If you use the 0.10.0 release, turn
+off format on save until you update the compiler your editor runs.
 
 ### Choosing a target
 
