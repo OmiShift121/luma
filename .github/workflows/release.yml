@@ -116,8 +116,11 @@ jobs:
       - name: Build the Windows x64 compiler
         shell: msys2 {0}
         run: |
-          make clean && make
-          ./build/luma.exe -vV
+          # The MSYS2 shell may not have git on PATH.
+          make clean
+          make LUMA_COMMIT="${GITHUB_SHA:0:7}" LUMA_COMMIT_FULL="$GITHUB_SHA"
+          ./build/luma.exe -vV | tee version.txt
+          grep -F "commit-hash: $GITHUB_SHA" version.txt
           mkdir -p win_assets
           cp build/luma.exe win_assets/luma-windows-x86_64.exe
 
