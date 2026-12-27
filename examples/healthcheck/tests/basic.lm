@@ -1,0 +1,36 @@
+import { decimal, progress, assess } from "../src/rules";
+
+@test
+function strictCounters() {
+    assert(decimal("0") == 0);
+    assert(decimal("0012") == 12);
+    assert(decimal("9223372036854775807") == i64.MAX);
+    assert(decimal("9223372036854775808") == -1);
+    assert(decimal("12345678901234567890") == -1);
+    assert(decimal("") == -1);
+    assert(decimal("-1") == -1);
+    assert(decimal("1_000") == -1);
+    assert(decimal("1.5") == -1);
+}
+
+@test
+function counterChanges() {
+    switch (progress(11, 16)) {
+        case ok(delta): assert(delta == 5);
+        case err(_): assert(false);
+    }
+    switch (progress(11, 3)) {
+        case ok(_): assert(false);
+        case err(reason): assert(reason == "counter_reset");
+    }
+    assert(assess("heartbeat", 5, 5) == "ok");
+    assert(assess("heartbeat", 5, 4) == "insufficient_progress");
+}
+
+@test
+function inclusiveSizes() {
+    assert(assess("min-bytes", 30, 30) == "ok");
+    assert(assess("max-bytes", 30, 30) == "ok");
+    assert(assess("min-bytes", 30, 29) == "below_minimum");
+    assert(assess("max-bytes", 30, 31) == "above_maximum");
+}

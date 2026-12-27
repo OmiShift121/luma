@@ -1,0 +1,37 @@
+import { execute, fail } from "./checks";
+import { decimal } from "./rules";
+import * as os from "os";
+
+function main() {
+    let json = false;
+    let validate = false;
+    let window = 1000;
+    let config = "";
+    for (const i of 1..os.argc()) {
+        if (os.argStr(i) == "--json") { json = true; }
+    }
+    let i = 1;
+    while (i < os.argc()) {
+        const arg = os.argStr(i);
+        if (arg == "--help") {
+            println("healthcheck [--json] [--check] [--window-ms N] CONFIG");
+            println("Use --check to validate without reading service files.");
+            println("Heartbeats share one sampling window of 1 to 60000 ms (default 1000).");
+            println("Exit 0 for healthy, 1 for failed probes, 2 for bad config or usage.");
+            return;
+        } else if (arg == "--check") {
+            validate = true;
+        } else if (arg == "--window-ms") {
+            i += 1;
+            window = decimal(os.argStr(i));
+            if (window < 1 || window > 60000) { fail(json, 0, "window must be 1 to 60000 ms"); }
+        } else if (arg != "--json") {
+            if (arg.startsWith("-")) { fail(json, 0, "unknown option"); }
+            if (config.len() != 0) { fail(json, 0, "expected one config path"); }
+            config = arg;
+        }
+        i += 1;
+    }
+    if (config.len() == 0) { fail(json, 0, "missing config path, see --help"); }
+    execute(config, json, validate, window);
+}

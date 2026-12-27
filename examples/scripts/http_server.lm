@@ -1,0 +1,105 @@
+// Local HTTP test server. Run with luma http_server.lm 8080 [--once].
+import * as net from "net";
+import * as os from "os";
+
+function reply(fd: i64, status: str, body: str, head: bool) {
+    let headers = "HTTP/1.1 " + status + "\r\nConnection: close\r\n";
+    if (status == "405 Method Not Allowed") {
+        headers += "Allow: GET, HEAD\r\n";
+    }
+    headers += "Content-Type: application/json\r\nContent-Length: " + body.len().toString() + "\r\n\r\n";
+    if (!head) { headers += body; }
+    let offset = 0;
+    while (offset < headers.len()) {
+        const sent = net.send(fd, headers.slice(offset, headers.len()));
+        if (sent <= 0) { return; }
+        offset += sent;
+    }
+}
+
+// TCP may split the header terminator across reads.
+function readRequest(fd: i64): str {
+    let request = StringBuilder.new();
+    let tail = "";
+    let remaining = 8192;
+    while (remaining > 0) {
+        const chunk = net.recv(fd, remaining);
+        if (chunk.len() == 0) { return ""; }
+        remaining -= chunk.len();
+        request.append(chunk);
+        const part = tail + chunk;
+        if (part.contains("\r\n\r\n")) { break; }
+        if (part.len() > 3) {
+            tail = part.slice(part.len() - 3, part.len());
+        } else {
+            tail = part;
+        }
+    }
+    return request.toString();
+}
+
+function handle(fd: i64, request: str) {
+    if (request.len() == 0) { return; }
+    if (!request.contains("\r\n\r\n")) {
+        reply(fd, "431 Request Header Fields Too Large", "{}\n", false);
+        return;
+    }
+    const end = request.indexOf("\r\n") ?? 0;
+    const fields = request.slice(0, end).split(" ");
+    if (fields.len() != 3 || (fields[2] != "HTTP/1.1" && fields[2] != "HTTP/1.0")) {
+        reply(fd, "400 Bad Request", "{}\n", false);
+        return;
+    }
+    const head = fields[0] == "HEAD";
+    if (!head && fields[0] != "GET") {
+        reply(fd, "405 Method Not Allowed", "{}\n", false);
+    } else if (fields[1] == "/" || fields[1] == "/health") {
+        reply(fd, "200 OK", "{\"ok\":true}\n", head);
+    } else {
+        reply(fd, "404 Not Found", "{}\n", head);
+    }
+}
+
+function usage(code: i64) {
+    println("Usage: luma http_server.lm [PORT] [--once]");
+    os.exit(code);
+}
+
+export function serve() {
+    const first = os.argStr(1);
+    if (first == "--help") { usage(0); }
+    const once = os.argStr(os.argc() - 1) == "--once";
+    let port = 8080;
+    if (os.argc() > 1 && !(once && os.argc() == 2)) {
+        if (os.argc() > 3 || (os.argc() == 3 && !once)) { usage(2); }
+        try {
+            port = i64.parse(first)?;
+        } catch (err) {
+            usage(2);
+        }
+        if (port < 1 || port > 65535) { usage(2); }
+    }
+
+    const server = net.tcpListen("127.0.0.1", port);
+    if (server < 0) {
+        println("Could not listen on 127.0.0.1:" + port.toString());
+        os.exit(1);
+    }
+    println("Listening on http://127.0.0.1:" + port.toString());
+    while (true) {
+        const client = net.tcpAccept(server);
+        if (client < 0) {
+            net.close(server);
+            os.exit(1);
+        }
+        const request = readRequest(client);
+        handle(client, request);
+        net.close(client);
+        if (once) { break; }
+    }
+    net.close(server);
+}
+
+function main() {
+    serve();
+}

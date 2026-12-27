@@ -1,0 +1,137 @@
+"""Build healthcheck into a temporary directory and exercise its CLI."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+def exercise(command, root):
+    folder = root / "service files"
+    folder.mkdir(exist_ok=True)
+    conf = folder / "checks.conf"
+    state = folder / "state file"
+    count = folder / "worker.count"
+    relative = str(conf.relative_to(root))
+
+    def invoke(*args, code=0):
+        result = subprocess.run([*command, *args], cwd=root, capture_output=True,
+                                text=True, timeout=15)
+        assert result.returncode == code, (args, result)
+        return result.stdout
+
+    def report(*args, code=0):
+        return json.loads(invoke("--json", *args, relative, code=code))
+
+    assert "--window-ms" in invoke("--help")
+    assert report_config(command, root)["count"] == 4
+    state.write_bytes(b"ready\r\n")
+    conf.write_bytes(b"# One service\r\n\nweb\tready  ready  state file\r\n"
+                     b"floor min-bytes 7 state file\nlimit max-bytes 7 state file")
+    assert report("--check") == {"valid": True, "count": 3}
+    assert invoke(relative).splitlines()[-1] == "0 of 3 failed"
+    assert report() == {"checks": [
+        {"name": "web", "kind": "ready", "status": "ok"},
+        {"name": "floor", "kind": "min-bytes", "status": "ok", "observed": 7, "threshold": 7},
+        {"name": "limit", "kind": "max-bytes", "status": "ok", "observed": 7, "threshold": 7},
+    ], "failed": 0}
+
+    # Validate all rules before accessing the (nonexistent) service file.
+    conf.write_bytes(b"web ready ok missing\nweb min-bytes 1 missing\n")
+    assert report(code=2) == {"error": "duplicate check name", "line": 2}
+    for invalid in (b"", b"# no checks\n", b"job ready ok", b"job bad 1 missing",
+                    b'job" ready ok missing', b"job heartbeat 0 counter", b"job ready ok path\x00x",
+                    b"job max-bytes 9223372036854775808 log", b"#" * 16385):
+        conf.write_bytes(invalid)
+        assert "error" in report(code=2)
+    for args in ([], ["--window-ms"], ["--bad-option"], [relative, relative]):
+        assert "error" in json.loads(invoke("--json", *args, code=2))
+    for invalid in ("-1", "0", "60001", "1s"):
+        assert "error" in report("--window-ms", invalid, code=2)
+
+    state.write_bytes(b"not-ready")
+    count.write_bytes(b"0")
+    conf.write_bytes(b"web ready ready state file\njob heartbeat 1 worker.count\n"
+                     b"dump min-bytes 10 state file\nqueue max-bytes 8 state file\n"
+                     b"absent ready yes unknown\nfolder min-bytes 1 .\n")
+    failures = report("--window-ms", "1", code=1)
+    assert failures["failed"] == 6
+    assert [c["status"] for c in failures["checks"]] == [
+        "not_ready", "insufficient_progress", "below_minimum", "above_maximum",
+        "missing_or_not_file", "missing_or_not_file",
+    ]
+    conf.write_bytes(b"web ready ready state file\n")
+    for data, expected in [(b"ready\x00x", "embedded_nul"), (b"ready" + b" " * 124, "too_large")]:
+        state.write_bytes(data)
+        assert report(code=1)["checks"][0]["status"] == expected
+    rules = [f"job{i} heartbeat 1 worker.count\n" for i in range(129)]
+    conf.write_bytes("".join(rules).encode())
+    assert report("--check", code=2)["line"] == 129
+    conf.write_bytes("".join(rules[:128]).encode())
+    assert report("--check")["count"] == 128
+    conf.write_bytes(rules[0].encode())
+    count.write_bytes(b"-1\n")
+    assert report("--window-ms", "1", code=1)["checks"][0]["status"] == "invalid_counter"
+
+    # Keep advancing the counter across both observations, independent of startup time.
+    count.write_bytes(b"0")
+    with subprocess.Popen([*command, "--json", "--window-ms", "250", relative],
+                          cwd=root, stdout=subprocess.PIPE, text=True) as proc:
+        deadline = time.monotonic() + 15
+        tick = 0
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise TimeoutError("heartbeat check did not finish")
+            tick += 1
+            pending = folder / "pending"
+            pending.write_bytes(str(tick).encode())
+            try:
+                pending.replace(count)
+            except PermissionError:
+                # Windows can hold the old file open during a read.
+                if os.name != "nt":
+                    raise
+            time.sleep(0.01)
+        output = proc.communicate()[0]
+        assert proc.returncode == 0, output
+        assert json.loads(output)["checks"][0]["observed"] >= 1
+
+
+def report_config(command, root):
+    shutil.copyfile(PROJECT / "sample.conf", root / "sample.conf")
+    output = subprocess.check_output([*command, "--json", "--check", "sample.conf"],
+                                     cwd=root, timeout=15)
+    return json.loads(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--luma", type=Path, default=PROJECT.parents[1] / "build" / "luma")
+    parser.add_argument("--target")
+    parser.add_argument("--runner")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        compiler = [args.luma.resolve(), "build"]
+        if args.target:
+            compiler.extend(["--target", args.target])
+        windows = args.target.startswith("windows") if args.target else os.name == "nt"
+        for index, flags in enumerate(([], ["--single-core"], ["--release"],
+                                       ["--release", "--single-core"])):
+            exe = root / (f"healthcheck{index}" + (".exe" if windows else ""))
+            subprocess.run([*compiler, *flags, PROJECT / "src/main.lm", "-o", exe],
+                           cwd=root, check=True, timeout=30, stdout=subprocess.DEVNULL)
+            exercise(([args.runner] if args.runner else []) + [exe], root)
+            print("PASS healthcheck", args.target or "native", *flags)
+
+
+if __name__ == "__main__":
+    main()

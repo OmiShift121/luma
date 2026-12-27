@@ -1,0 +1,24 @@
+// Nonnegative decimal values use -1 as the invalid input sentinel.
+export function decimal(s: str): i64 {
+    if (s.len() == 0 || s.len() > 19) { return -1; }
+    for (const i of 0..s.len()) {
+        const c = s[i];
+        if (c < 48 || c > 57) { return -1; }
+    }
+    switch (i64.parse(s)) {
+        case ok(n): return n;
+        case err(_): return -1;
+    }
+}
+
+export function progress(before: i64, after: i64): Result<i64, str> {
+    if (after < before) { return err("counter_reset"); }
+    return ok(after - before);
+}
+
+export function assess(kind: str, threshold: i64, value: i64): str {
+    if (kind == "heartbeat" && value < threshold) { return "insufficient_progress"; }
+    if (kind == "min-bytes" && value < threshold) { return "below_minimum"; }
+    if (kind == "max-bytes" && value > threshold) { return "above_maximum"; }
+    return "ok";
+}

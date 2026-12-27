@@ -1,0 +1,213 @@
+import { decimal, progress, assess } from "./rules";
+import * as os from "os";
+import * as fs from "fs";
+
+struct Probe {
+    name: str,
+    kind: str,
+    path: str,
+    marker: str,
+    threshold: i64
+}
+
+// The status files can change between observations. Read each snapshot once
+// and reserve an extra byte so an oversized file cannot look like a match.
+function readText(path: str, maxBytes: i64): Result<str, str> {
+    if (!fs.isFile(path)) { return err("missing_or_not_file"); }
+    let buf: u8[16385] = [0; 16385];
+    const count = fs.readBytes(path, buf);
+    if (count < 0) { return err("read_failed"); }
+    if (count > maxBytes) { return err("too_large"); }
+    let text = StringBuilder.new();
+    for (const i of 0..count) {
+        if (buf[i] == 0) { return err("embedded_nul"); }
+        text.appendByte(buf[i]);
+    }
+    return ok(text.toString());
+}
+
+function validName(s: str): bool {
+    if (s.len() == 0 || s.len() > 64) { return false; }
+    for (const i of 0..s.len()) {
+        const c = s[i];
+        if (c >= 65 && c <= 90) { continue; }
+        if (c >= 97 && c <= 122) { continue; }
+        if (c >= 48 && c <= 57) { continue; }
+        if (c != 45 && c != 46 && c != 95) { return false; }
+    }
+    return true;
+}
+
+function word(s: str): str {
+    for (const i of 0..s.len()) {
+        if (s[i] == 32 || s[i] == 9) { return s.slice(0, i); }
+    }
+    return s;
+}
+
+function directory(path: str): str {
+    let i = path.len();
+    while (i > 0) {
+        i -= 1;
+        if (path[i] == 47 || path[i] == 92) { return path.slice(0, i + 1); }
+    }
+    return "";
+}
+
+function resolve(base: str, path: str): str {
+    if (path[0] == 47 || path[0] == 92) { return path; }
+    if (path.len() >= 3 && path[1] == 58 && (path[2] == 47 || path[2] == 92)) { return path; }
+    return base + path;
+}
+
+function parseProbe(base: str, line: str): Result<Probe, str> {
+    const name = word(line);
+    const rest = line.slice(name.len(), line.len()).trim();
+    const kind = word(rest);
+    const args = rest.slice(kind.len(), rest.len()).trim();
+    const marker = word(args);
+    const path = args.slice(marker.len(), args.len()).trim();
+    if (path.len() == 0) { return err("expected name kind argument path"); }
+    if (!validName(name)) { return err("invalid check name"); }
+    let threshold = 0;
+    if (kind == "ready") {
+        if (!validName(marker)) { return err("invalid readiness token"); }
+    } else {
+        if (kind != "heartbeat" && kind != "min-bytes" && kind != "max-bytes") {
+            return err("unknown check kind");
+        }
+        threshold = decimal(marker);
+        if (threshold < 0) { return err("invalid threshold"); }
+        if (kind == "heartbeat" && threshold == 0) { return err("heartbeat must advance"); }
+    }
+    return ok(Probe { name: name, kind: kind, path: resolve(base, path), marker: marker, threshold: threshold });
+}
+
+function counter(path: str): Result<i64, str> {
+    const text = readText(path, 128)?;
+    const value = decimal(text.trim());
+    if (value < 0) { return err("invalid_counter"); }
+    return ok(value);
+}
+
+function measure(probe: Probe, before: Result<i64, str>): Result<i64, str> {
+    if (probe.kind == "ready") {
+        const text = readText(probe.path, 128)?;
+        if (text.trim() != probe.marker) { return err("not_ready"); }
+        return ok(-1);
+    }
+    if (probe.kind == "heartbeat") {
+        const start = before?;
+        const end = counter(probe.path)?;
+        return progress(start, end);
+    }
+    if (!fs.isFile(probe.path)) { return err("missing_or_not_file"); }
+    switch (fs.fileSize(probe.path)) {
+        case err(_): return err("stat_failed");
+        case ok(size): return ok(size);
+    }
+}
+
+export function fail(json: bool, line: i64, message: str) {
+    if (json) {
+        println("{\"error\":\"" + message + "\",\"line\":" + line.toString() + "}");
+    } else {
+        if (line != 0) { print("line " + line.toString() + "  "); }
+        println(message);
+    }
+    os.exit(2);
+}
+
+function load(path: str, json: bool): Vec<Probe> {
+    let probes = Vec<Probe>.new();
+    let names = Set<str>.new();
+    const base = directory(path);
+    const result = readText(path, 16384);
+    let text = "";
+    switch (result) {
+        case ok(s): text = s;
+        case err(reason): fail(json, 0, "config " + reason);
+    }
+    const lines = text.split("\n");
+    for (const i of 0..lines.len()) {
+        const line = lines[i].trim();
+        if (line.len() == 0 || line.startsWith("#")) { continue; }
+        if (probes.len() >= 128) { fail(json, i + 1, "too many checks"); }
+        switch (parseProbe(base, line)) {
+            case err(reason): fail(json, i + 1, reason);
+            case ok(probe): {
+                if (!names.add(probe.name)) { fail(json, i + 1, "duplicate check name"); }
+                probes.push(probe);
+            }
+        }
+    }
+    if (probes.len() == 0) { fail(json, 0, "empty config"); }
+    return probes;
+}
+
+// Only validated names, known probe kinds and fixed status codes reach
+// the report. Keep paths and file contents out of scheduler logs.
+function report(probe: Probe, status: str, observed: i64, json: bool) {
+    if (json) {
+        print("{\"name\":\"" + probe.name + "\",\"kind\":\"" + probe.kind + "\",\"status\":\"" + status + "\"");
+        if (observed >= 0) {
+            print(",\"observed\":" + observed.toString() + ",\"threshold\":" + probe.threshold.toString());
+        }
+        print("}");
+    } else {
+        print(probe.name + "  " + probe.kind + "  " + status);
+        if (observed >= 0) {
+            print("  observed=" + observed.toString() + " threshold=" + probe.threshold.toString());
+        }
+        println("");
+    }
+}
+
+function run(probes: Vec<Probe>, window: i64, json: bool) {
+    let before = Vec<Result<i64, str>>.new();
+    let wait = false;
+    for (const probe of probes) {
+        if (probe.kind == "heartbeat") {
+            before.push(counter(probe.path));
+            wait = true;
+        } else {
+            const unused: Result<i64, str> = ok(0);
+            before.push(unused);
+        }
+    }
+    if (wait) { os.sleepMs(window); }
+
+    let failures = 0;
+    if (json) { print("{\"checks\":["); }
+    for (const i of 0..probes.len()) {
+        const probe = probes[i];
+        let status = "";
+        let observed = -1;
+        switch (measure(probe, before[i])) {
+            case ok(value): {
+                observed = value;
+                status = assess(probe.kind, probe.threshold, value);
+            }
+            case err(reason): status = reason;
+        }
+        if (status != "ok") { failures += 1; }
+        if (json && i != 0) { print(","); }
+        report(probe, status, observed, json);
+    }
+    if (json) {
+        println("],\"failed\":" + failures.toString() + "}");
+    } else {
+        println(failures.toString() + " of " + probes.len().toString() + " failed");
+    }
+    if (failures != 0) { os.exit(1); }
+}
+
+export function execute(config: str, json: bool, validate: bool, window: i64) {
+    const probes = load(config, json);
+    if (validate) {
+        if (json) { println("{\"valid\":true,\"count\":" + probes.len().toString() + "}"); }
+        else { println("valid config, " + probes.len().toString() + " checks"); }
+        return;
+    }
+    run(probes, window, json);
+}
