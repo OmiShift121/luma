@@ -1,0 +1,136 @@
+# Linux TCP and HTTP comparisons
+
+Run these from the repository root on Linux x86-64 with Python 3.9+, `taskset`,
+`rustc` and a built full Luma compiler. Fresh connections also require GCC or
+Clang with pthreads. All sockets use loopback. Select CPU IDs available on
+your machine. Add `--baseline /path/to/older/luma` to any command to time
+the same Luma source with an older compiler.
+
+## Persistent connections
+
+```sh
+python3 bench/compare/http/persistent.py --cpu 0 --client-cpu 2 \
+  --spin 128 --requests 5000 --rounds 25 --json persistent.json
+```
+
+The server and client run on separate CPUs. Each sample uses one connection,
+200 warmup exchanges and one outstanding request at a time. The TCP client
+changes its four printable bytes on every exchange and checks the exact echo.
+The HTTP client sends a fixed HTTP/1.1 GET and checks the full header and
+11-byte body. Both servers accumulate short reads and wait for the client
+to finish before closing. The HTTP test measures fixed-size framing and
+response transmission; it excludes TLS and general HTTP parsing.
+
+By default, both servers wait for data with blocking reads. `--spin N` adds
+two controls: Luma compiled with `--tcp-spin N`, and Rust using the same
+`MSG_DONTWAIT` probes and CPU pause before falling back to a blocking read.
+Each receive stops on the first successful read, EOF or error other than
+`EAGAIN`. The budget counts attempts. After the last probe, a blocking
+socket can still wait for data indefinitely. A nonzero budget can reduce
+context switches at the cost of more CPU time. Start
+with the default for shared CPUs or infrequent traffic.
+
+## Fresh connections
+
+```sh
+python3 bench/compare/http/fresh.py --server-cpus 0 1 2 3 --client-cpus 4 5 6 7 \
+  --clients 32 --requests 4096 --spin 128 --rounds 30 --json fresh.json
+python3 bench/compare/http/fresh.py --server-cpus 0 --client-cpus 1 2 3 \
+  --clients 8 --requests 4096 --rounds 24
+python3 bench/compare/http/fresh.py --server-cpus 0 --client-cpus 1 2 3 \
+  --clients 128 --requests 4096 --rounds 24
+```
+
+Each server CPU gets a separate single-worker process on its own port.
+The client assigns threads to the ports round-robin, so 32 clients on four
+workers give each worker eight clients. `--pool` instead starts one process
+with a shared listener and checks the worker thread count. Luma selects the
+thread count from its runtime CPU affinity, up to eight workers. The
+`--server-cpus` and `--client-cpus` lists may overlap on small machines;
+report that overlap because the load generator competes with the server.
+
+The existing `server.lm`, `server.c` and `server.rs` programs read once
+per connection and serve the same fixed response. Luma and C use
+`MSG_MORE` on the final send and inherit `TCP_NODELAY` from the listener.
+Rust uses `TcpStream::write_all` and sets `TCP_NODELAY` after accepting.
+The optional Rust and Luma polling controls change only receive behavior.
+The C control uses `-DCOALESCE_CLOSE`.
+
+The harness checks each listener, then sends 256 warmup requests. The timed
+client starts all threads at a barrier, opens a new connection for each
+request and checks the entire reply and EOF. Timing includes connect,
+send, receive and close. Thread creation and joins are outside the timed
+interval. The earlier `paired.py` and `run_all.py` clients retain their
+original timing boundaries.
+
+## Reading the results
+
+Luma uses `--release` with safety checks enabled and `--single-core` for
+one-worker processes. Rust uses optimization level 3 and `target-cpu=native`.
+C uses `-O3 -march=native`. Each block of rounds rotates a seeded shuffle
+through all positions. With a baseline and spinning enabled, use a multiple
+of five rounds for persistence or six for fresh connections.
+
+The reported throughput is the median of the per-round rates. For latency,
+the client records each exchange and the harness reports the median of the
+rounds' 99th percentiles. Server CPU is user plus system time over the
+server processes' full lifetimes, divided by all exchanges including
+warmups and readiness requests. It includes launch and shutdown and
+excludes the client. `--json` saves the options, compiler versions, order
+and samples for independent analysis.
+
+## Local measurements
+
+Linux 6.12, Intel Xeon (Sapphire Rapids) VM with four vCPUs, Rust 1.101.0
+and GCC 14.2. Each server ran in a private loopback network with the same
+client as its peers. The baseline is `18ed905`, and the new compiler is
+`4c022ef`. The polling columns use 128 probes. The other columns use
+blocking reads. All numbers are medians.
+
+### Persistent connections
+
+The first run used CPU 0 for the server, CPU 2 for the client and 25 rounds
+of 5,000 exchanges. The repeat used CPUs 1 and 3 and 20 rounds of 4,096.
+
+| Workload and unit | Before | Luma | Luma polling | Rust | Rust polling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TCP echo (round trips/s) | 23,548 | 22,752 | 52,038 | 22,763 | 51,523 |
+| TCP echo repeat (round trips/s) | 22,373 | 20,590 | 48,542 | 20,655 | 48,860 |
+| Keep-alive (req/s) | 23,775 | 23,185 | 45,313 | 23,313 | 49,560 |
+| Keep-alive repeat (req/s) | 24,903 | 22,754 | 54,695 | 24,567 | 52,442 |
+
+| First run | Before | Luma | Luma polling | Rust | Rust polling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TCP echo p99 (µs) | 130.72 | 137.35 | 87.04 | 133.84 | 80.70 |
+| TCP echo server CPU (µs/exchange) | 13.00 | 13.78 | 18.37 | 13.76 | 18.74 |
+| Keep-alive p99 (µs) | 133.30 | 140.70 | 92.17 | 145.49 | 88.46 |
+| Keep-alive server CPU (µs/exchange) | 12.52 | 13.12 | 20.62 | 13.48 | 19.15 |
+
+Polling reduced voluntary server context switches from about 999 per 1,000
+exchanges to 29 for TCP and 35 for keep-alive in the first run. Server
+CPU per exchange increased. Across both runs polling Luma finished ahead
+of blocking Rust in 45/45 rounds for each workload. Against polling Rust
+the counts were 20/45 for TCP and 25/45 for keep-alive. The benefit came
+from the waiting strategy. Blocking Luma showed no repeatable improvement.
+
+### Fresh connections
+
+The four-worker runs shared CPUs 0–3 with the client. The one-worker runs
+used CPU 0 for the server and CPUs 1–3 for the client. To repeat the
+four-worker run on this layout, change the first `fresh.py` command to
+`--client-cpus 0 1 2 3` and supply the baseline compiler. The repeat used
+6,144 requests per round; the other rows used 4,096. All rows below
+include `--spin 128` as a separate control.
+
+| Workers / clients (rounds) | Before (req/s) | Luma (req/s) | Luma polling (req/s) | Rust (req/s) | Rust polling (req/s) | C (req/s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 processes / 32 (30) | 58,558 | 57,680 | 56,832 | 54,433 | 52,639 | 57,382 |
+| 4 processes / 32 repeat (24) | 58,730 | 59,431 | 58,960 | 54,103 | 55,551 | 59,833 |
+| 4 threads / 32 (18) | 60,251 | 59,906 | 57,488 | 57,958 | 58,155 | 58,668 |
+| 1 process / 8 (24) | 54,625 | 56,389 | 58,730 | 48,817 | 51,535 | 53,641 |
+| 1 process / 128 (24) | 50,267 | 50,421 | 47,477 | 48,387 | 49,159 | 53,934 |
+
+Blocking Luma was ahead of Rust in both four-process medians. Its change
+versus the earlier compiler went in opposite directions across the two
+runs. Keep blocking reads for this workload unless measurements on the
+deployment host show a clear benefit from polling.

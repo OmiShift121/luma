@@ -14,7 +14,50 @@ function lengths(s: str): i64 {
     return total;
 }
 
+function suffix(s: str): i64 {
+    let total = 0;
+    for (const i of 1..s.len()) {
+        if (s[i] == 33) { continue; }
+        if (s[i] == 35) { break; }
+        total += s[i] as i64;
+    }
+    return total;
+}
+
+function pairs(a: str, b: str): i64 {
+    let total = 0;
+    for (const i of 0..a.len()) {
+        for (const j of 0..b.len()) {
+            total += (a[i] as i64) * (b[j] as i64);
+        }
+        total += a[i] as i64;
+    }
+    for (const i of 0..b.len()) { total += b[i] as i64; }
+    return total;
+}
+
+function copyDuringScan(s: str, mut a: Vec<i64>, b: Vec<i64>): i64 {
+    let n = 0;
+    for (const i of 0..s.len()) {
+        // Assignment calls the vector helpers, which clobber volatile registers.
+        a = b;
+        if (i >= 5 || i < 0) { return -1; }
+        n += s[i] as i64;
+        if (n > 600) { return -2; }
+    }
+    return n;
+}
+
 function main() {
+    let a = Vec<i64>.new();
+    let b = Vec<i64>.new();
+    b.push(7);
+    assert(copyDuringScan("Hello", a, b) == 500);
+    assert(suffix("") == 0 && suffix("q") == 0);
+    assert(suffix("q!é#z") == 364);
+    assert(suffix("abc\0xyz") == 197);
+    assert(pairs("AB", "12") == 13199);
+    assert(pairs("", "Z") == 90);
     let text = StringBuilder.new();
     for (const i of 0..8192) { text.append("abcA"); }
     const input = text.toString();

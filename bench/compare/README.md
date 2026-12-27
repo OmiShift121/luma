@@ -9,6 +9,7 @@ make bench
 python3 bench/compare/run_all.py -n 7 --http-reqs 5000
 python3 bench/compare/logs/run.py -n 40
 python3 bench/compare/files/run.py --rounds 11
+python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
 
 ## What the measurements cover
@@ -16,7 +17,8 @@ python3 bench/compare/files/run.py --rounds 11
 - The math, sorting and systems programs use matching inputs and compare outputs. Compare single-core rows first. The threaded implementations differ in when they start and reuse threads.
 - The HTTP benchmark runs fixed-response servers on loopback with one and eight client connections. Luma, C and Rust each have a single-worker configuration and a shared-listener pool capped at eight workers by CPU affinity. The harness verifies the thread count, warms each server with 200 requests, rotates the server order, checks the exact response and reports medians across rounds. The reported p99 is the median of each round's p99. This test excludes TLS, keep-alive and request parsing.
 - The log benchmark measures a complete CLI invocation including process startup, a warmed file read, integer parsing, aggregation and output. It generates 750, 3,000 and 6,000 records and independently checks all three totals for every run. It shuffles program order with a fixed seed. It accepts `--luma PATH` and the `CC` environment variable. It can run separately on Windows and macOS with the full compiler, Rust and a C compiler installed.
-- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. It compares Luma to Rust's standard file APIs and includes Rust implementations that reuse buffers or overwrite in place.
+- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. It compares Luma to Rust's standard file APIs and includes Rust implementations that reuse buffers or overwrite in place. `read-helper-text` moves the length and byte checks into a function.
+- The [processing benchmark](processing/README.md) measures growing vectors, scanning signed integers and folding ASCII before hashing. It checks each result independently and can compare two Luma compilers, optimized Rust, checked Rust and C in shuffled order.
 
 ## Checked x86_64 loops and recursion
 
@@ -155,6 +157,11 @@ The two coalescing configurations were close. Luma finished ahead
 of tuned C in 19 of the 40 paired rounds.
 
 ## HTTP keep-alive
+
+For four-byte TCP echoes, fixed HTTP keep-alive, or a fresh-connection
+comparison with one process per CPU, see [the Linux networking runners](http/README.md).
+They support a baseline compiler, tuned Rust and Luma controls, exact reply
+checks and server CPU measurements.
 
 Run `python3 bench/compare/http/keepalive.py -n 40` to time a single
 checked Luma worker with 11-byte and 16 KiB static bodies. Use

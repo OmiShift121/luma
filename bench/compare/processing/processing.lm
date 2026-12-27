@@ -1,0 +1,113 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function number(s: str): i64 {
+    try {
+        return i64.parse(s)?;
+    } catch (e) {
+        panic(e);
+    }
+    return 0;
+}
+
+function numbers(text: str): i64 {
+    let sum = 0;
+    let value = 0;
+    let negative = false;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        if (c >= 48 && c <= 57) {
+            value = value * 10 + (c - 48);
+        } else if (c == 45) {
+            negative = true;
+        } else if (c == 44 || c == 93) {
+            if (negative) { sum -= value; }
+            else { sum += value; }
+            value = 0;
+            negative = false;
+        }
+    }
+    return sum;
+}
+
+function foldedHash(text: str): u64 {
+    const lower = text.toLower();
+    let hash: u64 = 14695981039346656037;
+    for (const i of 0..lower.len()) {
+        hash = (hash ^ (lower[i] as u64)) *% 1099511628211;
+    }
+    return hash;
+}
+
+function inlineHash(text: str): u64 {
+    let hash: u64 = 14695981039346656037;
+    for (const i of 0..text.len()) {
+        let c = text[i] as i64;
+        if (c >= 65 && c <= 90) { c += 32; }
+        hash = (hash ^ (c as u64)) *% 1099511628211;
+    }
+    return hash;
+}
+
+function append(count: i64, seed: i64): i64 {
+    let items = Vec<i64>.new();
+    for (const i of 0..count) {
+        items.push((i ^ seed) + seed);
+    }
+    let sum = 0;
+    for (const i of 0..items.len()) {
+        sum += items[i];
+    }
+    return sum;
+}
+
+function append32(count: i64, seed: i64): i64 {
+    let items = Vec<i32>.new();
+    for (const i of 0..count) {
+        items.push(((i ^ seed) + seed) as i32);
+    }
+    let sum = 0;
+    for (const i of 0..items.len()) {
+        sum += items[i] as i64;
+    }
+    return sum;
+}
+
+function main() {
+    const op = os.argStr(1);
+    const batches = number(os.argStr(2));
+    const count = number(os.argStr(3));
+    const seed = number(os.argStr(4));
+    try {
+        const input = fs.readFile("input")?;
+        let total: u64 = 0;
+        println("ready");
+        assert((fs.readLine() ?? "") == "go");
+        if (op == "append") {
+            for (const i of 0..batches) {
+                total = total +% (append(count, seed + i) as u64);
+            }
+        } else if (op == "append32") {
+            for (const i of 0..batches) {
+                total = total +% (append32(count, seed + i) as u64);
+            }
+        } else if (op == "json") {
+            for (const i of 0..batches * 16) {
+                total = total +% (numbers(input) as u64);
+            }
+        } else if (op == "fold") {
+            for (const i of 0..batches * 16) {
+                total = total +% foldedHash(input);
+            }
+        } else if (op == "inline") {
+            for (const i of 0..batches * 16) {
+                total = total +% inlineHash(input);
+            }
+        } else {
+            panic("unknown workload");
+        }
+        println(total);
+    } catch (e) {
+        panic("cannot read input");
+    }
+}

@@ -9355,10 +9355,10 @@ a64_emit_str_helpers:
     call a64_emit_b_ph; mov r13, rax        # [6] done
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1]
     mov edi, 0xF82A6961; call a64_emit32    # str x1, [x11, x10]
-    mov rax, qword ptr [rip + g_code_len]
-    mov edi, r15d; mov rsi, rax; call a64_patch_b26
-    mov edi, r14d; mov rsi, rax; call a64_patch_b26
-    mov edi, r13d; mov rsi, rax; call a64_patch_b26
+    # All store widths join at the length increment. a64_patch_b26 clobbers rax.
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov edi, 0x91000529; call a64_emit32    # add x9, x9, #1
     mov edi, 0xF9000409; call a64_emit32    # str x9, [x0, #8]
     mov edi, 0xD65F03C0; call a64_emit32    # ret

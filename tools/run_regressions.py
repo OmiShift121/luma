@@ -12,12 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct", "math",
             "radix_sort", "net_strings", "slice_fold", "mask_width",
-            "index_updates", "range_folds", "checked_loops")
+            "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
+            "vec_sum", "opt_edge_cases")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",
          "overflow_counter", "overflow_fold", "overflow_fold_add",
-         "index_local_string", "index_vec_rhs", "overflow_shift_product")
+         "index_local_string", "index_string_range", "index_string_alias",
+         "index_vec_rhs", "overflow_shift_product", "overflow_decimal", "overflow_adjusted_rhs",
+         "index_vec_sum", "overflow_vec_sum", "overflow_vec_sum32", "overflow_vec_append",
+         "overflow_horner_elem", "overflow_delim_dec",
+         "overflow_signed_dec_add", "overflow_signed_dec_sub", "overflow_signed_dec_mul",
+         "overflow_dowhile_entry",
+         "index_str_hash_oob", "index_vec_horner_oob", "index_cond_swap_oob")
 
 
 def check_new_project(luma, root):
@@ -146,7 +153,7 @@ def main():
                                         if s.startswith(prefix))
                         ok = proc.returncode == 101 and expected in proc.stdout + proc.stderr
                     else:
-                        expected = src.with_suffix(".out").read_text()
+                        expected = src.with_suffix(".out").read_text(encoding="utf-8")
                         ok = proc.returncode == 0 and expected == proc.stdout and not proc.stderr
                     if not ok:
                         raise SystemExit(f"FAILED {cmd!r}\nexpected {expected!r}\n"

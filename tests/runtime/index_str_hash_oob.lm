@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 5, length 5)
+// expect-release: index out of bounds (index 5, length 5)
+function main() {
+    const text = "Hello";
+    let s = 1;
+    for (const i of 0..20) {
+        let c = (text[i] as i64);
+        if ((c >= 65) && (c <= 90)) {
+            c += 32;
+        }
+        s = (((s * 31) + c) & 16777215);
+    }
+    println(s);
+}

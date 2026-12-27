@@ -55,7 +55,7 @@ cd hello_app
 
 `luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
 
-## Current status (v0.8.0)
+## Current status (v0.8.1)
 
 The full compiler supports functions, structs, enums, fixed arrays, slices and dynamic collections. Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 

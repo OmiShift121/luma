@@ -1318,6 +1318,11 @@ else
 fi
 
 # 17. Built-in "net" module (TCP/UDP/HTTP, `import * as net`, `import { ... } from "net"`, `strEq`)
+if python3 "$ROOT/tests/net/linux_io.py" "$LUMA"; then
+    ok "TCP receive polling, blocking fallback, partial sends and closed peers"
+else
+    fail "Linux socket I/O or --tcp-spin validation failed"
+fi
 NET_EXP="$(printf 'PING_TCP_LUMA\ntrue\nPONG_TCP_LUMA\ntrue\nHELLO_UDP_LUMA\ntrue\n40')"
 NET_X64_OUT="$("$LUMA" "$ROOT/examples/net_tcp_udp_test.lm")"
 if [ "$NET_X64_OUT" = "$NET_EXP" ]; then
@@ -2098,10 +2103,19 @@ RL_EXP="$(printf 'L:alpha\nL:beta\nL:gamma\nEOF')"
 RL_X64="$(printf 'alpha\r\nbeta\ngamma' | "$LUMA" "$TMP/readline_rt.lm")"
 RL_OK=1
 [ "$RL_X64" = "$RL_EXP" ] || RL_OK=0
+# Boundary check: empty line, exact 255B fast stack line, 256B SB spill line, and >4096B refill line with CRLF
+RL_255="$(python3 -c 'print("a"*255, end="")')"
+RL_256="$(python3 -c 'print("b"*256, end="")')"
+RL_5000="$(python3 -c 'print("c"*5000, end="")')"
+RL_LONG_EXP="$(printf 'L:\nL:%s\nL:%s\nL:%s\nEOF' "$RL_255" "$RL_256" "$RL_5000")"
+RL_LONG_X64="$(printf '\n%s\r\n%s\r\n%s' "$RL_255" "$RL_256" "$RL_5000" | "$LUMA" "$TMP/readline_rt.lm")"
+[ "$RL_LONG_X64" = "$RL_LONG_EXP" ] || RL_OK=0
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     "$LUMA" build --target linux-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_a64" >/dev/null
     RL_A64="$(printf 'alpha\r\nbeta\ngamma' | qemu-aarch64 "$TMP/readline_a64")"
     [ "$RL_A64" = "$RL_EXP" ] || RL_OK=0
+    RL_LONG_A64="$(printf '\n%s\r\n%s\r\n%s' "$RL_255" "$RL_256" "$RL_5000" | qemu-aarch64 "$TMP/readline_a64")"
+    [ "$RL_LONG_A64" = "$RL_LONG_EXP" ] || RL_OK=0
 fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null

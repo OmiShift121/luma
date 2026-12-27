@@ -54,7 +54,7 @@ function writeTemplateProject(projName: str) {
     let p: i64 = 0;
     p = writeStrToBuf(tmp, p, "[package]\nname = \"");
     p = writeStrToBuf(tmp, p, projName);
-    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nluma_version = \"0.8.0\"\n\n[build]\ntarget = \"");
+    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nluma_version = \"0.8.1\"\n\n[build]\ntarget = \"");
     p = writeStrToBuf(tmp, p, hostTargetName());
     p = writeStrToBuf(tmp, p, "\"\n");
     fs.writeBytes("luma.toml", tmp, p);
@@ -128,7 +128,7 @@ function appendFileToSrc(path: str, mem: u8[], scratch: u8[], curLen: i64): i64 
 }
 
 function printHelp() {
-    print("luma 0.8.0 (native self-hosted, host: ");
+    print("luma 0.8.1 (native self-hosted, host: ");
     print(hostTargetName());
     println(")");
     println("This bootstrap compiler implements a subset of the language.");
@@ -155,7 +155,7 @@ function main() {
 
     const cmd = os.argStr(1);
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        print("luma 0.8.0 (");
+        print("luma 0.8.1 (");
         print(hostTargetName());
         println(", native self-hosted)");
         os.exit(0);

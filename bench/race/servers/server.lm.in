@@ -1,0 +1,26 @@
+import * as net from "net";
+import * as os from "os";
+
+function main() {
+    let port = 0;
+    try { port = i64.parse(os.argStr(1))?; } catch (e) { return; }
+    const srv = net.tcpListen("127.0.0.1", port);
+    if (srv < 0) { return; }
+    const response = @REPLY@;
+    while (true) {
+        const fd = net.tcpAccept(srv);
+        if (fd >= 0) {
+            while (true) {
+                let left = @SIZE@;
+                while (left > 0) {
+                    const part = net.recv(fd, left);
+                    const got = part.len();
+                    if (got == 0) { break; }
+                    left -= got;
+                }
+                if (left != 0) { net.close(fd); break; }
+                @WRITE@
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+package main
+import ("io"; "net"; "os")
+func main() {
+    srv, err := net.Listen("tcp", "127.0.0.1:"+os.Args[1])
+    if err != nil { panic(err) }
+    reply := []byte(@REPLY@)
+    var buf [@SIZE@]byte
+    for {
+        c, err := srv.Accept()
+        if err != nil { continue }
+        for {
+            if _, err := io.ReadFull(c, buf[:]); err != nil { break }
+            if _, err := c.Write(reply); err != nil || !@KEEP@ { break }
+        }
+        c.Close()
+    }
+}

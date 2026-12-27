@@ -1,0 +1,25 @@
+#include <arpa/inet.h>
+#include <netinet/tcp.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <signal.h>
+static const char reply[] = @REPLY@;
+int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
+    int srv = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    setsockopt(srv, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    struct sockaddr_in addr = {.sin_family=AF_INET, .sin_port=htons(atoi(argv[1])),
+                               .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    if (bind(srv, (void *)&addr, sizeof addr) || listen(srv, 4096)) return 1;
+    for (;;) {
+        int fd = accept(srv, NULL, NULL);
+        if (fd < 0) continue;
+        char buf[@SIZE@];
+        do {
+            if (recv(fd, buf, sizeof buf, MSG_WAITALL) != sizeof buf) break;
+            if (send(fd, reply, sizeof reply - 1, @KEEP@ ? 0 : MSG_MORE) != sizeof reply - 1) break;
+        } while (@KEEP@);
+        close(fd);
+    }
+}

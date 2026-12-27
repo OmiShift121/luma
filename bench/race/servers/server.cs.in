@@ -1,0 +1,23 @@
+using System;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+class Race {
+    static void Main(string[] args) {
+        var server = new TcpListener(IPAddress.Loopback, int.Parse(args[0]));
+        server.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+        server.Start(4096);
+        var data = Encoding.ASCII.GetBytes(@REPLY@);
+        var buf = new byte[@SIZE@];
+        while (true) {
+            using var client = server.AcceptTcpClient();
+            client.NoDelay = true;
+            var stream = client.GetStream();
+            while (stream.ReadAtLeast(buf, buf.Length, false) == buf.Length) {
+                stream.Write(data);
+                if (!@KEEP@) break;
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+// expect-error: overflow_delim_dec.lm:13:
+// expect-release: integer overflow in function 'main'
+function main() {
+    const text = "[99999999999999999999]";
+    let s = 1;
+    let value = 0;
+    for (const i of 1..22) {
+        let c = (text[i] as i64);
+        if ((c == 44) || (c == 93)) {
+            s = (((s * 31) + value) & 16777215);
+            value = 0;
+        } else {
+            value = (((value * 10) + c) - 48);
+        }
+    }
+    println(s);
+}

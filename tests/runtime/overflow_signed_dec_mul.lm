@@ -1,0 +1,22 @@
+// expect-error: overflow_signed_dec_mul.lm:11:
+// expect-release: integer overflow in function 'main'
+function main() {
+    const text = "[1,2,3,4,99999999999999999999,5]";
+    let sum = 0;
+    let value = 0;
+    let negative = false;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        if (c >= 48 && c <= 57) {
+            value = value * 10 + (c - 48);
+        } else if (c == 45) {
+            negative = true;
+        } else if (c == 44 || c == 93) {
+            if (negative) { sum -= value; }
+            else { sum += value; }
+            value = 0;
+            negative = false;
+        }
+    }
+    println(sum);
+}

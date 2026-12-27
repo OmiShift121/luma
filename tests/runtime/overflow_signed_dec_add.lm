@@ -1,0 +1,22 @@
+// expect-error: overflow_signed_dec_add.lm:16:
+// expect-release: integer overflow in function 'main'
+function main() {
+    const text = "[4000,4000,4000,4000,4000,4000]";
+    let sum = 9223372036854770000;
+    let value = 0;
+    let negative = false;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        if (c >= 48 && c <= 57) {
+            value = value * 10 + (c - 48);
+        } else if (c == 45) {
+            negative = true;
+        } else if (c == 44 || c == 93) {
+            if (negative) { sum -= value; }
+            else { sum += value; }
+            value = 0;
+            negative = false;
+        }
+    }
+    println(sum);
+}

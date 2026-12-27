@@ -88,6 +88,8 @@ g_cpu_count:    .quad 0
 g_release:      .quad 0
 .global g_no_ovf_checks
 g_no_ovf_checks: .quad 0
+.global g_tcp_spin
+g_tcp_spin:     .quad 0     # Linux x86-64: nonblocking probes before a blocking TCP read
 .global g_used_helpers
 g_used_helpers: .quad 0
 .global g_used_helpers2

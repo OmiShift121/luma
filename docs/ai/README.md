@@ -1,6 +1,6 @@
 # Luma language reference
 
-This reference covers Luma 0.8.0.
+This reference covers Luma 0.8.1.
 
 ## Language basics
 - **File extension**: `.lm`

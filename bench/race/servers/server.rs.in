@@ -1,0 +1,19 @@
+use std::{env, io::Read, net::TcpListener, os::fd::AsRawFd};
+unsafe extern "C" {
+    fn send(fd: i32, p: *const u8, n: usize, flags: i32) -> isize;
+    fn setsockopt(fd: i32, level: i32, key: i32, p: *const i32, len: u32) -> i32;
+}
+fn main() {
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", env::args().nth(1).unwrap())).unwrap();
+    // Linux TCP_NODELAY on the listener, inherited by accepted sockets.
+    unsafe { assert_eq!(setsockopt(listener.as_raw_fd(), 6, 1, &1, 4), 0); }
+    let reply = b@REPLY@;
+    for mut stream in listener.incoming().flatten() {
+        let mut buf = [0; @SIZE@];
+        while stream.read_exact(&mut buf).is_ok() {
+            let flags = if @KEEP@ { 0 } else { 0x8000 }; // MSG_MORE
+            let n = unsafe { send(stream.as_raw_fd(), reply.as_ptr(), reply.len(), flags) };
+            if n != reply.len() as isize || !@KEEP@ { break; }
+        }
+    }
+}

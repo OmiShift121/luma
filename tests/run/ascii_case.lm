@@ -1,0 +1,33 @@
+function main() {
+    const mixed = "@AZ[az`{!09_~+-=Éß中Zz";
+    const lower = mixed.toLower();
+    const upper = mixed.toUpper();
+    println("AbC\0dEf".toLower());
+    println("1234567890aBcDeF\0hidden".toUpper());
+
+    // Vary the characters at each block boundary and cover every tail size.
+    for (const n of 0..130) {
+        let source = StringBuilder.new();
+        let small = StringBuilder.new();
+        let large = StringBuilder.new();
+        for (const i of 0..n) {
+            const b = (1 + (i * 37 + n) % 255) as u8;
+            source.appendByte(b);
+            if (b >= 65 && b <= 90) {
+                small.appendByte(b + 32);
+            } else { small.appendByte(b); }
+            if (b >= 97 && b <= 122) {
+                large.appendByte(b - 32);
+            } else { large.appendByte(b); }
+        }
+        const input = source.toString();
+        const a = input.toLower();
+        const z = input.toUpper();
+        assert(a == small.toString());
+        assert(z == large.toString());
+        assert(input == source.toString());
+    }
+    println(mixed);
+    println(lower);
+    println(upper);
+}

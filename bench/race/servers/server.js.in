@@ -1,0 +1,15 @@
+const net = require("node:net");
+const reply = Buffer.from(@REPLY@);
+net.createServer(socket => {
+    socket.setNoDelay(true);
+    let remaining = @SIZE@;
+    socket.on("data", chunk => {
+        remaining -= chunk.length;
+        if (remaining === 0) {
+            if (@KEEP@) {
+                socket.write(reply);
+                remaining = @SIZE@;
+            } else socket.end(reply);
+        }
+    });
+}).listen(Number(process.argv[2]), "127.0.0.1", 4096);

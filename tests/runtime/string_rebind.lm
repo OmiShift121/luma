@@ -2,8 +2,10 @@
 // expect-release: index out of bounds (index 1, length 1)
 function main() {
     let s = "abcd";
-    for (const i of 0..2) {
-        println(s[i]);
+    let total = 0;
+    for (const i of 0..s.len()) {
+        total += s[i] as i64;
         s = "x";
     }
+    println(total);
 }

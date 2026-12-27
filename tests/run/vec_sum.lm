@@ -1,0 +1,23 @@
+function main() {
+    let xs = Vec<i64>.new();
+    let ys = Vec<i32>.new();
+    let sum = 19;
+    for (const i of 0..xs.len()) { sum += xs[i]; }
+    println(sum);
+    for (const n of 0..10) {
+        xs.push(n - 3);
+        ys.push((2 - n) as i32);
+        for (const i of 0..xs.len()) { sum = sum + xs[i]; }
+        for (const i of 0..ys.len()) { sum += ys[i] as i64; }
+    }
+    println(sum);
+    let short = Vec<i64>.new();
+    short.push(20);
+    for (const i of 0..short.len()) { sum += xs[i]; }
+    for (const i of 1..xs.len()) { sum += xs[i]; }
+    for (const i of 0..=short.len()) { sum += xs[i]; }
+    println(sum);
+    for (const i of 0..xs.len()) { sum += xs[i]; xs.push(1); }
+    println(sum);
+    println(xs.len());
+}

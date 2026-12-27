@@ -1,0 +1,9 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function 'fill'
+function fill(start: i64) {
+    let xs = Vec<i64>.new();
+    for (const i of 0..8192) { xs.push(start + i); }
+    println(xs.len());
+}
+
+function main() { fill(9223372036854771712); }

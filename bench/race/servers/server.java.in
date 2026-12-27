@@ -1,0 +1,24 @@
+import java.net.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+
+public class Race {
+    public static void main(String[] args) throws Exception {
+        byte[] data = @REPLY@.getBytes(StandardCharsets.US_ASCII);
+        byte[] buf = new byte[@SIZE@];
+        ServerSocket server = new ServerSocket();
+        server.setReuseAddress(true);
+        server.bind(new InetSocketAddress("127.0.0.1", Integer.parseInt(args[0])), 4096);
+        while (true) {
+            try (Socket peer = server.accept()) {
+                peer.setTcpNoDelay(true);
+                InputStream input = peer.getInputStream();
+                OutputStream out = peer.getOutputStream();
+                while (input.readNBytes(buf, 0, buf.length) == buf.length) {
+                    out.write(data);
+                    if (!@KEEP@) break;
+                }
+            }
+        }
+    }
+}

@@ -108,7 +108,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.8.0)
+## 2. Status (as of v0.8.1)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |

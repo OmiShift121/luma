@@ -1,0 +1,19 @@
+// expect-error: index out of bounds (index 4, length 4)
+// expect-release: index out of bounds (index 4, length 4)
+function part_oob(a: i64[], left: i64, right: i64): i64 {
+    let pivot = 5;
+    let p = left;
+    for (const i of left..right) {
+        if (a[i] < pivot) {
+            let tmp = a[i];
+            a[i] = a[p];
+            a[p] = tmp;
+            p += 1;
+        }
+    }
+    return p;
+}
+function main() {
+    let a = [1, 2, 3, 4];
+    println(part_oob(a, 0, 5));
+}

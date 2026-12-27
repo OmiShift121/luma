@@ -32,6 +32,7 @@ targets 32 MiB, capped at 16,384 reads, 1,024 overwrites or 256 creations.
 | Case | Luma | Rust comparisons |
 | --- | --- | --- |
 | `read-text` | `fs.readFile` + `.len()` and byte indexing | `fs::read_to_string` and `File::read_to_string` into a cleared, reusable `String` |
+| `read-helper-text` | Same as `read-text`, passing the string to a helper for the length and byte checks | Same Rust programs as `read-text`, which already use a helper |
 | `read-bytes` | `fs.readBytes` into a pre-sized `Vec<u8>` | `File::read_exact` into a reusable buffer and `fs::read` into an owned vector |
 | `write-text` | `fs.writeFile` alternating two strings | `fs::write` and `OpenOptions` with a size check and `write_all` |
 | `write-bytes` | `fs.writeBytes` alternating the first byte | The same two Rust write strategies |
@@ -47,6 +48,33 @@ UTF-8; Luma scans for the first NUL. The harness skips text cases beyond
 `fs.readFile`'s 65,280-byte limit. Binary fixtures include arbitrary bytes.
 These tests use the OS page cache and do not call `fsync`. They do not
 measure cold storage latency or crash durability.
+
+## Passing text to a helper
+
+On Linux x86_64, a loop-local `const` read can reuse its buffer when a
+direct helper only reads the string's length and bytes. Returning the
+string, storing it or exposing its address still requires independent
+storage. Run the same inline and helper checks with:
+
+```sh
+python3 bench/compare/files/run.py --baseline /path/to/older/luma \
+  --cpu 2 --rounds 45 --sizes 32768 --mib 2 \
+  --cases read-text read-helper-text read-bytes --json files.json
+```
+
+Intel Xeon (Sapphire Rapids) VM, Linux 6.12, ext4, CPU 2, Rust 1.101.0.
+Each entry is the median **milliseconds for 64 reads of 32 KiB** across
+45 rounds. Multiply the harness's µs/op by 64 and divide by 1,000.
+
+| Case | Luma `cce0948` (ms) | Luma `6f8f402` (ms) | Rust owned (ms) | Rust reused (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Inline text checks | 0.2627 | 0.2616 | 0.2968 | 0.3132 |
+| Text checks in helper | 1.1032 | 0.2736 | 0.3068 | 0.3160 |
+| Reused byte buffer | 0.1984 | 0.1967 | 0.2477 | 0.1958 |
+
+The helper case took 75% less time and 73% less in a second 45-round run.
+Inline text and binary reads changed by less than 1% in the first run;
+the repeat took 3.6% and 0.4% longer respectively.
 
 ## Linux x86_64 buffer alignment
 

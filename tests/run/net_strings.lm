@@ -24,11 +24,16 @@ function main() {
     const peer = net.tcpAccept(srv);
     if (peer < 0) { return; }
     const first = "0123456789abcdef";
+    const withNul = "abc\0unused";
+    assert(first.len() == 16 && withNul.len() == 3);
+    assert("λ\0ignored".len() == 2);
     println(net.send(client, ""));
     if (net.send(client, first) != 16) { return; }
     const a = net.recv(peer, 16);
     let text = "short";
+    assert(text.len() == 5);
     text = first + "!";
+    assert(text.len() == 17);
     if (net.send(client, text) != 17) { return; }
     const b = net.recv(peer, 32);
     println(strEq(a, first));
@@ -37,6 +42,12 @@ function main() {
     println(strEq(net.recv(client, 8), "abc"));
     if (forward(peer, "z") != 1) { return; }
     println(strEq(net.recv(client, 1), "z"));
+    assert(forward(peer, "") == 0);
+    assert(forward(peer, "ab\0tail") == 2);
+    assert(strEq(net.recv(client, 2), "ab"));
+    const payload = "0123456789abcdef" + "0123456789ABCDEF";
+    assert(forward(peer, payload) == 32);
+    assert(strEq(net.recv(client, 32), payload));
     // Discarded reads must consume exactly the supplied limit when
     // that much data is queued, and leave earlier strings intact.
     if (net.send(client, "xyz") != 3) { return; }
@@ -45,6 +56,10 @@ function main() {
     if (!strEq(net.recv(peer, 1), "z") || !strEq(a, first)) { return; }
     if (net.send(client, "abc") != 3) { return; }
     if (receiveLength(peer, 2) != 2 || receiveLength(peer, 4095) != 1) { return; }
+    // Include room for the terminator on exact vector boundaries.
+    if (net.send(client, first) != 16 || receiveLength(peer, 16) != 16) { return; }
+    if (net.send(client, first) != 16 || receiveLength(peer, 15) != 15) { return; }
+    if (receiveLength(peer, 16) != 1 || receiveLength(-1, 16) != 0) { return; }
     if (net.send(client, "q") != 1 || keepPayload(peer, 10) != 114) { return; }
     if (net.send(client, "k") != 1 || receiveLength(peer, 4096) != 1) { return; }
     const sent = net.send(peer, "done");

@@ -1,0 +1,11 @@
+// expect-error: overflow_dowhile_entry.lm:6:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let xs = [1, 2, 3, 4];
+    let i = 9223372036854775807;
+    i += 1;
+    while (xs[i] < 10) {
+        i += 1;
+    }
+    println(i);
+}

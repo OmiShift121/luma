@@ -1,0 +1,20 @@
+const std = @import("std");
+pub fn main() !void {
+    var args = std.process.args();
+    _ = args.skip();
+    const port = try std.fmt.parseInt(u16, args.next().?, 10);
+    const addr = try std.net.Address.parseIp4("127.0.0.1", port);
+    var listener = try addr.listen(.{ .reuse_address = true, .kernel_backlog = 4096 });
+    try std.posix.setsockopt(listener.stream.handle, 6, 1, std.mem.asBytes(&@as(i32, 1)));
+    const reply = @REPLY@;
+    while (true) {
+        const stream = (try listener.accept()).stream;
+        defer stream.close();
+        var buf: [@SIZE@]u8 = undefined;
+        while (true) {
+            if ((stream.readAtLeast(&buf, buf.len) catch break) != buf.len) break;
+            const sent = std.posix.send(stream.handle, reply, if (@KEEP@) 0 else 0x8000) catch break;
+            if (sent != reply.len or !@KEEP@) break;
+        }
+    }
+}

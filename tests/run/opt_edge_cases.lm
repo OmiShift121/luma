@@ -1,0 +1,382 @@
+function test_vec_cache_and_map(): i64 {
+    for (const r of 0..8) {
+        let v = Vec<i64>.new();
+        for (const i of 0..4096) {
+            v.push((i * 7 + r) ^ 1234567);
+        }
+    }
+    let m = Map<i64, i64>.new();
+    for (const i of 0..1024) {
+        m.set(i * 3 + 1, i * 11 + 5);
+    }
+    let sum = 0;
+    for (const i of 0..1024) {
+        sum += m.get(i * 3 + 1) ?? -999999;
+    }
+    if (m.has(2)) {
+        return -1;
+    }
+    return sum;
+}
+
+function test_primes_edge(): i64 {
+    let s = 0;
+    for (const x of 0..150) {
+        let d = 2;
+        while ((d * d) <= x) {
+            if ((x % d) == 0) {
+                break;
+            }
+            d += 1;
+        }
+        if ((d * d) > x) {
+            s += x;
+        }
+    }
+    // Check d live after loop: must NOT miscompile
+    let last_d = 0;
+    for (const x of 20..30) {
+        let d = 2;
+        while ((d * d) <= x) {
+            if ((x % d) == 0) {
+                break;
+            }
+            d += 1;
+        }
+        if ((d * d) > x) {
+            s += x;
+        }
+        last_d += d;
+    }
+    // Check x > 2^32 (4294967311 is prime; 4294967297 = 641 * 6700417 is composite)
+    let big_hits = 0;
+    for (const off of 0..16) {
+        let x = 4294967296 + off;
+        let d = 2;
+        while ((d * d) <= x) {
+            if ((x % d) == 0) {
+                break;
+            }
+            d += 1;
+        }
+        if ((d * d) > x) {
+            big_hits += off;
+        }
+    }
+    return s * 1000 + last_d * 10 + big_hits;
+}
+
+function test_matrix_non8(): i64 {
+    // M = 13 (not multiple of 8), K = 11
+    let a = [0.0; 143];
+    let b = [0.0; 143];
+    for (const t of 0..143) {
+        a[t] = ((t * 3 + 5) % 17) as f64;
+        b[t] = ((t * 5 + 2) % 19) as f64;
+    }
+    let total = 0.0;
+    for (const i of 0..13) {
+        for (const j of 0..13) {
+            let dot = 0.0;
+            for (const k of 0..11) {
+                dot += a[i * 11 + k] * b[k * 13 + j];
+            }
+            total += dot;
+        }
+    }
+    // Exact IEEE-754 order preservation in 8-col vectorized mat_dot_j
+    let oa = [0.0; 4];
+    let ob = [0.0; 40];
+    oa[0] = 1.0;
+    oa[1] = 1.0;
+    oa[2] = 1.0;
+    oa[3] = 1.0;
+    for (const j of 0..10) {
+        ob[0 * 10 + j] = 18014398509481984.0;
+        ob[1 * 10 + j] = 1.0;
+        ob[2 * 10 + j] = -18014398509481984.0;
+        ob[3 * 10 + j] = 1.0;
+    }
+    let ot = 0.0;
+    for (const j of 0..10) {
+        let dot = 0.0;
+        for (const k of 0..4) {
+            dot += oa[k] * ob[k * 10 + j];
+        }
+        ot += dot;
+    }
+    return (total as i64) * 100 + (ot as i64);
+}
+
+function qpart(a: i64[], left: i64, right: i64) {
+    if (left < right) {
+        let pivot = a[right];
+        let p = left;
+        for (const i of left..right) {
+            if (a[i] < pivot) {
+                let tmp = a[i];
+                a[i] = a[p];
+                a[p] = tmp;
+                p += 1;
+            }
+        }
+        let last = a[p];
+        a[p] = pivot;
+        a[right] = last;
+        qpart(a, left, p - 1);
+        qpart(a, p + 1, right);
+    }
+}
+
+function test_qsort_and_lcg_horner(): i64 {
+    // Non-multiple-of-4 size 23 for LCG fill + Horner hash
+    let a = [0; 23];
+    let st = 7;
+    for (const i of 0..23) {
+        st = ((st * 25173 + 13849) & 65535);
+        a[i] = st;
+    }
+    // Include negative and > 2^32 elements to test Horner .Lslow_4 fallback
+    a[5] = -1234567;
+    a[11] = 5000000000;
+    a[18] = -5000000000;
+    qpart(a, 0, 22);
+    let h = 3;
+    for (const j of 0..23) {
+        h = ((h * 31 + a[j]) & 16777215);
+    }
+    // Also test Vec<i64> Horner with large element in middle
+    let v = Vec<i64>.new();
+    for (const i of 0..19) {
+        v.push(i * 100 - 500);
+    }
+    v[10] = 6000000000;
+    let vh = 5;
+    for (const j of 0..19) {
+        vh = ((vh * 31 + v[j]) & 16777215);
+    }
+    return h ^ vh;
+}
+
+function test_str_hash(): i64 {
+    const t1 = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789!@#";
+    // length 39 (non-multiple-of-8), tolower
+    let s1 = 11;
+    for (const i of 0..39) {
+        let c = (t1[i] as i64);
+        if ((c >= 65) && (c <= 90)) {
+            c += 32;
+        }
+        s1 = (((s1 * 31) + c) & 16777215);
+    }
+    // toupper with non-zero start
+    let s2 = 17;
+    for (const i of 3..38) {
+        let c = (t1[i] as i64);
+        if ((c >= 97) && (c <= 122)) {
+            c -= 32;
+        }
+        s2 = (((s2 * 33) + c) & 65535);
+    }
+    // no-if raw byte hash
+    let s3 = 23;
+    for (const i of 0..39) {
+        let c = (t1[i] as i64);
+        s3 = (((s3 * 131) + c) & 16777215);
+    }
+    return s1 ^ (s2 * 17) ^ s3;
+}
+
+function test_delim_dec(): i64 {
+    // Mix of 1,2,3,4,5,6,9,12-digit numbers, empty field, space (< '0'), ending with ']'
+    const js = "[5,42,999,1234,10097,654321,123456789,123456789012,, 7]";
+    let s = 13;
+    let value = 0;
+    for (const i of 1..55) {
+        let c = (js[i] as i64);
+        if ((c == 44) || (c == 93)) {
+            s = (((s * 31) + value) & 16777215);
+            value = 0;
+        } else {
+            value = (((value * 10) + c) - 48);
+        }
+    }
+    // Initial s > 2^31 (triggers slow_all fallback cleanly without false overflow)
+    const js2 = "[10000,20000,30000]";
+    let s2 = 3000000000;
+    let v2 = 0;
+    for (const i of 1..19) {
+        let c = (js2[i] as i64);
+        if ((c == 44) || (c == 93)) {
+            s2 = (((s2 * 31) + v2) & 16777215);
+            v2 = 0;
+        } else {
+            v2 = (((v2 * 10) + c) - 48);
+        }
+    }
+    return s ^ s2;
+}
+
+function signed_dec_pair(text: str): i64 {
+    let sum = 0;
+    let value = 0;
+    let negative = false;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        if (c >= 48 && c <= 57) {
+            value = value * 10 + (c - 48);
+        } else if (c == 45) {
+            negative = true;
+        } else if (c == 44 || c == 93) {
+            if (negative) { sum -= value; }
+            else { sum += value; }
+            value = 0;
+            negative = false;
+        }
+    }
+    return sum * 1000 + value;
+}
+
+function signed_dec_single(text: str): i64 {
+    let sum = 7;
+    let value = 3;
+    let negative = true;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        if (c >= 48 && c <= 57) {
+            value = value * 10 + (c - 48);
+        } else if (c == 45) {
+            negative = true;
+        } else if (c == 59) {
+            if (negative) { sum -= value; }
+            else { sum += value; }
+            value = 0;
+            negative = false;
+        }
+    }
+    let nf = 0;
+    if (negative) { nf = 1; }
+    return sum * 100 + value + nf;
+}
+
+function test_signed_dec_edges(): i64 {
+    let acc = 0;
+    acc += signed_dec_pair("");
+    acc += signed_dec_pair(",");
+    acc += signed_dec_pair(",,");
+    acc += signed_dec_pair("-,");
+    acc += signed_dec_pair("--5,");
+    acc += signed_dec_pair("[1000,2000,3000,4000,5000,6000,9999,0000,0001]");
+    acc += signed_dec_pair("[-1234,5678,-9,0,12345,-98765,42,-1,9999,-9999,1000,2000,3000]");
+    acc += signed_dec_pair("12-34,abc[10, -20, 30]xyz,123,456");
+    acc += signed_dec_pair("[123456789012,-123456789000,7]");
+    acc += signed_dec_single("5;1000;2000;3000;-42;9");
+    return acc;
+}
+
+function fnv_fold_local(text: str): u64 {
+    const lower = text.toLower();
+    let hash: u64 = 14695981039346656037;
+    for (const i of 0..lower.len()) {
+        hash = (hash ^ (lower[i] as u64)) *% 1099511628211;
+    }
+    return hash;
+}
+
+function fnv_inline(text: str): u64 {
+    let hash: u64 = 14695981039346656037;
+    for (const i of 0..text.len()) {
+        let c = text[i] as i64;
+        if (c >= 65 && c <= 90) { c += 32; }
+        hash = (hash ^ (c as u64)) *% 1099511628211;
+    }
+    return hash;
+}
+
+function test_case_buf_and_byte_hash(): i64 {
+    let ok: i64 = 0;
+    const base = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789!@#$%^&*()_+-=[]{}|;:',.<>/?~`AZaz";
+    // Check lengths 0..69: foldedHash and inlineHash must agree bit-for-bit!
+    for (const n of 0..70) {
+        const sub = base.slice(0, n);
+        const h1 = fnv_fold_local(sub);
+        const h2 = fnv_inline(sub);
+        if (h1 != h2) { return -1000 - n; }
+        // Unaligned start offset (n % 7)
+        if (n >= 7) {
+            const sub2 = base.slice(n % 7, n);
+            if (fnv_fold_local(sub2) != fnv_inline(sub2)) { return -2000 - n; }
+        }
+        ok = ok +% ((h1 & 255) as i64);
+    }
+    // Nested non-escaping toLower + toUpper simultaneously (tests BSS scratch lock fallback!)
+    const a = base.toLower();
+    const b = base.toUpper();
+    if (a.len() != 70 || b.len() != 70) { return -3000; }
+    if (a[0] != 97 || b[0] != 65 || a[1] != 98 || b[1] != 66) { return -3001; }
+    // Repeated toLower inside a loop (tests scratch reuse in same frame)
+    let rsum = 0;
+    for (const k of 0..6) {
+        const lo = base.toLower();
+        rsum += lo.len() + (lo[k] as i64);
+    }
+    // Large >65500B string (tests .Llscf_spill -> HELPER_VEC_GROW fallback!)
+    let sb = StringBuilder.new();
+    for (const k of 0..1025) {
+        sb.append("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmnopqrstuvwxyzAB");
+    }
+    const big = sb.toString();
+    const big_lo = big.toLower();
+    if (big_lo.len() != 65600) { return -4000; }
+    if (big_lo[0] != 97 || big_lo[65599] != 98 || big_lo[65535] != 98) { return -4001; }
+    if (fnv_fold_local(big) != fnv_inline(big)) { return -4002; }
+    return ok + rsum + big_lo.len();
+}
+
+function sum_vec64_param(xs: Vec<i64>): i64 {
+    let s = 0;
+    for (const i of 0..xs.len()) {
+        s += xs[i];
+    }
+    return s;
+}
+
+function test_vec_sum_edges(): i64 {
+    let out = 0;
+    // Vec<i32> across lengths 0, 1, 7, 8, 9, 15, 16, 17, 33 with signed values
+    for (const n of 0..34) {
+        let v = Vec<i32>.new();
+        for (const i of 0..n) {
+            let x = (i * 1000003 - 5000000) as i32;
+            v.push(x);
+        }
+        let s = 0;
+        for (const i of 0..v.len()) {
+            s += v[i] as i64;
+        }
+        out += s;
+    }
+    // Near i64.MAX fallback boundary (initial sum > 2^62, must not false-trap!)
+    let v2 = Vec<i32>.new();
+    for (const i of 0..16) { v2.push(1); }
+    let big_s = 9223372036854775700;
+    for (const i of 0..v2.len()) {
+        big_s += v2[i] as i64;
+    }
+    // Vec<i64> param (VMETA_BYREF)
+    let v64 = Vec<i64>.new();
+    for (const i of 0..19) { v64.push(i * 17 - 100); }
+    return out + (big_s - 9223372036854775700) + sum_vec64_param(v64);
+}
+
+function main() {
+    println(test_vec_cache_and_map());
+    println(test_primes_edge());
+    println(test_matrix_non8());
+    println(test_qsort_and_lcg_horner());
+    println(test_str_hash());
+    println(test_delim_dec());
+    println(test_signed_dec_edges());
+    println(test_case_buf_and_byte_hash());
+    println(test_vec_sum_edges());
+}

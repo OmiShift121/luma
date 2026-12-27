@@ -1,0 +1,11 @@
+// expect-error: overflow_horner_elem.lm:8:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let a = [1; 20];
+    a[9] = 9223372036854775807;
+    let s = 1;
+    for (const i of 0..20) {
+        s = (((s * 31) + a[i]) & 16777215);
+    }
+    println(s);
+}
