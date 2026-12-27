@@ -1,0 +1,105 @@
+// Scoped string arena reclamation: reclaim non-escaping temp strings in loops
+// while preserving every escaping string intact (Vec, Map, outer var, return, ?).
+
+function returnFromLoop(limit: i64): str {
+    for (let i of 0..limit) {
+        const s = "hit_" + i.toString() + "_done";
+        if (i == limit - 1) {
+            return s;
+        }
+    }
+    return "none";
+}
+
+function tryErrFromLoop(limit: i64): Result<i64, str> {
+    for (let i of 0..limit) {
+        const tag = "err_" + i.toString();
+        if (i == limit - 1) {
+            const r: Result<i64, str> = err(tag);
+            const v = r?;
+            return ok(v);
+        }
+    }
+    return ok(0);
+}
+
+function varyingLengths(n: i64): i64 {
+    // Reused addresses with different lengths every iteration verify
+    // cg_str_cache_off invalidation on arena rewind.
+    let total = 0;
+    let i = 0;
+    while (i < n) {
+        let s = "a";
+        if (i % 3 == 0) {
+            s = "short_" + i.toString();
+        } else if (i % 3 == 1) {
+            s = "much_longer_temporary_string_" + i.toString() + "_tail";
+        } else {
+            s = ("  mid-" + i.toString() + "  ").trim().toUpper();
+        }
+        total += s.len();
+        total += s[0] as i64;
+        i += 1;
+    }
+    return total;
+}
+
+function main() {
+    // 1. Heavy non-escaping loop: ~16+ MB of transient strings reclaimed in-place
+    let checksum = 0;
+    for (let i of 0..80000) {
+        const a = "key_" + i.toString();
+        const b = (a + "_val").toUpper();
+        const c = b.slice(0, 4);
+        checksum += a.len() + b.len() + c.len() + (b[0] as i64);
+    }
+    println(checksum);
+
+    // 2. Varying lengths across while-loop iterations (tests length-cache invalidation)
+    println(varyingLengths(20000));
+
+    // 3. Outer StringBuilder copies bytes; transient strings inside loop reclaim safely
+    let sb = StringBuilder.new();
+    for (let i of 0..100) {
+        sb.append("x" + i.toString() + ";");
+    }
+    const built = sb.toString();
+    println(built.len());
+    println(built.slice(0, 12));
+
+    // 4. Escaping to outer Vec<str> must NOT corrupt earlier entries
+    let vec: Vec<str> = Vec.new();
+    for (let i of 0..50) {
+        vec.push("item_" + i.toString());
+    }
+    println(vec[0]);
+    println(vec[25]);
+    println(vec[49]);
+
+    // 5. Escaping to outer Map<str, str> must NOT corrupt keys or values
+    let mp: Map<str, str> = Map.new();
+    for (let i of 0..50) {
+        mp.set("k" + i.toString(), "v" + (i * 10).toString());
+    }
+    println(mp.get("k0") ?? "missing");
+    println(mp.get("k49") ?? "missing");
+
+    // 6. Escaping via outer variable assignment
+    let kept = "";
+    for (let i of 0..20) {
+        const tmp = "kept_" + i.toString();
+        if (i == 13) {
+            kept = tmp;
+        }
+    }
+    println(kept);
+
+    // 7. Escaping via early return & ? error propagation
+    println(returnFromLoop(15));
+    try {
+        const _ = tryErrFromLoop(15)?;
+        println("unexpected");
+    } catch (e) {
+        println(e);
+    }
+}

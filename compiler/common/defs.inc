@@ -611,6 +611,7 @@
 .equ HELPER_OS_MISC,        79
 .equ HELPER_OS_EXEC,        80
 .equ HELPER_TCP_READ,       81
+.equ HELPER_STR_SCOPE,      82
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -629,6 +630,7 @@
 .equ HBIT2_OS_MISC,         32768
 .equ HBIT2_OS_EXEC,         65536
 .equ HBIT2_TCP_READ,        131072
+.equ HBIT2_STR_SCOPE,       262144
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
