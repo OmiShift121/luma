@@ -88,6 +88,11 @@ def main():
                                check=True, timeout=90)
                 passed += 1
                 print("PASS local package workflow")
+                for test in ("lsp_test", "lsp_completion_test"):
+                    subprocess.run([sys.executable, "-B", ROOT / f"tests/cli/{test}.py", build[0]],
+                                   check=True, timeout=30)
+                    passed += 1
+                    print("PASS", test)
             check_new_project(build[0], Path(tmp))
             passed += 1
             print("PASS new project, native builds, run and test discovery")

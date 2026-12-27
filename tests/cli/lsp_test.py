@@ -2,6 +2,7 @@
 """End-to-end LSP 3.17 JSON-RPC stdio integration test for `luma lsp`."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -106,6 +107,47 @@ def check_documents(proc, root):
     assert not update("didChange", a, alpha + "\ud800")
     assert request("formatting", a) == []
 
+    # A range ending before the first CR leaves part of the original file
+    # behind when the editor applies the replacement.
+    assert not update("didOpen", a, 'function main() {\r    println("é");\r}')
+    edit, = request("formatting", a)
+    assert edit["range"]["end"] == {"line": 2, "character": 1}, edit
+    assert "println" in request("hover", a, 5, line=1)["contents"]["value"]
+    assert not update("didClose", a)
+
+    # The helper does not exist on disk yet. Its first save and its unsaved
+    # edits place the definition on different lines. Closing it restores disk.
+    folder = root / "library #ภาษา %"
+    folder.mkdir()
+    helper = folder / "lib+.lm"
+    h = helper.as_uri().replace("%2B", "+")
+    caller = (folder / "main.lm").as_uri()
+    body = "export function shared(): i64 { return 42; }\n"
+    imports = 'import { shared } from "./lib+";\nprintln(shared());\n'
+    assert not update("didOpen", h, body)
+    assert not update("didOpen", caller, imports)
+    helper.write_text(body)
+    for padding in ["\n", "\n\n"]:
+        assert not update("didChange", h, padding + body)
+        definition = request("definition", caller, 9, line=1)
+        assert definition["uri"] == h, definition
+        assert definition["range"]["start"]["line"] == len(padding), definition
+        assert request("documentSymbol", definition["uri"])[0]["name"] == "shared"
+    os.link(helper, folder / "alias.lm")
+    assert not update("didChange", caller, imports.replace("lib+", "alias"))
+    definition = request("definition", caller, 9, line=1)
+    assert definition["uri"] == h and definition["range"]["start"]["line"] == 2, definition
+    assert not update("didChange", caller, imports)
+    bad = body.replace("return", 'const x: i64 = "bad"; return')
+    errors = update("didChange", h, bad)
+    assert any(error["code"] == "E0401" for error in errors), errors
+    assert not update("didSave", caller), "imported diagnostics belong to the helper"
+    assert not update("didClose", h)
+    definition = request("definition", caller, 9, line=1)
+    assert definition["uri"] == helper.as_uri(), definition
+    assert definition["range"]["start"]["line"] == 0, definition
+    assert not update("didClose", caller)
+
     # Both JSON spellings must represent the same UTF-8 text. The emoji takes
     # two UTF-16 units and four bytes. The combining accent is a separate unit.
     prefix = '/* ภาษาไทย é e\u0301 😀 */ '
@@ -157,7 +199,7 @@ def main() -> None:
             encoding="utf-8",
         )
         main_file = tmp_path / "main.lm"
-        main_uri = f"file://{main_file}"
+        main_uri = main_file.as_uri()
 
         proc = subprocess.Popen(
             [luma, "lsp"],
@@ -171,7 +213,7 @@ def main() -> None:
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "initialize",
-                "params": {"processId": None, "rootUri": f"file://{tmp_path}", "capabilities": {}},
+                "params": {"processId": None, "rootUri": tmp_path.as_uri(), "capabilities": {}},
             })
             resp = recv_msg(proc)
             assert resp["id"] == 1

@@ -152,8 +152,9 @@ modules_load_mem:
     mov qword ptr [rcx + MOD_OFF_LEN], r14
     mov dword ptr [rcx + MOD_OFF_TOK0], 0
     mov dword ptr [rcx + MOD_OFF_TOK1], 0
-    mov qword ptr [rcx + MOD_OFF_DEV], 0
-    mov qword ptr [rcx + MOD_OFF_INO], 0
+    # In-memory modules use the open buffer as identity, including cycles.
+    mov qword ptr [rcx + MOD_OFF_DEV], -1
+    mov qword ptr [rcx + MOD_OFF_INO], r13
     mov qword ptr [rcx + MOD_OFF_PKG], 0
     mov qword ptr [rip + g_mod_count], 1
     pop r14
@@ -195,11 +196,29 @@ mod_add:
     push r13
     mov r12, rdi
     mov r13, rsi
-    mov rdi, r12
     lea rsi, [rip + md_stat]
     call sys_stat_dev_ino
+    cmp qword ptr [rip + g_lsp_mode], 0; je .Lma_disk
+    push rax
+    lea rsi, [rip + md_stat]
+    test rax, rax; jns 1f
+    xor esi, esi                            # an unsaved file may not exist yet
+1:
+    mov rdi, r13
+    call lsp_open_source
+    pop rcx
+    test rax, rax; jnz 1f
+    mov rax, rcx
+    jmp .Lma_disk
+1:
+    mov qword ptr [rip + md_stat], -1
+    mov qword ptr [rip + md_stat + 8], rax
+    mov rax, rdx
+    jmp .Lma_identity
+.Lma_disk:
     test rax, rax
     js .Lma_fail
+.Lma_identity:
     push rax
     lea rdi, [rip + md_stat]
     call mod_find_identity
@@ -209,6 +228,11 @@ mod_add:
     jb .Lma_found
     cmp rbx, MOD_MAX
     jae .Lma_fail
+    cmp qword ptr [rip + md_stat], -1; jne .Lma_allocate
+    mov rsi, qword ptr [rip + md_stat + 8]
+    mov rax, rdi
+    jmp .Lma_register
+.Lma_allocate:
     # Keep the size limit per file. Existing tokens point into the shared
     # arena, so an import that won't fit needs its own stable allocation.
     cmp rdi, SRC_BUF_CAP
@@ -239,10 +263,10 @@ mod_add:
     test rax, rax
     js .Lma_fail
     test ecx, ecx
-    jz 1f
+    jz .Lma_register
     lea rdx, [rax + 1]
     add qword ptr [rip + md_src_used], rdx
-1:
+.Lma_register:
     mov rcx, rbx
     shl rcx, MOD_SHIFT
     lea rdx, [rip + g_mod_tab]

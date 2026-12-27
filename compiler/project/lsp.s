@@ -173,11 +173,14 @@ lsp_run:
     call lsp_send_null_result
     jmp .Llsp_main_loop
 
-# A cache entry has two lengths followed by the exact decoded URI and UTF-8
-# source, without terminators. The compiler's analysis belongs to lsp_active.
+# Each entry contains a header, NUL-terminated source and the exact URI.
+# The lexer can borrow imported text until the next cache edit.
 .equ LD_URI,    0
 .equ LD_TEXT,   8
-.equ LD_DATA,   16
+.equ LD_DEV,    16
+.equ LD_INO,    24
+.equ LD_DATA,   32
+.equ LD_FIXED,  LD_DATA + 1                 # header and text terminator
 
 # lsp_lookup() -> rax=record or zero, rdx=textDocument or zero for invalid URI.
 lsp_lookup:
@@ -207,13 +210,14 @@ lsp_lookup:
     mov rcx, qword ptr [rbx + LD_URI]
     cmp rcx, qword ptr [rip + lsp_doc_uri_len]; jne .Llookup_next
     lea rdi, [rip + lsp_doc_uri]
-    lea rsi, [rbx + LD_DATA]
+    mov rsi, qword ptr [rbx + LD_TEXT]
+    lea rsi, [rbx + rsi + LD_FIXED]
     repe cmpsb
     je .Llookup_found
 .Llookup_next:
     mov rax, qword ptr [rbx + LD_URI]
     add rax, qword ptr [rbx + LD_TEXT]
-    lea rbx, [rbx + rax + LD_DATA]
+    lea rbx, [rbx + rax + LD_FIXED]
     jmp .Llookup_loop
 .Llookup_found:
     mov rax, rbx
@@ -229,13 +233,49 @@ lsp_lookup:
     pop rbx
     ret
 
+# lsp_open_source(rdi=path, rsi=device/inode or NULL) -> rax=source or NULL, rdx=length.
+# Prefer the requested path. A hard link or symlink may also name an open file.
+.global lsp_open_source
+lsp_open_source:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r12, rdi
+    mov r14, rsi
+    xor r15d, r15d
+    lea rbx, [rip + lsp_docs]
+    mov r13, rbx; add r13, qword ptr [rip + lsp_used]
+1:  cmp rbx, r13; jae 4f
+    mov rcx, qword ptr [rbx + LD_URI]
+    mov rsi, qword ptr [rbx + LD_TEXT]
+    lea rsi, [rbx + rsi + LD_FIXED]
+    lea rdi, [rip + lsp_tmp_str]
+    call lsp_decode_path
+    lea rdi, [rip + lsp_tmp_str]
+    mov rsi, r12
+    call cstr_eq
+    test eax, eax; jnz 5f
+    test r14, r14; jz 3f
+    mov rax, qword ptr [r14]
+    cmp rax, qword ptr [rbx + LD_DEV]; jne 3f
+    mov rax, qword ptr [r14 + 8]
+    cmp rax, qword ptr [rbx + LD_INO]; cmove r15, rbx
+3:  mov rax, qword ptr [rbx + LD_URI]
+    add rax, qword ptr [rbx + LD_TEXT]
+    lea rbx, [rbx + rax + LD_FIXED]
+    jmp 1b
+4:  xor eax, eax
+    mov rbx, r15
+    test rbx, rbx; jz 6f
+5:  lea rax, [rbx + LD_DATA]
+    mov rdx, qword ptr [rbx + LD_TEXT]
+6:  pop r15; pop r14; pop r13; pop r12; pop rbx; ret
+
 # lsp_remove(rdi=record or 0): compact the cache, invalidating moved pointers.
 lsp_remove:
     mov qword ptr [rip + lsp_active], 0
     test rdi, rdi; jz 1f
     mov rax, qword ptr [rdi + LD_URI]
     add rax, qword ptr [rdi + LD_TEXT]
-    add rax, LD_DATA
+    add rax, LD_FIXED
     lea rsi, [rdi + rax]
     lea rcx, [rip + lsp_docs]
     add rcx, qword ptr [rip + lsp_used]
@@ -261,11 +301,15 @@ lsp_activate:
     mov rcx, qword ptr [rax + LD_TEXT]
     mov qword ptr [rip + lsp_doc_len], rcx
     lea rsi, [rax + LD_DATA]
-    add rsi, qword ptr [rax + LD_URI]
     lea rdi, [rip + lsp_doc_buf]
     rep movsb
     mov byte ptr [rdi], 0
     call lsp_uri_to_path
+    mov rsi, qword ptr [rip + lsp_active]
+    mov qword ptr [rsi + LD_DEV], -1
+    add rsi, LD_DEV
+    lea rdi, [rip + lsp_doc_path]
+    call sys_stat_dev_ino
     jmp lsp_analyze_doc
 
 .Lh_did_open:
@@ -307,6 +351,16 @@ lsp_activate:
     call json_extract_str
     test rax, rax; js .Lupdate_drop
     mov r12, rax
+    # The lexer counts LF. Map lone CR to LF without moving any byte offsets.
+    lea rdi, [rip + lsp_fmt_buf]
+    mov rcx, r12
+    mov al, 13
+1:  jrcxz 2f
+    repne scasb
+    jne 2f
+    cmp byte ptr [rdi], 10; je 1b
+    mov byte ptr [rdi - 1], 10; jmp 1b
+2:
     mov rdi, r14
     call lsp_remove
     mov rax, qword ptr [rip + lsp_used]
@@ -314,17 +368,18 @@ lsp_activate:
     add rdi, rax
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
     add rax, rcx
-    lea rax, [rax + r12 + LD_DATA]
+    lea rax, [rax + r12 + LD_FIXED]
     cmp rax, LSP_CACHE_CAP; ja .Lupdate_clear
     mov qword ptr [rip + lsp_used], rax
     mov rax, rdi
     mov qword ptr [rdi + LD_URI], rcx
     mov qword ptr [rdi + LD_TEXT], r12
     add rdi, LD_DATA
-    lea rsi, [rip + lsp_doc_uri]
-    rep movsb
-    mov rcx, r12
+    lea rcx, [r12 + 1]                     # include the terminator
     lea rsi, [rip + lsp_fmt_buf]
+    rep movsb
+    mov rcx, qword ptr [rip + lsp_doc_uri_len]
+    lea rsi, [rip + lsp_doc_uri]
     rep movsb
 .Lupdate_analyze:
     call lsp_activate
@@ -550,16 +605,19 @@ lsp_activate:
     lea rdi, [rip + lsp_doc_uri]; mov rsi, qword ptr [rip + lsp_doc_uri_len]; call lsp_out_json_str
     jmp .Ldef_range
 .Ldef_ext_uri:
-    # Build "file://<key>" in lsp_tmp_str
-    lea rdi, [rip + lsp_tmp_str]
-    lea rsi, [rip + .Ls_file_pfx]; mov ecx, 7; rep movsb
     mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]
-    mov rsi, qword ptr [rcx + rax + MOD_OFF_KEY]
-    push rsi; mov rdi, rsi; call cstr_len; mov rcx, rax; pop rsi
-    cmp rcx, 1900; jbe 3f; mov ecx, 1900
-3:  lea rdi, [rip + lsp_tmp_str + 7]
-    push rcx; rep movsb; pop rcx
-    lea rdi, [rip + lsp_tmp_str]; lea rsi, [rcx + 7]; call lsp_out_json_str
+    add rax, rcx
+    cmp qword ptr [rax + MOD_OFF_DEV], -1; jne 3f
+    # Keep the client's exact URI spelling for open modules.
+    mov rax, qword ptr [rax + MOD_OFF_INO]
+    sub rax, LD_DATA
+    mov rsi, qword ptr [rax + LD_URI]
+    mov rdi, qword ptr [rax + LD_TEXT]
+    lea rdi, [rax + rdi + LD_FIXED]
+    call lsp_out_json_str
+    jmp .Ldef_range
+3:  mov rdi, qword ptr [rax + MOD_OFF_KEY]
+    call lsp_out_file_uri
 .Ldef_range:
     lea rdi, [rip + .Lr_def_rng]; call lsp_out_cstr
     mov rdi, r12; call lsp_out_u64
@@ -828,7 +886,9 @@ lsp_analyze_doc:
     cmp byte ptr [rdi], 0
     jne 1f
     lea rdi, [rip + .Ls_default_path]
-1:  lea rsi, [rip + lsp_doc_buf]
+1:  # Use the same buffer identity if an import refers back to module 0.
+    mov rsi, qword ptr [rip + lsp_active]
+    add rsi, LD_DATA
     mov rdx, qword ptr [rip + lsp_doc_len]
     call modules_load_mem
     test rax, rax
@@ -1573,18 +1633,55 @@ lsp_get_position:
     mov eax, -1; xor edx, edx
     pop r12; pop rbx; ret
 
-# lsp_uri_to_path(): decodes file:///... from lsp_doc_uri -> lsp_doc_path (handles %XX escapes)
+# Emit a complete URI. Escape UTF-8 bytes so e.g. '#' in a directory name
+# cannot turn the rest of the imported path into a fragment.
+lsp_out_file_uri:
+    push rbx; push r12; push r13
+    mov rbx, rdi
+    lea r13, [rip + .Ls_hex_digits]
+    mov edi, '"'; call lsp_out_ch
+    lea rdi, [rip + .Ls_file_pfx]; mov esi, 7; call lsp_out_bytes
+.if HOST_WIN64
+    cmp byte ptr [rbx + 1], ':'; jne 1f
+    mov edi, '/'; call lsp_out_ch
+.endif
+1:  movzx r12d, byte ptr [rbx]
+    test r12d, r12d; jz 4f
+    inc rbx
+    mov edi, r12d
+    cmp dil, '/'; je 3f
+.if HOST_WIN64
+    cmp dil, ':'; je 3f
+.endif
+    cmp dil, '-'; je 3f
+    cmp dil, '.'; je 3f
+    cmp dil, '_'; je 3f
+    cmp dil, '~'; je 3f
+    lea eax, [rdi - '0']; cmp eax, 9; jbe 3f
+    mov eax, edi; or eax, 32; sub eax, 'a'; cmp eax, 25; jbe 3f
+    mov edi, '%'; call lsp_out_ch
+    mov eax, r12d; shr eax, 4
+    movzx edi, byte ptr [r13 + rax]; call lsp_out_ch
+    and r12d, 15
+    movzx edi, byte ptr [r13 + r12]
+3:  call lsp_out_ch
+    jmp 1b
+4:  mov edi, '"'; call lsp_out_ch
+    pop r13; pop r12; pop rbx; ret
+
 lsp_uri_to_path:
+    lea rdi, [rip + lsp_doc_path]
     lea rsi, [rip + lsp_doc_uri]
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
+# lsp_decode_path(rdi=destination, rsi=URI, rcx=length)
+lsp_decode_path:
     cmp rcx, 7; jb 1f
     # Check "file://"
     cmp dword ptr [rsi], 0x656C6966; jne 1f # "file"
     cmp word ptr [rsi + 4], 0x2F3A; jne 1f  # ":/"
     cmp byte ptr [rsi + 6], '/'; jne 1f
     add rsi, 7; sub rcx, 7
-1:  lea rdi, [rip + lsp_doc_path]
-    xor r8d, r8d                            # src idx
+1:  xor r8d, r8d                            # src idx
     xor r9d, r9d                            # dst idx
 2:  cmp r8, rcx; jae 9f
     cmp r9, LSP_URI_CAP - 1; jae 9f
@@ -1598,6 +1695,17 @@ lsp_uri_to_path:
 3:  mov byte ptr [rdi + r9], al
     inc r8; inc r9; jmp 2b
 9:  mov byte ptr [rdi + r9], 0
+.if HOST_WIN64
+    # file:///C:/... and file:///c%3A/... both name drive paths.
+    cmp r9, 4; jb 4f
+    cmp byte ptr [rdi], '/'; jne 4f
+    cmp word ptr [rdi + 2], 0x2f3a; jne 4f
+    movzx eax, byte ptr [rdi + 1]
+    or eax, 32; sub eax, 'a'; cmp eax, 25; ja 4f
+    lea rsi, [rdi + 1]
+    mov rcx, r9; rep movsb                  # include NUL
+4:
+.endif
     ret
 
 lsp_hex_nib:
@@ -2044,6 +2152,7 @@ SEC_RODATA
 .Ls_cl_lower:   .ascii "content-length:"
 .Ls_cl_hdr:     .ascii "Content-Length: "
 .Ls_file_pfx:   .ascii "file://"
+.Ls_hex_digits: .ascii "0123456789ABCDEF"
 .Ls_default_path:.asciz "<lsp>.lm"
 .Ls_e0000:      .asciz "E0000"
 .Ls_colon_sp:   .asciz ": "
