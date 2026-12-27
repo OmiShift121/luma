@@ -108,7 +108,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.9.0)
+## 2. Status (as of v0.10.0)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -117,13 +117,13 @@ function main() {
 | | `isize`, `usize` | ✅ v0.2.0 (aliases of `i64` / `u64`) | — |
 | | `T.MIN` / `T.MAX` / `Struct.SIZE` | ✅ v0.2.0 / v0.3.0 | — |
 | | Fixed arrays, slice parameters | ✅ v0.2.0 | — |
-| | Owned `Vec<T>`, `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 | — |
+| | Owned `Vec<T>` (scalars, `str`, structs, enums, closures, `T?`, `Result`), `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 / v0.10.0 | — |
 | | Structs (C-ABI + `@packed` + nested + `mut` params + inline/`impl` methods + `self`/`mut self` + custom `toString()`) | ✅ v0.3.0 / v0.4.0 / v0.9.0 | — |
-| | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` with explicit/inferred type args) | ✅ v0.9.0 | trait bounds |
-| | Functional programming: first-class `(T) => R` closures, arrow lambdas, safe by-value captures, currying, pipe `\|>`, collection & optional combinators (`.map`/`.filter`/`.reduce`/`.fold`/`.forEach`/`.any`/`.all`/`.find`/`T?.map`/`T?.unwrapOr`) | ✅ v0.9.0 (x86_64 & ARM64) | — |
+| | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` + generic closure signatures `(T) => U` like `compose<A, B, C>`) | ✅ v0.9.0 / v0.10.0 | trait bounds |
+| | Functional programming: first-class `(T) => R` closures, arrow lambdas, safe by-value captures, currying, pipe `\|>`, collection & optional combinators (`.map`/`.filter`/`.reduce`/`.fold`/`.forEach`/`.any`/`.all`/`.find`/`T?.map`/`T?.unwrapOr`), `Vec<Fn>` & `((T)=>R)?` | ✅ v0.9.0 / v0.10.0 (x86_64 & ARM64) | — |
 | | UTF-8 strings (`len`, `==`, `+`, template strings `` `...${expr}...` ``, `s[i]`, `slice`, `split`, `trim`, `replace`, `toUpper`/`toLower`, `startsWith`/`endsWith`/`contains`/`indexOf`, scoped loop reclamation) | ✅ v0.4.0–v0.9.0 | — |
 | | Enums with data + exhaustive `switch` | ✅ v0.3.0 | — |
-| | No implicit null (`T?` + narrowing + `??`) | ✅ v0.3.1 | — |
+| | No implicit null (`T?` for scalars, structs `Point?`, enums `Shape?`, closures `((T)=>R)?` + narrowing + `??`) | ✅ v0.3.1 / v0.10.0 | — |
 | | `Result<T, E>`, `?`, `try/catch`, `assert`, `panic("msg")` | ✅ v0.3.1 / v0.5.0 | — |
 | | `const` immutable / `let` mutable | ✅ | — |
 | **Safety** | Bounds checking (arrays, `Vec<T>`, & strings) | ✅ v0.2.0 / v0.5.0 | — |
@@ -133,14 +133,14 @@ function main() {
 | **Std lib** | Heap allocator, `Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder` | ✅ v0.5.0 / v0.6.0 (Linux/macOS/Windows) | — |
 | | Built-in `"fs"` module (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) | ✅ v0.4.0–v0.8 (Linux/macOS/Windows) | — |
 | | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`, template strings `` `...${expr}...` ``) | ✅ v0.4.0 / v0.9.0 | — |
-| | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux non-blocking `epoll`) | ✅ v0.4.0–v0.9.0 (Linux/macOS/Windows) | — |
+| | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux x86_64 & ARM64 non-blocking `epoll`) | ✅ v0.4.0–v0.10.0 (Linux/macOS/Windows) | — |
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
-| | Threads, channels, atomics, mutexes | ✅ v0.9.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
-| **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"` | — |
-| | Build system + VS Code extension | ✅ `luma new/build/run/check/test/fmt` + [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 | remote registry v0.9 |
+| | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
+| **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"`/`"sync"` | — |
+| | Build system + VS Code extension | ✅ `luma new/build/run/check/test/fmt/lsp` + [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 | remote registry |
 | | Formatter (`luma fmt`) | ✅ v0.5.0 (`--check`, `--stdout`, `--stdin`, Format on Save in VS Code) | — |
 | | Test runner (`luma test`) | ✅ v0.5.0 (`@test` / `test_*`, isolated per-test execution, `assert()`) | — |
-| | LSP | VS Code live `luma check`, hover, completions, `luma fmt` & `luma test` | full LSP planned |
+| | Built-in LSP (`luma lsp`) | ✅ v0.10.0 (zero-libc LSP 3.17 stdio: live diagnostics, hover, cross-file definition, documentSymbol, `.` completion, formatting) | semantic tokens / rename |
 | | Readable errors | ✅ compile time and runtime (file:line:col; function name with `--release`) | — |
 | **Performance** | Single-core speed vs `gcc -O3` / Rust `-O3` | [Measured results by workload](../../README.md#performance) | — |
 | **Targets** | Linux x86_64/ARM64/RISC-V 64 ELF64 & 32-bit x86/ARM32/RISC-V 32 ELF32, signed macOS ARM64/x86_64 Mach-O, Windows x86_64 & ARM64 (`0xAA64`) PE32+ & 32-bit x86 & ARM32 (`0x01C4` Thumb-2) PE32 (`.exe`), ARM Cortex-M Thumb-2 UF2 (`arm-cortex-m`/`pico`), UEFI x86_64 & AArch64 PE32+ (`.efi` + `"uefi"` runtime), 16-bit MBR, `linux-kernel` `.o`, `.so` (`--lib`) | ✅ | — |
@@ -159,7 +159,8 @@ flowchart LR
     E --> F["v0.7 32-bit Targets, Win64 Host & Self-Hosted Compilers (done)"]
     F --> G["v0.8 Windows ARM64/ARM32, UEFI Runtime, Extended fs/os & 12 Compiler Hosts (done)"]
     G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Templates, Methods, Generics, Functional Programming, Sync & Epoll (done)"]
-    H --> I["v1.0 Cross-OS Sync, Package Registry & Full LSP"]
+    H --> J["v0.10 Vec<Struct>/Struct?, Generic Closures, ARM64 Sync/Epoll & Built-in LSP (done)"]
+    J --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -175,7 +176,8 @@ flowchart LR
 | **v0.6.0 Map/Set, `--lib`, inline ASM & MCUs** ✅ released | owned `Map<K, V>` and `Set<T>` with deterministic auto-drop, `str` ergonomics (`.trim()`, `.replace()`, `.toUpper()`, `.toLower()`), native shared library emission (`luma build --lib` -> `.so`), inline `unsafe { asm("..."); }` across x86_64/kernel/ARM64/RISC-V/Cortex-M, Windows WinSock2 (`ws2_32.dll` IAT for `"net"`), native RISC-V 32 (`riscv32`, RV32IM static ELF32), native ARM Cortex-M Thumb-2 + RP2040 UF2 (`arm-cortex-m` / `pico`, verified live on QEMU Cortex-M3 UART0), and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.6.0 |
 | **v0.7.0 32-bit targets, Win64 host & all-platform native compilers** ✅ released | binary I/O (`fs.readBytes`, `fs.writeBytes`, `fs.writeExec`, `os.argStr`) + Windows >4 KB stack probes across all backends; native 32-bit x86 Linux (`linux-x86` ELF32, verified live on `qemu-i386`) and 32-bit Windows (`windows-x86` PE32 `.exe` with 32-bit `kernel32.dll` IAT); native 32-bit ARMv7-A Linux (`linux-arm32` ELF32 EABI5, verified live on `qemu-arm`); Windows x64 host shim (`compiler/common/sys_win64.s`, `-lkernel32` only); self-hosted multi-target Luma compiler (`compiler_selfhost/`) cross-compiled via `make dist-compilers` into standalone native compiler binaries for all 10 64-bit & 32-bit Linux/macOS/Windows hosts (`build/dist/`, 128–347 KB each, verified live across all 6 QEMU/native architectures + cryptographic SHA-256 macOS signing); and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.7.0 |
 | **v0.8.0 Windows ARM64/ARM32, UEFI runtime, extended `fs`/`os` & 12 compiler hosts** ✅ released | native Windows ARM64 (`windows-arm64`, PE32+ `0xAA64`, 30 `kernel32.dll` imports, >4 KB stack guard probe) and Windows ARM32 (`windows-arm32`, PE32 `0x01C4` ARMNT 100% Thumb-2, hardware `sdiv`/`mls`, verified live on `qemu-arm`); full `"uefi"` bootloader/runtime APIs for `uefi` x86_64 and `uefi-arm64` (console, GOP framebuffer, FS/volume I/O, memory map, ACPI/SMBIOS, ExitBootServices, timers); extended `"fs"` (`mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) and `"os"` (`pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`); upgraded self-hosted compiler (`compiler_selfhost/`) with 56 KB/64 KB buffers, direct `luma <file.lm>` / `luma run` / `luma new` / `luma build` (`luma.toml`), multi-file builds, bounds-checked arrays/slices, structs, `switch`, `as` casts, strings, `windows-arm64`/`windows-arm32` codegen, Stage-2 -> Stage-3 native bootstrap verification, and all **12** standalone native host binaries (`build/dist/`); Docker wrapper removed; and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 |
-| **v0.9 Concurrency, generics & functional programming** | explicit threads/channels/atomics (`"sync"`), non-blocking `epoll`, user-defined monomorphized generics, struct methods/`impl`, template strings, first-class closures/lambdas/pipe/combinators (done); remote package registry, full LSP server, Xtensa (ESP32) planned |
+| **v0.9.0 Concurrency, generics & functional programming** ✅ released | explicit threads/channels/atomics (`"sync"`), non-blocking `epoll`, user-defined monomorphized generics, struct methods/`impl`, template strings, first-class closures/lambdas/pipe/combinators, opt-in `--tcp-spin` |
+| **v0.10.0 Aggregate generics, ARM64 sync/epoll & built-in LSP** ✅ released | `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>` (with grow-safe `v.push(v[0])` snapshot & inline field mutation `v[i].x += ...`), `Struct?`/`Enum?`/`((T)=>R)?` optionals, generic closure signatures `(T) => U` (`compose<A, B, C>`), Linux ARM64 `"sync"` (clone/futex threads, ARMv8 LL/SC atomics, Drepper futex mutex, bounded MPMC channel) & non-blocking `epoll` parity (verified live on `qemu-aarch64`), and built-in zero-libc `luma lsp` (LSP 3.17 stdio: live diagnostics, hover, cross-file definition, documentSymbol, completion incl. `.` members, formatting) |
 
 > [!WARNING]
 > Everything has to be written in x86_64 assembly. Floats (SSE codegen), generics for `Vec<T>`/`Result<T, E>`, ownership checking and an LSP server are each large pieces of assembly work. This roadmap covers many months of work, not days.

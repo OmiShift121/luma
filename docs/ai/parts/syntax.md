@@ -1,6 +1,6 @@
 # Luma Syntax Reference (`docs/ai/parts/syntax.md`)
 
-Status: v0.9.0. Everything on this page compiles today unless marked **Not supported**.
+Status: v0.10.0. Everything on this page compiles today unless marked **Not supported**.
 
 ## Naming
 `camelCase` for functions and variables, `PascalCase` for types (`struct` and `enum`).
@@ -166,9 +166,10 @@ function fib(n: i64): i64 {
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file; `export function` lets other files `import` them (see [modules.md](modules.md)), and `export "C" function` / `export function` emits `STB_GLOBAL` symbols when building `.o` with `--obj` or `--target linux-kernel`.
 - **Not supported:** default parameters.
-- **Supported in v0.9.0:**
-  - **Functional programming (x86_64 & ARM64):**
-    - First-class function/closure types `(T1, T2) => R`, `() => R`, and nested `(i64) => (i64) => i64` (works in variables, params, returns, struct fields, and `Result<Fn, E>`).
+- **Supported in v0.10.0:**
+  - **Aggregate collections & optionals (x86_64 & ARM64):** `Vec<Struct>`, `Vec<Enum>`, `Vec<(T) => R>`, `Vec<T?>`, `Vec<Result<T, E>>` (with `v[i].field = ...`, `v.push()`, `v.pop(): T?`, `for (const p of v)`, and combinators `.map`/`.filter`/`.reduce`/`.find`); aggregate optionals `Struct?`, `Enum?`, `((T) => R)?` with narrowing, `??`, `.unwrapOr()`, `.map()`, and struct fields (`pos: Point?`). Nested owned heap containers (`Vec<Vec<T>>`) and direct self-recursive struct optionals (`struct Node { next: Node?; }`) are rejected at compile time.
+  - **Functional programming & generic closures (x86_64 & ARM64):**
+    - First-class function/closure types `(T1, T2) => R`, `() => R`, nested `(i64) => (i64) => i64`, optional `((i64) => i64)?`, and generic closure signatures `function applyTo<T, U>(v: T, f: (T) => U): U` / `function compose<A, B, C>(f: (A) => B, g: (B) => C): (A) => C`.
     - Arrow lambdas `(x) => x * 2` and block bodies `(x: i64): i64 => { ... }` with bidirectional parameter and return type inference, plus first-class named function values (`apply(5, double)`).
     - **Safe by-value capturing closures:** captured outer variables are snapshotted into an immutable heap environment (never dangling on return/currying; automatically reclaimed per iteration for non-escaping closures inside loops). Mutating a captured variable is rejected with `E0201`, and capturing owned containers (`Vec`/`Map`/`Set`/`StringBuilder`) or borrowed slices/arrays is rejected with `E0401` to prevent UAF/double-free.
     - **Pipe operator `|>`:** `x |> f |> g`, `x |> add(10)`, and `x |> (v) => v * 3` (left-associative).
@@ -193,7 +194,7 @@ for (let i = 0; i < 10; i += 2) { ... }
 `break` and `continue` work in all loops. **Not supported:** `do-while`, labeled `break`.
 
 ## Directives
-- `@luma("0.9.0")`: minimum compiler version (`E0502` if older).
+- `@luma("0.10.0")`: minimum compiler version (`E0502` if older).
 - `@packed`: pack struct fields with 1-byte alignment (placed immediately before `struct`).
 - `@test`: mark a zero-argument function as a unit test discovered and executed by `luma test`.
 - `@singleCore`: disable automatic parallelization (`@single_core` still accepted).

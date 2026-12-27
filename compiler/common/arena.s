@@ -275,6 +275,20 @@ ty_agg_size:
     mov eax, 24
     ret
 .Ltas_opt:
+    cmp ecx, TY_OPT_AGG
+    jne .Ltas_opt16
+    mov edi, edi
+    shr edi, 16
+    test edi, edi
+    jz .Ltas_opt16
+    call ty_agg_size
+    test eax, eax
+    jnz 1f
+    mov eax, 8                              # unit enum optional: 8 + 8 = 16
+1:  add eax, 15
+    and eax, -8                             # align(8 + agg_sz, 8)
+    ret
+.Ltas_opt16:
     mov eax, 16
     ret
 .Ltas_res:
@@ -355,7 +369,7 @@ result_intern:
     pop rbx
     ret
 
-# fntype_intern(edi=nparams(0..4), esi=ret_ty, rdx=ptypes_u8_ptr) -> eax (TY_FN_BASE + fid, or -1)
+# fntype_intern(edi=nparams(0..4), esi=ret_ty(u32), rdx=ptypes_u32_ptr) -> eax (TY_FN_BASE + fid, or -1)
 .global fntype_intern
 fntype_intern:
     push rbx
@@ -372,14 +386,12 @@ fntype_intern:
     shl rax, FNTYPE_SHIFT
     lea rcx, [rip + g_fntypes]
     add rcx, rax
-    movzx eax, byte ptr [rcx + FNTYPE_OFF_NPARAMS]
-    cmp eax, r12d; jne 3f
-    movzx eax, byte ptr [rcx + FNTYPE_OFF_RET]
-    cmp eax, r13d; jne 3f
+    cmp dword ptr [rcx + FNTYPE_OFF_NPARAMS], r12d; jne 3f
+    cmp dword ptr [rcx + FNTYPE_OFF_RET], r13d; jne 3f
     xor r8d, r8d
 11: cmp r8d, r12d; jae 4f
-    movzx eax, byte ptr [rcx + FNTYPE_OFF_PTYPES + r8]
-    cmp al, byte ptr [r14 + r8]; jne 3f
+    mov eax, dword ptr [rcx + FNTYPE_OFF_PTYPES + r8 * 4]
+    cmp eax, dword ptr [r14 + r8 * 4]; jne 3f
     inc r8d
     jmp 11b
 3:  inc rbx
@@ -393,15 +405,33 @@ fntype_intern:
     shl rax, FNTYPE_SHIFT
     lea rcx, [rip + g_fntypes]
     add rcx, rax
-    mov byte ptr [rcx + FNTYPE_OFF_NPARAMS], r12b
-    mov byte ptr [rcx + FNTYPE_OFF_RET], r13b
-    xor r8d, r8d
+    mov dword ptr [rcx + FNTYPE_OFF_NPARAMS], r12d
+    mov dword ptr [rcx + FNTYPE_OFF_RET], r13d
+    xor r9d, r9d                            # has_tparam bitmask
+    test r13d, TY_TPARAM_FLAG
+    jz 20f
+    mov r9d, 1
+20: cmp r13d, TY_FN_BASE; jb 201f
+    cmp r13d, TY_NULL; jae 201f
+    mov eax, r13d; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT
+    lea r10, [rip + g_fntypes]
+    or r9d, dword ptr [r10 + rax + FNTYPE_OFF_FLAGS]
+201: xor r8d, r8d
 21: cmp r8d, r12d; jae 22f
-    mov al, byte ptr [r14 + r8]
-    mov byte ptr [rcx + FNTYPE_OFF_PTYPES + r8], al
-    inc r8d
+    mov eax, dword ptr [r14 + r8 * 4]
+    mov dword ptr [rcx + FNTYPE_OFF_PTYPES + r8 * 4], eax
+    test eax, TY_TPARAM_FLAG
+    jz 211f
+    mov r9d, 1
+211: cmp eax, TY_FN_BASE; jb 212f
+    cmp eax, TY_NULL; jae 212f
+    sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT
+    lea r10, [rip + g_fntypes]
+    or r9d, dword ptr [r10 + rax + FNTYPE_OFF_FLAGS]
+212: inc r8d
     jmp 21b
-22: lea eax, [ebx + TY_FN_BASE]
+22: mov dword ptr [rcx + FNTYPE_OFF_FLAGS], r9d
+    lea eax, [ebx + TY_FN_BASE]
     jmp 9f
 8:  mov eax, -1
 9:  pop r14
@@ -409,6 +439,80 @@ fntype_intern:
     pop r12
     pop rbx
     ret
+
+# ty_opt_inner(edi=type) -> eax (inner type T if optional T?, else 0)
+.global ty_opt_inner
+ty_opt_inner:
+    movzx eax, dil
+    cmp eax, TY_OPT_AGG
+    jne 1f
+    mov eax, edi
+    shr eax, 16
+    ret
+1:  cmp eax, TY_OPT_BASE
+    jb 2f
+    cmp eax, TY_RES_BASE
+    jae 2f
+    sub eax, TY_OPT_BASE
+    ret
+2:  xor eax, eax
+    ret
+
+# ty_make_opt(edi=inner_ty) -> eax (optional type T?)
+.global ty_make_opt
+ty_make_opt:
+    cmp edi, TY_F64
+    ja 1f
+    lea eax, [rdi + TY_OPT_BASE]
+    ret
+1:  mov eax, edi
+    shl eax, 16
+    or eax, TY_OPT_AGG
+    ret
+
+# ty_vec_elem(edi=type) -> eax (element type T if Vec<T>, else 0)
+.global ty_vec_elem
+ty_vec_elem:
+    movzx eax, dil
+    cmp eax, TY_VEC_AGG
+    jne 1f
+    mov eax, edi
+    shr eax, 16
+    ret
+1:  cmp eax, TY_VEC_BASE + 1
+    jb 2f
+    cmp eax, TY_MAP
+    jae 2f
+    sub eax, TY_VEC_BASE
+    ret
+2:  xor eax, eax
+    ret
+
+# ty_make_vec(edi=elem_ty) -> eax (Vec<T> type)
+.global ty_make_vec
+ty_make_vec:
+    cmp edi, TY_F64
+    ja 1f
+    lea eax, [rdi + TY_VEC_BASE]
+    ret
+1:  mov eax, edi
+    shl eax, 16
+    or eax, TY_VEC_AGG
+    ret
+
+# ty_elem_stride(edi=elem_ty) -> eax: element byte size in Vec<T> (1..N)
+.global ty_elem_stride
+ty_elem_stride:
+    cmp edi, TY_F64
+    ja 1f
+    lea rcx, [rip + g_ty_size]
+    movzx eax, byte ptr [rcx + rdi]
+    ret
+1:  call ty_exact_size
+    test eax, eax
+    jnz 2f
+    mov eax, 8                              # unit enum = 8-byte scalar
+2:  ret
 
 # enum_find(rdi=ptr, rsi=len) -> eax (enum_id 0..61, or -1)
 .global enum_find

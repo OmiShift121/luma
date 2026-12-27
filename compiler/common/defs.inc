@@ -266,6 +266,7 @@
 .equ TY_F64,                13
 .equ TY_SB,                 16   # StringBuilder (24 bytes: ptr, len, cap; auto-freed)
 .equ TY_VEC_BASE,           16   # Vec<T> = 16 + elem_ty (17..29, 24 bytes: ptr, len, cap; auto-freed)
+.equ TY_VEC_AGG,            20   # Vec<Agg> = 20 | (elem_ty << 16) (struct/enum/fn/opt/res)
 .equ TY_MAP,                30   # Map<K, V> = 30 | (K << 16) | (V << 24) (24 bytes: ptr, len, cap; auto-freed)
 .equ TY_SET,                31   # Set<T>    = 31 | (T << 16) (24 bytes: ptr, len, cap; auto-freed)
 .equ TY_NULL,               254
@@ -274,7 +275,8 @@
 .equ TY_SLICE_BASE,         32   # readonly T[] read-only slice (pointer + length)
 .equ TY_MSLICE_BASE,        48   # T[]          mutable slice
 .equ TY_ARRAY_BASE,         64   # T[N]         fixed-size array stored inline
-.equ TY_OPT_BASE,           80   # T?           optional scalar (80..95, 16 bytes: tag + val)
+.equ TY_OPT_BASE,           80   # T?           optional scalar (81..93, 16B) or TY_OPT_AGG|(agg<<16)
+.equ TY_OPT_AGG,            80   # Agg? = 80 | (inner_ty << 16) (8 + agg_size bytes: tag + val)
 .equ TY_RES_BASE,           96   # Result<T, E> (96..127, up to 32 distinct instantiations)
 .equ TY_STRUCT_BASE,        128  # struct types (128..191, up to 64 structs)
 .equ TY_ENUM_BASE,          192  # enum types   (192..223, up to 32 enums)
@@ -294,11 +296,12 @@
 # --- Enum, Struct & Function Type Table Constants ---
 .equ ENUM_MAX,              32
 .equ FNTYPE_MAX,            30
-.equ FNTYPE_OFF_NPARAMS,    0    # u8: 0..4
-.equ FNTYPE_OFF_RET,        1    # u8: return type_id
-.equ FNTYPE_OFF_PTYPES,     2    # 6 x u8 param type_ids
-.equ FNTYPE_SIZE,           16
-.equ FNTYPE_SHIFT,          4
+.equ FNTYPE_OFF_NPARAMS,    0    # u32: 0..4
+.equ FNTYPE_OFF_RET,        4    # u32: full 32-bit return type_id
+.equ FNTYPE_OFF_PTYPES,     8    # 4 x u32 param type_ids (16 bytes)
+.equ FNTYPE_OFF_FLAGS,      24   # u32: bit 0 = has generic TY_TPARAM_FLAG
+.equ FNTYPE_SIZE,           32
+.equ FNTYPE_SHIFT,          5
 .equ CAP_MAX,               128
 .equ CAP_ENTRY_SIZE,        160  # { count(4), env_bytes(4), pad(8), var_ids[8](32), var_tys[8](32), offs[8](32), defs[8](32) }
 .equ FLAG_CLOSURE_EXPR,     1    # NODE_CLOSURE flag: B is single expression (not block)

@@ -57,6 +57,7 @@ modules_load:
     call mod_add
     test rax, rax
     js .Lml_open_err
+.Lml_run_parser:
     call parser_begin
     xor ebx, ebx
 .Lml_loop:
@@ -100,6 +101,66 @@ modules_load:
 .Lml_err:
     mov rax, -1
 .Lml_ret:
+    pop r12
+    pop rbx
+    ret
+
+# modules_load_mem(rdi=display path, rsi=src_ptr, rdx=src_len) -> rax: 0 ok, -1 err
+# Loads module 0 from an in-memory buffer (for `luma lsp`) while resolving relative imports normally.
+.global modules_load_mem
+modules_load_mem:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi                            # disp path
+    mov r13, rsi                            # src_ptr
+    mov r14, rdx                            # src_len
+    xor eax, eax
+    mov qword ptr [rip + g_mod_count], rax
+    mov qword ptr [rip + g_imp_count], rax
+    mov qword ptr [rip + md_src_used], rax
+    mov qword ptr [rip + md_path_len], rax
+    mov qword ptr [rip + g_cur_mod], rax
+    cmp r14, SRC_BUF_CAP - 1
+    jae .Lmlm_err
+    mov rdi, r12
+    call cstr_len
+    mov rdx, rax
+    lea rdi, [rip + .Lmd_empty]
+    mov rsi, r12
+    call mod_resolve
+    test rax, rax
+    jnz 1f
+    mov rax, r12
+1:  mov rbx, rax                            # normalized key path
+    # Copy src_ptr[0..src_len] into g_src_buf with NUL terminator
+    mov rdi, qword ptr [rip + g_src_buf]
+    mov rsi, r13
+    mov rcx, r14
+    rep movsb
+    mov byte ptr [rdi], 0
+    lea rax, [r14 + 1]
+    mov qword ptr [rip + md_src_used], rax
+    # Register module 0
+    lea rcx, [rip + g_mod_tab]
+    mov qword ptr [rcx + MOD_OFF_DISP], r12
+    mov qword ptr [rcx + MOD_OFF_KEY], rbx
+    mov rax, qword ptr [rip + g_src_buf]
+    mov qword ptr [rcx + MOD_OFF_TEXT], rax
+    mov qword ptr [rcx + MOD_OFF_LEN], r14
+    mov dword ptr [rcx + MOD_OFF_TOK0], 0
+    mov dword ptr [rcx + MOD_OFF_TOK1], 0
+    mov qword ptr [rcx + MOD_OFF_DEV], 0
+    mov qword ptr [rcx + MOD_OFF_INO], 0
+    mov qword ptr [rip + g_mod_count], 1
+    pop r14
+    pop r13
+    jmp .Lml_run_parser
+.Lmlm_err:
+    pop r14
+    pop r13
+    mov rax, -1
     pop r12
     pop rbx
     ret

@@ -243,13 +243,23 @@ parse_type_name:
 1:  lea eax, [rbx + TY_MSLICE_BASE] # T[] = mutable slice
     jmp .Lpt_ret
 .Lpt_opt:
-    call pt_check_elem
-    call advance                    # consume '?'
+    # Allow optional on scalars, type params, structs, enums, and closures (`Point?`, `((i64) => i64)?`)
     test ebx, TY_TPARAM_FLAG
-    jz 1f
+    jnz 2f
+    cmp ebx, TY_F64
+    jbe 1f
+    cmp ebx, TY_STRUCT_BASE
+    jb 1f
+    cmp ebx, TY_NULL
+    jb 2f
+1:  call pt_check_elem
+2:  call advance                    # consume '?'
+    test ebx, TY_TPARAM_FLAG
+    jz 3f
     lea eax, [rbx + 0x400]          # T? generic placeholder
     jmp .Lpt_ret
-1:  lea eax, [rbx + TY_OPT_BASE]    # T? = optional scalar
+3:  mov edi, ebx
+    call ty_make_opt
     jmp .Lpt_ret
 .Lpt_gstruct:
     # Pair<A, B> -> instantiate concrete struct TY_STRUCT_BASE + sid
@@ -284,9 +294,9 @@ parse_type_name:
     add rsp, 32
     jmp .Lpt_err
 .Lpt_fn_type:
-    # Function / closure type: `(T1, T2) => R` or `() => R`
+    # Function / closure type: `(T1, T2) => R` or `() => R` (full 32-bit param/ret types incl. T/Struct?/Vec<Struct>)
     call advance                    # consume '('
-    sub rsp, 16                     # [rsp+0..5] = u8 ptypes[6]
+    sub rsp, 32                     # [rsp+0..15] = u32 ptypes[4]
     xor ebx, ebx                    # nparams
     call peek_kind
     cmp eax, TOK_RPAREN
@@ -295,7 +305,7 @@ parse_type_name:
     cmp ebx, 4
     jae .Lpt_ft_err
     call parse_type_name
-    mov byte ptr [rsp + rbx], al
+    mov dword ptr [rsp + rbx * 4], eax
     inc ebx
     call peek_kind
     cmp eax, TOK_COMMA
@@ -307,21 +317,30 @@ parse_type_name:
     lea rsi, [rip + .Lerr_exp_rparen]
     call expect
     cmp eax, -1; je .Lpt_ft_err
-    mov edi, TOK_FAT_ARROW
+    # Parenthesized type `(T)` (e.g. `((i64) => i64)?`) when 1 element and not followed by `=>`
+    cmp ebx, 1
+    jne 1f
+    call peek_kind
+    cmp eax, TOK_FAT_ARROW
+    je 1f
+    mov eax, dword ptr [rsp]
+    add rsp, 32
+    jmp .Lpt_after_base
+1:  mov edi, TOK_FAT_ARROW
     lea rsi, [rip + .Lerr_exp_colon]
     call expect
     cmp eax, -1; je .Lpt_ft_err
     call parse_type_name
     mov esi, eax                    # ret_ty
     mov edi, ebx                    # nparams
-    mov rdx, rsp                    # &ptypes
+    mov rdx, rsp                    # &u32 ptypes
     call fntype_intern
-    add rsp, 16
+    add rsp, 32
     cmp eax, -1
     je .Lpt_err
-    jmp .Lpt_ret
+    jmp .Lpt_after_base
 .Lpt_ft_err:
-    add rsp, 16
+    add rsp, 32
     jmp .Lpt_err
 .Lpt_result:
     # Result<T, E>
@@ -347,7 +366,7 @@ parse_type_name:
     jne .Lpt_ret
     jmp .Lpt_err
 .Lpt_vec:
-    # Vec<T>
+    # Vec<T> (supports scalars, str, structs, enums, closures, optionals, Results, and generic T)
     mov edi, TOK_LT
     lea rsi, [rip + .Lerr_exp_lt]
     call expect
@@ -355,16 +374,29 @@ parse_type_name:
     je .Lpt_err
     call parse_type_name
     mov ebx, eax
-    call pt_check_elem
-    mov edi, TOK_GT
-    lea rsi, [rip + .Lerr_exp_gt]
-    call expect
+    call pt_check_vec_elem
+    call expect_gt
     test ebx, TY_TPARAM_FLAG
     jz 1f
     lea eax, [rbx + 0x100]          # Vec<T> generic placeholder
     jmp .Lpt_ret
-1:  lea eax, [rbx + TY_VEC_BASE]
+1:  mov edi, ebx
+    call ty_make_vec
     jmp .Lpt_ret
+
+# pt_check_vec_elem(ebx=elem_ty): accepts scalars, str, type params, structs, enums, closures, T?, Result
+pt_check_vec_elem:
+    test ebx, TY_TPARAM_FLAG
+    jnz 9f
+    cmp ebx, TY_VOID; je 8f
+    cmp ebx, TY_PTR;  je 8f
+    cmp ebx, TY_F64;  jbe 9f
+    cmp ebx, 65536;   jae 8f
+    movzx eax, bl
+    cmp eax, TY_OPT_BASE; jb 8f
+    cmp eax, TY_NULL;     jb 9f
+8:  jmp pt_check_elem
+9:  ret
 .Lpt_map:
     # Map<K, V> -> TY_MAP | (K << 16) | (V << 24)
     mov edi, TOK_LT
@@ -765,7 +797,42 @@ gstruct_find:
 ty_subst_raw:
     test edi, TY_TPARAM_FLAG
     jnz 1f
-    mov eax, edi
+    # Also substitute generic closure types `(T) => U`
+    cmp edi, TY_FN_BASE; jb 0f
+    cmp edi, TY_NULL;    jae 0f
+    mov eax, edi; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT
+    lea rcx, [rip + g_fntypes]; add rcx, rax
+    test dword ptr [rcx + FNTYPE_OFF_FLAGS], 1
+    jz 0f
+    push rbx; push r12; push r13; push r14
+    sub rsp, 32                             # [rsp+0..15] = concrete u32 ptypes[4]
+    mov r12, rcx                            # generic FnType ptr
+    mov r13, rsi                            # targs_ptr
+    mov r14d, dword ptr [r12 + FNTYPE_OFF_NPARAMS]
+    mov edi, dword ptr [r12 + FNTYPE_OFF_RET]
+    mov rsi, r13
+    call ty_subst_raw
+    mov ebx, eax                            # concrete ret_ty
+    xor ecx, ecx
+.Ltsr_fn_pl:
+    cmp ecx, r14d; jae .Ltsr_fn_int
+    push rcx
+    mov edi, dword ptr [r12 + FNTYPE_OFF_PTYPES + rcx * 4]
+    mov rsi, r13
+    call ty_subst_raw
+    pop rcx
+    mov dword ptr [rsp + rcx * 4], eax
+    inc ecx
+    jmp .Ltsr_fn_pl
+.Ltsr_fn_int:
+    mov edi, r14d
+    mov esi, ebx
+    mov rdx, rsp
+    call fntype_intern
+    add rsp, 32
+    pop r14; pop r13; pop r12; pop rbx
+    ret
+0:  mov eax, edi
     ret
 1:  mov eax, edi
     and eax, 3
@@ -778,12 +845,12 @@ ty_subst_raw:
     mov eax, ecx
     ret
 2:  cmp edx, 1; jne 3f
-    lea eax, [rcx + TY_VEC_BASE]; ret
+    mov edi, ecx; jmp ty_make_vec
 3:  cmp edx, 2; jne 4f
     lea eax, [rcx + TY_SLICE_BASE]; ret
 4:  cmp edx, 3; jne 5f
     lea eax, [rcx + TY_MSLICE_BASE]; ret
-5:  lea eax, [rcx + TY_OPT_BASE]; ret
+5:  mov edi, ecx; jmp ty_make_opt
 
 # gstruct_instantiate(edi=gsid, rsi=targs_ptr, edx=ntargs) -> eax (TY_STRUCT_BASE+sid or -1)
 gstruct_instantiate:
@@ -2004,11 +2071,22 @@ parse_struct:
     mov edx, ecx
     jmp .Lpst_size_ok
 .Lpst_chk_agg:
-    cmp r14d, TY_OPT_BASE
+    movzx eax, r14b
+    cmp eax, TY_OPT_BASE
     jb .Lpst_bad_field
-    cmp r14d, TY_NULL
+    cmp eax, TY_NULL
     jae .Lpst_bad_field
-    cmp r14d, TY_STRUCT_BASE
+    cmp eax, TY_OPT_AGG
+    jne 1f
+    # Disallow self-recursive optional field `struct Node { next: Node? }` (infinite size)
+    mov eax, r14d; shr eax, 16
+    cmp eax, TY_STRUCT_BASE; jb .Lpst_f_enum
+    cmp eax, TY_ENUM_BASE; jae .Lpst_f_enum
+    sub eax, TY_STRUCT_BASE
+    cmp rax, qword ptr [rsp + 0]
+    je .Lpst_bad_field
+    jmp .Lpst_f_enum
+1:  cmp r14d, TY_STRUCT_BASE
     jb .Lpst_f_enum
     cmp r14d, TY_ENUM_BASE
     jae .Lpst_f_enum
@@ -4224,14 +4302,18 @@ parse_primary:
     call parse_type_name
     push rbx                # preserve ident tok idx
     mov ebx, eax
-    call pt_check_elem
+    call pt_check_vec_elem
     mov r14d, ebx
     pop rbx
-    mov edi, TOK_GT
-    lea rsi, [rip + .Lerr_exp_gt]
-    call expect
-    add r14d, TY_VEC_BASE   # vec_ty
-    mov edi, TOK_DOT
+    call expect_gt
+    test r14d, TY_TPARAM_FLAG
+    jz 1f
+    add r14d, 0x100         # Vec<T> generic placeholder
+    jmp 2f
+1:  mov edi, r14d
+    call ty_make_vec
+    mov r14d, eax
+2:  mov edi, TOK_DOT
     lea rsi, [rip + .Lerr_exp_dot]
     call expect
     jmp .Lpp_vec_new_finish

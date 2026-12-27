@@ -457,6 +457,12 @@ luma_entry:
     setnz dil
     call sys_exit
 
+# --- `luma lsp` ---
+.Lcmd_lsp:
+    call lsp_run
+    mov edi, eax
+    call sys_exit
+
 # --- `luma fmt [--check | --stdout] [file.lm ...]` / `luma fmt --stdin` ---
 .equ FMT_CHECK,  1
 .equ FMT_STDOUT, 2
@@ -1398,6 +1404,7 @@ SEC_RODATA
 .Lf_verbose:    .asciz "--verbose"
 .Lc_help:       .asciz "help"
 .Lc_version:    .asciz "version"
+.Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
 .Ls_space:      .asciz " "
@@ -1448,6 +1455,7 @@ SEC_RODATA
     .ascii "    check      check types and memory safety only\n"
     .ascii "    test       discover and run @test / test_* functions\n"
     .ascii "    fmt        format Luma source files\n"
+    .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
     .ascii "    version    print the Luma version\n"
     .ascii "    help       show help for a command\n\n"
     .ascii "Options:\n"
@@ -1515,6 +1523,17 @@ SEC_RODATA
     .ascii "Usage: luma help [command]\n\n"
     .asciz "Show help for a command, or the list of commands.\n"
 
+.Lhelp_lsp:
+    .ascii "Usage: luma lsp\n\n"
+    .ascii "Start the built-in Language Server Protocol (LSP 3.17) server over JSON-RPC stdio.\n\n"
+    .ascii "Capabilities:\n"
+    .ascii "    - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)\n"
+    .ascii "    - Type signature & doc hover (textDocument/hover)\n"
+    .ascii "    - Go-to-definition across files (textDocument/definition)\n"
+    .ascii "    - Document outline symbols (textDocument/documentSymbol)\n"
+    .ascii "    - Code completion including '.' members (textDocument/completion)\n"
+    .asciz "    - In-memory formatting via luma fmt (textDocument/formatting)\n"
+
 SEC_RELRO
 .p2align 3
 # name, help text, handler
@@ -1525,6 +1544,7 @@ SEC_RELRO
     .quad .Lc_check,   .Lhelp_check,   .Lcmd_check
     .quad .Lc_test,    .Lhelp_test,    .Lcmd_test
     .quad .Lc_fmt,     .Lhelp_fmt,     .Lcmd_fmt
+    .quad .Lc_lsp,     .Lhelp_lsp,     .Lcmd_lsp
     .quad .Lc_version, .Lhelp_version, .Lcmd_version
     .quad .Lc_help,    .Lhelp_help,    .Lcmd_help
     .quad 0

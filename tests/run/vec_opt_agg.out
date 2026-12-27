@@ -1,0 +1,12 @@
+pts0=5,8 pts1=100,200
+len=19 last=5,8
+pop=5,8
+empty=true
+sum_orig=75 sum_scaled=750
+comb=25,45 totalX=68 found=44,46 miss=-9,-8
+v3=15 rem=7
+opt=7,9 swap=9,7 msum=79 sh=10 h=42:9
+col=11 lastBlue=true
+shapes=78 popArea=30
+fnvec=27 f1=11 optfn=127
+gen=25 pB=13,24 pv=2:24 mp=13 mn=true comp=70

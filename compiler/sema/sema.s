@@ -28,7 +28,12 @@ s_gfn_count:     .quad 0    # generic function templates (up to 32)
 s_gfns:          .space 32 * 32   # { node(4), ntparams(4), name_ptr(8), name_len(4), def_tok(4), mod(4), pad(4) }
 s_gfn_inst_cnt:  .quad 0    # monomorphization cache entries (up to 128)
 s_gfn_insts:     .space 128 * 24  # { gfn_idx(4), targs[4](16), fn_idx(4) }
-s_closure_hint:  .quad 0    # packed: b0=active, b1=nparams, b2=ret_ty, b3..b6=ptypes[0..3]
+s_closure_hint:  .quad 0    # active flag (0 or 1); followed by 32-bit hint fields
+s_hint_nparams:  .quad 0
+s_hint_ret:      .quad 0
+s_hint_ptypes:   .space 16  # 4 x u32 full 32-bit param types
+s_hint_sp:       .quad 0    # stack depth for nested hint push/pop (0..15)
+s_hint_stk:      .space 16 * 40  # 16 frames x 40B (active,nparams,ret,ptypes[4])
 s_cur_env_vid:   .quad 0    # var_id of __env param in current lambda (0 or 1 if sret)
 s_fn_thunks:     .space 1024 * 4  # cached thunk fn_idx+1 per named fn_idx
 s_lam_depth:     .quad 0    # active nested lambda sema depth (0..3)
@@ -702,6 +707,7 @@ sema_run:
     mov qword ptr [rip + s_gfn_count], 0
     mov qword ptr [rip + s_gfn_inst_cnt], 0
     mov qword ptr [rip + s_closure_hint], 0
+    mov qword ptr [rip + s_hint_sp], 0
     mov qword ptr [rip + s_lam_depth], 0
     mov qword ptr [rip + s_comb_cnt], 0
     push rdi
@@ -1301,17 +1307,12 @@ sema_stmt:
 
 .Lss_let_plain:
     # Evaluate init expression first (pass closure hint if declared type is a function type)
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]
-    cmp edi, TY_FN_BASE
-    jb 1f
-    cmp edi, TY_NULL
-    jae 1f
-    call sema_hint_from_fnty
+    call sema_hint_try_type
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov r13d, eax           # inferred init type
     movzx ecx, al
     cmp ecx, TY_SLICE_BASE
@@ -1422,8 +1423,7 @@ sema_stmt:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_ARRAY_LIT
     je .Lss_as_lookup
     # Peek target var type so `f = (x) => x + 1;` gets closure parameter hints
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     mov eax, dword ptr [r12 + NODE_OFF_TOK]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -1435,14 +1435,10 @@ sema_stmt:
     shl rax, VAR_SHIFT
     add rax, qword ptr [rip + g_vars]
     mov edi, dword ptr [rax + VAR_OFF_TYPE]
-    cmp edi, TY_FN_BASE
-    jb 1f
-    cmp edi, TY_NULL
-    jae 1f
-    call sema_hint_from_fnty
+    call sema_hint_try_type
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov r13d, eax           # rhs type
 .Lss_as_lookup:
 
@@ -1528,11 +1524,10 @@ sema_stmt:
     cmp eax, -1
     je .Lss_as_type_err
     # Reassigning an optional T? invalidates any active null-narrowing for that variable
-    mov eax, dword ptr [rbx + VAR_OFF_TYPE]
-    cmp eax, TY_OPT_BASE
-    jb .Lss_ret
-    cmp eax, TY_RES_BASE
-    jae .Lss_ret
+    mov edi, dword ptr [rbx + VAR_OFF_TYPE]
+    call ty_opt_inner
+    test eax, eax
+    jz .Lss_ret
     mov edi, dword ptr [rbx + VAR_OFF_ID]
     xor esi, esi
     call sema_narrow_push
@@ -1554,18 +1549,13 @@ sema_stmt:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     cmp rdi, -1
     je .Lss_ret_void
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     mov rax, qword ptr [rip + s_cur_ret_type]
-    cmp eax, TY_FN_BASE
-    jb 1f
-    cmp eax, TY_NULL
-    jae 1f
     mov edi, eax
-    call sema_hint_from_fnty
+    call sema_hint_try_type
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov r13d, eax
     mov rax, qword ptr [rip + s_cur_ret_type]
     cmp eax, TY_UNKNOWN
@@ -1804,9 +1794,13 @@ sema_stmt:
 .Lss_ia_index:
     mov rdi, r12
     call sema_index_expr
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]
+    call ty_vec_elem
+    test eax, eax
+    jnz 10f
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
     and eax, 15
-    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+10: mov dword ptr [r12 + NODE_OFF_TYPE], eax
     mov r13d, eax                           # element type
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_expr
@@ -1897,9 +1891,14 @@ sema_stmt:
     shl rcx, 32
     mov qword ptr [r12 + NODE_OFF_D], rcx
     # Element variable (immutable unless `let mut`)
+    mov edi, r13d
+    call ty_vec_elem
+    test eax, eax
+    jnz 10f
+    mov eax, r13d
+    and eax, 15
+10: mov esi, eax
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    mov esi, r13d
-    and esi, 15
     mov edx, dword ptr [r12 + NODE_OFF_FLAGS]
     call add_var
     shl rax, VAR_SHIFT
@@ -2005,8 +2004,10 @@ sema_stmt:
     jmp .Lss_fa_root
 .Lss_fa_chk_id:
     cmp dword ptr [rbx + NODE_OFF_KIND], NODE_IDENT
+    je 10f
+    cmp dword ptr [rbx + NODE_OFF_KIND], NODE_INDEX
     jne .Lss_fa_notmut
-    mov rdi, rbx
+10: mov rdi, rbx
     call sema_var_ref
     test rax, rax
     jz .Lss_fa_base
@@ -2705,17 +2706,18 @@ sema_coerce:
     mov qword ptr [rbx + NODE_OFF_D], rax
     jmp .Lco_ok
 .Lco_not_vnew:
-    # Target is optional T? (TY_OPT_BASE..TY_RES_BASE-1): accept null or wrap inner T in-place
-    cmp r12d, TY_OPT_BASE
-    jb .Lco_not_opt
-    cmp r12d, TY_RES_BASE
-    jae .Lco_not_opt
+    # Target is optional T? (scalar or aggregate Struct?/Enum?/Fn?): accept null or wrap inner T in-place
+    push rdi
+    mov edi, r12d
+    call ty_opt_inner
+    pop rdi
+    test eax, eax
+    jz .Lco_not_opt
     cmp dword ptr [rbx + NODE_OFF_KIND], NODE_NULL
     je .Lco_opt_null
-    # Wrap scalar expr in-place into NODE_OPT_WRAP
+    # Wrap inner expr in-place into NODE_OPT_WRAP
     push rdi                                # save expr_idx
-    mov esi, r12d
-    sub esi, TY_OPT_BASE
+    mov esi, eax
     call sema_coerce
     pop rdi                                 # expr_idx
     test eax, eax
@@ -3402,9 +3404,13 @@ sema_expr:
     jae .Lse_noindex
 10: mov rdi, r12
     call sema_index_expr
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]
+    call ty_vec_elem
+    test eax, eax
+    jnz 11f
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
     and eax, 15
-    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+11: mov dword ptr [r12 + NODE_OFF_TYPE], eax
     jmp .Lse_ret
 .Lse_index_str:
     mov rax, qword ptr [rip + s_cur_fnsym]
@@ -3534,10 +3540,25 @@ sema_expr:
     jnz .Lse_id_undef
     cmp dword ptr [r14 + FN_OFF_NPARAMS], 4
     ja .Lse_id_undef
-    mov edi, dword ptr [r14 + FN_OFF_NPARAMS]
+    # Collect full 32-bit param types from orig fn's NODE_PARAM list
+    sub rsp, 16
+    mov eax, dword ptr [r14 + FN_OFF_NODE]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    xor edx, edx
+11: cmp rcx, -1; je 12f
+    cmp edx, 4; jae 12f
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rcx + NODE_OFF_TYPE]
+    mov dword ptr [rsp + rdx * 4], eax
+    inc edx
+    movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp 11b
+12: mov edi, dword ptr [r14 + FN_OFF_NPARAMS]
     mov esi, dword ptr [r14 + FN_OFF_RET_TYPE]
-    lea rdx, [r14 + FN_OFF_PTYPES]
+    mov rdx, rsp
     call fntype_intern
+    add rsp, 16
     cmp eax, -1
     je .Lse_id_undef
     mov r15d, eax                           # fn_ty (TY_FN_BASE + fid)
@@ -3681,13 +3702,13 @@ sema_expr:
     je .Lse_nc_a_null
     cmp r14d, TY_NULL
     jne .Lse_bin_unify
-    cmp r13d, TY_OPT_BASE; jb .Lse_bin_unify
-    cmp r13d, TY_RES_BASE; jae .Lse_bin_unify
+    mov edi, r13d; call ty_opt_inner
+    test eax, eax; jz .Lse_bin_unify
     mov dword ptr [r12 + NODE_OFF_AUX], TY_NULL
     jmp .Lse_bin_bool
 .Lse_nc_a_null:
-    cmp r14d, TY_OPT_BASE; jb .Lse_bin_unify
-    cmp r14d, TY_RES_BASE; jae .Lse_bin_unify
+    mov edi, r14d; call ty_opt_inner
+    test eax, eax; jz .Lse_bin_unify
     mov dword ptr [r12 + NODE_OFF_AUX], TY_NULL
     jmp .Lse_bin_bool
 
@@ -3946,7 +3967,14 @@ sema_expr:
     shl rax, VAR_SHIFT
     add rax, qword ptr [rip + g_vars]
     mov ecx, dword ptr [rax + VAR_OFF_TYPE]
-    cmp ecx, TY_FN_BASE
+    push rdi; push rsi; push rcx
+    mov edi, dword ptr [rax + VAR_OFF_ID]
+    call sema_narrow_lookup
+    pop rcx; pop rsi; pop rdi
+    test eax, eax
+    jz 1f
+    mov ecx, eax
+1:  cmp ecx, TY_FN_BASE
     jb .Lse_c_peek_fn
     cmp ecx, TY_NULL
     jae .Lse_c_peek_fn
@@ -3984,8 +4012,7 @@ sema_expr:
 .Lse_c_args:
     cmp r13, -1
     je .Lse_c_lookup
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     test r15, r15
     jz 1f
     cmp r14d, dword ptr [r15 + FN_OFF_NPARAMS]
@@ -4000,7 +4027,7 @@ sema_expr:
     call sema_hint_from_fnty
 1:  mov rdi, r13
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov rax, r13
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
@@ -4554,11 +4581,11 @@ sema_expr:
     cmp r13d, TY_ENUM_BASE
     jb .Lse_m_struct_pre
 11:
-    # 2. Optional T? combinators hook (.map, .unwrapOr)
-    cmp r13d, TY_OPT_BASE
-    jb 12f
-    cmp r13d, TY_RES_BASE
-    jb .Lse_m_opt
+    # 2. Optional T? combinators hook (.map, .unwrapOr) — works for both scalar & Struct?/Enum?/Fn?
+    mov edi, r13d
+    call ty_opt_inner
+    test eax, eax
+    jnz .Lse_m_opt
 12:
     # 3. Collection combinators hook (Vec<T>, slices, fixed arrays)
     movzx eax, r13b
@@ -4594,8 +4621,9 @@ sema_expr:
     je .Lse_mou_chain
     cmp r14d, TY_NULL
     je .Lse_mou_chain
-    mov r15d, r13d
-    sub r15d, TY_OPT_BASE                   # inner T
+    mov edi, r13d
+    call ty_opt_inner
+    mov r15d, eax                           # inner T
     mov rdi, rbx
     mov esi, r15d
     call sema_coerce
@@ -4626,28 +4654,28 @@ sema_expr:
     # `opt.map(cb)` -> synthesize cached `$cmbNNN($o: T?, $cb: (T) => U): U?`
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov ebx, r13d
-    sub ebx, TY_OPT_BASE                    # inner T
-    push qword ptr [rip + s_closure_hint]
-    mov rax, 1 | (1 << 8) | (TY_UNKNOWN << 16)
-    movzx rcx, bl
-    shl rcx, 24
-    or rax, rcx
-    mov qword ptr [rip + s_closure_hint], rax
+    mov edi, r13d
+    call ty_opt_inner
+    mov ebx, eax                            # inner T (scalar or struct/enum/fn)
+    call sema_hint_push
+    mov edi, 1; mov esi, TY_UNKNOWN; mov edx, ebx; xor ecx, ecx
+    call sema_hint_set
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov r14d, eax                           # cb_ty
     cmp r14d, TY_FN_BASE; jb .Lse_m_comb_badcb
     cmp r14d, TY_NULL; jae .Lse_m_comb_badcb
     mov eax, r14d; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea rcx, [rip + g_fntypes]; add rax, rcx
-    cmp byte ptr [rax + FNTYPE_OFF_NPARAMS], 1; jne .Lse_m_comb_badcb
-    movzx ecx, byte ptr [rax + FNTYPE_OFF_PTYPES]
-    cmp ecx, ebx; jne .Lse_m_comb_badcb
-    movzx edx, byte ptr [rax + FNTYPE_OFF_RET] # U
+    cmp dword ptr [rax + FNTYPE_OFF_NPARAMS], 1; jne .Lse_m_comb_badcb
+    cmp dword ptr [rax + FNTYPE_OFF_PTYPES], ebx; jne .Lse_m_comb_badcb
+    mov edx, dword ptr [rax + FNTYPE_OFF_RET] # U
     cmp edx, 1; jb .Lse_m_comb_badcb
-    cmp edx, TY_F64; ja .Lse_m_comb_badcb
-    # Get or synthesize optional-map helper (op = 8)
+    cmp edx, TY_PTR; je .Lse_m_comb_badcb
+    cmp edx, TY_F64; jbe 19f
+    cmp edx, TY_STRUCT_BASE; jb .Lse_m_comb_badcb
+    cmp edx, TY_NULL; jae .Lse_m_comb_badcb
+19: # Get or synthesize optional-map helper (op = 8)
     mov edi, 8
     mov esi, r13d                           # param0_ty = T?
     mov edx, r14d                           # cb_ty = (T) => U
@@ -4685,14 +4713,14 @@ sema_expr:
 
 .Lse_m_comb_go:
     # Determine elem_ty (r14d) and helper param0_ty (r15d: Vec<T> or readonly T[])
-    movzx eax, r13b
-    cmp eax, TY_MAP
-    jae 28f
-    mov r14d, r13d
-    sub r14d, TY_VEC_BASE                   # Vec<T> elem_ty
+    mov edi, r13d
+    call ty_vec_elem
+    test eax, eax
+    jz 28f
+    mov r14d, eax                           # Vec<T> elem_ty (scalar, str, struct, enum, closure, T?, Result)
     mov r15d, r13d                          # param0_ty = Vec<T>
     jmp 29f
-28: mov r14d, eax
+28: mov r14d, r13d
     and r14d, 15                            # slice/array elem_ty
     lea r15d, [r14d + TY_SLICE_BASE]        # param0_ty = readonly T[]
 29:
@@ -4702,30 +4730,30 @@ sema_expr:
     # 1-arg combinators: map(1), filter(2), forEach(4), any(5), all(6), find(7)
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    # Build closure hint: ret = TY_UNKNOWN for map, TY_VOID for forEach, TY_BOOL for predicates
     mov edx, TY_BOOL
     cmp ebx, 1; jne 30f; mov edx, TY_UNKNOWN; jmp 31f
 30: cmp ebx, 4; jne 31f; mov edx, TY_VOID
-31: push qword ptr [rip + s_closure_hint]
-    mov rax, 1 | (1 << 8)
-    movzx rcx, dl; shl rcx, 16; or rax, rcx
-    movzx rcx, r14b; shl rcx, 24; or rax, rcx
-    mov qword ptr [rip + s_closure_hint], rax
+31: call sema_hint_push
+    mov edi, 1; mov esi, edx; mov edx, r14d; xor ecx, ecx
+    call sema_hint_set
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov ecx, eax                            # cb_ty
     cmp ecx, TY_FN_BASE; jb .Lse_m_comb_badcb
     cmp ecx, TY_NULL; jae .Lse_m_comb_badcb
     mov eax, ecx; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea r8, [rip + g_fntypes]; add rax, r8
-    cmp byte ptr [rax + FNTYPE_OFF_NPARAMS], 1; jne .Lse_m_comb_badcb
-    movzx edx, byte ptr [rax + FNTYPE_OFF_PTYPES]
-    cmp edx, r14d; jne .Lse_m_comb_badcb
-    movzx edx, byte ptr [rax + FNTYPE_OFF_RET]
+    cmp dword ptr [rax + FNTYPE_OFF_NPARAMS], 1; jne .Lse_m_comb_badcb
+    cmp dword ptr [rax + FNTYPE_OFF_PTYPES], r14d; jne .Lse_m_comb_badcb
+    mov edx, dword ptr [rax + FNTYPE_OFF_RET]
     cmp ebx, 1; jne 32f
-    # map: return elem type U must be valid Vec<U> element (1..TY_F64)
+    # map: return elem type U must be valid Vec<U> element (1..TY_F64 excl ptr, or struct/enum/fn/opt/res)
     cmp edx, 1; jb .Lse_m_comb_badcb
-    cmp edx, TY_F64; ja .Lse_m_comb_badcb
+    cmp edx, TY_PTR; je .Lse_m_comb_badcb
+    cmp edx, TY_F64; jbe 33f
+    movzx r8d, dl
+    cmp r8d, TY_OPT_BASE; jb .Lse_m_comb_badcb
+    cmp r8d, TY_NULL; jae .Lse_m_comb_badcb
     jmp 33f
 32: cmp ebx, 4; je 33f                      # forEach accepts any return type (ignored)
     # filter, any, all, find require bool predicate
@@ -4751,26 +4779,21 @@ sema_expr:
     mov ecx, eax                            # init_ty
     # Build closure hint: (init_ty, elem_ty) => init_ty
     push r8; push r9; push rcx
-    push qword ptr [rip + s_closure_hint]
-    mov rax, 1 | (2 << 8)
-    movzx rdx, cl; shl rdx, 16; or rax, rdx # ret = init_ty
-    movzx rdx, cl; shl rdx, 24; or rax, rdx # p0  = init_ty
-    movzx rdx, r14b; shl rdx, 32; or rax, rdx # p1 = elem_ty
-    mov qword ptr [rip + s_closure_hint], rax
+    call sema_hint_push
+    mov edi, 2; mov esi, ecx; mov edx, ecx; mov ecx, r14d
+    call sema_hint_set
     mov rdi, r9
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     pop rcx; pop r9; pop r8
     mov edx, eax                            # cb_ty
     cmp edx, TY_FN_BASE; jb .Lse_m_comb_badcb
     cmp edx, TY_NULL; jae .Lse_m_comb_badcb
     mov eax, edx; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea r10, [rip + g_fntypes]; add rax, r10
-    cmp byte ptr [rax + FNTYPE_OFF_NPARAMS], 2; jne .Lse_m_comb_badcb
-    movzx ecx, byte ptr [rax + FNTYPE_OFF_PTYPES]      # A = p0
-    movzx r10d, byte ptr [rax + FNTYPE_OFF_PTYPES + 1] # p1
-    cmp r10d, r14d; jne .Lse_m_comb_badcb
-    movzx r10d, byte ptr [rax + FNTYPE_OFF_RET]
-    cmp r10d, ecx; jne .Lse_m_comb_badcb
+    cmp dword ptr [rax + FNTYPE_OFF_NPARAMS], 2; jne .Lse_m_comb_badcb
+    mov ecx, dword ptr [rax + FNTYPE_OFF_PTYPES]        # A = p0
+    cmp dword ptr [rax + FNTYPE_OFF_PTYPES + 4], r14d; jne .Lse_m_comb_badcb
+    cmp dword ptr [rax + FNTYPE_OFF_RET], ecx; jne .Lse_m_comb_badcb
     # Coerce init expr to A (handles e.g. `xs.reduce(0, (a: i32, x: i32) => a + x)`)
     push rdx
     mov rdi, r8
@@ -4809,8 +4832,26 @@ sema_expr:
     jmp .Lse_i64
 
 .Lse_m_eval_rest:
-    # Evaluate method arguments for built-in methods
+    # Evaluate method arguments for built-in methods (hinting Vec<Fn>.push((x) => ...))
     mov rbx, qword ptr [r12 + NODE_OFF_B]
+    cmp rbx, -1
+    je .Lse_method_dispatch
+    cmp r13b, TY_VEC_AGG
+    jne 13f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_push]
+    call slice_eq_cstr
+    test eax, eax
+    jz 13f
+    call sema_hint_push
+    mov edi, r13d
+    call ty_vec_elem
+    mov edi, eax
+    call sema_hint_try_type
+    mov rdi, rbx
+    call sema_expr
+    call sema_hint_pop
+    mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
 13: cmp rbx, -1
     je .Lse_method_dispatch
     mov rdi, rbx
@@ -4860,10 +4901,11 @@ sema_expr:
     cmp eax, TY_SET
     je .Lse_m_set
 
-    # Vec<T> methods (TY_VEC_BASE+1 .. TY_MAP-1)
-    cmp r13d, TY_VEC_BASE + 1
+    # Vec<T> methods (TY_VEC_BASE+1 .. TY_MAP-1, including TY_VEC_AGG | (agg << 16))
+    movzx eax, r13b
+    cmp eax, TY_VEC_BASE + 1
     jb .Lse_m_chk_str
-    cmp r13d, TY_MAP
+    cmp eax, TY_MAP
     jb .Lse_m_vec
     jmp .Lse_m_chk_str
 
@@ -4890,8 +4932,7 @@ sema_expr:
     mov r15, rcx                            # FnSym
 15: cmp rbx, -1
     je 17f
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     cmp r14d, dword ptr [r15 + FN_OFF_NPARAMS]
     jae 16f
     cmp r14d, 8
@@ -4904,7 +4945,7 @@ sema_expr:
     call sema_hint_from_fnty
 16: mov rdi, rbx
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov rax, rbx
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
@@ -5955,7 +5996,9 @@ sema_cache_loop_len:
     call .Lse_m_req_mut
     mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_PUSH
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
-    and r13d, 15
+    mov edi, r13d
+    call ty_vec_elem
+    mov r13d, eax
     mov dword ptr [r12 + NODE_OFF_AUX], r13d
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
@@ -5971,9 +6014,13 @@ sema_cache_loop_len:
 .Lse_mv_pop:
     call .Lse_m_req_mut
     mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_POP
-    and r13d, 15
+    mov edi, r13d
+    call ty_vec_elem
+    mov r13d, eax
     mov dword ptr [r12 + NODE_OFF_AUX], r13d
-    lea r15d, [r13d + TY_OPT_BASE]
+    mov edi, r13d
+    call ty_make_opt
+    mov r15d, eax
     mov dword ptr [r12 + NODE_OFF_TYPE], r15d
     mov edi, r15d; call sema_alloc_temp_var
     mov qword ptr [r12 + NODE_OFF_D], rax
@@ -6770,7 +6817,14 @@ sema_clone_ast:
     mov dword ptr [r15 + NODE_OFF_EXTRA], eax
     jmp .Lsca_a
 .Lsca_call:
-    # Substitute explicit nested generic call type args if NODE_OFF_C != 0
+    # Substitute Vec<T>.new() element type stored in NODE_OFF_AUX
+    cmp dword ptr [r15 + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    jne 10f
+    mov edi, dword ptr [r15 + NODE_OFF_AUX]
+    mov rsi, r13
+    call ty_subst_raw
+    mov dword ptr [r15 + NODE_OFF_AUX], eax
+10: # Substitute explicit nested generic call type args if NODE_OFF_C != 0
     mov rcx, qword ptr [r15 + NODE_OFF_C]
     test rcx, rcx
     jz .Lsca_list_a
@@ -6905,44 +6959,14 @@ sema_call_gfn:
     cmp r9, -1; je .Lscg_inf_chk
     mov rax, r8; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov rdx, r9; shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
-    mov ecx, dword ptr [rax + NODE_OFF_TYPE] # param type
-    mov ebx, dword ptr [rdx + NODE_OFF_TYPE] # concrete arg type
+    mov edi, dword ptr [rax + NODE_OFF_TYPE] # param type
+    mov esi, dword ptr [rdx + NODE_OFF_TYPE] # concrete arg type
     movsxd r8, dword ptr [rax + NODE_OFF_NEXT]
     movsxd r9, dword ptr [rdx + NODE_OFF_NEXT]
-    test ecx, TY_TPARAM_FLAG
-    jz .Lscg_inf_loop
-    mov r10d, ecx
-    and r10d, 3                             # tparam idx
-    shr ecx, 8
-    and ecx, 15                             # wrap kind
-    test ecx, ecx
-    jnz 2f
-    # Direct T -> bind arg_ty
-    cmp dword ptr [rsp + r10 * 4], -1
-    jne .Lscg_inf_loop
-    mov dword ptr [rsp + r10 * 4], ebx
-    jmp .Lscg_inf_loop
-2:  cmp ecx, 1; jne 3f
-    # Vec<T>
-    cmp ebx, TY_VEC_BASE + 1; jb .Lscg_inf_loop
-    cmp ebx, TY_MAP; jae .Lscg_inf_loop
-    sub ebx, TY_VEC_BASE
-    jmp 5f
-3:  cmp ecx, 2; je 31f
-    cmp ecx, 3; jne 4f
-31: # readonly T[] or T[] (also accepts fixed array T[N])
-    movzx ebx, bl
-    cmp ebx, TY_SLICE_BASE; jb .Lscg_inf_loop
-    cmp ebx, TY_ARRAY_BASE + 16; jae .Lscg_inf_loop
-    and ebx, 15
-    jmp 5f
-4:  # T?
-    cmp ebx, TY_OPT_BASE; jb .Lscg_inf_loop
-    cmp ebx, TY_OPT_BASE + 16; jae .Lscg_inf_loop
-    sub ebx, TY_OPT_BASE
-5:  cmp dword ptr [rsp + r10 * 4], -1
-    jne .Lscg_inf_loop
-    mov dword ptr [rsp + r10 * 4], ebx
+    push r8; push r9
+    lea rdx, [rsp + 16]                     # targs_ptr
+    call sema_infer_match
+    pop r9; pop r8
     jmp .Lscg_inf_loop
 
 .Lscg_inf_chk:
@@ -7390,21 +7414,16 @@ sema_find_struct_method:
     mov edx, dword ptr [rax + TOK_OFF_LEN]
     call struct_find_field
     push rax                                    # save sf_idx
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     cmp eax, -1
     je 10f
     shl rax, SFIELD_SHIFT
     lea rcx, [rip + g_sfields]
     mov edi, dword ptr [rcx + rax + SFIELD_OFF_TYPE]
-    cmp edi, TY_FN_BASE
-    jb 10f
-    cmp edi, TY_NULL
-    jae 10f
-    call sema_hint_from_fnty
+    call sema_hint_try_type
 10: mov rdi, qword ptr [rbx + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     pop rax                                     # sf_idx
     cmp eax, -1
     jne .Lse_sl_found
@@ -7542,10 +7561,11 @@ sema_find_struct_method:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
     mov r13d, eax
-    cmp r13d, TY_OPT_BASE
-    jb .Lse_qq_badlhs
-    cmp r13d, TY_RES_BASE
-    jae .Lse_qq_badlhs
+    mov edi, r13d
+    call ty_opt_inner
+    test eax, eax
+    jz .Lse_qq_badlhs
+    mov r15d, eax                           # inner T (scalar or aggregate)
     mov edi, TY_I64
     call sema_alloc_temp_var
     mov dword ptr [r12 + NODE_OFF_SYM], eax
@@ -7557,8 +7577,6 @@ sema_find_struct_method:
     je .Lse_qq_chain
     cmp r14d, TY_NULL
     je .Lse_qq_chain
-    mov r15d, r13d
-    sub r15d, TY_OPT_BASE                   # inner T
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     mov esi, r15d
     call sema_coerce
@@ -7700,52 +7718,47 @@ sema_find_struct_method:
     jmp 1b
 
 .Lsci_iife_hint:
-    # Evaluate args first to infer closure parameter types from call arguments
+    # Evaluate args first to infer closure parameter types from call arguments (full 32-bit types!)
+    sub rsp, 16                             # [rsp+0..15] = u32 arg_tys[4]
     mov rbx, qword ptr [r12 + NODE_OFF_B]
     xor ecx, ecx
-    mov r15, 1 | (TY_UNKNOWN << 16)         # active=1, nparams=0, ret=TY_UNKNOWN
-    mov r8d, 24                             # bit shift for ptypes[k]
 2:  cmp rbx, -1
     je 3f
-    push rcx; push r15; push r8
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    push rcx
+    call sema_hint_push
     mov rdi, rbx
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
-    pop r8; pop r15; pop rcx
+    call sema_hint_pop
+    pop rcx
     cmp ecx, 4
     jae 4f
-    movzx rdx, al
-    push rcx
-    mov cl, r8b
-    shl rdx, cl
-    pop rcx
-    or r15, rdx
-    add r8d, 8
+    mov dword ptr [rsp + rcx * 4], eax
 4:  inc ecx
     mov rax, rbx
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 2b
-3:  movzx rdx, cl
-    shl rdx, 8
-    or r15, rdx
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], r15
+3:  call sema_hint_push
+    mov qword ptr [rip + s_closure_hint], 1
+    mov qword ptr [rip + s_hint_nparams], rcx
+    mov qword ptr [rip + s_hint_ret], TY_UNKNOWN
+    mov eax, dword ptr [rsp + 0];  mov dword ptr [rip + s_hint_ptypes + 0], eax
+    mov eax, dword ptr [rsp + 4];  mov dword ptr [rip + s_hint_ptypes + 4], eax
+    mov eax, dword ptr [rsp + 8];  mov dword ptr [rip + s_hint_ptypes + 8], eax
+    mov eax, dword ptr [rsp + 12]; mov dword ptr [rip + s_hint_ptypes + 12], eax
+    add rsp, 16
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     mov r14d, 1                             # args already evaluated
     jmp .Lsci_check_callee
 
 .Lsci_eval_callee:
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
     jmp .Lsci_check_callee
 
 .Lse_call_ind_have_callee:
@@ -7762,7 +7775,7 @@ sema_find_struct_method:
     lea rcx, [rip + g_fntypes]
     add rax, rcx
     mov rbx, rax                            # rbx = FnType entry ptr
-    movzx eax, byte ptr [rbx + FNTYPE_OFF_NPARAMS]
+    mov eax, dword ptr [rbx + FNTYPE_OFF_NPARAMS]
     cmp eax, dword ptr [r12 + NODE_OFF_EXTRA]
     je .Lsci_args_ok
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -7782,13 +7795,12 @@ sema_find_struct_method:
 .Lsci_aloop:
     cmp r15, -1
     je .Lsci_finish
-    movzx esi, byte ptr [rbx + FNTYPE_OFF_PTYPES + rcx]
+    mov esi, dword ptr [rbx + FNTYPE_OFF_PTYPES + rcx * 4]
     push rcx
     push rsi
     test r14d, r14d
     jnz .Lsci_acoerce
-    push qword ptr [rip + s_closure_hint]
-    mov qword ptr [rip + s_closure_hint], 0
+    call sema_hint_push
     cmp esi, TY_FN_BASE
     jb 5f
     cmp esi, TY_NULL
@@ -7797,7 +7809,7 @@ sema_find_struct_method:
     call sema_hint_from_fnty
 5:  mov rdi, r15
     call sema_expr
-    pop qword ptr [rip + s_closure_hint]
+    call sema_hint_pop
 .Lsci_acoerce:
     mov rdi, r15
     mov esi, dword ptr [rsp]
@@ -7826,7 +7838,7 @@ sema_find_struct_method:
 
 .Lsci_finish:
     mov dword ptr [r12 + NODE_OFF_C], r13d  # fn_ty
-    movzx eax, byte ptr [rbx + FNTYPE_OFF_RET]
+    mov eax, dword ptr [rbx + FNTYPE_OFF_RET]
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
     mov qword ptr [r12 + NODE_OFF_D], 0
     push rax
@@ -7866,28 +7878,35 @@ sema_find_struct_method:
 
 # --- Arrow Lambda / Closure (`(x[: T], ...)[: R] => expr | { ... }`) ---
 .Lse_closure:
-    # Local stack frame for closure checking (112 bytes, 16B aligned):
-    # [rsp+0]  = hint (qword)
-    # [rsp+8]  = orig_exp_ret (qword)
-    # [rsp+16] = cur_exp_ret (qword)
-    # [rsp+24] = cap_slot (qword: 0 or cap_idx+1)
-    # [rsp+32] = cap_ptr (qword)
-    # [rsp+40] = lam_fn_idx (qword)
-    # [rsp+48] = lam_fnsym_ptr (qword)
-    # [rsp+56] = saved_vmeta (qword)
-    # [rsp+64] = saved_fn_cnt (qword)
-    # [rsp+72] = saved_cap_cnt (qword)
-    # [rsp+80] = saved_err_cnt (qword)
-    # [rsp+88] = backup_body (qword)
-    # [rsp+96] = cur_body (qword)
-    # [rsp+104]= user_ptypes (8 bytes)
-    sub rsp, 112
-    mov rax, qword ptr [rip + s_closure_hint]
-    mov qword ptr [rsp + 0], rax
+    # Local stack frame (160 bytes, 16B aligned):
+    # [rsp+0]      = hint_active (qword)
+    # [rsp+8]      = orig_exp_ret (qword)
+    # [rsp+16]     = cur_exp_ret (qword)
+    # [rsp+24]     = cap_slot (qword: 0 or cap_idx+1)
+    # [rsp+32]     = cap_ptr (qword)
+    # [rsp+40]     = lam_fn_idx (qword)
+    # [rsp+48]     = lam_fnsym_ptr (qword)
+    # [rsp+56]     = saved_vmeta (qword)
+    # [rsp+64]     = saved_fn_cnt (qword)
+    # [rsp+72]     = saved_cap_cnt (qword)
+    # [rsp+80]     = saved_err_cnt (qword)
+    # [rsp+88]     = backup_body (qword)
+    # [rsp+96]     = cur_body (qword)
+    # [rsp+104..119]= u32 user_ptypes[4] (16 bytes)
+    # [rsp+120]    = saved hint_nparams (qword)
+    # [rsp+128]    = saved hint_ret (qword)
+    # [rsp+136..151]= saved u32 hint_ptypes[4] (16 bytes)
+    sub rsp, 160
+    mov rax, qword ptr [rip + s_closure_hint]; mov qword ptr [rsp + 0], rax
+    mov rax, qword ptr [rip + s_hint_nparams]; mov qword ptr [rsp + 120], rax
+    mov rax, qword ptr [rip + s_hint_ret];     mov qword ptr [rsp + 128], rax
+    mov rax, qword ptr [rip + s_hint_ptypes];     mov qword ptr [rsp + 136], rax
+    mov rax, qword ptr [rip + s_hint_ptypes + 8]; mov qword ptr [rsp + 144], rax
     mov qword ptr [rip + s_closure_hint], 0
     mov qword ptr [rsp + 104], 0
+    mov qword ptr [rsp + 112], 0
 
-    # 1. Resolve parameter types (explicit or from contextual hint)
+    # 1. Resolve parameter types (explicit or from contextual 32-bit hint)
     mov r13, qword ptr [r12 + NODE_OFF_A]   # NODE_PARAM cursor
     xor r14d, r14d                          # param idx k
 .Lscl_ploop:
@@ -7899,15 +7918,11 @@ sema_find_struct_method:
     mov eax, dword ptr [rbx + NODE_OFF_TYPE]
     cmp eax, TY_UNKNOWN
     jne .Lscl_pchk
-    mov rdx, qword ptr [rsp + 0]            # hint
-    test dl, dl
-    jz .Lscl_perr
-    movzx ecx, dh                           # hint nparams
-    cmp r14d, ecx
+    cmp qword ptr [rsp + 0], 0
+    je .Lscl_perr
+    cmp r14, qword ptr [rsp + 120]
     jae .Lscl_perr
-    lea ecx, [r14d * 8 + 24]
-    shr rdx, cl
-    movzx eax, dl
+    mov eax, dword ptr [rsp + 136 + r14 * 4]
     cmp eax, TY_UNKNOWN
     je .Lscl_perr
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
@@ -7944,21 +7959,19 @@ sema_find_struct_method:
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
 1:  cmp r14d, 4
     jae 2f
-    mov byte ptr [rsp + 104 + r14], al
+    mov dword ptr [rsp + 104 + r14 * 4], eax
 2:  inc r14d
     movsxd r13, dword ptr [rbx + NODE_OFF_NEXT]
     jmp .Lscl_ploop
 
 .Lscl_pdone:
-    # 2. Expected return type (explicit annotation or contextual hint)
+    # 2. Expected return type (explicit annotation or contextual 32-bit hint)
     mov eax, dword ptr [r12 + NODE_OFF_C]
     cmp eax, TY_UNKNOWN
     jne 3f
-    mov rdx, qword ptr [rsp + 0]
-    test dl, dl
-    jz 3f
-    shr rdx, 16
-    movzx ecx, dl
+    cmp qword ptr [rsp + 0], 0
+    je 3f
+    mov ecx, dword ptr [rsp + 128]
     cmp ecx, TY_UNKNOWN
     je 3f
     mov eax, ecx
@@ -8022,7 +8035,7 @@ sema_find_struct_method:
     push qword ptr [rip + g_cur_fn_tok]
     call diag_report_tok
     add rsp, 8
-    add rsp, 112
+    add rsp, 160
     mov eax, TY_I64
     jmp .Lse_ret
 
@@ -8059,8 +8072,10 @@ sema_find_struct_method:
     inc eax                                 # __env + user params
     mov dword ptr [r15 + FN_OFF_NPARAMS], eax
     mov byte ptr [r15 + FN_OFF_PTYPES], TY_I64
-    mov eax, dword ptr [rsp + 104]
-    mov dword ptr [r15 + FN_OFF_PTYPES + 1], eax
+    mov al, byte ptr [rsp + 104]; mov byte ptr [r15 + FN_OFF_PTYPES + 1], al
+    mov al, byte ptr [rsp + 108]; mov byte ptr [r15 + FN_OFF_PTYPES + 2], al
+    mov al, byte ptr [rsp + 112]; mov byte ptr [r15 + FN_OFF_PTYPES + 3], al
+    mov al, byte ptr [rsp + 116]; mov byte ptr [r15 + FN_OFF_PTYPES + 4], al
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
     mov dword ptr [r15 + FN_OFF_CALLED], 1
@@ -8408,7 +8423,7 @@ sema_find_struct_method:
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
     mov qword ptr [r12 + NODE_OFF_D], rax
     mov eax, r13d
-    add rsp, 112
+    add rsp, 160
     jmp .Lse_ret
 
 .Lse_ret:
@@ -8450,23 +8465,139 @@ sema_synth_tok:
     mov qword ptr [rcx + TOK_OFF_IVAL], 0
     ret
 
-# sema_hint_from_fnty(edi=fn_ty): packs TY_FN_BASE+fid signature into s_closure_hint
+# sema_hint_push(): pushes current 40B closure hint onto s_hint_stk and clears active
+sema_hint_push:
+    push rcx; push rdx; push rax
+    mov rcx, qword ptr [rip + s_hint_sp]
+    cmp rcx, 16; jae 9f
+    imul rdx, rcx, 40
+    lea rax, [rip + s_hint_stk]; add rdx, rax
+    mov rax, qword ptr [rip + s_closure_hint];    mov qword ptr [rdx + 0], rax
+    mov rax, qword ptr [rip + s_hint_nparams];    mov qword ptr [rdx + 8], rax
+    mov rax, qword ptr [rip + s_hint_ret];        mov qword ptr [rdx + 16], rax
+    mov rax, qword ptr [rip + s_hint_ptypes];     mov qword ptr [rdx + 24], rax
+    mov rax, qword ptr [rip + s_hint_ptypes + 8]; mov qword ptr [rdx + 32], rax
+    inc qword ptr [rip + s_hint_sp]
+9:  mov qword ptr [rip + s_closure_hint], 0
+    pop rax; pop rdx; pop rcx
+    ret
+
+# sema_hint_pop(): pops previous 40B closure hint from s_hint_stk
+sema_hint_pop:
+    push rcx; push rdx; push rax
+    mov rcx, qword ptr [rip + s_hint_sp]
+    test rcx, rcx; jz 9f
+    dec rcx
+    mov qword ptr [rip + s_hint_sp], rcx
+    imul rdx, rcx, 40
+    lea rax, [rip + s_hint_stk]; add rdx, rax
+    mov rax, qword ptr [rdx + 0];  mov qword ptr [rip + s_closure_hint], rax
+    mov rax, qword ptr [rdx + 8];  mov qword ptr [rip + s_hint_nparams], rax
+    mov rax, qword ptr [rdx + 16]; mov qword ptr [rip + s_hint_ret], rax
+    mov rax, qword ptr [rdx + 24]; mov qword ptr [rip + s_hint_ptypes], rax
+    mov rax, qword ptr [rdx + 32]; mov qword ptr [rip + s_hint_ptypes + 8], rax
+9:  pop rax; pop rdx; pop rcx
+    ret
+
+# sema_hint_set(edi=nparams, esi=ret_ty, edx=p0, ecx=p1): sets 1- or 2-param 32-bit hint
+sema_hint_set:
+    mov qword ptr [rip + s_closure_hint], 1
+    mov eax, edi; mov qword ptr [rip + s_hint_nparams], rax
+    mov eax, esi; mov qword ptr [rip + s_hint_ret], rax
+    mov dword ptr [rip + s_hint_ptypes + 0], edx
+    mov dword ptr [rip + s_hint_ptypes + 4], ecx
+    ret
+
+# sema_hint_try_type(edi=ty): sets closure hint if ty is (..)=>.. or ((..)=>..)?
+sema_hint_try_type:
+    push rdi
+    call ty_opt_inner
+    pop rdi
+    test eax, eax
+    jz 1f
+    mov edi, eax
+1:  cmp edi, TY_FN_BASE
+    jb 9f
+    cmp edi, TY_NULL
+    jae 9f
+    jmp sema_hint_from_fnty
+9:  ret
+
+# sema_hint_from_fnty(edi=fn_ty): populates 32-bit closure hint from g_fntypes
 sema_hint_from_fnty:
     sub edi, TY_FN_BASE
     shl rdi, FNTYPE_SHIFT
     lea rax, [rip + g_fntypes]
     add rdi, rax
-    mov eax, 1                              # byte 0: active
-    movzx ecx, byte ptr [rdi + FNTYPE_OFF_NPARAMS]
-    shl rcx, 8
-    or rax, rcx
-    movzx ecx, byte ptr [rdi + FNTYPE_OFF_RET]
-    shl rcx, 16
-    or rax, rcx
-    mov ecx, dword ptr [rdi + FNTYPE_OFF_PTYPES]
-    shl rcx, 24
-    or rax, rcx
-    mov qword ptr [rip + s_closure_hint], rax
+    mov qword ptr [rip + s_closure_hint], 1
+    mov eax, dword ptr [rdi + FNTYPE_OFF_NPARAMS]; mov qword ptr [rip + s_hint_nparams], rax
+    mov eax, dword ptr [rdi + FNTYPE_OFF_RET];     mov qword ptr [rip + s_hint_ret], rax
+    mov rax, qword ptr [rdi + FNTYPE_OFF_PTYPES];     mov qword ptr [rip + s_hint_ptypes], rax
+    mov rax, qword ptr [rdi + FNTYPE_OFF_PTYPES + 8]; mov qword ptr [rip + s_hint_ptypes + 8], rax
+    ret
+
+# sema_infer_match(edi=pat_ty, esi=arg_ty, rdx=targs_ptr): recursive generic arg matcher (incl. Vec<Agg>, Agg?, (T)=>U)
+sema_infer_match:
+    push rbx; push r12; push r13; push r14
+    mov r12d, edi                           # pat_ty
+    mov r13d, esi                           # arg_ty
+    mov r14, rdx                            # targs_ptr
+    test r12d, TY_TPARAM_FLAG
+    jnz .Lsim_tparam
+    # Generic closure pattern `(T) => U` matched against concrete closure arg
+    cmp r12d, TY_FN_BASE; jb .Lsim_ret
+    cmp r12d, TY_NULL;    jae .Lsim_ret
+    cmp r13d, TY_FN_BASE; jb .Lsim_ret
+    cmp r13d, TY_NULL;    jae .Lsim_ret
+    mov eax, r12d; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea rcx, [rip + g_fntypes]; add rax, rcx
+    test dword ptr [rax + FNTYPE_OFF_FLAGS], 1
+    jz .Lsim_ret
+    mov rbx, rax                            # generic FnType ptr
+    mov eax, r13d; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea rcx, [rip + g_fntypes]; add rax, rcx
+    mov ecx, dword ptr [rbx + FNTYPE_OFF_NPARAMS]
+    cmp ecx, dword ptr [rax + FNTYPE_OFF_NPARAMS]
+    jne .Lsim_ret
+    push rax
+    mov edi, dword ptr [rbx + FNTYPE_OFF_RET]
+    mov esi, dword ptr [rax + FNTYPE_OFF_RET]
+    mov rdx, r14
+    call sema_infer_match
+    pop r8                                  # concrete FnType ptr
+    xor ecx, ecx
+1:  cmp ecx, dword ptr [rbx + FNTYPE_OFF_NPARAMS]
+    jae .Lsim_ret
+    push rcx; push r8
+    mov edi, dword ptr [rbx + FNTYPE_OFF_PTYPES + rcx * 4]
+    mov esi, dword ptr [r8 + FNTYPE_OFF_PTYPES + rcx * 4]
+    mov rdx, r14
+    call sema_infer_match
+    pop r8; pop rcx
+    inc ecx
+    jmp 1b
+.Lsim_tparam:
+    mov ebx, r12d
+    and ebx, 3                              # tparam idx
+    shr r12d, 8
+    and r12d, 15                            # wrap kind
+    test r12d, r12d
+    jnz 2f
+    mov eax, r13d; jmp 5f                   # direct T
+2:  cmp r12d, 1; jne 3f
+    mov edi, r13d; call ty_vec_elem         # Vec<T> (scalar or aggregate!)
+    test eax, eax; jz .Lsim_ret; jmp 5f
+3:  cmp r12d, 2; je 31f
+    cmp r12d, 3; jne 4f
+31: movzx eax, r13b                         # readonly T[] / T[] / T[N]
+    cmp eax, TY_SLICE_BASE; jb .Lsim_ret
+    cmp eax, TY_ARRAY_BASE + 16; jae .Lsim_ret
+    and eax, 15; jmp 5f
+4:  mov edi, r13d; call ty_opt_inner        # T? (scalar or aggregate!)
+    test eax, eax; jz .Lsim_ret
+5:  cmp dword ptr [r14 + rbx * 4], -1
+    jne .Lsim_ret
+    mov dword ptr [r14 + rbx * 4], eax
+.Lsim_ret:
+    pop r14; pop r13; pop r12; pop rbx
     ret
 
 # sema_make_fn_thunk(edi=orig_fn_idx, esi=ref_tok) -> eax (thunk_fn_idx or -1)
@@ -8510,7 +8641,11 @@ sema_make_fn_thunk:
     mov qword ptr [rsp + 16], rax           # phead
     mov qword ptr [rsp + 24], rax           # ptail
 
-    # Params 1..n & forwarding args
+    # Params 1..n & forwarding args (read full 32-bit param types from orig NODE_PARAM list)
+    mov eax, dword ptr [r12 + FN_OFF_NODE]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    mov qword ptr [rsp + 32], rax           # orig_param_cursor
     mov r15, -1                             # arg_head
     mov rbx, -1                             # arg_tail
     xor ecx, ecx
@@ -8523,8 +8658,11 @@ sema_make_fn_thunk:
     mov esi, 3
     mov edx, dword ptr [rsp + 16]           # ref_tok (+8 push)
     call sema_synth_tok
-    mov rcx, qword ptr [rsp]
-    movzx r8d, byte ptr [r12 + FN_OFF_PTYPES + rcx]
+    mov r9, qword ptr [rsp + 40]            # orig_param_cursor (+8 push)
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    mov r8d, dword ptr [r9 + NODE_OFF_TYPE]
+    movsxd r10, dword ptr [r9 + NODE_OFF_NEXT]
+    mov qword ptr [rsp + 40], r10
     push rax                                # tok_k
     push r8                                 # pty_k
     mov esi, eax
@@ -9134,28 +9272,28 @@ sema_get_comb_fn:
     jmp .Lsgc_cache
 
 .Lsgc_build:
-    # Extract cb return type & param0 type
+    # Extract cb return type & param0 type (full 32-bit types!)
     mov eax, edx; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea r10, [rip + g_fntypes]; add rax, r10
-    movzx r12d, byte ptr [rax + FNTYPE_OFF_RET]        # cb_ret (U for map/opt.map, A for reduce)
-    movzx r13d, byte ptr [rax + FNTYPE_OFF_PTYPES]     # cb_p0  (T for 1-arg, A for reduce)
+    mov r12d, dword ptr [rax + FNTYPE_OFF_RET]        # cb_ret (U for map/opt.map, A for reduce)
+    mov r13d, dword ptr [rax + FNTYPE_OFF_PTYPES]     # cb_p0  (T for 1-arg, A for reduce)
     mov qword ptr [rsp + 88], r13
 
     # Compute helper return type (r14d)
     mov r14d, TY_VOID
     cmp edi, 1; jne 2f
-    lea r14d, [r12d + TY_VEC_BASE]; jmp 9f             # map -> Vec<U>
+    mov edi, r12d; call ty_make_vec; mov r14d, eax; jmp 9f   # map -> Vec<U>
 2:  cmp edi, 2; jne 3f
-    lea r14d, [r13d + TY_VEC_BASE]; jmp 9f             # filter -> Vec<T>
+    mov edi, r13d; call ty_make_vec; mov r14d, eax; jmp 9f   # filter -> Vec<T>
 3:  cmp edi, 3; jne 4f
-    mov r14d, r12d; jmp 9f                             # reduce -> A
+    mov r14d, r12d; jmp 9f                                   # reduce -> A
 4:  cmp edi, 4; jne 5f
-    mov r14d, TY_VOID; jmp 9f                          # forEach -> void
+    mov r14d, TY_VOID; jmp 9f                                # forEach -> void
 5:  cmp edi, 5; je 51f
     cmp edi, 6; jne 6f
-51: mov r14d, TY_BOOL; jmp 9f                          # any/all -> bool
+51: mov r14d, TY_BOOL; jmp 9f                                # any/all -> bool
 6:  cmp edi, 7; jne 7f
-    lea r14d, [r13d + TY_OPT_BASE]; jmp 9f             # find -> T?
-7:  lea r14d, [r12d + TY_OPT_BASE]                     # opt.map -> U?
+    mov edi, r13d; call ty_make_opt; mov r14d, eax; jmp 9f   # find -> T?
+7:  mov edi, r12d; call ty_make_opt; mov r14d, eax           # opt.map -> U?
 9:  mov qword ptr [rsp + 32], r14
 
     # Allocate synthetic tokens: $xs, $cb, $i, $out, $v
@@ -9704,12 +9842,11 @@ sema_cond_null_check:
     add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT
     jne 9f
-2:  mov ecx, dword ptr [r10 + NODE_OFF_TYPE]
-    cmp ecx, TY_OPT_BASE
-    jb 9f
-    cmp ecx, TY_RES_BASE
-    jae 9f
-    sub ecx, TY_OPT_BASE
+2:  mov edi, dword ptr [r10 + NODE_OFF_TYPE]
+    call ty_opt_inner
+    test eax, eax
+    jz 9f
+    mov ecx, eax
     mov edx, dword ptr [r10 + NODE_OFF_SYM]
     mov eax, 1
     cmp r9d, TOK_NEQ

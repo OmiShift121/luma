@@ -21,6 +21,7 @@ luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
 luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/main.lm
 luma fmt   --stdin                        # Read stdin and print formatted source
+luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
 
 `luma new` requires a new directory under an existing parent. For a nested
@@ -56,9 +57,9 @@ fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.9.0 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.0 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.9.0 (hash date) linux/x86_64
+luma version                         # luma version 0.10.0 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 

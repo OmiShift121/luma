@@ -3178,6 +3178,33 @@ else
     fail "Non-blocking epoll networking test failed"
 fi
 
+# v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    A64_SYNC_OK=1
+    "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
+    if [ "$A64_SYNC_OK" -eq 1 ]; then
+        A64_SYNC_OUT="$(qemu-aarch64 "$TMP/sync_a64" 2>&1)" || A64_SYNC_OK=0
+        [ "$A64_SYNC_OUT" = "$SYNC_EXP" ] || A64_SYNC_OK=0
+    fi
+    if [ "$A64_SYNC_OK" -eq 1 ]; then
+        ok "Linux ARM64 concurrency \"sync\" (OS threads, LL/SC atomics, futex Mutex, MPMC Channel) passes on qemu-aarch64"
+    else
+        fail "Linux ARM64 concurrency \"sync\" test failed: $A64_SYNC_OUT"
+    fi
+    if python3 tests/net/epoll_test.py "$LUMA" --target linux-arm64 --runner qemu-aarch64 >/dev/null 2>&1; then
+        ok "Linux ARM64 non-blocking epoll TCP server handles 128 concurrent clients on qemu-aarch64"
+    else
+        fail "Linux ARM64 non-blocking epoll networking test failed"
+    fi
+fi
+
+# v0.10 Built-in Language Server Protocol (`luma lsp`) integration test
+if python3 tests/cli/lsp_test.py "$LUMA" >/dev/null 2>&1; then
+    ok "Built-in Language Server (luma lsp) passes all 12 LSP 3.17 protocol checks"
+else
+    fail "Built-in Language Server (luma lsp) test failed"
+fi
+
 # Functional programming compile-time memory safety & formatter checks
 FP_OK=1
 cat << 'EOF' > "$TMP/fp_mut_cap.lm"

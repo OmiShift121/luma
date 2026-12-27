@@ -4,6 +4,15 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
+SEC_BSS
+.p2align 3
+.global g_lsp_mode
+g_lsp_mode:     .quad 0
+.global g_lsp_diag_cnt
+g_lsp_diag_cnt: .quad 0
+.global g_lsp_diags
+g_lsp_diags:    .space 64 * 40          # 64 x { u32 line, col, span, pad; u64 code, title, cause }
+
 SEC_TEXT
 
 # print_src_line(edi=line_num_1based, esi=col_1based, edx=span_len)
@@ -150,6 +159,30 @@ diag_report_loc:
 
     # Increment global error counter
     inc qword ptr [rip + g_err_count]
+
+    # LSP mode: capture structured diagnostic in-memory without writing ANSI text to stderr
+    cmp qword ptr [rip + g_lsp_mode], 0
+    je .Ldrl_cli
+    mov rax, qword ptr [rip + g_lsp_diag_cnt]
+    cmp rax, 64
+    jae .Ldrl_end
+    imul r10, rax, 40
+    lea r11, [rip + g_lsp_diags]
+    add r11, r10
+    mov dword ptr [r11 + 0], edi            # line (1-based)
+    mov dword ptr [r11 + 4], esi            # col (1-based)
+    test edx, edx
+    jnz 1f
+    mov edx, 1
+1:  mov dword ptr [r11 + 8], edx            # span_len
+    mov dword ptr [r11 + 12], 0
+    mov qword ptr [r11 + 16], rcx           # code_cstr
+    mov qword ptr [r11 + 24], r8            # title_cstr
+    mov qword ptr [r11 + 32], r9            # cause_cstr
+    inc rax
+    mov qword ptr [rip + g_lsp_diag_cnt], rax
+    jmp .Ldrl_end
+.Ldrl_cli:
 
     mov r12d, edi           # line
     mov r13d, esi           # col

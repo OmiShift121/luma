@@ -1,0 +1,200 @@
+struct Point {
+    x: i64;
+    y: i64;
+}
+
+struct Vec3 {
+    x: f64;
+    y: f64;
+    z: f64;
+}
+
+struct Holder {
+    id: i64;
+    pos: Point?;
+}
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Shape {
+    Circle(i64),
+    Rect(i64, i64)
+}
+
+function sumPoints(pts: Vec<Point>): i64 {
+    let total = 0;
+    for (const p of pts) {
+        total += p.x + p.y;
+    }
+    return total;
+}
+
+function makeScaled(pts: Vec<Point>, factor: i64): Vec<Point> {
+    let copy = pts;
+    for (const i of 0..copy.len()) {
+        copy[i].x = copy[i].x * factor;
+        copy[i].y = copy[i].y * factor;
+    }
+    return copy;
+}
+
+function shiftOpt(p: Point?, dx: i64): Point? {
+    if (p == null) {
+        return null;
+    }
+    return Point { x: p.x + dx, y: p.y };
+}
+
+function shapeArea(s: Shape): i64 {
+    switch (s) {
+        case Shape.Circle(r):
+        return r * r * 3;
+        case Shape.Rect(w, h):
+        return w * h;
+    }
+    return 0;
+}
+
+function applyTo<T, U>(v: T, f: (T) => U): U {
+    return f(v);
+}
+
+function wrapPair<T>(a: T, b: T): Vec<T> {
+    let out = Vec<T>.new();
+    out.push(a);
+    out.push(b);
+    return out;
+}
+
+function maybeGet<T>(ok: bool, v: T): T? {
+    if (!ok) {
+        return null;
+    }
+    return v;
+}
+
+function compose<A, B, C>(f: (A) => B, g: (B) => C): (A) => C {
+    return (x: A) => g(f(x));
+}
+
+function main() {
+    // 1. Vec<Struct>: push, index, field mutate, assign, grow, self-alias push, pop, for..of
+    let pts = Vec<Point>.new();
+    pts.push(Point { x: 1, y: 2 });
+    pts.push(Point { x: 10, y: 20 });
+    pts.push(Point { x: 30, y: 40 });
+    pts[0].x += 4;
+    pts[0].y = 8;
+    pts[1] = Point { x: 100, y: 200 };
+    println(`pts0=${pts[0].x},${pts[0].y} pts1=${pts[1].x},${pts[1].y}`);
+
+    // Stress capacity growth & self-aliasing v.push(v[0])
+    for (const i of 0..16) {
+        pts.push(pts[0]);
+    }
+    println(`len=${pts.len()} last=${pts[18].x},${pts[18].y}`);
+
+    // Popping into Point?
+    let popped = pts.pop();
+    if (popped != null) {
+        println(`pop=${popped.x},${popped.y}`);
+    }
+    while (!pts.isEmpty()) {
+        const _ = pts.pop();
+    }
+    const emptyPop = pts.pop();
+    println(`empty=${emptyPop == null}`);
+
+    // Pass byref, clone, return Vec<Struct>
+    pts.push(Point { x: 2, y: 3 });
+    pts.push(Point { x: 12, y: 13 });
+    pts.push(Point { x: 22, y: 23 });
+    const scaled = makeScaled(pts, 10);
+    println(`sum_orig=${sumPoints(pts)} sum_scaled=${sumPoints(scaled)}`);
+
+    // Combinators on Vec<Point>
+    const big = pts.filter((p) => p.x > 10);
+    const sums = big.map((p) => p.x + p.y);
+    const doubled = big.map((p) => Point { x: p.x * 2, y: p.y * 2 });
+    const totalX = doubled.reduce(0, (acc, p) => acc + p.x);
+    const found = doubled.find((p) => p.y == 46);
+    const fpt = found ?? Point { x: -1, y: -1 };
+    const miss = doubled.find((p) => p.x == 999).unwrapOr(Point { x: -9, y: -8 });
+    println(`comb=${sums[0]},${sums[1]} totalX=${totalX} found=${fpt.x},${fpt.y} miss=${miss.x},${miss.y}`);
+
+    // 2. 24-byte Vec<Vec3> with f64 fields
+    let vs = Vec<Vec3>.new();
+    vs.push(Vec3 { x: 1.5, y: 2.5, z: 3.0 });
+    vs.push(Vec3 { x: 4.0, y: 5.0, z: 6.0 });
+    const vp = vs.pop() ?? Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    println(`v3=${vp.x + vp.y + vp.z} rem=${vs[0].x + vs[0].y + vs[0].z}`);
+
+    // 3. Struct? optional narrowing, coalesce, chaining, map, struct field
+    let nonePt: Point? = null;
+    let somePt: Point? = Point { x: 7, y: 9 };
+    const chained = nonePt ?? somePt ?? Point { x: 0, y: 0 };
+    const swapped = somePt.map((q) => Point { x: q.y, y: q.x });
+    const swVal = swapped ?? Point { x: 0, y: 0 };
+    const mappedSum = somePt.map((q) => q.x * 10 + q.y).unwrapOr(-1);
+    const shifted = shiftOpt(somePt, 3) ?? Point { x: 0, y: 0 };
+    const h = Holder { id: 42, pos: somePt };
+    const hpos = h.pos ?? Point { x: 0, y: 0 };
+    println(`opt=${chained.x},${chained.y} swap=${swVal.x},${swVal.y} msum=${mappedSum} sh=${shifted.x} h=${h.id}:${hpos.y}`);
+
+    // 4. Vec<Enum> & Enum? (unit enum + tagged union)
+    let cols = Vec<Color>.new();
+    cols.push(Color.Red);
+    cols.push(Color.Blue);
+    let colSum = 0;
+    for (const c of cols) {
+        if (c == Color.Blue) { colSum += 10; }
+        if (c == Color.Red) { colSum += 1; }
+    }
+    const lastCol = cols.pop() ?? Color.Green;
+    println(`col=${colSum} lastBlue=${lastCol == Color.Blue}`);
+
+    let shapes = Vec<Shape>.new();
+    shapes.push(Shape.Circle(4));
+    shapes.push(Shape.Rect(5, 6));
+    let areaSum = 0;
+    for (const s of shapes) {
+        areaSum += shapeArea(s);
+    }
+    const poppedShape = shapes.pop();
+    let popArea = 0;
+    if (poppedShape != null) {
+        popArea = shapeArea(poppedShape);
+    }
+    println(`shapes=${areaSum} popArea=${popArea}`);
+
+    // 5. Vec<(i64) => i64> + optional closure
+    const bias = 5;
+    let ops = Vec<(i64) => i64>.new();
+    ops.push((x) => x + 1);
+    ops.push((x) => x * 2 + bias);
+    let acc = 10;
+    for (const fn_item of ops) {
+        acc = fn_item(acc);
+    }
+    const maybeFn: ((i64) => i64)? = (x) => x + 100;
+    const f1 = ops[1];
+    let optFnRes = 0;
+    if (maybeFn != null) {
+        optFnRes = maybeFn(acc);
+    }
+    println(`fnvec=${acc} f1=${f1(3)} optfn=${optFnRes}`);
+
+    // 6. Generic functions with closure params, Vec<T>, T?, and compose<A, B, C>
+    const pA = Point { x: 3, y: 4 };
+    const norm2 = applyTo(pA, (p: Point) => p.x * p.x + p.y * p.y);
+    const pB = applyTo(pA, (p: Point) => Point { x: p.x + 10, y: p.y + 20 });
+    const pairVec = wrapPair(pA, pB);
+    const maybeP = maybeGet(true, pB) ?? Point { x: 0, y: 0 };
+    const maybeNone = maybeGet(false, pB);
+    const ptToSum = compose((p: Point) => p.x + p.y, (n: i64) => n * 10);
+    println(`gen=${norm2} pB=${pB.x},${pB.y} pv=${pairVec.len()}:${pairVec[1].y} mp=${maybeP.x} mn=${maybeNone == null} comp=${ptToSum(pA)}`);
+}

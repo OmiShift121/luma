@@ -94,29 +94,48 @@ def client_call(port: int, idx: int) -> None:
 
 
 def main() -> None:
-    luma = sys.argv[1] if len(sys.argv) > 1 else "./build/luma"
+    luma = "./build/luma"
+    target = None
+    runner = None
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        if args[i] == "--target" and i + 1 < len(args):
+            target = args[i + 1]
+            i += 2
+        elif args[i] == "--runner" and i + 1 < len(args):
+            runner = args[i + 1]
+            i += 2
+        else:
+            luma = args[i]
+            i += 1
     with tempfile.TemporaryDirectory(prefix="luma_epoll_") as tmp:
         src = Path(tmp) / "server.lm"
         exe = Path(tmp) / "server"
         src.write_text(SERVER_SRC, encoding="utf-8")
-        subprocess.run([luma, "build", "--release", str(src), "-o", str(exe)],
-                       check=True, stdout=subprocess.DEVNULL)
+        build_cmd = [luma, "build", "--release"]
+        if target:
+            build_cmd += ["--target", target]
+        build_cmd += [str(src), "-o", str(exe)]
+        subprocess.run(build_cmd, check=True, stdout=subprocess.DEVNULL)
         port = find_free_port()
-        proc = subprocess.Popen([str(exe), str(port)],
+        run_cmd = ([runner] if runner else []) + [str(exe), str(port)]
+        proc = subprocess.Popen(run_cmd,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
                 futs = [pool.submit(client_call, port, i) for i in range(128)]
                 for f in futs:
                     f.result()
-            out, err = proc.communicate(timeout=10)
+            out, err = proc.communicate(timeout=15)
             assert proc.returncode == 0, f"server rc={proc.returncode}, err={err!r}"
             assert out.strip() == "served=128", f"unexpected server output: {out!r}"
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
-    print("PASS epoll non-blocking server handled 128 concurrent clients cleanly!")
+    label = target or "host"
+    print(f"PASS epoll non-blocking server ({label}) handled 128 concurrent clients cleanly!")
 
 
 if __name__ == "__main__":

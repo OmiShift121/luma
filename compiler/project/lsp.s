@@ -1,0 +1,1831 @@
+# compiler/project/lsp.s - Pure-ASM Built-in Luma Language Server (LSP 3.17, Zero libc)
+# JSON-RPC 2.0 over stdio: initialize, didOpen/didChange/didSave/didClose,
+# publishDiagnostics, hover, definition, formatting, documentSymbol, completion, shutdown/exit.
+.intel_syntax noprefix
+.include "compiler/common/defs.inc"
+
+.equ LSP_IN_CAP,        524288          # 512 KiB max incoming JSON-RPC message
+.equ LSP_OUT_CAP,       1048576         # 1 MiB outgoing JSON response buffer
+.equ LSP_DOC_CAP,       524288          # 512 KiB open document source buffer
+.equ LSP_RBUF_CAP,      4096            # 4 KiB stdin read buffer
+.equ LSP_URI_CAP,       2048
+
+SEC_BSS
+.p2align 3
+lsp_rbuf:       .space LSP_RBUF_CAP
+lsp_rpos:       .quad 0
+lsp_rlen:       .quad 0
+
+lsp_in_buf:     .space LSP_IN_CAP
+lsp_in_len:     .quad 0
+lsp_out_buf:    .space LSP_OUT_CAP
+lsp_out_len:    .quad 0
+
+lsp_doc_uri:    .space LSP_URI_CAP
+lsp_doc_uri_len:.quad 0
+lsp_doc_path:   .space LSP_URI_CAP
+lsp_doc_buf:    .space LSP_DOC_CAP
+lsp_doc_len:    .quad 0
+lsp_fmt_buf:    .space LSP_DOC_CAP
+
+lsp_hdr_line:   .space 256
+lsp_id_buf:     .space 128
+lsp_id_len:     .quad 0
+lsp_method_buf: .space 128
+lsp_method_len: .quad 0
+lsp_tmp_str:    .space 2048
+lsp_hover_buf:  .space 8192
+lsp_hover_len:  .quad 0
+lsp_shutdown:   .quad 0
+lsp_has_doc:    .quad 0
+lsp_analyzed_ok:.quad 0
+
+SEC_TEXT
+
+# ==============================================================================
+# Entrypoint: lsp_run() -> eax (0 if shutdown received, 1 otherwise)
+# ==============================================================================
+.global lsp_run
+lsp_run:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov qword ptr [rip + lsp_rpos], 0
+    mov qword ptr [rip + lsp_rlen], 0
+    mov qword ptr [rip + lsp_shutdown], 0
+    mov qword ptr [rip + lsp_has_doc], 0
+    mov qword ptr [rip + lsp_analyzed_ok], 0
+    mov qword ptr [rip + g_lsp_mode], 1
+
+.Llsp_main_loop:
+    call lsp_read_msg
+    test rax, rax
+    jle .Llsp_eof
+    mov qword ptr [rip + lsp_in_len], rax
+
+    # Extract top-level "method" and optional "id"
+    lea rdi, [rip + lsp_in_buf]
+    mov rsi, rdi
+    add rsi, qword ptr [rip + lsp_in_len]
+    lea rdx, [rip + .Ls_k_method]
+    call json_find_obj_key
+    test rax, rax
+    jz .Llsp_main_loop
+    mov rdi, rax
+    lea rsi, [rip + lsp_method_buf]
+    mov edx, 127
+    call json_extract_str
+    mov qword ptr [rip + lsp_method_len], rax
+
+    mov qword ptr [rip + lsp_id_len], 0
+    lea rdi, [rip + lsp_in_buf]
+    mov rsi, rdi
+    add rsi, qword ptr [rip + lsp_in_len]
+    lea rdx, [rip + .Ls_k_id]
+    call json_find_obj_key
+    test rax, rax
+    jz 1f
+    mov rdi, rax
+    lea rsi, [rip + lsp_id_buf]
+    mov edx, 127
+    call json_extract_raw
+    mov qword ptr [rip + lsp_id_len], rax
+1:
+    # Dispatch LSP method
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_initialize];    call cstr_eq; test eax, eax; jnz .Lh_initialize
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_initialized];   call cstr_eq; test eax, eax; jnz .Llsp_main_loop
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_shutdown];      call cstr_eq; test eax, eax; jnz .Lh_shutdown
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_exit];          call cstr_eq; test eax, eax; jnz .Lh_exit
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_didOpen];       call cstr_eq; test eax, eax; jnz .Lh_did_open
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_didChange];     call cstr_eq; test eax, eax; jnz .Lh_did_change
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_didSave];       call cstr_eq; test eax, eax; jnz .Lh_did_save
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_didClose];      call cstr_eq; test eax, eax; jnz .Lh_did_close
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_hover];         call cstr_eq; test eax, eax; jnz .Lh_hover
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_definition];    call cstr_eq; test eax, eax; jnz .Lh_definition
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_formatting];    call cstr_eq; test eax, eax; jnz .Lh_formatting
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_docSymbol];     call cstr_eq; test eax, eax; jnz .Lh_doc_symbol
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_completion];    call cstr_eq; test eax, eax; jnz .Lh_completion
+
+    # Unknown method: if it had an "id" (request), send MethodNotFound (-32601)
+    cmp qword ptr [rip + lsp_id_len], 0
+    je .Llsp_main_loop
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_err_nofn]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+.Lh_exit:
+.Llsp_eof:
+    mov qword ptr [rip + g_lsp_mode], 0
+    mov eax, 1
+    cmp qword ptr [rip + lsp_shutdown], 0
+    je 1f
+    xor eax, eax
+1:  pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+# ==============================================================================
+# Handlers
+# ==============================================================================
+
+.Lh_initialize:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_init_pre]; call lsp_out_cstr
+    lea rdi, [rip + g_luma_version_str]; call cstr_len
+    lea rdi, [rip + g_luma_version_str]; mov rsi, rax; call lsp_out_json_str
+    lea rdi, [rip + .Lr_init_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+.Lh_shutdown:
+    mov qword ptr [rip + lsp_shutdown], 1
+    call lsp_send_null_result
+    jmp .Llsp_main_loop
+
+.Lh_did_open:
+    call lsp_get_params
+    test rax, rax; jz .Llsp_main_loop
+    mov r12, rax                            # params_ptr
+    lea r13, [rip + lsp_in_buf]
+    add r13, qword ptr [rip + lsp_in_len]
+    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_textDoc]
+    call json_find_obj_key
+    test rax, rax; jz .Llsp_main_loop
+    mov r14, rax                            # textDocument obj
+    mov rdi, r14; mov rsi, r13; lea rdx, [rip + .Ls_k_uri]
+    call json_find_obj_key
+    test rax, rax; jz 1f
+    mov rdi, rax; lea rsi, [rip + lsp_doc_uri]; mov edx, LSP_URI_CAP - 1
+    call json_extract_str
+    mov qword ptr [rip + lsp_doc_uri_len], rax
+    call lsp_uri_to_path
+1:  mov rdi, r14; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
+    call json_find_obj_key
+    test rax, rax; jz .Llsp_main_loop
+    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
+    call json_extract_str
+    mov qword ptr [rip + lsp_doc_len], rax
+    mov qword ptr [rip + lsp_has_doc], 1
+    call lsp_analyze_doc
+    call lsp_publish_diagnostics
+    jmp .Llsp_main_loop
+
+.Lh_did_change:
+    call lsp_get_params
+    test rax, rax; jz .Llsp_main_loop
+    mov r12, rax
+    lea r13, [rip + lsp_in_buf]
+    add r13, qword ptr [rip + lsp_in_len]
+    # Update URI if provided
+    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_textDoc]
+    call json_find_obj_key
+    test rax, rax; jz 1f
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_uri]
+    call json_find_obj_key
+    test rax, rax; jz 1f
+    mov rdi, rax; lea rsi, [rip + lsp_doc_uri]; mov edx, LSP_URI_CAP - 1
+    call json_extract_str
+    mov qword ptr [rip + lsp_doc_uri_len], rax
+    call lsp_uri_to_path
+1:  mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_changes]
+    call json_find_obj_key
+    test rax, rax; jz .Llsp_main_loop
+    mov rdi, rax; mov rsi, r13
+    call json_array_first
+    test rax, rax; jz .Llsp_main_loop
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
+    call json_find_obj_key
+    test rax, rax; jz .Llsp_main_loop
+    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
+    call json_extract_str
+    mov qword ptr [rip + lsp_doc_len], rax
+    mov qword ptr [rip + lsp_has_doc], 1
+    call lsp_analyze_doc
+    call lsp_publish_diagnostics
+    jmp .Llsp_main_loop
+
+.Lh_did_save:
+    call lsp_get_params
+    test rax, rax; jz 1f
+    mov r12, rax
+    lea r13, [rip + lsp_in_buf]
+    add r13, qword ptr [rip + lsp_in_len]
+    mov rdi, r12; mov rsi, r13; lea rdx, [rip + .Ls_k_text]
+    call json_find_obj_key
+    test rax, rax; jz 1f
+    mov rdi, rax; lea rsi, [rip + lsp_doc_buf]; mov edx, LSP_DOC_CAP - 1
+    call json_extract_str
+    mov qword ptr [rip + lsp_doc_len], rax
+    mov qword ptr [rip + lsp_has_doc], 1
+1:  cmp qword ptr [rip + lsp_has_doc], 0
+    je .Llsp_main_loop
+    call lsp_analyze_doc
+    call lsp_publish_diagnostics
+    jmp .Llsp_main_loop
+
+.Lh_did_close:
+    mov qword ptr [rip + g_lsp_diag_cnt], 0
+    mov qword ptr [rip + lsp_has_doc], 0
+    call lsp_publish_diagnostics
+    jmp .Llsp_main_loop
+
+# --- textDocument/formatting ---
+.Lh_formatting:
+    cmp qword ptr [rip + lsp_has_doc], 0
+    je .Lh_fmt_empty
+    lea rdi, [rip + lsp_doc_buf]
+    mov rsi, qword ptr [rip + lsp_doc_len]
+    lea rdx, [rip + lsp_fmt_buf]
+    mov ecx, LSP_DOC_CAP - 1
+    call luma_format_source
+    test rax, rax
+    js .Lh_fmt_empty
+    mov r12, rax                            # formatted length
+
+    # Compute end (line, character) of original lsp_doc_buf
+    xor ebx, ebx                            # end_line
+    xor r13d, r13d                          # end_col
+    xor ecx, ecx
+    lea r8, [rip + lsp_doc_buf]
+    mov r9, qword ptr [rip + lsp_doc_len]
+1:  cmp rcx, r9; jae 2f
+    cmp byte ptr [r8 + rcx], 10
+    jne 3f
+    inc ebx; xor r13d, r13d; jmp 4f
+3:  inc r13d
+4:  inc rcx; jmp 1b
+2:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_fmt_pre]; call lsp_out_cstr
+    mov rdi, rbx; call lsp_out_u64
+    lea rdi, [rip + .Lr_fmt_mid]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64
+    lea rdi, [rip + .Lr_fmt_txt]; call lsp_out_cstr
+    lea rdi, [rip + lsp_fmt_buf]; mov rsi, r12; call lsp_out_json_str
+    lea rdi, [rip + .Lr_fmt_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+.Lh_fmt_empty:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_empty_arr]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+# --- textDocument/hover ---
+.Lh_hover:
+    cmp qword ptr [rip + lsp_has_doc], 0
+    je .Lh_null_reply
+    call lsp_get_position                   # eax=line0, edx=col0 (or -1)
+    test eax, eax; js .Lh_null_reply
+    lea edi, [eax + 1]                      # 1-based line
+    lea esi, [edx + 1]                      # 1-based col
+    call lsp_tok_at_pos                     # rax = tok_idx or -1
+    cmp rax, -1; je .Lh_null_reply
+    mov r12, rax                            # tok_idx
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov r13, qword ptr [rax + TOK_OFF_PTR]
+    mov r14d, dword ptr [rax + TOK_OFF_LEN]
+    mov qword ptr [rip + lsp_hover_len], 0
+
+    # 1. Search functions in g_fns
+    mov rdi, r13; mov rsi, r14
+    call lsp_find_fn
+    cmp rax, -1; je .Lhv_try_struct
+    mov rdi, rax
+    call lsp_fmt_fn_hover
+    jmp .Lhv_send
+
+.Lhv_try_struct:
+    mov rdi, r13; mov rsi, r14
+    call struct_find
+    cmp eax, -1; je .Lhv_try_enum
+    mov edi, eax
+    call lsp_fmt_struct_hover
+    jmp .Lhv_send
+
+.Lhv_try_enum:
+    mov rdi, r13; mov rsi, r14
+    call enum_find
+    cmp eax, -1; je .Lhv_try_var
+    mov edi, eax
+    call lsp_fmt_enum_hover
+    jmp .Lhv_send
+
+.Lhv_try_var:
+    # Search local variable / parameter declarations in AST nodes
+    mov rdi, r13; mov rsi, r14; mov rdx, r12
+    call lsp_find_var_node
+    cmp rax, -1; je .Lhv_try_builtin
+    mov rdi, rax
+    call lsp_fmt_var_hover
+    jmp .Lhv_send
+
+.Lhv_try_builtin:
+    mov rdi, r13; mov rsi, r14
+    call lsp_find_builtin_doc
+    test rax, rax; jz .Lh_null_reply
+    mov rdi, rax; call lsp_hv_cstr
+
+.Lhv_send:
+    cmp qword ptr [rip + lsp_hover_len], 0
+    je .Lh_null_reply
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_hov_pre]; call lsp_out_cstr
+    lea rdi, [rip + lsp_hover_buf]; mov rsi, qword ptr [rip + lsp_hover_len]; call lsp_out_json_str
+    lea rdi, [rip + .Lr_hov_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+# --- textDocument/definition ---
+.Lh_definition:
+    cmp qword ptr [rip + lsp_has_doc], 0
+    je .Lh_null_reply
+    call lsp_get_position
+    test eax, eax; js .Lh_null_reply
+    lea edi, [eax + 1]
+    lea esi, [edx + 1]
+    call lsp_tok_at_pos
+    cmp rax, -1; je .Lh_null_reply
+    mov r12, rax                            # cursor tok_idx
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov r13, qword ptr [rax + TOK_OFF_PTR]
+    mov r14d, dword ptr [rax + TOK_OFF_LEN]
+
+    # 1. Functions
+    mov rdi, r13; mov rsi, r14; call lsp_find_fn
+    cmp rax, -1; je .Ldef_try_struct
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov edi, dword ptr [rax + FN_OFF_DEF_TOK]
+    jmp .Ldef_emit_tok
+
+.Ldef_try_struct:
+    mov rdi, r13; mov rsi, r14; call struct_find
+    cmp eax, -1; je .Ldef_try_enum
+    shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]
+    mov edi, dword ptr [rcx + rax + STRUCT_OFF_DEF_TOK]
+    jmp .Ldef_emit_tok
+
+.Ldef_try_enum:
+    mov rdi, r13; mov rsi, r14; call enum_find
+    cmp eax, -1; je .Ldef_try_var
+    shl rax, ENUM_SHIFT; lea rcx, [rip + g_enums]
+    mov edi, dword ptr [rcx + rax + ENUM_OFF_DEF_TOK]
+    jmp .Ldef_emit_tok
+
+.Ldef_try_var:
+    mov rdi, r13; mov rsi, r14; mov rdx, r12
+    call lsp_find_var_node
+    cmp rax, -1; je .Lh_null_reply
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [rax + NODE_OFF_TOK]
+
+.Ldef_emit_tok:
+    mov r15d, edi                           # def_tok_idx
+    cmp r15d, dword ptr [rip + g_tok_count]
+    jae .Lh_null_reply
+    # Resolve module of def_tok -> URI (module 0 uses open lsp_doc_uri; imported modules use file://<path>)
+    call mod_of_tok
+    mov ebx, eax                            # mod_id
+    mov rax, r15
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov r12d, dword ptr [rax + TOK_OFF_LINE]
+    dec r12d
+    test r12d, r12d; jns 1f; xor r12d, r12d
+1:  mov r13d, dword ptr [rax + TOK_OFF_COL]
+    dec r13d
+    test r13d, r13d; jns 2f; xor r13d, r13d
+2:  mov r14d, dword ptr [rax + TOK_OFF_LEN]
+    add r14d, r13d
+
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_def_pre]; call lsp_out_cstr
+    test ebx, ebx
+    jnz .Ldef_ext_uri
+    lea rdi, [rip + lsp_doc_uri]; mov rsi, qword ptr [rip + lsp_doc_uri_len]; call lsp_out_json_str
+    jmp .Ldef_range
+.Ldef_ext_uri:
+    # Build "file://<key>" in lsp_tmp_str
+    lea rdi, [rip + lsp_tmp_str]
+    lea rsi, [rip + .Ls_file_pfx]; mov ecx, 7; rep movsb
+    mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]
+    mov rsi, qword ptr [rcx + rax + MOD_OFF_KEY]
+    push rsi; mov rdi, rsi; call cstr_len; mov rcx, rax; pop rsi
+    cmp rcx, 1900; jbe 3f; mov ecx, 1900
+3:  lea rdi, [rip + lsp_tmp_str + 7]
+    push rcx; rep movsb; pop rcx
+    lea rdi, [rip + lsp_tmp_str]; lea rsi, [rcx + 7]; call lsp_out_json_str
+.Ldef_range:
+    lea rdi, [rip + .Lr_def_rng]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64
+    lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64
+    lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64
+    lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    lea rdi, [rip + .Lr_def_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+# --- textDocument/documentSymbol ---
+.Lh_doc_symbol:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_arr_pre]; call lsp_out_cstr
+    xor r15d, r15d                          # emitted count
+
+    # Top-level functions in module 0
+    xor ebx, ebx
+.Lds_fn_loop:
+    cmp rbx, qword ptr [rip + g_fn_count]
+    jae .Lds_structs
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    cmp byte ptr [rax + FN_OFF_MOD], 0; jne .Lds_fn_next
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
+    call lsp_is_internal_name
+    test eax, eax; jnz .Lds_fn_next
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
+    mov edx, 12                             # SymbolKind.Function
+    mov ecx, dword ptr [rax + FN_OFF_DEF_TOK]
+    call lsp_emit_doc_sym
+    inc r15d
+.Lds_fn_next:
+    inc rbx; jmp .Lds_fn_loop
+
+.Lds_structs:
+    xor ebx, ebx
+.Lds_st_loop:
+    cmp rbx, qword ptr [rip + g_struct_count]
+    jae .Lds_enums
+    mov rax, rbx; shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]; add rax, rcx
+    mov edx, dword ptr [rax + STRUCT_OFF_FLAGS]; shr edx, 16; and edx, 0xFF
+    test edx, edx; jnz .Lds_st_next
+    mov rdi, qword ptr [rax + STRUCT_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + STRUCT_OFF_NAME_LEN]
+    mov edx, 23                             # SymbolKind.Struct
+    mov ecx, dword ptr [rax + STRUCT_OFF_DEF_TOK]
+    call lsp_emit_doc_sym
+    inc r15d
+.Lds_st_next:
+    inc rbx; jmp .Lds_st_loop
+
+.Lds_enums:
+    xor ebx, ebx
+.Lds_en_loop:
+    cmp rbx, qword ptr [rip + g_enum_count]
+    jae .Lds_done
+    mov rax, rbx; shl rax, ENUM_SHIFT; lea rcx, [rip + g_enums]; add rax, rcx
+    cmp dword ptr [rax + ENUM_OFF_MOD], 0; jne .Lds_en_next
+    mov rdi, qword ptr [rax + ENUM_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + ENUM_OFF_NAME_LEN]
+    mov edx, 10                             # SymbolKind.Enum
+    mov ecx, dword ptr [rax + ENUM_OFF_DEF_TOK]
+    call lsp_emit_doc_sym
+    inc r15d
+.Lds_en_next:
+    inc rbx; jmp .Lds_en_loop
+
+.Lds_done:
+    lea rdi, [rip + .Lr_arr_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+# --- textDocument/completion ---
+.Lh_completion:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_arr_pre]; call lsp_out_cstr
+    xor r15d, r15d                          # item count
+
+    # Check if cursor immediately follows '.' in lsp_doc_buf
+    call lsp_get_position                   # eax=line0, edx=col0
+    test eax, eax; js .Lcmp_general
+    mov edi, eax; mov esi, edx
+    call lsp_is_after_dot
+    test eax, eax; jz .Lcmp_general
+
+    # Dot-member completion: struct fields + Vec/Optional/String methods!
+    xor ebx, ebx
+.Lcmp_sf_loop:
+    cmp rbx, qword ptr [rip + g_sfield_count]
+    jae .Lcmp_dot_methods
+    mov rax, rbx; shl rax, SFIELD_SHIFT; lea rcx, [rip + g_sfields]; add rax, rcx
+    mov rdi, qword ptr [rax + SFIELD_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + SFIELD_OFF_NAME_LEN]
+    mov edx, 5                              # CompletionItemKind.Field
+    lea rcx, [rip + .Ld_field]
+    call lsp_emit_comp_item
+    inc r15d
+    inc rbx; jmp .Lcmp_sf_loop
+
+.Lcmp_dot_methods:
+    lea rbx, [rip + .Ldot_methods_tab]
+.Lcmp_dm_loop:
+    mov rdi, qword ptr [rbx]
+    test rdi, rdi; jz .Lcmp_done
+    push rdi; call cstr_len; mov rsi, rax; pop rdi
+    mov edx, 2                              # CompletionItemKind.Method
+    mov rcx, qword ptr [rbx + 8]
+    call lsp_emit_comp_item
+    inc r15d
+    add rbx, 16; jmp .Lcmp_dm_loop
+
+.Lcmp_general:
+    # 1. Functions
+    xor ebx, ebx
+.Lcmp_fn_loop:
+    cmp rbx, qword ptr [rip + g_fn_count]
+    jae .Lcmp_structs
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
+    call lsp_is_internal_name
+    test eax, eax; jnz .Lcmp_fn_next
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
+    mov edx, 3                              # CompletionItemKind.Function
+    lea rcx, [rip + .Ld_fn]
+    call lsp_emit_comp_item
+    inc r15d
+.Lcmp_fn_next:
+    inc rbx; jmp .Lcmp_fn_loop
+
+.Lcmp_structs:
+    xor ebx, ebx
+.Lcmp_st_loop:
+    cmp rbx, qword ptr [rip + g_struct_count]
+    jae .Lcmp_enums
+    mov rax, rbx; shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]; add rax, rcx
+    mov rdi, qword ptr [rax + STRUCT_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + STRUCT_OFF_NAME_LEN]
+    mov edx, 22                             # CompletionItemKind.Struct
+    lea rcx, [rip + .Ld_struct]
+    call lsp_emit_comp_item
+    inc r15d
+    inc rbx; jmp .Lcmp_st_loop
+
+.Lcmp_enums:
+    xor ebx, ebx
+.Lcmp_en_loop:
+    cmp rbx, qword ptr [rip + g_enum_count]
+    jae .Lcmp_kw
+    mov rax, rbx; shl rax, ENUM_SHIFT; lea rcx, [rip + g_enums]; add rax, rcx
+    mov rdi, qword ptr [rax + ENUM_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + ENUM_OFF_NAME_LEN]
+    mov edx, 13                             # CompletionItemKind.Enum
+    lea rcx, [rip + .Ld_enum]
+    call lsp_emit_comp_item
+    inc r15d
+    inc rbx; jmp .Lcmp_en_loop
+
+.Lcmp_kw:
+    lea rbx, [rip + .Lkw_comp_tab]
+.Lcmp_kw_loop:
+    mov rdi, qword ptr [rbx]
+    test rdi, rdi; jz .Lcmp_done
+    push rdi; call cstr_len; mov rsi, rax; pop rdi
+    mov edx, 14                             # CompletionItemKind.Keyword
+    mov rcx, qword ptr [rbx + 8]
+    call lsp_emit_comp_item
+    inc r15d
+    add rbx, 16; jmp .Lcmp_kw_loop
+
+.Lcmp_done:
+    lea rdi, [rip + .Lr_arr_post]; call lsp_out_cstr
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+.Lh_null_reply:
+    call lsp_send_null_result
+    jmp .Llsp_main_loop
+
+# ==============================================================================
+# Analysis & Diagnostic Publisher
+# ==============================================================================
+
+lsp_analyze_doc:
+    push rbx
+    mov qword ptr [rip + g_lsp_mode], 1
+    mov qword ptr [rip + g_lsp_diag_cnt], 0
+    mov qword ptr [rip + lsp_analyzed_ok], 0
+    call arena_reset
+    lea rdi, [rip + lsp_doc_path]
+    cmp byte ptr [rdi], 0
+    jne 1f
+    lea rdi, [rip + .Ls_default_path]
+1:  lea rsi, [rip + lsp_doc_buf]
+    mov rdx, qword ptr [rip + lsp_doc_len]
+    call modules_load_mem
+    test rax, rax
+    jnz 2f
+    mov rdi, -1
+    call sema_run
+    mov qword ptr [rip + lsp_analyzed_ok], 1
+2:  pop rbx
+    ret
+
+lsp_publish_diagnostics:
+    push rbx; push r12; push r13; push r14
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_pub_pre]; call lsp_out_cstr
+    lea rdi, [rip + lsp_doc_uri]; mov rsi, qword ptr [rip + lsp_doc_uri_len]; call lsp_out_json_str
+    lea rdi, [rip + .Lr_pub_diags]; call lsp_out_cstr
+    xor ebx, ebx
+.Lpd_loop:
+    cmp rbx, qword ptr [rip + g_lsp_diag_cnt]
+    jae .Lpd_done
+    test rbx, rbx; jz 1f
+    mov edi, ','; call lsp_out_ch
+1:  imul rax, rbx, 40
+    lea r12, [rip + g_lsp_diags]
+    add r12, rax
+    mov r13d, dword ptr [r12 + 0]           # line (1-based)
+    dec r13d; test r13d, r13d; jns 2f; xor r13d, r13d
+2:  mov r14d, dword ptr [r12 + 4]           # col (1-based)
+    dec r14d; test r14d, r14d; jns 3f; xor r14d, r14d
+3:  lea rdi, [rip + .Lr_diag_pre]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64
+    lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64
+    lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov eax, dword ptr [r12 + 8]
+    add eax, r14d
+    mov rdi, rax; call lsp_out_u64
+    lea rdi, [rip + .Lr_diag_mid]; call lsp_out_cstr
+    mov rdi, qword ptr [r12 + 16]           # code_cstr
+    test rdi, rdi; jnz 4f; lea rdi, [rip + .Ls_e0000]
+4:  push rdi; call cstr_len; mov rsi, rax; pop rdi
+    call lsp_out_json_str
+    lea rdi, [rip + .Lr_diag_msg]; call lsp_out_cstr
+    # Build message = "<title>" (+ ": <cause>" if present) in lsp_hover_buf
+    mov qword ptr [rip + lsp_hover_len], 0
+    mov rdi, qword ptr [r12 + 24]
+    test rdi, rdi; jz 5f
+    call lsp_hv_cstr
+5:  mov rdi, qword ptr [r12 + 32]
+    test rdi, rdi; jz 6f
+    lea rdi, [rip + .Ls_colon_sp]; call lsp_hv_cstr
+    mov rdi, qword ptr [r12 + 32]; call lsp_hv_cstr
+6:  lea rdi, [rip + lsp_hover_buf]; mov rsi, qword ptr [rip + lsp_hover_len]
+    call lsp_out_json_str
+    mov edi, '}'; call lsp_out_ch
+    inc rbx
+    jmp .Lpd_loop
+.Lpd_done:
+    lea rdi, [rip + .Lr_pub_post]; call lsp_out_cstr
+    call lsp_send_buf
+    pop r14; pop r13; pop r12; pop rbx
+    ret
+
+# ==============================================================================
+# Hover & Type Formatting Helpers
+# ==============================================================================
+
+lsp_hv_ch:
+    mov rax, qword ptr [rip + lsp_hover_len]
+    cmp rax, 8190; jae 1f
+    lea rcx, [rip + lsp_hover_buf]
+    mov byte ptr [rcx + rax], dil
+    inc rax
+    mov qword ptr [rip + lsp_hover_len], rax
+1:  ret
+
+lsp_hv_bytes:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi; xor ebx, ebx
+1:  cmp rbx, r13; jae 2f
+    movzx edi, byte ptr [r12 + rbx]
+    call lsp_hv_ch
+    inc rbx; jmp 1b
+2:  pop r13; pop r12; pop rbx
+    ret
+
+lsp_hv_cstr:
+    push rdi; call cstr_len; mov rsi, rax; pop rdi
+    jmp lsp_hv_bytes
+
+lsp_hv_u64:
+    sub rsp, 32
+    mov rax, rdi; xor ecx, ecx; mov r8d, 10
+    test rax, rax; jnz 1f
+    mov edi, '0'; call lsp_hv_ch; add rsp, 32; ret
+1:  test rax, rax; jz 2f
+    xor edx, edx; div r8; add dl, '0'
+    mov byte ptr [rsp + rcx], dl; inc rcx; jmp 1b
+2:  dec rcx; movzx edi, byte ptr [rsp + rcx]
+    push rcx; call lsp_hv_ch; pop rcx
+    test rcx, rcx; jnz 2b
+    add rsp, 32; ret
+
+# lsp_hv_type(edi=type_id): formats any Luma type into lsp_hover_buf
+lsp_hv_type:
+    push rbx; push r12; push r13
+    mov r12d, edi
+    # Optional T?
+    mov edi, r12d; call ty_opt_inner
+    test eax, eax; jz 1f
+    mov edi, eax; call lsp_hv_type
+    mov edi, '?'; call lsp_hv_ch
+    jmp .Lhvt_ret
+1:  # Vec<T>
+    mov edi, r12d; call ty_vec_elem
+    test eax, eax; jz 2f
+    push rax
+    lea rdi, [rip + .Lt_vec_l]; call lsp_hv_cstr
+    pop rdi; call lsp_hv_type
+    mov edi, '>'; call lsp_hv_ch
+    jmp .Lhvt_ret
+2:  movzx eax, r12b
+    cmp eax, TY_SB; jne 3f
+    lea rdi, [rip + .Lt_sb]; call lsp_hv_cstr; jmp .Lhvt_ret
+3:  cmp eax, TY_MAP; jne 4f
+    lea rdi, [rip + .Lt_map]; call lsp_hv_cstr; jmp .Lhvt_ret
+4:  cmp eax, TY_SET; jne 5f
+    lea rdi, [rip + .Lt_set]; call lsp_hv_cstr; jmp .Lhvt_ret
+5:  cmp eax, TY_SLICE_BASE; jb .Lhvt_prim
+    cmp eax, TY_MSLICE_BASE; jae 6f
+    lea rdi, [rip + .Lt_ro]; call lsp_hv_cstr
+    mov edi, r12d; and edi, 15; call lsp_hv_type
+    lea rdi, [rip + .Lt_br]; call lsp_hv_cstr; jmp .Lhvt_ret
+6:  cmp eax, TY_ARRAY_BASE; jae 7f
+    mov edi, r12d; and edi, 15; call lsp_hv_type
+    lea rdi, [rip + .Lt_br]; call lsp_hv_cstr; jmp .Lhvt_ret
+7:  cmp eax, TY_OPT_BASE; jae 8f
+    mov edi, r12d; and edi, 15; call lsp_hv_type
+    mov edi, '['; call lsp_hv_ch
+    mov edi, r12d; shr edi, 16; call lsp_hv_u64
+    mov edi, ']'; call lsp_hv_ch; jmp .Lhvt_ret
+8:  cmp eax, TY_STRUCT_BASE; jae 9f
+    # Result<T, E>
+    sub eax, TY_RES_BASE; shl rax, RES_SHIFT; lea rcx, [rip + g_results]; add rax, rcx
+    push rax
+    lea rdi, [rip + .Lt_res_l]; call lsp_hv_cstr
+    mov rax, qword ptr [rsp]; mov edi, dword ptr [rax + RES_OFF_OK_TY]; call lsp_hv_type
+    lea rdi, [rip + .Ls_comma_sp]; call lsp_hv_cstr
+    pop rax; mov edi, dword ptr [rax + RES_OFF_ERR_TY]; call lsp_hv_type
+    mov edi, '>'; call lsp_hv_ch; jmp .Lhvt_ret
+9:  cmp eax, TY_ENUM_BASE; jae 10f
+    sub eax, TY_STRUCT_BASE; cmp rax, qword ptr [rip + g_struct_count]; jae .Lhvt_unk
+    shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]
+    mov rdi, qword ptr [rcx + rax + STRUCT_OFF_NAME_PTR]
+    mov esi, dword ptr [rcx + rax + STRUCT_OFF_NAME_LEN]
+    call lsp_hv_bytes; jmp .Lhvt_ret
+10: cmp eax, TY_FN_BASE; jae 11f
+    sub eax, TY_ENUM_BASE; cmp rax, qword ptr [rip + g_enum_count]; jae .Lhvt_unk
+    shl rax, ENUM_SHIFT; lea rcx, [rip + g_enums]
+    mov rdi, qword ptr [rcx + rax + ENUM_OFF_NAME_PTR]
+    mov esi, dword ptr [rcx + rax + ENUM_OFF_NAME_LEN]
+    call lsp_hv_bytes; jmp .Lhvt_ret
+11: cmp eax, TY_NULL; jae .Lhvt_unk
+    # Closure (P0, P1) => Ret
+    sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea rcx, [rip + g_fntypes]; add rax, rcx
+    mov r13, rax
+    mov edi, '('; call lsp_hv_ch
+    xor ebx, ebx
+12: cmp ebx, dword ptr [r13 + FNTYPE_OFF_NPARAMS]; jae 13f
+    test ebx, ebx; jz 14f
+    lea rdi, [rip + .Ls_comma_sp]; call lsp_hv_cstr
+14: mov edi, dword ptr [r13 + FNTYPE_OFF_PTYPES + rbx * 4]; call lsp_hv_type
+    inc ebx; jmp 12b
+13: lea rdi, [rip + .Lt_arrow]; call lsp_hv_cstr
+    mov edi, dword ptr [r13 + FNTYPE_OFF_RET]; call lsp_hv_type
+    jmp .Lhvt_ret
+.Lhvt_prim:
+    cmp eax, 14; jae .Lhvt_unk
+    lea rcx, [rip + .Lprim_names]
+    mov rdi, qword ptr [rcx + rax * 8]
+    call lsp_hv_cstr; jmp .Lhvt_ret
+.Lhvt_unk:
+    lea rdi, [rip + .Lt_unk]; call lsp_hv_cstr
+.Lhvt_ret:
+    pop r13; pop r12; pop rbx
+    ret
+
+# lsp_fmt_fn_hover(rdi=fn_idx)
+lsp_fmt_fn_hover:
+    push rbx; push r12; push r13
+    shl rdi, FN_SHIFT; add rdi, qword ptr [rip + g_fns]
+    mov r12, rdi
+    lea rdi, [rip + .Lh_code_open]; call lsp_hv_cstr
+    lea rdi, [rip + .Lh_fn_kw]; call lsp_hv_cstr
+    mov rdi, qword ptr [r12 + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [r12 + FN_OFF_NAME_LEN]
+    call lsp_hv_bytes
+    mov edi, '('; call lsp_hv_ch
+    mov eax, dword ptr [r12 + FN_OFF_NODE]
+    cmp eax, -1; je .Lffh_close
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rbx, qword ptr [rax + NODE_OFF_A]   # first NODE_PARAM
+    xor r13d, r13d
+.Lffh_ploop:
+    cmp rbx, -1; je .Lffh_close
+    test r13d, r13d; jz 1f
+    lea rdi, [rip + .Ls_comma_sp]; call lsp_hv_cstr
+1:  mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    push rax
+    mov edx, dword ptr [rax + NODE_OFF_TOK]
+    shl rdx, TOK_SHIFT; add rdx, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rdx + TOK_OFF_PTR]
+    mov esi, dword ptr [rdx + TOK_OFF_LEN]
+    call lsp_hv_bytes
+    lea rdi, [rip + .Ls_colon_sp]; call lsp_hv_cstr
+    pop rax
+    push rax
+    mov edi, dword ptr [rax + NODE_OFF_TYPE]
+    call lsp_hv_type
+    pop rax
+    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
+    inc r13d; jmp .Lffh_ploop
+.Lffh_close:
+    lea rdi, [rip + .Lh_rp_col]; call lsp_hv_cstr
+    mov edi, dword ptr [r12 + FN_OFF_RET_TYPE]
+    call lsp_hv_type
+    lea rdi, [rip + .Lh_code_close]; call lsp_hv_cstr
+    pop r13; pop r12; pop rbx
+    ret
+
+lsp_fmt_struct_hover:
+    push rbx; push r12; push r13
+    shl rdi, STRUCT_SHIFT; lea rcx, [rip + g_structs]; add rdi, rcx
+    mov r12, rdi
+    lea rdi, [rip + .Lh_code_open]; call lsp_hv_cstr
+    lea rdi, [rip + .Lh_st_kw]; call lsp_hv_cstr
+    mov rdi, qword ptr [r12 + STRUCT_OFF_NAME_PTR]
+    mov esi, dword ptr [r12 + STRUCT_OFF_NAME_LEN]
+    call lsp_hv_bytes
+    lea rdi, [rip + .Lh_lbrace_nl]; call lsp_hv_cstr
+    mov ebx, dword ptr [r12 + STRUCT_OFF_FSTART]
+    mov r13d, dword ptr [r12 + STRUCT_OFF_FCOUNT]
+    add r13d, ebx
+1:  cmp ebx, r13d; jae 2f
+    lea rdi, [rip + .Ls_ind4]; call lsp_hv_cstr
+    mov rax, rbx; shl rax, SFIELD_SHIFT; lea rcx, [rip + g_sfields]; add rax, rcx
+    push rax
+    mov rdi, qword ptr [rax + SFIELD_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + SFIELD_OFF_NAME_LEN]
+    call lsp_hv_bytes
+    lea rdi, [rip + .Ls_colon_sp]; call lsp_hv_cstr
+    pop rax
+    mov edi, dword ptr [rax + SFIELD_OFF_TYPE]; call lsp_hv_type
+    lea rdi, [rip + .Ls_semi_nl]; call lsp_hv_cstr
+    inc ebx; jmp 1b
+2:  lea rdi, [rip + .Lh_rbrace_close]; call lsp_hv_cstr
+    pop r13; pop r12; pop rbx
+    ret
+
+lsp_fmt_enum_hover:
+    push rbx; push r12; push r13
+    shl rdi, ENUM_SHIFT; lea rcx, [rip + g_enums]; add rdi, rcx
+    mov r12, rdi
+    lea rdi, [rip + .Lh_code_open]; call lsp_hv_cstr
+    lea rdi, [rip + .Lh_en_kw]; call lsp_hv_cstr
+    mov rdi, qword ptr [r12 + ENUM_OFF_NAME_PTR]
+    mov esi, dword ptr [r12 + ENUM_OFF_NAME_LEN]
+    call lsp_hv_bytes
+    lea rdi, [rip + .Lh_lbrace_sp]; call lsp_hv_cstr
+    mov ebx, dword ptr [r12 + ENUM_OFF_VSTART]
+    mov r13d, dword ptr [r12 + ENUM_OFF_VCOUNT]
+    add r13d, ebx
+    mov r8d, ebx
+1:  cmp ebx, r13d; jae 2f
+    cmp ebx, r8d; je 3f
+    lea rdi, [rip + .Ls_comma_sp]; call lsp_hv_cstr
+3:  mov rax, rbx; shl rax, EVAR_SHIFT; lea rcx, [rip + g_evars]; add rax, rcx
+    push r8
+    mov rdi, qword ptr [rax + EVAR_OFF_NAME_PTR]
+    mov esi, dword ptr [rax + EVAR_OFF_NAME_LEN]
+    call lsp_hv_bytes
+    pop r8
+    inc ebx; jmp 1b
+2:  lea rdi, [rip + .Lh_sp_rbrace_close]; call lsp_hv_cstr
+    pop r13; pop r12; pop rbx
+    ret
+
+lsp_fmt_var_hover:
+    push rbx; push r12
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    mov r12, rdi
+    lea rdi, [rip + .Lh_code_open]; call lsp_hv_cstr
+    lea rdi, [rip + .Lh_const_kw]
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jz 1f
+    lea rdi, [rip + .Lh_let_kw]
+1:  cmp dword ptr [r12 + NODE_OFF_KIND], NODE_PARAM; jne 2f
+    lea rdi, [rip + .Lh_param_kw]
+2:  call lsp_hv_cstr
+    mov eax, dword ptr [r12 + NODE_OFF_TOK]
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call lsp_hv_bytes
+    lea rdi, [rip + .Ls_colon_sp]; call lsp_hv_cstr
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call lsp_hv_type
+    lea rdi, [rip + .Lh_code_close]; call lsp_hv_cstr
+    pop r12; pop rbx
+    ret
+
+# ==============================================================================
+# Symbol & Token Lookup Helpers
+# ==============================================================================
+
+# lsp_tok_at_pos(edi=line_1based, esi=col_1based) -> rax (tok_idx in module 0, or -1)
+lsp_tok_at_pos:
+    cmp qword ptr [rip + g_mod_count], 0; je .Ltap_none
+    lea r8, [rip + g_mod_tab]
+    mov ecx, dword ptr [r8 + MOD_OFF_TOK0]
+    mov r9d, dword ptr [r8 + MOD_OFF_TOK1]
+    mov r10, qword ptr [rip + g_toks]
+1:  cmp ecx, r9d; jae .Ltap_none
+    mov rax, rcx; shl rax, TOK_SHIFT; add rax, r10
+    cmp dword ptr [rax + TOK_OFF_LINE], edi; jne 2f
+    mov edx, dword ptr [rax + TOK_OFF_COL]
+    cmp esi, edx; jb 2f
+    add edx, dword ptr [rax + TOK_OFF_LEN]
+    cmp esi, edx; jae 2f
+    mov eax, ecx
+    ret
+2:  inc ecx; jmp 1b
+.Ltap_none:
+    mov rax, -1
+    ret
+
+# lsp_find_fn(rdi=ptr, rsi=len) -> rax (fn_idx or -1)
+lsp_find_fn:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi; xor ebx, ebx
+1:  cmp rbx, qword ptr [rip + g_fn_count]; jae 2f
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov rdi, r12; mov rsi, r13
+    mov rdx, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
+    call slice_eq
+    test eax, eax; jnz 3f
+    inc rbx; jmp 1b
+3:  mov rax, rbx; pop r13; pop r12; pop rbx; ret
+2:  mov rax, -1; pop r13; pop r12; pop rbx; ret
+
+# lsp_find_var_node(rdi=name_ptr, rsi=name_len, rdx=cursor_tok) -> rax (node_idx or -1)
+# Finds latest NODE_LET / NODE_PARAM whose token <= cursor_tok with matching name!
+lsp_find_var_node:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r12, rdi; mov r13, rsi; mov r14, rdx
+    mov r15, -1                             # best node idx
+    xor ebx, ebx
+1:  cmp rbx, qword ptr [rip + g_node_count]; jae 9f
+    mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rax + NODE_OFF_KIND]
+    cmp ecx, NODE_LET; je 2f
+    cmp ecx, NODE_PARAM; jne 3f
+2:  mov edx, dword ptr [rax + NODE_OFF_TOK]
+    cmp rdx, r14; ja 3f
+    cmp rdx, qword ptr [rip + g_tok_count]; jae 3f
+    shl rdx, TOK_SHIFT; add rdx, qword ptr [rip + g_toks]
+    mov rdi, r12; mov rsi, r13
+    mov rcx, qword ptr [rdx + TOK_OFF_PTR]
+    mov r8d, dword ptr [rdx + TOK_OFF_LEN]
+    mov rdx, rcx; mov ecx, r8d
+    call slice_eq
+    test eax, eax; jz 3f
+    mov r15, rbx
+3:  inc rbx; jmp 1b
+9:  mov rax, r15
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
+
+lsp_find_builtin_doc:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi
+    lea rbx, [rip + .Lbuiltin_docs_tab]
+1:  mov rdx, qword ptr [rbx]
+    test rdx, rdx; jz 2f
+    mov rdi, r12; mov rsi, r13
+    call slice_eq_cstr
+    test eax, eax; jnz 3f
+    add rbx, 16; jmp 1b
+3:  mov rax, qword ptr [rbx + 8]
+    pop r13; pop r12; pop rbx; ret
+2:  xor eax, eax
+    pop r13; pop r12; pop rbx; ret
+
+lsp_is_internal_name:
+    # Returns 1 if name starts with '$' or "__"
+    test esi, esi; jz 1f
+    cmp byte ptr [rdi], '$'; je 1f
+    cmp esi, 2; jb 2f
+    cmp byte ptr [rdi], '_'; jne 2f
+    cmp byte ptr [rdi + 1], '_'; je 1f
+2:  xor eax, eax; ret
+1:  mov eax, 1; ret
+
+# lsp_is_after_dot(edi=line0, esi=col0) -> eax (1 if preceding non-ident char on that line is '.')
+lsp_is_after_dot:
+    lea r8, [rip + lsp_doc_buf]
+    mov r9, qword ptr [rip + lsp_doc_len]
+    xor ecx, ecx                            # byte pos
+    xor r10d, r10d                          # cur line
+1:  cmp r10d, edi; je 2f
+    cmp rcx, r9; jae 9f
+    cmp byte ptr [r8 + rcx], 10; jne 11f
+    inc r10d
+11: inc rcx; jmp 1b
+2:  add rcx, rsi                            # cursor byte offset
+    cmp rcx, r9; jbe 3f; mov rcx, r9
+3:  # Walk backward over identifier chars to check for '.'
+    test rcx, rcx; jz 9f
+    dec rcx
+    movzx eax, byte ptr [r8 + rcx]
+    cmp al, '.'; je 8f
+    cmp al, '_'; je 3b
+    cmp al, '0'; jb 9f
+    cmp al, '9'; jbe 3b
+    cmp al, 'A'; jb 9f
+    cmp al, 'Z'; jbe 3b
+    cmp al, 'a'; jb 9f
+    cmp al, 'z'; jbe 3b
+9:  xor eax, eax; ret
+8:  mov eax, 1; ret
+
+# lsp_emit_doc_sym(rdi=name_ptr, esi=name_len, edx=kind, ecx=def_tok_idx) (r15d = emitted count)
+lsp_emit_doc_sym:
+    push rbx; push r12; push r13; push r14
+    mov r12, rdi; mov r13d, esi; mov r14d, edx; mov ebx, ecx
+    test r15d, r15d; jz 1f
+    mov edi, ','; call lsp_out_ch
+1:  lea rdi, [rip + .Lr_sym_pre]; call lsp_out_cstr
+    mov rdi, r12; mov rsi, r13; call lsp_out_json_str
+    lea rdi, [rip + .Lr_sym_knd]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    xor r12d, r12d; xor r13d, r13d; mov r14d, 1
+    cmp rbx, qword ptr [rip + g_tok_count]; jae 2f
+    shl rbx, TOK_SHIFT; add rbx, qword ptr [rip + g_toks]
+    mov r12d, dword ptr [rbx + TOK_OFF_LINE]; dec r12d; test r12d, r12d; jns 21f; xor r12d, r12d
+21: mov r13d, dword ptr [rbx + TOK_OFF_COL];  dec r13d; test r13d, r13d; jns 22f; xor r13d, r13d
+22: mov r14d, dword ptr [rbx + TOK_OFF_LEN];  add r14d, r13d
+2:  lea rdi, [rip + .Lr_sym_rng]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64; lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64; lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64; lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    lea rdi, [rip + .Lr_sym_srng]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64; lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r13; call lsp_out_u64; lea rdi, [rip + .Lr_end_k]; call lsp_out_cstr
+    mov rdi, r12; call lsp_out_u64; lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    lea rdi, [rip + .Lr_sym_post]; call lsp_out_cstr
+    pop r14; pop r13; pop r12; pop rbx
+    ret
+
+# lsp_emit_comp_item(rdi=label_ptr, esi=label_len, edx=kind, rcx=detail_cstr) (r15d = count)
+lsp_emit_comp_item:
+    push rbx; push r12; push r13; push r14
+    mov r12, rdi; mov r13d, esi; mov r14d, edx; mov rbx, rcx
+    test r15d, r15d; jz 1f
+    mov edi, ','; call lsp_out_ch
+1:  lea rdi, [rip + .Lr_cmp_pre]; call lsp_out_cstr
+    mov rdi, r12; mov rsi, r13; call lsp_out_json_str
+    lea rdi, [rip + .Lr_sym_knd]; call lsp_out_cstr
+    mov rdi, r14; call lsp_out_u64
+    lea rdi, [rip + .Lr_cmp_det]; call lsp_out_cstr
+    mov rdi, rbx; call cstr_len; mov rsi, rax; mov rdi, rbx
+    call lsp_out_json_str
+    mov edi, '}'; call lsp_out_ch
+    pop r14; pop r13; pop r12; pop rbx
+    ret
+
+# ==============================================================================
+# Request Param & URI Helpers
+# ==============================================================================
+
+lsp_get_params:
+    lea rdi, [rip + lsp_in_buf]
+    mov rsi, rdi; add rsi, qword ptr [rip + lsp_in_len]
+    lea rdx, [rip + .Ls_k_params]
+    jmp json_find_obj_key
+
+# lsp_get_position() -> eax=line0, edx=col0 (or eax=-1)
+lsp_get_position:
+    push rbx; push r12
+    call lsp_get_params
+    test rax, rax; jz .Lgp_none
+    lea r12, [rip + lsp_in_buf]; add r12, qword ptr [rip + lsp_in_len]
+    mov rdi, rax; mov rsi, r12; lea rdx, [rip + .Ls_k_pos]
+    call json_find_obj_key
+    test rax, rax; jz .Lgp_none
+    mov rbx, rax                            # position obj
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Ls_k_line]
+    call json_find_obj_key
+    test rax, rax; jz .Lgp_none
+    mov rdi, rax; call json_extract_int
+    push rax
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Ls_k_char]
+    call json_find_obj_key
+    test rax, rax; jz 1f
+    mov rdi, rax; call json_extract_int
+    mov rdx, rax
+    pop rax
+    pop r12; pop rbx; ret
+1:  pop rax
+.Lgp_none:
+    mov eax, -1; xor edx, edx
+    pop r12; pop rbx; ret
+
+# lsp_uri_to_path(): decodes file:///... from lsp_doc_uri -> lsp_doc_path (handles %XX escapes)
+lsp_uri_to_path:
+    lea rsi, [rip + lsp_doc_uri]
+    mov rcx, qword ptr [rip + lsp_doc_uri_len]
+    cmp rcx, 7; jb 1f
+    # Check "file://"
+    cmp dword ptr [rsi], 0x656C6966; jne 1f # "file"
+    cmp word ptr [rsi + 4], 0x2F3A; jne 1f  # ":/"
+    cmp byte ptr [rsi + 6], '/'; jne 1f
+    add rsi, 7; sub rcx, 7
+1:  lea rdi, [rip + lsp_doc_path]
+    xor r8d, r8d                            # src idx
+    xor r9d, r9d                            # dst idx
+2:  cmp r8, rcx; jae 9f
+    cmp r9, LSP_URI_CAP - 1; jae 9f
+    movzx eax, byte ptr [rsi + r8]
+    cmp al, '%'; jne 3f
+    lea r10, [r8 + 2]
+    cmp r10, rcx; jae 3f
+    movzx edx, byte ptr [rsi + r8 + 1]; call lsp_hex_nib; shl eax, 4; mov r10d, eax
+    movzx edx, byte ptr [rsi + r8 + 2]; call lsp_hex_nib; or eax, r10d
+    add r8, 2
+3:  mov byte ptr [rdi + r9], al
+    inc r8; inc r9; jmp 2b
+9:  mov byte ptr [rdi + r9], 0
+    ret
+
+lsp_hex_nib:
+    mov eax, edx
+    sub eax, '0'; cmp eax, 9; jbe 1f
+    mov eax, edx
+    or eax, 0x20
+    sub eax, 'a'; cmp eax, 5; ja 2f
+    add eax, 10; ret
+1:  ret
+2:  xor eax, eax; ret
+
+# ==============================================================================
+# Minimal Spec-Compliant JSON Scanner & Extractor
+# ==============================================================================
+
+# json_find_obj_key(rdi=obj_ptr, rsi=end_ptr, rdx=key_cstr) -> rax (value start ptr, or 0)
+json_find_obj_key:
+    push rbx; push r12; push r13; push r14
+    mov r12, rdi; mov r13, rsi; mov r14, rdx
+    # Skip whitespace to '{'
+1:  cmp r12, r13; jae .Ljf_none
+    movzx eax, byte ptr [r12]
+    cmp al, '{'; je 2f
+    cmp al, ' '; je 11f; cmp al, 9; je 11f; cmp al, 10; je 11f; cmp al, 13; je 11f
+    jmp .Ljf_none
+11: inc r12; jmp 1b
+2:  inc r12                                 # enter depth 1
+    mov ebx, 1                              # depth
+
+.Ljf_loop:
+    cmp r12, r13; jae .Ljf_none
+    movzx eax, byte ptr [r12]
+    cmp al, ' '; je .Ljf_adv; cmp al, 9; je .Ljf_adv; cmp al, 10; je .Ljf_adv
+    cmp al, 13; je .Ljf_adv; cmp al, ','; je .Ljf_adv
+    cmp al, '{'; je .Ljf_inc
+    cmp al, '['; je .Ljf_inc
+    cmp al, '}'; je .Ljf_dec
+    cmp al, ']'; je .Ljf_dec
+    cmp al, '"'; jne .Ljf_adv
+
+    # Parse string literal [r8 .. r9)
+    inc r12
+    mov r8, r12                             # str start
+.Ljf_str:
+    cmp r12, r13; jae .Ljf_none
+    movzx eax, byte ptr [r12]
+    cmp al, '\\'; jne 3f
+    add r12, 2; jmp .Ljf_str
+3:  cmp al, '"'; je 4f
+    inc r12; jmp .Ljf_str
+4:  mov r9, r12                             # str end
+    inc r12                                 # past closing '"'
+    cmp ebx, 1; jne .Ljf_loop               # only match keys at depth 1!
+    # Check if followed by ':' (it is a key, not a string value)
+    mov r10, r12
+5:  cmp r10, r13; jae .Ljf_none
+    movzx eax, byte ptr [r10]
+    cmp al, ' '; je 51f; cmp al, 9; je 51f; cmp al, 10; je 51f; cmp al, 13; je 51f
+    cmp al, ':'; jne .Ljf_loop
+    inc r10
+6:  cmp r10, r13; jae .Ljf_none
+    movzx eax, byte ptr [r10]
+    cmp al, ' '; je 61f; cmp al, 9; je 61f; cmp al, 10; je 61f; cmp al, 13; je 61f
+    jmp 7f
+51: inc r10; jmp 5b
+61: inc r10; jmp 6b
+7:  # Compare [r8..r9) with key_cstr (r14)
+    push r10
+    mov rdi, r8; mov rsi, r9; sub rsi, r8; mov rdx, r14
+    call slice_eq_cstr
+    pop r10
+    test eax, eax; jnz .Ljf_found
+    mov r12, r10                            # skip to value and keep scanning
+    jmp .Ljf_loop
+.Ljf_found:
+    mov rax, r10
+    pop r14; pop r13; pop r12; pop rbx; ret
+.Ljf_inc:
+    inc ebx; inc r12; jmp .Ljf_loop
+.Ljf_dec:
+    dec ebx; jz .Ljf_none
+    inc r12; jmp .Ljf_loop
+.Ljf_adv:
+    inc r12; jmp .Ljf_loop
+.Ljf_none:
+    xor eax, eax
+    pop r14; pop r13; pop r12; pop rbx; ret
+
+# json_array_first(rdi=arr_ptr, rsi=end_ptr) -> rax (first element ptr, or 0)
+json_array_first:
+1:  cmp rdi, rsi; jae 9f
+    movzx eax, byte ptr [rdi]
+    cmp al, '['; je 2f
+    cmp al, ' '; je 11f; cmp al, 9; je 11f; cmp al, 10; je 11f; cmp al, 13; je 11f
+    jmp 9f
+11: inc rdi; jmp 1b
+2:  inc rdi
+3:  cmp rdi, rsi; jae 9f
+    movzx eax, byte ptr [rdi]
+    cmp al, ' '; je 31f; cmp al, 9; je 31f; cmp al, 10; je 31f; cmp al, 13; je 31f
+    cmp al, ']'; je 9f
+    mov rax, rdi; ret
+31: inc rdi; jmp 3b
+9:  xor eax, eax; ret
+
+# json_extract_str(rdi=val_ptr, rsi=dst_buf, rdx=dst_cap) -> rax (len)
+json_extract_str:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi; mov rbx, rdx
+    xor ecx, ecx                            # out len
+    cmp byte ptr [r12], '"'; jne .Ljes_done
+    inc r12
+.Ljes_loop:
+    movzx eax, byte ptr [r12]
+    test al, al; jz .Ljes_done
+    cmp al, '"'; je .Ljes_done
+    cmp al, '\\'; jne .Ljes_emit
+    inc r12
+    movzx eax, byte ptr [r12]
+    test al, al; jz .Ljes_done
+    cmp al, 'n'; jne 1f; mov al, 10; jmp .Ljes_emit
+1:  cmp al, 'r'; jne 2f; mov al, 13; jmp .Ljes_emit
+2:  cmp al, 't'; jne 3f; mov al, 9;  jmp .Ljes_emit
+3:  cmp al, 'b'; jne 4f; mov al, 8;  jmp .Ljes_emit
+4:  cmp al, 'f'; jne 5f; mov al, 12; jmp .Ljes_emit
+5:  cmp al, 'u'; jne .Ljes_emit
+    # \uXXXX: decode low byte for ASCII (\u00XX)
+    movzx edx, byte ptr [r12 + 3]; call lsp_hex_nib; shl eax, 4; mov r8d, eax
+    movzx edx, byte ptr [r12 + 4]; call lsp_hex_nib; or eax, r8d
+    add r12, 4
+.Ljes_emit:
+    cmp rcx, rbx; jae 6f
+    mov byte ptr [r13 + rcx], al
+    inc rcx
+6:  inc r12; jmp .Ljes_loop
+.Ljes_done:
+    mov byte ptr [r13 + rcx], 0
+    mov rax, rcx
+    pop r13; pop r12; pop rbx; ret
+
+# json_extract_raw(rdi=val_ptr, rsi=dst_buf, rdx=dst_cap) -> rax (len) (copies number or quoted string)
+json_extract_raw:
+    xor ecx, ecx
+    cmp byte ptr [rdi], '"'; je .Ljer_str
+1:  cmp rcx, rdx; jae 9f
+    movzx eax, byte ptr [rdi + rcx]
+    cmp al, ' '; jbe 9f; cmp al, ','; je 9f; cmp al, '}'; je 9f; cmp al, ']'; je 9f
+    mov byte ptr [rsi + rcx], al
+    inc rcx; jmp 1b
+.Ljer_str:
+    mov byte ptr [rsi], '"'; mov ecx, 1
+2:  cmp rcx, rdx; jae 9f
+    movzx eax, byte ptr [rdi + rcx]
+    test al, al; jz 9f
+    mov byte ptr [rsi + rcx], al
+    inc rcx
+    cmp al, '\\'; jne 3f
+    cmp rcx, rdx; jae 9f
+    mov al, byte ptr [rdi + rcx]; mov byte ptr [rsi + rcx], al; inc rcx; jmp 2b
+3:  cmp al, '"'; jne 2b
+9:  mov byte ptr [rsi + rcx], 0
+    mov rax, rcx
+    ret
+
+# json_extract_int(rdi=val_ptr) -> rax
+json_extract_int:
+    xor eax, eax; xor r8d, r8d
+    cmp byte ptr [rdi], '-'; jne 1f
+    mov r8d, 1; inc rdi
+1:  movzx ecx, byte ptr [rdi]
+    sub ecx, '0'; cmp ecx, 9; ja 2f
+    imul rax, rax, 10; add rax, rcx
+    inc rdi; jmp 1b
+2:  test r8d, r8d; jz 3f
+    neg rax
+3:  ret
+
+# ==============================================================================
+# Stdio Transport & Output Builder
+# ==============================================================================
+
+# lsp_getc() -> eax (byte 0..255, or -1 on EOF)
+lsp_getc:
+    mov rax, qword ptr [rip + lsp_rpos]
+    cmp rax, qword ptr [rip + lsp_rlen]
+    jb .Lgc_hit
+    mov edi, STDIN_FD
+    lea rsi, [rip + lsp_rbuf]
+    mov edx, LSP_RBUF_CAP
+    call sys_read
+    test rax, rax; jle .Lgc_eof
+    mov qword ptr [rip + lsp_rlen], rax
+    mov qword ptr [rip + lsp_rpos], 0
+    xor eax, eax
+.Lgc_hit:
+    lea rcx, [rip + lsp_rbuf]
+    movzx edx, byte ptr [rcx + rax]
+    inc rax
+    mov qword ptr [rip + lsp_rpos], rax
+    mov eax, edx
+    ret
+.Lgc_eof:
+    mov eax, -1
+    ret
+
+# lsp_read_msg() -> rax (body bytes read into lsp_in_buf, or 0 on EOF)
+lsp_read_msg:
+    push rbx; push r12; push r13
+    xor r12d, r12d                          # content_length
+.Lrm_hdr_line:
+    xor ebx, ebx
+.Lrm_hl_ch:
+    call lsp_getc
+    cmp eax, -1; je .Lrm_eof
+    cmp eax, 10; je .Lrm_hl_end             # '\n'
+    cmp eax, 13; je .Lrm_hl_ch              # skip '\r'
+    cmp ebx, 254; jae .Lrm_hl_ch
+    lea rcx, [rip + lsp_hdr_line]
+    mov byte ptr [rcx + rbx], al
+    inc ebx; jmp .Lrm_hl_ch
+.Lrm_hl_end:
+    test ebx, ebx; jz .Lrm_read_body        # empty line ends headers!
+    lea rcx, [rip + lsp_hdr_line]
+    mov byte ptr [rcx + rbx], 0
+    # Case-insensitive prefix match "content-length:" (15 bytes)
+    cmp ebx, 15; jb .Lrm_hdr_line
+    xor edx, edx
+    lea r8, [rip + .Ls_cl_lower]
+1:  cmp edx, 15; je 2f
+    movzx eax, byte ptr [rcx + rdx]
+    cmp al, 'A'; jb 11f; cmp al, 'Z'; ja 11f; or al, 0x20
+11: cmp al, byte ptr [r8 + rdx]; jne .Lrm_hdr_line
+    inc edx; jmp 1b
+2:  lea rdi, [rcx + 15]
+3:  cmp byte ptr [rdi], ' '; jne 4f; inc rdi; jmp 3b
+4:  call json_extract_int
+    mov r12, rax
+    jmp .Lrm_hdr_line
+
+.Lrm_read_body:
+    test r12, r12; jle .Lrm_hdr_line
+    cmp r12, LSP_IN_CAP - 1; jb 5f
+    mov r12, LSP_IN_CAP - 1
+5:  xor r13d, r13d
+    lea rbx, [rip + lsp_in_buf]
+6:  cmp r13, r12; jae 7f
+    call lsp_getc
+    cmp eax, -1; je .Lrm_eof
+    mov byte ptr [rbx + r13], al
+    inc r13; jmp 6b
+7:  mov byte ptr [rbx + r13], 0
+    mov rax, r13
+    pop r13; pop r12; pop rbx; ret
+.Lrm_eof:
+    xor eax, eax
+    pop r13; pop r12; pop rbx; ret
+
+lsp_out_reset:
+    mov qword ptr [rip + lsp_out_len], 0
+    ret
+
+lsp_out_ch:
+    mov rax, qword ptr [rip + lsp_out_len]
+    cmp rax, LSP_OUT_CAP - 1; jae 1f
+    lea rcx, [rip + lsp_out_buf]
+    mov byte ptr [rcx + rax], dil
+    inc rax
+    mov qword ptr [rip + lsp_out_len], rax
+1:  ret
+
+lsp_out_bytes:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi; xor ebx, ebx
+1:  cmp rbx, r13; jae 2f
+    movzx edi, byte ptr [r12 + rbx]; call lsp_out_ch
+    inc rbx; jmp 1b
+2:  pop r13; pop r12; pop rbx; ret
+
+lsp_out_cstr:
+    push rdi; call cstr_len; mov rsi, rax; pop rdi
+    jmp lsp_out_bytes
+
+lsp_out_u64:
+    sub rsp, 32
+    mov rax, rdi; xor ecx, ecx; mov r8d, 10
+    test rax, rax; jnz 1f
+    mov edi, '0'; call lsp_out_ch; add rsp, 32; ret
+1:  test rax, rax; jz 2f
+    xor edx, edx; div r8; add dl, '0'
+    mov byte ptr [rsp + rcx], dl; inc rcx; jmp 1b
+2:  dec rcx; movzx edi, byte ptr [rsp + rcx]
+    push rcx; call lsp_out_ch; pop rcx
+    test rcx, rcx; jnz 2b
+    add rsp, 32; ret
+
+# lsp_out_json_str(rdi=ptr, rsi=len): emits "..." with JSON escaping
+lsp_out_json_str:
+    push rbx; push r12; push r13
+    mov r12, rdi; mov r13, rsi
+    mov edi, '"'; call lsp_out_ch
+    xor ebx, ebx
+1:  cmp rbx, r13; jae 9f
+    movzx eax, byte ptr [r12 + rbx]
+    cmp al, '"';  je 2f
+    cmp al, '\\'; je 2f
+    cmp al, 10;   je 3f
+    cmp al, 13;   je 4f
+    cmp al, 9;    je 5f
+    cmp al, 0x20; jb 6f
+    mov edi, eax; call lsp_out_ch; jmp 8f
+2:  push rax; mov edi, '\\'; call lsp_out_ch; pop rdi; call lsp_out_ch; jmp 8f
+3:  mov edi, '\\'; call lsp_out_ch; mov edi, 'n'; call lsp_out_ch; jmp 8f
+4:  mov edi, '\\'; call lsp_out_ch; mov edi, 'r'; call lsp_out_ch; jmp 8f
+5:  mov edi, '\\'; call lsp_out_ch; mov edi, 't'; call lsp_out_ch; jmp 8f
+6:  # Control char -> space
+    mov edi, ' '; call lsp_out_ch
+8:  inc rbx; jmp 1b
+9:  mov edi, '"'; call lsp_out_ch
+    pop r13; pop r12; pop rbx; ret
+
+lsp_write_all:
+    # rdi=ptr, rsi=len -> writes all bytes to STDOUT_FD
+    push rbx; push r12
+    mov rbx, rdi; mov r12, rsi
+1:  test r12, r12; jle 2f
+    mov edi, STDOUT_FD; mov rsi, rbx; mov rdx, r12
+    call sys_write
+    test rax, rax; jle 2f
+    add rbx, rax; sub r12, rax; jmp 1b
+2:  pop r12; pop rbx; ret
+
+lsp_send_buf:
+    # Write "Content-Length: <len>\r\n\r\n" + lsp_out_buf[0..len]
+    sub rsp, 64
+    lea rdi, [rsp]
+    lea rsi, [rip + .Ls_cl_hdr]; mov ecx, 16; rep movsb # "Content-Length: "
+    mov rax, qword ptr [rip + lsp_out_len]
+    lea r9, [rsp + 32]; xor ecx, ecx; mov r8d, 10
+    test rax, rax; jnz 1f
+    mov byte ptr [r9], '0'; mov ecx, 1; jmp 2f
+1:  test rax, rax; jz 2f
+    xor edx, edx; div r8; add dl, '0'; mov byte ptr [r9 + rcx], dl; inc rcx; jmp 1b
+2:  mov r10d, 16
+3:  dec rcx
+    mov al, byte ptr [r9 + rcx]; mov byte ptr [rsp + r10], al; inc r10d
+    test rcx, rcx; jnz 3b
+    mov dword ptr [rsp + r10], 0x0A0D0A0D   # "\r\n\r\n"
+    add r10d, 4
+    lea rdi, [rsp]; mov rsi, r10; call lsp_write_all
+    lea rdi, [rip + lsp_out_buf]; mov rsi, qword ptr [rip + lsp_out_len]
+    call lsp_write_all
+    add rsp, 64
+    ret
+
+lsp_send_null_result:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_null_res]; call lsp_out_cstr
+    jmp lsp_send_buf
+
+# ==============================================================================
+# Read-only Strings & Completion/Doc Tables
+# ==============================================================================
+SEC_RODATA
+.Ls_cl_lower:   .ascii "content-length:"
+.Ls_cl_hdr:     .ascii "Content-Length: "
+.Ls_file_pfx:   .ascii "file://"
+.Ls_default_path:.asciz "<lsp>.lm"
+.Ls_e0000:      .asciz "E0000"
+.Ls_colon_sp:   .asciz ": "
+.Ls_comma_sp:   .asciz ", "
+.Ls_ind4:       .asciz "    "
+.Ls_semi_nl:    .asciz ";\n"
+
+.Ls_k_id:       .asciz "id"
+.Ls_k_method:   .asciz "method"
+.Ls_k_params:   .asciz "params"
+.Ls_k_textDoc:  .asciz "textDocument"
+.Ls_k_uri:      .asciz "uri"
+.Ls_k_text:     .asciz "text"
+.Ls_k_changes:  .asciz "contentChanges"
+.Ls_k_pos:      .asciz "position"
+.Ls_k_line:     .asciz "line"
+.Ls_k_char:     .asciz "character"
+
+.Lm_initialize: .asciz "initialize"
+.Lm_initialized:.asciz "initialized"
+.Lm_shutdown:   .asciz "shutdown"
+.Lm_exit:       .asciz "exit"
+.Lm_didOpen:    .asciz "textDocument/didOpen"
+.Lm_didChange:  .asciz "textDocument/didChange"
+.Lm_didSave:    .asciz "textDocument/didSave"
+.Lm_didClose:   .asciz "textDocument/didClose"
+.Lm_hover:      .asciz "textDocument/hover"
+.Lm_definition: .asciz "textDocument/definition"
+.Lm_formatting: .asciz "textDocument/formatting"
+.Lm_docSymbol:  .asciz "textDocument/documentSymbol"
+.Lm_completion: .asciz "textDocument/completion"
+
+.Lr_hdr_id:     .asciz "{\"jsonrpc\":\"2.0\",\"id\":"
+.Lr_null_res:   .asciz ",\"result\":null}"
+.Lr_empty_arr:  .asciz ",\"result\":[]}"
+.Lr_arr_pre:    .asciz ",\"result\":["
+.Lr_arr_post:   .asciz "]}"
+.Lr_err_nofn:   .asciz ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+.Lr_init_pre:   .asciz ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},\"serverInfo\":{\"name\":\"luma-lsp\",\"version\":"
+.Lr_init_post:  .asciz "}}}"
+
+.Lr_pub_pre:    .asciz "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"
+.Lr_pub_diags:  .asciz ",\"diagnostics\":["
+.Lr_pub_post:   .asciz "]}}"
+.Lr_diag_pre:   .asciz "{\"range\":{\"start\":{\"line\":"
+.Lr_col_k:      .asciz ",\"character\":"
+.Lr_end_k:      .asciz "},\"end\":{\"line\":"
+.Lr_diag_mid:   .asciz "}},\"severity\":1,\"source\":\"luma\",\"code\":"
+.Lr_diag_msg:   .asciz ",\"message\":"
+
+.Lr_fmt_pre:    .asciz ",\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":"
+.Lr_fmt_mid:    .asciz ",\"character\":"
+.Lr_fmt_txt:    .asciz "}},\"newText\":"
+.Lr_fmt_post:   .asciz "}]}"
+
+.Lr_hov_pre:    .asciz ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":"
+.Lr_hov_post:   .asciz "}}}"
+
+.Lr_def_pre:    .asciz ",\"result\":{\"uri\":"
+.Lr_def_rng:    .asciz ",\"range\":{\"start\":{\"line\":"
+.Lr_def_post:   .asciz "}}}}"
+
+.Lr_sym_pre:    .asciz "{\"name\":"
+.Lr_sym_knd:    .asciz ",\"kind\":"
+.Lr_sym_rng:    .asciz ",\"range\":{\"start\":{\"line\":"
+.Lr_sym_srng:   .asciz "}},\"selectionRange\":{\"start\":{\"line\":"
+.Lr_sym_post:   .asciz "}}}"
+
+.Lr_cmp_pre:    .asciz "{\"label\":"
+.Lr_cmp_det:    .asciz ",\"detail\":"
+
+.Lh_code_open:  .asciz "```luma\n"
+.Lh_code_close: .asciz "\n```"
+.Lh_fn_kw:      .asciz "function "
+.Lh_rp_col:     .asciz "): "
+.Lh_st_kw:      .asciz "struct "
+.Lh_en_kw:      .asciz "enum "
+.Lh_const_kw:   .asciz "const "
+.Lh_let_kw:     .asciz "let "
+.Lh_param_kw:   .asciz "(parameter) "
+.Lh_lbrace_nl:  .asciz " {\n"
+.Lh_lbrace_sp:  .asciz " { "
+.Lh_rbrace_close:.asciz "}\n```"
+.Lh_sp_rbrace_close:.asciz " }\n```"
+
+.Lt_vec_l:      .asciz "Vec<"
+.Lt_res_l:      .asciz "Result<"
+.Lt_sb:         .asciz "StringBuilder"
+.Lt_map:        .asciz "Map<K, V>"
+.Lt_set:        .asciz "Set<T>"
+.Lt_ro:         .asciz "readonly "
+.Lt_br:         .asciz "[]"
+.Lt_arrow:      .asciz ") => "
+.Lt_unk:        .asciz "unknown"
+
+.Lp_void:       .asciz "void"
+.Lp_i64:        .asciz "i64"
+.Lp_bool:       .asciz "bool"
+.Lp_str:        .asciz "str"
+.Lp_ptr:        .asciz "ptr"
+.Lp_i8:         .asciz "i8"
+.Lp_i16:        .asciz "i16"
+.Lp_i32:        .asciz "i32"
+.Lp_u8:         .asciz "u8"
+.Lp_u16:        .asciz "u16"
+.Lp_u32:        .asciz "u32"
+.Lp_u64:        .asciz "u64"
+.Lp_f32:        .asciz "f32"
+.Lp_f64:        .asciz "f64"
+
+.Ld_fn:         .asciz "function"
+.Ld_struct:     .asciz "struct"
+.Ld_enum:       .asciz "enum"
+.Ld_field:      .asciz "field"
+.Ld_kw:         .asciz "keyword"
+.Ld_ty:         .asciz "type"
+
+.Ldm_push:      .asciz "push"
+.Ldm_push_d:    .asciz "push(value: T): void"
+.Ldm_pop:       .asciz "pop"
+.Ldm_pop_d:     .asciz "pop(): T?"
+.Ldm_len:       .asciz "len"
+.Ldm_len_d:     .asciz "len(): i64"
+.Ldm_cap:       .asciz "cap"
+.Ldm_cap_d:     .asciz "cap(): i64"
+.Ldm_isempty:   .asciz "isEmpty"
+.Ldm_isempty_d: .asciz "isEmpty(): bool"
+.Ldm_clear:     .asciz "clear"
+.Ldm_clear_d:   .asciz "clear(): void"
+.Ldm_map:       .asciz "map"
+.Ldm_map_d:     .asciz "map(fn: (T) => U): Vec<U> | U?"
+.Ldm_filter:    .asciz "filter"
+.Ldm_filter_d:  .asciz "filter(pred: (T) => bool): Vec<T>"
+.Ldm_reduce:    .asciz "reduce"
+.Ldm_reduce_d:  .asciz "reduce(init: U, fn: (U, T) => U): U"
+.Ldm_foreach:   .asciz "forEach"
+.Ldm_foreach_d: .asciz "forEach(fn: (T) => void): void"
+.Ldm_any:       .asciz "any"
+.Ldm_any_d:     .asciz "any(pred: (T) => bool): bool"
+.Ldm_all:       .asciz "all"
+.Ldm_all_d:     .asciz "all(pred: (T) => bool): bool"
+.Ldm_find:      .asciz "find"
+.Ldm_find_d:    .asciz "find(pred: (T) => bool): T?"
+.Ldm_unwrapor:  .asciz "unwrapOr"
+.Ldm_unwrapor_d:.asciz "unwrapOr(fallback: T): T"
+.Ldm_trim:      .asciz "trim"
+.Ldm_trim_d:    .asciz "trim(): str"
+.Ldm_split:     .asciz "split"
+.Ldm_split_d:   .asciz "split(delim: str): Vec<str>"
+.Ldm_replace:   .asciz "replace"
+.Ldm_replace_d: .asciz "replace(from: str, to: str): str"
+.Ldm_upper:     .asciz "toUpper"
+.Ldm_upper_d:   .asciz "toUpper(): str"
+.Ldm_lower:     .asciz "toLower"
+.Ldm_lower_d:   .asciz "toLower(): str"
+.Ldm_contains:  .asciz "contains"
+.Ldm_contains_d:.asciz "contains(sub: str): bool"
+.Ldm_starts:    .asciz "startsWith"
+.Ldm_starts_d:  .asciz "startsWith(pfx: str): bool"
+.Ldm_ends:      .asciz "endsWith"
+.Ldm_ends_d:    .asciz "endsWith(sfx: str): bool"
+
+.Lkw_fn:        .asciz "function"
+.Lkw_const:     .asciz "const"
+.Lkw_let:       .asciz "let"
+.Lkw_struct:    .asciz "struct"
+.Lkw_enum:      .asciz "enum"
+.Lkw_return:    .asciz "return"
+.Lkw_if:        .asciz "if"
+.Lkw_else:      .asciz "else"
+.Lkw_while:     .asciz "while"
+.Lkw_for:       .asciz "for"
+.Lkw_switch:    .asciz "switch"
+.Lkw_import:    .asciz "import"
+.Lkw_export:    .asciz "export"
+.Lkw_unsafe:    .asciz "unsafe"
+.Lkw_println:   .asciz "println"
+.Lkw_print:     .asciz "print"
+.Lkw_vec:       .asciz "Vec"
+.Lkw_map:       .asciz "Map"
+.Lkw_set:       .asciz "Set"
+.Lkw_sb:        .asciz "StringBuilder"
+.Lkw_result:    .asciz "Result"
+
+.Ldoc_println:  .asciz "```luma\nprintln(value: any): void\n```\nPrint a formatted value followed by a newline to stdout."
+.Ldoc_print:    .asciz "```luma\nprint(value: any): void\n```\nPrint a formatted value to stdout without a trailing newline."
+.Ldoc_vec:      .asciz "```luma\nVec<T>.new(): Vec<T>\n```\nGrowable, bounds-checked, deterministically auto-freed heap vector (supports scalars, str, structs, enums, and closures)."
+.Ldoc_map:      .asciz "```luma\nMap<K, V>.new(): Map<K, V>\n```\nOpen-addressed hash map with deterministic scope-exit cleanup."
+.Ldoc_set:      .asciz "```luma\nSet<T>.new(): Set<T>\n```\nHash set with deterministic scope-exit cleanup."
+.Ldoc_sb:       .asciz "```luma\nStringBuilder.new(): StringBuilder\n```\nMutable string builder with `.append()`, `.toString()`, and automatic cleanup."
+
+SEC_RELRO
+.p2align 3
+.Lprim_names:
+    .quad .Lp_void, .Lp_i64, .Lp_bool, .Lp_str, .Lp_ptr
+    .quad .Lp_i8, .Lp_i16, .Lp_i32, .Lp_u8, .Lp_u16, .Lp_u32, .Lp_u64, .Lp_f32, .Lp_f64
+
+.Ldot_methods_tab:
+    .quad .Ldm_push, .Ldm_push_d
+    .quad .Ldm_pop, .Ldm_pop_d
+    .quad .Ldm_len, .Ldm_len_d
+    .quad .Ldm_cap, .Ldm_cap_d
+    .quad .Ldm_isempty, .Ldm_isempty_d
+    .quad .Ldm_clear, .Ldm_clear_d
+    .quad .Ldm_map, .Ldm_map_d
+    .quad .Ldm_filter, .Ldm_filter_d
+    .quad .Ldm_reduce, .Ldm_reduce_d
+    .quad .Ldm_foreach, .Ldm_foreach_d
+    .quad .Ldm_any, .Ldm_any_d
+    .quad .Ldm_all, .Ldm_all_d
+    .quad .Ldm_find, .Ldm_find_d
+    .quad .Ldm_unwrapor, .Ldm_unwrapor_d
+    .quad .Ldm_trim, .Ldm_trim_d
+    .quad .Ldm_split, .Ldm_split_d
+    .quad .Ldm_replace, .Ldm_replace_d
+    .quad .Ldm_upper, .Ldm_upper_d
+    .quad .Ldm_lower, .Ldm_lower_d
+    .quad .Ldm_contains, .Ldm_contains_d
+    .quad .Ldm_starts, .Ldm_starts_d
+    .quad .Ldm_ends, .Ldm_ends_d
+    .quad 0, 0
+
+.Lkw_comp_tab:
+    .quad .Lkw_fn, .Ld_kw
+    .quad .Lkw_const, .Ld_kw
+    .quad .Lkw_let, .Ld_kw
+    .quad .Lkw_struct, .Ld_kw
+    .quad .Lkw_enum, .Ld_kw
+    .quad .Lkw_return, .Ld_kw
+    .quad .Lkw_if, .Ld_kw
+    .quad .Lkw_else, .Ld_kw
+    .quad .Lkw_while, .Ld_kw
+    .quad .Lkw_for, .Ld_kw
+    .quad .Lkw_switch, .Ld_kw
+    .quad .Lkw_import, .Ld_kw
+    .quad .Lkw_export, .Ld_kw
+    .quad .Lkw_unsafe, .Ld_kw
+    .quad .Lkw_println, .Ld_fn
+    .quad .Lkw_print, .Ld_fn
+    .quad .Lkw_vec, .Ld_ty
+    .quad .Lkw_map, .Ld_ty
+    .quad .Lkw_set, .Ld_ty
+    .quad .Lkw_sb, .Ld_ty
+    .quad .Lkw_result, .Ld_ty
+    .quad .Lp_i64, .Ld_ty
+    .quad .Lp_i32, .Ld_ty
+    .quad .Lp_u8, .Ld_ty
+    .quad .Lp_f64, .Ld_ty
+    .quad .Lp_bool, .Ld_ty
+    .quad .Lp_str, .Ld_ty
+    .quad 0, 0
+
+.Lbuiltin_docs_tab:
+    .quad .Lkw_println, .Ldoc_println
+    .quad .Lkw_print, .Ldoc_print
+    .quad .Lkw_vec, .Ldoc_vec
+    .quad .Lkw_map, .Ldoc_map
+    .quad .Lkw_set, .Ldoc_set
+    .quad .Lkw_sb, .Ldoc_sb
+    .quad 0, 0
