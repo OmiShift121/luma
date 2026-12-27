@@ -114,6 +114,12 @@ else
     fail "CLI --single-core build failed (size=$SIZE, out=$OUT, run=$RUN_OUT)"
 fi
 
+if python3 "$ROOT/tests/cli/ascii_ranges.py" "$LUMA"; then
+    ok "Equivalent ASCII ranges keep vectorization and short-circuit semantics"
+else
+    fail "x86-64 ASCII range checks"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else

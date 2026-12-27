@@ -95,4 +95,9 @@ luma help [COMMAND]                  # short help, or help for one command (same
 
 ## Host differences
 
+On `main`, x86_64 range checks can use either comparison order, including
+literal-first bounds such as `65 <= c && 90 >= c`. The optimization requires
+two integer literals and the same local `i64` on both sides of `&&`.
+Calls and other expressions keep their short-circuit behavior.
+
 The full Windows x64 compiler reads Unicode command lines and converts UTF-8 paths when opening imports and writing executables. Generated Windows programs still use ANSI APIs for some filesystem operations. The full macOS compiler runs as x86_64 and needs Rosetta on Apple Silicon. The self-hosted bootstrap binaries accept `--release`, `--single-core` and `--no-overflow-checks` for compatibility and ignore them. Use the full compiler to measure optimizer behavior.

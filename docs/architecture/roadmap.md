@@ -144,7 +144,7 @@ function main() {
 | | Test runner (`luma test`) | ✅ v0.5.0 (`@test` / `test_*`, isolated per-test execution, `assert()`) | — |
 | | Built-in LSP (`luma lsp`) | ✅ v0.10.0 added diagnostics, hover, cross-file definitions, symbols, completion and formatting. On `main`, open files have separate buffers and positions use UTF-16. | semantic tokens / rename |
 | | Readable errors | ✅ compile time and runtime (file:line:col; function name with `--release`) | — |
-| **Performance** | Single-core speed vs `gcc -O3` / Rust `-O3` | [Measured results by workload](../../README.md#performance) | — |
+| **Performance** | Single-core speed vs `gcc -O3` / Rust `-O3` | [Measured results by workload](../../README.md#performance). On `main`, x86_64 byte loops recognize either order of ASCII bounds. | — |
 | **Targets** | Linux x86_64/ARM64/RISC-V 64 ELF64 & 32-bit x86/ARM32/RISC-V 32 ELF32, signed macOS ARM64/x86_64 Mach-O, Windows x86_64 & ARM64 (`0xAA64`) PE32+ & 32-bit x86 & ARM32 (`0x01C4` Thumb-2) PE32 (`.exe`), ARM Cortex-M Thumb-2 UF2 (`arm-cortex-m`/`pico`), UEFI x86_64 & AArch64 PE32+ (`.efi` + `"uefi"` runtime), 16-bit MBR, `linux-kernel` `.o`, `.so` (`--lib`) | ✅ | — |
 | **Compiler hosts** | The full compiler runs on Linux x86_64, macOS and Windows x64. `make dist-compilers` builds the self-hosted compiler for 12 platforms. | ✅ v0.8.0 | — |
 | | Xtensa, PowerPC, more | ❌ | see section 4 |

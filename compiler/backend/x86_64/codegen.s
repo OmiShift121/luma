@@ -5025,21 +5025,12 @@ cg_try_str_byte_hash:
     shl rdi, NODE_SHIFT; add rdi, r10
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Lsbh_reject
     cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_AND; jne .Lsbh_reject
-    mov rax, qword ptr [rdi + NODE_OFF_A]
-    mov esi, TOK_GE; call cg_local_cmp
+    call cg_local_range
     cmp rax, -1; je .Lsbh_reject
     cmp ecx, r13d; jne .Lsbh_reject
-    test rdx, rdx; js .Lsbh_reject
+    cmp r8, 255; ja .Lsbh_reject
     cmp rdx, 255; ja .Lsbh_reject
-    mov r14, rdx                            # lo
-    mov rdi, qword ptr [rbx + NODE_OFF_A]
-    shl rdi, NODE_SHIFT; add rdi, r10
-    mov rax, qword ptr [rdi + NODE_OFF_B]
-    mov esi, TOK_LE; call cg_local_cmp
-    cmp rax, -1; je .Lsbh_reject
-    cmp ecx, r13d; jne .Lsbh_reject
-    cmp rdx, r14; jl .Lsbh_reject
-    cmp rdx, 255; ja .Lsbh_reject
+    mov r14, r8
     mov dword ptr [rsp + 20], r14d          # lo
     sub rdx, r14
     mov dword ptr [rsp + 24], edx           # span = hi - lo
@@ -5478,17 +5469,10 @@ cg_try_signed_dec:
     shl rdi, NODE_SHIFT; add rdi, r10
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Lsd_reject
     cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_AND; jne .Lsd_reject
-    mov rax, qword ptr [rdi + NODE_OFF_A]
-    mov esi, TOK_GE; call cg_local_cmp
+    call cg_local_range
     cmp rax, -1; je .Lsd_reject
     cmp ecx, r13d; jne .Lsd_reject
-    cmp rdx, 48; jne .Lsd_reject
-    mov rdi, qword ptr [rbx + NODE_OFF_A]
-    shl rdi, NODE_SHIFT; add rdi, r10
-    mov rax, qword ptr [rdi + NODE_OFF_B]
-    mov esi, TOK_LE; call cg_local_cmp
-    cmp rax, -1; je .Lsd_reject
-    cmp ecx, r13d; jne .Lsd_reject
+    cmp r8, 48; jne .Lsd_reject
     cmp rdx, 57; jne .Lsd_reject
     # then1: val = val * 10 + (c - 48)
     mov rdi, qword ptr [rbx + NODE_OFF_B]
@@ -7078,46 +7062,14 @@ cg_try_str_hash:
     shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Lsh_no
     cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_AND; jne .Lsh_no
-    # Left of &&: c >= LO (or c > LO-1)
-    mov r9, qword ptr [r8 + NODE_OFF_A]
-    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
-    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Lsh_no
-    cmp dword ptr [r9 + NODE_OFF_AUX], TY_I64; jne .Lsh_no
-    mov eax, dword ptr [r9 + NODE_OFF_EXTRA]
-    cmp eax, TOK_GE; je 2f
-    cmp eax, TOK_GT; jne .Lsh_no
-2:  mov rcx, qword ptr [r9 + NODE_OFF_A]
-    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lsh_no
-    cmp dword ptr [rcx + NODE_OFF_SYM], r15d; jne .Lsh_no
-    mov rcx, qword ptr [r9 + NODE_OFF_B]
-    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lsh_no
-    mov r10, qword ptr [rcx + NODE_OFF_A]
-    cmp eax, TOK_GT; jne 3f
-    inc r10
-3:  test r10, r10; js .Lsh_no
-    cmp r10, 255; ja .Lsh_no
-    # Right of &&: c <= HI (or c < HI+1)
-    mov r9, qword ptr [r8 + NODE_OFF_B]
-    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
-    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Lsh_no
-    cmp dword ptr [r9 + NODE_OFF_AUX], TY_I64; jne .Lsh_no
-    mov eax, dword ptr [r9 + NODE_OFF_EXTRA]
-    cmp eax, TOK_LE; je 4f
-    cmp eax, TOK_LT; jne .Lsh_no
-4:  mov rcx, qword ptr [r9 + NODE_OFF_A]
-    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lsh_no
-    cmp dword ptr [rcx + NODE_OFF_SYM], r15d; jne .Lsh_no
-    mov rcx, qword ptr [r9 + NODE_OFF_B]
-    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lsh_no
-    mov r11, qword ptr [rcx + NODE_OFF_A]
-    cmp eax, TOK_LT; jne 5f
-    dec r11
-5:  cmp r11, r10; jl .Lsh_no
-    cmp r11, 255; ja .Lsh_no
+    mov rdi, r8
+    call cg_local_range
+    cmp rax, -1; je .Lsh_no
+    cmp ecx, r15d; jne .Lsh_no
+    cmp r8, 255; ja .Lsh_no
+    cmp rdx, 255; ja .Lsh_no
+    mov r10, r8
+    mov r11, rdx
     mov rdx, r11; sub rdx, r10
     cmp rdx, 127; ja .Lsh_no                # width <= 127 for signed pcmpgtb
     mov dword ptr [rsp + 40], r10d          # LO
@@ -16132,32 +16084,82 @@ cg_cond_indexes_var:
 9:  xor eax, eax
     ret
 
-# Match a direct i64 local compared with a signed immediate. The caller
-# keeps rdi (the original condition) for fallback. No calls or loads
-# through an alias can occur between the two comparisons.
-# rax = expression index or -1, ecx = variable, rdx = immediate.
+# Match a direct i64 local and a signed immediate (rax=node index, esi=op).
+# Swap a literal on the left, then convert strict integer limits to inclusive
+# bounds only when the result can still be encoded as a sign-extended imm32.
+# Returns rax=local node index or -1, ecx=symbol, rdx=immediate. Preserves rdi/r10.
 cg_local_cmp:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne 9f
-    cmp dword ptr [rax + NODE_OFF_EXTRA], esi; jne 9f
-    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne 9f
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Llcmp_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Llcmp_no
+    mov r9d, dword ptr [rax + NODE_OFF_EXTRA]
     mov rdx, qword ptr [rax + NODE_OFF_B]
-    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; jne 9f
-    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
-    movsxd rcx, dword ptr [rdx + NODE_OFF_A]
-    cmp rcx, qword ptr [rdx + NODE_OFF_A]; jne 9f
-    mov rdx, rcx
     mov rax, qword ptr [rax + NODE_OFF_A]
     mov rcx, rax; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne 9f
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Llcmp_local
+    sub r9d, TOK_EQ
+    cmp r9d, TOK_GE - TOK_EQ; ja .Llcmp_no
+    lea rcx, [rip + .Lfc_swap_tab]
+    movzx r9d, byte ptr [rcx + r9]
+    xchg rax, rdx
+    mov rcx, rax; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+.Llcmp_local:
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Llcmp_no
     mov ecx, dword ptr [rcx + NODE_OFF_SYM]
+    cmp ecx, CG_MAX_VARS; jae .Llcmp_no
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; jne .Llcmp_no
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Llcmp_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp r9d, esi; je .Llcmp_check
+    cmp esi, TOK_GE; jne 1f
+    cmp r9d, TOK_GT; jne .Llcmp_no
+    inc rdx
+    jmp .Llcmp_check
+1:  cmp esi, TOK_LE; jne .Llcmp_no
+    cmp r9d, TOK_LT; jne .Llcmp_no
+    dec rdx
+.Llcmp_check:
+    movsxd rsi, edx
+    cmp rsi, rdx; jne .Llcmp_no
     mov rsi, qword ptr [rip + cg_cur_vmeta]
-    cmp dword ptr [rsi + rcx * 4], TY_I64; jne 9f
+    cmp dword ptr [rsi + rcx * 4], TY_I64; jne .Llcmp_no
     lea rsi, [rip + cg_var_addr]
-    cmp byte ptr [rsi + rcx], 0; jne 9f
+    cmp byte ptr [rsi + rcx], 0; jne .Llcmp_no
     ret
-9:  mov rax, -1
+.Llcmp_no:
+    mov rax, -1
+    ret
+
+# cg_local_range(rdi=AND node pointer) -> rax=local node index or -1,
+# ecx=symbol, r8=lower, rdx=upper. Both comparisons must read the same
+# non-address-taken local. Leave the actual AST and short-circuit order intact.
+cg_local_range:
+    push rbx
+    push r12
+    push r13
+    mov rbx, qword ptr [rdi + NODE_OFF_A]
+    mov r12, qword ptr [rdi + NODE_OFF_B]
+    mov rax, rbx
+    mov esi, TOK_GE; call cg_local_cmp
+    cmp rax, -1; jne 1f
+    xchg rbx, r12
+    mov rax, rbx
+    mov esi, TOK_GE; call cg_local_cmp
+    cmp rax, -1; je .Llrange_done
+1:  mov r13d, ecx
+    mov r8, rdx
+    mov rax, r12
+    mov esi, TOK_LE; call cg_local_cmp
+    cmp rax, -1; je .Llrange_done
+    cmp ecx, r13d; jne .Llrange_no
+    cmp rdx, r8; jge .Llrange_done
+.Llrange_no:
+    mov rax, -1
+.Llrange_done:
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 # cg_emit_branch_if_false(rdi=cond_node_idx) -> rax = jcc rel32 patch offset
@@ -16255,23 +16257,14 @@ cg_emit_branch_if_false:
     mov edi, 0x84; jmp .Lbif_emit_jcc_end   # jz
 
 .Lbif_pair:
-    mov rax, qword ptr [r12 + NODE_OFF_A]
-    mov esi, TOK_EQ
-    cmp ebx, TOK_OR; je 1f
-    mov esi, TOK_GE
-1:  call cg_local_cmp
+    cmp ebx, TOK_OR; je .Lbif_or_pair
+    push rdi
+    mov rdi, r12
+    call cg_local_range
+    pop rdi
     cmp rax, -1; je .Lbif_fallback
-    mov r13, rdx
-    mov r14d, ecx
-    mov rax, qword ptr [r12 + NODE_OFF_B]
-    mov esi, TOK_EQ
-    cmp ebx, TOK_OR; je 2f
-    mov esi, TOK_LE
-2:  call cg_local_cmp
-    cmp rax, -1; je .Lbif_fallback
-    cmp ecx, r14d; jne .Lbif_fallback
+    mov r13, r8
     mov r14, rdx
-    cmp ebx, TOK_OR; je .Lbif_either
     # lo <= x <= hi iff unsigned(x - lo) <= hi - lo, even at i64 limits.
     sub r14, r13
     cmp r14, 0x7FFFFFFF; ja .Lbif_fallback
@@ -16288,7 +16281,17 @@ cg_emit_branch_if_false:
 2:  mov edi, r14d; call emit_cmp_rax_imm
     mov edi, 0x0F; call emit_u8
     mov edi, 0x87; jmp .Lbif_emit_jcc_end   # ja
-.Lbif_either:
+.Lbif_or_pair:
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    mov esi, TOK_EQ; call cg_local_cmp
+    cmp rax, -1; je .Lbif_fallback
+    mov r13, rdx
+    mov r14d, ecx
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    mov esi, TOK_EQ; call cg_local_cmp
+    cmp rax, -1; je .Lbif_fallback
+    cmp ecx, r14d; jne .Lbif_fallback
+    mov r14, rdx
     # x == a || x == b. The first match leaves ZF set, so the same
     # jcc works in both forward branches and rotated loops.
     mov rdi, rax; call cg_emit_expr

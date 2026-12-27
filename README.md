@@ -134,6 +134,11 @@ On x86_64, non-escaping temporary strings allocated inside single-threaded loops
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
 
+On `main`, the x86_64 compiler recognizes either order of an ASCII range
+check in a byte loop. For example, `c >= 65 && c <= 90` and
+`c <= 90 && c >= 65` can use the same vectorized hash loop. You can use
+the order that reads best without turning off safety checks.
+
 These medians come from one AMD Ryzen 9 5950X (16 cores, 32 threads) running Linux x86_64 (`v0.8.1`). The command was `python3 bench/compare/run_all.py -n 5 --http-reqs 5000`, using GCC 16.2, Rust 1.100.1, Go 1.27 and Python 3.14.11. Python uses fewer samples on the slow workloads.
 
 | Workload | Luma checked | Luma overflow off | GCC -O3 | Rust -O3 | Go | Python 3 |
