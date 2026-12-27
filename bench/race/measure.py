@@ -1,10 +1,13 @@
 """Build the actual programs and validate their output before saving timings."""
 
 import argparse
+import contextlib
 import json
 import os
 import platform
 import random
+import socket
+import struct
 import subprocess as sp
 import sys
 import time
@@ -13,6 +16,11 @@ from pathlib import Path
 import kernels
 
 from build import EXT, LANGS, ROOT, SAMPLES, WARM, prepare, source
+
+COMPUTE_TIMEOUT = 180
+# Python 3.11 lacks the Linux x86-64 socket constant.
+STAMP = getattr(socket, "SO_TIMESTAMPNS", 35)
+TIMESPEC = struct.Struct("qq")
 
 
 def save(path, obj):
@@ -50,26 +58,99 @@ def peak_rss_kib(pid):
     return None
 
 
+def clock_offset():
+    # SO_TIMESTAMPNS uses realtime. Retry if preempted between clock reads.
+    for _ in range(5):
+        before = time.monotonic_ns()
+        wall = time.time_ns()
+        after = time.monotonic_ns()
+        if after - before < 10_000:
+            return wall - (before + after) // 2
+    raise ValueError("could not compare realtime and monotonic clocks")
+
+
+def checksum_lines(rx, lang, deadline):
+    pending = b""
+    previous = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        rx.settimeout(remaining)
+        data, control, flags, _ = rx.recvmsg(128, socket.CMSG_SPACE(TIMESPEC.size))
+        if not data and not control and not flags:
+            if pending:
+                raise ValueError(f"{lang}: unterminated checksum")
+            return
+        stamps = [b for level, kind, b in control if (level, kind) == (socket.SOL_SOCKET, STAMP)]
+        if flags or not data or len(stamps) != 1 or len(stamps[0]) != TIMESPEC.size:
+            raise ValueError(f"{lang}: truncated output or missing timestamp: {data!r}")
+        # Some runtimes write digits and newline separately. Time the newline.
+        pending += data
+        if len(pending) > 128:
+            raise ValueError(f"{lang}: oversized checksum")
+        if b"\n" not in pending:
+            continue
+        line, pending = pending.split(b"\n", 1)
+        if pending:
+            raise ValueError(f"{lang}: batched checksum writes")
+        if not line.removeprefix(b"-").isdigit():
+            raise ValueError(f"{lang}: invalid checksum: {line!r}")
+        sec, nsec = TIMESPEC.unpack(stamps[0])
+        tick = sec * 1_000_000_000 + nsec
+        if tick <= previous:
+            raise ValueError(f"{lang}: non-increasing checksum timestamps")
+        previous = tick
+        yield line, tick
+
+
+@contextlib.contextmanager
+def compute_output(lang, command):
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+        raise RuntimeError("compute measurements require Linux x86-64")
+    # SEQPACKET preserves write boundaries and signals EOF after queued writes.
+    rx, tx = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with rx, tx:
+        rx.setsockopt(socket.SOL_SOCKET, STAMP, 1)
+        tx.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 512 * 1024)
+        deadline = time.monotonic() + COMPUTE_TIMEOUT
+        offset = clock_offset()
+        with sp.Popen(command, stdout=tx, stderr=sp.STDOUT) as proc:
+            tx.close()
+            try:
+                yield proc, checksum_lines(rx, lang, deadline)
+                if proc.wait(timeout=min(10, deadline - time.monotonic())):
+                    raise ValueError(f"{lang} failed")
+            except (TimeoutError, sp.TimeoutExpired) as exc:
+                raise TimeoutError(f"{lang} compute timed out") from exc
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+        if abs(clock_offset() - offset) > 50_000:
+            raise ValueError(f"{lang}: wall clock changed during measurement")
+
+
 def measure_compute(lang, command):
     count = WARM + SAMPLES
     total = len(kernels.TESTS) * count
     ticks, answers, peaks = [], [], []
-    with sp.Popen(command, stdout=sp.PIPE, stderr=sp.STDOUT, bufsize=0) as proc:
-        if proc.stdout.readline().strip() != b"0":
+    with compute_output(lang, command) as (proc, lines):
+        marker, start = next(lines, (None, None))
+        if marker != b"0":
             raise ValueError(f"no start marker from {lang}")
-        ticks.append(time.monotonic_ns())
-        for i in range(total):
-            buf = proc.stdout.readline()
-            ticks.append(time.monotonic_ns())
+        ticks.append(start)
+        for i, (buf, tick) in enumerate(lines):
+            if i >= total:
+                raise ValueError(f"{lang}: extra checksum")
+            ticks.append(tick)
             answers.append(int(buf))
-            # Sample during warmup and after the final timed result. Reading
-            # procfs between timed answers would inflate the following sample.
+            # Sample during warmup and after the final timed result.
             if i % count == WARM - 2 or i == total - 1:
                 rss = peak_rss_kib(proc.pid)
                 if rss is not None:
                     peaks.append(rss)
-        if proc.wait(timeout=10):
-            raise ValueError(f"{lang} failed")
+        if len(answers) != total:
+            raise ValueError(f"{lang}: received {len(answers)} of {total} checksums")
     if not peaks:
         print(f"{lang} memory unavailable (no VmHWM sample)", file=sys.stderr)
     measurements = [
