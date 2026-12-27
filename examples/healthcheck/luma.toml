@@ -2,4 +2,4 @@
 name = "healthcheck"
 version = "0.1.0"
 edition = "2026"
-luma_version = "0.10.2"
+luma_version = "0.10.3"

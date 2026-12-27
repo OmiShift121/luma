@@ -7,7 +7,7 @@ manager. The program only reads local files and runs no external commands.
 
 ## Build and try it
 
-Use the full Luma compiler (0.10.2 or later). From this directory, run
+Use the full Luma compiler (0.10.3 or later). From this directory, run
 
 ```sh
 luma test

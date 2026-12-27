@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.2 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.2) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.3 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.3) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -102,7 +102,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.2)
+## Current status (v0.10.3)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -136,8 +136,9 @@ your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
 
-### Changes in 0.10.2
+### Changes in 0.10.3
 
+- On Apple Silicon, `fs.readLine()` handles the last line of a pipe or file even when it has no trailing newline.
 - Direct scripts and `luma run` accept program arguments. Windows x64 programs read UTF-8 arguments, including empty strings and quoted paths.
 - Nested types like `Vec<Result<i64, str>>` no longer need a space between the closing brackets.
 - In the editor, typing `item.` suggests fields and methods for the type of `item`. Go to definition follows unsaved edits in an imported file. Closing the file restores the version on disk.
@@ -183,7 +184,7 @@ call over 40 rounds on one pinned Linux x86_64 core with `--release --single-cor
 The original trial division and decimal loops took 0.616 ms and 0.271 ms
 respectively with the new compiler.
 
-| Alternate loop | 0.10.1 | 0.10.2 |
+| Alternate loop | 0.10.1 | 0.10.3 |
 | --- | ---: | ---: |
 | Trial division | 1.892 ms | 0.616 ms |
 | Decimal scan | 0.747 ms | 0.272 ms |

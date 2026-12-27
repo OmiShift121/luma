@@ -4,7 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.2 adds script arguments, type-specific completions, navigation
+Luma 0.10.3 adds script arguments, type-specific completions, navigation
 to unsaved imports and more x86_64 loop optimizations. The [benchmark
 runner](../../bench/race/README.md) timestamps writes in the Linux kernel
 to keep delays in the reader out of the measurements.
@@ -115,7 +115,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.2)
+## 2. Status (as of v0.10.3)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -168,7 +168,7 @@ flowchart LR
     G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Templates, Methods, Generics, Functional Programming, Sync & Epoll (done)"]
     H --> J["v0.10 Vec<Struct>/Struct?, Generic Closures, ARM64 Sync/Epoll & Built-in LSP (done)"]
     J --> K["v0.10.1 Editor fixes and local packages (done)"]
-    K --> L["v0.10.2 Script arguments and editor completions (done)"]
+    K --> L["v0.10.3 Script arguments and editor completions (done)"]
     L --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
@@ -188,7 +188,7 @@ flowchart LR
 | **v0.9.0 Concurrency, generics & functional programming** ✅ released | explicit threads/channels/atomics (`"sync"`), non-blocking `epoll`, user-defined monomorphized generics, struct methods/`impl`, template strings, first-class closures/lambdas/pipe/combinators, opt-in `--tcp-spin` |
 | **v0.10.0 Aggregate generics, ARM64 sync/epoll & built-in LSP** ✅ released | `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>` (with grow-safe `v.push(v[0])` snapshot & inline field mutation `v[i].x += ...`), `Struct?`/`Enum?`/`((T)=>R)?` optionals, generic closure signatures `(T) => U` (`compose<A, B, C>`), Linux ARM64 `"sync"` (clone/futex threads, ARMv8 LL/SC atomics, Drepper futex mutex, bounded MPMC channel) & non-blocking `epoll` parity (verified live on `qemu-aarch64`), and built-in zero-libc `luma lsp` (LSP 3.17 stdio: live diagnostics, hover, cross-file definition, documentSymbol, completion incl. `.` members, formatting) |
 | **[v0.10.1 Editor fixes and local packages](../releases/v0.10.1.md)** ✅ released | Per-file formatting, UTF-16 positions, editable path dependencies, ARM64 vector fixes, x86_64 byte loops and optional TCP polling on Linux x86_64. |
-| **[v0.10.2 Script arguments and editor completions](../releases/v0.10.2.md)** ✅ released | Script and project arguments, Windows x64 UTF-8 arguments, nested Result types, completions by type, unsaved imports and x86_64 loop optimizations |
+| **[v0.10.3 Script arguments and editor completions](../releases/v0.10.3.md)** ✅ released | Script and project arguments, Apple Silicon stdin handling, Windows x64 UTF-8 arguments, nested Result types, completions by type, unsaved imports and x86_64 loop optimizations |
 
 ## 4. Target architectures
 
