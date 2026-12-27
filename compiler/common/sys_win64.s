@@ -201,6 +201,45 @@ sys_read:
     leave; ret
 9:  mov rax, -1; leave; ret
 
+# sys_replace_mode(rdi=path) -> 0 if this is a writable file without reparse points.
+.global sys_replace_mode
+sys_replace_mode:
+    push rbp; mov rbp, rsp
+    sub rsp, 32; and rsp, -16
+    call w64_path
+    test eax, eax; jz 1f
+    call GetFileAttributesW
+    test eax, 0x411; jnz 1f                # read-only, directory, reparse point or error
+    xor eax, eax
+    leave; ret
+1:  mov eax, -1
+    leave; ret
+
+# sys_rename(rdi=temporary UTF-8 path, rsi=destination) -> 0 or negative error.
+.global sys_rename
+sys_rename:
+    push rbp; mov rbp, rsp
+    sub rsp, 48; and rsp, -16
+    call w64_path
+    test eax, eax; jz 1f
+    mov qword ptr [rbp - 8], rsi
+    mov rsi, rcx
+    lea rdi, [rip + w64_temp]
+    mov ecx, eax
+    rep movsw
+    mov rdi, qword ptr [rbp - 8]
+    call w64_path
+    test eax, eax; jz 1f
+    mov rdx, rcx
+    lea rcx, [rip + w64_temp]
+    mov r8d, 1                              # MOVEFILE_REPLACE_EXISTING
+    call MoveFileExW
+    test eax, eax; jz 1f
+    xor eax, eax
+    leave; ret
+1:  mov eax, -1
+    leave; ret
+
 # sys_open(rdi=path, rsi=flags, rdx=mode) -> rax (fd 3..63 or -1)
 .global sys_open
 sys_open:
@@ -209,6 +248,7 @@ sys_open:
     call w64_path
     test eax, eax; jz 9f
     cmp esi, O_WCT; je 1f
+    cmp esi, O_WCX; je 1f
     mov edx, W64_GENERIC_READ               # dwDesiredAccess
     mov r8d, 7                              # FILE_SHARE_READ|WRITE|DELETE
     xor r9d, r9d
@@ -218,6 +258,8 @@ sys_open:
     xor r8d, r8d
     xor r9d, r9d
     mov qword ptr [rsp + 32], W64_CREATE_ALWAYS
+    cmp esi, O_WCX; jne 2f
+    mov qword ptr [rsp + 32], 1            # CREATE_NEW
 2:  mov qword ptr [rsp + 40], 0x80          # FILE_ATTRIBUTE_NORMAL
     mov qword ptr [rsp + 48], 0
     call CreateFileW

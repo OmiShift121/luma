@@ -120,6 +120,11 @@ if python3 "$ROOT/tests/cli/build_safety.py" "$LUMA"; then
 else
     fail "build output or project creation safety check failed"
 fi
+if python3 "$ROOT/tests/cli/packages.py" "$LUMA"; then
+    ok "local package installation, scoped imports and manifest protection"
+else
+    fail "local package workflow"
+fi
 if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
     ok "native linking, library output and test targets"
 else

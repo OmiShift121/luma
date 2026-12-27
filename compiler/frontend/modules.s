@@ -116,6 +116,7 @@ modules_load_mem:
     mov r12, rdi                            # disp path
     mov r13, rsi                            # src_ptr
     mov r14, rdx                            # src_len
+    call pkg_reset
     xor eax, eax
     mov qword ptr [rip + g_mod_count], rax
     mov qword ptr [rip + g_imp_count], rax
@@ -153,6 +154,7 @@ modules_load_mem:
     mov dword ptr [rcx + MOD_OFF_TOK1], 0
     mov qword ptr [rcx + MOD_OFF_DEV], 0
     mov qword ptr [rcx + MOD_OFF_INO], 0
+    mov qword ptr [rcx + MOD_OFF_PKG], 0
     mov qword ptr [rip + g_mod_count], 1
     pop r14
     pop r13
@@ -254,6 +256,7 @@ mod_add:
     mov qword ptr [rcx + MOD_OFF_DEV], rdx
     mov rdx, qword ptr [rip + md_stat + 8]
     mov qword ptr [rcx + MOD_OFF_INO], rdx
+    mov qword ptr [rcx + MOD_OFF_PKG], 0
     inc qword ptr [rip + g_mod_count]
 .Lma_found:
     mov rax, rbx
@@ -313,25 +316,42 @@ mod_import:
     lea rdx, [rip + .Lmd_sync2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_sync3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
+    mov qword ptr [rip + g_pkg_error], 0
+    mov rbx, qword ptr [rip + md_path_len]
+    mov rdi, qword ptr [rsp + 16]
+    mov rsi, qword ptr [rsp + 8]
+    mov rdx, qword ptr [rsp]
+    shl rdi, MOD_SHIFT
+    lea rax, [rip + g_mod_tab]
+    add rdi, rax
+    mov qword ptr [rsp + 16], rdi
+    mov rdi, qword ptr [rdi + MOD_OFF_KEY]
+    call mod_resolve
     pop rdx
     pop rsi
     pop rdi
-    mov rbx, qword ptr [rip + md_path_len]
-    shl rdi, MOD_SHIFT
-    lea rax, [rip + g_mod_tab]
-    mov rdi, qword ptr [rax + rdi + MOD_OFF_KEY]
-    call mod_resolve
-    mov qword ptr [rip + g_mod_last_path], rax
     test rax, rax
     jz .Lmi_fail
+    mov rcx, rax
+    call pkg_import
+    test rax, rax
+    jz .Lmi_pkg_fail
+    mov qword ptr [rip + g_mod_last_path], rax
     mov r12, qword ptr [rip + g_mod_count]
     mov rdi, rax
     mov rsi, rax
+    push rdx
     call mod_add
+    pop rdx
     test rax, rax
     js .Lmi_ret
     cmp rax, r12
-    jae .Lmi_ret
+    jb .Lmi_seen
+    shl r12, MOD_SHIFT
+    lea rcx, [rip + g_mod_tab]
+    mov qword ptr [rcx + r12 + MOD_OFF_PKG], rdx
+    jmp .Lmi_ret
+.Lmi_seen:
     mov qword ptr [rip + md_path_len], rbx  # already loaded: drop the new copy of its path
     jmp .Lmi_ret
 .Lmi_is_net:
@@ -361,6 +381,7 @@ mod_import:
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
     mov qword ptr [rip + g_mod_last_path], rax
+.Lmi_pkg_fail:
     mov rax, -1
 .Lmi_ret:
     pop r12
@@ -408,6 +429,7 @@ mod_of_tok:
 # mod_resolve(rdi=importing file's path, rsi=import path ptr, rdx=len) -> rax = normalized path
 # (stored in md_paths) of the import relative to the importing file's directory, with `.lm` added
 # when missing; 0 when the path is empty or too long
+.global mod_resolve
 mod_resolve:
     push rbx
     push r12

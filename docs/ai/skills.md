@@ -20,6 +20,8 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
   ```
   All 6 project templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` emits RP2040 UF2 firmware).
 
+For local dependencies, first check `luma help install`. In a full compiler built from `main`, use `luma install --path ../geometry` inside the consuming project. Use an explicit file import with released 0.10.0 binaries. There is no network installer.
+
 ## 2. Writing Valid, Idiomatic Luma
 1. Prefer `const x = 1;` for values that do not change; use `let x = 1;` when reassignment or in-place mutation (`v.push(...)`, `m.set(...)`, `s.add(...)`, `sb.append(...)`, `p.x = ...`) is needed. Do not write `let mut` (Luma uses TypeScript mutability).
 2. Never put `memRead`/`memWrite` (8/16/32/64), inline `asm("...")`, x86 `inb`/`outb`, `addrOf(x)`, `fnPtr(f)`, `unsafe const`/`unsafe let` accesses, `unsafe function` calls, or `extern "C" function` calls outside an `unsafe { ... }` block.

@@ -55,7 +55,29 @@ cd hello_app
 
 `luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
 
-To share a Luma function, mark it `export` and import it by path. The [library guide](https://luma.mindhas403.dev/learn/libraries/) shows how to wrap a C header, link a Rust archive and call Luma from Python. Luma 0.10.0 uses local files and installed libraries. [Package installation](https://luma.mindhas403.dev/roadmap/packages/) is a proposal.
+### Use a local library
+
+The full compiler on `main` can install a project from a local directory. The 0.10.0 release supports file imports. Run `luma help install` to check which build you have.
+
+With `luma` on your `PATH`, start in an empty directory.
+
+```sh
+luma new geometry --template lib
+luma new viewer
+cd viewer
+luma install --path ../geometry
+```
+
+Replace `viewer/src/main.lm` with the following code and run `luma run` from `viewer`. The library template exports `lumaAdd`, so the program prints `42`.
+
+```ts
+import { lumaAdd } from "geometry";
+println(lumaAdd(20, 22));
+```
+
+The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` in `viewer/luma.toml`. Edit the library and run the app again to see the change. Keep the two directories in the same relative locations when sharing the project.
+
+The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
 ## Current status (v0.10.0)
 

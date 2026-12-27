@@ -64,6 +64,7 @@
 .equ SYS_OPEN,              2
 .equ SYS_CLOSE,             3
 .equ SYS_FSTAT,             5
+.equ SYS_LSTAT,             6
 .equ SYS_MMAP,              9
 .equ SYS_MPROTECT,          10
 .equ SYS_MUNMAP,            11
@@ -73,6 +74,7 @@
 .equ SYS_EXECVE,            59
 .equ SYS_EXIT,              60
 .equ SYS_WAIT4,             61
+.equ SYS_RENAME,            82
 .equ SYS_MKDIR,             83
 .equ SYS_UNLINK,            87
 .equ SYS_CHMOD,             90
@@ -92,6 +94,7 @@
 .equ O_WRONLY,              1
 .equ O_CREAT,               0x40
 .equ O_TRUNC,               0x200
+.equ O_WCX,                 0xC1    # O_WRONLY | O_CREAT | O_EXCL
 .equ O_WCT,                 0x241   # O_WRONLY | O_CREAT | O_TRUNC
 
 .equ PROT_RW,               3       # PROT_READ | PROT_WRITE
@@ -136,6 +139,7 @@
 .equ MOD_OFF_TOK1,          36   # u32: one past the last token (its EOF)
 .equ MOD_OFF_DEV,           40   # device and inode: the same file reached by two paths loads once
 .equ MOD_OFF_INO,           48
+.equ MOD_OFF_PKG,           56   # manifest owning this module's named dependencies
 .equ IMP_MAX,               4096
 .equ IMP_SHIFT,             5
 .equ IMP_OFF_MOD,           0    # u32: importing module

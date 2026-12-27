@@ -270,6 +270,25 @@ def main() -> None:
             unk = recv_msg(proc)
             assert unk["id"] == 11 and unk["error"]["code"] == -32601
 
+            # Open documents use their own manifest, even when the editor runs
+            # outside the workspace. Edits to the manifest must invalidate it.
+            package = tmp_path / "lib"
+            package.mkdir()
+            (package / "luma.toml").write_text('[lib]\nentry = "api.lm"\n')
+            (package / "api.lm").write_text("export function compute(): i64 { return 1; }\n")
+            for version, name in [(3, "lib"), (4, "missing"), (5, "lib")]:
+                (tmp_path / "luma.toml").write_text(
+                    f'[dependencies]\ncalc = {{ path = "{name}" }}\n')
+                send_msg(proc, {
+                    "jsonrpc": "2.0", "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": {"uri": main_uri, "version": version},
+                        "contentChanges": [{"text": 'import { compute } from "calc";\nprintln(compute());'}],
+                    },
+                })
+                problems = recv_msg(proc)["params"]["diagnostics"]
+                assert bool(problems) == (name == "missing"), problems
+
             # 11. didClose clears diagnostics
             send_msg(proc, {
                 "jsonrpc": "2.0",

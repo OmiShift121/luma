@@ -32,7 +32,18 @@ println(greatestCommon(10, 4));
 
 ## Local libraries
 
-`luma new geometry --template lib` creates a project. Put reusable functions in a separate `.lm` file, mark them `export` and import by path. Keep the relative directory layout when copying third-party modules. Luma 0.10.0 has no package installer. The `[dependencies.native]` section of `luma.toml` configures the linker for existing native libraries.
+With released 0.10.0 binaries, import source by path. With the full compiler built from `main`, `luma install --path ../geometry` in an app records the following entry in its `luma.toml`.
+
+```toml
+[dependencies]
+geometry = { path = "../geometry" }
+```
+
+The path is relative to the declaring manifest. An absolute path also works. The key is the import name and can be an alias. Use ASCII letters, digits, hyphens or underscores. Built-in names are reserved. The library’s `[lib]` table can set `entry = "src/area.lm"`. The default is `src/main.lm`. Import an exported function with `import { area } from "geometry";`.
+
+Each library resolves its own dependencies. Relative imports in its source stay relative to the importing file. If `geometry.lm` also exists beside the importer, use `"./geometry"` for the file and a different dependency key for the library. Undeclared names retain file lookup. For explicit files and editor buffers, lookup starts at the entry file’s directory and searches parent directories along its path.
+
+Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A compilation can load up to 255 manifests with up to 2048 dependency declarations in total. Only the application’s `[dependencies.native]` supplies native link flags. The compiler does not fetch remote code.
 
 ## Rules
 - Functions are private to their file. Mark a function `export function` to let other files import it.

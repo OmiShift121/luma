@@ -4,6 +4,8 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
+- The full compiler on `main` supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
+
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - The x86_64 and ARM64 backends retain allocated strings and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.

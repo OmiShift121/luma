@@ -7,6 +7,19 @@ luma <file.lm> --single-core         # Run with single-core mode forced
 luma <file.lm> --no-overflow-checks  # Opt out of integer overflow traps (wrapping arithmetic)
 ```
 
+## Local packages on main
+
+Use `luma help install` to check availability. The released 0.10.0 binaries predate this command.
+
+```bash
+luma new geometry --template lib
+luma new viewer
+cd viewer
+luma install --path ../geometry
+```
+
+The installer checks the manifest and entry file, then adds a local path under `[dependencies]` using the library’s package name. The same name and path are a no-op. A conflicting name is an error. Use `luma check` after adding an import to type-check it. Paths stay editable. Installation never downloads packages or runs library code.
+
 ## Project Mode (Cargo style)
 ```bash
 luma new <name>                      # Create default app project
@@ -29,7 +42,7 @@ path such as `apps/demo`, the project name is `demo`. If creation stops
 partway through, inspect the reported path before retrying.
 
 `luma build` refuses to overwrite the main source, imported modules or the
-current `luma.toml`, including through symbolic or hard links. Use `-o` to
+current `luma.toml` and loaded dependency manifests, including through symbolic or hard links. Use `-o` to
 choose the output. Native linking with `-l`, `-L`, `--link` or `--lib`
 requires a Linux x86_64 host and target. The CLI and manifest share a limit
 of 64 linker arguments. `--link` takes a file path. Linker response files
@@ -71,7 +84,7 @@ luma help [COMMAND]                  # short help, or help for one command (same
 - `--lib` emits a native shared library (`.so`, default `libluma.so`) exporting `export "C"` symbols callable from C, Python (`ctypes`), or Rust.
 - `--release` keeps every overflow, bounds and division check but makes smaller binaries: runtime errors name the function (`in function 'f' (defined at file.lm:3)`) instead of the exact `file:line:col`.
 - `--no-overflow-checks` explicitly opts out of integer overflow traps (arithmetic wraps on overflow). Array/`Vec` bounds checks, division-by-zero checks and shift-range checks remain enabled.
-- `luma.toml` keys read by the compiler: `target`, `luma_version`, and `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
+- `luma.toml` keys include `target`, `luma_version`, `[lib] entry` and `[dependencies]` on main, plus `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
 
 ## Host differences
 

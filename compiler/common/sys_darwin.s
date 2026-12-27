@@ -89,13 +89,48 @@ sys_read:
     leave
     ret
 
+# sys_replace_mode(rdi=path) -> permissions of a writable, unaliased regular file.
+.global sys_replace_mode
+sys_replace_mode:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 160
+    and rsp, -16
+    mov rsi, rsp
+    call _lstat$INODE64
+    test eax, eax; js 1f
+    cmp word ptr [rsp + 6], 1; jne 1f
+    movzx eax, word ptr [rsp + 4]
+    mov edx, eax
+    and edx, 0xf000
+    cmp edx, 0x8000; jne 1f
+    and eax, 0777
+    test eax, 0222; jnz 2f
+1:  mov eax, -1
+2:  leave
+    ret
+
+# sys_rename(rdi=temporary path, rsi=destination) -> 0 or negative error.
+.global sys_rename
+sys_rename:
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    call _rename
+    leave
+    ret
+
 # sys_open(rdi=path, rsi=flags, rdx=mode) -> rax (translates Linux O_WCT -> Darwin O_WCT)
 .global sys_open
 sys_open:
     push rbp
     mov rbp, rsp
     and rsp, -16
-    cmp esi, O_WCT
+    cmp esi, O_WCX
+    jne 2f
+    mov esi, 0xa01                       # O_WRONLY | O_CREAT | O_EXCL
+    jmp 1f
+2:  cmp esi, O_WCT
     jne 1f
     mov esi, DARWIN_O_WCT
 1:  xor eax, eax                        # variadic ABI: 0 XMM args

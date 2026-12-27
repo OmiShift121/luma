@@ -180,6 +180,26 @@ luma_entry:
     xor edi, edi
     call sys_exit
 
+# Install a sibling project into the current manifest.
+.Lcmd_install:
+    cmp r12, 4
+    jne .Lci_usage
+    mov rdi, qword ptr [r13 + 16]
+    lea rsi, [rip + .Lf_path]
+    call cstr_eq
+    test eax, eax
+    jz .Lci_usage
+    mov rdi, qword ptr [r13 + 24]
+    call pkg_install
+    mov edi, eax
+    call sys_exit
+.Lci_usage:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lhelp_install]
+    call write_cstr
+    mov edi, 2
+    call sys_exit
+
 # --- `luma new <name> [--template T]` ---
 .Lcmd_new:
     cmp r12, 3
@@ -1028,6 +1048,10 @@ check_build_output:
     call mod_find_identity
     cmp rax, qword ptr [rip + g_mod_count]
     jb .Lout_collision
+    mov rdi, rsp
+    call pkg_find_identity
+    test rax, rax
+    jnz .Lout_collision
     lea rdi, [rip + g_manifest_path]
     lea rsi, [rsp + 16]
     call sys_stat_dev_ino
@@ -1386,6 +1410,8 @@ SEC_RODATA
 .Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
 .Ls_one:        .asciz "1"
 
+.Lc_install:    .asciz "install"
+.Lf_path:       .asciz "--path"
 .Lc_new:        .asciz "new"
 .Lc_build:      .asciz "build"
 .Lc_run:        .asciz "run"
@@ -1450,6 +1476,7 @@ SEC_RODATA
     .ascii "    luma <command> [arguments]\n\n"
     .ascii "Commands:\n"
     .ascii "    new        create a new project\n"
+    .ascii "    install    add a local package with --path DIR\n"
     .ascii "    build      compile a project or file\n"
     .ascii "    run        compile and run a project or file\n"
     .ascii "    check      check types and memory safety only\n"
@@ -1468,6 +1495,11 @@ SEC_RODATA
     .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
     .ascii "Options:\n"
     .asciz "    --template <template>    app (default), lib, mbr, uefi, kernel, embedded\n"
+
+.Lhelp_install:
+    .ascii "Usage: luma install --path DIR\n\n"
+    .ascii "Add a local project to [dependencies] in the current luma.toml.\n"
+    .asciz "Import it by its package name. Edits take effect on the next build.\n"
 
 .Lhelp_build:
     .ascii "Usage: luma build [options] [FILE]\n\n"
@@ -1538,6 +1570,7 @@ SEC_RELRO
 .p2align 3
 # name, help text, handler
 .Lcmd_tab:
+    .quad .Lc_install, .Lhelp_install, .Lcmd_install
     .quad .Lc_new,     .Lhelp_new,     .Lcmd_new
     .quad .Lc_build,   .Lhelp_build,   .Lcmd_build
     .quad .Lc_run,     .Lhelp_run,     .Lcmd_run

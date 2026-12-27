@@ -1641,6 +1641,12 @@ parse_import:
     lea rdx, [rip + .Lerr_mod_title]
     lea rcx, [rip + p_msg_buf]
     lea r8, [rip + .Lerr_mod_help]
+    cmp qword ptr [rip + g_pkg_error], 0
+    je 1f
+    lea rdx, [rip + .Lerr_pkg_title]
+    mov rcx, qword ptr [rip + g_mod_last_path]
+    mov r8, qword ptr [rip + g_pkg_error]
+1:
     xor r9d, r9d
     push 0
     call diag_report_tok
@@ -5475,6 +5481,7 @@ SEC_RODATA
 .Lerr_lib_stmt_cause:   .asciz "only the main file may have top-level statements"
 .Lerr_lib_stmt_help:    .asciz "move this code into a function; an imported file holds functions, imports and directives"
 .Lerr_mod_code:         .asciz "E0305"
+.Lerr_pkg_title:        .asciz "cannot resolve local package"
 .Lerr_mod_title:        .asciz "cannot find the imported file"
 .Lerr_mod_cause:        .asciz "could not read "
 .Lerr_mod_help:         .asciz "import paths are relative to the importing file, e.g. import { f } from \"./util.lm\";"

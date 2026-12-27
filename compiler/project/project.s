@@ -19,6 +19,7 @@ p_link_pool:    .space 4096
 p_link_pool_len:.quad 0
 p_in_native:    .quad 0
 p_path_tmp:     .space 512
+.global p_toml_buf
 p_toml_buf:     .space 4096
 
 SEC_TEXT
@@ -194,7 +195,13 @@ project_new:
     lea rdx, [rip + .Lempty_t]
     call toml_append
 
-    mov rdi, r12; lea rsi, [rip + .Lf_toml];   lea rdx, [rip + p_toml_buf]; call write_subpath_file
+    lea rax, [rip + .Lsrc_lib]
+    cmp r14, rax
+    jne 1f
+    lea rsi, [rip + .Ltoml_lib]
+    lea rdx, [rip + .Lempty_t]
+    call toml_append
+1:  mov rdi, r12; lea rsi, [rip + .Lf_toml];   lea rdx, [rip + p_toml_buf]; call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_main];   mov rdx, r14;                call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
@@ -432,7 +439,8 @@ project_load_manifest:
     mov rax, -2
     jmp .Lplm_ret
 .Lplm_ok:
-    xor eax, eax
+    mov rdi, r12
+    call pkg_project
     jmp .Lplm_ret
 .Lplm_err:
     mov rax, -1
@@ -679,6 +687,7 @@ g_manifest_path: .asciz "luma.toml"
 .Ltoml_p2a:     .asciz "\"\nversion = \"0.1.0\"\nedition = \""
 .Ltoml_p2b:     .asciz "\"\nluma_version = \""
 .Ltoml_p2c:     .asciz "\"\n\n[build]\ntarget = \""
+.Ltoml_lib:     .asciz "\n[lib]\nentry = \"src/main.lm\"\n"
 .Ltoml_p3:      .asciz "\"\nmulticore = true\n\n# [dependencies.native]\n# libs = [\"m\"]\n# paths = [\"./libs\"]\n"
 
 .Lgi_body:      .asciz "build/\n*.o\n*.bin\n*.efi\n*.uf2\n"

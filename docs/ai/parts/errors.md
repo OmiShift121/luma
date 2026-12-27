@@ -21,7 +21,7 @@ Every Luma compiler error prints:
 | `E0302` | Resolution | Undeclared function | Define `function <name>(...)` or fix typo |
 | `E0303` | Call | Wrong number of arguments to function | Match parameter count of target function |
 | `E0304` | Call | Function needs more than 6 argument registers (a slice parameter uses 2) | Use fewer parameters |
-| `E0305` | Modules | Imported file cannot be read (the resolved path is shown) | Fix the path; it is relative to the importing file |
+| `E0305` | Modules | Cannot open an import or resolve a local package | Check the source path, dependency name and library entry. File paths start at the importer. Package paths start at the declaring manifest. |
 | `E0306` | Modules | Imported function does not exist in that file, or is not `export function` | Fix the name or add `export` to the definition |
 | `E0401` | Types | Type mismatch: assignment, operator operands of different types, call argument, return, invalid cast, negating an unsigned value, `str` comparison, array element/length/slice argument mismatch | Make types match or convert with `as` |
 | `E0402` | Types | Integer literal does not fit the expected type (e.g. `const a: u8 = 300;`) | Use a wider type; check `T.MIN` / `T.MAX` |

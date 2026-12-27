@@ -57,6 +57,7 @@ ASM_COMMON_SRCS := \
 	compiler/backend/formats/pe32plus.s \
 	compiler/backend/formats/pe32.s \
 	compiler/project/project.s \
+	compiler/project/packages.s \
 	compiler/project/fmt.s \
 	compiler/project/lsp.s
 

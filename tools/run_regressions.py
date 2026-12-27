@@ -84,6 +84,10 @@ def main():
                                check=True, timeout=90)
                 passed += 1
                 print("PASS build output aliases")
+                subprocess.run([sys.executable, ROOT / "tests/cli/packages.py", build[0]],
+                               check=True, timeout=90)
+                passed += 1
+                print("PASS local package workflow")
             check_new_project(build[0], Path(tmp))
             passed += 1
             print("PASS new project, native builds, run and test discovery")
