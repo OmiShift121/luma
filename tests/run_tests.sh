@@ -3216,11 +3216,13 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
 fi
 
 # v0.10 Built-in Language Server Protocol (`luma lsp`) integration test
-if python3 tests/cli/lsp_test.py "$LUMA" >/dev/null; then
-    ok "LSP protocol, open documents and UTF-16 positions"
-else
-    fail "Built-in Language Server (luma lsp) test failed"
-fi
+for test in lsp_test lsp_completion_test; do
+    if timeout 30s python3 -B "$ROOT/tests/cli/$test.py" "$LUMA"; then
+        ok "luma lsp: $test"
+    else
+        fail "luma lsp: $test"
+    fi
+done
 
 # Functional programming compile-time memory safety & formatter checks
 FP_OK=1

@@ -127,7 +127,8 @@ def check_documents(proc, root):
         dot = prefix + 'const s = "hello"; println(s.len());'
         update("didChange", a, dot, raw=raw)
         labels = {item["label"] for item in request("completion", a, units(dot[:dot.index("len")]))}
-        assert {"push", "pop", "map"}.issubset(labels), labels
+        assert {"len", "trim", "split"}.issubset(labels), labels
+        assert labels.isdisjoint({"push", "pop", "map"}), labels
         bad = prefix + "println(missing);"
         errors = update("didChange", a, bad, raw=raw)
         start = units(prefix + "println(")
@@ -354,7 +355,8 @@ def main() -> None:
             })
             dot_comp = recv_msg(proc)["result"]
             dot_labels = {c["label"] for c in dot_comp}
-            assert {"push", "pop", "map", "filter", "x", "y"}.issubset(dot_labels), f"bad dot comp: {dot_labels}"
+            assert {"push", "pop", "map", "filter"}.issubset(dot_labels), f"bad dot comp: {dot_labels}"
+            assert dot_labels.isdisjoint({"x", "y", "trim", "unwrapOr"}), dot_labels
 
             # 9. Formatting
             send_msg(proc, {
