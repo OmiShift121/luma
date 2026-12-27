@@ -203,7 +203,7 @@ pe32plus_emit:
 #   Section 3 (.reloc): RVA reloc_rva, R|Discardable — empty base relocation block (ASLR-safe)
 # ==============================================================================
 .equ PE_IDATA_RAW_SIZE, 0x800   # space for the fixed runtime imports
-.equ PE_FIXED_SLOTS,    48      # 0..29 kernel32, 32..43 ws2_32, plus terminators
+.equ PE_FIXED_SLOTS,    48      # 0..31 kernel32, 33..44 ws2_32, plus terminators
 .equ PE_DESC_SIZE,      20
 .equ PE_NET_BITS, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
 
@@ -472,11 +472,11 @@ pe32plus_win64_emit:
     mov dword ptr [r12 + 0xD0], ecx
     mov rdx, qword ptr [rip + g_used_helpers]
     mov ecx, 40                             # 2 descriptors (kernel32.dll + null)
-    mov r8d, 248                            # IAT size (31 * 8)
+    mov r8d, (WIN_IAT_K32_WIN64_CNT + 1) * 8
     test rdx, PE_NET_BITS
     jz 3f
     mov ecx, 60                             # 3 descriptors (kernel32.dll + ws2_32.dll + null)
-    mov r8d, 360                            # IAT size (45 * 8)
+    mov r8d, (WIN_IAT_WSA_STARTUP + WIN_IAT_WS2_COUNT + 1) * 8
 3:  add ecx, dword ptr [rip + pe_desc_bytes]
     mov dword ptr [r12 + 0xD4], ecx
     mov edx, dword ptr [rip + pe_slot_bytes]
@@ -732,6 +732,8 @@ SEC_RODATA
 .Lpe_fn_27:     .asciz "GetExitCodeProcess"
 .Lpe_fn_28:     .asciz "CreatePipe"
 .Lpe_fn_29:     .asciz "SetHandleInformation"
+.Lpe_fn_30:     .asciz "GetCommandLineW"
+.Lpe_fn_31:     .asciz "WideCharToMultiByte"
 .Lpe_ws2_dll:   .asciz "ws2_32.dll"
 .Lpe_ws_0:      .asciz "WSAStartup"
 .Lpe_ws_1:      .asciz "socket"
@@ -756,7 +758,7 @@ SEC_RELRO
     .quad .Lpe_fn_16, .Lpe_fn_17, .Lpe_fn_18, .Lpe_fn_19
     .quad .Lpe_fn_20, .Lpe_fn_21, .Lpe_fn_22, .Lpe_fn_23
     .quad .Lpe_fn_24, .Lpe_fn_25, .Lpe_fn_26, .Lpe_fn_27
-    .quad .Lpe_fn_28, .Lpe_fn_29
+    .quad .Lpe_fn_28, .Lpe_fn_29, .Lpe_fn_30, .Lpe_fn_31
 .Lpe_ws2_names:
     .quad .Lpe_ws_0, .Lpe_ws_1, .Lpe_ws_2, .Lpe_ws_3
     .quad .Lpe_ws_4, .Lpe_ws_5, .Lpe_ws_6, .Lpe_ws_7

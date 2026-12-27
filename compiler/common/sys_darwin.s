@@ -497,8 +497,10 @@ run_elf_in_memory:
     lea rdi, [rbp - 96]
     mov qword ptr [rbp - 112], rdi
     mov qword ptr [rbp - 104], 0
-    lea rsi, [rbp - 112]
-    mov rdx, qword ptr [rip + g_envp]
+    mov rsi, qword ptr [rip + g_run_argv]
+    test rsi, rsi; jnz 3f
+    lea rsi, [rbp - 112]    # isolated test runner
+3:  mov rdx, qword ptr [rip + g_envp]
     call _execve
     mov edi, 127
     call sys_exit
@@ -609,10 +611,8 @@ sys_spawn_path:
     test eax, eax
     js 8f
     jnz 1f
-    mov qword ptr [rbp - 24], r12
-    mov qword ptr [rbp - 16], 0
     mov rdi, r12
-    lea rsi, [rbp - 24]
+    mov rsi, qword ptr [rip + g_run_argv]
     call _execvp
     mov edi, 127
     call sys_exit

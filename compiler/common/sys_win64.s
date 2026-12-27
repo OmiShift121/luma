@@ -1,5 +1,5 @@
-# compiler/common/sys_win64.s - Pure x86_64 ASM Windows Host Layer (kernel32.dll only, zero C/libc)
-# Bridges the Luma pure-ASM compiler's internal System V x86_64 calls to Win32 kernel32.dll APIs
+# compiler/common/sys_win64.s - Windows x64 host functions
+# Bridges the compiler's internal System V x86_64 calls to Win32 kernel32.dll APIs
 # using Microsoft x64 ABI (rcx, rdx, r8, r9, 32-byte shadow space, 16-byte stack alignment).
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
@@ -8,7 +8,6 @@
 .equ W64_UTF8_BYTES,    W64_WCHARS * 3
 .equ W64_CP_UTF8,       65001
 .equ W64_MAX_FDS,       64
-.equ W64_MAX_ARGV,      128
 .equ W64_STD_IN,        -10
 .equ W64_STD_OUT,       -11
 .equ W64_STD_ERR,       -12
@@ -24,7 +23,9 @@
 SEC_BSS
 .p2align 3
 w64_fds:        .space W64_MAX_FDS * 8      # fd 3..63 -> Win32 HANDLE
-w64_argv:       .space W64_MAX_ARGV * 8     # parsed argv pointers
+w64_argv:       .space WIN_ARGS_SLOTS * 8
+w64_original:   .space WIN_ARGS_SLOTS * 8   # token starts before unquoting
+w64_app:        .space W64_WCHARS * 2       # explicit executable for CreateProcessW
 w64_argbuf:     .space W64_UTF8_BYTES       # tokenized command-line strings
 w64_rawargs:    .space W64_UTF8_BYTES
 w64_wide:       .space W64_WCHARS * 2       # path scratch, used synchronously
@@ -54,37 +55,11 @@ main:
     test eax, eax; jz .Lw64_bad_args
     lea rsi, [rip + w64_rawargs]
     lea rdi, [rip + w64_argbuf]             # dst
-    lea r8,  [rip + w64_argv]               # argv[]
-    xor r9d, r9d                            # argc = 0
-.Lw64_skip:
-    movzx eax, byte ptr [rsi]
-    test al, al; jz .Lw64_args_done
-    cmp al, 32; je 1f
-    cmp al, 9;  jne .Lw64_tok
-1:  inc rsi; jmp .Lw64_skip
-.Lw64_tok:
-    cmp r9d, W64_MAX_ARGV - 1; jae .Lw64_bad_args
-    mov qword ptr [r8 + r9 * 8], rdi
-    inc r9d
-    xor edx, edx                            # in_quote = 0
-.Lw64_ch:
-    movzx eax, byte ptr [rsi]
-    test al, al; jz .Lw64_tok_end
-    cmp al, 34; jne 2f                      # '"'
-    xor edx, 1; inc rsi; jmp .Lw64_ch
-2:  test edx, edx; jnz 3f
-    cmp al, 32; je .Lw64_tok_end
-    cmp al, 9;  je .Lw64_tok_end
-3:  mov byte ptr [rdi], al
-    inc rdi; inc rsi; jmp .Lw64_ch
-.Lw64_tok_end:
-    mov byte ptr [rdi], 0
-    inc rdi
-    jmp .Lw64_skip
-.Lw64_args_done:
-    mov qword ptr [r8 + r9 * 8], 0
-    mov rdi, r9                             # argc (SysV rdi)
-    mov rsi, r8                             # argv (SysV rsi)
+    lea r8, [rip + w64_argv]
+    lea r9, [rip + w64_original]
+    call win64_split_args
+    mov rdi, rax
+    lea rsi, [rip + w64_argv]
     lea rdx, [rip + w64_null_env]           # envp (SysV rdx)
     jmp luma_entry
 .Lw64_bad_args:
@@ -502,11 +477,12 @@ write_entire_file:
     pop r14; pop r13; pop r12; pop rbx
     leave; ret
 
-# Internal helper: w64_exec_cmdline(rdi=cmdline_cstr) -> rax (exit code or -1)
+# w64_exec_cmdline(rdi=UTF-8 command, rsi=wide application path or NULL)
 w64_exec_cmdline:
     push rbp; mov rbp, rsp
     push rbx; push r12
     sub rsp, 256; and rsp, -16
+    mov qword ptr [rbp - 192], rsi
     # STARTUPINFOW (104 bytes) at [rbp-144], PROCESS_INFORMATION (24 bytes) at [rbp-176]
     mov r12, rdi
     lea rdi, [rbp - 176]; mov esi, 160; call mem_zero
@@ -515,7 +491,7 @@ w64_exec_cmdline:
     call w64_path
     test eax, eax; jz 9f
     mov rdx, rcx                            # writable lpCommandLine
-    xor ecx, ecx                            # lpApplicationName = NULL
+    mov rcx, qword ptr [rbp - 192]          # lpApplicationName
     xor r8d, r8d; xor r9d, r9d
     mov qword ptr [rsp + 32], 1             # bInheritHandles = TRUE
     mov qword ptr [rsp + 40], 0             # dwCreationFlags
@@ -572,15 +548,48 @@ run_elf_in_memory:
     lea rdi, [rip + w64_temp]; mov rsi, r12; mov rdx, r13; mov ecx, 0755
     call write_entire_file
     test rax, rax; js 9f
-    # Quote path so %TEMP% paths containing spaces work with CreateProcessW
-    lea rdi, [rip + w64_temp]; call cstr_len
-    mov byte ptr [rip + w64_quoted], 34            # '"'
-    lea rdi, [rip + w64_quoted + 1]; lea rsi, [rip + w64_temp]; mov rdx, rax
-    push rax; call mem_copy; pop rax
+    # Give CreateProcessW the actual executable independently of argv[0].
+    # Reuse the caller's raw tail to preserve quotes, spaces and empty args.
+    lea rdi, [rip + w64_temp]
+    call w64_path
+    test eax, eax; jz .Lwrun_failed
+    mov rsi, rcx
+    mov ecx, eax
+    lea rdi, [rip + w64_app]
+    rep movsw
+    mov rbx, qword ptr [rip + g_run_argv]
+    lea rsi, [rip + w64_temp]
+    test rbx, rbx; jz 3f
+    mov rsi, qword ptr [rbx]
+3:  lea rdi, [rip + w64_quoted]
+    mov al, 34; stosb
+4:  lodsb
+    test al, al; jz 5f
+    stosb
+    jmp 4b
+5:  mov al, 34; stosb
+    test rbx, rbx; jz .Lwrun_launch
+    lea rcx, [rip + w64_argv]
+    sub rbx, rcx
+    lea rcx, [rip + w64_original]
+    mov rsi, qword ptr [rcx + rbx + 8]
+    test rsi, rsi; jz .Lwrun_launch
+    mov al, 32; stosb
+    lea rcx, [rip + w64_quoted + W64_UTF8_BYTES + 1]
+6:  cmp rdi, rcx; jae .Lwrun_failed
+    lodsb
+    test al, al; jz .Lwrun_launch
+    stosb
+    jmp 6b
+.Lwrun_failed:
+    mov rax, -1
+    jmp .Lwrun_clean
+.Lwrun_launch:
+    mov byte ptr [rdi], 0
     lea rdi, [rip + w64_quoted]
-    mov byte ptr [rdi + rax + 1], 34      # '"'
-    mov byte ptr [rdi + rax + 2], 0
+    lea rsi, [rip + w64_app]
     call w64_exec_cmdline
+.Lwrun_clean:
     mov rbx, rax
     lea rdi, [rip + w64_temp]; call sys_unlink
     mov rax, rbx; jmp 8f
@@ -591,6 +600,7 @@ run_elf_in_memory:
 
 .global sys_spawn_path
 sys_spawn_path:
+    xor esi, esi
     jmp w64_exec_cmdline
 
 .global sys_spawn_cc
@@ -640,6 +650,7 @@ sys_spawn_cc:
 .Lwcc_run:
     mov byte ptr [r13], 0
     lea rdi, [rip + w64_cmdbuf]
+    xor esi, esi
     call w64_exec_cmdline
     jmp .Lwcc_done
 .Lwcc_fail:

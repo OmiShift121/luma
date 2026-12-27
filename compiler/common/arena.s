@@ -95,7 +95,7 @@ g_used_helpers: .quad 0
 .global g_used_helpers2
 g_used_helpers2:.quad 0
 .global g_os_used
-g_os_used:      .quad 0     # 1 when os.argc/arg/env/exec is referenced (saves argv/envp at _start)
+g_os_used:      .quad 0     # bit 0 for environment/exec, bit 1 for program arguments
 .global g_helper_offs
 g_helper_offs:  .space 1024 # 128 x qword code offsets for emitted helpers
 .global g_cur_fn_tok

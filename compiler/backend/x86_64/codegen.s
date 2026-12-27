@@ -12137,6 +12137,19 @@ cg_copy_abi_param:
     pop rbx
     ret
 
+# macOS LC_MAIN and a Linux C runtime both pass argc, argv and envp
+# in rdi, rsi and rdx. Zero-extend argc from the C int argument.
+cg_save_main_args:
+    push r13
+    mov r13, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lrt_os_save_mac_start]
+    mov esi, .Lrt_os_save_mac_end - .Lrt_os_save_mac_start
+    call emit_bytes
+    lea edi, [r13 + .Losm_bss - .Lrt_os_save_mac_start + 3]
+    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    pop r13
+    ret
+
 # x86_64_codegen() -> rax (0 ok, -1 err)
 .global x86_64_codegen
 x86_64_codegen:
@@ -12166,7 +12179,12 @@ x86_64_codegen:
 
     # Relocatable object targets (--obj / --target linux-kernel) emit no _start and don't require main()
     cmp qword ptr [rip + g_target], TARGET_OBJ
+    jne 1f
+    cmp qword ptr [rip + g_os_used], 0
     je .Lcg_emit_fns
+    mov qword ptr [rip + g_bss_size], 64
+    jmp .Lcg_emit_fns
+1:
     cmp qword ptr [rip + g_target], TARGET_KERNEL
     je .Lcg_emit_fns
 
@@ -12209,13 +12227,7 @@ x86_64_codegen:
     mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     jmp .Lcg_skip_os_save
 .Lcg_os_save_mac:
-    # macOS LC_MAIN passes rdi=argc, rsi=argv, rdx=envp
-    mov r13, qword ptr [rip + g_code_len]
-    lea rdi, [rip + .Lrt_os_save_mac_start]
-    mov esi, .Lrt_os_save_mac_end - .Lrt_os_save_mac_start
-    call emit_bytes
-    lea edi, [r13 + .Losm_bss - .Lrt_os_save_mac_start + 3]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    call cg_save_main_args
 .Lcg_skip_os_save:
 
     # macOS LC_MAIN enters via dyld call (rsp % 16 == 8); align stack before calling main
@@ -12305,6 +12317,15 @@ x86_64_codegen:
     # Windows x64 entry: sub rsp, 40 (16B align + 32B shadow) -> call main -> ExitProcess(rc)
     mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8
     mov edi, 0xEC; call emit_u8; mov edi, 40; call emit_u8
+    test qword ptr [rip + g_os_used], 2
+    jz .Lcg_win_call
+    mov qword ptr [rip + g_bss_size], WIN_ARGS_TEXT + WIN_ARGS_BYTES
+    mov r13, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lwin_save_begin]; mov esi, .Lwin_save_end - .Lwin_save_begin; call emit_bytes
+    lea edi, [r13 + .Lwin_argv_base - .Lwin_save_begin + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwin_get_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_CMD_LINE_W; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwin_utf8_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
+.Lcg_win_call:
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
@@ -13183,7 +13204,6 @@ x86_64_codegen:
     bt rbx, HELPER_FS_READ_FILE; jc 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     jne 2f
-    bt rbx, HELPER_OS_ARG;       jc 1f
     bt rbx, HELPER_OS_ENV;       jnc 2f
 1:  bts rbx, HELPER_STR_ALLOC
 2:  bt rbx, HELPER_STR_SLICE;    jc 3f
@@ -13454,29 +13474,16 @@ x86_64_codegen:
     jnc .Lcg_fo_ag
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARGC * 8], r13
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
-    je .Lcg_fo_ac_win
     lea rdi, [rip + .Lpos_os_ac_start]; mov esi, .Lpos_os_ac_end - .Lpos_os_ac_start; call emit_bytes
     lea edi, [r13 + .Lpoac_bss - .Lpos_os_ac_start + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
-    jmp .Lcg_fo_ag
-.Lcg_fo_ac_win:
-    lea rdi, [rip + .Lwin_os_ac_start]; mov esi, .Lwin_os_ac_end - .Lwin_os_ac_start; call emit_bytes
-    lea edi, [r13 + .Lwoac_p_gcl - .Lwin_os_ac_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_CMD_LINE_A; xor ecx, ecx; call patch_add
 
 .Lcg_fo_ag:
     bt rbx, HELPER_OS_ARG
     jnc .Lcg_fo_ev
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARG * 8], r13
-    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
-    je .Lcg_fo_ag_win
     lea rdi, [rip + .Lpos_os_ag_start]; mov esi, .Lpos_os_ag_end - .Lpos_os_ag_start; call emit_bytes
     lea edi, [r13 + .Lpoag_bss - .Lpos_os_ag_start + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
-    jmp .Lcg_fo_ev
-.Lcg_fo_ag_win:
-    lea rdi, [rip + .Lwin_os_ag_start]; mov esi, .Lwin_os_ag_end - .Lwin_os_ag_start; call emit_bytes
-    lea edi, [r13 + .Lwoag_p_gcl - .Lwin_os_ag_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_CMD_LINE_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoag_p_al - .Lwin_os_ag_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
 
 .Lcg_fo_ev:
     bt rbx, HELPER_OS_ENV
@@ -14469,6 +14476,18 @@ cg_emit_fn:
     mov rax, qword ptr [rip + g_code_len]
     mov dword ptr [r12 + FN_OFF_CODE_OFF], eax
 
+    # A linked program enters main through the system startup code.
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    jne 1f
+    cmp qword ptr [rip + g_os_used], 0
+    je 1f
+    cmp dword ptr [r12 + FN_OFF_NAME_LEN], 4
+    jne 1f
+    mov rax, qword ptr [r12 + FN_OFF_NAME_PTR]
+    cmp dword ptr [rax], 0x6e69616d     # main
+    jne 1f
+    call cg_save_main_args
+1:
     # Select register pool based on is_leaf, nparams, and tre_kind
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     movzx r14d, byte ptr [r12 + FN_OFF_IS_LEAF]
@@ -26228,6 +26247,7 @@ cg_patch_darwin_sys:
 .Lrt_os_save_lin_end:
 
 .Lrt_os_save_mac_start:
+    mov edi, edi
 .Losm_bss:
     lea rax, [rip + 0]
     mov qword ptr [rax], rdi
@@ -27238,137 +27258,100 @@ X64_FS_HELPERS .Lmac, 1
     ret
 .Lwin_fs_rm_end:
 
-# os.argc() on Windows: count whitespace/quoted tokens in GetCommandLineA()
-.Lwin_os_ac_start:
-    push rbp
-    mov rbp, rsp
-    and rsp, -16
-    sub rsp, 32
-    .byte 0xFF, 0x15
+# Windows startup uses the same UTF-8 argv layout as the POSIX helpers.
+# The command line has at most 32767 UTF-16 units plus its terminator.
+.Lwin_save_begin:
+    sub rsp, 64
+.Lwin_argv_base:
+    lea rbx, [rip + 0]
+    .byte 0xff, 0x15
     .long 0
-.Lwoac_p_gcl:
-    mov rsi, rax
-    xor eax, eax
-1:  mov dl, byte ptr [rsi]
-    test dl, dl
-    jz 5f
-    cmp dl, 32
-    je 2f
-    cmp dl, 9
-    je 2f
-    inc rax
-    cmp dl, 34                              # '"'
-    jne 3f
-    inc rsi
-21: mov dl, byte ptr [rsi]
-    test dl, dl
-    jz 5f
-    inc rsi
-    cmp dl, 34
-    jne 21b
-    jmp 1b
-3:  mov dl, byte ptr [rsi]
-    test dl, dl
-    jz 5f
-    cmp dl, 32
-    je 1b
-    cmp dl, 9
-    je 1b
-    inc rsi
-    jmp 3b
-2:  inc rsi
-    jmp 1b
-5:  mov rsp, rbp
-    pop rbp
-    ret
-.Lwin_os_ac_end:
+.Lwin_get_cmd:
+    mov r8, rax
+    mov ecx, 65001
+    xor edx, edx
+    mov r9d, -1
+    lea rdi, [rbx + WIN_ARGS_TEXT]
+    mov qword ptr [rsp + 32], rdi
+    mov qword ptr [rsp + 40], WIN_ARGS_BYTES
+    mov qword ptr [rsp + 48], 0
+    mov qword ptr [rsp + 56], 0
+    .byte 0xff, 0x15
+    .long 0
+.Lwin_utf8_cmd:
+    add rsp, 64
+    test eax, eax; jz .Lwin_save_end
+    mov rsi, rdi
+    lea r8, [rbx + 64]
+    mov qword ptr [rbx + 8], r8
+    xor r9d, r9d
+    call .Lwin_split
+    mov qword ptr [rbx], rax
+    jmp .Lwin_save_end
 
-# os.arg(rdi=index, rsi=out_opt) on Windows: extract token index from GetCommandLineA()
-.Lwin_os_ag_start:
-    push rbp
-    mov rbp, rsp
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov r12, rdi                            # target index
-    mov r13, rsi                            # out_opt
-    and rsp, -16
-    sub rsp, 32
-    test r12, r12
-    js 8f
-    .byte 0xFF, 0x15
-    .long 0
-.Lwoag_p_gcl:
-    mov rbx, rax
-    xor ecx, ecx                            # cur index
-1:  mov dl, byte ptr [rbx]
-    test dl, dl
-    jz 8f
-    cmp dl, 32
-    je 2f
-    cmp dl, 9
-    je 2f
-    xor r8d, r8d                            # quoted flag
-    cmp dl, 34
-    jne 3f
-    mov r8d, 1
-    inc rbx
-3:  mov r14, rbx                            # token start
-4:  mov dl, byte ptr [rbx]
-    test dl, dl
-    jz 5f
-    test r8d, r8d
-    jz 41f
-    cmp dl, 34
-    je 5f
-    inc rbx
-    jmp 4b
-41: cmp dl, 32
-    je 5f
-    cmp dl, 9
-    je 5f
-    inc rbx
-    jmp 4b
-5:  cmp rcx, r12
-    je 6f
-    test r8d, r8d
-    jz 51f
-    cmp byte ptr [rbx], 34
-    jne 51f
-    inc rbx
-51: inc rcx
-    jmp 1b
-2:  inc rbx
-    jmp 1b
-6:  mov rcx, rbx
-    sub rcx, r14                            # token len
-    lea rdi, [rcx + 1]
-    push rcx
-    .byte 0xE8
-    .long 0
-.Lwoag_p_al:
-    pop rcx
-    mov rdi, rax
-    mov rsi, r14
-    push rax
-    rep movsb
+# Shared by the compiler host and generated x64 programs. rsi = command
+# line, rdi = decoded buffer (may alias rsi), r8 = argument pointers,
+# r9 = optional original token starts. Return the number of arguments.
+# Only backslashes immediately before a quote are special. Pairs yield
+# literal slashes, and a remaining odd slash escapes the quote.
+.global win64_split_args
+win64_split_args:
+.Lwin_split:
+    xor r10d, r10d
+.Lwa_skip:
+    mov al, byte ptr [rsi]
+    test al, al; jz .Lwa_done
+    cmp al, 32; je 1f
+    cmp al, 9; jne .Lwa_start
+1:  inc rsi; jmp .Lwa_skip
+.Lwa_start:
+    mov qword ptr [r8 + r10 * 8], rdi
+    test r9, r9; jz 1f
+    mov qword ptr [r9 + r10 * 8], rsi
+1:  inc r10d
+    xor edx, edx
+.Lwa_next:
+    mov al, byte ptr [rsi]
+    test al, al; jz .Lwa_last
+    cmp al, 92; je .Lwa_slashes
+    cmp al, 34; je .Lwa_quote
+    test edx, edx; jnz .Lwa_copy
+    cmp al, 32; je .Lwa_end
+    cmp al, 9; je .Lwa_end
+.Lwa_copy:
+    movsb
+    jmp .Lwa_next
+.Lwa_slashes:
+    mov rcx, rsi
+1:  inc rsi
+    cmp byte ptr [rsi], 92; je 1b
+    sub rcx, rsi
+    neg rcx
+    cmp byte ptr [rsi], 34; jne 2f
+    shr rcx, 1
+    rep stosb
+    jc .Lwa_copy
+    jmp .Lwa_quote
+2:  rep stosb
+    jmp .Lwa_next
+.Lwa_quote:
+    inc rsi
+    test edx, edx; jz 1f
+    cmp byte ptr [rsi], 34; je .Lwa_copy
+1:  xor edx, 1
+    jmp .Lwa_next
+.Lwa_end:
+    inc rsi
+    xor eax, eax
+    stosb
+    jmp .Lwa_skip
+.Lwa_last:
     mov byte ptr [rdi], 0
-    pop rax
-    mov qword ptr [r13], 1
-    mov qword ptr [r13 + 8], rax
-    jmp 9f
-8:  mov qword ptr [r13], 0
-    mov qword ptr [r13 + 8], 0
-9:  mov rax, r13
-    lea rsp, [rbp - 32]
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    pop rbp
+.Lwa_done:
+    mov qword ptr [r8 + r10 * 8], 0
+    mov eax, r10d
     ret
-.Lwin_os_ag_end:
+.Lwin_save_end:
 
 # os.env(rdi=name, rsi=out_opt) on Windows: GetEnvironmentVariableA
 .Lwin_os_ev_start:

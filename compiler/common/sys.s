@@ -368,7 +368,10 @@ run_elf_in_memory:
 
     mov rdi, rbx            # dirfd = memfd
     lea rsi, [rip + .Lempty_str]
-    lea rdx, [rbp - 32]     # argv
+    mov rdx, qword ptr [rip + g_run_argv]
+    test rdx, rdx; jnz 1f
+    lea rdx, [rbp - 32]     # isolated test runner
+1:
     mov r10, qword ptr [rip + g_envp]
     mov r8d, AT_EMPTY_PATH
     mov eax, SYS_EXECVEAT
@@ -579,10 +582,8 @@ sys_spawn_path:
     test rax, rax
     js .Lsp_err
     jnz .Lsp_parent
-    mov qword ptr [rbp - 24], r12
-    mov qword ptr [rbp - 16], 0
     mov rdi, r12
-    lea rsi, [rbp - 24]
+    mov rsi, qword ptr [rip + g_run_argv]
     mov rdx, qword ptr [rip + g_envp]
     mov eax, SYS_EXECVE
     syscall

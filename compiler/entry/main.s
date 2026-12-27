@@ -1,6 +1,6 @@
-# compiler/entry/main.s - Pure-ASM Luma CLI Entrypoint (_start, Zero libc)
+# compiler/entry/main.s - Luma command-line driver
 # Supports both workflows:
-#   1. Direct script mode (Python/Node style):  luma <file.lm> [--single-core]
+#   1. Direct script mode (Python/Node style):  luma <file.lm> [flags] [--] [args...]
 #   2. Cargo-style project mode:                luma new | build | run | check
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
@@ -14,6 +14,9 @@ SEC_BSS
 m_argc:         .quad 0
 m_argv:         .quad 0
 m_in_file:      .quad 0
+m_is_run:       .quad 0
+.global g_run_argv
+g_run_argv:     .quad 0      # borrowed tail of m_argv, starting with the source path
 m_out_file:     .quad 0
 m_link_count:   .quad 0
 m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
@@ -86,6 +89,7 @@ luma_entry:
     call sys_exit
 
 .Lrun_file:
+    mov qword ptr [rip + m_is_run], 1
     # Direct Python/Node-style execution: `luma <file.lm> [flags]`
     mov edi, 1
     call parse_common_flags
@@ -310,6 +314,7 @@ luma_entry:
 
 # --- `luma run [flags] [file.lm]` ---
 .Lcmd_run:
+    mov qword ptr [rip + m_is_run], 1
     mov edi, 2
     call parse_common_flags
     call do_run_mode
@@ -745,7 +750,13 @@ parse_common_flags:
     jae .Lpcf_done
     mov rbx, qword ptr [r13 + r12 * 8]
 
-    mov rdi, rbx; lea rsi, [rip + .Lf_release]; call cstr_eq; test eax, eax; jnz .Lpcf_rel
+    cmp qword ptr [rip + m_is_run], 0; je 1f
+    cmp byte ptr [rbx], 45; jne 1f
+    cmp byte ptr [rbx + 1], 45; jne 1f
+    cmp byte ptr [rbx + 2], 0; jne 1f
+    inc r12                                # explicit end of compiler options
+    jmp .Lpcf_done
+1:  mov rdi, rbx; lea rsi, [rip + .Lf_release]; call cstr_eq; test eax, eax; jnz .Lpcf_rel
     mov rdi, rbx; lea rsi, [rip + .Lf_sc];      call cstr_eq; test eax, eax; jnz .Lpcf_sc
     mov rdi, rbx; lea rsi, [rip + .Lf_tcp_spin]; call cstr_eq; test eax, eax; jnz .Lpcf_tcp_spin
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
@@ -770,9 +781,15 @@ parse_common_flags:
     cmp byte ptr [rbx + 3], ','
     je .Lpcf_link_options
 2:  cmp byte ptr [rbx + 1], 0
-    jne .Lpcf_bad_flag
+    je 1f
+    cmp qword ptr [rip + m_in_file], 0; je .Lpcf_bad_flag
+    cmp qword ptr [rip + m_is_run], 0; je .Lpcf_bad_flag
+    jmp .Lpcf_done
 1:  cmp qword ptr [rip + m_in_file], 0
-    jne .Lpcf_two_files
+    je 2f
+    cmp qword ptr [rip + m_is_run], 0; je .Lpcf_two_files
+    jmp .Lpcf_done
+2:
     mov qword ptr [rip + m_in_file], rbx
     jmp .Lpcf_next
 
@@ -894,6 +911,12 @@ parse_common_flags:
     inc r12
     jmp .Lpcf_loop
 .Lpcf_done:
+    # The slot before the program arguments is no longer needed by the CLI.
+    # Keep the original NULL terminator, including when no arguments follow.
+    cmp qword ptr [rip + m_is_run], 0; je 3f
+    lea rax, [r13 + r12 * 8 - 8]
+    mov qword ptr [rip + g_run_argv], rax
+3:
     cmp qword ptr [rip + m_build_obj], 0
     je 1f
     cmp qword ptr [rip + m_build_lib], 0
@@ -1189,6 +1212,9 @@ do_run_mode:
     test eax, eax
     jnz .Ldrm_err
     call require_runnable_target
+    mov rax, qword ptr [rip + g_run_argv]
+    mov rcx, qword ptr [rip + m_in_file]
+    mov qword ptr [rax], rcx
     cmp qword ptr [rip + m_native_link], 0
     jne .Ldrm_linked
     mov rdi, qword ptr [rip + g_out_buf]
@@ -1472,7 +1498,7 @@ SEC_RODATA
 .Lhelp_text:
     .ascii "Luma is a small, memory-safe systems language with a compiler written in x86_64 assembly.\n\n"
     .ascii "Usage:\n"
-    .ascii "    luma <file.lm> [--single-core]   run a file directly\n"
+    .ascii "    luma <file.lm> [flags] [--] [args...]   run a file directly\n"
     .ascii "    luma <command> [arguments]\n\n"
     .ascii "Commands:\n"
     .ascii "    new        create a new project\n"
@@ -1516,8 +1542,8 @@ SEC_RODATA
     .asciz "    -j 1                 same as --single-core\n"
 
 .Lhelp_run:
-    .ascii "Usage: luma run [options] [FILE]\n\n"
-    .ascii "Compile FILE, or the project in the current directory, and run it.\n"
+    .ascii "Usage: luma run [options] [FILE] [-- ARGS...]\n\n"
+    .ascii "Compile FILE or the current project. Use -- to pass arguments verbatim.\nExample: luma run -- 8080\n"
     .ascii "`luma FILE` does the same.\n\n"
     .ascii "Options:\n"
     .ascii "    --release            same code as `luma build --release`\n"

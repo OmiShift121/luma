@@ -1976,7 +1976,8 @@ for idx, path in enumerate(sys.argv[1:]):
     orig_ft, _, _, name_rva, ft = struct.unpack_from("<IIIII", data, idt)
     assert ft == iat_rva and data[r2o(name_rva):].startswith(b"kernel32.dll\0")
     slots = {}
-    for i, fn in enumerate(expected):
+    wide = ["GetCommandLineW", "WideCharToMultiByte"]
+    for i, fn in [*enumerate(expected), *enumerate(wide, 30)]:
         iv = struct.unpack_from("<Q", data, r2o(orig_ft) + i * 8)[0]
         assert iv == struct.unpack_from("<Q", data, r2o(ft) + i * 8)[0]
         assert data[r2o(iv) + 2:].startswith(fn.encode() + b"\0")
@@ -1991,7 +1992,7 @@ for idx, path in enumerate(sys.argv[1:]):
     assert "ExitProcess" in called and "WriteFile" in called
     if idx == 1:
         # Returned strings grow past the initial slab through the platform allocator.
-        assert called == set(expected), f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
+        assert called == (set(expected) - {"GetCommandLineA"}) | set(wide), f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
     elif idx == 2:
         assert "VirtualAlloc" in called and "VirtualFree" in called, f"missing VirtualAlloc/VirtualFree: {sorted(called)}"
 PY
@@ -3221,7 +3222,13 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
     fi
 fi
 
-# v0.10 Built-in Language Server Protocol (`luma lsp`) integration test
+# Full compiler CLI tests
+if python3 "$ROOT/tests/cli/script_args.py" "$LUMA"; then
+    ok "Direct scripts and luma run preserve program arguments"
+else
+    fail "Script argument forwarding"
+fi
+
 for test in lsp_test lsp_completion_test; do
     if timeout 30s python3 -B "$ROOT/tests/cli/$test.py" "$LUMA"; then
         ok "luma lsp: $test"

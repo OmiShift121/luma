@@ -203,7 +203,7 @@ pe32_win32_emit:
     xor r10d, r10d
     mov r11d, PE32_HNT_OFF
 .Lp32_imp_loop:
-    cmp r10d, WIN_IAT_K32_WIN64_CNT
+    cmp r10d, WIN_IAT_PE32_CNT
     jae .Lp32_imp_done
     lea eax, [r8d + r11d]                       # RVA of IMAGE_IMPORT_BY_NAME
     mov dword ptr [rbx + PE32_IAT_OFF + r10 * 4], eax

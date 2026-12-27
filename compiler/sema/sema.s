@@ -6118,7 +6118,7 @@ sema_cache_loop_len:
     jmp .Lse_ret_void
 .Lsbo_argc:
     call .Lsbf_check_hosted
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 2
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 0; jne .Lse_arity_err_bi
     mov eax, TY_I64
@@ -6127,7 +6127,7 @@ sema_cache_loop_len:
 # os.arg(index: i64): str?
 .Lsbo_arg:
     call .Lsbf_check_hosted
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 2
     mov r15d, TY_OPT_BASE + TY_STR
     mov dword ptr [r12 + NODE_OFF_TYPE], r15d
     mov edi, r15d; call sema_alloc_temp_var
@@ -6141,7 +6141,7 @@ sema_cache_loop_len:
 # os.argStr(index: i64): str
 .Lsbo_arg_str:
     call .Lsbf_check_hosted
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 2
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 1; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -6152,7 +6152,7 @@ sema_cache_loop_len:
 # os.env(name: str): str?
 .Lsbo_env:
     call .Lsbf_check_hosted
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 1
     mov r15d, TY_OPT_BASE + TY_STR
     mov dword ptr [r12 + NODE_OFF_TYPE], r15d
     mov edi, r15d; call sema_alloc_temp_var
@@ -6192,7 +6192,7 @@ sema_cache_loop_len:
 # os.exec(cmd: str): i64
 .Lsbo_exec:
     call .Lsbf_check_hosted
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 1
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_STR; call sema_coerce
@@ -6202,7 +6202,7 @@ sema_cache_loop_len:
 
 # os.execOutput(cmd: str): Result<str, i64>
 .Lsbo_exec_out:
-    mov qword ptr [rip + g_os_used], 1
+    or qword ptr [rip + g_os_used], 1
     jmp .Lsbf_read_file
 
 # --- Built-in "uefi" module type checking ---

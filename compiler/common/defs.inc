@@ -517,7 +517,7 @@
 .equ WIN_IAT_VIRTUAL_ALLOC, 13
 .equ WIN_IAT_VIRTUAL_FREE,  14
 .equ WIN_IAT_K32_COUNT,     15   # base kernel32.dll count (used by 32-bit PE32)
-# Extended Win64 kernel32.dll imports (slots 15..29; slots 30..31 NULL)
+# Extended kernel32.dll imports shared with PE32
 .equ WIN_IAT_CREATE_DIR_A,  15
 .equ WIN_IAT_REMOVE_DIR_A,  16
 .equ WIN_IAT_MOVE_FILE_A,   17
@@ -533,20 +533,27 @@
 .equ WIN_IAT_GET_EXIT_CODE, 27
 .equ WIN_IAT_CREATE_PIPE,   28
 .equ WIN_IAT_SET_HANDLE_INF,29
-.equ WIN_IAT_K32_WIN64_CNT, 30
-# Slots 32..43 are ws2_32.dll (emitted when "net" is used; slot 44 NULL)
-.equ WIN_IAT_WSA_STARTUP,   32
-.equ WIN_IAT_SOCKET,        33
-.equ WIN_IAT_BIND,          34
-.equ WIN_IAT_LISTEN,        35
-.equ WIN_IAT_ACCEPT,        36
-.equ WIN_IAT_CONNECT,       37
-.equ WIN_IAT_SEND,          38
-.equ WIN_IAT_RECV,          39
-.equ WIN_IAT_CLOSESOCKET,   40
-.equ WIN_IAT_SENDTO,        41
-.equ WIN_IAT_RECVFROM,      42
-.equ WIN_IAT_SETSOCKOPT,    43
+.equ WIN_IAT_PE32_CNT,      30
+.equ WIN_IAT_GET_CMD_LINE_W,30
+.equ WIN_IAT_WIDE_TO_UTF8,  31
+.equ WIN_IAT_K32_WIN64_CNT, 32
+# The maximum number of tokens is reached with alternating letters and spaces.
+.equ WIN_ARGS_SLOTS,        16385
+.equ WIN_ARGS_BYTES,        32768 * 3
+.equ WIN_ARGS_TEXT,         64 + WIN_ARGS_SLOTS * 8
+# Slots 33..44 are ws2_32.dll (emitted when "net" is used, slot 45 NULL)
+.equ WIN_IAT_WSA_STARTUP,   33
+.equ WIN_IAT_SOCKET,        34
+.equ WIN_IAT_BIND,          35
+.equ WIN_IAT_LISTEN,        36
+.equ WIN_IAT_ACCEPT,        37
+.equ WIN_IAT_CONNECT,       38
+.equ WIN_IAT_SEND,          39
+.equ WIN_IAT_RECV,          40
+.equ WIN_IAT_CLOSESOCKET,   41
+.equ WIN_IAT_SENDTO,        42
+.equ WIN_IAT_RECVFROM,      43
+.equ WIN_IAT_SETSOCKOPT,    44
 .equ WIN_IAT_WS2_COUNT,     12
 
 # --- UEFI .data Section Offsets (relative to .data start) ---

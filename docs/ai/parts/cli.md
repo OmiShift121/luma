@@ -1,10 +1,26 @@
 # Luma CLI Reference (`docs/ai/parts/cli.md`)
 
-## Direct Script Mode (Python/Node style)
+## Run a script
 ```bash
-luma <file.lm>                       # Compile in memory and run immediately
+luma <file.lm> [args...]             # Compile and run the file
 luma <file.lm> --single-core         # Run with single-core mode forced
 luma <file.lm> --no-overflow-checks  # Opt out of integer overflow traps (wrapping arithmetic)
+```
+
+The full compiler passes the source path as `os.argStr(0)`. The first
+program argument is `os.argStr(1)`. Use `os.argc()` to count both the
+source path and the arguments, or `os.arg(i)` to distinguish an empty
+argument from a missing one.
+
+After the filename, the first positional argument or unrecognized option
+starts the program arguments. A recognized compiler flag like `--release`
+still applies to the compiler until then. Put `--` before a flag you want
+to pass through. For a project without a filename, use `luma run -- ARGS`.
+
+```sh
+luma hello.lm "two words" ""
+luma run --release hello.lm -- --help
+luma run -- 8080
 ```
 
 ## Local packages
@@ -29,7 +45,7 @@ luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
 luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
-luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N] [FILE]
+luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N] [FILE] [-- ARGS...]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
 luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/main.lm
