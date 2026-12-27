@@ -32,7 +32,7 @@ println(greatestCommon(10, 4));
 
 ## Local libraries
 
-With released 0.10.0 binaries, import source by path. With the full compiler built from `main`, `luma install --path ../geometry` in an app records the following entry in its `luma.toml`.
+With the full compiler, `luma install --path ../geometry` in an app records the following entry in its `luma.toml`.
 
 ```toml
 [dependencies]

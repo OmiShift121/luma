@@ -4,7 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-- The full compiler on `main` supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
+- The full compiler supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
 
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - The x86_64 and ARM64 backends retain allocated strings and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
@@ -110,7 +110,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.0)
+## 2. Status (as of v0.10.1)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -139,12 +139,12 @@ function main() {
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
 | | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
 | **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"`/`"sync"` | — |
-| | Build system + VS Code extension | ✅ `luma new/build/run/check/test/fmt/lsp` + [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 | remote registry |
+| | Build system + VS Code extension | ✅ `luma new/install/build/run/check/test/fmt/lsp` + [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 | remote registry |
 | | Formatter (`luma fmt`) | ✅ v0.5.0 (`--check`, `--stdout`, `--stdin`, Format on Save in VS Code) | — |
 | | Test runner (`luma test`) | ✅ v0.5.0 (`@test` / `test_*`, isolated per-test execution, `assert()`) | — |
-| | Built-in LSP (`luma lsp`) | ✅ v0.10.0 added diagnostics, hover, cross-file definitions, symbols, completion and formatting. On `main`, open files have separate buffers and positions use UTF-16. | semantic tokens / rename |
+| | Built-in LSP (`luma lsp`) | ✅ v0.10.0 added diagnostics, hover, cross-file definitions, symbols, completion and formatting. Since v0.10.1, open files have separate buffers and positions use UTF-16. | semantic tokens / rename |
 | | Readable errors | ✅ compile time and runtime (file:line:col; function name with `--release`) | — |
-| **Performance** | Single-core speed vs `gcc -O3` / Rust `-O3` | [Measured results by workload](../../README.md#performance). On `main`, x86_64 byte loops recognize either order of ASCII bounds. | — |
+| **Performance** | Single-core speed vs `gcc -O3` / Rust `-O3` | [Measured results by workload](../../README.md#performance). Since v0.10.1, x86_64 byte loops recognize either order of ASCII bounds. | — |
 | **Targets** | Linux x86_64/ARM64/RISC-V 64 ELF64 & 32-bit x86/ARM32/RISC-V 32 ELF32, signed macOS ARM64/x86_64 Mach-O, Windows x86_64 & ARM64 (`0xAA64`) PE32+ & 32-bit x86 & ARM32 (`0x01C4` Thumb-2) PE32 (`.exe`), ARM Cortex-M Thumb-2 UF2 (`arm-cortex-m`/`pico`), UEFI x86_64 & AArch64 PE32+ (`.efi` + `"uefi"` runtime), 16-bit MBR, `linux-kernel` `.o`, `.so` (`--lib`) | ✅ | — |
 | **Compiler hosts** | The full compiler runs on Linux x86_64, macOS and Windows x64. `make dist-compilers` builds the self-hosted compiler for 12 platforms. | ✅ v0.8.0 | — |
 | | Xtensa, PowerPC, more | ❌ | see section 4 |
@@ -162,7 +162,8 @@ flowchart LR
     F --> G["v0.8 Windows ARM64/ARM32, UEFI Runtime, Extended fs/os & 12 Compiler Hosts (done)"]
     G --> H["v0.9 AVX2/NEON Parity, String Reclamation, Templates, Methods, Generics, Functional Programming, Sync & Epoll (done)"]
     H --> J["v0.10 Vec<Struct>/Struct?, Generic Closures, ARM64 Sync/Epoll & Built-in LSP (done)"]
-    J --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    J --> K["v0.10.1 Editor fixes and local packages (done)"]
+    K --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -180,9 +181,7 @@ flowchart LR
 | **v0.8.0 Windows ARM64/ARM32, UEFI runtime, extended `fs`/`os` & 12 compiler hosts** ✅ released | native Windows ARM64 (`windows-arm64`, PE32+ `0xAA64`, 30 `kernel32.dll` imports, >4 KB stack guard probe) and Windows ARM32 (`windows-arm32`, PE32 `0x01C4` ARMNT 100% Thumb-2, hardware `sdiv`/`mls`, verified live on `qemu-arm`); full `"uefi"` bootloader/runtime APIs for `uefi` x86_64 and `uefi-arm64` (console, GOP framebuffer, FS/volume I/O, memory map, ACPI/SMBIOS, ExitBootServices, timers); extended `"fs"` (`mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) and `"os"` (`pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`); upgraded self-hosted compiler (`compiler_selfhost/`) with 56 KB/64 KB buffers, direct `luma <file.lm>` / `luma run` / `luma new` / `luma build` (`luma.toml`), multi-file builds, bounds-checked arrays/slices, structs, `switch`, `as` casts, strings, `windows-arm64`/`windows-arm32` codegen, Stage-2 -> Stage-3 native bootstrap verification, and all **12** standalone native host binaries (`build/dist/`); Docker wrapper removed; and [`luma-vscode`](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 |
 | **v0.9.0 Concurrency, generics & functional programming** ✅ released | explicit threads/channels/atomics (`"sync"`), non-blocking `epoll`, user-defined monomorphized generics, struct methods/`impl`, template strings, first-class closures/lambdas/pipe/combinators, opt-in `--tcp-spin` |
 | **v0.10.0 Aggregate generics, ARM64 sync/epoll & built-in LSP** ✅ released | `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>` (with grow-safe `v.push(v[0])` snapshot & inline field mutation `v[i].x += ...`), `Struct?`/`Enum?`/`((T)=>R)?` optionals, generic closure signatures `(T) => U` (`compose<A, B, C>`), Linux ARM64 `"sync"` (clone/futex threads, ARMv8 LL/SC atomics, Drepper futex mutex, bounded MPMC channel) & non-blocking `epoll` parity (verified live on `qemu-aarch64`), and built-in zero-libc `luma lsp` (LSP 3.17 stdio: live diagnostics, hover, cross-file definition, documentSymbol, completion incl. `.` members, formatting) |
-
-> [!WARNING]
-> Everything has to be written in x86_64 assembly. Floats (SSE codegen), generics for `Vec<T>`/`Result<T, E>`, ownership checking and an LSP server are each large pieces of assembly work. This roadmap covers many months of work, not days.
+| **[v0.10.1 Editor fixes and local packages](../releases/v0.10.1.md)** ✅ released | Per-file formatting, UTF-16 positions, editable path dependencies, ARM64 vector fixes, x86_64 byte loops and optional TCP polling on Linux x86_64. |
 
 ## 4. Target architectures
 

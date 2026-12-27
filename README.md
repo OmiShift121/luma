@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. The language is still in development. See the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.1 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.1) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -57,7 +57,7 @@ cd hello_app
 
 ### Use a local library
 
-The full compiler on `main` can install a project from a local directory. The 0.10.0 release supports file imports. Run `luma help install` to check which build you have.
+The full compiler can install a library from a local directory. Changes to that library are picked up the next time you build.
 
 With `luma` on your `PATH`, start in an empty directory.
 
@@ -79,7 +79,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.0)
+## Current status (v0.10.1)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -104,14 +104,14 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 | Native Hosts | The full compiler runs on Linux x86_64, Windows x64 and macOS x86_64. Apple Silicon uses Rosetta for the compiler and defaults to native ARM64 output. The 12 self-hosted binaries implement a smaller language subset. |
 | FFI & GUI | [Windows x64 DLL imports](docs/human/guide/ffi.md#calling-windows-apis) with `extern "kernel32.dll" function` and the Microsoft x64 ABI. Linux x86_64 supports `extern "C"` and `export "C"` (System V AMD64), `.so` libraries via `--lib`, `.o` relocations, CLI linking (`-lSDL2 -lm --link helper.o`) and `[dependencies.native]` in `luma.toml`. Foreign calls require `unsafe`. |
 | Optimizer | x86_64 runtime CPUID-dispatched AVX2 (with portable SSE2 fallback) for `Vec<i32>` sums, `toLower`/`toUpper`, and `strlen`; ARM64 NEON for `strlen`, `toLower`/`toUpper`, `Vec<i32>` sums, plus Linux ARM64 `mremap`/Vec recycling cache and 4 KiB buffered `readLine()`; automatic loop-scoped string arena reclamation for non-escaping loops; x86_64 scalar floating-point expression trees and direct construction of fresh structs, register allocation, constant folding/propagation, strength reduction, constant div/mod via multiply, tail-recursion & do-while fusion, Linux x86_64 work-stealing pool for pure `for .. of` reductions, binary recursion, divide-and-conquer slice recursion, and multi-worker `net.tcpAccept` loops |
-| Tooling | `luma new/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), `luma lsp` (diagnostics, hover, cross-file definitions, document symbols, member completion and formatting), `luma.toml` (`edition`, `luma_version`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
+| Tooling | `luma new/install/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), `luma lsp` (diagnostics, hover, cross-file definitions, document symbols, member completion and formatting), `luma.toml` (`edition`, `luma_version`, `[lib]`, `[dependencies]`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/blueskychan-dev/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
 
 </details>
 
-**Editor fixes on `main`** — `luma lsp` keeps unsaved changes separate for each
-open file. Formatting uses the file you requested. Hover and diagnostics use
-UTF-16 positions, including after emoji. If you use the 0.10.0 release, turn
-off format on save until you update the compiler your editor runs.
+**Upgrading from 0.10.0** — If you use format on save, update the compiler
+your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
+a file with text from another open file. Version 0.10.1 keeps each buffer
+separate and fixes hover and diagnostic positions after Unicode text.
 
 ### Choosing a target
 
@@ -134,10 +134,19 @@ On x86_64, non-escaping temporary strings allocated inside single-threaded loops
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
 
-On `main`, the x86_64 compiler recognizes either order of an ASCII range
+The x86_64 compiler recognizes either order of an ASCII range
 check in a byte loop. For example, `c >= 65 && c <= 90` and
 `c <= 90 && c >= 65` can use the same vectorized hash loop. You can use
 the order that reads best without turning off safety checks.
+
+On a Ryzen 9 5950X running Linux, the table below shows the median time for 100 calls to the [text processing loop](bench/race/kernels.py). Each call reads 48 KiB and hashes it 16 times. Both compilers used `--release --single-core` on the same pinned core. Each row covers 40 timed runs per version after warmup. All four builds returned `1136465750`.
+
+| ASCII check | 0.10.0 | 0.10.1 |
+| --- | ---: | ---: |
+| `c >= 65 && c <= 90` | 13.42 ms | 13.48 ms |
+| `c <= 90 && c >= 65` | 125.85 ms | 13.44 ms |
+
+### Earlier cross-language results
 
 These medians come from one AMD Ryzen 9 5950X (16 cores, 32 threads) running Linux x86_64 (`v0.8.1`). The command was `python3 bench/compare/run_all.py -n 5 --http-reqs 5000`, using GCC 16.2, Rust 1.100.1, Go 1.27 and Python 3.14.11. Python uses fewer samples on the slow workloads.
 

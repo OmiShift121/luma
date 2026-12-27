@@ -7,9 +7,9 @@ luma <file.lm> --single-core         # Run with single-core mode forced
 luma <file.lm> --no-overflow-checks  # Opt out of integer overflow traps (wrapping arithmetic)
 ```
 
-## Local packages on main
+## Local packages
 
-Use `luma help install` to check availability. The released 0.10.0 binaries predate this command.
+The full compiler can add an editable path dependency to an existing project.
 
 ```bash
 luma new geometry --template lib
@@ -37,7 +37,7 @@ luma fmt   --stdin                        # Read stdin and print formatted sourc
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
 
-On `main`, `luma lsp` uses full text synchronization and UTF-16 positions.
+`luma lsp` uses full text synchronization and UTF-16 positions.
 Send the same document URI on open, change, save, requests and close.
 Formatting a closed or unknown URI returns no edits. Each JSON-RPC body
 must be under 512 KiB. Open documents share 8 MiB for text, URIs and
@@ -77,9 +77,9 @@ fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.0 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.1 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.0 (hash date) linux/x86_64
+luma version                         # luma version 0.10.1 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
@@ -91,11 +91,11 @@ luma help [COMMAND]                  # short help, or help for one command (same
 - `--lib` emits a native shared library (`.so`, default `libluma.so`) exporting `export "C"` symbols callable from C, Python (`ctypes`), or Rust.
 - `--release` keeps every overflow, bounds and division check but makes smaller binaries: runtime errors name the function (`in function 'f' (defined at file.lm:3)`) instead of the exact `file:line:col`.
 - `--no-overflow-checks` explicitly opts out of integer overflow traps (arithmetic wraps on overflow). Array/`Vec` bounds checks, division-by-zero checks and shift-range checks remain enabled.
-- `luma.toml` keys include `target`, `luma_version`, `[lib] entry` and `[dependencies]` on main, plus `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
+- `luma.toml` keys include `target`, `luma_version`, `[lib] entry` and `[dependencies]`, plus `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
 
 ## Host differences
 
-On `main`, x86_64 range checks can use either comparison order, including
+On x86_64, range checks can use either comparison order, including
 literal-first bounds such as `65 <= c && 90 >= c`. The optimization requires
 two integer literals and the same local `i64` on both sides of `&&`.
 Calls and other expressions keep their short-circuit behavior.

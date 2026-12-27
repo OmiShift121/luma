@@ -59,7 +59,7 @@ For a single file, `luma build hello.lm` produces `a.exe` on Windows.
 
 ### Share a library between projects
 
-The full compiler built from `main` supports local packages. From `my_app` in the example above, create a library next to the app and register it.
+The full compiler supports local packages. From `my_app` in the example above, create a library next to the app and register it.
 
 ```sh
 ../build/luma new ../geometry --template lib
@@ -73,7 +73,7 @@ import { lumaAdd } from "geometry";
 println(lumaAdd(20, 22));
 ```
 
-Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma.mindhas403.dev/learn/libraries/#local) for custom entry files and aliases. With the 0.10.0 release, import the file directly using `"../../geometry/src/main"`.
+Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma.mindhas403.dev/learn/libraries/#local) for custom entry files and aliases.
 
 ## 4. Loops (`for` & `while`)
 Luma supports both **range `for .. of` loops** and **classic TypeScript `for` loops** with `++`, `--`, `+=`, `-=`, `*=`, `/=`, `break`, and `continue`:

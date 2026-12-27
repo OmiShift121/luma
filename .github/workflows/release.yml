@@ -27,11 +27,13 @@ jobs:
 
       - name: Resolve release tag & version
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           VER="$(tr -d '[:space:]' < VERSION)"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
             TAG="v${VER}"
@@ -245,6 +247,10 @@ jobs:
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/releases
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: assets-linux
@@ -270,9 +276,12 @@ jobs:
           ls -lh release_assets/
           cat release_assets/SHA256SUMS.txt
 
-          cat > notes.md <<EOF
-          ## Luma ${TAG}
-
+          printf '## Luma %s\n\n' "$TAG" > notes.md
+          if [ -f "docs/releases/${TAG}.md" ]; then
+            cat "docs/releases/${TAG}.md" >> notes.md
+            printf '\n' >> notes.md
+          fi
+          cat >> notes.md <<EOF
           Choose the x86_64 compiler for the full language and all compilation targets. On Apple Silicon, this compiler runs under Rosetta and produces ARM64 programs by default. The self-hosted compilers run directly on their listed platforms and support a smaller set of language features.
 
           ### Downloads
@@ -296,15 +305,19 @@ jobs:
 
           **macOS / Linux:**
           \`\`\`bash
-          chmod +x luma-<os>-<arch>
-          ./luma-<os>-<arch> --version
-          ./luma-<os>-<arch> examples/scripts/hello.lm
+          # Run these commands in the directory containing the downloaded binary.
+          # On macOS use luma-macos-x86_64 in place of luma-linux-x86_64.
+          chmod +x luma-linux-x86_64
+          ./luma-linux-x86_64 --version
+          ./luma-linux-x86_64 new hello_app
+          ./luma-linux-x86_64 hello_app/src/main.lm
           \`\`\`
 
           **Windows (PowerShell):**
           \`\`\`powershell
           .\luma-windows-x86_64.exe --version
-          .\luma-windows-x86_64.exe examples\scripts\hello.lm
+          .\luma-windows-x86_64.exe new hello_app
+          .\luma-windows-x86_64.exe hello_app\src\main.lm
           \`\`\`
 
           Verify integrity against \`SHA256SUMS.txt\`.

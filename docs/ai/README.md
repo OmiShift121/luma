@@ -1,6 +1,6 @@
 # Luma language reference
 
-This reference covers Luma 0.10.0.
+This reference covers Luma 0.10.1.
 
 ## Language basics
 - **File extension**: `.lm`
@@ -21,8 +21,8 @@ This reference covers Luma 0.10.0.
 - On x86_64 and ARM64, use `(T) => U` for function types and `(x: i64) => x * 2` for a closure. Captures are by value. The pipe `x |> f` calls `f(x)`. Collections support `map`, `filter` and `reduce`. Vectors and optionals can hold structs, enums and closures.
 - Linux x86_64 and ARM64 support threads, channels, atomics and mutexes in `"sync"` and nonblocking sockets with `epoll` in `"net"`.
 - `luma lsp` starts the editor language server over standard input and output.
-- Import local `.lm` files by path. The full compiler on `main` also supports `luma install --path DIR` for local projects. Check `luma help install` first. The published 0.10.0 compiler only supports file imports for external Luma code. Luma cannot read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
-- Unsupported in 0.10.0 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, remote packages and Xtensa targets.
+- Import local `.lm` files by path. In the full compiler, use `luma install --path DIR` to add an editable local dependency to a project. Luma cannot read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
+- Unsupported in 0.10.1 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, remote packages and Xtensa targets.
 
 ## Reference Parts
 - [skills.md](skills.md): rules for writing and debugging Luma.
