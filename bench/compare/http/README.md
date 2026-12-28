@@ -3,7 +3,7 @@
 Run these from the repository root on Linux x86-64 with Python 3.9+, `taskset`,
 `rustc` and a built full Luma compiler. Fresh connections also require GCC or
 Clang with pthreads. All sockets use loopback. Select CPU IDs available on
-your machine. Add `--baseline /path/to/older/luma` to any command to time
+your machine. Add `--baseline /path/to/older/luma` to either fixed-message benchmark to time
 the same Luma source with an older compiler.
 
 ## Persistent connections
@@ -78,6 +78,33 @@ server processes' full lifetimes, divided by all exchanges including
 warmups and readiness requests. It includes launch and shutdown and
 excludes the client. `--json` saves the options, compiler versions, order
 and samples for independent analysis.
+
+## Slow headers
+
+```sh
+python3 bench/compare/http/slow_header.py --cpu 4 --client-cpu 0 --json slow.json
+python3 bench/compare/http/slow_header.py --cpu 4 --client-cpu 0 --pause-ms 0 --json ready.json
+```
+
+This compares two Luma examples. One client connects first and waits
+100 ms before sending the last CRLF. Another 128 clients request
+`/health` over fresh connections. The Python client times each of those
+128 from before connect to EOF, checks every response and excludes the
+first client from p99. The second command sends the first header in full.
+
+On a Ryzen 9 5950X running Linux x86_64, the table shows the median p99
+over 40 paired rounds, rotating the order. Both examples use
+`--release --single-core`. The figures include client scheduling and
+batch submission time. The examples parse different HTTP subsets.
+
+| First client | [Serial script](../../../examples/scripts/http_server.lm) | [Event loop](../../../examples/http_epoll/) |
+| --- | ---: | ---: |
+| 100 ms pause | 100.780 ms | 7.107 ms |
+| No pause | 7.030 ms | 7.140 ms |
+
+The event loop helps when a client stalls. With every client ready,
+the two servers were close. This test measures a different workload
+from the fixed-message language race.
 
 ## Automatic polling
 

@@ -1,0 +1,42 @@
+# Concurrent health checks on Linux
+
+From a checkout, run this on Linux x86_64 or ARM64 with the full compiler.
+
+```sh
+./build/luma examples/http_epoll/main.lm 8080
+```
+
+In another terminal, ask for two checks over one connection.
+
+```sh
+curl -v -H 'Connection: keep-alive' http://127.0.0.1:8080/health http://127.0.0.1:8080/
+```
+
+Each reply contains `{"ok":true}` and a newline. Stop the server with Ctrl+C.
+The [portable script](../scripts/http_server.lm) also runs on macOS and
+Windows x64 and handles one connection at a time.
+
+The listener binds to 127.0.0.1. One thread uses `net.epollWait` to find
+ready sockets, then `net.recvBytes` reads a chunk without blocking. If a
+client pauses, the server keeps its partial header and serves other clients.
+The server accepts up to 32 clients per listener event and reads at most
+one chunk per ready socket before returning to the event loop.
+
+## Limits
+
+- Use this as a local example. It only accepts HTTP/1.1 GET requests for
+  `/` and `/health`, with a nonempty Host header, printable ASCII and CRLF.
+  Header names can contain letters, digits and hyphens. It rejects
+  Content-Length and Transfer-Encoding. Send one request at a time and
+  wait for the whole reply before sending another.
+- The server closes by default. Send `Connection: keep-alive` to reuse
+  the socket for up to 64 requests. A short write closes the socket.
+  There is no output queue or TLS.
+- Each request has two seconds to finish its headers, including time
+  between requests. Idle sockets are checked about every 50 ms.
+- Each descriptor below 512 has a 2 KiB header slot in a 1 MiB buffer.
+  Higher descriptors are closed. A header that fills its slot without
+  a terminator gets a 431 response.
+
+See the [latency comparison](../../bench/compare/http/README.md#slow-headers)
+for a way to test 128 clients alongside a slow peer.

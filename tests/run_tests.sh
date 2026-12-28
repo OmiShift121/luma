@@ -3224,6 +3224,11 @@ else
 fi
 
 # v0.9 Non-blocking epoll networking (128 simultaneous concurrent clients)
+if python3 tests/net/epoll_http.py "$LUMA"; then
+    ok "Linux x86_64 HTTP event loop serves 128 clients alongside a stalled peer"
+else
+    fail "Linux x86_64 HTTP event loop"
+fi
 if python3 tests/net/epoll_test.py "$LUMA" >/dev/null 2>&1; then
     ok "Non-blocking epoll TCP server handles 128 concurrent clients cleanly"
 else
@@ -3247,6 +3252,11 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
         ok "Linux ARM64 concurrency \"sync\" (OS threads, LL/SC atomics, futex Mutex, MPMC Channel) passes on qemu-aarch64"
     else
         fail "Linux ARM64 concurrency \"sync\" test failed: $A64_SYNC_OUT"
+    fi
+    if python3 tests/net/epoll_http.py "$LUMA" --target linux-arm64 --runner qemu-aarch64; then
+        ok "Linux ARM64 HTTP event loop serves 128 clients alongside a stalled peer"
+    else
+        fail "Linux ARM64 HTTP event loop"
     fi
     if python3 tests/net/epoll_test.py "$LUMA" --target linux-arm64 --runner qemu-aarch64 >/dev/null 2>&1; then
         ok "Linux ARM64 non-blocking epoll TCP server handles 128 concurrent clients on qemu-aarch64"

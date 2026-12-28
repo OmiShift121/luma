@@ -1,0 +1,165 @@
+// A bounded loopback health endpoint for Linux. See README.md for limits.
+import * as net from "net";
+import * as os from "os";
+
+function matches(data: readonly u8[], start: i64, end: i64, text: str, fold: bool): bool {
+    if (end - start != text.len()) { return false; }
+    for (const i of 0..text.len()) {
+        let c = data[start + i] as i64;
+        if (fold && c >= 65 && c <= 90) { c += 32; }
+        if (c != (text[i] as i64)) { return false; }
+    }
+    return true;
+}
+
+// Accept a small HTTP/1.1 subset. Return 0 for invalid, 1 for close,
+// or 2 for an explicit keep-alive request.
+function parse(data: readonly u8[], start: i64, end: i64): i64 {
+    let pos = start;
+    let host = false;
+    let connection = 0;
+    while (pos < end - 2) {
+        let stop = pos;
+        while (stop < end && data[stop] != 13) {
+            if (data[stop] < 32 || data[stop] > 126) { return 0; }
+            stop += 1;
+        }
+        if (stop + 1 >= end || data[stop + 1] != 10) { return 0; }
+        if (pos == start) {
+            if (!matches(data, pos, stop, "GET /health HTTP/1.1", false)
+                && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return 0; }
+        } else {
+            let colon = pos;
+            while (colon < stop && data[colon] != 58) {
+                const c = data[colon];
+                if (c != 45 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90)
+                    && !(c >= 97 && c <= 122)) { return 0; }
+                colon += 1;
+            }
+            if (colon == pos || colon == stop) { return 0; }
+            let value = colon + 1;
+            while (value < stop && data[value] == 32) { value += 1; }
+            if (matches(data, pos, colon, "host", true)) {
+                if (host || value == stop) { return 0; }
+                host = true;
+            } else if (matches(data, pos, colon, "connection", true)) {
+                if (connection != 0) { return 0; }
+                if (matches(data, value, stop, "keep-alive", true)) { connection = 2; }
+                else if (matches(data, value, stop, "close", true)) { connection = 1; }
+                else { return 0; }
+            } else if (matches(data, pos, colon, "content-length", true)
+                || matches(data, pos, colon, "transfer-encoding", true)) { return 0; }
+        }
+        pos = stop + 2;
+    }
+    if (!host || pos != end - 2) { return 0; }
+    if (connection == 2) { return 2; }
+    return 1;
+}
+
+function drop(ep: i64, fd: i64) {
+    net.epollDel(ep, fd);
+    net.close(fd);
+}
+
+function main() {
+    let port = 8080;
+    if (os.argc() > 1) {
+        try { port = i64.parse(os.argStr(1))?; } catch (e) { os.exit(2); }
+    }
+    if (port < 1 || port > 65535 || os.argc() > 2) { os.exit(2); }
+    const srv = net.tcpListen("127.0.0.1", port);
+    const ep = net.epollCreate();
+    if (srv < 0 || ep < 0 || net.setNonBlocking(srv) < 0 || net.epollAdd(ep, srv, 1) < 0) {
+        println("Could not start the listener");
+        os.exit(1);
+    }
+    const keep = "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"ok\":true}\n";
+    const close = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"ok\":true}\n";
+    const bad = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    const large = "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    // The descriptor indexes a 2 KiB slot. Allocate all storage once.
+    let data = Vec<u8>.new();
+    for (const i of 0..1048576) { data.push(0); }
+    let used: i64[512] = [0; 512];
+    let served: i64[512] = [0; 512];
+    let expires: i64[512] = [0; 512];
+    let events: i64[64] = [0; 64];
+    let chunk: u8[2048] = [0; 2048];
+    let sweep = 0;
+    println("Listening on http://127.0.0.1:" + port.toString() + "/health");
+    while (true) {
+        const count = net.epollWait(ep, events, 50);
+        if (count == -4) { continue; } // EINTR
+        if (count < 0) { os.exit(1); }
+        const now = os.nowMs();
+        // A backward wall clock adjustment must not suspend all timeouts.
+        if (now + 50 < sweep) { sweep = 0; }
+        for (const i of 0..count) {
+            const fd = events[i];
+            if (fd == srv) {
+                // Limit accepts so an open listener cannot starve existing clients.
+                for (const j of 0..32) {
+                    const client = net.tcpAccept(srv);
+                    if (client < 0) { break; }
+                    if (client >= 512 || net.setNonBlocking(client) < 0 || net.epollAdd(ep, client, 1) < 0) {
+                        net.close(client);
+                    } else {
+                        used[client] = 0;
+                        served[client] = 0;
+                        expires[client] = now + 2000;
+                    }
+                }
+                continue;
+            }
+            if (now >= expires[fd] || expires[fd] > now + 2000) {
+                expires[fd] = 0;
+                drop(ep, fd);
+                continue;
+            }
+            const n = net.recvBytes(fd, chunk);
+            if (n == -11 || n == -4) { continue; } // EAGAIN or EINTR
+            const base = fd * 2048;
+            let size = used[fd];
+            let complete = false;
+            for (let j = 0; j < n && size < 2048; j += 1) {
+                data[base + size] = chunk[j];
+                size += 1;
+                const end = base + size;
+                if (size >= 4 && data[end - 1] == 10 && data[end - 2] == 13
+                    && data[end - 3] == 10 && data[end - 4] == 13) {
+                    complete = true;
+                    break;
+                }
+            }
+            if (complete) {
+                let action = 0;
+                if (size == used[fd] + n) { action = parse(data, base, base + size); }
+                served[fd] += 1;
+                if (action == 2 && served[fd] < 64) {
+                    if (net.send(fd, keep) == keep.len()) {
+                        used[fd] = 0;
+                        expires[fd] = now + 2000;
+                        continue;
+                    }
+                } else if (action == 0) { net.send(fd, bad); }
+                else { net.send(fd, close); }
+            } else if (size == 2048) { net.send(fd, large); }
+            else if (n > 0) {
+                used[fd] = size;
+                continue;
+            }
+            expires[fd] = 0;
+            drop(ep, fd);
+        }
+        if (now >= sweep) {
+            for (const fd of 0..512) {
+                if (expires[fd] != 0 && (now >= expires[fd] || expires[fd] > now + 2000)) {
+                    expires[fd] = 0;
+                    drop(ep, fd);
+                }
+            }
+            sweep = now + 50;
+        }
+    }
+}
