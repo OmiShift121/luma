@@ -1,0 +1,39 @@
+// Each slice needs two registers even when it follows a scalar or another slice.
+function update(index: i64, bytes: u8[], sizes: i64[]): i64 {
+    bytes[index] = 42;
+    sizes[index] = bytes.len();
+    return sizes.len();
+}
+
+function sum(offset: i64, a: readonly u8[], b: readonly i64[], extra: i64): i64 {
+    return offset + (a[1] as i64) + b[1] + extra;
+}
+
+struct Pair {
+    first: i64;
+    second: i64;
+}
+
+function lengths(n: i64, a: readonly u8[], b: readonly i64[]): Pair {
+    return Pair { first: n + a.len(), second: b.len() };
+}
+
+function main() {
+    let bytes = Vec<u8>.new();
+    bytes.push(5);
+    bytes.push(6);
+    let sizes: i64[3] = [0; 3];
+    println(update(1, bytes, sizes));
+    println(bytes[1]);
+    println(sizes[1]);
+
+    let nums = Vec<i64>.new();
+    nums.push(0);
+    nums.push(12);
+    nums.push(13);
+    nums.push(14);
+    println(sum(1, bytes, nums, 7));
+    const pair = lengths(10, bytes, nums);
+    println(pair.first);
+    println(pair.second);
+}

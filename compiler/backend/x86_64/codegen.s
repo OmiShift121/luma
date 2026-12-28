@@ -22793,7 +22793,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp r15d, 8
     jae .Lcc_as_scalar
     mov r8, rbx; shl r8, FN_SHIFT; add r8, qword ptr [rip + g_fns]
-    movzx r8d, byte ptr [r8 + FN_OFF_PTYPES + r15 * 4]
+    movzx r8d, byte ptr [r8 + FN_OFF_PTYPES + r15]
     cmp r8d, TY_SLICE_BASE; jb .Lcc_as_scalar
     cmp r8d, TY_ARRAY_BASE; jae .Lcc_as_scalar
     # Coerce Vec<T> -> slice (ptr, len)

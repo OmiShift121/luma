@@ -1,0 +1,12 @@
+// expect-error: index out of bounds (index 2, length 2)
+// expect-release: index out of bounds (index 2, length 2)
+function get(index: i64, data: readonly u8[]): u8 {
+    return data[index];
+}
+
+function main() {
+    let bytes = Vec<u8>.new();
+    bytes.push(10);
+    bytes.push(20);
+    println(get(2, bytes));
+}
