@@ -414,6 +414,9 @@ def prepare(lang, folder, program):
                 "Release",
                 "--no-restore",
                 "--no-incremental",
+                # A shared compiler inherits taskset's CPU and can keep
+                # running there while later programs are measured.
+                "--disable-build-servers",
                 "-o",
                 "bin/race",
             ],

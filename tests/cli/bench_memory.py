@@ -31,6 +31,18 @@ def main():
             assert measure.peak_rss_kib(1) is None
             assert run_all.read_vmhwm_kib(1) == 0
 
+    batches = [([[1, 3], [2, 4]], [42], []),
+               ([[5, 7], [6, 8]], [42], [100]),
+               ([[9, 11], [10, 12]], [42], [90])]
+    with patch.object(measure, "measure_compute", side_effect=batches):
+        samples, answers, peak = measure.measure_series("test", [])
+        assert samples == [[1, 3, 5, 7, 9, 11], [2, 4, 6, 8, 10, 12]]
+        assert answers == [42] and peak == [100]
+    changed = [([[1]], [42], []), ([[2]], [43], [])]
+    with patch.object(measure, "measure_compute", side_effect=changed):
+        with TestCase().assertRaisesRegex(ValueError, "checksums changed"):
+            measure.measure_series("test", [])
+
     count = measure.WARM + measure.SAMPLES
     cmd = [sys.executable, "-c", f"for i in range({count + 1}): print(i, flush=True)"]
     with patch.object(measure.kernels, "TESTS", ["test"]):

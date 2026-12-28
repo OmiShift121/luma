@@ -18,6 +18,7 @@ import kernels
 from build import EXT, LANGS, ROOT, SAMPLES, WARM, prepare, source
 
 COMPUTE_TIMEOUT = 180
+COMPUTE_LAUNCHES = 3
 # Python 3.11 lacks the Linux x86-64 socket constant.
 STAMP = getattr(socket, "SO_TIMESTAMPNS", 35)
 TIMESPEC = struct.Struct("qq")
@@ -160,6 +161,19 @@ def measure_compute(lang, command):
     return measurements, answers, [max(peaks)] if peaks else []
 
 
+def measure_series(lang, command):
+    """Keep every sample from independent launches, checking each result."""
+    times, answers, peaks = measure_compute(lang, command)
+    for _ in range(COMPUTE_LAUNCHES - 1):
+        more, actual, rss = measure_compute(lang, command)
+        if actual != answers:
+            raise ValueError(f"{lang}: checksums changed between launches")
+        for samples, batch in zip(times, more, strict=True):
+            samples.extend(batch)
+        peaks.extend(rss)
+    return times, answers, [max(peaks)] if peaks else []
+
+
 def cpu(out, core):
     out.mkdir(exist_ok=True, parents=True)
     os.chdir(out)
@@ -196,7 +210,7 @@ def cpu(out, core):
         cmd, run = prepare(lang, folder, source(e))
         if cmd:
             sp.run(cmd, cwd=folder, stdout=sp.DEVNULL, check=True, timeout=120)
-        measurements, answers, memory = measure_compute(lang, [*prefix, *run])
+        measurements, answers, memory = measure_series(lang, [*prefix, *run])
         if reference is None:
             reference = answers
         if answers != reference:
@@ -225,6 +239,8 @@ def cpu(out, core):
         system=platform.platform(),
         cpu=Path("/proc/cpuinfo").read_text().split("model name")[1].splitlines()[0],
         core=core,
+        compute_launches=COMPUTE_LAUNCHES,
+        samples_per_launch=SAMPLES,
         luma=sp.check_output([ROOT / "build/luma", "-vV"], text=True),
     )
     save(out / "machine.json", versions)
