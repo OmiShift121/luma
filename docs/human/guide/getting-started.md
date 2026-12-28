@@ -75,7 +75,9 @@ println(lumaAdd(20, 22));
 
 Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma.mindhas403.dev/learn/libraries/#local) for custom entry files and aliases.
 
-To use a shared Git repository, run `luma install --git URL --rev COMMIT` inside your app. Give the full 40-digit commit and add `--subdir DIR` if the library lives below the repository root. Commit both `luma.toml` and `luma.lock`. Teammates can then run `luma install --locked` before building. See [Git dependencies](../../ai/parts/modules.md#git-dependencies) for a working example.
+With Git installed, try `luma install sqlite` in your project. Luma looks up the default release in its library catalog. To choose a particular version, use `luma install sqlite@0.1.0`. See the [SQLite installation guide](https://github.com/luma-lang/library/tree/main/database/sqlite#installation) for the Linux requirements and native library settings.
+
+To use a team repository, run `luma install --git URL --branch main` inside your app. You can also pick a tag with `--tag TAG` or a full 40-digit commit with `--rev COMMIT`. Add `--subdir DIR` if the library lives below the repository root. Luma saves the exact commit. Commit both `luma.toml` and `luma.lock`. Teammates can then run `luma install --locked` before building. See [Git dependencies](../../ai/parts/modules.md#git-dependencies) for a working example.
 
 ## 4. Loops (`for` & `while`)
 Luma supports both **range `for .. of` loops** and **classic TypeScript `for` loops** with `++`, `--`, `+=`, `-=`, `*=`, `/=`, `break`, and `continue`:

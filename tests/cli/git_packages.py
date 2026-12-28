@@ -111,6 +111,117 @@ def check(compiler, root):
     assert not cache.exists()
     run(app, *install, "--locked")
     assert run(app, compiler, "run", "--release") == "42"
+
+    # A branch and annotated tag can have the same name and different commits.
+    run(leaf, "git", "branch", "series/stable", first)
+    run(leaf, "git", "-c", "user.name=Example", "-c", "user.email=dev@example.org",
+        "tag", "-am", "release", "series/stable", latest)
+    run(leaf, "git", "tag", "v1", first)
+    run(root, compiler, "new", "consumer")
+    consumer = root / "consumer"
+    project = consumer / "luma.toml"
+    pins = consumer / "luma.lock"
+    empty = project.read_bytes()
+    remote = [*install, "--git", url]
+    branch = [*remote, "--branch", "series/stable"]
+    tag = [*remote, "--tag", "series/stable"]
+    for flags in (["--branch", ""], ["--branch", "../bad"], ["--tag", "-q"],
+                  ["--tag", "a:b"], ["--tag", "v*"], ["--tag", "x", "--rev", first],
+                  ["--branch", "a", "--tag", "b"], ["--tag", "a", "--tag", "b"],
+                  ["--branch", "a", "--subdir", ".."], ["--branch", "a", "--locked"]):
+        run(consumer, *remote, *flags, error="Usage")
+    for spec in ("", "../leaf", "@1.0.0", "leaf@", "leaf@v1", "leaf@01.2.3", "leaf@0.1.*",
+                 "leaf@1.2.3@x", "leaf@0.1.0/..", "A" * 128):
+        run(consumer, *install, spec, error="Usage")
+    run(consumer, *remote, "leaf", error="Usage")
+    run(consumer, *install, "leaf", "extra", error="Usage")
+    run(consumer, *install, "leaf", "--offline", error="offline")
+    run(consumer, *branch, "--offline", error="offline")
+    run(consumer, *tag, "--offline", error="offline")
+    assert not (consumer / ".luma").exists()
+    run(consumer, *remote, "--tag", "absent", error="cannot resolve")
+    assert project.read_bytes() == empty and not pins.exists()
+    run(consumer, *branch)
+    assert first in pins.read_text() and "series/stable" not in project.read_text()
+    old = pins.read_bytes()
+    run(leaf, "git", "branch", "-f", "series/stable", latest)
+    (consumer / ".luma").rename(root / "old-branch")
+    run(consumer, *install, "--locked")
+    run(consumer, *install)
+    assert pins.read_bytes() == old and first in project.read_text()
+    custom = project.read_bytes().rstrip() + b" # keep this comment\r\n"
+    project.write_bytes(custom)
+    run(consumer, *branch)
+    assert pins.read_bytes() == old.replace(first.encode(), latest.encode())
+    assert project.read_bytes() == custom.replace(first.encode(), latest.encode())
+    run(consumer, *remote, "--tag", "v1")
+    assert pins.read_bytes() == old
+    run(consumer, *tag)
+    assert latest in pins.read_text()
+    run(consumer, *install, "--git", leaf.as_uri(), "--tag", "v1", error="already in use")
+    assert latest in pins.read_text()
+    run(consumer, *remote, "--rev", first)
+    assert project.read_bytes() == custom
+    run(consumer, *install, "--locked", "--offline")
+
+    # A local catalog uses the same URL rewrite as a mirrored Git repository.
+    catalog = root / "library"
+    create(catalog)
+    (catalog / "catalog").mkdir()
+    index = catalog / "catalog/leaf.toml"
+    public = "https://github.com/luma-lang/library.git"
+    run(root, "git", "config", "--global", f"url.{catalog.as_uri()}.insteadOf", public)
+    run(catalog, "git", "symbolic-ref", "HEAD", "refs/heads/main")
+    versions = []
+    for version in ("1.0.0", "1.1.0"):
+        (leaf / "luma.toml").write_text(f'[package]\nname = "leaf"\nversion = "{version}"\n'
+                                        '[lib]\nentry = "lib.lm"\n')
+        versions.append(publish(leaf))
+    one, two = versions
+    rows = (f'# releases\r\nlatest = "1.1.0"\r\n'
+            f'"1.0.0" = {{ git="{url}", rev="{one}" }}\r\n'
+            f'"1.1.0" = {{ rev="{two}", git="{url}" }} # current')
+    index.write_bytes(rows.encode())
+    publish(catalog)
+    guard = consumer / ".luma/resolve.lock"
+    guard.write_text("other process")
+    run(consumer, *install, "leaf", error="resolve.lock")
+    assert guard.read_text() == "other process"
+    guard.unlink()
+    run(consumer, *install, "leaf")
+    assert two in project.read_text() and two in pins.read_text()
+    run(consumer, *install, "leaf@1.0.0")
+    assert one in project.read_text() and one in pins.read_text()
+    before = project.read_bytes(), pins.read_bytes()
+    run(consumer, *install, "unknown", error="package not found")
+    run(consumer, *install, "leaf@1.0.1", error="version not found")
+    (catalog / "catalog/other.toml").write_text(rows)
+    publish(catalog)
+    run(consumer, *install, "other", error="differs from the catalog")
+    for content, error in ((rows.replace(url, leaf.as_uri()), "invalid"),
+                           (rows.replace(two, "bad"), "invalid"),
+                           (rows.replace(two, one), "differs from the catalog"),
+                           (rows + '\n"1.1.0" = {}', "invalid"),
+                           (rows + "\x00", "invalid"),
+                           (rows + "x" * 65536, "invalid")):
+        index.write_bytes(content.encode())
+        publish(catalog)
+        run(consumer, *install, "leaf", error=error)
+        assert (project.read_bytes(), pins.read_bytes()) == before
+        assert not (consumer / ".luma/resolve.lock").exists()
+    run(repo, "git", "tag", "v1", revision)
+    run(consumer, *install, "--git", repo.as_uri(), "--tag", "v1", "--subdir", "modules/twice")
+    assert revision in pins.read_text() and first in pins.read_text()
+    # The second direct dependency can be refreshed without editing the first.
+    run(consumer, *remote, "--rev", two)
+    assert revision in pins.read_text() and two in pins.read_text() and first in pins.read_text()
+    project.write_bytes(before[0])
+    pins.write_bytes(before[1])
+    catalog.rename(root / "no-catalog")
+    (consumer / ".luma").rename(root / "no-cache")
+    run(consumer, *install, "--locked")
+    assert (project.read_bytes(), pins.read_bytes()) == before
+
     shutil.move(leaf, root / "leaf.old")
     run(app, *install, "--locked", "--offline")
     run(app, *install, "--git", repo.as_uri(), "--rev", "0" * 40, error="cannot fetch")

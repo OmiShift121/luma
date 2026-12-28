@@ -4,7 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.8 adds pinned Git packages and a project lockfile to the full compiler. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Registry publishing and version selection remain future work.
+Luma 0.10.9 installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
@@ -110,7 +110,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.8)
+## 2. Status (as of v0.10.9)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -144,7 +144,7 @@ function main() {
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
 | | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
 | **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"`/`"sync"` | — |
-| | Build system + VS Code extension | ✅ `luma new/install/build/run/check/test/fmt/lsp`, `luma file.lm ARGS`, `luma run -- ARGS` + [`luma-vscode`](https://github.com/luma-lang/luma-vscode) v0.8.0 | remote registry |
+| | Build system + VS Code extension | ✅ `luma new/install/build/run/check/test/fmt/lsp`, `luma file.lm ARGS`, `luma run -- ARGS` + [`luma-vscode`](https://github.com/luma-lang/luma-vscode) v0.8.0 | public registry publishing |
 | | Formatter (`luma fmt`) | ✅ v0.5.0 (`--check`, `--stdout`, `--stdin`, Format on Save in VS Code) | — |
 | | Test runner (`luma test`) | ✅ v0.5.0 (`@test` / `test_*`, isolated per-test execution, `assert()`) | — |
 | | Built-in LSP (`luma lsp`) | ✅ v0.10.0 added diagnostics, hover, cross-file definitions, symbols, completion and formatting. Since v0.10.1, open files have separate buffers and positions use UTF-16. | semantic tokens / rename |
@@ -174,7 +174,8 @@ flowchart LR
     N --> O["v0.10.6 TCP polling and split writes (done)"]
     O --> P["v0.10.7 HTTP health checks and vector arguments (done)"]
     P --> Q["v0.10.8 Pinned Git dependencies and lockfiles (done)"]
-    Q --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    Q --> R["v0.10.9 Library catalog, tags and branches (done)"]
+    R --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -198,6 +199,7 @@ flowchart LR
 | **[v0.10.5 Socket buffers and concurrent HTTP](../releases/v0.10.5.md)** released | Binary socket reads, a Linux health check server and optional polling for TCP bursts |
 | **[v0.10.6 TCP polling and split writes](../releases/v0.10.6.md)** released | Less CPU time between bursts, shorter receive code and TCP coalescing for two writes before close |
 | **[v0.10.7 HTTP health checks and vector arguments](../releases/v0.10.7.md)** released | Earlier replies for ready requests, shared TCP close handling and correct vector lengths in x86_64 calls |
+| **[v0.10.9 Package selection](../releases/v0.10.9.md)** | Catalog names, exact versions, Git tags and branches resolve to pinned commits |
 | **[v0.10.8 Git packages](../releases/v0.10.8.md)** | Pinned commits, package directories, lockfiles and offline verification |
 
 ## 4. Target architectures

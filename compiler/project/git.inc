@@ -80,12 +80,22 @@ pkg_git_cli:
     test eax, eax; jz 2f
     mov qword ptr [rip + pg_locked], 1
     jmp .Lpg_arg
-2:  test r12, r12; jz .Lpg_usage
+2:  cmp byte ptr [rbx], '-'; je 3f
+    cmp qword ptr [rip + ps_spec], 0; jne .Lpg_usage
+    mov qword ptr [rip + ps_spec], rbx
+    jmp .Lpg_arg
+3:  test r12, r12; jz .Lpg_usage
     mov rdi, rbx; lea rsi, [rip + .Lpg_git]; call cstr_eq
     lea rcx, [rip + pg_request + DEP_URL]
     test eax, eax; jnz .Lpg_argval
     mov rdi, rbx; lea rsi, [rip + .Lpg_rev]; call cstr_eq
     lea rcx, [rip + pg_request + DEP_REV]
+    test eax, eax; jnz .Lpg_argval
+    mov rdi, rbx; lea rsi, [rip + .Lps_tag]; call cstr_eq
+    lea rcx, [rip + ps_tag]
+    test eax, eax; jnz .Lpg_argval
+    mov rdi, rbx; lea rsi, [rip + .Lps_branch]; call cstr_eq
+    lea rcx, [rip + ps_branch]
     test eax, eax; jnz .Lpg_argval
     mov rdi, rbx; lea rsi, [rip + .Lpg_sub]; call cstr_eq
     lea rcx, [rip + pg_request + DEP_SUB]
@@ -98,6 +108,18 @@ pkg_git_cli:
     dec r12
     jmp .Lpg_arg
 .Lpg_args_end:
+    mov rax, qword ptr [rip + ps_tag]
+    or rax, qword ptr [rip + ps_branch]
+    or rax, qword ptr [rip + ps_spec]
+    jz 1f
+    cmp qword ptr [rip + pg_locked], 0; jne .Lpg_usage
+    call ps_prepare
+    test rax, rax; jz .Lpg_usage
+    mov qword ptr [rip + ps_ref], rax
+    cmp qword ptr [rip + pg_offline], 0; jne .Lpg_need_online
+    xor edi, edi
+    jmp .Lpg_run
+1:
     lea rdi, [rip + pg_request]
     cmp qword ptr [rdi + DEP_URL], 0; jne .Lpg_add
     cmp qword ptr [rdi + DEP_REV], 0; jne .Lpg_usage
@@ -110,8 +132,12 @@ pkg_git_cli:
     call pg_path
     mov rdi, rax
     test rdi, rdi; jnz .Lpg_run
-    mov edi, STDERR_FD
     lea rsi, [rip + .Lpg_invalid]
+    jmp .Lpg_cli_error
+.Lpg_need_online:
+    lea rsi, [rip + .Lps_online]
+.Lpg_cli_error:
+    mov edi, STDERR_FD
     call write_cstr
     mov eax, 1
     jmp .Lpg_cli_done
@@ -180,7 +206,7 @@ pg_path:
 .Lpgp_url:
     mov al, byte ptr [rdi]
     inc rdi
-    test al, al; jz .Lpgp_rev
+    test al, al; jz .Lpgp_sub
     cmp al, 33; jb .Lpgp_bad
     cmp al, '"'; je .Lpgp_bad
     cmp al, 92; je .Lpgp_bad
@@ -188,7 +214,18 @@ pg_path:
     cmp al, '?'; je .Lpgp_bad
     cmp al, '#'; je .Lpgp_bad
     jmp .Lpgp_url
+.Lpgp_sub:
+    mov rdi, qword ptr [rbx + DEP_SUB]
+    test rdi, rdi; jz .Lpgp_rev
+    call cstr_len
+    cmp rax, PG_SUB_MAX; ja .Lpgp_bad
+    mov rdi, qword ptr [rbx + DEP_SUB]
+    call pg_relative
+    test eax, eax; jz .Lpgp_bad
 .Lpgp_rev:
+    # A null output validates the URL and subdirectory before resolving a ref.
+    mov eax, 1
+    test r12, r12; jz .Lpgp_done
     mov rdi, qword ptr [rbx + DEP_REV]
     test rdi, rdi; jz .Lpgp_bad
     mov ecx, 40
@@ -201,13 +238,6 @@ pg_path:
 2:  dec ecx
     jnz 1b
     cmp byte ptr [rdi], 0; jne .Lpgp_bad
-    mov rdi, qword ptr [rbx + DEP_SUB]
-    test rdi, rdi; jz .Lpgp_build
-    call cstr_len
-    cmp rax, PG_SUB_MAX; ja .Lpgp_bad
-    mov rdi, qword ptr [rbx + DEP_SUB]
-    call pg_relative
-    test eax, eax; jz .Lpgp_bad
 .Lpgp_build:
     mov rdi, r12
     lea rsi, [rip + .Lpg_prefix]
@@ -281,11 +311,14 @@ pg_parse_source:
     cmp qword ptr [rbx + DEP_SUB], 0; jne .Lpgs_bad
     jmp .Lpgs_done
 .Lpgs_git:
+    lea rsi, [rip + pg_new_path]
+    lea rax, [rip + pg_request]
+    cmp rbx, rax; je 1f
     # One 240-byte path slot for every 40-byte dependency record.
     imul rax, qword ptr [rip + pk_used], PG_PATH_CAP / DEP_SIZE
     lea rsi, [rip + pg_paths]
     add rsi, rax
-    mov rdi, rbx
+1:  mov rdi, rbx
     call pg_path
     jmp .Lpgs_done
 .Lpgs_bad:

@@ -47,11 +47,17 @@ Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A
 
 ## Git dependencies
 
-The full compiler uses the Git executable on `PATH` for explicit installs. From a project directory, choose a repository and a full 40-character lowercase commit ID. For a repository containing several libraries, pass the directory containing the selected library’s `luma.toml`.
+The full compiler uses Git on `PATH`. Inside a project, run `luma install sqlite` to get the default release or `luma install sqlite@0.1.0` for an exact version. Luma reads `catalog/sqlite.toml` from the main branch of [luma-lang/library](https://github.com/luma-lang/library/tree/main/catalog) and checks the package name and version against the selected library's manifest.
+
+Catalog names use up to 127 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Versions have three decimal components without leading zeros. There are no version ranges.
+
+To use another repository, choose one of `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Tags and branches use separate Git namespaces. Supply a short name such as `v1.0.0` or `release/1.x` using up to 255 ASCII letters, digits, dots, slashes, hyphens or underscores. For `--rev`, give a full 40-character lowercase commit ID. Add `--subdir` for a library below the repository root. This command selects the same source as `sqlite@0.1.0`.
 
 ```sh
 luma install --git https://github.com/luma-lang/library.git --rev 4b167561fbef10313610298bd8af7e87c1a8d232 --subdir database/sqlite
 ```
+
+Luma resolves each name, tag or branch once and records the commit. To update, repeat the add command or choose another version. Luma can replace a pin when the package name, URL and subdirectory match. The update preserves comments and other fields. A conflicting source requires a deliberate manifest edit.
 
 The installer reads the package name and checks its entry file. It adds a declaration like this one to the application's `luma.toml`.
 
@@ -64,9 +70,9 @@ Use an HTTPS URL or a local `file:///` URL. Keep credentials out of manifests an
 
 Commit `luma.toml` and `luma.lock`. Ignore the `.luma/` directory, which holds a checkout for each commit. Use a trusted project directory and review dependencies before running library code. Luma does not run package build scripts or inherit native link flags from a dependency.
 
-- `luma install` resolves the project's dependencies and writes a lockfile with each Git source, commit and selected subdirectory, including transitive dependencies. To upgrade, edit the revision in the manifest and rerun this command.
+- `luma install` resolves the project's dependencies and writes a lockfile with each Git source, commit and selected subdirectory, including transitive dependencies. It never checks the catalog or follows moving Git refs.
 - `luma install --locked` requires a matching lockfile. It restores missing checkouts and rejects editable path dependencies. The lockfile records Git sources in manifest traversal order. After reordering dependencies regenerate it with `luma install`.
-- `luma install --locked --offline` verifies an existing project cache without fetching. Git must still be available. A modified checkout fails verification. Move that checkout aside and restore it with `luma install --locked`.
+- `luma install --locked --offline` verifies an existing project cache without fetching. Git must still be available. Adding a package by name, tag or branch requires a lookup and cannot use `--offline`. A modified checkout fails verification. Move that checkout aside and restore it with `luma install --locked`.
 - Ordinary compilation reads installed sources directly. In CI run `luma install --locked` before building. The lock covers Luma source packages. The application supplies any system libraries separately.
 
 ## Rules

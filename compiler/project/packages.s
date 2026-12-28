@@ -13,7 +13,8 @@
 .equ PK_NAME,     48
 .equ PK_INSERT,   56
 .equ PK_REMOTE,   64
-.equ PK_SIZE,     72
+.equ PK_VERSION,  72
+.equ PK_SIZE,     80
 .equ DEP_NAME,     0
 .equ DEP_PATH,     8
 .equ DEP_URL,     16
@@ -338,6 +339,9 @@ pkg_parse:
     lea rdx, [rip + .Lpk_name]
     call slice_eq_cstr
     test eax, eax; jnz .Lpk_project_name
+    lea rdx, [rip + .Lpk_version]
+    call slice_eq_cstr
+    test eax, eax; jnz .Lpk_project_version
     lea rdx, [rip + .Lpk_min]
     call slice_eq_cstr
     test eax, eax; jz .Lpk_line
@@ -350,6 +354,16 @@ pkg_parse:
     call version_check_min
     test eax, eax; jnz .Lpk_old
     jmp .Lpk_line
+.Lpk_project_version:
+    # Only a named install needs the selected library's version.
+    cmp qword ptr [rip + ps_spec], 0; je .Lpk_line
+    cmp qword ptr [rip + pk_count], 0; je .Lpk_line
+    cmp qword ptr [rbx + PK_VERSION], 0; jne .Lpk_dup
+    mov rdi, r15
+    call pk_value
+    test rax, rax; jz .Lpk_format
+    mov qword ptr [rbx + PK_VERSION], rax
+    jmp .Lpk_trail
 .Lpk_project_name:
     mov rdi, r15
     call pk_value
@@ -661,6 +675,7 @@ SEC_RODATA
 .Lpk_lib:        .asciz "lib"
 .Lpk_entry_key:  .asciz "entry"
 .Lpk_name:       .asciz "name"
+.Lpk_version:    .asciz "version"
 .Lpk_min:        .asciz "luma_version"
 .Lpk_default:    .asciz "src/main.lm"
 .Lpk_reserved:   .asciz "math\0net\0sync\0fs\0os\0uefi\0"
@@ -714,6 +729,11 @@ pkg_install:
     call pkg_project
     test eax, eax; jnz .Lpin_failure
     mov rbx, qword ptr [rip + pk_root]
+    cmp qword ptr [rip + ps_ref], 0; je .Lpin_direct
+    call ps_select
+    test rax, rax; jnz .Lpin_error
+    lea r12, [rip + pg_new_path]
+.Lpin_direct:
     test r12, r12; jz .Lpin_restore
     cmp qword ptr [rip + pg_request + DEP_URL], 0
     je 1f
@@ -733,7 +753,18 @@ pkg_install:
     test rsi, rsi; jz .Lpin_name
     cmp byte ptr [rdi], 0; jne .Lpin_name
     mov r15, rsi
+    cmp qword ptr [rip + ps_spec], 0; je 1f
     mov rdi, r14
+    lea rsi, [rip + ps_name]
+    call cstr_eq
+    test eax, eax; jz .Lpin_identity
+    mov rdi, qword ptr [r13 + PK_VERSION]
+    test rdi, rdi; jz .Lpin_identity
+    mov rsi, qword ptr [rip + ps_version]
+    call cstr_eq
+    test eax, eax; jz .Lpin_identity
+    mov qword ptr [rip + ps_spec], 0
+1:  mov rdi, r14
     call pkg_reserved
     test eax, eax; jnz .Lpin_reserved
     cmp qword ptr [rip + pg_request + DEP_URL], 0
@@ -756,19 +787,33 @@ pkg_install:
     call pkg_lookup
     test rax, rax; jz .Lpin_add
     mov r13, rdx
-    mov rdi, rax
-    mov rsi, r12
-    call cstr_eq
-    test eax, eax; jz .Lpin_duplicate
     mov rdi, qword ptr [r13 + DEP_URL]
     mov rsi, qword ptr [rip + pg_request + DEP_URL]
+    test rdi, rdi; jz .Lpin_local
+    test rsi, rsi; jz .Lpin_duplicate
+    call cstr_eq
+    test eax, eax; jz .Lpin_duplicate
+    mov rdi, qword ptr [r13 + DEP_SUB]
+    mov rsi, qword ptr [rip + pg_request + DEP_SUB]
     cmp rdi, rsi; je 1f
     test rdi, rdi; jz .Lpin_duplicate
     test rsi, rsi; jz .Lpin_duplicate
     call cstr_eq
     test eax, eax; jz .Lpin_duplicate
-    jmp .Lpin_restore
-1:
+1:  mov rdi, qword ptr [r13 + DEP_REV]
+    mov rsi, qword ptr [rip + pg_request + DEP_REV]
+    call cstr_eq
+    test eax, eax; jnz .Lpin_restore
+    mov rax, qword ptr [r13 + DEP_REV]
+    mov qword ptr [rip + ps_replace], rax
+    mov r14, qword ptr [r13 + DEP_NAME]
+    jmp .Lpin_add
+.Lpin_local:
+    test rsi, rsi; jnz .Lpin_duplicate
+    mov rdi, rax
+    mov rsi, r12
+    call cstr_eq
+    test eax, eax; jz .Lpin_duplicate
     lea rsi, [rip + .Lpin_already]
     jmp .Lpin_print
 .Lpin_add:
@@ -792,6 +837,8 @@ pkg_install:
     cmp qword ptr [rip + pg_request + DEP_URL], 0
     je .Lpin_print
     lea rsi, [rip + .Lpg_added]
+    cmp qword ptr [rip + ps_replace], 0; je .Lpin_print
+    lea rsi, [rip + .Lps_updated]
 .Lpin_print:
     mov edi, STDOUT_FD; call write_cstr
     mov edi, STDOUT_FD; mov rsi, r14; call write_cstr
@@ -825,6 +872,9 @@ pkg_install:
     jmp .Lpin_error
 .Lpin_reserved:
     lea rax, [rip + .Lpk_builtin]
+    jmp .Lpin_error
+.Lpin_identity:
+    lea rax, [rip + .Lps_identity]
     jmp .Lpin_error
 .Lpin_duplicate:
     lea rax, [rip + .Lpin_taken]
@@ -866,6 +916,19 @@ pkg_edit:
     lea r15, [rip + pk_edited]
     mov rdi, r15
     mov rsi, r14
+    mov rdx, qword ptr [rip + ps_replace]
+    test rdx, rdx; jz .Lpe_append
+    # Both pins are 40 bytes. Leave the user's TOML layout intact.
+    mov rcx, qword ptr [rip + pk_original_len]
+    rep movsb
+    sub rdx, qword ptr [rbx + PK_FILE]
+    lea rdi, [r15 + rdx - PK_CAP]
+    mov rsi, qword ptr [rip + pg_request + DEP_REV]
+    mov ecx, 40
+    rep movsb
+    mov rdi, qword ptr [rip + pk_original_len]
+    jmp .Lpe_validate
+.Lpe_append:
     mov rcx, qword ptr [rbx + PK_INSERT]
     test rcx, rcx; jz .Lpe_new
     sub rcx, qword ptr [rbx + PK_FILE]
@@ -900,6 +963,7 @@ pkg_edit:
     add rsi, r14
     call pk_append
 1:  sub rdi, r15
+.Lpe_validate:
     cmp rdi, PK_CAP - 1; jae .Lpe_full
     mov r13, rdi
     cmp qword ptr [rip + pg_request + DEP_URL], 0
@@ -989,3 +1053,5 @@ SEC_RODATA
 .Lpin_write:     .asciz "cannot update manifest, check permissions, concurrent edits and .luma.toml.tmp"
 
 .include "compiler/project/git.inc"
+
+.include "compiler/project/selectors.inc"

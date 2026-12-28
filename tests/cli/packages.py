@@ -27,7 +27,7 @@ def test_packages(compiler, root):
     assert '[lib]\nentry = "src/main.lm"' in child.read_text()
     assert "install --path" in invoke(root, "help", "install")
     invoke(root, "install", "--path", "geometry", error="luma.toml")
-    invoke(app, "install", "geometry@1.0.0", error="Usage")
+    invoke(app, "install", "geometry@1.0", error="Usage")
     original = manifest.read_bytes()
     for bad in ["../missing", ".", "", "../bad\npath", '../bad"path']:
         invoke(app, "install", "--path", bad, error="error")

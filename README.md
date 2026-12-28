@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.8 release](https://github.com/luma-lang/luma/releases/tag/v0.10.8) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.9 release](https://github.com/luma-lang/luma/releases/tag/v0.10.9) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 The [website](https://luma.mindhas403.dev) has its own [source repository](https://github.com/luma-lang/website). The [language reference](docs/ai/) lives here.
 
@@ -119,20 +119,22 @@ println(lumaAdd(20, 22));
 
 The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` in `viewer/luma.toml`. Edit the library and run the app again to see the change. Keep the two directories in the same relative locations when sharing the project.
 
-### Install a Git package
+### Install a package
 
-Run these commands in the directory containing your application's `luma.toml`. This example selects [SQLite](https://github.com/luma-lang/library/tree/4b167561fbef10313610298bd8af7e87c1a8d232/database/sqlite) from a repository with multiple packages.
+Run `luma install sqlite` in the directory containing your application's `luma.toml`. The full compiler uses Git to look up the default release in the [library catalog](https://github.com/luma-lang/library/tree/main/catalog). To choose a particular version and check the resulting cache, run these commands.
 
 ```sh
-luma install --git https://github.com/luma-lang/library.git --rev 4b167561fbef10313610298bd8af7e87c1a8d232 --subdir database/sqlite
+luma install sqlite@0.1.0
 luma install --locked --offline
 ```
 
-Commit `luma.toml` and `luma.lock`. On another machine, run `luma install --locked` to fetch the same commits. Keep the project cache (`.luma/`) out of Git. Builds and editor tools use files already on disk.
+You can also install directly from a repository with `luma install --git URL --tag TAG`. Replace `--tag TAG` with `--branch BRANCH` or `--rev COMMIT` to choose a branch or a full commit. Add `--subdir DIR` if the library lives in a subdirectory.
+
+Luma saves the exact commit. Repeat the install command to update it. Commit `luma.toml` and `luma.lock`. On another machine, run `luma install --locked` to fetch the same commits. Keep the project cache (`.luma/`) out of Git. Builds and editor tools use files already on disk.
 
 The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/4b167561fbef10313610298bd8af7e87c1a8d232/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
 
-## Current status (v0.10.8)
+## Current status (v0.10.9)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -165,6 +167,10 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
+
+### Changes in 0.10.9
+
+- Install a library by name, exact version, Git tag or branch. See the [release notes](docs/releases/v0.10.9.md) for examples.
 
 ### Changes in 0.10.8
 
@@ -222,7 +228,7 @@ On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime re
 
 - `char`, returning fixed arrays, nested fixed arrays
 - Ownership/borrowing beyond slices, `mut` params, scoped string reclamation, and `Vec`/`Map`/`Set`/`StringBuilder` auto-drop (see [docs/architecture/memory-safety.md](docs/architecture/memory-safety.md))
-- Trait bounds on generics, cross-OS Windows/macOS `"sync"` backend, remote package registry
+- Trait bounds on generics, cross-OS Windows/macOS `"sync"` backend, public registry publishing
 - Xtensa (ESP32) and PowerPC backends
 
 ## Performance

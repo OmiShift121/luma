@@ -39,11 +39,14 @@ The installer checks the manifest and entry file, then adds a local path under `
 ## Git packages
 
 ```sh
-luma install --git URL --rev FULL_COMMIT [--subdir DIR]
+luma install NAME[@X.Y.Z]
+luma install --git URL --tag TAG [--subdir DIR]
+luma install --git URL --branch BRANCH [--subdir DIR]
+luma install --git URL --rev FULL_COMMIT [--subdir DIR] [--offline]
 luma install [--locked] [--offline]
 ```
 
-Only the full compiler supports these commands. Git installs use Git on PATH. Commit `luma.toml` and `luma.lock`, then restore with `luma install --locked`. Add `--offline` to require cached sources. See [Git dependencies](modules.md#git-dependencies) for source restrictions and updates.
+Only the full compiler supports these commands. Use Git on PATH. For example, `luma install sqlite` selects the catalog default and `luma install sqlite@0.1.0` selects an exact version. Every Git source is pinned to a commit. Commit `luma.toml` and `luma.lock`, then restore with `luma install --locked`. Add `--offline` to require cached sources. See [Git dependencies](modules.md#git-dependencies) for source restrictions and updates.
 
 ## Project Mode (Cargo style)
 ```bash
@@ -118,9 +121,9 @@ fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.8 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.9 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.8 (hash date) linux/x86_64
+luma version                         # luma version 0.10.9 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
