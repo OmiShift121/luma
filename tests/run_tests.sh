@@ -2656,10 +2656,10 @@ def dlls(p):
 for p in sys.argv[1:]:
     m = dlls(p)
     assert list(m.keys()) == ["kernel32.dll", "ws2_32.dll"]
-    assert len(m["ws2_32.dll"]) == 12
+    assert len(m["ws2_32.dll"]) == 13 and "WSAPoll" in m["ws2_32.dll"]
 PY
 then
-    ok "The Windows x64 network example imports 12 Winsock functions"
+    ok "The Windows x64 network example imports 13 Winsock functions"
 else
     fail "windows-x86_64 WinSock2 IAT verification failed"
 fi
@@ -3244,6 +3244,19 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
         ok "Linux ARM64 non-blocking epoll TCP server handles 128 concurrent clients on qemu-aarch64"
     else
         fail "Linux ARM64 non-blocking epoll networking test failed"
+    fi
+fi
+
+if python3 tests/net/readable.py "$LUMA"; then
+    ok "Socket readiness, HTTP header deadline and graceful shutdown"
+else
+    fail "Socket readiness and HTTP timeouts"
+fi
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    if python3 tests/net/readable.py "$LUMA" --target linux-arm64 --runner qemu-aarch64; then
+        ok "ARM64 socket readiness and HTTP shutdown"
+    else
+        fail "ARM64 socket readiness and HTTP timeouts"
     fi
 fi
 

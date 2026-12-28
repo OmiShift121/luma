@@ -44,7 +44,9 @@ def request(flags, chunks, status, body, length):
     assert received == body, data
 
 
-for args in (["0"], ["65536"], ["bad"], ["8080", "unexpected"]):
+for args in (["0"], ["65536"], ["bad"], ["8080", "unexpected"],
+             ["8080", "--timeout-ms", "0"], ["8080", "--timeout-ms", "2147483648"],
+             ["8080", "--stop-file"], ["8080", "--once", "--once"]):
     result = subprocess.run([LUMA, SERVER, *args], cwd=SCRIPTS, capture_output=True, timeout=10)
     assert result.returncode == 2, result
 for options in ([], ["--single-core"], ["--release"], ["--release", "--single-core"]):

@@ -207,6 +207,13 @@ pe32plus_emit:
 .equ PE_DESC_SIZE,      20
 .equ PE_NET_BITS, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
 
+.macro PE_TEST_NET
+    test qword ptr [rip + g_used_helpers], PE_NET_BITS
+    jnz 91f
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_WAIT
+91:
+.endm
+
 SEC_BSS
 .p2align 3
 # At most one function and one terminating NULL per declaration.
@@ -470,10 +477,9 @@ pe32plus_win64_emit:
     mov ecx, dword ptr [rip + pe_slot_bytes]
     lea ecx, [rax + rcx * 2 + PE_FIXED_SLOTS * 16]
     mov dword ptr [r12 + 0xD0], ecx
-    mov rdx, qword ptr [rip + g_used_helpers]
     mov ecx, 40                             # 2 descriptors (kernel32.dll + null)
     mov r8d, (WIN_IAT_K32_WIN64_CNT + 1) * 8
-    test rdx, PE_NET_BITS
+    PE_TEST_NET
     jz 3f
     mov ecx, 60                             # 3 descriptors (kernel32.dll + ws2_32.dll + null)
     mov r8d, (WIN_IAT_WSA_STARTUP + WIN_IAT_WS2_COUNT + 1) * 8
@@ -607,7 +613,7 @@ pe64_emit_imports:
     lea rsi, [rip + .Lpe_k32_dll]
     mov ecx, 12
     call .Lpw_dll
-    test qword ptr [rip + g_used_helpers], PE_NET_BITS
+    PE_TEST_NET
     jz 1f
     lea r15d, [r10 + 16]
     mov edx, WIN_IAT_WSA_STARTUP
@@ -619,7 +625,7 @@ pe64_emit_imports:
     lea r9, [rip + .Lpe_k32_names]
     mov r10d, WIN_IAT_K32_WIN64_CNT
     call .Lpw_fixed_names
-    test qword ptr [rip + g_used_helpers], PE_NET_BITS
+    PE_TEST_NET
     jz .Lpw_extra
     mov edx, WIN_IAT_WSA_STARTUP
     lea r9, [rip + .Lpe_ws2_names]
@@ -758,6 +764,7 @@ SEC_RODATA
 .Lpe_ws_9:      .asciz "sendto"
 .Lpe_ws_10:     .asciz "recvfrom"
 .Lpe_ws_11:     .asciz "setsockopt"
+.Lpe_ws_12:     .asciz "WSAPoll"
 
 SEC_RELRO
 .p2align 3
@@ -776,4 +783,4 @@ SEC_RELRO
 .Lpe_ws2_names:
     .quad .Lpe_ws_0, .Lpe_ws_1, .Lpe_ws_2, .Lpe_ws_3
     .quad .Lpe_ws_4, .Lpe_ws_5, .Lpe_ws_6, .Lpe_ws_7
-    .quad .Lpe_ws_8, .Lpe_ws_9, .Lpe_ws_10, .Lpe_ws_11
+    .quad .Lpe_ws_8, .Lpe_ws_9, .Lpe_ws_10, .Lpe_ws_11, .Lpe_ws_12

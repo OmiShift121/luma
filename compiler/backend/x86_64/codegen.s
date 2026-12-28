@@ -14221,6 +14221,27 @@ x86_64_codegen:
     lea edi, [r13 + .Lwus_p_snd - .Lwin_us_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SENDTO;        xor ecx, ecx; call patch_add
 
 .Lcg_patch:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_WAIT
+    jz .Lcg_poll_done
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_WAIT * 8], r13
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne .Lcg_poll_posix
+    lea rdi, [rip + .Lwin_poll]
+    mov esi, .Lwin_poll_end - .Lwin_poll
+    call emit_bytes
+    lea edi, [r13 + .Lwpoll_call - .Lwin_poll - 4]
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_POLL; xor ecx, ecx; call patch_add
+    jmp .Lcg_poll_done
+.Lcg_poll_posix:
+    lea rdi, [rip + .Llin_poll]
+    mov esi, .Llin_poll_end - .Llin_poll
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 1f
+    lea rdi, [rip + .Lmac_poll]
+    mov esi, .Lmac_poll_end - .Lmac_poll
+1:  call emit_bytes
+.Lcg_poll_done:
     test qword ptr [rip + g_used_helpers2], HBIT2_TCP_READ
     jz 2f
     mov rax, qword ptr [rip + g_code_len]
@@ -22028,6 +22049,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_MEM_WRITE32; je .Lcc_mem_write32
     cmp ebx, BUILTIN_STR_EQ;      je .Lcc_str_eq
     cmp ebx, BUILTIN_NET_TCP_LISTEN;  je .Lcc_net_listen
+    cmp ebx, BUILTIN_NET_WAIT;        je .Lcc_net_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT;  je .Lcc_net_accept
     cmp ebx, BUILTIN_NET_TCP_CONNECT; je .Lcc_net_connect
     cmp ebx, BUILTIN_NET_SEND;        je .Lcc_net_send
@@ -23115,6 +23137,10 @@ X64_VEC_PUSH 1, byte, sil
 .Lcc_str_eq:
     mov r14d, HELPER_STR_EQ
     mov r15d, HBIT_STR_EQ
+    jmp .Lcc_net_2arg_common
+.Lcc_net_wait:
+    mov r14d, HELPER_NET_WAIT
+    mov r15d, HBIT2_NET_WAIT
 .Lcc_net_2arg_common:
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -23148,6 +23174,10 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
     mov edi, 0x5F; call emit_u8                     # pop rdi (arg0)
 .Lcc_net_args_ready:
+    cmp r14d, HELPER_NET_WAIT; jne 2f
+    mov edi, r14d; mov esi, r15d; call emit_call_helper2
+    jmp .Lce_ret
+2:
     cmp r14d, HELPER_NET_SEND
     jne .Lcc_net_call
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
@@ -32189,6 +32219,54 @@ win64_split_args:
     .endif
 .endm
 
+# net.waitReadable(fd, timeoutMs) returns a readiness count or a negative
+# error. Reject values that would truncate to another fd or an infinite wait.
+.macro X64_POLL prefix, mac
+.L\prefix\()_poll:
+    mov rax, rdi
+    or rax, rsi
+    shr rax, 31
+    jnz 1f
+    push rdi
+    mov dword ptr [rsp + 4], 1              # POLLIN, revents = 0
+    mov rdi, rsp
+    mov edx, esi
+    mov esi, 1
+    X64_NET_SYS \mac, 7, 230
+    pop rcx
+    bt rcx, 53                              # POLLNVAL (bit 5 of revents)
+    jnc 2f
+1:  mov rax, -1
+2:  ret
+.L\prefix\()_poll_end:
+.endm
+X64_POLL lin, 0
+X64_POLL mac, 1
+
+.Lwin_poll:
+    test rdi, rdi
+    js 1f
+    cmp rsi, 0x7fffffff
+    ja 1f
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 48
+    mov qword ptr [rsp + 32], rdi           # SOCKET is pointer-sized
+    mov dword ptr [rsp + 40], 0x100         # POLLRDNORM
+    lea rcx, [rsp + 32]
+    mov edx, 1
+    mov r8d, esi
+    .byte 0xFF, 0x15; .long 0
+.Lwpoll_call:
+    movsxd rax, eax
+    test word ptr [rsp + 42], 4             # POLLNVAL
+    leave
+    jz 2f
+1:  mov rax, -1
+2:  ret
+.Lwin_poll_end:
+
 .macro X64_PACK_SA is_mac
     .if \is_mac
         mov word ptr [rsp], 0x0210
@@ -32240,6 +32318,24 @@ win64_split_args:
 4:  ret
 .Ltcp_read_end:
 
+# Keep the socket or negative error in rax. Darwin otherwise raises
+# SIGPIPE when net.send writes to a disconnected stream.
+.macro MAC_NO_SIGPIPE
+    test rax, rax
+    js 98f
+    push rax
+    push 1
+    mov rdi, rax
+    mov esi, 0xffff
+    mov edx, 0x1022
+    mov r10, rsp
+    mov r8d, 4
+    X64_NET_SYS 1, 54, 105
+    add rsp, 8
+    pop rax
+98:
+.endm
+
 .macro DEF_X64_NET_HELPERS pfx, is_mac
 .L\pfx\()_tl_start:
     push rbx; push r12; push r13; push r14; sub rsp, 32
@@ -32277,6 +32373,9 @@ win64_split_args:
 .L\pfx\()_ta_start:
     xor esi, esi; xor edx, edx
     X64_NET_SYS \is_mac, 43, 30
+    .if \is_mac
+        MAC_NO_SIGPIPE
+    .endif
     ret
 .L\pfx\()_ta_end:
 
@@ -32297,7 +32396,11 @@ win64_split_args:
     mov dword ptr [rsp + 16], 1
     mov rdi, r12; mov esi, 6; mov edx, 1; lea r10, [rsp + 16]; mov r8d, 4
     X64_NET_SYS \is_mac, 54, 105
-    mov rax, r12; jmp 8f
+    mov rax, r12
+    .if \is_mac
+        MAC_NO_SIGPIPE
+    .endif
+    jmp 8f
 7:  mov rbx, rax; mov rdi, r12
     X64_NET_SYS \is_mac, 3, 6
     mov rax, rbx

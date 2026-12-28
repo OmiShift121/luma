@@ -5079,6 +5079,7 @@ a64_emit_expr:
     cmp ebx, BUILTIN_MEM_WRITE32; je .Lac_mwrite32
     cmp ebx, BUILTIN_STR_EQ;      je .Lac_str_eq
     cmp ebx, BUILTIN_NET_TCP_LISTEN;  je .Lac_net_listen
+    cmp ebx, BUILTIN_NET_WAIT;       je .Lac_net_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT;  je .Lac_net_accept
     cmp ebx, BUILTIN_NET_TCP_CONNECT; je .Lac_net_connect
     cmp ebx, BUILTIN_NET_SEND;        je .Lac_net_send
@@ -5337,9 +5338,16 @@ a64_emit_expr:
     call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
     xor edi, edi; call a64_pop              # pop x0 (arg0)
-    mov edi, r14d; mov esi, r15d; call a64_emit_bl_helper
+    mov edi, r14d; mov esi, r15d
+    cmp edi, HELPER_NET_WAIT; je 1f
+    call a64_emit_bl_helper
+    jmp .Lae_ret
+1:  call a64_emit_bl_helper2
     jmp .Lae_ret
 
+.Lac_net_wait:
+    mov r14d, HELPER_NET_WAIT; mov r15d, HBIT2_NET_WAIT
+    jmp .Lac_net_2arg
 .Lac_net_listen:
     mov r14d, HELPER_NET_TCP_LISTEN; mov r15d, HBIT_NET_TCP_LISTEN
     jmp .Lac_net_lb
@@ -8467,6 +8475,22 @@ a64_emit_uefi_time_helper:
     leave
     ret
 
+# On Darwin a write after peer shutdown must report EPIPE to the
+# application. Apply SO_NOSIGPIPE to each connected descriptor in x0.
+a64_emit_no_sigpipe:
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    jne 1f
+    mov edi, 0xA9BF7FE0; call a64_emit32    # stp x0, xzr, [sp, #-16]!
+    mov edi, 0x52800029; call a64_emit32    # mov w9, #1
+    mov edi, 0xB9000BE9; call a64_emit32    # str w9, [sp, #8]
+    mov edi, 1; mov esi, 0xFFFF; call a64_mov_imm64
+    mov edi, 2; mov esi, 0x1022; call a64_mov_imm64
+    mov edi, 0x910023E3; call a64_emit32    # add x3, sp, #8
+    mov edi, 0xD2800084; call a64_emit32    # mov x4, #4
+    mov edi, 208; mov esi, 105; call a64_emit_syscall_checked
+    mov edi, 0xA8C17FE0; call a64_emit32    # ldp x0, xzr, [sp], #16
+1:  ret
+
 # a64_emit_net_helpers(): emits strEq and POSIX TCP/UDP network helpers on demand
 a64_emit_net_helpers:
     push rbx
@@ -8502,6 +8526,41 @@ a64_emit_net_helpers:
     mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Larh_p4:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_WAIT
+    jz .Larh_poll_done
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_NET_WAIT * 8], rax
+    # Both arguments must fit a nonnegative signed int.
+    mov edi, 0xAA010009; call a64_emit32    # orr x9, x0, x1
+    mov edi, 0xD35FFD29; call a64_emit32    # lsr x9, x9, #31
+    mov edi, 9; call a64_emit_cbnz_ph; mov r13, rax
+    mov edi, 0xB81E0FE0; call a64_emit32    # str w0, [sp, #-32]!
+    mov edi, 0x52800029; call a64_emit32    # mov w9, #1
+    mov edi, 0xB90007E9; call a64_emit32    # str w9, [sp, #4]
+    mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
+    mov edi, 0xAA0103E2; call a64_emit32    # mov x2, x1
+    mov edi, 0xD2800021; call a64_emit32    # mov x1, #1
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 1f
+    # Linux ppoll takes a timespec in seconds and nanoseconds.
+    mov edi, 0xD2807D09; call a64_emit32    # mov x9, #1000
+    mov edi, 0x9AC9084A; call a64_emit32    # udiv x10, x2, x9
+    mov edi, 0x9B09894B; call a64_emit32    # msub x11, x10, x9, x2
+    mov edi, 0x9B097D6B; call a64_emit32    # mul x11, x11, x9
+    mov edi, 0x9B097D6B; call a64_emit32    # mul x11, x11, x9
+    mov edi, 0xA900AFEA; call a64_emit32    # stp x10, x11, [sp, #8]
+    mov edi, 0x910023E2; call a64_emit32    # add x2, sp, #8
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    mov edi, 0xD2800104; call a64_emit32    # mov x4, #8
+1:  mov edi, 73; mov esi, 230; call a64_emit_syscall_checked
+    mov edi, 0x79400FE9; call a64_emit32    # ldrh w9, [sp, #6]
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    mov edi, 0x721B013F; call a64_emit32    # tst w9, #0x20
+    mov edi, 0x54000040; call a64_emit32    # b.eq done (no POLLNVAL)
+    mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
+.Larh_poll_done:
     test rbx, HBIT_NET_TCP_CONNECT | HBIT_NET_UDP_SENDTO
     jz 1f
     or rbx, HBIT_NET_PARSE_IPV4
@@ -8620,6 +8679,7 @@ a64_emit_net_helpers:
     mov edi, 0xD2800001; call a64_emit32    # x1 = 0
     mov edi, 0xD2800002; call a64_emit32    # x2 = 0
     mov edi, 202; mov esi, 30; call a64_emit_syscall_checked
+    call a64_emit_no_sigpipe
     mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Larh_net_tc:
@@ -8657,6 +8717,7 @@ a64_emit_net_helpers:
     mov edi, 0xD2800084; call a64_emit32
     mov edi, 208; mov esi, 105; call a64_emit_syscall_checked
     mov edi, 0xAA1303E0; call a64_emit32
+    call a64_emit_no_sigpipe
     call a64_emit_b_ph
     mov r15, rax
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -8693,7 +8754,12 @@ a64_emit_net_helpers:
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     mov edi, 0xAA1403E1; call a64_emit32    # x1 = ptr
     mov edi, 0xAA1503E2; call a64_emit32    # x2 = rem
-    mov edi, 64; mov esi, 4; call a64_emit_syscall_checked
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 1f
+    mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # MSG_NOSIGNAL
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
+1:  mov edi, 206; mov esi, 4; call a64_emit_syscall_checked  # sendto / write
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 13; call a64_emit_bcond_ph     # b.le wr_err
     mov r14, rax

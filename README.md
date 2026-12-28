@@ -30,9 +30,15 @@ curl http://127.0.0.1:8080/health
 ```
 
 The [server](examples/scripts/http_server.lm) listens on loopback and handles one client at a time.
-Omit `--once` to keep it running. A slow client can block it, so use it for local tests.
+Omit `--once` to keep it running. Each client has five seconds to send the headers.
+Use `--timeout-ms 1500` to shorten that deadline. With `--stop-file stop.txt`,
+creating `stop.txt` lets the server finish the current client and exit.
+See [net.waitReadable](docs/ai/parts/modules.md) for the socket API.
 To count status codes without printing IP addresses or requests, run
 `./build/luma examples/scripts/access_log.lm < access.log` with a Common or Combined Log Format file.
+
+[Logwatch](examples/logwatch/) reads Nginx status codes and request times from standard input.
+It reports how many requests exceeded your error or latency budget and exits with a status a scheduler can check.
 
 The [health checker](examples/healthcheck/) is a complete project. It checks readiness files, worker counters and file sizes. Validate its sample configuration with
 `./build/luma run examples/healthcheck/src/main.lm -- --check --json examples/healthcheck/sample.conf`.
@@ -149,7 +155,7 @@ separate and fixes hover and diagnostic positions after Unicode text.
 
 The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Silicon, it runs under Rosetta and emits ARM64 code by default. The [FFI guide](docs/human/guide/ffi.md) covers Windows DLLs and linking C and Rust libraries on Linux.
 
-All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile eight additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Some filesystem calls in generated Windows programs still use ANSI APIs.
+All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile nine additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Programs built for Windows x64 also accept Unicode paths in `fs`, `os.cwd` and `os.chdir`.
 
 The 32-bit backends use word-sized arithmetic and have limited library coverage. They report `E0501` for unsupported float expressions, values wider than one word and unavailable calls. The RISC-V 64 backend supports hardware floats and a subset of the standard library. The self-hosted compiler currently builds 5 of the 11 runnable examples. Use the full compiler for the complete frontend and optimizer.
 

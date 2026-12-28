@@ -565,7 +565,8 @@
 .equ WIN_IAT_SENDTO,        53
 .equ WIN_IAT_RECVFROM,      54
 .equ WIN_IAT_SETSOCKOPT,    55
-.equ WIN_IAT_WS2_COUNT,     12
+.equ WIN_IAT_WSA_POLL,      56
+.equ WIN_IAT_WS2_COUNT,     13
 
 # --- UEFI .data Section Offsets (relative to .data start) ---
 .equ UEFI_DATA_IMGH,        0       # EFI_HANDLE ImageHandle
@@ -662,6 +663,7 @@
 .equ HELPER_STR_SCOPE,      82
 .equ HELPER_SYNC_OP,        83
 .equ HELPER_NET_EPOLL,      84
+.equ HELPER_NET_WAIT,       85
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -683,6 +685,7 @@
 .equ HBIT2_STR_SCOPE,       262144
 .equ HBIT2_SYNC_OP,         524288
 .equ HBIT2_NET_EPOLL,       1048576
+.equ HBIT2_NET_WAIT,        2097152
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -905,3 +908,4 @@
 .equ BUILTIN_SYNC_CHAN_RECV,   0x10094
 .equ BUILTIN_SYNC_CHAN_CLOSE,  0x10095
 .equ BUILTIN_SYNC_CHAN_FREE,   0x10096
+.equ BUILTIN_NET_WAIT,         0x10097

@@ -93,6 +93,9 @@ def main():
                                    check=True, timeout=30)
                     passed += 1
                     print("PASS", test)
+                subprocess.run([sys.executable, ROOT / "tests/net/readable.py", build[0]],
+                               check=True, timeout=60)
+                passed += 1
                 for project in ("healthcheck", "logwatch"):
                     subprocess.run([sys.executable, ROOT / f"examples/{project}/tests/integration.py",
                                     "--luma", build[0]], check=True, timeout=120)
@@ -103,6 +106,11 @@ def main():
             check_formatter(build[0], Path(tmp))
             passed += 1
             print("PASS formatter pipes and read-only output")
+
+        if args.target == "macos-x86_64":
+            subprocess.run([sys.executable, ROOT / "tests/net/readable.py", build[0],
+                            "--target", args.target], check=True, timeout=60)
+            passed += 1
 
         # A final partial line must be returned once, followed by EOF.
         source = Path(tmp) / "stdin.lm"

@@ -66,7 +66,7 @@ import * as net from "net";
 import * as sync from "sync";
 // or named imports:
 import { readFile, writeFile, exists, remove, readLine } from "fs";
-import { tcpListen, tcpAccept, tcpConnect, send, recv, close, udpBind, udpSendTo, udpRecv, setNonBlocking, epollCreate, epollAdd, epollMod, epollDel, epollWait } from "net";
+import { tcpListen, tcpAccept, tcpConnect, send, recv, waitReadable, close, udpBind, udpSendTo, udpRecv, setNonBlocking, epollCreate, epollAdd, epollMod, epollDel, epollWait } from "net";
 import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, chanNew, chanSend, chanRecv, chanClose } from "sync";
 ```
 - `"math"` provides `sqrt(x)` and `abs(x)` for `f32` or `f64` on x86_64, ARM64 and RISC-V 64. The return type matches the argument. A negative square root produces NaN. Cast integers explicitly. Named imports and the `std/math` and `luma/math` aliases work.
@@ -74,6 +74,13 @@ import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, ch
 - `"os"`: `argc(): i64`, `arg(i: i64): str?`, `argStr(i: i64): str` (returns `""` if out of range), `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
 - `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`. On Linux x86_64 and ARM64, also provides non-blocking `epoll` event loop APIs: `setNonBlocking(fd): i64`, `epollCreate(): i64`, `epollAdd(ep, fd, events): i64`, `epollMod(ep, fd, events): i64`, `epollDel(ep, fd): i64`, `epollWait(ep, outFds: i64[], timeoutMs): i64`.
 - `"sync"` (Linux x86_64 and ARM64): `spawn(workerFn, arg: i64): i64` (compile-time checked `(i64) -> i64` OS thread), `join(handle: i64): i64`, `atomicNew(init: i64): i64`, `atomicLoad(a): i64`, `atomicStore(a, val)`, `atomicAdd(a, delta): i64`, `atomicCas(a, expected, desired): bool`, `atomicFree(a)`, `mutexNew(): i64`, `mutexLock(m)`, `mutexUnlock(m)`, `mutexFree(m)`, `chanNew(cap: i64): i64`, `chanSend(ch, val): bool`, `chanRecv(ch): i64?`, `chanClose(ch)`, `chanFree(ch)`.
+
+`net.waitReadable(fd, timeoutMs): i64` waits for a socket or listener.
+It returns 1 when a read or accept can proceed, 0 on timeout and a
+negative value on failure. A peer close can also signal readiness.
+A zero timeout checks immediately. Valid timeouts are 0..2147483647 ms.
+The call leaves the blocking mode unchanged. Use one reader per socket
+or a nonblocking socket, since another reader can consume the data.
 
 `net.recv` can return a short read. Accumulate fragments until a complete
 message arrives. The returned string ends at the first NUL; EOF and

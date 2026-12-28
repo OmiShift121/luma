@@ -5226,6 +5226,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
     cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
+    cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
     cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
     cmp ebx, BUILTIN_NET_TCP_CONNECT;je .Lsbn_str_i64
@@ -5368,6 +5369,24 @@ sema_cache_loop_len:
 .Lsbs_i64_1:
     call .Lsbf_check_hosted
     jmp .Lsbn_i64_1
+
+.Lsbn_wait:
+    mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_X86_64;        je .Lsbn_i64_2
+    cmp rax, TARGET_LINUX_ARM64;   je .Lsbn_i64_2
+    cmp rax, TARGET_MACOS_X64;     je .Lsbn_i64_2
+    cmp rax, TARGET_MACOS_ARM64;   je .Lsbn_i64_2
+    cmp rax, TARGET_WINDOWS_X64;   je .Lsbn_i64_2
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_wait_title]
+    lea rcx, [rip + .Le_wait_cause]
+    lea r8, [rip + .Le_wait_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+    jmp .Lsbn_i64_2
 
 # (a: i64, b: i64) -> i64
 .Lsbs_i64_2:
@@ -9936,6 +9955,7 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Lbi_net_ub:        .asciz "udpBind"
 .Lbi_net_us:        .asciz "udpSendTo"
 .Lbi_net_ur:        .asciz "udpRecv"
+.Lbi_net_wait:      .asciz "waitReadable"
 .Lbi_mem_read:      .asciz "memRead"
 .Lbi_mem_write:     .asciz "memWrite"
 .Lbi_mem_read8:     .asciz "memRead8"
@@ -9965,6 +9985,7 @@ SEC_RELRO
     .quad .Lbi_net_ub;       .long BUILTIN_NET_UDP_BIND,   0
     .quad .Lbi_net_us;       .long BUILTIN_NET_UDP_SENDTO, 0
     .quad .Lbi_net_ur;       .long BUILTIN_NET_UDP_RECV,   0
+    .quad .Lbi_net_wait;     .long BUILTIN_NET_WAIT,       0
     .quad .Lbi_net_snb;      .long BUILTIN_NET_SET_NONBLOCK, 0
     .quad .Lbi_net_epc;      .long BUILTIN_NET_EPOLL_CREATE, 0
     .quad .Lbi_net_epa;      .long BUILTIN_NET_EPOLL_ADD,    0
@@ -10356,6 +10377,9 @@ SEC_RODATA
 .Lbi_os_cd:          .asciz "chdir"
 .Lbi_os_xc:          .asciz "exec"
 .Lbi_os_xo:          .asciz "execOutput"
+.Le_wait_title:      .asciz "net.waitReadable is unavailable on this target"
+.Le_wait_cause:      .asciz "this backend has no socket polling implementation"
+.Le_wait_help:       .asciz "target Linux or macOS on x86_64 or ARM64, or Windows x64"
 .Le_fsos_code:       .asciz "E0501"
 .Le_fsos_title:      .asciz "'fs' and 'os' modules require a hosted OS target"
 .Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, mbr, uefi) have no hosted filesystem or process environment"

@@ -1,0 +1,13 @@
+import { tcpListen, waitReadable, close } from "net";
+
+function main() {
+    const server = tcpListen("127.0.0.1", 0);
+    assert(server >= 0);
+    assert(waitReadable(server, 0) == 0);
+    assert(waitReadable(server, 20) == 0);
+    assert(waitReadable(server, -1) < 0);
+    assert(waitReadable(server, 4294967297) < 0);
+    assert(waitReadable(-1, 0) < 0);
+    close(server);
+    println("ok");
+}

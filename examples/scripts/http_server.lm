@@ -1,4 +1,5 @@
-// Local HTTP test server. Run with luma http_server.lm 8080 [--once].
+// Local HTTP test server. Run luma http_server.lm 8080 or pass --help.
+import * as fs from "fs";
 import * as net from "net";
 import * as os from "os";
 
@@ -18,11 +19,24 @@ function reply(fd: i64, status: str, body: str, head: bool) {
 }
 
 // TCP may split the header terminator across reads.
-function readRequest(fd: i64): str {
+function readRequest(fd: i64, timeoutMs: i64): str {
+    const start = os.nowMs();
     let request = StringBuilder.new();
     let tail = "";
     let remaining = 8192;
     while (remaining > 0) {
+        // One deadline for the entire header, including fragmented input.
+        const elapsed = os.nowMs() - start;
+        if (elapsed < 0 || elapsed >= timeoutMs) {
+            reply(fd, "408 Request Timeout", "{}\n", false);
+            return "";
+        }
+        const ready = net.waitReadable(fd, timeoutMs - elapsed);
+        if (ready < 0) { return ""; }
+        if (ready == 0) {
+            reply(fd, "408 Request Timeout", "{}\n", false);
+            return "";
+        }
         const chunk = net.recv(fd, remaining);
         if (chunk.len() == 0) { return ""; }
         remaining -= chunk.len();
@@ -46,7 +60,8 @@ function handle(fd: i64, request: str) {
     }
     const end = request.indexOf("\r\n") ?? 0;
     const fields = request.slice(0, end).split(" ");
-    if (fields.len() != 3 || (fields[2] != "HTTP/1.1" && fields[2] != "HTTP/1.0")) {
+    if (fields.len() != 3 || fields[0] == "" || fields[1] == ""
+        || (fields[2] != "HTTP/1.1" && fields[2] != "HTTP/1.0")) {
         reply(fd, "400 Bad Request", "{}\n", false);
         return;
     }
@@ -61,23 +76,46 @@ function handle(fd: i64, request: str) {
 }
 
 function usage(code: i64) {
-    println("Usage: luma http_server.lm [PORT] [--once]");
+    println("Usage: luma http_server.lm [PORT] [--once] [--timeout-ms N] [--stop-file PATH]");
+    println("Wait up to 5000 ms for headers. Create PATH to stop after the current client.");
     os.exit(code);
 }
 
+function number(value: str, maximum: i64): i64 {
+    try {
+        const n = i64.parse(value)?;
+        if (n > 0 && n <= maximum) { return n; }
+    } catch (err) {
+        usage(2);
+    }
+    usage(2);
+    return 0;
+}
+
 export function serve() {
-    const first = os.argStr(1);
-    if (first == "--help") { usage(0); }
-    const once = os.argStr(os.argc() - 1) == "--once";
     let port = 8080;
-    if (os.argc() > 1 && !(once && os.argc() == 2)) {
-        if (os.argc() > 3 || (os.argc() == 3 && !once)) { usage(2); }
-        try {
-            port = i64.parse(first)?;
-        } catch (err) {
+    let timeout = 5000;
+    let once = false;
+    let stopFile = "";
+    let i = 1;
+    while (i < os.argc()) {
+        const arg = os.argStr(i);
+        if (arg == "--help") { usage(0); }
+        if (arg == "--once" && !once) {
+            once = true;
+        } else if (arg == "--timeout-ms") {
+            i += 1;
+            timeout = number(os.argStr(i), 2147483647);
+        } else if (arg == "--stop-file" && stopFile == "") {
+            i += 1;
+            stopFile = os.argStr(i);
+            if (stopFile == "") { usage(2); }
+        } else if (i == 1) {
+            port = number(arg, 65535);
+        } else {
             usage(2);
         }
-        if (port < 1 || port > 65535) { usage(2); }
+        i += 1;
     }
 
     const server = net.tcpListen("127.0.0.1", port);
@@ -87,12 +125,21 @@ export function serve() {
     }
     println("Listening on http://127.0.0.1:" + port.toString());
     while (true) {
+        if (stopFile != "") {
+            if (fs.exists(stopFile)) { break; }
+            const ready = net.waitReadable(server, 100);
+            if (ready < 0) {
+                net.close(server);
+                os.exit(1);
+            }
+            if (ready == 0) { continue; }
+        }
         const client = net.tcpAccept(server);
         if (client < 0) {
             net.close(server);
             os.exit(1);
         }
-        const request = readRequest(client);
+        const request = readRequest(client, timeout);
         handle(client, request);
         net.close(client);
         if (once) { break; }
