@@ -62,7 +62,33 @@ def exercise(proc, address):
         for i in range(64):
             peer.sendall(KEEP)
             response(peer, keep=i < 63)
+    # A ready request may have skipped epoll registration. Exercise every
+    # split of the terminator after a keep-alive reply on that connection.
+    for tail in (1, 2, 3):
+        with connect(proc, address) as peer:
+            peer.sendall(KEEP)
+            response(peer, keep=True)
+            peer.sendall(CLOSE[:-tail])
+            time.sleep(0.01)
+            peer.sendall(CLOSE[-tail:])
+            response(peer)
+    prefix = GET + b"X-Pad: "
+    full = prefix + b"a" * (2048 - len(prefix) - 4) + b"\r\n\r\n"
+    with connect(proc, address) as peer:
+        peer.sendall(full[:-2])
+        time.sleep(0.01)
+        peer.sendall(full[-2:])
+        response(peer)
+    with connect(proc, address) as peer:
+        peer.sendall(full[:1024])
+        time.sleep(0.01)
+        peer.sendall(b"a" * 1024)
+        response(peer, status=431)
+    # Disconnect partway through a header, then reuse the server's slots.
+    with connect(proc, address) as peer:
+        peer.sendall(GET[:-2])
     for request, status in [
+        (full, 200),
         (GET + b"Content-Length: 2\r\n\r\n", 400),
         (GET + b"Transfer-Encoding: chunked\r\n\r\n", 400),
         (GET + b"Host: other\r\n\r\n", 400),

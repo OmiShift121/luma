@@ -13,8 +13,13 @@
 #include <unistd.h>
 
 static const char REQ[] = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+#ifdef HEALTH
+static const char EXPECT[] =
+    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"ok\":true}\n";
+#else
 static const char EXPECT[] =
     "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello Luma\n";
+#endif
 
 #ifdef SYNC_CLIENTS
 static pthread_barrier_t barrier;

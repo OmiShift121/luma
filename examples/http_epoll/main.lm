@@ -12,49 +12,98 @@ function matches(data: readonly u8[], start: i64, end: i64, text: str, fold: boo
     return true;
 }
 
-// Accept a small HTTP/1.1 subset. Return 0 for invalid, 1 for close,
-// or 2 for an explicit keep-alive request.
-function parse(data: readonly u8[], start: i64, end: i64): i64 {
+enum Action {
+    Wait,
+    Drop,
+    Bad,
+    Large,
+    Close,
+    Keep,
+}
+
+// Accept a small HTTP/1.1 subset.
+function parse(data: readonly u8[], start: i64, end: i64): Action {
     let pos = start;
     let host = false;
     let connection = 0;
     while (pos < end - 2) {
         let stop = pos;
         while (stop < end && data[stop] != 13) {
-            if (data[stop] < 32 || data[stop] > 126) { return 0; }
+            if (data[stop] < 32 || data[stop] > 126) { return Action.Bad; }
             stop += 1;
         }
-        if (stop + 1 >= end || data[stop + 1] != 10) { return 0; }
+        if (stop + 1 >= end || data[stop + 1] != 10) { return Action.Bad; }
         if (pos == start) {
             if (!matches(data, pos, stop, "GET /health HTTP/1.1", false)
-                && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return 0; }
+                && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return Action.Bad; }
         } else {
             let colon = pos;
             while (colon < stop && data[colon] != 58) {
                 const c = data[colon];
                 if (c != 45 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90)
-                    && !(c >= 97 && c <= 122)) { return 0; }
+                    && !(c >= 97 && c <= 122)) { return Action.Bad; }
                 colon += 1;
             }
-            if (colon == pos || colon == stop) { return 0; }
+            if (colon == pos || colon == stop) { return Action.Bad; }
             let value = colon + 1;
             while (value < stop && data[value] == 32) { value += 1; }
             if (matches(data, pos, colon, "host", true)) {
-                if (host || value == stop) { return 0; }
+                if (host || value == stop) { return Action.Bad; }
                 host = true;
             } else if (matches(data, pos, colon, "connection", true)) {
-                if (connection != 0) { return 0; }
+                if (connection != 0) { return Action.Bad; }
                 if (matches(data, value, stop, "keep-alive", true)) { connection = 2; }
                 else if (matches(data, value, stop, "close", true)) { connection = 1; }
-                else { return 0; }
+                else { return Action.Bad; }
             } else if (matches(data, pos, colon, "content-length", true)
-                || matches(data, pos, colon, "transfer-encoding", true)) { return 0; }
+                || matches(data, pos, colon, "transfer-encoding", true)) { return Action.Bad; }
         }
         pos = stop + 2;
     }
-    if (!host || pos != end - 2) { return 0; }
-    if (connection == 2) { return 2; }
-    return 1;
+    if (!host || pos != end - 2) { return Action.Bad; }
+    if (connection == 2) { return Action.Keep; }
+    return Action.Close;
+}
+
+// Look for the first CRLF CRLF, including a delimiter split across reads.
+function headerEnd(data: readonly u8[], start: i64, end: i64): i64 {
+    let pos = start + 3;
+    while (pos < end) {
+        if (data[pos] == 10 && data[pos - 1] == 13 && data[pos - 2] == 10
+            && data[pos - 3] == 13) { return pos + 1; }
+        pos += 1;
+    }
+    return 0;
+}
+
+// Read once. A complete header in the first chunk needs no per-client copy.
+function receive(fd: i64, data: u8[], used: i64[]): Action {
+    let chunk: u8[2048] = [0; 2048];
+    const n = net.recvBytes(fd, chunk);
+    if (n == -11 || n == -4) { return Action.Wait; } // EAGAIN or EINTR
+    if (n <= 0) { return Action.Drop; }
+    const old = used[fd];
+    if (old == 0) {
+        const end = headerEnd(chunk, 0, n);
+        if (end == n) { return parse(chunk, 0, n); }
+        if (end != 0) { return Action.Bad; }
+    }
+    const base = fd * 2048;
+    let size = old + n;
+    if (size > 2048) { size = 2048; }
+    for (const i of old..size) { data[base + i] = chunk[i - old]; }
+    if (old > 0) {
+        let start = base;
+        if (old > 3) { start += old - 3; }
+        const end = headerEnd(data, start, base + size);
+        if (end != 0) {
+            if (end != base + old + n) { return Action.Bad; }
+            return parse(data, base, end);
+        }
+    }
+    if (size == 2048) { return Action.Large; }
+    used[fd] = size;
+    return Action.Wait;
 }
 
 function drop(ep: i64, fd: i64) {
@@ -85,7 +134,6 @@ function main() {
     let served: i64[512] = [0; 512];
     let expires: i64[512] = [0; 512];
     let events: i64[64] = [0; 64];
-    let chunk: u8[2048] = [0; 2048];
     let sweep = 0;
     println("Listening on http://127.0.0.1:" + port.toString() + "/health");
     while (true) {
@@ -102,13 +150,33 @@ function main() {
                 for (const j of 0..32) {
                     const client = net.tcpAccept(srv);
                     if (client < 0) { break; }
-                    if (client >= 512 || net.setNonBlocking(client) < 0 || net.epollAdd(ep, client, 1) < 0) {
+                    if (client >= 512 || net.setNonBlocking(client) < 0) {
                         net.close(client);
-                    } else {
-                        used[client] = 0;
-                        served[client] = 0;
-                        expires[client] = now + 2000;
+                        continue;
                     }
+                    used[client] = 0;
+                    served[client] = 0;
+                    const first = receive(client, data, used);
+                    if (first != Action.Wait && first != Action.Keep) {
+                        if (first == Action.Close) { net.send(client, close); }
+                        else if (first == Action.Bad) { net.send(client, bad); }
+                        else if (first == Action.Large) { net.send(client, large); }
+                        net.close(client);
+                        continue;
+                    }
+                    // Only incomplete requests and persistent clients need epoll.
+                    if (net.epollAdd(ep, client, 1) < 0) {
+                        net.close(client);
+                        continue;
+                    }
+                    if (first == Action.Keep) {
+                        if (net.send(client, keep) != keep.len()) {
+                            drop(ep, client);
+                            continue;
+                        }
+                        served[client] = 1;
+                    }
+                    expires[client] = now + 2000;
                 }
                 continue;
             }
@@ -117,38 +185,18 @@ function main() {
                 drop(ep, fd);
                 continue;
             }
-            const n = net.recvBytes(fd, chunk);
-            if (n == -11 || n == -4) { continue; } // EAGAIN or EINTR
-            const base = fd * 2048;
-            let size = used[fd];
-            let complete = false;
-            for (let j = 0; j < n && size < 2048; j += 1) {
-                data[base + size] = chunk[j];
-                size += 1;
-                const end = base + size;
-                if (size >= 4 && data[end - 1] == 10 && data[end - 2] == 13
-                    && data[end - 3] == 10 && data[end - 4] == 13) {
-                    complete = true;
-                    break;
+            const action = receive(fd, data, used);
+            if (action == Action.Wait) { continue; }
+            served[fd] += 1;
+            if (action == Action.Keep && served[fd] < 64) {
+                if (net.send(fd, keep) == keep.len()) {
+                    used[fd] = 0;
+                    expires[fd] = now + 2000;
+                    continue;
                 }
-            }
-            if (complete) {
-                let action = 0;
-                if (size == used[fd] + n) { action = parse(data, base, base + size); }
-                served[fd] += 1;
-                if (action == 2 && served[fd] < 64) {
-                    if (net.send(fd, keep) == keep.len()) {
-                        used[fd] = 0;
-                        expires[fd] = now + 2000;
-                        continue;
-                    }
-                } else if (action == 0) { net.send(fd, bad); }
-                else { net.send(fd, close); }
-            } else if (size == 2048) { net.send(fd, large); }
-            else if (n > 0) {
-                used[fd] = size;
-                continue;
-            }
+            } else if (action == Action.Bad) { net.send(fd, bad); }
+            else if (action == Action.Large) { net.send(fd, large); }
+            else if (action != Action.Drop) { net.send(fd, close); }
             expires[fd] = 0;
             drop(ep, fd);
         }

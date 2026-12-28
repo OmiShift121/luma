@@ -16,11 +16,14 @@ Each reply contains `{"ok":true}` and a newline. Stop the server with Ctrl+C.
 The [portable script](../scripts/http_server.lm) also runs on macOS and
 Windows x64 and handles one connection at a time.
 
-The listener binds to 127.0.0.1. One thread uses `net.epollWait` to find
-ready sockets, then `net.recvBytes` reads a chunk without blocking. If a
+The listener binds to 127.0.0.1. One thread accepts up to 32 clients per
+listener event. It tries one nonblocking read on each new socket. If the
+whole request has arrived and the client wants to close, the server can
+reply immediately without registering the socket with epoll.
+
+For partial requests and keep-alive connections, `net.epollWait` reports
+when more bytes arrive. Each ready socket gets one read per event. If a
 client pauses, the server keeps its partial header and serves other clients.
-The server accepts up to 32 clients per listener event and reads at most
-one chunk per ready socket before returning to the event loop.
 
 ## Limits
 

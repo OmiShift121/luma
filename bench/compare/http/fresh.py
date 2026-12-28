@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 REQUEST = b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
 REPLY = (b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\n"
          b"Connection: close\r\n\r\nHello Luma\n")
+HEALTH_REPLY = (b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n"
+                b'Content-Length: 12\r\n\r\n{"ok":true}\n')
 
 
 def cpu_list(cpus):
@@ -35,9 +37,21 @@ def reserve_ports(count):
 
 def build(args, work, ports):
     cc = [os.environ.get("CC", "gcc"), "-O3", "-march=native", "-pthread"]
+    if args.epoll_before:
+        cc.append("-DHEALTH")
     subprocess.run([*cc, "-DSYNC_CLIENTS", HERE / "client.c", "-o", work / "client"], check=True)
     threads = len(args.server_cpus) if args.pool else 1
     servers = {}
+    if args.epoll_before:
+        # Both versions of the example take a port at runtime.
+        source = HERE.parents[2] / "examples/http_epoll/main.lm"
+        for name, compiler, src in (("Before", args.baseline, args.epoll_before),
+                                    ("Luma", args.luma, source)):
+            exe = work / name
+            subprocess.run([compiler.resolve(), "build", "--release", "--single-core", src, "-o", exe],
+                           check=True, stdout=subprocess.DEVNULL)
+            servers[name] = [[exe, str(port)] for port in ports]
+        return servers
     if not (args.split or args.branch):
         # The C and Rust controls send the entire response in one call.
         subprocess.run([*cc, "-DCOALESCE_CLOSE", HERE / "server.c", "-o", work / "C"], check=True)
@@ -73,7 +87,7 @@ def build(args, work, ports):
     return servers
 
 
-def ready(proc, port):
+def ready(proc, port, reply):
     deadline = time.monotonic() + 5
     while True:
         if proc.poll() is not None:
@@ -88,7 +102,7 @@ def ready(proc, port):
     with conn:
         conn.sendall(REQUEST)
         with conn.makefile("rb") as stream:
-            if stream.read(len(REPLY) + 1) != REPLY:
+            if stream.read(len(reply) + 1) != reply:
                 raise RuntimeError(f"{proc.args} failed response or EOF check")
 
 
@@ -106,10 +120,11 @@ def sample(args, commands, client, ports):
         processes = []
         for i, (port, cmd) in enumerate(zip(ports, commands)):
             cpus = args.server_cpus if args.pool else [args.server_cpus[i]]
-            proc = stack.enter_context(subprocess.Popen(["taskset", "-c", cpu_list(cpus), *cmd]))
+            proc = stack.enter_context(subprocess.Popen(
+                ["taskset", "-c", cpu_list(cpus), *cmd], stdout=subprocess.DEVNULL))
             stack.callback(proc.kill)
             processes.append(proc)
-            ready(proc, port)
+            ready(proc, port, HEALTH_REPLY if args.epoll_before else REPLY)
         measure(256, args.clients)
         expected = len(args.server_cpus) if args.pool else 1
         for proc in processes:
@@ -136,6 +151,8 @@ def main():
     p.add_argument("--auto", action="store_true", help="also run Luma with --tcp-spin auto")
     p.add_argument("--spin", type=int, default=0, help="add Luma and Rust TCP polling controls (1..128)")
     variant = p.add_mutually_exclusive_group()
+    variant.add_argument("--epoll-before", type=Path, metavar="FILE",
+                         help="compare the epoll health example with a previous source and compiler")
     variant.add_argument("--branch", action="store_true",
                          help="compare two Luma builds choosing a reply before a shared close")
     variant.add_argument("--split", action="store_true",
@@ -147,6 +164,8 @@ def main():
     args = p.parse_args()
     if (args.branch or args.split) and not args.baseline:
         p.error("use --baseline with --branch or --split")
+    if args.epoll_before and (not args.baseline or args.pool or args.spin or args.auto):
+        p.error("--epoll-before requires --baseline and separate workers without polling")
     allowed = os.sched_getaffinity(0)
     for cpus in (args.server_cpus, args.client_cpus):
         if not set(cpus) <= allowed or len(set(cpus)) != len(cpus):
