@@ -1,0 +1,18 @@
+function size(text: str?): i64 {
+    if (text == null) { return -1; }
+    return text.len();
+}
+
+function main() {
+    println(size(null));
+    println(size(""));
+    println(size("🐱"));
+    let value: str? = "abc";
+    if (value != null && value.len() == 3) {
+        println(value.len());
+    }
+    value = null;
+    if (value == null || value.len() == 0) {
+        println("empty");
+    }
+}

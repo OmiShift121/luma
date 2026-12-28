@@ -217,6 +217,14 @@ else
     fail "Version enforcement failed:\n$ERR_VER\n$ERR_TOML"
 fi
 
+RC=0
+ERR_LEN="$("$LUMA" check "$ROOT/tests/diagnostics/optional_length_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && echo "$ERR_LEN" | grep -Fq "error[E0401]: cannot call .len() on a possible null string"; then
+    ok "Reassigning an optional string invalidates the earlier null check"
+else
+    fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
+fi
+
 # 11d. Output must be identical with default multi-core and --single-core
 for SRC in "$ROOT"/tests/run/*.lm; do
     NAME="$(basename "$SRC" .lm)"

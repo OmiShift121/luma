@@ -3411,6 +3411,7 @@ sema_expr:
     lea rdx, [rip + .Le_noindex_title]
     lea rcx, [rip + .Le_noindex_cause]
     lea r8, [rip + .Le_noindex_help]
+.Lse_noindex_report:
     xor r9d, r9d
     push qword ptr [rip + g_cur_fn_tok]
     call diag_report_tok
@@ -3426,6 +3427,30 @@ sema_expr:
     jz .Lse_i64
     mov rbx, rax
     mov eax, dword ptr [rbx + VAR_OFF_TYPE]
+    cmp eax, TY_OPT_BASE + TY_STR
+    jne .Lse_len_plain
+    mov edi, dword ptr [rbx + VAR_OFF_ID]
+    call sema_narrow_lookup
+    cmp eax, TY_STR
+    jne .Lse_len_optional
+    # The compact NODE_LEN reads a variable directly. A narrowed str?
+    # must first load the payload, just like any other string method.
+    mov edi, NODE_IDENT
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_METHOD
+    add dword ptr [r12 + NODE_OFF_TOK], 2      # ident '.' len
+    mov qword ptr [r12 + NODE_OFF_A], rax
+    mov qword ptr [r12 + NODE_OFF_B], -1
+    jmp .Lse_method
+.Lse_len_optional:
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_optlen_title]
+    lea rcx, [rip + .Le_optlen_cause]
+    lea r8, [rip + .Le_optlen_help]
+    jmp .Lse_noindex_report
+.Lse_len_plain:
     mov dword ptr [r12 + NODE_OFF_AUX], eax
     cmp eax, TY_STR
     jne 1f
@@ -10188,6 +10213,9 @@ SEC_RODATA
 .Le_roslice_title:   .asciz "cannot modify elements through a read-only slice"
 .Le_roslice_cause:   .asciz "`readonly T[]` slice parameters cannot be modified"
 .Le_roslice_help:    .asciz "declare the parameter as `T[]` (without `readonly`) if the function should modify the array"
+.Le_optlen_title:    .asciz "cannot call .len() on a possible null string"
+.Le_optlen_cause:    .asciz "this value has type str?"
+.Le_optlen_help:     .asciz "check for null first or supply a default with ??"
 .Le_noindex_title:   .asciz "this value cannot be indexed"
 .Le_noindex_cause:   .asciz "only arrays and slices support `[index]` and `.len()`"
 .Le_noindex_help:    .asciz "declare an array, e.g. `const xs = [1, 2, 3];`"

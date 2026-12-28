@@ -6,9 +6,8 @@ function main() {
     while (true) {
         const line = fs.readLine();
         if (line == null) { break; }
-        const text: str = line;
-        if (text.len() == 0) { continue; }
-        const copy = text + "!";
+        if (line.len() == 0) { continue; }
+        const copy = line + "!";
         total += copy.len();
         if (copy[copy.len() - 1] != 33) { panic("stale string length"); }
     }

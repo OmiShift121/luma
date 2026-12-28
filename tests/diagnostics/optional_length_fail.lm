@@ -1,0 +1,6 @@
+function main() {
+    let value: str? = "abc";
+    if (value == null) { return; }
+    value = null;
+    println(value.len());
+}

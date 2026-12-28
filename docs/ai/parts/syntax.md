@@ -150,7 +150,7 @@ function demo() {
 }
 ```
 - **No implicit `null`**: only `T?` may hold `null` (and `const x = null;` requires a type annotation like `const x: i64? = null;`).
-- **Control-flow narrowing**: `if (p != null)`, `if (p == null) { ... } else { ... }`, early-exit guards (`if (p == null) { return / break / continue / panic(...); }`), `while (p != null)`, and compound `&&` / `||` conditions (`a != null && b != null`, `a == null || b == null`) automatically narrow optional variables to `T`. Reassigning a mutable `let` optional un-narrows it until checked again.
+- **Control-flow narrowing**: `if (p != null)`, `if (p == null) { ... } else { ... }`, early-exit guards (`if (p == null) { return / break / continue / panic(...); }`), `while (p != null)`, and compound `&&` / `||` conditions (`a != null && b != null`, `a == null || b == null`) automatically narrow optional variables to `T`. For a `str?` parameter, `if (s != null) { println(s.len()); }` prints its byte length. Reassigning a mutable `let` optional un-narrows it until checked again.
 - **`try { ... } catch (e) { ... }`** is pure syntax for `Result<T, E>` + `?` (no hidden exceptions or stack unwinding; works on freestanding/kernel targets). All `?` inside one `try` block must share the same error type `E`, which becomes the type of `e`. Inside a `Result`-returning function without an enclosing `try`, `?` returns `err(e)` directly from the function.
 - **`panic("msg")`**: prints `error: panic: <msg>` to stderr and exits with code 101 on hosted targets (writes to `ConOut` and aborts on UEFI; emits `ud2` on `linux-kernel`).
 
