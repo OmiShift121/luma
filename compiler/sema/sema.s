@@ -192,6 +192,17 @@ sema_find_ns_import:
     pop rbx
     ret
 
+# sema_builtin_module(eax=import target) -> rdx=member table or null.
+.global sema_builtin_module
+sema_builtin_module:
+    xor edx, edx
+    sub eax, MOD_BUILTIN_NET
+    cmp eax, MOD_BUILTIN_SYNC - MOD_BUILTIN_NET
+    ja 1f
+    lea rdx, [rip + .Lbi_modules]
+    mov rdx, qword ptr [rdx + rax * 8]
+1:  ret
+
 # sema_tab_builtin_by_name(rdi=ptr, rsi=len, rdx=table) -> eax (BUILTIN_* or 0)
 sema_tab_builtin_by_name:
     push rbx
@@ -262,19 +273,10 @@ resolve_imports:
     cmp dword ptr [r12 + IMP_OFF_REMOTE], -1
     je .Lri_ns
 
-    # Named import from built-in "net", "fs", or "os" module
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_NET
-    je .Lri_net_named
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_FS
-    je .Lri_fs_named
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_OS
-    je .Lri_os_named
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_MATH
-    je .Lri_math_named
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_UEFI
-    je .Lri_uefi_named
-    cmp dword ptr [r12 + IMP_OFF_TARGET], MOD_BUILTIN_SYNC
-    je .Lri_sync_named
+    mov eax, dword ptr [r12 + IMP_OFF_TARGET]
+    call sema_builtin_module
+    test rdx, rdx
+    jnz .Lri_bi_named
 
     mov eax, dword ptr [r12 + IMP_OFF_TARGET]
     mov qword ptr [rip + g_cur_mod], rax
@@ -335,23 +337,6 @@ resolve_imports:
     lea r8, [rip + .Le_dup_imp_help]
     jmp .Lri_report
 
-.Lri_net_named:
-    lea rdx, [rip + .Lbi_net_tab]
-    jmp .Lri_bi_named
-.Lri_fs_named:
-    lea rdx, [rip + .Lbi_fs_tab]
-    jmp .Lri_bi_named
-.Lri_os_named:
-    lea rdx, [rip + .Lbi_os_tab]
-    jmp .Lri_bi_named
-.Lri_math_named:
-    lea rdx, [rip + .Lbi_math_tab]
-    jmp .Lri_bi_named
-.Lri_uefi_named:
-    lea rdx, [rip + .Lbi_uefi_tab]
-    jmp .Lri_bi_named
-.Lri_sync_named:
-    lea rdx, [rip + .Lbi_sync_tab]
 .Lri_bi_named:
     push rdx
     mov eax, dword ptr [r12 + IMP_OFF_MOD]
@@ -9975,6 +9960,10 @@ SEC_RELRO
     .quad .Lbi_mem_write16;  .long BUILTIN_MEM_WRITE16,    2, TY_VOID, 0
     .quad .Lbi_mem_write32;  .long BUILTIN_MEM_WRITE32,    2, TY_VOID, 0
     .quad 0, 0, 0
+# Indexed by MOD_BUILTIN_* in defs.inc.
+.Lbi_modules:
+    .quad .Lbi_net_tab, .Lbi_fs_tab, .Lbi_os_tab
+    .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
     .quad .Lbi_net_ta;       .long BUILTIN_NET_TCP_ACCEPT, 0

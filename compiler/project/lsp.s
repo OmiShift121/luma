@@ -718,6 +718,7 @@ lsp_activate:
     test eax, eax; jz .Lcmp_general
 
     call lsp_receiver_type
+    cmp eax, -1; je .Lcmp_namespace
     # Compound types encode the element type or array length in the high bits.
     movzx eax, al
     lea rbx, [rip + .Ldm_str_tab]
@@ -783,6 +784,18 @@ lsp_activate:
     lea rcx, [rip + .Ld_fn]
     call lsp_emit_comp_item
     inc r15d; jmp .Lcmp_sm_loop
+
+.Lcmp_namespace:
+    mov rbx, rdx
+.Lcmp_ns_next:
+    mov rdi, qword ptr [rbx]
+    test rdi, rdi; jz .Lcmp_done
+    push rdi; call cstr_len; mov rsi, rax; pop rdi
+    mov edx, 3                              # CompletionItemKind.Function
+    lea rcx, [rip + .Ld_fn]
+    call lsp_emit_comp_item
+    inc r15d
+    add rbx, 16; jmp .Lcmp_ns_next
 
 .Lcmp_owned:
     # Each owned collection table points past its mutating methods.
@@ -1378,6 +1391,7 @@ lsp_receiver_binding:
 4:  ret
 
 # lsp_receiver_type(dot_line, dot_col) -> eax=type or TY_UNKNOWN, r9=receiver token.
+# For a built-in namespace, return eax=-1 and rdx=member table.
 # Match the actual use, so shadowing and optional narrowing follow sema.
 lsp_receiver_type:
     call lsp_tok_at_pos
@@ -1394,7 +1408,7 @@ lsp_receiver_type:
     mov rdx, qword ptr [rip + g_nodes]
     mov r8, qword ptr [rip + g_node_count]
 .Lrecv_scan:
-    test r8, r8; jz .Lrecv_unknown
+    test r8, r8; jz .Lrecv_decl
     cmp dword ptr [rdx + NODE_OFF_TOK], eax; jne .Lrecv_next
     mov ecx, dword ptr [rdx + NODE_OFF_KIND]
     cmp ecx, NODE_IDENT; je .Lrecv_type
@@ -1408,10 +1422,11 @@ lsp_receiver_type:
 .Lrecv_decl:
     # A missing member name stops the parser before sema. Recover explicit
     # types and simple initializers from declarations already parsed.
-    cmp eax, 0; je 1f
+    test r9, r9; jz 1f
+    mov rcx, r9; shl rcx, TOK_SHIFT; add rcx, qword ptr [rip + g_toks]
     cmp dword ptr [rcx - TOK_SIZE + TOK_OFF_KIND], TOK_DOT; je .Lrecv_unknown
 1:  call lsp_receiver_binding
-    test rdx, rdx; jz .Lrecv_unknown
+    test rdx, rdx; jz .Lrecv_namespace
     cmp dword ptr [rdx + NODE_OFF_TYPE], TY_UNKNOWN; jne .Lrecv_checked
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_LET; jne .Lrecv_unknown
     mov rdx, qword ptr [rdx + NODE_OFF_A]
@@ -1451,6 +1466,31 @@ lsp_receiver_type:
     ret
 .Lrecv_str:
     mov eax, TY_STR; ret
+.Lrecv_namespace:
+    # The parser records namespace aliases before sema resolves imports.
+    # Only consider the active document and never match a named import.
+    mov r11, r9; shl r11, TOK_SHIFT; add r11, qword ptr [rip + g_toks]
+    xor r8d, r8d
+    lea r10, [rip + g_imp_tab]
+.Lrecv_import:
+    cmp r8, qword ptr [rip + g_imp_count]; jae .Lrecv_unknown
+    cmp dword ptr [r10 + IMP_OFF_MOD], 0; jne .Lrecv_skip
+    cmp dword ptr [r10 + IMP_OFF_REMOTE], -1; jne .Lrecv_skip
+    mov eax, dword ptr [r10 + IMP_OFF_LOCAL]
+    cmp rax, qword ptr [rip + g_tok_count]; jae .Lrecv_skip
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov ecx, dword ptr [r11 + TOK_OFF_LEN]
+    cmp ecx, dword ptr [rax + TOK_OFF_LEN]; jne .Lrecv_skip
+    mov rdi, qword ptr [r11 + TOK_OFF_PTR]
+    mov rsi, qword ptr [rax + TOK_OFF_PTR]
+    repe cmpsb; jne .Lrecv_skip
+    mov eax, dword ptr [r10 + IMP_OFF_TARGET]
+    call sema_builtin_module
+    test rdx, rdx; jz .Lrecv_unknown
+    mov eax, -1; ret
+.Lrecv_skip:
+    add r10, 1 << IMP_SHIFT
+    inc r8; jmp .Lrecv_import
 .Lrecv_unknown:
     mov eax, TY_UNKNOWN; ret
 

@@ -39,6 +39,15 @@ def main():
                             "params": {"textDocument": {"uri": uri}}})
             assert recv_msg(proc)["params"]["diagnostics"] == []
 
+        sockets = 'import * as sockets from "net";\nfunction main() { '
+        network = ("tcpListen tcpAccept tcpConnect send recv close udpBind udpSendTo udpRecv "
+                   "waitReadable setNonBlocking epollCreate epollAdd epollMod epollDel epollWait")
+        complete(sockets + "sockets.| }", network, 3, incomplete=True)
+        complete(sockets + "println(sockets.wa|itReadable(0, 1)); }", network, 3)
+        complete(sockets + "const sockets = 1; sockets.| }", "toString", incomplete=True)
+        complete(sockets + "other.sockets.| }", "", incomplete=True)
+        complete('import { sqrt } from "math";\nfunction main() { sqrt.| }', "", incomplete=True)
+        complete('import * as m from "math";\nfunction main() { m.| }', "sqrt abs", 3, incomplete=True)
         structs = "struct Car { wheels: i64 }\nstruct Fruit { apples: i64; pears: i64 }\n"
         start = structs + "function main() {\n    const item = Fruit { apples: 1, pears: 2 };\n"
         complete(start + "    println(item.|apples);\n}", "apples pears", 5)
