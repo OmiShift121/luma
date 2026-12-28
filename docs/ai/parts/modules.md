@@ -43,7 +43,31 @@ The path is relative to the declaring manifest. An absolute path also works. The
 
 Each library resolves its own dependencies. Relative imports in its source stay relative to the importing file. If `geometry.lm` also exists beside the importer, use `"./geometry"` for the file and a different dependency key for the library. Undeclared names retain file lookup. For explicit files and editor buffers, lookup starts at the entry file’s directory and searches parent directories along its path.
 
-Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A compilation can load up to 255 manifests with up to 2048 dependency declarations in total. Only the application’s `[dependencies.native]` supplies native link flags. The compiler does not fetch remote code.
+Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A compilation can load up to 255 manifests with up to 2048 dependency declarations in total. Only the application’s `[dependencies.native]` supplies native link flags. Builds, checks and editor requests never fetch missing code.
+
+## Git dependencies
+
+The full compiler uses the Git executable on `PATH` for explicit installs. From a project directory, choose a repository and a full 40-character lowercase commit ID. For a repository containing several libraries, pass the directory containing the selected library’s `luma.toml`.
+
+```sh
+luma install --git https://github.com/luma-lang/library.git --rev 4b167561fbef10313610298bd8af7e87c1a8d232 --subdir database/sqlite
+```
+
+The installer reads the package name and checks its entry file. It adds a declaration like this one to the application's `luma.toml`.
+
+```toml
+[dependencies]
+sqlite = { git = "https://github.com/luma-lang/library.git", rev = "4b167561fbef10313610298bd8af7e87c1a8d232", subdir = "database/sqlite" }
+```
+
+Use an HTTPS URL or a local `file:///` URL. Keep credentials out of manifests and use Git's credential manager for private repositories. Omit `subdir` for a repository with a root package. Subdirectories accept up to 160 ASCII letters, digits, slashes, underscores, hyphens and dots. Components cannot begin with a dot. Use forward slashes. Git packages must use relative entry paths and pin their own dependencies over HTTPS.
+
+Commit `luma.toml` and `luma.lock`. Ignore the `.luma/` directory, which holds a checkout for each commit. Use a trusted project directory and review dependencies before running library code. Luma does not run package build scripts or inherit native link flags from a dependency.
+
+- `luma install` resolves the project's dependencies and writes a lockfile with each Git source, commit and selected subdirectory, including transitive dependencies. To upgrade, edit the revision in the manifest and rerun this command.
+- `luma install --locked` requires a matching lockfile. It restores missing checkouts and rejects editable path dependencies. The lockfile records Git sources in manifest traversal order. After reordering dependencies regenerate it with `luma install`.
+- `luma install --locked --offline` verifies an existing project cache without fetching. Git must still be available. A modified checkout fails verification. Move that checkout aside and restore it with `luma install --locked`.
+- Ordinary compilation reads installed sources directly. In CI run `luma install --locked` before building. The lock covers Luma source packages. The application supplies any system libraries separately.
 
 ## Rules
 - Functions are private to their file. Mark a function `export function` to let other files import it.

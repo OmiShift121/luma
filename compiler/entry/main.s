@@ -184,17 +184,25 @@ luma_entry:
     xor edi, edi
     call sys_exit
 
-# Install a sibling project into the current manifest.
+# Keep editable local installs independent of Git.
 .Lcmd_install:
     cmp r12, 4
-    jne .Lci_usage
+    jne .Lci_remote
     mov rdi, qword ptr [r13 + 16]
     lea rsi, [rip + .Lf_path]
     call cstr_eq
     test eax, eax
-    jz .Lci_usage
+    jz .Lci_remote
     mov rdi, qword ptr [r13 + 24]
     call pkg_install
+    jmp .Lci_exit
+.Lci_remote:
+    lea rdi, [r12 - 2]
+    lea rsi, [r13 + 16]
+    call pkg_git_cli
+    cmp eax, 2
+    je .Lci_usage
+.Lci_exit:
     mov edi, eax
     call sys_exit
 .Lci_usage:
@@ -1510,7 +1518,7 @@ SEC_RODATA
     .ascii "    luma <command> [arguments]\n\n"
     .ascii "Commands:\n"
     .ascii "    new        create a new project\n"
-    .ascii "    install    add a local package with --path DIR\n"
+    .ascii "    install    add a path or pinned Git package, or restore dependencies\n"
     .ascii "    build      compile a project or file\n"
     .ascii "    run        compile and run a project or file\n"
     .ascii "    check      check types and memory safety only\n"
@@ -1531,9 +1539,13 @@ SEC_RODATA
     .asciz "    --template <template>    app (default), lib, mbr, uefi, kernel, embedded\n"
 
 .Lhelp_install:
-    .ascii "Usage: luma install --path DIR\n\n"
-    .ascii "Add a local project to [dependencies] in the current luma.toml.\n"
-    .asciz "Import it by its package name. Edits take effect on the next build.\n"
+    .ascii "Usage: luma install --path DIR\n"
+    .ascii "       luma install --git URL --rev COMMIT [--subdir DIR] [--offline]\n"
+    .ascii "       luma install [--locked] [--offline]\n\n"
+    .ascii "Use an editable path or a full 40-digit Git commit (HTTPS or file:///).\n"
+    .ascii "Run luma install to restore .luma/ and write luma.lock. Commit the lockfile.\n"
+    .ascii "    --locked     require a matching lockfile and pinned sources\n"
+    .asciz "    --offline    use existing checkouts without fetching\n"
 
 .Lhelp_build:
     .ascii "Usage: luma build [options] [FILE]\n\n"

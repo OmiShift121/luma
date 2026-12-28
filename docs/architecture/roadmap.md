@@ -4,12 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.7 fixes an x86_64 calling convention bug when passing vectors
-as slices. The Linux HTTP example can finish a request on the first read.
-The [HTTP tests](../../bench/compare/http/README.md) measure the example and
-the compiler's handling of conditional responses separately.
-
-- The full compiler supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
+Luma 0.10.8 adds pinned Git packages and a project lockfile to the full compiler. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Registry publishing and version selection remain future work.
 
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
@@ -115,7 +110,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.7)
+## 2. Status (as of v0.10.8)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -178,7 +173,8 @@ flowchart LR
     M --> N["v0.10.5 Socket buffers and concurrent HTTP (done)"]
     N --> O["v0.10.6 TCP polling and split writes (done)"]
     O --> P["v0.10.7 HTTP health checks and vector arguments (done)"]
-    P --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    P --> Q["v0.10.8 Pinned Git dependencies and lockfiles (done)"]
+    Q --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -202,6 +198,7 @@ flowchart LR
 | **[v0.10.5 Socket buffers and concurrent HTTP](../releases/v0.10.5.md)** released | Binary socket reads, a Linux health check server and optional polling for TCP bursts |
 | **[v0.10.6 TCP polling and split writes](../releases/v0.10.6.md)** released | Less CPU time between bursts, shorter receive code and TCP coalescing for two writes before close |
 | **[v0.10.7 HTTP health checks and vector arguments](../releases/v0.10.7.md)** released | Earlier replies for ready requests, shared TCP close handling and correct vector lengths in x86_64 calls |
+| **[v0.10.8 Git packages](../releases/v0.10.8.md)** | Pinned commits, package directories, lockfiles and offline verification |
 
 ## 4. Target architectures
 

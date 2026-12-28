@@ -603,8 +603,14 @@ sys_spawn_path:
     xor esi, esi
     jmp w64_exec_cmdline
 
+.global sys_spawn_git
+sys_spawn_git:
+    mov eax, 0x00746967                    # git
+    jmp .Lwcc_start
 .global sys_spawn_cc
 sys_spawn_cc:
+    mov eax, 0x00636367                    # gcc
+.Lwcc_start:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13
     mov r12, rdi
@@ -612,7 +618,7 @@ sys_spawn_cc:
     # The linker receives a writable command line. Keep each path in one
     # argument, including when a directory contains spaces. Quote characters
     # are invalid in Windows filenames. Reject them before spawning.
-    mov dword ptr [r13], 0x00636367         # "gcc"
+    mov dword ptr [r13], eax
     add r13, 3
     mov ebx, 1                              # skip argv[0] ("cc")
 .Lwcc_next:

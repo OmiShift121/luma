@@ -75,6 +75,8 @@ println(lumaAdd(20, 22));
 
 Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma.mindhas403.dev/learn/libraries/#local) for custom entry files and aliases.
 
+To use a shared Git repository, run `luma install --git URL --rev COMMIT` inside your app. Give the full 40-digit commit and add `--subdir DIR` if the library lives below the repository root. Commit both `luma.toml` and `luma.lock`. Teammates can then run `luma install --locked` before building. See [Git dependencies](../../ai/parts/modules.md#git-dependencies) for a working example.
+
 ## 4. Loops (`for` & `while`)
 Luma supports both **range `for .. of` loops** and **classic TypeScript `for` loops** with `++`, `--`, `+=`, `-=`, `*=`, `/=`, `break`, and `continue`:
 ```ts

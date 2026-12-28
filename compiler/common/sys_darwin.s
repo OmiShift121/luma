@@ -564,6 +564,8 @@ run_elf_in_memory:
 sys_getpid:
     jmp _getpid
 
+.global sys_spawn_git
+sys_spawn_git:
 .global sys_spawn_cc
 sys_spawn_cc:
     push rbp
@@ -576,7 +578,7 @@ sys_spawn_cc:
     test eax, eax
     js 8f
     jnz 1f
-    lea rdi, [rip + .Ldcc_name]
+    mov rdi, qword ptr [r12]
     mov rsi, r12
     call _execvp
     mov edi, 127
@@ -638,7 +640,6 @@ sys_spawn_path:
     ret
 
 SEC_RODATA
-.Ldcc_name:     .asciz "cc"
 .Lsc_ncpu:      .asciz "hw.logicalcpu"
 .Lsc_arm64:     .asciz "hw.optional.arm64"
 .Ldtmp_pref:    .asciz "/tmp/luma_run_"

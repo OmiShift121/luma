@@ -1,4 +1,4 @@
-# compiler/project/packages.s - Local projects and their named source imports
+# compiler/project/packages.s - Project manifests and named source imports
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
@@ -12,10 +12,14 @@
 .equ PK_END,      40
 .equ PK_NAME,     48
 .equ PK_INSERT,   56
-.equ PK_SIZE,     64
+.equ PK_REMOTE,   64
+.equ PK_SIZE,     72
 .equ DEP_NAME,     0
 .equ DEP_PATH,     8
-.equ DEP_SIZE,    16
+.equ DEP_URL,     16
+.equ DEP_REV,     24
+.equ DEP_SUB,     32
+.equ DEP_SIZE,    40
 .equ PK_CAP,      4096
 .equ PK_DEPS,     2048
 .equ SEC_PACKAGE, 1
@@ -114,7 +118,11 @@ pkg_open:
     mov rax, qword ptr [rip + pk_original_len]
     mov rdi, r13
     lea rsi, [rip + p_toml_buf]
-    lea rcx, [rax + 1]
+    cmp qword ptr [rip + pg_pending], 0
+    je 3f
+    lea rsi, [rip + pk_edited]
+    mov rax, qword ptr [rip + pg_pending]
+3:  lea rcx, [rax + 1]
     rep movsb
     jmp 1f
 .Lpko_disk:
@@ -210,7 +218,7 @@ pk_value:
     add rsp, 8
     ret
 
-# pkg_lookup(rdi=manifest, rsi=import name, rdx=length) -> path or zero.
+# pkg_lookup(rdi=manifest, rsi=import name, rdx=length) -> path and record (rdx), or zero.
 pkg_lookup:
     sub rsp, 8
     push rbx
@@ -231,7 +239,8 @@ pkg_lookup:
     jmp 1b
 2:  xor eax, eax
     jmp 4f
-3:  mov rax, qword ptr [rbx + DEP_PATH]
+3:  mov rdx, rbx
+    mov rax, qword ptr [rbx + DEP_PATH]
 4:  pop r14
     pop r13
     pop r12
@@ -259,7 +268,7 @@ pkg_reserved:
     ret
 
 # pkg_parse(rdi=record, rsi=writable manifest) -> 0 or diagnostic string.
-# Parse one line at a time. Only [dependencies] accepts inline path tables.
+# Parse one line at a time. Dependencies use inline tables.
 pkg_parse:
     push rbx
     push r12
@@ -367,11 +376,10 @@ pkg_parse:
     cmp al, '{'; jne .Lpk_format
     inc rdi
     call pk_space
-    call pk_key
-    cmp rsi, 4; jne .Lpk_format
-    cmp dword ptr [rax], 0x68746170            # path
-    jne .Lpk_format
-    call pk_value
+    cmp qword ptr [rip + pk_used], PK_DEPS * DEP_SIZE
+    jae .Lpk_full
+    mov rsi, qword ptr [rbx + PK_END]
+    call pg_parse_source
     test rax, rax; jz .Lpk_format
     cmp byte ptr [rdi], '}'; jne .Lpk_format
     inc rdi
@@ -389,8 +397,6 @@ pkg_parse:
     test rax, rax; jnz .Lpk_dep_dup
     pop rax
     pop rdi
-    cmp qword ptr [rip + pk_used], PK_DEPS * DEP_SIZE
-    jae .Lpk_full
     mov rcx, qword ptr [rbx + PK_END]
     mov qword ptr [rcx + DEP_NAME], r14
     mov qword ptr [rcx + DEP_PATH], rax
@@ -559,6 +565,18 @@ pkg_child:
     pop rbx
     ret
 
+# pkg_entry_path(rdi=manifest) -> entry resolved relative to its manifest.
+pkg_entry_path:
+    push rbx
+    mov rbx, rdi
+    mov rdi, qword ptr [rbx + PK_ENTRY]
+    call cstr_len
+    mov rdx, rax
+    mov rsi, qword ptr [rbx + PK_ENTRY]
+    mov rdi, qword ptr [rbx + PK_FILE]
+    pop rbx
+    jmp mod_resolve
+
 # pkg_import(rdi=importer record, rsi=name, rdx=len, rcx=local candidate)
 # -> rax=resolved path or 0 on error, rdx=owning manifest (0 for scripts).
 .global pkg_import
@@ -600,7 +618,10 @@ pkg_import:
     test rax, rax
     jz .Lpki_local
     mov r12, rax
-    mov rdi, r14
+    cmp qword ptr [rdx + DEP_URL], 0
+    je 1f
+    mov rbx, qword ptr [rip + pk_root]     # Git cache belongs to the application
+1:  mov rdi, r14
     lea rsi, [rip + pk_stat]
     call sys_stat_dev_ino
     test rax, rax
@@ -610,12 +631,8 @@ pkg_import:
     call pkg_child
     test rax, rax; js .Lpki_fail
     mov rbx, rax
-    mov rdi, qword ptr [rbx + PK_ENTRY]
-    call cstr_len
-    mov rdx, rax
-    mov rsi, qword ptr [rbx + PK_ENTRY]
-    mov rdi, qword ptr [rbx + PK_FILE]
-    call mod_resolve
+    mov rdi, rbx
+    call pkg_entry_path
     test rax, rax; jnz .Lpki_ret
     lea rax, [rip + .Lpk_long]
     jmp .Lpki_error
@@ -650,10 +667,10 @@ SEC_RODATA
 .Lpk_err:        .asciz "error[E0305]: "
 .Lpk_sep:        .asciz ": "
 .Lpk_nl:         .asciz "\n"
-.Lpk_missing:    .asciz "cannot read luma.toml, check the local package directory"
+.Lpk_missing:    .asciz "cannot read luma.toml, check the package directory or run luma install"
 .Lpk_long:       .asciz "package path too long"
 .Lpk_read:       .asciz "cannot read manifest (maximum 4094 bytes, no NUL characters)"
-.Lpk_bad_format: .asciz "invalid manifest, use [lib] entry = \"src/lib.lm\" or [dependencies] name = { path = \"../name\" }"
+.Lpk_bad_format: .asciz "invalid manifest, use [lib] entry = \"src/lib.lm\" or a valid path or pinned Git dependency"
 .Lpk_duplicate:  .asciz "duplicate dependency, section or library entry"
 .Lpk_builtin:    .asciz "dependency name is reserved for a built-in module, use a different name"
 .Lpk_too_old:    .asciz "package requires a newer compiler, check luma_version"
@@ -670,6 +687,7 @@ pkg_install:
     push r14
     push r15
     mov r12, rdi
+    test r12, r12; jz .Lpin_load
     call cstr_len
     test rax, rax; jz .Lpin_path
     cmp rax, PK_CAP - 11; ja .Lpin_path
@@ -685,6 +703,7 @@ pkg_install:
         jmp .Lpin_path
     .endif
 2:  test rcx, rcx; jnz 1b
+.Lpin_load:
     lea rdi, [rip + g_manifest_path]
     mov qword ptr [rip + g_mod_last_path], rdi
     lea rsi, [rip + p_toml_buf]
@@ -695,7 +714,13 @@ pkg_install:
     call pkg_project
     test eax, eax; jnz .Lpin_failure
     mov rbx, qword ptr [rip + pk_root]
-    mov rdi, rbx
+    test r12, r12; jz .Lpin_restore
+    cmp qword ptr [rip + pg_request + DEP_URL], 0
+    je 1f
+    lea rdi, [rip + pg_request]
+    call pg_materialize
+    test rax, rax; jnz .Lpin_error
+1:  mov rdi, rbx
     mov rsi, r12
     call pkg_child
     test rax, rax; js .Lpin_report
@@ -711,12 +736,13 @@ pkg_install:
     mov rdi, r14
     call pkg_reserved
     test eax, eax; jnz .Lpin_reserved
+    cmp qword ptr [rip + pg_request + DEP_URL], 0
+    je 1f
     mov rdi, qword ptr [r13 + PK_ENTRY]
-    call cstr_len
-    mov rdx, rax
-    mov rsi, qword ptr [r13 + PK_ENTRY]
-    mov rdi, qword ptr [r13 + PK_FILE]
-    call mod_resolve
+    call pg_relative
+    test eax, eax; jz .Lpin_path
+1:  mov rdi, r13
+    call pkg_entry_path
     test rax, rax; jz .Lpin_path
     mov qword ptr [rip + g_mod_last_path], rax
     mov rdi, rax
@@ -729,10 +755,20 @@ pkg_install:
     mov rdx, r15
     call pkg_lookup
     test rax, rax; jz .Lpin_add
+    mov r13, rdx
     mov rdi, rax
     mov rsi, r12
     call cstr_eq
     test eax, eax; jz .Lpin_duplicate
+    mov rdi, qword ptr [r13 + DEP_URL]
+    mov rsi, qword ptr [rip + pg_request + DEP_URL]
+    cmp rdi, rsi; je 1f
+    test rdi, rdi; jz .Lpin_duplicate
+    test rsi, rsi; jz .Lpin_duplicate
+    call cstr_eq
+    test eax, eax; jz .Lpin_duplicate
+    jmp .Lpin_restore
+1:
     lea rsi, [rip + .Lpin_already]
     jmp .Lpin_print
 .Lpin_add:
@@ -753,10 +789,23 @@ pkg_install:
     call pkg_edit
     test rax, rax; jnz .Lpin_error
     lea rsi, [rip + .Lpin_added]
+    cmp qword ptr [rip + pg_request + DEP_URL], 0
+    je .Lpin_print
+    lea rsi, [rip + .Lpg_added]
 .Lpin_print:
     mov edi, STDOUT_FD; call write_cstr
     mov edi, STDOUT_FD; mov rsi, r14; call write_cstr
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpk_nl]; call write_cstr
+    xor eax, eax
+    jmp .Lpin_ret
+.Lpin_restore:
+    call pg_resolve
+    test rax, rax; jnz .Lpin_error
+    call pg_commit
+    test rax, rax; jnz .Lpin_error
+    mov edi, STDOUT_FD
+    lea rsi, [rip + .Lpg_ready]
+    call write_cstr
     xor eax, eax
     jmp .Lpin_ret
 .Lpin_entry:
@@ -833,13 +882,18 @@ pkg_edit:
 .Lpe_insert:
     mov rsi, r13
     call pk_append
-    lea rsi, [rip + .Lpin_prefix]
+    cmp qword ptr [rip + pg_request + DEP_URL], 0
+    je 2f
+    lea rsi, [rip + pg_request]
+    call pg_write_source
+    jmp 3f
+2:  lea rsi, [rip + .Lpin_prefix]
     call pk_append
     mov rsi, r12
     call pk_append
     lea rsi, [rip + .Lpin_suffix]
     call pk_append
-    mov rsi, qword ptr [rbx + PK_INSERT]
+3:  mov rsi, qword ptr [rbx + PK_INSERT]
     test rsi, rsi; jz 1f
     sub rsi, qword ptr [rbx + PK_FILE]
     sub rsi, PK_CAP
@@ -848,7 +902,17 @@ pkg_edit:
 1:  sub rdi, r15
     cmp rdi, PK_CAP - 1; jae .Lpe_full
     mov r13, rdi
-
+    cmp qword ptr [rip + pg_request + DEP_URL], 0
+    je 1f
+    # Validate the proposed manifest and stage its lock before changing either file.
+    mov byte ptr [r15 + r13], 0
+    mov qword ptr [rip + pg_pending], r13
+    mov rdi, qword ptr [rip + pk_original_len]
+    call pkg_project
+    test eax, eax; jnz .Lpe_error
+    call pg_resolve
+    test rax, rax; jnz .Lpe_ret
+1:
     # Create our temporary file exclusively and check the original again
     # before replacing it. A stale temporary file is never truncated.
     lea rdi, [rip + g_manifest_path]
@@ -883,11 +947,14 @@ pkg_edit:
     lea rdi, [rip + .Lpin_tmp]
     lea rsi, [rip + g_manifest_path]
     call sys_rename
-    test eax, eax; jz .Lpe_ret
+    test eax, eax; jnz .Lpe_remove
+    call pg_commit
+    jmp .Lpe_ret
 .Lpe_remove:
     lea rdi, [rip + .Lpin_tmp]
     call sys_unlink
 .Lpe_error:
+    call pg_abort
     lea rax, [rip + .Lpin_write]
     jmp .Lpe_ret
 .Lpe_full:
@@ -920,3 +987,5 @@ SEC_RODATA
 .Lpin_taken:     .asciz "dependency name already in use, choose a different name in [dependencies]"
 .Lpin_full:      .asciz "adding this dependency would exceed the 4094-byte manifest limit"
 .Lpin_write:     .asciz "cannot update manifest, check permissions, concurrent edits and .luma.toml.tmp"
+
+.include "compiler/project/git.inc"

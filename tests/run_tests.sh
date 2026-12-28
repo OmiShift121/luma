@@ -137,6 +137,11 @@ if python3 "$ROOT/tests/cli/packages.py" "$LUMA"; then
 else
     fail "local package workflow"
 fi
+if python3 "$ROOT/tests/cli/git_packages.py" "$LUMA"; then
+    ok "pinned Git packages, locked and offline restores"
+else
+    fail "Git package workflow"
+fi
 if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
     ok "native linking, library output and test targets"
 else

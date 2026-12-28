@@ -446,8 +446,9 @@ run_elf_in_memory:
     leave
     ret
 
-# sys_spawn_cc(rdi=argv_null_terminated) -> eax (child exit code, or -1 if cc not found)
-# Searches PATH in g_envp for "cc" (zero libc, works on NixOS/Debian/Fedora/Alpine).
+# Spawn one of the two fixed host tools, cc or git, without a shell.
+.global sys_spawn_git
+sys_spawn_git:
 .global sys_spawn_cc
 sys_spawn_cc:
     push rbp
@@ -503,18 +504,23 @@ sys_spawn_cc:
     inc rbx
     mov al, byte ptr [rbx]
     test al, al
-    jz .Lscc_try_dir
+    jz .Lscc_fallbacks
     cmp al, ':'
     jne .Lscc_skip_rest
+    inc rbx
+    jmp .Lscc_dir_loop
 .Lscc_try_dir_colon:
     inc rbx
 .Lscc_try_dir:
     test ecx, ecx
     jz .Lscc_dir_loop
     mov byte ptr [rdi + rcx], '/'
-    mov byte ptr [rdi + rcx + 1], 'c'
-    mov byte ptr [rdi + rcx + 2], 'c'
-    mov byte ptr [rdi + rcx + 3], 0
+    mov rax, qword ptr [r12]
+    mov edx, 0x00006363                    # cc
+    cmp byte ptr [rax], 'g'
+    jne 1f
+    mov edx, 0x00746967                    # git
+1:  mov dword ptr [rdi + rcx + 1], edx
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]
     mov eax, SYS_EXECVE
@@ -522,6 +528,9 @@ sys_spawn_cc:
     jmp .Lscc_dir_loop
 
 .Lscc_fallbacks:
+    mov rax, qword ptr [r12]
+    cmp byte ptr [rax], 'g'
+    je .Lscc_missing
     lea rdi, [rip + .Lcc_fb1]
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]
@@ -532,6 +541,7 @@ sys_spawn_cc:
     mov rdx, qword ptr [rip + g_envp]
     mov eax, SYS_EXECVE
     syscall
+.Lscc_missing:
     mov edi, 127
     call sys_exit
 

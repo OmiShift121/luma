@@ -690,7 +690,7 @@ g_manifest_path: .asciz "luma.toml"
 .Ltoml_lib:     .asciz "\n[lib]\nentry = \"src/main.lm\"\n"
 .Ltoml_p3:      .asciz "\"\nmulticore = true\n\n# [dependencies.native]\n# libs = [\"m\"]\n# paths = [\"./libs\"]\n"
 
-.Lgi_body:      .asciz "build/\n*.o\n*.bin\n*.efi\n*.uf2\n"
+.Lgi_body:      .asciz "build/\n.luma/\n*.o\n*.bin\n*.efi\n*.uf2\n"
 .Llibs_body:    .asciz "# Native & Luma Libraries\nPlace C/Rust shared or static libraries (.so, .dll, .a) or local Luma modules here.\n"
 .Ltest_body:    .asciz "@test\nfunction test_basic() {\n    const expected = 42;\n    assert(expected == 20 + 22);\n}\n"
 

@@ -88,6 +88,10 @@ def main():
                                check=True, timeout=90)
                 passed += 1
                 print("PASS local package workflow")
+                subprocess.run([sys.executable, ROOT / "tests/cli/git_packages.py", build[0]],
+                               check=True, timeout=120)
+                passed += 1
+                print("PASS Git package workflow")
                 for test in ("lsp_test", "lsp_completion_test", "script_args", "scripts"):
                     subprocess.run([sys.executable, "-B", ROOT / f"tests/cli/{test}.py", build[0]],
                                    check=True, timeout=30)
