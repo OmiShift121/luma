@@ -69,6 +69,48 @@ function main() {{
                             proc.kill()
 
 
+def check_lengths(cc, root):
+    # Preserve message boundaries so every short read has a known length.
+    tx, rx = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with tx, rx:
+        fd = rx.fileno()
+        sizes = [*range(1, 130), 255, 256, 257, 4094, 4095, 4096]
+        packets = []
+        for size in sizes:
+            packets.append(b'x' * size)
+            for offset in {0, size // 2, size - 1}:
+                packets.append(b'x' * offset + b'\0' + b'x' * (size - offset - 1))
+        for limit in (1, 15, 16, 17, 128, 129, 4095, 4096):
+            (root / "receiver.lm").write_text(f'''import * as net from "net";
+function length(fd: i64, limit: i64): i64 {{
+    const part = net.recv(fd, limit);
+    const n = part.len();
+    return n;
+}}
+function main() {{
+    let i = 0;
+    while (i < {len(packets)}) {{
+        println(length({fd}, {limit}));
+        i += 1;
+    }}
+}}
+''')
+            exe = build(cc, root)
+            tx.settimeout(5)
+            with subprocess.Popen([exe], stdout=subprocess.PIPE, pass_fds=(fd,)) as proc:
+                try:
+                    for data in packets:
+                        tx.sendall(data)
+                    out, _ = proc.communicate(timeout=5)
+                    assert proc.returncode == 0
+                    assert list(map(int, out.splitlines())) == [
+                        len(data[:limit].split(b'\0')[0]) for data in packets
+                    ], limit
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+
 def check_budget(cc, root):
     # Nonblocking descriptors force every retry and make the final read
     # return immediately. The UDP descriptor must skip all probes.
@@ -169,6 +211,7 @@ def main():
                 assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
         for attempts in (0, 1, 64, 128):
             check_receives(cc, root, attempts)
+        check_lengths(cc, root)
         check_send(cc, root)
         if shutil.which("strace") and subprocess.run(
                 ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:
