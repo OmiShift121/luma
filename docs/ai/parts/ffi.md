@@ -14,7 +14,7 @@ imports by name for `windows-x86_64`. Use the DLL filename and exact export
 name. Unqualified `extern` or `extern "C"` can also use the compiler's existing
 kernel32 imports. The Microsoft x64 ABI supports up to 16 fixed scalar arguments,
 with positional integer or XMM register slots, 32 bytes of shadow space and
-remaining arguments on the stack. See [Windows APIs](https://github.com/PopsukKlinmonta/luma/blob/main/docs/human/guide/ffi.md#calling-windows-apis)
+remaining arguments on the stack. See [Windows APIs](https://github.com/luma-lang/luma/blob/main/docs/human/guide/ffi.md#calling-windows-apis)
 for types, buffers and limitations.
 
 ## Linux x86_64

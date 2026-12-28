@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.7 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.7) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.7 release](https://github.com/luma-lang/luma/releases/tag/v0.10.7) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
