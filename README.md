@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.4 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.4) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.5 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.5) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -118,7 +118,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.4)
+## Current status (v0.10.5)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -152,9 +152,11 @@ your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
 
-### Unreleased
+### Changes in 0.10.5
 
 - Read binary data into a reusable array, slice or pre-sized vector with `net.recvBytes(fd, buffer)`. It returns a byte count, including embedded zeros, or a negative number on error.
+- On Linux, try the [concurrent health check server](examples/http_epoll/) to keep serving requests while another client pauses.
+- Use `--tcp-spin auto` for short bursts of TCP traffic on a dedicated Linux x86_64 core. It can reduce latency at the cost of CPU time. The default stays off.
 
 ### Changes in 0.10.4
 
@@ -193,6 +195,19 @@ On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime re
 ## Performance
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
+
+### HTTP in 0.10.5
+
+We ran [two loopback tests](bench/compare/http/README.md#slow-headers) on a Ryzen 9 5950X running Linux x86_64. Each row shows the median of 40 rounds with a single server core. In each round, 99% of requests finished within the reported p99 for that round.
+
+| Workload | Server | p99 |
+| --- | --- | ---: |
+| One keep-alive client | Blocking reads | 18.87 µs |
+| One keep-alive client | `--tcp-spin auto` | 15.30 µs |
+| 128 clients while another pauses for 100 ms | Serial script | 100.78 ms |
+| 128 clients while another pauses for 100 ms | Linux event loop | 7.11 ms |
+
+Automatic polling raised keep-alive throughput from 70,517 to 87,449 requests per second. Server CPU time per request rose from 5.61 to 9.49 µs. On fresh connections with 128 clients, polling results varied between runs. When every client sent a full header immediately, both examples had a p99 near 7 ms.
 
 ### Remainders by constants
 

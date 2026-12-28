@@ -4,11 +4,10 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.4 adds socket deadlines to the HTTP example, Unicode file paths
-for Windows x64 programs and editor completion for built-in modules.
-The [Logwatch example](../../examples/logwatch/) reads a stream of service
-timings. On Linux and macOS ARM64, the runtime now reuses temporary string
-storage in eligible `while` loops.
+Luma 0.10.5 adds `net.recvBytes` on Linux and macOS x86_64 and ARM64
+and Windows x64. The [Linux health check server](../../examples/http_epoll/)
+shows how to reuse a buffer across clients. On Linux x86_64, the full
+compiler also supports `--tcp-spin auto` for bursts of TCP reads.
 
 - The full compiler supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
 
@@ -116,7 +115,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.4)
+## 2. Status (as of v0.10.5)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -143,6 +142,7 @@ function main() {
 | | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`, template strings `` `...${expr}...` ``) | ✅ v0.4.0 / v0.9.0 | — |
 | | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux x86_64 & ARM64 non-blocking `epoll`) | ✅ v0.4.0–v0.10.0 (Linux/macOS/Windows) | — |
 | | TCP receive polling | `--tcp-spin auto` limits extra probes to bursts on standalone Linux x86_64 | Compare CPU use on shared hosts |
+| | Socket buffers and HTTP concurrency | v0.10.5 added `net.recvBytes`, a Linux event loop example and optional adaptive polling for Linux x86_64 | Portable event loops |
 | | Socket readiness and Unicode file paths | v0.10.4 added `net.waitReadable` on the full desktop targets and Unicode paths in the Windows x64 runtime | Portable event loops |
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
 | | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
@@ -173,7 +173,8 @@ flowchart LR
     J --> K["v0.10.1 Editor fixes and local packages (done)"]
     K --> L["v0.10.3 Script arguments and editor completions (done)"]
     L --> M["v0.10.4 Streaming, sockets and Unicode paths (done)"]
-    M --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    M --> N["v0.10.5 Socket buffers and concurrent HTTP (done)"]
+    N --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -194,6 +195,7 @@ flowchart LR
 | **[v0.10.1 Editor fixes and local packages](../releases/v0.10.1.md)** ✅ released | Per-file formatting, UTF-16 positions, editable path dependencies, ARM64 vector fixes, x86_64 byte loops and optional TCP polling on Linux x86_64. |
 | **[v0.10.3 Script arguments and editor completions](../releases/v0.10.3.md)** ✅ released | Script and project arguments, Apple Silicon stdin handling, Windows x64 UTF-8 arguments, nested Result types, completions by type, unsaved imports and x86_64 loop optimizations |
 | **[v0.10.4 Streaming, sockets and Unicode paths](../releases/v0.10.4.md)** released | Socket readiness, Logwatch, ARM64 string reuse, Windows x64 paths, built-in module completion and x86_64 remainders |
+| **[v0.10.5 Socket buffers and concurrent HTTP](../releases/v0.10.5.md)** released | Binary socket reads, a Linux health check server and optional polling for TCP bursts |
 
 ## 4. Target architectures
 

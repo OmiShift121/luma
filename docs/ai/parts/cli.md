@@ -106,9 +106,9 @@ fits the output buffer. Size and I/O errors return exit code 1.
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.4 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.5 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.4 (hash date) linux/x86_64
+luma version                         # luma version 0.10.5 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
