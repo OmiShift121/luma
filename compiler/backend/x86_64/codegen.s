@@ -56,6 +56,8 @@ cg_str_arena_bss_off:.quad 0        # BSS offset of HELPER_STR_ALLOC arena (shar
 cg_fn_has_str_scope: .quad 0        # 1 if current function has a non-escaping string-allocating loop
 cg_str_mark_off:     .quad 0        # negative rbp offset of 24B arena mark slot, or 0
 cg_str_mark_depth:   .quad 0        # loop depth that owns active mark (0 = inactive)
+cg_lstr_fn:          .quad 0
+cg_lstr_vmeta:       .quad 0
 cg_lstr_has_alloc:   .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
 cg_lstr_ok:          .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
 cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
@@ -9534,6 +9536,7 @@ cg_clear_length_cache:
     xor edi, edi; jmp emit_u32
 
 # --- Scoped String Arena Reclamation (non-escaping loops in single-threaded programs) ---
+.global cg_detect_prog_mt
 cg_detect_prog_mt:
     mov qword ptr [rip + cg_prog_is_mt], 0
     mov qword ptr [rip + cg_prog_has_unsafe], 0
@@ -9685,7 +9688,7 @@ cg_lstr_walk:
     cmp eax, NODE_TRY_OP; jne 21f
     cmp dword ptr [r12 + NODE_OFF_SYM], 0; jne .Llsw_kids
 201:
-    mov rcx, qword ptr [rip + cg_cur_fn_idx]
+    mov rcx, qword ptr [rip + cg_lstr_fn]
     shl rcx, FN_SHIFT; add rcx, qword ptr [rip + g_fns]
     mov edi, dword ptr [rcx + FN_OFF_RET_TYPE]
     call cg_ty_may_hold_str
@@ -9696,7 +9699,7 @@ cg_lstr_walk:
     cmp edx, CG_MAX_VARS; jae .Llsw_bad
     lea rcx, [rip + cg_lstr_local]
     cmp byte ptr [rcx + rdx], 0; jne .Llsw_kids
-    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    mov rcx, qword ptr [rip + cg_lstr_vmeta]
     mov edi, dword ptr [rcx + rdx * 4]
     call cg_ty_may_hold_str
     test eax, eax; jnz .Llsw_bad
@@ -9856,10 +9859,19 @@ cg_loop_str_reclaim_ok:
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_OBJ; jne .Llsr_no
-1:  cmp qword ptr [rip + cg_prog_is_mt], 0; jne .Llsr_no
-    cmp qword ptr [rip + cg_inl_active], 0; jne .Llsr_no
+1:  cmp qword ptr [rip + cg_inl_active], 0; jne .Llsr_no
     cmp qword ptr [rip + cg_par_acc_id], -1; jne .Llsr_no
     cmp qword ptr [rip + cg_guard], 0; jne .Llsr_no
+    mov rsi, qword ptr [rip + cg_cur_fn_idx]
+    mov rdx, qword ptr [rip + cg_cur_vmeta]
+
+# cg_check_str_loop(rdi=loop, rsi=function index, rdx=variable types)
+# Share the escape checks between backends, including possible thread entry.
+.global cg_check_str_loop
+cg_check_str_loop:
+    cmp qword ptr [rip + cg_prog_is_mt], 0; jne .Llsr_no
+    mov qword ptr [rip + cg_lstr_fn], rsi
+    mov qword ptr [rip + cg_lstr_vmeta], rdx
     push rbx
     push r12
     mov r12, rdi

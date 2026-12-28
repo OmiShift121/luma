@@ -1,0 +1,27 @@
+import * as fs from "fs";
+
+function main() {
+    const first = fs.readLine() ?? "";
+    let total = 0;
+    while (true) {
+        const line = fs.readLine();
+        if (line == null) { break; }
+        const text: str = line;
+        if (text.len() == 0) { continue; }
+        const copy = text + "!";
+        total += copy.len();
+        if (copy[copy.len() - 1] != 33) { panic("stale string length"); }
+    }
+    println(total);
+    println(first.len());
+    println(first[0] as i64);
+
+    let saved = "";
+    let i = 0;
+    while (i < 100) {
+        const message = "keep " + i.toString();
+        if (i == 1) { saved = message; }
+        i += 1;
+    }
+    println(saved);
+}

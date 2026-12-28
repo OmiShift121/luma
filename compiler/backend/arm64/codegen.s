@@ -1236,6 +1236,7 @@ arm64_codegen:
     mov qword ptr [rip + g_patch_count], 0
     mov qword ptr [rip + g_used_helpers], 0
     mov qword ptr [rip + g_used_helpers2], 0
+    call cg_detect_prog_mt
     mov qword ptr [rip + a64_loop_depth], 0
     mov qword ptr [rip + a64_brk_cnt], 0
     mov qword ptr [rip + a64_cnt_cnt], 0
@@ -1911,6 +1912,50 @@ a64_emit_fn:
     leave
     ret
 
+# Keep a 32-byte arena mark on the guest stack for a non-escaping while
+# loop. A jump to an enclosing catch could bypass the stack adjustment.
+# Only non-leaf functions save LR and keep locals out of caller registers.
+a64_mark_loop_strings:
+    push r14
+    xor eax, eax
+    cmp qword ptr [rip + a64_inl_depth], 0; jne .Lams_ret
+    cmp qword ptr [rip + a64_try_frame], 0; jne .Lams_ret
+    cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Lams_ret
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; jne .Lams_ret
+1:  mov rdi, r12
+    mov rsi, qword ptr [rip + a64_cur_fn_idx]
+    mov rdx, qword ptr [rip + a64_cur_vmeta]
+    call cg_check_str_loop
+    test eax, eax
+    jz .Lams_ret
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91404108; call a64_emit32    # add x8, x8, #0x10000
+    mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8]
+    mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
+    mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
+    mov edi, 0xA90123E9; call a64_emit32    # stp x9, x8, [sp, #16]
+    mov eax, 1
+.Lams_ret:
+    pop r14
+    ret
+
+# Reusing a string address also invalidates the frame's length cache.
+a64_rewind_loop_strings:
+    mov edi, HELPER_STR_SCOPE
+    mov esi, HBIT2_STR_SCOPE
+    call a64_emit_bl_helper2
+    mov edi, dword ptr [rip + a64_str_cache_off]
+    test edi, edi
+    jz 1f
+    shl edi, 10
+    or edi, 0xD10003A9                      # sub x9, x29, #cache_off
+    call a64_emit32
+    mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
+1:  ret
+
 # --- Statements ---
 a64_emit_block:
     cmp rdi, -1
@@ -2355,7 +2400,12 @@ a64_emit_vec_assign_body:
 .Las_while:
     sub rsp, 72
     inc qword ptr [rip + a64_loop_depth]
-    mov r13, qword ptr [rip + g_code_len]   # loop top
+    call a64_mark_loop_strings
+    mov r14d, eax                           # scoped
+    mov r13, qword ptr [rip + g_code_len]   # continue target
+    test r14d, r14d; jz 3f
+    call a64_rewind_loop_strings
+3:
     mov qword ptr [rsp + 64], 0
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov rsi, rsp
@@ -2387,7 +2437,10 @@ a64_emit_vec_assign_body:
     lea rdx, [rip + a64_brk_depths]
     lea rcx, [rip + a64_brk_cnt]
     call a64_patch_loop_jumps
-    dec qword ptr [rip + a64_loop_depth]
+    test r14d, r14d; jz 4f
+    call a64_rewind_loop_strings            # break or condition false
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+4:  dec qword ptr [rip + a64_loop_depth]
     jmp .Las_ret
 
 .Las_for:
@@ -8889,6 +8942,36 @@ a64_emit_str_helpers:
 3:  bts rbx, HELPER_STR_LEN
 4:  mov qword ptr [rip + g_used_helpers], rbx
 
+    test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
+    jz .Lash_alloc
+    bts rbx, HELPER_STR_ALLOC
+    bts rbx, HELPER_VEC_FREE
+    mov qword ptr [rip + g_used_helpers], rbx
+
+    # Pop slabs allocated since the mark. The first word of each Vec
+    # header is its mapping size, the second links to the prior slab.
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_STR_SCOPE * 8], r13
+    mov edi, 0xA94123EA; call a64_emit32    # ldp x10, x8, [sp, #16]
+    mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
+    mov edi, 0xEB0A013F; call a64_emit32    # cmp x9, x10
+    xor edi, edi; call a64_emit_bcond_ph; mov r14, rax
+    mov edi, 0xF85F812A; call a64_emit32    # ldur x10, [x9, #-8]
+    mov edi, 0xF900090A; call a64_emit32    # str x10, [x8, #16]
+    mov edi, 0xF81E0FE9; call a64_emit32    # str x9, [sp, #-32]!
+    mov edi, 0xF9000FFE; call a64_emit32    # str x30, [sp, #24]
+    mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
+    mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
+    mov edi, 0xF9400FFE; call a64_emit32    # ldr x30, [sp, #24]
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    call a64_emit_b_ph
+    mov rdi, rax; mov rsi, r13; call a64_patch_b26
+    mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xA9402BE9; call a64_emit32    # ldp x9, x10, [sp]
+    mov edi, 0xA9002909; call a64_emit32    # stp x9, x10, [x8]
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
+
+.Lash_alloc:
     # HELPER_STR_ALLOC(x0=size). The first slab is the existing BSS
     # reservation. Extend with fresh slabs so escaping strings stay valid.
     bt rbx, HELPER_STR_ALLOC
@@ -8949,6 +9032,12 @@ a64_emit_str_helpers:
     mov edi, 0xA8C13BED; call a64_emit32    # ldp x13, x14, [sp], #16
     mov edi, 0xA8C133EB; call a64_emit32    # ldp x11, x12, [sp], #16
     mov edi, 0xA8C123E7; call a64_emit32    # ldp x7, x8, [sp], #16
+    test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
+    jz 1f
+    mov edi, 0xF9400901; call a64_emit32    # ldr x1, [x8, #16]
+    mov edi, 0xF81F8121; call a64_emit32    # stur x1, [x9, #-8]
+    mov edi, 0xF9000909; call a64_emit32    # str x9, [x8, #16]
+1:
     mov edi, 0xA8C11BE5; call a64_emit32    # ldp x5, x6, [sp], #16
     mov edi, 0xA8C113E3; call a64_emit32    # ldp x3, x4, [sp], #16
     mov edi, 0xA8C10BE1; call a64_emit32    # ldp x1, x2, [sp], #16

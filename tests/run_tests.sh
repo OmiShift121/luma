@@ -3222,6 +3222,11 @@ fi
 
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
 if command -v qemu-aarch64 >/dev/null 2>&1; then
+    if timeout 45s python3 tests/fs/stream_scope.py "$LUMA"; then
+        ok "ARM64 stream loops reuse temporary strings and preserve earlier allocations"
+    else
+        fail "ARM64 stream string lifetimes"
+    fi
     A64_SYNC_OK=1
     "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
     if [ "$A64_SYNC_OK" -eq 1 ]; then
