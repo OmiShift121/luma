@@ -248,30 +248,12 @@ examples: $(TARGET)
 dist-compilers: $(TARGET)
 	@LUMA="$(CURDIR)/$(TARGET)" bash tools/build_dist_compilers.sh
 
-SITE_HOST ?= miyabidell
-SITE_DIR  ?= /var/www/luma
+# Website development uses a sibling checkout. Deploy its pinned reference.
+WEBSITE_DIR ?= ../luma-website
 
-SITE_OUT  := $(BUILD_DIR)/site
-AI_DOCS   := docs/ai/README.md docs/ai/skills.md docs/ai/parts/syntax.md docs/ai/parts/modules.md \
-             docs/ai/parts/errors.md docs/ai/parts/cli.md docs/ai/parts/safety.md \
-             docs/ai/parts/baremetal.md docs/ai/parts/ffi.md
-
-site:
-	@rm -rf $(SITE_OUT)
-	@mkdir -p $(SITE_OUT)
-	cp -r docs/human/website/. $(SITE_OUT)/
-	cp -r docs/ai $(SITE_OUT)/ai
-	@v=$$(cat $(SITE_OUT)/assets/style.css $(SITE_OUT)/assets/site.js | sha1sum | cut -c1-8); \
-	 find $(SITE_OUT) -name '*.html' -exec sed -i \
-	   -e "s|/assets/style.css\"|/assets/style.css?v=$$v\"|" \
-	   -e "s|/assets/site.js\"|/assets/site.js?v=$$v\"|" {} +
-	@{ printf '# Luma $(LUMA_VERSION): complete reference for AI models\n\n'; \
-	   for f in $(AI_DOCS); do cat $$f; printf '\n\n'; done; \
-	   printf '# Grammar (EBNF)\n\n```ebnf\n'; cat docs/ai/grammar.ebnf; printf '```\n'; } > $(SITE_OUT)/llms-full.txt
-	@printf "Site: %s\n" "$(SITE_OUT)"
-
-site-deploy: site
-	rsync -a --delete $(SITE_OUT)/ $(SITE_HOST):$(SITE_DIR)/
+site site-deploy:
+	@test -f "$(WEBSITE_DIR)/Makefile" || { echo "Clone https://github.com/luma-lang/website with --recurse-submodules into $(WEBSITE_DIR)" >&2; exit 1; }
+	$(MAKE) -C "$(WEBSITE_DIR)" $@
 
 $(OBJ_DIR)/compiler/backend/arm64/codegen.o: compiler/backend/arm64/opt_emit.inc
 
@@ -287,6 +269,6 @@ help:
 	@echo "  make uefi-demo Compile the PE32+ UEFI x86_64 (.efi) example"
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
-	@echo "  make site      Assemble the website into build/site/"
+	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"
 	@echo "  make clean     Remove build artifacts"

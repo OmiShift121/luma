@@ -6,8 +6,6 @@ from pathlib import Path
 
 from results import LOGOS
 
-from build import ROOT
-
 
 def fetch(out):
     assets = out / "assets"
@@ -21,7 +19,7 @@ def fetch(out):
     get(base + "/LICENSE", assets / "Devicon-LICENSE.txt")
     for icon in LOGOS.values():
         if icon == "luma":
-            src = ROOT / "docs/human/website/favicon.svg"
+            src = Path(__file__).with_name("luma.svg")
         else:
             src = assets / f"{icon}.svg"
             get(f"{base}/icons/{icon}/{icon}-original.svg", src)

@@ -4,6 +4,8 @@ Luma is a systems programming language with TypeScript-style syntax. It compiles
 
 Luma uses the 2026 edition. See the [0.10.7 release](https://github.com/luma-lang/luma/releases/tag/v0.10.7) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
+The [website](https://luma.mindhas403.dev) has its own [source repository](https://github.com/luma-lang/website). The [language reference](docs/ai/) lives here.
+
 ## Usage
 
 From the repository root, build the compiler and run a file.
