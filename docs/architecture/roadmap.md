@@ -142,6 +142,7 @@ function main() {
 | | Built-in `"fs"` module (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) | ✅ v0.4.0–v0.8 (Linux/macOS/Windows) | — |
 | | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`, template strings `` `...${expr}...` ``) | ✅ v0.4.0 / v0.9.0 | — |
 | | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux x86_64 & ARM64 non-blocking `epoll`) | ✅ v0.4.0–v0.10.0 (Linux/macOS/Windows) | — |
+| | TCP receive polling | `--tcp-spin auto` limits extra probes to bursts on standalone Linux x86_64 | Compare CPU use on shared hosts |
 | | Socket readiness and Unicode file paths | v0.10.4 added `net.waitReadable` on the full desktop targets and Unicode paths in the Windows x64 runtime | Portable event loops |
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
 | | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |

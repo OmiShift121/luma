@@ -26,6 +26,10 @@
 .equ CG_FACT_CAP,   4096    # range-fact undo log entries
 .equ CG_JS_CAP,     2048    # assigned-variable frame entries
 
+.equ TCP_AUTO_SLOTS, 4096
+.equ TCP_AUTO_PROBES, 48
+.equ TCP_AUTO_INTERVAL_NS, 64000
+
 SEC_BSS
 .p2align 3
 cg_loop_depth:       .quad 0
@@ -14246,7 +14250,22 @@ x86_64_codegen:
     jz 2f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_TCP_READ * 8], rax
-    lea rdi, [rip + .Ltcp_read]
+    cmp qword ptr [rip + g_tcp_spin], -1
+    jne 1f
+    # One aligned timestamp per low-numbered descriptor, only in auto mode.
+    mov r13, rax
+    lea rdi, [rip + .Ltcp_auto]
+    mov esi, .Ltcp_read_end - .Ltcp_auto
+    call emit_bytes
+    mov rdx, qword ptr [rip + g_bss_size]
+    add rdx, 7
+    and rdx, -8
+    lea rax, [rdx + TCP_AUTO_SLOTS * 8]
+    mov qword ptr [rip + g_bss_size], rax
+    lea edi, [r13 + .Ltcp_auto_table - .Ltcp_auto + 3]
+    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    jmp 2f
+1:  lea rdi, [rip + .Ltcp_read]
     mov esi, .Ltcp_read_end - .Ltcp_read
     call emit_bytes
 2:
@@ -24292,7 +24311,9 @@ cg_known_binding_len:
 cg_emit_recv_probes:
     mov rsi, qword ptr [rip + g_tcp_spin]
     test rsi, rsi; jz 2f
-    cmp edi, BUILTIN_NET_RECV; je 1f
+    cmp rsi, -1; jne 3f
+    mov esi, 1                              # enable adaptive TCP helper
+3:  cmp edi, BUILTIN_NET_RECV; je 1f
     xor esi, esi
 1:  mov edi, 10
     jmp emit_mov_hw_imm
@@ -32291,6 +32312,47 @@ X64_POLL mac, 1
     add rsp, rdx
 .Llin_read_drop_end:
 
+# --tcp-spin auto. A queued read needs only one syscall. On EAGAIN
+# check how recently this descriptor had to wait. An aligned timestamp
+# is only a hint. Sharing or recycling a descriptor can affect the probe
+# count, never the data, byte limit or blocking fallback.
+.Ltcp_auto:
+    test r10d, r10d
+    jz .Ltcp_block                         # UDP
+    cmp rdi, TCP_AUTO_SLOTS
+    jae .Ltcp_block
+    mov r10d, 0x40                         # MSG_DONTWAIT
+    xor r8d, r8d
+    xor r9d, r9d
+    mov eax, 45
+    syscall
+    cmp rax, -11
+    jne .Ltcp_result
+    push rdi; push rsi
+    sub rsp, 16
+    mov edi, 1                              # CLOCK_MONOTONIC
+    mov rsi, rsp
+    mov eax, 228                            # clock_gettime
+    syscall
+    test rax, rax
+    js 1f
+    imul rax, qword ptr [rsp], 1000000000
+    add rax, qword ptr [rsp + 8]
+    add rsp, 16
+    pop rsi; pop rdi
+.Ltcp_auto_table:
+    .byte 0x4C, 0x8D, 0x05; .long 0        # lea r8, [rip + timestamps]
+    mov rcx, qword ptr [r8 + rdi * 8]
+    mov qword ptr [r8 + rdi * 8], rax
+    sub rax, rcx
+    cmp rax, TCP_AUTO_INTERVAL_NS
+    jae .Ltcp_block
+    mov r10d, TCP_AUTO_PROBES - 1           # first attempt already spent
+    jmp .Ltcp_read
+1:  add rsp, 16
+    pop rsi; pop rdi
+    jmp .Ltcp_block
+
 # rdi = fd, rsi = buffer, rdx = limit, r10d = max probes. MSG_DONTWAIT
 # applies to a single receive, leaving the socket's blocking mode intact.
 .Ltcp_read:
@@ -32311,9 +32373,12 @@ X64_POLL mac, 1
     pop rbx
     jmp 3f
 2:  pop rbx
+.Ltcp_result:
     cmp rax, -88                           # ENOTSOCK: keep read() semantics
     jne 4f
-3:  xor eax, eax
+3:
+.Ltcp_block:
+    xor eax, eax
     syscall
 4:  ret
 .Ltcp_read_end:

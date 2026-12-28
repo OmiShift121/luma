@@ -34,6 +34,11 @@ Omit `--once` to keep it running. Each client has five seconds to send the heade
 Use `--timeout-ms 1500` to shorten that deadline. With `--stop-file stop.txt`,
 creating `stop.txt` lets the server finish the current client and exit.
 See [net.waitReadable](docs/ai/parts/modules.md) for the socket API.
+
+For standalone TCP services on Linux x86_64, try `--tcp-spin auto`
+on a dedicated core. During bursts it tries up to 48 nonblocking reads
+before falling back to the normal read. This trades CPU time for lower
+latency. The default stays at zero probes. See the [HTTP measurements](bench/compare/http/README.md#automatic-polling).
 To count status codes without printing IP addresses or requests, run
 `./build/luma examples/scripts/access_log.lm < access.log` with a Common or Combined Log Format file.
 

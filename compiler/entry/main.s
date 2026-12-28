@@ -858,6 +858,13 @@ parse_common_flags:
     inc r12
     cmp r12, qword ptr [rip + m_argc]; jae .Lpcf_no_value
     mov rdi, qword ptr [r13 + r12 * 8]
+    lea rsi, [rip + .Lf_tcp_auto]
+    call cstr_eq
+    test eax, eax; jz 2f
+    mov qword ptr [rip + g_tcp_spin], -1
+    jmp .Lpcf_next
+2:
+    mov rdi, qword ptr [r13 + r12 * 8]
     xor eax, eax
 1:  movzx edx, byte ptr [rdi]
     sub edx, '0'
@@ -1380,6 +1387,7 @@ SEC_RODATA
 .Lf_release:    .asciz "--release"
 .Lf_sc:         .asciz "--single-core"
 .Lf_tcp_spin:   .asciz "--tcp-spin"
+.Lf_tcp_auto:   .asciz "auto"
 .Lf_no_ovf:     .asciz "--no-overflow-checks"
 .Lf_target:     .asciz "--target"
 .Lf_out:        .asciz "-o"
@@ -1430,7 +1438,7 @@ SEC_RODATA
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
-.Lerr_tcp_spin: .asciz "error: --tcp-spin expects an integer from 0 to 128\n"
+.Lerr_tcp_spin: .asciz "error: --tcp-spin expects auto or an integer from 0 to 128\n"
 .Lerr_spin_target: .asciz "error[E0501]: --tcp-spin requires a standalone Linux x86_64 executable without native linking\n"
 .Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
 .Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
@@ -1538,7 +1546,7 @@ SEC_RODATA
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
-    .ascii "    --tcp-spin N         try N nonblocking TCP reads before blocking (0-128, default 0; standalone Linux x86_64)\n"
+    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
     .asciz "    -j 1                 same as --single-core\n"
 
 .Lhelp_run:
@@ -1547,7 +1555,7 @@ SEC_RODATA
     .ascii "`luma FILE` does the same.\n\n"
     .ascii "Options:\n"
     .ascii "    --release            same code as `luma build --release`\n"
-    .ascii "    --tcp-spin N         try N nonblocking TCP reads before blocking (0-128, default 0; standalone Linux x86_64)\n"
+    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)\n"
     .asciz "    --single-core        do not run loops on several cores\n"
 

@@ -44,8 +44,8 @@ luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
-luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
-luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N] [FILE] [-- ARGS...]
+luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
+luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N|auto] [FILE] [-- ARGS...]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
 luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/main.lm
@@ -85,6 +85,15 @@ on a busy connection with a dedicated CPU. It costs extra CPU time when
 data is not already queued. Compare both throughput and CPU use with the
 default before enabling it. It leaves `net.udpRecv` and listening sockets
 blocking and does not change socket flags.
+
+With `--tcp-spin auto`, the first probe returns immediately if bytes
+are queued. On `EAGAIN`, the runtime checks when that descriptor last
+had an empty first probe. If the interval is below 64 µs, it tries up
+to 47 more times. Otherwise it goes straight to the usual read. This
+uses 32 KiB of zero-initialized storage for descriptors 0 through 4095.
+A reused descriptor can inherit the previous timing hint. Higher
+descriptors and clock failures use the usual read. A slow peer can
+still block indefinitely. Use `net.waitReadable` for a deadline.
 
 `luma fmt` edits files in place by default. `--check` reports files that need
 formatting and exits 1 if any differ. `--stdout` prints the formatted files in

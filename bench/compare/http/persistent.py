@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--requests", type=int, default=10000)
     parser.add_argument("--cpu", type=int, help="pin server to this CPU")
     parser.add_argument("--client-cpu", type=int)
+    parser.add_argument("--auto", action="store_true", help="also run Luma with --tcp-spin auto")
     parser.add_argument("--spin", type=int, default=0,
                         help="Also compare Luma and Rust with up to N nonblocking probes per receive")
     parser.add_argument("--json", type=Path, metavar="FILE")
@@ -96,6 +97,8 @@ def main():
         compilers["Before"] = args.baseline
     if args.spin:
         compilers["Luma-spin"] = args.luma
+    if args.auto:
+        compilers["Luma-auto"] = args.luma
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
         rust = Path(tmp) / "rust"
@@ -106,7 +109,11 @@ def main():
             servers["Rust-spin"] = (rust, args.spin)
         for label, compiler in compilers.items():
             exe = Path(tmp) / label
-            flags = ["--tcp-spin", str(args.spin)] if label == "Luma-spin" else []
+            flags = []
+            if label == "Luma-spin":
+                flags = ["--tcp-spin", str(args.spin)]
+            elif label == "Luma-auto":
+                flags = ["--tcp-spin", "auto"]
             subprocess.run([compiler.resolve(), "build", "--release", "--single-core", *flags,
                             HERE / "persistent.lm", "-o", exe],
                            check=True, stdout=subprocess.DEVNULL, timeout=120)

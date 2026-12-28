@@ -49,6 +49,8 @@ def build(args, work, ports):
     compilers = [("Luma", args.luma), ("Before", args.baseline)]
     if args.spin:
         compilers.append(("Luma-spin", args.luma))
+    if args.auto:
+        compilers.append(("Luma-auto", args.luma))
     for name, compiler in compilers:
         if compiler is None:
             continue
@@ -59,6 +61,8 @@ def build(args, work, ports):
             flags = [] if threads > 1 else ["--single-core"]
             if name == "Luma-spin":
                 flags += ["--tcp-spin", str(args.spin)]
+            elif name == "Luma-auto":
+                flags += ["--tcp-spin", "auto"]
             subprocess.run([compiler.resolve(), "build", "--release", *flags, src, "-o", exe],
                            check=True, stdout=subprocess.DEVNULL)
             servers[name].append([exe])
@@ -125,6 +129,7 @@ def main():
     p.add_argument("--server-cpus", type=int, nargs="+", required=True, help="one worker per CPU")
     p.add_argument("--client-cpus", type=int, nargs="+", required=True)
     p.add_argument("--pool", action="store_true", help="use threads on one shared listener")
+    p.add_argument("--auto", action="store_true", help="also run Luma with --tcp-spin auto")
     p.add_argument("--spin", type=int, default=0, help="add Luma and Rust TCP polling controls (1..128)")
     p.add_argument("--clients", type=int, default=32)
     p.add_argument("--requests", type=int, default=4096)

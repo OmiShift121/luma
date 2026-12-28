@@ -79,6 +79,35 @@ warmups and readiness requests. It includes launch and shutdown and
 excludes the client. `--json` saves the options, compiler versions, order
 and samples for independent analysis.
 
+## Automatic polling
+
+Add `--auto` to either harness to include a separate Luma build with
+`--tcp-spin auto`. The default build still blocks. With automatic polling,
+an empty first probe triggers extra probes only if the previous empty
+first probe on that descriptor was less than 64 µs ago. In a burst the
+limit is 48 probes including the first one.
+
+On a Ryzen 9 5950X running Linux x86_64, these are medians of 40 rounds
+with the server on CPU 4. The p99 column is the median of per-round tail
+latencies. Both variants use the same source, checks and client.
+
+| Workload | Polling | Requests/s | p99 | Server CPU per request |
+| --- | --- | ---: | ---: | ---: |
+| Keep-alive | Off | 70,517 | 18.87 µs | 5.61 µs |
+| Keep-alive | Auto | 87,449 | 15.30 µs | 9.49 µs |
+| 128 clients, fresh connections | Off | 81,857 | 10.18 ms | 8.86 µs |
+| 128 clients, fresh connections | Auto | 82,628 | 9.44 ms | 8.79 µs |
+
+The keep-alive server used more CPU per exchange. The fresh-connection
+results were less consistent. In a separate 40-round run with the
+[language race](../../race/README.md) client, median p99 went from
+9.87 ms to 10.05 ms. Measure your workload before enabling polling.
+
+```sh
+python3 bench/compare/http/persistent.py --cpu 4 --client-cpu 0 --auto --rounds 40 --requests 3000
+python3 bench/compare/http/fresh.py --server-cpus 4 --client-cpus 0 1 2 3 8 9 10 11 12 13 14 15 --auto --clients 128 --requests 4096 --rounds 40
+```
+
 ## Local measurements
 
 Linux 6.12, Intel Xeon (Sapphire Rapids) VM with four vCPUs, Rust 1.101.0

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import errno
+import os
 import select
 import shutil
 import socket
@@ -143,6 +144,70 @@ function main() {{
                     assert calls.count(f"read({datagram},") == 1
 
 
+                # After a long gap auto must try once, then fall back to
+                # read. Keep these calls far outside the burst window.
+                (root / "receiver.lm").write_text(f'''import * as net from "net";
+import * as os from "os";
+function main() {{
+    for (const i of 0..4) {{
+        os.sleepMs(3);
+        assert(net.recv({fd}, 8).len() == 0);
+        assert(net.udpRecv({datagram}, 8).len() == 0);
+    }}
+}}
+''')
+                exe = build(cc, root, "--tcp-spin", "auto")
+                subprocess.run(["strace", "-qq", "-e", "trace=read,recvfrom", "-o", log, exe],
+                               pass_fds=(fd, datagram), check=True, timeout=10)
+                calls = log.read_text()
+                assert calls.count("MSG_DONTWAIT") == calls.count(f"recvfrom({fd},") == 4
+                assert calls.count(f"read({fd},") == calls.count(f"read({datagram},") == 4
+
+
+def check_auto(cc, root):
+    # Exercise all receive paths in a burst and after the sender pauses.
+    # A pipe also checks the ENOTSOCK fallback and its original byte limit.
+    rx, tx = socket.socketpair()
+    pipe, writer = os.pipe()
+    with rx, tx, os.fdopen(pipe, "rb"), os.fdopen(writer, "wb", buffering=0) as out:
+        fd = rx.fileno()
+        (root / "receiver.lm").write_text(f'''import * as net from "net";
+function length(fd: i64, limit: i64): i64 {{
+    const part = net.recv(fd, limit);
+    const n = part.len();
+    return n;
+}}
+function main() {{
+    assert(net.recv({pipe}, 2) == "ab");
+    assert(net.recv({pipe}, 2) == "cd");
+    assert(net.recv(-1, 4) == "");
+    for (const i of 0..256) {{
+        net.recv({fd}, 1);
+        assert(length({fd}, 1) == 1);
+        assert(net.recv({fd}, 1) == "z");
+        assert(net.send({fd}, "y") == 1);
+    }}
+    assert(length({fd}, 256) == 0);
+}}
+''')
+        exe = build(cc, root, "--tcp-spin", "auto")
+        out.write(b"abcd")
+        tx.settimeout(4)
+        with subprocess.Popen([exe], pass_fds=(fd, pipe)) as proc:
+            try:
+                rx.close()
+                for i in range(256):
+                    if i == 128:
+                        assert not select.select([tx], [], [], 0.02)[0]
+                    tx.sendall(b"xyz")
+                    assert tx.recv(1) == b"y"
+                tx.shutdown(socket.SHUT_WR)
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 def check_send(cc, root):
     # Constrain the kernel buffer so a nonblocking send makes some progress
     # and then hits EAGAIN. Check both the returned count and the actual bytes.
@@ -197,7 +262,7 @@ def main():
         plain = build(cc, root).read_bytes()
         assert build(cc, root, "--tcp-spin", "0").read_bytes() == plain
         assert build(cc, root, "--tcp-spin", "64").read_bytes() != plain
-        for value in ("", "-1", "+1", "129", "32x", "4294967297"):
+        for value in ("", "-1", "+1", "129", "32x", "4294967297", "a", "AUTO", "auto1"):
             p = subprocess.run([cc, "check", source, "--tcp-spin", value],
                                capture_output=True, timeout=10)
             assert p.returncode == 2 and b"--tcp-spin" in p.stderr, (value, p)
@@ -209,9 +274,10 @@ def main():
                 p = subprocess.run([cc, command, source, "--tcp-spin", "1", *flags],
                                    cwd=root, capture_output=True, timeout=10)
                 assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
-        for attempts in (0, 1, 64, 128):
+        for attempts in (0, 1, 64, 128, "auto"):
             check_receives(cc, root, attempts)
         check_lengths(cc, root)
+        check_auto(cc, root)
         check_send(cc, root)
         if shutil.which("strace") and subprocess.run(
                 ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:

@@ -85,7 +85,7 @@ or a nonblocking socket, since another reader can consume the data.
 `net.recv` can return a short read. Accumulate fragments until a complete
 message arrives. The returned string ends at the first NUL; EOF and
 errors produce an empty string. The full compiler's optional
-[`--tcp-spin N`](cli.md) setting changes how a standalone Linux x86_64
+[`--tcp-spin N` or `--tcp-spin auto`](cli.md) setting changes how a standalone Linux x86_64
 program waits for TCP data. It does not set a timeout or combine reads.
 
 ## File I/O on x86_64
