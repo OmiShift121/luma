@@ -203,7 +203,7 @@ pe32plus_emit:
 #   Section 3 (.reloc): RVA reloc_rva, R|Discardable — empty base relocation block (ASLR-safe)
 # ==============================================================================
 .equ PE_IDATA_RAW_SIZE, 0x800   # space for the fixed runtime imports
-.equ PE_FIXED_SLOTS,    48      # 0..31 kernel32, 33..44 ws2_32, plus terminators
+.equ PE_FIXED_SLOTS,    WIN_IAT_WSA_STARTUP + WIN_IAT_WS2_COUNT + 1
 .equ PE_DESC_SIZE,      20
 .equ PE_NET_BITS, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
 
@@ -734,6 +734,17 @@ SEC_RODATA
 .Lpe_fn_29:     .asciz "SetHandleInformation"
 .Lpe_fn_30:     .asciz "GetCommandLineW"
 .Lpe_fn_31:     .asciz "WideCharToMultiByte"
+.Lpe_fn_32:     .asciz "MultiByteToWideChar"
+.Lpe_fn_33:     .asciz "CreateFileW"
+.Lpe_fn_34:     .asciz "GetFileAttributesW"
+.Lpe_fn_35:     .asciz "DeleteFileW"
+.Lpe_fn_36:     .asciz "CreateDirectoryW"
+.Lpe_fn_37:     .asciz "RemoveDirectoryW"
+.Lpe_fn_38:     .asciz "MoveFileW"
+.Lpe_fn_39:     .asciz "FindFirstFileW"
+.Lpe_fn_40:     .asciz "FindNextFileW"
+.Lpe_fn_41:     .asciz "GetCurrentDirectoryW"
+.Lpe_fn_42:     .asciz "SetCurrentDirectoryW"
 .Lpe_ws2_dll:   .asciz "ws2_32.dll"
 .Lpe_ws_0:      .asciz "WSAStartup"
 .Lpe_ws_1:      .asciz "socket"
@@ -759,6 +770,9 @@ SEC_RELRO
     .quad .Lpe_fn_20, .Lpe_fn_21, .Lpe_fn_22, .Lpe_fn_23
     .quad .Lpe_fn_24, .Lpe_fn_25, .Lpe_fn_26, .Lpe_fn_27
     .quad .Lpe_fn_28, .Lpe_fn_29, .Lpe_fn_30, .Lpe_fn_31
+    .quad .Lpe_fn_32, .Lpe_fn_33, .Lpe_fn_34, .Lpe_fn_35
+    .quad .Lpe_fn_36, .Lpe_fn_37, .Lpe_fn_38, .Lpe_fn_39
+    .quad .Lpe_fn_40, .Lpe_fn_41, .Lpe_fn_42
 .Lpe_ws2_names:
     .quad .Lpe_ws_0, .Lpe_ws_1, .Lpe_ws_2, .Lpe_ws_3
     .quad .Lpe_ws_4, .Lpe_ws_5, .Lpe_ws_6, .Lpe_ws_7

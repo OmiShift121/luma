@@ -13444,7 +13444,8 @@ x86_64_codegen:
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_win:
     lea rdi, [rip + .Lwin_fs_rf_start]; mov esi, .Lwin_fs_rf_end - .Lwin_fs_rf_start; call emit_bytes
-    lea edi, [r13 + .Lwfrf_p_cf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_wide - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_cf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_gle - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_gfs - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrf_p_al - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
@@ -13469,7 +13470,8 @@ x86_64_codegen:
     jmp .Lcg_fo_ex
 .Lcg_fo_wf_win:
     lea rdi, [rip + .Lwin_fs_wf_start]; mov esi, .Lwin_fs_wf_end - .Lwin_fs_wf_start; call emit_bytes
-    lea edi, [r13 + .Lwfwf_p_cf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfwf_p_wide - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfwf_p_cf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_gle - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_wf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfwf_p_ch - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
@@ -13490,7 +13492,8 @@ x86_64_codegen:
     jmp .Lcg_fo_rm
 .Lcg_fo_ex_win:
     lea rdi, [rip + .Lwin_fs_ex_start]; mov esi, .Lwin_fs_ex_end - .Lwin_fs_ex_start; call emit_bytes
-    lea edi, [r13 + .Lwfex_p_gfa - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfex_p_wide - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfex_p_gfa - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; xor ecx, ecx; call patch_add
 
 .Lcg_fo_rm:
     bt rbx, HELPER_FS_REMOVE
@@ -13508,7 +13511,8 @@ x86_64_codegen:
     jmp .Lcg_fo_ac
 .Lcg_fo_rm_win:
     lea rdi, [rip + .Lwin_fs_rm_start]; mov esi, .Lwin_fs_rm_end - .Lwin_fs_rm_start; call emit_bytes
-    lea edi, [r13 + .Lwfrm_p_df - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_DELETE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrm_p_wide - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrm_p_df - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_DELETE_FILE_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfrm_p_gle - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
 
 .Lcg_fo_ac:
@@ -13870,7 +13874,8 @@ x86_64_codegen:
     jmp .Lcg_fs_path_op
 .Lcg_fs_raw_win:
     lea rdi, [rip + .Lwin_fs_raw_start]; mov esi, .Lwin_fs_raw_end - .Lwin_fs_raw_start; call emit_bytes
-    lea edi, [r13 + .Lwfraw_p_cf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_wide - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_cf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfraw_p_rf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE;     xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfraw_p_gle - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfraw_p_wf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE;    xor ecx, ecx; call patch_add
@@ -13892,10 +13897,12 @@ x86_64_codegen:
     jmp .Lcg_fs_stat_op
 .Lcg_fpo_win:
     lea rdi, [rip + .Lwin_fs_path_start]; mov esi, .Lwin_fs_path_end - .Lwin_fs_path_start; call emit_bytes
-    lea edi, [r13 + .Lwfpo_p_mk  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_DIR_A;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_rm  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_REMOVE_DIR_A;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_mv  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_MOVE_FILE_A;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_cd  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_CUR_DIR_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_wide2 - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_wide - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_mk  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_DIR_W;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_rm  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_REMOVE_DIR_W;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_mv  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_MOVE_FILE_W;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_cd  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_CUR_DIR_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfpo_p_gle - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
 
 .Lcg_fs_stat_op:
@@ -13914,8 +13921,9 @@ x86_64_codegen:
     jmp .Lcg_fs_list_dir
 .Lcg_fso_win:
     lea rdi, [rip + .Lwin_fs_stat_start]; mov esi, .Lwin_fs_stat_end - .Lwin_fs_stat_start; call emit_bytes
-    lea edi, [r13 + .Lwfso_p_gfa - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_cf  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfso_p_wide - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfso_p_gfa - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfso_p_cf  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfso_p_gle - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfso_p_gfs - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfso_p_ch  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
@@ -13940,11 +13948,12 @@ x86_64_codegen:
     jmp .Lcg_os_misc
 .Lcg_fld_win:
     lea rdi, [rip + .Lwin_fs_ld_start]; mov esi, .Lwin_fs_ld_end - .Lwin_fs_ld_start; call emit_bytes
-    lea edi, [r13 + .Lwfld_p_sa1 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_ff  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_FIRST_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfld_p_utf8 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfld_p_wide - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfld_p_ff  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_FIRST_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfld_p_sa2 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfld_p_vp  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_fn  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_NEXT_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfld_p_fn  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_NEXT_W; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwfld_p_fc  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_CLOSE; xor ecx, ecx; call patch_add
 
 .Lcg_os_misc:
@@ -13965,9 +13974,10 @@ x86_64_codegen:
     jmp .Lcg_os_exec
 .Lcg_om_win:
     lea rdi, [rip + .Lwin_os_misc_start]; mov esi, .Lwin_os_misc_end - .Lwin_os_misc_start; call emit_bytes
+    lea edi, [r13 + .Lwom_p_utf8 - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwom_p_pid - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_PID;  xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwom_p_slp - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SLEEP;        xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwom_p_cwd - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_DIR_A;xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwom_p_cwd - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_DIR_W;xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lwom_p_sa  - .Lwin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC;     xor ecx, ecx; call patch_add
 
 .Lcg_os_exec:
@@ -26990,6 +27000,43 @@ X64_FS_HELPERS .Lmac, 1
 .Lpos_os_ev_end:
 
 # --- Windows x86_64 "fs" & "os" Helpers (kernel32.dll IAT) ---
+# Reserve 32768 UTF-16 code units, touching each guard page. The caller
+# reserves the Win64 home area and stack arguments below this buffer.
+.macro WIN_PATH_SPACE
+    mov eax, 16
+91: sub rsp, 4096
+    test byte ptr [rsp], 0
+    dec eax
+    jnz 91b
+.endm
+
+# Convert a complete UTF-8 path. Reject malformed input or a path that
+# won't fit, preserving the Win32 error code for the caller.
+.macro WIN_PATH src, pos, cap, patch
+    mov r8, \src
+    mov r9d, -1
+    mov ecx, 65001                          # CP_UTF8
+    mov edx, 8                              # MB_ERR_INVALID_CHARS
+    lea rax, [rsp + \pos]
+    mov qword ptr [rsp + 32], rax
+    mov qword ptr [rsp + 40], \cap
+    .byte 0xFF, 0x15; .long 0
+\patch:
+    test eax, eax
+.endm
+
+# Convert a terminated UTF-16 name to the supplied UTF-8 buffer.
+.macro WIN_NAME patch
+    mov ecx, 65001
+    mov edx, 0x80                           # WC_ERR_INVALID_CHARS
+    mov r9d, -1
+    mov qword ptr [rsp + 48], 0
+    mov qword ptr [rsp + 56], 0
+    .byte 0xFF, 0x15; .long 0
+\patch:
+    test eax, eax
+.endm
+
 # fs.readFile(rdi=path, rsi=out_res, rdx=scratch or NULL) -> rax=out_res
 .Lwin_fs_rf_start:
     push rbp
@@ -27001,8 +27048,12 @@ X64_FS_HELPERS .Lmac, 1
     mov r12, rsi                            # out_res
     mov r14, rdx
     and rsp, -16
+    WIN_PATH_SPACE
     sub rsp, 64
-    mov rcx, rdi                            # lpFileName
+    mov rbx, -1
+    WIN_PATH rdi, 64, 32768, .Lwfrf_p_wide
+    jz 7f
+    lea rcx, [rsp + 64]
     mov edx, 0x80000000                     # GENERIC_READ
     mov r8d, 1                              # FILE_SHARE_READ
     xor r9d, r9d                            # lpSecurityAttributes = NULL
@@ -27079,12 +27130,15 @@ X64_FS_HELPERS .Lmac, 1
     push r14
     push r15
     mov r12, rdx                            # out_res
-    mov r13, rdi                            # path
     mov r14, rsi                            # data
     mov r15, rcx                            # len
     and rsp, -16
+    WIN_PATH_SPACE
     sub rsp, 64
-    mov rcx, r13
+    mov rbx, -1
+    WIN_PATH rdi, 64, 32768, .Lwfwf_p_wide
+    jz 7f
+    lea rcx, [rsp + 64]
     mov edx, 0x40000000                     # GENERIC_WRITE
     xor r8d, r8d
     xor r9d, r9d
@@ -27210,9 +27264,14 @@ X64_FS_HELPERS .Lmac, 1
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14
     mov r12, rsi; mov r13, rdx; mov r14, rcx
-    and rsp, -16; sub rsp, 64
+    and rsp, -16
     test r13, r13; js 8f
-    mov rcx, rdi; xor r9d, r9d
+    WIN_PATH_SPACE
+    sub rsp, 64
+    WIN_PATH rdi, 64, 32768, .Lwfraw_p_wide
+    jz 8f
+    lea rcx, [rsp + 64]
+    xor r9d, r9d
     test r14, r14; jnz 1f
     mov edx, 0x80000000; mov r8d, 1
     mov qword ptr [rsp + 32], 3; jmp 2f
@@ -27260,15 +27319,18 @@ X64_FS_HELPERS .Lmac, 1
     push rbp
     mov rbp, rsp
     and rsp, -16
-    sub rsp, 32
-    mov rcx, rdi
+    WIN_PATH_SPACE
+    sub rsp, 64
+    WIN_PATH rdi, 64, 32768, .Lwfex_p_wide
+    jz 9f
+    lea rcx, [rsp + 64]
     .byte 0xFF, 0x15
     .long 0
 .Lwfex_p_gfa:
     cmp eax, -1
     setne al
     movzx eax, al
-    mov rsp, rbp
+9:  mov rsp, rbp
     pop rbp
     ret
 .Lwin_fs_ex_end:
@@ -27280,8 +27342,11 @@ X64_FS_HELPERS .Lmac, 1
     push r12
     mov r12, rsi
     and rsp, -16
-    sub rsp, 32
-    mov rcx, rdi
+    WIN_PATH_SPACE
+    sub rsp, 64
+    WIN_PATH rdi, 64, 32768, .Lwfrm_p_wide
+    jz 1f
+    lea rcx, [rsp + 64]
     .byte 0xFF, 0x15
     .long 0
 .Lwfrm_p_df:
@@ -27529,25 +27594,31 @@ win64_split_args:
     push r12
     mov r12, rdx
     and rsp, -16
-    sub rsp, 32
-    cmp ecx, 0; je 0f
-    cmp ecx, 1; je 1f
-    cmp ecx, 2; je 2f
-    mov rcx, rdi
+    WIN_PATH_SPACE
+    sub rsp, 64
+    mov dword ptr [rsp + 56], ecx
+    WIN_PATH rdi, 64, 32768, .Lwfpo_p_wide
+    jz 5f
+    lea rcx, [rsp + 64]
+    mov eax, dword ptr [rsp + 56]
+    cmp eax, 0; je 0f
+    cmp eax, 1; je 1f
+    cmp eax, 2; je 2f
     .byte 0xFF, 0x15; .long 0
 .Lwfpo_p_cd:
     jmp 4f
-0:  mov rcx, rdi
-    xor edx, edx
+0:  xor edx, edx
     .byte 0xFF, 0x15; .long 0
 .Lwfpo_p_mk:
     jmp 4f
-1:  mov rcx, rdi
-    .byte 0xFF, 0x15; .long 0
+1:  .byte 0xFF, 0x15; .long 0
 .Lwfpo_p_rm:
     jmp 4f
-2:  mov rcx, rdi
-    mov rdx, rsi
+2:  WIN_PATH_SPACE
+    WIN_PATH rsi, 64, 32768, .Lwfpo_p_wide2
+    jz 5f
+    lea rcx, [rsp + 65536 + 64]
+    lea rdx, [rsp + 64]
     .byte 0xFF, 0x15; .long 0
 .Lwfpo_p_mv:
 4:  test eax, eax
@@ -27656,9 +27727,14 @@ win64_split_args:
     mov r12, rsi
     mov r13d, edx
     and rsp, -16
+    WIN_PATH_SPACE
     sub rsp, 64
+    WIN_PATH rdi, 64, 32768, .Lwfso_p_wide
+    jnz 3f
+    cmp r13d, 2; je 8f
+    jmp 81f
+3:  lea rcx, [rsp + 64]
     cmp r13d, 2; je 2f
-    mov rcx, rdi
     .byte 0xFF, 0x15; .long 0
 .Lwfso_p_gfa:
     cmp eax, -1; je 81f
@@ -27672,8 +27748,7 @@ win64_split_args:
     setnz al
     movzx eax, al
     jmp 9f
-2:  mov rcx, rdi
-    mov edx, 0x80000000                     # GENERIC_READ
+2:  mov edx, 0x80000000                     # GENERIC_READ
     mov r8d, 1                              # FILE_SHARE_READ
     xor r9d, r9d
     mov qword ptr [rsp + 32], 3             # OPEN_EXISTING
@@ -27893,71 +27968,57 @@ win64_split_args:
     push r13
     push r14
     push r15
-    sub rsp, 416
-    and rsp, -16                            # rsp%16==0, [rsp+32..351]=WIN32_FIND_DATAA (320B)
+    and rsp, -16
+    WIN_PATH_SPACE
+    sub rsp, 656                            # 64 argument bytes + WIN32_FIND_DATAW
     mov r12, rsi
     mov qword ptr [r12], 0
     mov qword ptr [r12 + 8], 0
     mov qword ptr [r12 + 16], 0
-    mov r14, rdi                            # path
-    xor ecx, ecx
-1:  cmp byte ptr [r14 + rcx], 0
-    je 2f
-    inc rcx
-    jmp 1b
-2:  lea rdi, [rcx + 3]                      # path + "\\*\0"
-    push rcx
-    .byte 0xE8; .long 0
-.Lwfld_p_sa1:
-    pop rcx
-    mov r13, rax
-    mov rdi, rax
-    mov rsi, r14
-    rep movsb
-    mov byte ptr [rdi], 92                  # '\\'
-    mov byte ptr [rdi + 1], '*'
-    mov byte ptr [rdi + 2], 0
-    mov rcx, r13
-    lea rdx, [rsp + 32]
+    WIN_PATH rdi, 656, 32766, .Lwfld_p_wide
+    jz .Lwfld_done
+    lea rcx, [rsp + 656]
+    mov word ptr [rcx + rax * 2 - 2], 92
+    mov dword ptr [rcx + rax * 2], '*'
+    lea rdx, [rsp + 64]
     .byte 0xFF, 0x15; .long 0
 .Lwfld_p_ff:
     cmp rax, -1
     je .Lwfld_done
     mov rbx, rax
 .Lwfld_ent:
-    lea r15, [rsp + 32 + 44]                # cFileName
-    cmp byte ptr [r15], '.'
+    lea r8, [rsp + 64 + 44]                 # cFileName
+    cmp word ptr [r8], '.'
     jne .Lwfld_add
-    cmp byte ptr [r15 + 1], 0
+    cmp word ptr [r8 + 2], 0
     je .Lwfld_next
-    cmp byte ptr [r15 + 1], '.'
+    cmp word ptr [r8 + 2], '.'
     jne .Lwfld_add
-    cmp byte ptr [r15 + 2], 0
+    cmp word ptr [r8 + 4], 0
     je .Lwfld_next
 .Lwfld_add:
-    xor ecx, ecx
-3:  cmp byte ptr [r15 + rcx], 0
-    je 4f
-    inc rcx
-    jmp 3b
-4:  lea rdi, [rcx + 1]
-    push rcx
+    # Reuse the search pattern buffer after FindFirstFileW.
+    lea r14, [rsp + 656]
+    mov qword ptr [rsp + 32], r14
+    mov qword ptr [rsp + 40], 780           # 260 UTF-16 units
+    WIN_NAME .Lwfld_p_utf8
+    jz .Lwfld_next
+    mov r15d, eax
+    mov edi, eax
     .byte 0xE8; .long 0
 .Lwfld_p_sa2:
-    pop rcx
-    inc rcx
+    mov rcx, r15
     mov rdi, rax
-    mov rsi, r15
-    push rax
+    mov rsi, r14
     rep movsb
-    pop rsi
+    mov rsi, rax
     mov rdi, r12
     mov edx, 8
     .byte 0xE8; .long 0
 .Lwfld_p_vp:
 .Lwfld_next:
     mov rcx, rbx
-    lea rdx, [rsp + 32]
+    lea rdx, [rsp + 64]
     .byte 0xFF, 0x15; .long 0
 .Lwfld_p_fn:
     test eax, eax
@@ -28110,23 +28171,29 @@ win64_split_args:
     push rbp
     mov rbp, rsp
     and rsp, -16
-    sub rsp, 2080                           # < 4KB, aligned 16
-    mov ecx, 2048
-    lea rdx, [rsp + 32]
+    WIN_PATH_SPACE
+    sub rsp, 64
+    mov ecx, 32768
+    lea rdx, [rsp + 64]
     .byte 0xFF, 0x15; .long 0
 .Lwom_p_cwd:
-    mov ecx, eax
-    lea rdi, [rcx + 1]
-    push rcx
+    cmp eax, 32768
+    jb 2f
+    xor eax, eax
+2:  test eax, eax
+    jnz 3f
+    mov word ptr [rsp + 64], 0
+3:  lea edi, [rax + rax * 2 + 1]
+    mov qword ptr [rsp + 40], rdi
     .byte 0xE8; .long 0
 .Lwom_p_sa:
-    pop rcx
     mov rdi, rax
-    lea rsi, [rsp + 32]
-    push rax
-    rep movsb
+    mov qword ptr [rsp + 32], rax
+    lea r8, [rsp + 64]
+    WIN_NAME .Lwom_p_utf8
+    jnz 4f
     mov byte ptr [rdi], 0
-    pop rax
+4:  mov rax, rdi
     leave
     ret
 0:  push rbp

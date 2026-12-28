@@ -128,7 +128,13 @@ def main():
                 if output != "Windows ABI OK\n":
                     raise SystemExit(f"Windows ABI failed: {output!r}")
                 passed += 1
-            print("PASS Windows DLL imports, UTF-16 output buffers and mixed scalar calls")
+                subprocess.run([*build, *flags, ROOT / "tests/fs/unicode_paths.lm", "-o", exe],
+                               check=True, stdout=subprocess.DEVNULL, timeout=30)
+                output = subprocess.check_output([*runner, exe], cwd=tmp, timeout=30)
+                if output.splitlines() != [b"ok"]:
+                    raise SystemExit(f"Windows Unicode filesystem failed: {output!r}")
+                passed += 1
+            print("PASS Windows DLL imports, mixed scalar calls and Unicode filesystem paths")
 
         # Exercise quoted UTF-8 paths through the compiler, module loader and
         # output writer. Keep the executable suffix of the machine running it.

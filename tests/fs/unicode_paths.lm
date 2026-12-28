@@ -1,0 +1,35 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function main() {
+    const dir = "ลูมา Ω 😀";
+    const name = "測試 📄.txt";
+    const renamed = "เปลี่ยนชื่อ 🐈.txt";
+    const original = os.cwd();
+    try {
+        fs.mkdir(dir)?;
+        assert(fs.isDir(dir));
+        os.chdir(dir)?;
+        assert(os.cwd().endsWith(dir));
+        assert(fs.writeFile(name, "hello")? == 5);
+        assert(fs.isFile(name));
+        assert(fs.fileSize(name)? == 5);
+        assert(fs.readFile(name)? == "hello");
+        fs.rename(name, renamed)?;
+        assert(!fs.exists(name));
+        assert(fs.exists(renamed));
+        let data: u8[3] = [42, 0, 253];
+        let buffer: u8[3] = [0; 3];
+        assert(fs.writeBytes(renamed, data, 3) == 3);
+        assert(fs.readBytes(renamed, buffer) == 3);
+        assert(buffer[0] == 42 && buffer[1] == 0 && buffer[2] == 253);
+        os.chdir(original)?;
+        const entries = fs.listDir(dir);
+        assert(entries.len() == 1);
+        assert(entries[0] == renamed);
+        fs.remove(dir + "/" + renamed)?;
+        fs.rmdir(dir)?;
+        assert(!fs.exists(dir));
+    } catch (err) { panic("filesystem error " + err.toString()); }
+    println("ok");
+}

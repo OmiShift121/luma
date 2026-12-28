@@ -1906,8 +1906,8 @@ for j in range(len(code) - 5):
         tgt = tva + j + 6 + struct.unpack_from("<i", code, j + 2)[0]
         if tgt in slots: called.add(slots[tgt])
 need = {
-    "CreateDirectoryA", "RemoveDirectoryA", "MoveFileA", "FindFirstFileA", "FindNextFileA", "FindClose",
-    "GetCurrentProcessId", "Sleep", "GetCurrentDirectoryA", "SetCurrentDirectoryA",
+    "CreateDirectoryW", "RemoveDirectoryW", "MoveFileW", "FindFirstFileW", "FindNextFileW", "FindClose",
+    "GetCurrentProcessId", "Sleep", "GetCurrentDirectoryW", "SetCurrentDirectoryW",
     "CreateProcessA", "WaitForSingleObject", "GetExitCodeProcess", "CreatePipe", "SetHandleInformation"
 }
 missing = need - called
@@ -1976,7 +1976,8 @@ for idx, path in enumerate(sys.argv[1:]):
     orig_ft, _, _, name_rva, ft = struct.unpack_from("<IIIII", data, idt)
     assert ft == iat_rva and data[r2o(name_rva):].startswith(b"kernel32.dll\0")
     slots = {}
-    wide = ["GetCommandLineW", "WideCharToMultiByte"]
+    wide = ["GetCommandLineW", "WideCharToMultiByte", "MultiByteToWideChar",
+            "CreateFileW", "GetFileAttributesW", "DeleteFileW"]
     for i, fn in [*enumerate(expected), *enumerate(wide, 30)]:
         iv = struct.unpack_from("<Q", data, r2o(orig_ft) + i * 8)[0]
         assert iv == struct.unpack_from("<Q", data, r2o(ft) + i * 8)[0]
@@ -1992,7 +1993,8 @@ for idx, path in enumerate(sys.argv[1:]):
     assert "ExitProcess" in called and "WriteFile" in called
     if idx == 1:
         # Returned strings grow past the initial slab through the platform allocator.
-        assert called == (set(expected) - {"GetCommandLineA"}) | set(wide), f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
+        unused = {"GetCommandLineA", "CreateFileA", "GetFileAttributesA", "DeleteFileA"}
+        assert called == (set(expected) - unused) | set(wide), f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
     elif idx == 2:
         assert "VirtualAlloc" in called and "VirtualFree" in called, f"missing VirtualAlloc/VirtualFree: {sorted(called)}"
 PY
