@@ -135,6 +135,7 @@ sys_open:
     mov esi, DARWIN_O_WCT
 1:  xor eax, eax                        # variadic ABI: 0 XMM args
     call _open
+    cdqe                                # sign-extend the 32-bit file descriptor or -1
     leave
     ret
 
