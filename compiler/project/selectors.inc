@@ -26,9 +26,7 @@ SEC_RODATA
 .Lps_lock:       .asciz ".luma/resolve.lock"
 .Lps_local:      .asciz "../resolve"
 .Lps_head:       .asciz ".luma/resolve/.git/HEAD"
-.Lps_catalog:    .ascii ".luma/resolve/"
 .Lps_relative:   .asciz "catalog/"
-.set PS_PREFIX_LEN, .Lps_relative - .Lps_catalog
 .Lps_ext:        .asciz ".toml"
 .Lps_latest:     .asciz "latest"
 .Lps_check:      .asciz "check-ref-format"
@@ -201,15 +199,19 @@ ps_select:
     jmp .Lps_unlock
 .Lps_read:
     lea rdi, [rip + ps_path]
-    lea rsi, [rip + .Lps_catalog]
+    lea rsi, [rip + .Lps_dir]
+    call pk_append
+    mov byte ptr [rdi], '/'
+    inc rdi
+    # Git runs inside the resolver directory and needs only the suffix.
+    mov qword ptr [rbx + DEP_REV], rdi
+    lea rsi, [rip + .Lps_relative]
     call pk_append
     lea rsi, [rip + ps_name]
     call pk_append
     lea rsi, [rip + .Lps_ext]
     call pk_append
     mov byte ptr [rdi], 0
-    lea rax, [rip + ps_path + PS_PREFIX_LEN]    # relative to .luma/resolve/
-    mov qword ptr [rbx + DEP_REV], rax
     lea rdi, [rip + .Lps_file_args]
     call ps_git
     test eax, eax; jnz .Lps_missing_ret
