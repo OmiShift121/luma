@@ -24362,10 +24362,9 @@ cg_patch_tcp_read:
     jmp patch_add
 1:  ret
 
-# Linux sendto flags. MSG_MORE lets the TCP stack coalesce the last
-# payload with FIN. Use it only for an entire statement followed by
-# close of the same immutable TCP descriptor. In particular, a nested
-# send, UDP socket or a keep-alive exchange must still flush normally.
+# Coalesce a final send or a header/body pair with TCP FIN. Require
+# the same immutable TCP descriptor throughout, with no intervening
+# evaluation that could block, trap, or consume a reply before close.
 cg_tcp_send_flags:
     mov r8d, 0x4000                         # MSG_NOSIGNAL
     mov rax, qword ptr [rip + cg_list_stmt]
@@ -24375,33 +24374,46 @@ cg_tcp_send_flags:
 1:  mov rcx, qword ptr [rax + NODE_OFF_A]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp rcx, r12; jne .Lts_emit
+    mov rcx, qword ptr [r12 + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lts_emit
+    mov edx, dword ptr [rcx + NODE_OFF_SYM]
+    cmp edx, CG_MAX_VARS; jae .Lts_emit
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rdx], 0; jne .Lts_emit
+    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rcx + rdx * 8]
+    test rcx, rcx; jz .Lts_emit
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_CALL; jne .Lts_emit
+    cmp dword ptr [rcx + NODE_OFF_SYM], BUILTIN_NET_TCP_ACCEPT; je 2f
+    cmp dword ptr [rcx + NODE_OFF_SYM], BUILTIN_NET_TCP_CONNECT; jne .Lts_emit
+
+2:  xor r9d, r9d                            # at most one more send
+.Lts_next:
     movsxd rax, dword ptr [rax + NODE_OFF_NEXT]
     cmp rax, -1; je .Lts_emit
     cmp rax, qword ptr [rip + cg_sdc_stop_stmt]; je .Lts_emit
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT; jne .Lts_emit
-    mov rax, qword ptr [rax + NODE_OFF_A]
-    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lts_emit
-    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_NET_CLOSE; jne .Lts_emit
-    mov rax, qword ptr [rax + NODE_OFF_A]
-    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lts_emit
-    mov rcx, qword ptr [r12 + NODE_OFF_A]
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_CALL; jne .Lts_emit
+    mov r10d, dword ptr [rcx + NODE_OFF_SYM]
+    cmp r10d, BUILTIN_NET_CLOSE; je 3f
+    cmp r10d, BUILTIN_NET_SEND; jne .Lts_emit
+3:  mov rcx, qword ptr [rcx + NODE_OFF_A]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lts_emit
-    mov edx, dword ptr [rcx + NODE_OFF_SYM]
-    cmp edx, dword ptr [rax + NODE_OFF_SYM]; jne .Lts_emit
-    cmp edx, CG_MAX_VARS; jae .Lts_emit
-    lea rcx, [rip + cg_var_addr]
-    cmp byte ptr [rcx + rdx], 0; jne .Lts_emit
-    lea rcx, [rip + cg_var_init]
-    mov rax, qword ptr [rcx + rdx * 8]
-    test rax, rax; jz .Lts_emit
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lts_emit
-    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_NET_TCP_ACCEPT; je 2f
-    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_NET_TCP_CONNECT; jne .Lts_emit
-2:  or r8d, 0x8000                          # MSG_MORE
+    cmp edx, dword ptr [rcx + NODE_OFF_SYM]; jne .Lts_emit
+    cmp r10d, BUILTIN_NET_CLOSE; je 4f
+    test r9d, r9d; jnz .Lts_emit
+    inc r9d
+    movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_STR; je .Lts_next
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; je .Lts_next
+    jmp .Lts_emit
+4:  or r8d, 0x8000                          # MSG_MORE
 .Lts_emit:
     mov edi, 0x41; call emit_u8             # mov r10d, imm32
     mov edi, 0xBA; call emit_u8

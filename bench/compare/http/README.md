@@ -79,6 +79,36 @@ warmups and readiness requests. It includes launch and shutdown and
 excludes the client. `--json` saves the options, compiler versions, order
 and samples for independent analysis.
 
+## Sending headers and body separately
+
+```sh
+python3 bench/compare/http/fresh.py --server-cpus 4 --client-cpus 0 1 2 3 8 9 10 11 12 13 14 15 \
+  --clients 8 --requests 4096 --rounds 40 --split --baseline /path/to/0.10.5/luma
+```
+
+The [two-write server](split.lm) sends the same bytes as [server.lm](server.lm).
+It sends the header, then the body, then closes the connection. Each call
+still makes its own system call. The compiler sets `MSG_MORE` on both sends
+so Linux can deliver the response with the final packet. The client checks
+the full response and EOF. This comparison runs only the two Luma builds.
+
+For four workers use `--server-cpus 4 5 6 7 --clients 32 --requests 8192`.
+Each row below covers 40 paired rounds on a Ryzen 9 5950X running Linux
+x86_64. Entries show the medians for 0.10.5 and the new build.
+
+| Workers / clients | Requests/s | Server CPU µs/request | p99 µs |
+| --- | ---: | ---: | ---: |
+| 1 / 8 | 47,301 → 75,590 | 12.46 → 9.40 | 290.5 → 225.8 |
+| 1 / 8 repeat | 48,260 → 81,139 | 12.25 → 9.27 | 276.4 → 225.2 |
+| 4 / 32 | 121,530 → 125,929 | 14.47 → 12.60 | 691.1 → 642.4 |
+| 4 / 32 repeat | 93,550 → 87,930 | 14.67 → 12.95 | 1,656.7 → 2,091.8 |
+| 4 / 32 third run | 135,977 → 136,158 | 14.13 → 12.37 | 497.6 → 491.2 |
+
+Both single-worker runs improved throughput and latency. With four workers
+the server used less CPU in every run. Throughput and p99 varied, including
+one regression. The scored language race writes a single response, so this
+optimization does not apply there.
+
 ## Measuring received string lengths
 
 ```sh

@@ -286,6 +286,70 @@ function main() {{
                     proc.kill()
 
 
+def check_coalescing(cc, root, trace):
+    # The first two clients close immediately. The next two must see
+    # the header before they can supply the body or the next request.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        port = listener.getsockname()[1]
+        (root / "receiver.lm").write_text(f'''import * as net from "net";
+function main() {{
+    const a = net.tcpConnect("127.0.0.1", {port});
+    const body = "body";
+    net.send(a, "header");
+    net.send(a, body);
+    net.close(a);
+    const b = net.tcpConnect("127.0.0.1", {port});
+    net.send(b, "header");
+    net.send(b, "body");
+    net.close(b);
+    const c = net.tcpConnect("127.0.0.1", {port});
+    net.send(c, "header");
+    net.send(c, net.recv(c, 1));
+    net.close(c);
+    const d = net.tcpConnect("127.0.0.1", {port});
+    net.send(d, "header");
+    net.send(d, body);
+    assert(net.recv(d, 1) == "x");
+    net.close(d);
+    const e = net.tcpConnect("127.0.0.1", {port});
+    const f = net.tcpConnect("127.0.0.1", {port});
+    net.send(e, "header");
+    net.send(f, "body");
+    net.close(f);
+    net.close(e);
+}}
+''')
+        exe = build(cc, root)
+        log = root / "sends"
+        cmd = ["strace", "-qq", "-e", "trace=sendto", "-o", log, exe] if trace else [exe]
+        with subprocess.Popen(cmd) as proc:
+            try:
+                for i, expected in enumerate([b"headerbody", b"headerbody", b"x", b"headerbody",
+                                              b"header", b"body"]):
+                    peer, _ = listener.accept()
+                    with peer, peer.makefile("rb") as stream:
+                        peer.settimeout(5)
+                        if i == 2:
+                            assert stream.read(6) == b"header"
+                            peer.sendall(b"x")
+                        assert stream.read(len(expected)) == expected
+                        if i == 3:
+                            peer.sendall(b"x")
+                        assert stream.read() == b""
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if trace:
+            calls = [line for line in log.read_text().splitlines() if line.startswith("sendto(")]
+            assert ["MSG_MORE" in line for line in calls] == [
+                True, True, True, True, False, True, False, False, False, True
+            ], calls
+
+
 def check_send(cc, root):
     # Constrain the kernel buffer so a nonblocking send makes some progress
     # and then hits EAGAIN. Check both the returned count and the actual bytes.
@@ -358,8 +422,10 @@ def main():
         check_direct_lengths(cc, root)
         check_auto(cc, root)
         check_send(cc, root)
-        if shutil.which("strace") and subprocess.run(
-                ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:
+        trace = shutil.which("strace") and subprocess.run(
+            ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0
+        check_coalescing(cc, root, trace)
+        if trace:
             check_budget(cc, root)
             check_backoff(cc, root)
 
