@@ -5236,6 +5236,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
     cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
+    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lsbn_wait
     cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
     cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
@@ -5382,21 +5383,31 @@ sema_cache_loop_len:
 
 .Lsbn_wait:
     mov rax, qword ptr [rip + g_target]
-    cmp rax, TARGET_X86_64;        je .Lsbn_i64_2
-    cmp rax, TARGET_LINUX_ARM64;   je .Lsbn_i64_2
-    cmp rax, TARGET_MACOS_X64;     je .Lsbn_i64_2
-    cmp rax, TARGET_MACOS_ARM64;   je .Lsbn_i64_2
-    cmp rax, TARGET_WINDOWS_X64;   je .Lsbn_i64_2
+    cmp rax, TARGET_X86_64;        je .Lsbn_socket_args
+    cmp rax, TARGET_LINUX_ARM64;   je .Lsbn_socket_args
+    cmp rax, TARGET_MACOS_X64;     je .Lsbn_socket_args
+    cmp rax, TARGET_MACOS_ARM64;   je .Lsbn_socket_args
+    cmp rax, TARGET_WINDOWS_X64;   je .Lsbn_socket_args
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_fsos_code]
     lea rdx, [rip + .Le_wait_title]
     lea rcx, [rip + .Le_wait_cause]
-    lea r8, [rip + .Le_wait_help]
+    cmp ebx, BUILTIN_NET_RECV_BYTES; jne 1f
+    lea rdx, [rip + .Le_recv_bytes_title]
+    lea rcx, [rip + .Le_recv_bytes_cause]
+1:  lea r8, [rip + .Le_wait_help]
     xor r9d, r9d
     push qword ptr [rip + g_cur_fn_tok]
     call diag_report_tok
     add rsp, 8
-    jmp .Lsbn_i64_2
+.Lsbn_socket_args:
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
+    jne .Lsbn_i64_2
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lsbf_mut_bytes
 
 # (a: i64, b: i64) -> i64
 .Lsbs_i64_2:
@@ -5735,18 +5746,20 @@ sema_cache_loop_len:
     cmp r13d, 2; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_STR; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
+.Lsbf_mut_bytes:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     push rdi
     call sema_expr
     pop rdi
     movzx ecx, al
+    # Both backends load the buffer from its variable slot.
+    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsbn_tyerr
     cmp ecx, TY_MSLICE_BASE + TY_U8; je .Lsbf_rb_ok
     cmp ecx, TY_ARRAY_BASE + TY_U8; je .Lsbf_rb_chk_mut
     cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
 .Lsbf_rb_chk_mut:
-    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsbn_tyerr
     mov eax, dword ptr [rax + NODE_OFF_TOK]
     shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]; mov esi, dword ptr [rax + TOK_OFF_LEN]
@@ -9965,6 +9978,7 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Lbi_net_ub:        .asciz "udpBind"
 .Lbi_net_us:        .asciz "udpSendTo"
 .Lbi_net_ur:        .asciz "udpRecv"
+.Lbi_net_rvb:       .asciz "recvBytes"
 .Lbi_net_wait:      .asciz "waitReadable"
 .Lbi_mem_read:      .asciz "memRead"
 .Lbi_mem_write:     .asciz "memWrite"
@@ -9995,6 +10009,7 @@ SEC_RELRO
     .quad .Lbi_net_tc;       .long BUILTIN_NET_TCP_CONNECT,0
     .quad .Lbi_net_sn;       .long BUILTIN_NET_SEND,       0
     .quad .Lbi_net_rv;       .long BUILTIN_NET_RECV,       0
+    .quad .Lbi_net_rvb;      .long BUILTIN_NET_RECV_BYTES, 0
     .quad .Lbi_net_cl;       .long BUILTIN_NET_CLOSE,      0
     .quad .Lbi_net_ub;       .long BUILTIN_NET_UDP_BIND,   0
     .quad .Lbi_net_us;       .long BUILTIN_NET_UDP_SENDTO, 0
@@ -10394,6 +10409,8 @@ SEC_RODATA
 .Lbi_os_cd:          .asciz "chdir"
 .Lbi_os_xc:          .asciz "exec"
 .Lbi_os_xo:          .asciz "execOutput"
+.Le_recv_bytes_title: .asciz "net.recvBytes is unavailable on this target"
+.Le_recv_bytes_cause: .asciz "this backend has no byte socket receiver"
 .Le_wait_title:      .asciz "net.waitReadable is unavailable on this target"
 .Le_wait_cause:      .asciz "this backend has no socket polling implementation"
 .Le_wait_help:       .asciz "target Linux or macOS on x86_64 or ARM64, or Windows x64"

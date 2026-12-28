@@ -5093,6 +5093,7 @@ a64_emit_expr:
     cmp ebx, BUILTIN_FS_EXISTS;       je .Lac_fs_exists
     cmp ebx, BUILTIN_FS_REMOVE;       je .Lac_fs_remove
     cmp ebx, BUILTIN_FS_READ_LINE;    je .Lac_fs_read_line
+    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lac_fs_read_bytes
     cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lac_fs_read_bytes
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lac_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lac_fs_write_exec
@@ -5450,8 +5451,26 @@ a64_emit_expr:
     mov edi, 2; call a64_pop                # x2 = cap
     mov edi, 1; call a64_pop                # x1 = ptr
     xor edi, edi; call a64_pop              # x0 = path
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
+    je .Lac_net_recv_bytes
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (read)
     mov edi, HELPER_FS_RAW_IO; xor esi, esi; call a64_emit_bl_helper
+    jmp .Lae_ret
+
+.Lac_net_recv_bytes:
+    mov edi, 0xB5000062; call a64_emit32    # cbnz x2, check_fd
+    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 for empty buffers
+    call a64_emit_b_ph; mov r13, rax
+    mov edi, 0xD35FFC09; call a64_emit32    # lsr x9, x0, #31
+    mov edi, 0xB4000069; call a64_emit32    # cbz x9, receive
+    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1 for invalid descriptors
+    call a64_emit_b_ph; mov r14, rax
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
+    mov edi, 207; mov esi, 29; call a64_emit_syscall_checked  # recvfrom
+    mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     jmp .Lae_ret
 
 .Lac_fs_write_bytes:

@@ -66,14 +66,22 @@ import * as net from "net";
 import * as sync from "sync";
 // or named imports:
 import { readFile, writeFile, exists, remove, readLine } from "fs";
-import { tcpListen, tcpAccept, tcpConnect, send, recv, waitReadable, close, udpBind, udpSendTo, udpRecv, setNonBlocking, epollCreate, epollAdd, epollMod, epollDel, epollWait } from "net";
+import { tcpListen, tcpAccept, tcpConnect, send, recv, recvBytes, waitReadable, close, udpBind, udpSendTo, udpRecv, setNonBlocking, epollCreate, epollAdd, epollMod, epollDel, epollWait } from "net";
 import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, chanNew, chanSend, chanRecv, chanClose } from "sync";
 ```
 - `"math"` provides `sqrt(x)` and `abs(x)` for `f32` or `f64` on x86_64, ARM64 and RISC-V 64. The return type matches the argument. A negative square root produces NaN. Cast integers explicitly. Named imports and the `std/math` and `luma/math` aliases work.
 - `"fs"`: `readFile(path): Result<str, i64>`, `writeFile(path, data): Result<i64, i64>`, `readBytes(path, buf: u8[]): i64`, `writeBytes(path, buf: readonly u8[], len: i64): i64`, `writeExec(path, buf: readonly u8[], len: i64): i64` (0755 mode on POSIX), `exists(path): bool`, `remove(path): Result<i64, i64>`, `readLine(): str?` (reads one line from stdin stripping CR/LF, returns `null` on EOF), `mkdir(path): Result<i64, i64>`, `rmdir(path): Result<i64, i64>`, `isDir(path): bool`, `isFile(path): bool`, `fileSize(path): Result<i64, i64>`, `rename(from, to): Result<i64, i64>`, `listDir(path): Vec<str>`.
 - `"os"`: `argc(): i64`, `arg(i: i64): str?`, `argStr(i: i64): str` (returns `""` if out of range), `env(name: str): str?`, `nowMs(): i64`, `exit(code: i64): void`, `pid(): i64`, `sleepMs(ms: i64): void`, `cwd(): str`, `chdir(path: str): Result<i64, i64>`, `exec(cmd: str): i64`, `execOutput(cmd: str): Result<str, i64>`.
-- `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`. On Linux x86_64 and ARM64, also provides non-blocking `epoll` event loop APIs: `setNonBlocking(fd): i64`, `epollCreate(): i64`, `epollAdd(ep, fd, events): i64`, `epollMod(ep, fd, events): i64`, `epollDel(ep, fd): i64`, `epollWait(ep, outFds: i64[], timeoutMs): i64`.
+- `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `recvBytes(fd, buf: u8[])` -> `i64`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`. On Linux x86_64 and ARM64, also provides non-blocking `epoll` event loop APIs: `setNonBlocking(fd): i64`, `epollCreate(): i64`, `epollAdd(ep, fd, events): i64`, `epollMod(ep, fd, events): i64`, `epollDel(ep, fd): i64`, `epollWait(ep, outFds: i64[], timeoutMs): i64`.
 - `"sync"` (Linux x86_64 and ARM64): `spawn(workerFn, arg: i64): i64` (compile-time checked `(i64) -> i64` OS thread), `join(handle: i64): i64`, `atomicNew(init: i64): i64`, `atomicLoad(a): i64`, `atomicStore(a, val)`, `atomicAdd(a, delta): i64`, `atomicCas(a, expected, desired): bool`, `atomicFree(a)`, `mutexNew(): i64`, `mutexLock(m)`, `mutexUnlock(m)`, `mutexFree(m)`, `chanNew(cap: i64): i64`, `chanSend(ch, val): bool`, `chanRecv(ch): i64?`, `chanClose(ch)`, `chanFree(ch)`.
+
+`net.recvBytes(fd, buf)` reads once into a mutable byte array, slice or
+pre-sized `Vec<u8>`. It returns the number of bytes copied, including any
+zero bytes. Use only the bytes at indices 0 through count − 1.
+A short read is normal. For TCP, zero means EOF if the buffer was nonempty.
+An empty buffer always returns zero without reading. Errors, including
+a nonblocking socket with no data, return a negative number. The
+`--tcp-spin` setting applies only to `net.recv`.
 
 `net.waitReadable(fd, timeoutMs): i64` waits for a socket or listener.
 It returns 1 when a read or accept can proceed, 0 on timeout and a

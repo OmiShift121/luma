@@ -22,9 +22,9 @@ function reply(fd: i64, status: str, body: str, head: bool) {
 function readRequest(fd: i64, timeoutMs: i64): str {
     const start = os.nowMs();
     let request = StringBuilder.new();
-    let tail = "";
-    let remaining = 8192;
-    while (remaining > 0) {
+    let chunk: u8[1024] = [0; 1024];
+    let tail = 0;
+    while (request.len() < 8192) {
         // One deadline for the entire header, including fragmented input.
         const elapsed = os.nowMs() - start;
         if (elapsed < 0 || elapsed >= timeoutMs) {
@@ -37,16 +37,18 @@ function readRequest(fd: i64, timeoutMs: i64): str {
             reply(fd, "408 Request Timeout", "{}\n", false);
             return "";
         }
-        const chunk = net.recv(fd, remaining);
-        if (chunk.len() == 0) { return ""; }
-        remaining -= chunk.len();
-        request.append(chunk);
-        const part = tail + chunk;
-        if (part.contains("\r\n\r\n")) { break; }
-        if (part.len() > 3) {
-            tail = part.slice(part.len() - 3, part.len());
-        } else {
-            tail = part;
+        const n = net.recvBytes(fd, chunk);
+        if (n <= 0) { return ""; }
+        for (const i of 0..n) {
+            const b = chunk[i];
+            if (b == 0) {
+                reply(fd, "400 Bad Request", "{}\n", false);
+                return "";
+            }
+            request.appendByte(b);
+            tail = ((tail << 8) | (b as i64)) & 4294967295;
+            if (tail == 0x0D0A0D0A) { return request.toString(); } // CR LF CR LF
+            if (request.len() == 8192) { break; }
         }
     }
     return request.toString();

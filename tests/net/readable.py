@@ -56,6 +56,32 @@ def serve(command, cwd):
             stop.unlink(missing_ok=True)
 
 
+def check_bytes(build, runner, cwd):
+    for mode in ([], ["--release"]):
+        exe = cwd / ("bytes" + str(len(mode)) + ".exe")
+        subprocess.run([*build, *mode, ROOT / "tests/net/recv_bytes.lm", "-o", exe],
+                       check=True, stdout=subprocess.DEVNULL, timeout=15)
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(10)
+            cmd = [*runner, exe, str(listener.getsockname()[1])]
+            with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE) as proc:
+                try:
+                    peer, _ = listener.accept()
+                    with peer:
+                        peer.settimeout(10)
+                        peer.sendall(b"Z")
+                        assert peer.recv(1) == b"Y"
+                        peer.sendall(b"a\0\xffde")
+                        peer.shutdown(socket.SHUT_WR)
+                        out, _ = proc.communicate(timeout=10)
+                    assert proc.returncode == 0 and out.strip() == b"ok", out
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("luma", type=Path)
@@ -63,16 +89,18 @@ def main():
     parser.add_argument("--runner")
     args = parser.parse_args()
     luma = args.luma.resolve()
-    build = [luma, "build", "--release"]
+    build = [luma, "build"]
     if args.target:
         build.extend(["--target", args.target])
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
         exe = cwd / "server.exe"
-        cmd = [args.runner, exe] if args.runner else [exe]
+        runner = [args.runner] if args.runner else []
+        cmd = [*runner, exe]
+        check_bytes(build, runner, cwd)
         source = cwd / "wait.lm"
         for path in (ROOT / "tests/run/socket_wait.lm", SERVER):
-            subprocess.run([*build, path, "-o", exe], check=True, stdout=subprocess.DEVNULL, timeout=12)
+            subprocess.run([*build, "--release", path, "-o", exe], check=True, stdout=subprocess.DEVNULL, timeout=12)
             if path != SERVER:
                 assert subprocess.check_output(cmd, cwd=cwd, timeout=10).strip() == b"ok"
             else:
@@ -80,10 +108,23 @@ def main():
         invalid = ROOT / "tests/diagnostics/socket_wait_fail.lm"
         result = subprocess.run([luma, "check", invalid], timeout=10, capture_output=True)
         assert result.returncode == 1 and b"E0401" in result.stderr, result
-        source.write_text('import * as net from "net";\nnet.waitReadable(0, 10);\n')
-        result = subprocess.run([luma, "check", "--target", "windows-arm64", source],
-                                timeout=10, capture_output=True)
-        assert result.returncode == 1 and b"E0501" in result.stderr, result
+        for declaration, code in [
+            ("const b: u8[4] = [0; 4];", b"E0201"),
+            ("const b = Vec<u8>.new();", b"E0201"),
+            ("let b: i64[4] = [0; 4];", b"E0401"),
+        ]:
+            source.write_text('import * as net from "net";\n' + declaration + ' net.recvBytes(0, b);\n')
+            result = subprocess.run([luma, "check", source], timeout=10, capture_output=True)
+            assert result.returncode == 1 and code in result.stderr, result
+        source.write_text('import * as net from "net";\n'
+                          'function read(b: readonly u8[]) { net.recvBytes(0, b); }\n')
+        result = subprocess.run([luma, "check", source], timeout=10, capture_output=True)
+        assert result.returncode == 1 and b"E0401" in result.stderr, result
+        for call in ("net.waitReadable(0, 10)", "let b: u8[4] = [0; 4]; net.recvBytes(0, b)"):
+            source.write_text(f'import * as net from "net";\n{call};\n')
+            result = subprocess.run([luma, "check", "--target", "windows-arm64", source],
+                                    timeout=10, capture_output=True)
+            assert result.returncode == 1 and b"E0501" in result.stderr, result
 
 
 if __name__ == "__main__":

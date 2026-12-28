@@ -147,6 +147,10 @@ your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
 
+### Unreleased
+
+- Read binary data into a reusable array, slice or pre-sized vector with `net.recvBytes(fd, buffer)`. It returns a byte count, including embedded zeros, or a negative number on error.
+
 ### Changes in 0.10.4
 
 - Set a deadline for a socket read with `net.waitReadable(fd, timeoutMs)`. The [HTTP example](examples/scripts/http_server.lm) uses it to return 408 when a client takes too long to send its headers.

@@ -22082,6 +22082,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_FS_EXISTS;       je .Lcc_fs_exists
     cmp ebx, BUILTIN_FS_REMOVE;       je .Lcc_fs_remove
     cmp ebx, BUILTIN_FS_READ_LINE;    je .Lcc_fs_read_line
+    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lcc_fs_read_bytes
     cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lcc_fs_read_bytes
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lcc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lcc_fs_write_exec
@@ -23481,8 +23482,31 @@ cg_known_binding_len:
     mov edi, 0x5A; call emit_u8
     mov edi, 0x5E; call emit_u8
     mov edi, 0x5F; call emit_u8
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
+    je .Lcc_net_recv_bytes
     mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8
     mov edi, HELPER_FS_RAW_IO; xor esi, esi; call emit_call_helper
+    jmp .Lce_ret
+
+# Receive into the caller's mutable buffer. No trailing NUL or ring slot.
+.Lcc_net_recv_bytes:
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    je 1f
+    lea rdi, [rip + .Llin_rvb]
+    mov esi, .Llin_rvb_end - .Llin_rvb
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+    lea rdi, [rip + .Lmac_rvb]
+    mov esi, .Lmac_rvb_end - .Lmac_rvb
+2:  call emit_bytes
+    jmp .Lce_ret
+1:  or qword ptr [rip + g_used_helpers2], HBIT2_NET_RECV_BYTES
+    mov r13, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lwin_rvb]
+    mov esi, .Lwin_rvb_end - .Lwin_rvb
+    call emit_bytes
+    lea edi, [r13 + .Lwin_rvb_recv - .Lwin_rvb - 4]
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_RECV; xor ecx, ecx; call patch_add
     jmp .Lce_ret
 
 .Lcc_fs_write_bytes:
@@ -32239,6 +32263,37 @@ win64_split_args:
         syscall
     .endif
 .endm
+
+.macro X64_RECV_BYTES prefix, mac
+.L\prefix\()_rvb:
+    xor eax, eax
+    test rdx, rdx; jz 1f
+    dec rax
+    cmp rdi, 0x7fffffff; ja 1f
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    X64_NET_SYS \mac, 45, 29                # recvfrom(fd, ptr, len, 0, NULL, NULL)
+1:
+.L\prefix\()_rvb_end:
+.endm
+X64_RECV_BYTES lin, 0
+X64_RECV_BYTES mac, 1
+
+.Lwin_rvb:
+    xor eax, eax
+    test rdx, rdx; jz 1f
+    dec rax
+    cmp rdx, 0x7fffffff; ja 1f              # WinSock takes a signed int length
+    push rbp; mov rbp, rsp
+    and rsp, -16; sub rsp, 32
+    mov rcx, rdi; mov r8d, edx; mov rdx, rsi; xor r9d, r9d
+    .byte 0xFF, 0x15; .long 0
+.Lwin_rvb_recv:
+    movsxd rax, eax
+    leave
+1:
+.Lwin_rvb_end:
 
 # net.waitReadable(fd, timeoutMs) returns a readiness count or a negative
 # error. Reject values that would truncate to another fd or an infinite wait.
