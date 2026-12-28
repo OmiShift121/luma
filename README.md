@@ -41,8 +41,9 @@ Run `./build/luma examples/http_epoll/main.lm 8080` and try the same request.
 
 For standalone TCP services on Linux x86_64, try `--tcp-spin auto`
 on a dedicated core. During bursts it tries up to 48 nonblocking reads
-before falling back to the normal read. This trades CPU time for lower
-latency. The default stays at zero probes. See the [HTTP measurements](bench/compare/http/README.md#automatic-polling).
+before falling back to the normal read. If all 48 attempts find no data,
+Luma skips extra probes for 256 µs from the start of the burst. Polling
+can reduce latency at the cost of CPU time. The default stays at zero probes. See the [HTTP measurements](bench/compare/http/README.md#automatic-polling).
 
 To count status codes without printing IP addresses or requests, run
 `./build/luma examples/scripts/access_log.lm < access.log` with a Common or Combined Log Format file.

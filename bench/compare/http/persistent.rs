@@ -46,9 +46,16 @@ fn serve(port: u16, count: usize, tcp: bool, probes: usize) -> io::Result<()> {
     Ok(())
 }
 
-fn exchange(stream: &mut TcpStream, tcp: bool, start: usize, times: &mut [u64]) -> io::Result<()> {
+fn exchange(stream: &mut TcpStream, tcp: bool, start: usize, times: &mut [u64], gap: Duration) -> io::Result<()> {
     let mut buf = [0; RESPONSE.len()];
     for (i, elapsed) in (start..).zip(times) {
+        // The gap counts toward throughput. Time each reply from its write.
+        if !gap.is_zero() {
+            let pause = Instant::now();
+            while pause.elapsed() < gap {
+                std::hint::spin_loop();
+            }
+        }
         // Four printable bytes, varied by the runtime sequence number.
         let ping = [0, 6, 12, 18].map(|shift| b'!' + ((i >> shift) & 63) as u8);
         let (request, expected) = if tcp {
@@ -77,16 +84,17 @@ fn main() -> io::Result<()> {
         return serve(port, count, tcp, value);
     }
     assert_eq!(args[5], "client");
+    let gap = Duration::from_micros(args.get(6).map_or(0, |x| x.parse().unwrap()));
     let warmup = value;
     let timeout = Duration::from_secs(5);
     let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout)?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    exchange(&mut stream, tcp, 0, &mut vec![0; warmup])?;
+    exchange(&mut stream, tcp, 0, &mut vec![0; warmup], gap)?;
     let mut times = vec![0; count];
     let start = Instant::now();
-    exchange(&mut stream, tcp, warmup, &mut times)?;
+    exchange(&mut stream, tcp, warmup, &mut times, gap)?;
     let elapsed = start.elapsed();
     stream.shutdown(Shutdown::Write)?;
     assert_eq!(stream.read(&mut [0])?, 0, "extra response bytes");

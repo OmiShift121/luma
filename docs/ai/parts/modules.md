@@ -92,7 +92,10 @@ or a nonblocking socket, since another reader can consume the data.
 
 `net.recv` can return a short read. Accumulate fragments until a complete
 message arrives. The returned string ends at the first NUL; EOF and
-errors produce an empty string. The full compiler's optional
+errors produce an empty string. On Linux x86_64, the full compiler can
+use a temporary stack buffer for `net.recv(fd, limit).len()` when the
+limit is 1 through 4096. The length still stops at the first NUL, even
+if the call read more bytes. The full compiler's optional
 [`--tcp-spin N` or `--tcp-spin auto`](cli.md) setting changes how a standalone Linux x86_64
 program waits for TCP data. It does not set a timeout or combine reads.
 

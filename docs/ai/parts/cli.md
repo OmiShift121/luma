@@ -89,8 +89,11 @@ blocking and does not change socket flags.
 With `--tcp-spin auto`, the first probe returns immediately if bytes
 are queued. On `EAGAIN`, the runtime checks when that descriptor last
 had an empty first probe. If the interval is below 64 µs, it tries up
-to 47 more times. Otherwise it goes straight to the usual read. This
-uses 32 KiB of zero-initialized storage for descriptors 0 through 4095.
+to 47 more times. Otherwise it goes straight to the usual read.
+When all 48 attempts find no data, the runtime suspends extra probes
+for 256 µs from the start of that burst. The first probe still runs.
+After the pause it waits for two closely spaced empty first probes
+before retrying. This uses 32 KiB of zero-initialized storage for descriptors 0 through 4095.
 A reused descriptor can inherit the previous timing hint. Higher
 descriptors and clock failures use the usual read. A slow peer can
 still block indefinitely. Use `net.waitReadable` for a deadline.

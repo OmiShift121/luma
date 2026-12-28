@@ -134,7 +134,39 @@ Add `--auto` to either harness to include a separate Luma build with
 `--tcp-spin auto`. The default build still blocks. With automatic polling,
 an empty first probe triggers extra probes only if the previous empty
 first probe on that descriptor was less than 64 µs ago. In a burst the
-limit is 48 probes including the first one.
+limit is 48 probes including the first one. If all 48 find an empty socket,
+the next 256 µs from the start of the burst allow just one probe per call.
+After that, two empty first probes within 64 µs can start a new burst.
+
+### Time between requests
+
+```sh
+python3 bench/compare/http/persistent.py --cpu 4 --client-cpu 0 --auto \
+  --baseline /path/to/0.10.5/luma --baseline-auto --rounds 40 --requests 1600 --gap-us 25
+```
+
+Use `--gap-us 0` for back-to-back exchanges. The client spins on its own
+CPU before sending each request. The gap counts toward total throughput
+and is excluded from individual response times. The CPU column covers the
+server only. `--baseline-auto` requires a compiler that accepts `--tcp-spin auto`.
+
+These medians compare automatic polling in 40 paired rounds on a Ryzen 9
+5950X running Linux x86_64. Both builds have bounds and overflow checks.
+
+| Exchange | Gap | CPU µs per exchange, before → after | Exchanges/s, before → after |
+| --- | ---: | ---: | ---: |
+| TCP echo | 0 µs | 9.43 → 9.43 | 89,685 → 89,494 |
+| TCP echo | 10 µs | 19.49 → 18.63 | 47,132 → 46,677 |
+| TCP echo | 25 µs | 21.97 → 8.43 | 25,657 → 25,639 |
+| HTTP keep-alive | 0 µs | 9.40 → 9.41 | 90,337 → 89,971 |
+| HTTP keep-alive | 10 µs | 19.43 → 18.23 | 47,078 → 46,477 |
+| HTTP keep-alive | 25 µs | 21.97 → 8.34 | 25,572 → 25,574 |
+
+The largest savings came when the next request arrived too late for even 48
+probes. Blocking still used less CPU at a 25 µs gap, about 5.7 µs per
+exchange. The 10 µs gap showed a small throughput cost for both protocols.
+
+### Original polling measurements in 0.10.5
 
 On a Ryzen 9 5950X running Linux x86_64, these are medians of 40 rounds
 with the server on CPU 4. The p99 column is the median of per-round tail

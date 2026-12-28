@@ -53,8 +53,8 @@ def sample(server, client, case, args, rust_spin):
         try:
             if not select.select([proc.stdout], [], [], 5)[0] or proc.stdout.readline() != b"ready\n":
                 raise RuntimeError(f"{server} failed to listen on port {port}")
-            cmd = pinned(client, args.client_cpu) + [port, str(args.requests), case, str(WARMUP), "client"]
-            elapsed, p99 = map(int, subprocess.check_output(cmd, timeout=60).split())
+            cmd = pinned(client, args.client_cpu) + [port, str(args.requests), case, str(WARMUP), "client", str(args.gap_us)]
+            elapsed, p99 = map(int, subprocess.check_output(cmd, timeout=60 + (args.requests + WARMUP) * args.gap_us / 1e6).split())
             # The client has been reaped. Waiting for the server adds its full
             # lifetime CPU time to RUSAGE_CHILDREN, including warmup and startup.
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -78,12 +78,22 @@ def main():
     parser.add_argument("--cpu", type=int, help="pin server to this CPU")
     parser.add_argument("--client-cpu", type=int)
     parser.add_argument("--auto", action="store_true", help="also run Luma with --tcp-spin auto")
+    parser.add_argument("--baseline-auto", action="store_true",
+                        help="also test --tcp-spin auto with the baseline compiler")
+    parser.add_argument("--gap-us", type=int, default=0,
+                        help="busy-wait on the client CPU between requests (0..1000 microseconds)")
     parser.add_argument("--spin", type=int, default=0,
                         help="Also compare Luma and Rust with up to N nonblocking probes per receive")
     parser.add_argument("--json", type=Path, metavar="FILE")
     args = parser.parse_args()
     if not 1 <= args.requests <= 1000000 or args.rounds < 1 or not 0 <= args.spin <= 128:
         parser.error("use 1..1000000 requests, positive rounds and 0..128 probes")
+    if not 0 <= args.gap_us <= 1000:
+        parser.error("use a client gap of 0..1000 microseconds")
+    if args.gap_us and (args.cpu is None or args.client_cpu is None):
+        parser.error("pin both CPUs when using --gap-us")
+    if args.baseline_auto and not args.baseline:
+        parser.error("--baseline-auto requires --baseline")
     for cpu in (args.cpu, args.client_cpu):
         if cpu is not None and cpu not in os.sched_getaffinity(0):
             parser.error(f"CPU {cpu} is unavailable")
@@ -99,6 +109,8 @@ def main():
         compilers["Luma-spin"] = args.luma
     if args.auto:
         compilers["Luma-auto"] = args.luma
+    if args.baseline_auto:
+        compilers["Before-auto"] = args.baseline
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
         rust = Path(tmp) / "rust"
@@ -112,7 +124,7 @@ def main():
             flags = []
             if label == "Luma-spin":
                 flags = ["--tcp-spin", str(args.spin)]
-            elif label == "Luma-auto":
+            elif label in ("Luma-auto", "Before-auto"):
                 flags = ["--tcp-spin", "auto"]
             subprocess.run([compiler.resolve(), "build", "--release", "--single-core", *flags,
                             HERE / "persistent.lm", "-o", exe],

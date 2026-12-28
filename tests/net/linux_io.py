@@ -3,6 +3,7 @@
 from pathlib import Path
 import errno
 import os
+import re
 import select
 import shutil
 import socket
@@ -199,6 +200,48 @@ function main() {{
                 assert calls.count(f"read({fd},") == calls.count(f"read({datagram},") == 4
 
 
+def check_backoff(cc, root):
+    # Replay the actual monotonic clock values. The tracer and scheduler
+    # can change the intervals between reads, so a fixed count is flaky.
+    tx, rx = socket.socketpair()
+    with tx, rx:
+        rx.setblocking(False)
+        fd = rx.fileno()
+        (root / "receiver.lm").write_text(f'''import * as net from "net";
+function main() {{
+    for (const i of 0..256) {{
+        assert(net.recv({fd}, 16).len() == 0);
+    }}
+}}
+''')
+        exe = build(cc, root, "--tcp-spin", "auto")
+        log = root / "backoff"
+        subprocess.run(["strace", "-qq", "-e", "trace=read,recvfrom,clock_gettime",
+                        "-o", log, exe], pass_fds=(fd,), check=True, timeout=10)
+        last = None
+        exhausted = False
+        reads = probes = 0
+        now = None
+        for line in log.read_text().splitlines():
+            if line.startswith(f"recvfrom({fd},"):
+                probes += 1
+            elif line.startswith("clock_gettime(CLOCK_MONOTONIC,"):
+                stamp = re.search(r"tv_sec=(\d+), tv_nsec=(\d+)", line)
+                assert stamp and now is None and probes == 1, line
+                now = (int(stamp[1]) * 1_000_000_000 + int(stamp[2])) & ~1
+            elif line.startswith(f"read({fd},"):
+                assert now is not None
+                elapsed = now - last if last is not None else 64000
+                burst = not exhausted and elapsed < 64000
+                assert probes == (48 if burst else 1), (elapsed, exhausted, probes)
+                if not exhausted or elapsed >= 256000:
+                    last, exhausted = now, burst
+                reads += 1
+                probes = 0
+                now = None
+        assert reads == 256 and probes == 0, (reads, probes)
+
+
 def check_auto(cc, root):
     # Exercise all receive paths in a burst and after the sender pauses.
     # A pipe also checks the ENOTSOCK fallback and its original byte limit.
@@ -318,6 +361,7 @@ def main():
         if shutil.which("strace") and subprocess.run(
                 ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0:
             check_budget(cc, root)
+            check_backoff(cc, root)
 
 
 if __name__ == "__main__":
