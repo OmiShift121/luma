@@ -902,6 +902,36 @@ cg_emit_magic_divmod:
     lea r13d, [rsi + rdx * 2] # bit 0 = is_mod, bit 1 = nonnegative x
     mov r15, rcx            # hi_bound when nonnegative
 
+    # For M = ceil(2^64 / d), let e = M*d - 2^64. If hi*e < 2^64,
+    # d * low64(x*M) = (x % d)*2^64 + x*e. The high half gives
+    # the remainder directly, without computing the quotient.
+    cmp r13d, 3
+    jne .Lmdm_quotient
+    mov rax, -1
+    xor edx, edx
+    div r12
+    lea rbx, [rax + 1]                      # M
+    lea rax, [r12 - 1]
+    sub rax, rdx                            # e
+    mul r15
+    test rdx, rdx
+    jnz .Lmdm_quotient
+    mov edi, 2
+    mov rsi, rbx
+    call emit_mov_hw_imm                    # mov rdx, M
+    mov edi, 0xC2AF0F48                     # imul rax, rdx
+    call emit_u32
+    mov edi, 2
+    mov rsi, r12
+    call emit_mov_hw_imm                    # mov rdx, d
+    mov edi, 0x48; call emit_u8             # mul rdx
+    mov edi, 0xF7; call emit_u8
+    mov edi, 0xE2; call emit_u8
+    mov edi, 2
+    call cg_rax_from_hw
+    jmp .Lmdm_ret
+
+.Lmdm_quotient:
     # Fast bounded-unsigned path: when 0 <= x <= hi and there exists S in [32..62]
     # with M = ceil(2^S / d) such that hi * M < 2^64 and hi * (M*d - 2^S) < 2^S,
     # floor(x / d) == (x * M) >> S using a single 3-cycle 64-bit imul + shr.
@@ -21086,6 +21116,8 @@ cg_emit_expr:
     mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xD0; call emit_u8
     jmp .Lce_ret
 .Lbc_mod1:
+    mov rdi, r13
+    call cg_emit_expr                       # Even x % 1 must evaluate x and its traps.
     mov edi, 0x31; call emit_u8; mov edi, 0xC0; call emit_u8; jmp .Lce_ret
 .Lbc_mod2:
     # Exact signed x % 2: mov rcx, rax; shr rcx, 63; add rax, rcx; and rax, 1; sub rax, rcx

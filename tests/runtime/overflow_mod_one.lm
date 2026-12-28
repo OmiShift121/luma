@@ -1,0 +1,9 @@
+// expect-error: integer overflow at overflow_mod_one.lm:4:
+// expect-release: integer overflow in function 'reduce' (defined at overflow_mod_one.lm:3)
+function reduce(x: i64): i64 {
+    return (x + 1) % 1;
+}
+
+function main() {
+    println(reduce(9223372036854775807));
+}

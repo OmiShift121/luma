@@ -1,0 +1,22 @@
+// Cross exact multiples and exercise the full unsigned product.
+function check(n: i64) {
+    const x = n & 4294967295;
+    println(x % 3);
+    println(x % 97);
+    println(x % 2147483659);
+    println(x % 4294967291);
+    println(n % 97);
+}
+
+function side(): i64 {
+    println(55);
+    return 42;
+}
+
+function main() {
+    for (const i of 96..99) { check(i); }
+    check(-1);
+    check(9223372036854775807);
+    check(-9223372036854775807);
+    println(side() % 1);
+}
