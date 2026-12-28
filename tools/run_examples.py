@@ -97,6 +97,7 @@ BUILD_ONLY_EXAMPLES = [
     ("examples/scripts/http_server.lm", None),
     ("examples/scripts/access_log.lm", None),
     ("examples/healthcheck/src/main.lm", None),
+    ("examples/logwatch/src/main.lm", None),
     ("examples/mbr_boot/src/main.lm", "mbr"),
     ("examples/uefi_hello/src/main.lm", "uefi"),
     ("examples/uefi_hello/src/main.lm", "uefi-arm64"),

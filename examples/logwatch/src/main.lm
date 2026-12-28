@@ -1,0 +1,95 @@
+import * as fs from "fs";
+import * as os from "os";
+import { parseCount, parseRequest, allowance } from "./rules";
+
+function usage(code: i64, json: bool) {
+    if (code != 0 && json) {
+        println("{\"error\":\"invalid arguments, see --help\"}");
+        os.exit(code);
+    }
+    println("logwatch [--limit-ms N] [--budget-bps N] [--json]");
+    println("Read STATUS SECONDS.MMM records from stdin, one per line.");
+    println("Count 5xx responses and requests over 500 ms against a 100 basis point budget.");
+    println("Set the limit to 0..999999999 ms and the budget to 0..10000 basis points.");
+    println("Exit 0 within budget, 1 over budget, 2 for bad arguments, empty or invalid input.");
+    os.exit(code);
+}
+
+function main() {
+    let limit = 500;
+    let bps = 100;
+    let json = false;
+    for (const arg of 1..os.argc()) {
+        if (os.argStr(arg) == "--json") { json = true; }
+    }
+    let i = 1;
+    while (i < os.argc()) {
+        const arg = os.argStr(i);
+        if (arg == "--help") { usage(0, json); }
+        if (arg == "--limit-ms") {
+            i += 1;
+            limit = parseCount(os.argStr(i));
+            if (limit < 0) { usage(2, json); }
+        } else if (arg == "--budget-bps") {
+            i += 1;
+            bps = parseCount(os.argStr(i));
+            if (bps < 0 || bps > 10000) { usage(2, json); }
+        } else if (arg != "--json") {
+            usage(2, json);
+        }
+        i += 1;
+    }
+
+    let total = 0;
+    let errors = 0;
+    let slow = 0;
+    let bad = 0;
+    let worst = 0;
+    let invalid = 0;
+    let firstInvalid = 0;
+    while (true) {
+        const line = fs.readLine();
+        if (line == null) { break; }
+        const request = parseRequest(line);
+        if (request == null) {
+            invalid += 1;
+            if (firstInvalid == 0) { firstInvalid = total + invalid; }
+            continue;
+        }
+        total += 1;
+        const failed = request.status >= 500;
+        const late = request.ms > limit;
+        if (failed) { errors += 1; }
+        if (late) { slow += 1; }
+        if (failed || late) { bad += 1; }
+        if (request.ms > worst) { worst = request.ms; }
+    }
+
+    const allowed = allowance(total, bps);
+    let result = "pass";
+    let code = 0;
+    if (invalid > 0 || total == 0) {
+        result = "invalid";
+        code = 2;
+    } else if (bad > allowed) {
+        result = "fail";
+        code = 1;
+    }
+    if (json) {
+        print(`{"result":"${result}","requests":${total}`);
+        print(`,"errors":${errors},"slow":${slow}`);
+        print(`,"bad":${bad},"allowed":${allowed}`);
+        print(`,"limit_ms":${limit},"budget_bps":${bps}`);
+        print(`,"max_ms":${worst},"invalid":${invalid}`);
+        println(`,"first_invalid_line":${firstInvalid}}`);
+    } else {
+        println(`${result}  ${bad} bad requests out of ${total}  allowed=${allowed}  budget_bps=${bps}`);
+        println(`5xx=${errors}  slow=${slow}  limit_ms=${limit}  max_ms=${worst}`);
+        if (invalid > 0) {
+            println(`invalid records=${invalid}  first line=${firstInvalid}`);
+        } else if (total == 0) {
+            println("no input records");
+        }
+    }
+    os.exit(code);
+}

@@ -1,0 +1,51 @@
+import { parseRequest, parseCount, allowance } from "../src/rules";
+
+@test
+function statusAndTime() {
+    const start = parseRequest("100 0.001");
+    if (start == null) { assert(false); return; }
+    assert(start.status == 100);
+    assert(start.ms == 1);
+    const end = parseRequest("599 999999999.999");
+    if (end == null) { assert(false); return; }
+    assert(end.status == 599);
+    assert(end.ms == 999999999999);
+    const zero = parseRequest("200 0.000");
+    if (zero == null) { assert(false); return; }
+    assert(zero.ms == 0);
+}
+
+@test
+function invalidRows() {
+    assert(parseRequest("") == null);
+    assert(parseRequest("099 1.000") == null);
+    assert(parseRequest("600 1.000") == null);
+    assert(parseRequest("5xx 1.000") == null);
+    assert(parseRequest("200  1.000") == null);
+    assert(parseRequest("200 1.00") == null);
+    assert(parseRequest("200 1.0000") == null);
+    assert(parseRequest("200 -1.000") == null);
+    assert(parseRequest("200 1.0X0") == null);
+    assert(parseRequest("200 1000000000.000") == null);
+    assert(parseRequest("200 1.000 extra") == null);
+}
+
+@test
+function cliNumbers() {
+    assert(parseCount("0") == 0);
+    assert(parseCount("999999999") == 999999999);
+    assert(parseCount("") == -1);
+    assert(parseCount("1000000000") == -1);
+    assert(parseCount("-1") == -1);
+    assert(parseCount("1.5") == -1);
+}
+
+@test
+function wholeRequestBudget() {
+    assert(allowance(99, 100) == 0);
+    assert(allowance(100, 100) == 1);
+    assert(allowance(10001, 1) == 1);
+    assert(allowance(i64.MAX, 0) == 0);
+    assert(allowance(i64.MAX, 5000) == 4611686018427387903);
+    assert(allowance(i64.MAX, 10000) == i64.MAX);
+}

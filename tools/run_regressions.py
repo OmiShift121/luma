@@ -93,9 +93,10 @@ def main():
                                    check=True, timeout=30)
                     passed += 1
                     print("PASS", test)
-                subprocess.run([sys.executable, ROOT / "examples/healthcheck/tests/integration.py",
-                                "--luma", build[0]], check=True, timeout=120)
-                passed += 1
+                for project in ("healthcheck", "logwatch"):
+                    subprocess.run([sys.executable, ROOT / f"examples/{project}/tests/integration.py",
+                                    "--luma", build[0]], check=True, timeout=120)
+                    passed += 1
             check_new_project(build[0], Path(tmp))
             passed += 1
             print("PASS new project, native builds, run and test discovery")

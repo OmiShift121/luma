@@ -3264,6 +3264,12 @@ else
     fail "Healthcheck project"
 fi
 
+if python3 "$ROOT/examples/logwatch/tests/integration.py" --luma "$LUMA"; then
+    ok "Logwatch error budgets, invalid records and bounded stream memory"
+else
+    fail "Logwatch project"
+fi
+
 for test in lsp_test lsp_completion_test; do
     if timeout 30s python3 -B "$ROOT/tests/cli/$test.py" "$LUMA"; then
         ok "luma lsp: $test"

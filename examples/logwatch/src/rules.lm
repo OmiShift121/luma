@@ -1,0 +1,37 @@
+struct Request {
+    status: i64,
+    ms: i64
+}
+
+// Accept only digits. Callers choose a small enough width to fit in i64.
+function digits(s: str, start: i64, end: i64): i64 {
+    let value = 0;
+    for (const i of start..end) {
+        const c = s[i];
+        if (c < 48 || c > 57) { return -1; }
+        value = value * 10 + (c as i64) - 48;
+    }
+    return value;
+}
+
+export function parseCount(s: str): i64 {
+    if (s.len() == 0 || s.len() > 9) { return -1; }
+    return digits(s, 0, s.len());
+}
+
+// Nginx log format '$status $request_time'. Parse seconds and milliseconds
+// separately to keep comparisons exact at the threshold.
+export function parseRequest(line: str): Request? {
+    const n = line.len();
+    if (n < 9 || n > 17 || line[3] != 32 || line[n - 4] != 46) { return null; }
+    const status = digits(line, 0, 3);
+    const seconds = digits(line, 4, n - 4);
+    const fraction = digits(line, n - 3, n);
+    if (status < 100 || status > 599 || seconds < 0 || fraction < 0) { return null; }
+    return Request { status: status, ms: seconds * 1000 + fraction };
+}
+
+// Compute floor(total * bps / 10000) without overflowing the product.
+export function allowance(total: i64, bps: i64): i64 {
+    return (total / 10000) * bps + (total % 10000) * bps / 10000;
+}
