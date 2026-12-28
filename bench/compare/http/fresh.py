@@ -38,7 +38,7 @@ def build(args, work, ports):
     subprocess.run([*cc, "-DSYNC_CLIENTS", HERE / "client.c", "-o", work / "client"], check=True)
     threads = len(args.server_cpus) if args.pool else 1
     servers = {}
-    if not args.split:
+    if not (args.split or args.branch):
         # The C and Rust controls send the entire response in one call.
         subprocess.run([*cc, "-DCOALESCE_CLOSE", HERE / "server.c", "-o", work / "C"], check=True)
         subprocess.run(["rustc", "-C", "opt-level=3", "-C", "target-cpu=native",
@@ -46,7 +46,8 @@ def build(args, work, ports):
         servers = {lang: [[work / lang, str(p), str(threads)] for p in ports] for lang in ("C", "Rust")}
         if args.spin:
             servers["Rust-spin"] = [[*cmd, str(args.spin)] for cmd in servers["Rust"]]
-    source = (HERE / ("split.lm" if args.split else "server.lm")).read_text()
+    program = "branch.lm" if args.branch else "split.lm" if args.split else "server.lm"
+    source = (HERE / program).read_text()
     if source.count("18951") != 1:
         raise RuntimeError("Update the server.lm port substitution")
     compilers = [("Luma", args.luma), ("Before", args.baseline)]
@@ -134,15 +135,18 @@ def main():
     p.add_argument("--pool", action="store_true", help="use threads on one shared listener")
     p.add_argument("--auto", action="store_true", help="also run Luma with --tcp-spin auto")
     p.add_argument("--spin", type=int, default=0, help="add Luma and Rust TCP polling controls (1..128)")
-    p.add_argument("--split", action="store_true",
-                   help="compare two Luma builds sending headers and body separately")
+    variant = p.add_mutually_exclusive_group()
+    variant.add_argument("--branch", action="store_true",
+                         help="compare two Luma builds choosing a reply before a shared close")
+    variant.add_argument("--split", action="store_true",
+                         help="compare two Luma builds sending headers and body separately")
     p.add_argument("--clients", type=int, default=32)
     p.add_argument("--requests", type=int, default=4096)
     p.add_argument("--rounds", type=int, default=12)
     p.add_argument("--json", type=Path)
     args = p.parse_args()
-    if args.split and not args.baseline:
-        p.error("--split requires --baseline")
+    if (args.branch or args.split) and not args.baseline:
+        p.error("use --baseline with --branch or --split")
     allowed = os.sched_getaffinity(0)
     for cpus in (args.server_cpus, args.client_cpus):
         if not set(cpus) <= allowed or len(set(cpus)) != len(cpus):

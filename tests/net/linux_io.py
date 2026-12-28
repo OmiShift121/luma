@@ -350,6 +350,88 @@ function main() {{
             ], calls
 
 
+def check_branch_close(cc, root, trace):
+    # Only the last sends in the two response arms reach the shared close.
+    # A loop and a nested conditional each need a reply before they can exit.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        port = listener.getsockname()[1]
+        (root / "receiver.lm").write_text(f'''import * as net from "net";
+function main() {{
+    for (const i of 0..2) {{
+        const fd = net.tcpConnect("127.0.0.1", {port});
+        if (net.recv(fd, 1) == "a") {{
+            net.send(fd, "header");
+            net.send(fd, "body");
+        }} else {{
+            net.send(fd, "other");
+        }}
+        net.close(fd);
+    }}
+    const fd = net.tcpConnect("127.0.0.1", {port});
+    if (fd >= 0) {{
+        while (net.recv(fd, 1) == "y") {{
+            net.send(fd, "loop");
+        }}
+        if (net.recv(fd, 1) == "y") {{
+            net.send(fd, "nested");
+        }}
+        assert(net.recv(fd, 1) == "x");
+        net.send(fd, "end");
+    }}
+    net.close(fd);
+    const a = net.tcpConnect("127.0.0.1", {port});
+    const b = net.tcpConnect("127.0.0.1", {port});
+    if (b >= 0) {{ net.send(a, "different"); }}
+    net.close(b);
+    assert(net.recv(a, 1) == "x");
+    net.close(a);
+}}
+''')
+        exe = build(cc, root)
+        log = root / "branches"
+        cmd = ["strace", "-qq", "-e", "trace=sendto", "-o", log, exe] if trace else [exe]
+        with subprocess.Popen(cmd) as proc:
+            try:
+                for request, reply in [(b"a", b"headerbody"), (b"b", b"other")]:
+                    peer, _ = listener.accept()
+                    with peer:
+                        peer.settimeout(5)
+                        peer.sendall(request)
+                        with peer.makefile("rb") as stream:
+                            assert stream.read() == reply
+                peer, _ = listener.accept()
+                with peer, peer.makefile("rb") as stream:
+                    peer.settimeout(5)
+                    peer.sendall(b"y")
+                    assert stream.read(4) == b"loop"
+                    peer.sendall(b"ny")
+                    assert stream.read(6) == b"nested"
+                    peer.sendall(b"x")
+                    assert stream.read() == b"end"
+                left, _ = listener.accept()
+                with left, left.makefile("rb") as stream:
+                    left.settimeout(5)
+                    right, _ = listener.accept()
+                    with right:
+                        right.settimeout(5)
+                        assert right.recv(1) == b""
+                    assert stream.read(9) == b"different"
+                    left.sendall(b"x")
+                    assert stream.read() == b""
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if trace:
+            calls = [line for line in log.read_text().splitlines() if line.startswith("sendto(")]
+            assert ["MSG_MORE" in line for line in calls] == [
+                True, True, True, False, False, True, False
+            ], calls
+
+
 def check_send(cc, root):
     # Constrain the kernel buffer so a nonblocking send makes some progress
     # and then hits EAGAIN. Check both the returned count and the actual bytes.
@@ -425,6 +507,7 @@ def main():
         trace = shutil.which("strace") and subprocess.run(
             ["strace", "-qq", "-e", "none", "true"], capture_output=True, timeout=5).returncode == 0
         check_coalescing(cc, root, trace)
+        check_branch_close(cc, root, trace)
         if trace:
             check_budget(cc, root)
             check_backoff(cc, root)

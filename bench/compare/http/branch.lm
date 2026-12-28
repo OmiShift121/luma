@@ -1,0 +1,22 @@
+// Check the first byte of the request before choosing a response.
+// Like server.lm, this measures one read per connection, without parsing HTTP.
+import * as net from "net";
+
+function main() {
+    const srv = net.tcpListen("127.0.0.1", 18951);
+    if (srv < 0) { return; }
+    const ok = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nHello Luma\n";
+    const bad = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    while (true) {
+        const fd = net.tcpAccept(srv);
+        if (fd >= 0) {
+            const data = net.recv(fd, 1024);
+            if (data.len() > 0 && data[0] == 71) {
+                net.send(fd, ok);
+            } else {
+                net.send(fd, bad);
+            }
+            net.close(fd);
+        }
+    }
+}

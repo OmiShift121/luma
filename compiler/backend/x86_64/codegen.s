@@ -153,6 +153,7 @@ cg_void_sw_a:        .quad 0
 cg_void_sw_b:        .quad 0
 cg_sdc_stop_stmt:    .quad 0
 cg_list_stmt:        .quad 0        # current statement in a sequential block
+cg_list_after:       .quad 0        # immediate successor of an if arm, or -1
 
 SEC_TEXT
 
@@ -16013,8 +16014,26 @@ cg_try_trial_div:
     jmp .Ltd_wloop
 .Ltd_fast_end:
 
+# cg_emit_if_block(rdi=block idx, r12=if node): both arms fall through
+# to the statement after the if. Do not inherit it inside a loop or call.
+cg_emit_if_block:
+    cmp rdi, -1
+    je cg_emit_stmt
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK
+    jne cg_emit_stmt                        # else if
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    movsxd rsi, dword ptr [r12 + NODE_OFF_NEXT]
+    jmp .Lcb_enter
+
 # cg_emit_stmts(rdi=first statement idx): a statement list linked by NODE_OFF_NEXT
 cg_emit_stmts:
+    mov rsi, -1
+.Lcb_enter:
+    push qword ptr [rip + cg_list_after]
+    mov qword ptr [rip + cg_list_after], rsi
     push rbx
     push r12
     push r13
@@ -16157,6 +16176,7 @@ cg_emit_stmts:
     pop r13
     pop r12
     pop rbx
+    pop qword ptr [rip + cg_list_after]
     ret
 
 # cg_cond_indexes_var(rdi=cond node idx, esi=var_id) -> eax=1 if cond is a call-free comparison
@@ -17897,7 +17917,7 @@ cg_try_construct:
     xor esi, esi
     call cg_fact_cond
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call cg_emit_block
+    call cg_emit_if_block
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_block_exits
     test eax, eax
@@ -17926,7 +17946,8 @@ cg_try_construct:
     mov esi, 1
     call cg_fact_cond
     mov rdi, qword ptr [r12 + NODE_OFF_C]
-    call cg_emit_stmt
+    mov qword ptr [rip + cg_rax_end], -1
+    call cg_emit_if_block
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     call cg_block_exits
     test eax, eax
@@ -24391,7 +24412,12 @@ cg_tcp_send_flags:
 2:  xor r9d, r9d                            # at most one more send
 .Lts_next:
     movsxd rax, dword ptr [rax + NODE_OFF_NEXT]
+    cmp rax, -1; jne .Lts_check
+    # At the end of an if arm only a shared close can complete the pair.
+    mov rax, qword ptr [rip + cg_list_after]
+    mov r9d, 1
     cmp rax, -1; je .Lts_emit
+.Lts_check:
     cmp rax, qword ptr [rip + cg_sdc_stop_stmt]; je .Lts_emit
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT; jne .Lts_emit
