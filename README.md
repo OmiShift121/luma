@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.5 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.5) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.6 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.6) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -119,7 +119,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.5)
+## Current status (v0.10.6)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -152,6 +152,14 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
+
+### Changes in 0.10.6
+
+These changes apply to Linux x86_64 programs built with the full compiler.
+
+- When you only need the length, `net.recv(fd, limit).len()` can use a temporary stack buffer for limits up to 4,096 bytes. An embedded zero still ends the string. Use `net.recvBytes` to count binary data.
+- With `--tcp-spin auto`, the server backs off for 256 µs after 48 empty probes. Blocking reads are still the default.
+- When a server sends headers and a body separately and immediately closes the socket, Luma can let Linux send them together. The two calls remain separate.
 
 ### Changes in 0.10.5
 
@@ -196,6 +204,18 @@ On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime re
 ## Performance
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
+
+### TCP polling in 0.10.6
+
+How much CPU time does a server spend waiting for the next message? We pinned a loopback echo server and its client to separate cores on a Ryzen 9 5950X running Linux x86_64. The client sent four bytes at a time and checked each reply. These are medians over 40 paired rounds with `--tcp-spin auto`.
+
+| Client pause | 0.10.5 CPU per exchange | 0.10.6 CPU per exchange | 0.10.5 exchanges/s | 0.10.6 exchanges/s |
+| --- | ---: | ---: | ---: | ---: |
+| None | 9.43 µs | 9.43 µs | 89,685 | 89,494 |
+| 10 µs | 19.49 µs | 18.63 µs | 47,132 | 46,677 |
+| 25 µs | 21.97 µs | 8.43 µs | 25,657 | 25,639 |
+
+The biggest saving came when the next request arrived too late for polling to help. Blocking reads still used less CPU. See [how to repeat the tests](bench/compare/http/README.md#time-between-requests) and the [two-write HTTP results](bench/compare/http/README.md#sending-headers-and-body-separately).
 
 ### HTTP in 0.10.5
 
