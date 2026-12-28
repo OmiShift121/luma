@@ -79,6 +79,68 @@ warmups and readiness requests. It includes launch and shutdown and
 excludes the client. `--json` saves the options, compiler versions, order
 and samples for independent analysis.
 
+## HTTP health checks
+
+These tests run the [epoll health server](../../../examples/http_epoll)
+from each release with its own compiler. The same client opens a connection
+for each GET, reads the complete JSON reply and checks EOF. The server
+parses the request and handles fragmented headers. The fixed-response
+language race uses a separate server.
+
+```sh
+git show v0.10.6:examples/http_epoll/main.lm > /tmp/health-106.lm
+python3 bench/compare/http/fresh.py --baseline /path/to/0.10.6/luma \
+  --epoll-before /tmp/health-106.lm --clients 128 --rounds 40 --requests 4096 \
+  --server-cpus 4 --client-cpus 0 1 2 3 8 9 10 11 12 13 14 15 --json health.json
+```
+
+For eight clients change `--clients` to 8. For four separate workers use
+`--server-cpus 4 5 6 7 --clients 32 --requests 8192`. Each row below shows
+medians over 40 pairs on a Ryzen 9 5950X running Linux x86_64. Arrows show
+0.10.6 → 0.10.7. The host also ran other jobs, so compare each pair of
+builds within a run. CPU time includes server startup and shutdown.
+
+| Cores / clients | Requests/s | p99 µs | Server CPU µs/request |
+| --- | ---: | ---: | ---: |
+| 1 / 8 | 39,920 → 72,541 | 377.4 → 269.6 | 16.30 → 10.64 |
+| 1 / 8 repeat | 29,259 → 54,924 | 459.2 → 325.6 | 22.07 → 13.93 |
+| 1 / 128 | 39,745 → 69,886 | 11,487.5 → 9,588.7 | 16.28 → 11.27 |
+| 1 / 128 repeat | 40,188 → 69,349 | 11,081.8 → 10,205.9 | 15.72 → 11.10 |
+| 4 / 32 | 105,166 → 129,840 | 549.2 → 581.0 | 20.90 → 17.41 |
+| 4 / 32 repeat | 128,458 → 133,216 | 558.4 → 543.7 | 19.63 → 16.30 |
+
+When the entire header arrives with the connection, the server can reply
+before registering the socket with epoll. Single-worker p99 fell in both
+runs. The four-worker change in p99 reversed on the repeat.
+
+## Conditional TCP replies
+
+To measure the compiler change alone, both compilers build [branch.lm](branch.lm).
+It reads once and picks a reply from the first byte. Both branches share a
+single close. The Linux x86_64 compiler can now mark the last send with
+`MSG_MORE` so the reply and FIN can travel together. Reads, writes and
+close still happen in source order.
+
+```sh
+python3 bench/compare/http/fresh.py --baseline /path/to/0.10.6/luma \
+  --branch --clients 128 --rounds 40 --requests 4096 \
+  --server-cpus 4 --client-cpus 0 1 2 3 8 9 10 11 12 13 14 15 --json branch.json
+```
+
+Use the same CPU and client combinations as above. Add `--pool` for four
+threads on one shared listener. Each row covers another 40 pairs.
+
+| Cores / clients | Requests/s | p99 µs | Server CPU µs/request |
+| --- | ---: | ---: | ---: |
+| 1 / 8 | 45,293 → 71,127 | 339.9 → 308.2 | 12.25 → 9.78 |
+| 1 / 8 repeat | 30,620 → 41,669 | 582.9 → 564.1 | 16.41 → 14.18 |
+| 1 / 128 | 42,098 → 76,230 | 12,246.0 → 9,865.5 | 12.16 → 9.27 |
+| 1 / 128 repeat | 39,935 → 66,907 | 11,551.3 → 9,950.5 | 12.50 → 9.70 |
+| 4 / 32 shared | 112,810 → 114,814 | 721.5 → 718.8 | 14.77 → 13.62 |
+| 4 / 32 shared repeat | 110,328 → 120,450 | 691.3 → 603.4 | 14.03 → 13.19 |
+| 4 / 32 | 112,875 → 125,887 | 806.0 → 706.6 | 15.02 → 13.45 |
+| 4 / 32 repeat | 74,601 → 81,875 | 2,550.2 → 2,318.0 | 16.17 → 14.22 |
+
 ## Sending headers and body separately
 
 ```sh

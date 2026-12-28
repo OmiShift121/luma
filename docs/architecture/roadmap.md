@@ -4,10 +4,10 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.6 reduces the cost of checking the length of a socket read on
-Linux x86_64. Automatic polling now backs off when a client leaves a gap
-between requests. The [HTTP tests](../../bench/compare/http/README.md)
-include paced clients and separate writes for headers and the body.
+Luma 0.10.7 fixes an x86_64 calling convention bug when passing vectors
+as slices. The Linux HTTP example can finish a request on the first read.
+The [HTTP tests](../../bench/compare/http/README.md) measure the example and
+the compiler's handling of conditional responses separately.
 
 - The full compiler supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
 
@@ -115,7 +115,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.6)
+## 2. Status (as of v0.10.7)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -141,6 +141,7 @@ function main() {
 | | Built-in `"fs"` module (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `writeExec`, `exists`, `remove`, `readLine`, `mkdir`, `rmdir`, `isDir`, `isFile`, `fileSize`, `rename`, `listDir`) | ✅ v0.4.0–v0.8 (Linux/macOS/Windows) | — |
 | | Parse / format (`T.parse(s)`, `.toString()`, `toString(x)`, template strings `` `...${expr}...` ``) | ✅ v0.4.0 / v0.9.0 | — |
 | | Built-in `"os"` (`argc`, `arg`, `argStr`, `env`, `nowMs`, `exit`, `pid`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`) & `"net"` modules (incl. Windows WinSock2 `ws2_32.dll` and Linux x86_64 & ARM64 non-blocking `epoll`) | ✅ v0.4.0–v0.10.0 (Linux/macOS/Windows) | — |
+| | HTTP health checks | v0.10.7 registers incomplete and persistent connections with epoll and coalesces eligible replies across a branch on Linux x86_64 | Measure four-worker p99 under sustained load and mixed request sizes |
 | | Socket read lengths and split writes | v0.10.6 uses temporary stack buffers for short receive lengths and coalesces eligible TCP writes before close | Measure workloads with more than one active connection per worker |
 | | TCP receive polling | On Linux x86_64, `--tcp-spin auto` skips extra probes for 256 µs when a burst finds no data | Compare CPU use on shared hosts |
 | | Socket buffers and HTTP concurrency | v0.10.5 added `net.recvBytes`, a Linux event loop example and optional adaptive polling for Linux x86_64 | Portable event loops |
@@ -176,7 +177,8 @@ flowchart LR
     L --> M["v0.10.4 Streaming, sockets and Unicode paths (done)"]
     M --> N["v0.10.5 Socket buffers and concurrent HTTP (done)"]
     N --> O["v0.10.6 TCP polling and split writes (done)"]
-    O --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    O --> P["v0.10.7 HTTP health checks and vector arguments (done)"]
+    P --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -199,6 +201,7 @@ flowchart LR
 | **[v0.10.4 Streaming, sockets and Unicode paths](../releases/v0.10.4.md)** released | Socket readiness, Logwatch, ARM64 string reuse, Windows x64 paths, built-in module completion and x86_64 remainders |
 | **[v0.10.5 Socket buffers and concurrent HTTP](../releases/v0.10.5.md)** released | Binary socket reads, a Linux health check server and optional polling for TCP bursts |
 | **[v0.10.6 TCP polling and split writes](../releases/v0.10.6.md)** released | Less CPU time between bursts, shorter receive code and TCP coalescing for two writes before close |
+| **[v0.10.7 HTTP health checks and vector arguments](../releases/v0.10.7.md)** released | Earlier replies for ready requests, shared TCP close handling and correct vector lengths in x86_64 calls |
 
 ## 4. Target architectures
 

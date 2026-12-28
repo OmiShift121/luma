@@ -78,7 +78,9 @@ import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, ch
 On Linux x86_64, the compiler can set `MSG_MORE` on the final two
 `net.send` calls before `net.close` when all three use the same immutable
 TCP descriptor. The second send must be a standalone statement with a
-literal or variable payload. This allows Linux to coalesce the output.
+literal or variable payload. The last send can also end an `if` or `else`
+block when the next statement after the conditional closes the socket.
+This allows Linux to coalesce the output.
 Always check for errors or short writes when delivery matters.
 
 `net.recvBytes(fd, buf)` reads once into a mutable byte array, slice or

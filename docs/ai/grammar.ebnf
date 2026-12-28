@@ -1,4 +1,4 @@
-(* Luma 0.10.6 core syntax. See parts/syntax.md for type restrictions,
+(* Luma 0.10.7 core syntax. See parts/syntax.md for type restrictions,
    inference, template string escapes and target-specific support. *)
 
 program        = { directive | import_decl | enum_decl | struct_decl | impl_decl | function_decl | stmt } EOF ;
