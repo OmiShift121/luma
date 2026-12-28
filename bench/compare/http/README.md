@@ -79,6 +79,28 @@ warmups and readiness requests. It includes launch and shutdown and
 excludes the client. `--json` saves the options, compiler versions, order
 and samples for independent analysis.
 
+## Measuring received string lengths
+
+```sh
+python3 bench/compare/http/recv_length.py --cpu 4 --client-cpu 0 --baseline /path/to/0.10.5/luma
+```
+
+For each limit, a local Unix stream delivers 32,768 times that many bytes.
+The Luma receiver sums `net.recv(fd, limit).len()` until EOF. Each sample
+includes process startup, data transfer and shutdown. We check the byte count on every sample.
+After two warmups we alternate the order in pairs. The following 40-round
+comparison used Linux x86_64 on a Ryzen 9 5950X.
+
+| Limit | 0.10.5 min / median | New min / median |
+| ---: | ---: | ---: |
+| 4 bytes | 16.855 / 17.806 ms | 16.802 / 17.138 ms |
+| 64 bytes | 16.936 / 17.557 ms | 16.221 / 16.776 ms |
+| 1,024 bytes | 19.483 / 19.853 ms | 18.804 / 19.393 ms |
+
+Each binary shrank from 1,278 to 896 bytes. When only the length is used,
+the receiver can scan the bytes it just read on the stack. An embedded
+zero still ends the string. For binary data, use `net.recvBytes`.
+
 ## Slow headers
 
 ```sh

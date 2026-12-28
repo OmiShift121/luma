@@ -75,13 +75,13 @@ def check_lengths(cc, root):
     tx, rx = socket.socketpair(type=socket.SOCK_SEQPACKET)
     with tx, rx:
         fd = rx.fileno()
-        sizes = [*range(1, 130), 255, 256, 257, 4094, 4095, 4096]
+        sizes = [*range(1, 130), 255, 256, 257, 4094, 4095, 4096, 4097]
         packets = []
         for size in sizes:
             packets.append(b'x' * size)
             for offset in {0, size // 2, size - 1}:
                 packets.append(b'x' * offset + b'\0' + b'x' * (size - offset - 1))
-        for limit in (1, 15, 16, 17, 128, 129, 4095, 4096):
+        for limit in (1, 15, 16, 17, 128, 129, 4095, 4096, 4097):
             (root / "receiver.lm").write_text(f'''import * as net from "net";
 function length(fd: i64, limit: i64): i64 {{
     const part = net.recv(fd, limit);
@@ -110,6 +110,41 @@ function main() {{
                 finally:
                     if proc.poll() is None:
                         proc.kill()
+
+
+def check_direct_lengths(cc, root):
+    # No string escapes. Check argument order, stack restoration inside an
+    # expression, short reads, and the ring fallback for large/invalid limits.
+    tx, rx = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with tx, rx:
+        fd = rx.fileno()
+        (root / "receiver.lm").write_text(f'''import * as net from "net";
+function descriptor(): i64 {{ println("fd"); return {fd}; }}
+function size(): i64 {{ println("size"); return 17; }}
+function main() {{
+    assert(5 + net.recv(descriptor(), size()).len() == 21);
+    assert(net.recv({fd}, 4).len() == 1);
+    const data = net.recv({fd}, 4096);
+    const n = data.len();
+    assert(n == 4096);
+    assert(net.recv({fd}, 4096).len() == 2);
+    assert(net.recv({fd}, 4097).len() == 4097);
+    assert(net.recv({fd}, 0).len() == 1);
+    assert(net.recv({fd}, -1).len() == 1);
+    const saved = net.recv({fd}, 4);
+    const count = saved.len();
+    assert(net.recv({fd}, 32).len() == 0);
+    assert(count == 4 && saved == "live");
+    println("ok");
+}}
+''')
+        for flags in ([], ["--tcp-spin", "3"], ["--tcp-spin", "auto"]):
+            exe = build(cc, root, *flags)
+            for packet in (b"x" * 16 + b"\0", b"Q", b"x" * 4096, b"ab\0c",
+                           b"z" * 4097, b"ab", b"ab", b"live", b"\0z"):
+                tx.sendall(packet)
+            out = subprocess.check_output([exe], pass_fds=(fd,), timeout=5)
+            assert out == b"fd\nsize\nok\n", out
 
 
 def check_budget(cc, root):
@@ -277,6 +312,7 @@ def main():
         for attempts in (0, 1, 64, 128, "auto"):
             check_receives(cc, root, attempts)
         check_lengths(cc, root)
+        check_direct_lengths(cc, root)
         check_auto(cc, root)
         check_send(cc, root)
         if shutil.which("strace") and subprocess.run(

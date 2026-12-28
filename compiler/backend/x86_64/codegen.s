@@ -15612,25 +15612,8 @@ cg_try_recv_len:
     jmp 2b
 3:  mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov r13, qword ptr [rax + NODE_OFF_A]
-    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov rdi, r13; call cg_net_arg_reg
-    js .Lrl_no
-    movsxd rdi, dword ptr [r13 + NODE_OFF_NEXT]
-    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
-    call cg_net_arg_reg
-    js .Lrl_no
-    mov esi, eax; mov edi, 1; call emit_mov_abi_from_reg
-    mov rdi, r13; call cg_net_arg_reg
-    mov esi, eax; xor edi, edi; call emit_mov_abi_from_reg
-    mov edi, BUILTIN_NET_RECV; call cg_emit_recv_probes
-    lea rdi, [rip + .Lrl_read]; mov esi, .Lrl_call - .Lrl_read; call emit_bytes
-    mov edi, .Lrl_call - .Lrl_sys_fast; call cg_patch_tcp_read
-    mov edi, .Lrl_call - .Lrl_sys; call cg_patch_tcp_read
-    mov edi, HELPER_NET_RECV; mov esi, HBIT_NET_RECV; call emit_call_helper
-    lea rdi, [rip + .Lrl_after]; mov esi, .Lrl_len - .Lrl_after; call emit_bytes
-    mov edi, HELPER_STR_LEN; xor esi, esi; call emit_call_helper
-    lea rdi, [rip + .Lrl_restore]; mov esi, .Lrl_end - .Lrl_restore; call emit_bytes
+    mov rdi, rax
+    call cg_emit_recv_len
     mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_store_var_rax
     mov edi, dword ptr [r14 + NODE_OFF_SYM]; call cg_fact_kill
     mov eax, 1
@@ -15638,74 +15621,76 @@ cg_try_recv_len:
 .Lrl_no:
     xor eax, eax
     ret
+
+# rdi = Linux net.recv call consumed only by .len(). Evaluate arguments
+# once in source order. A known small limit needs no receive ring at all.
+cg_emit_recv_len:
+    push r12
+    mov r12, rdi
+    call cg_emit_net_args
+    mov r12, rax
+    mov edi, BUILTIN_NET_RECV; call cg_emit_recv_probes
+    mov rax, r12; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 1f
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    dec rax
+    cmp rax, 4095; jbe 2f
+1:  lea rdi, [rip + .Lrl_read]; mov esi, .Lrl_call - .Lrl_read; call emit_bytes
+    mov edi, HELPER_NET_RECV; mov esi, HBIT_NET_RECV; call emit_call_helper
+    lea rdi, [rip + .Lrl_after]; mov esi, .Lrl_len - .Lrl_after; call emit_bytes
+    mov edi, HELPER_STR_LEN; xor esi, esi; call emit_call_helper
+    lea rdi, [rip + .Lrl_skip]; mov esi, .Lrl_small - .Lrl_skip; call emit_bytes
+2:  lea rdi, [rip + .Lrl_small]; mov esi, .Lrl_end - .Lrl_small; call emit_bytes
+    mov edi, .Lrl_end - .Lrl_sys; call cg_patch_tcp_read
+    pop r12
+    ret
+
 .Lrl_read:
     lea rdx, [rsi - 1]
-    cmp rdx, 127
-    ja .Lrl_big
-    sub rsp, 144
+    cmp rdx, 4095
+    jbe .Lrl_small
+.Lrl_call:
+    .byte 0xE8; .long 0
+.Lrl_after:
+    mov rdi, rax
+.Lrl_len:
+    .byte 0xE8; .long 0
+.Lrl_skip:
+    jmp .Lrl_end
+.Lrl_small:
+    # Round the reservation up so even the last SSE load is in bounds.
+    # Both the read syscall and the optional probe helper preserve rdx.
     mov edx, esi
-    mov rsi, rsp
-.Lrl_sys_fast:
-    xor rax, rax
-    syscall
-    test rax, rax
-    jle 2f
-    mov byte ptr [rsp + rax], 0
-    pxor xmm0, xmm0
-    movdqu xmm1, xmmword ptr [rsp]
-    pcmpeqb xmm1, xmm0
-    pmovmskb ecx, xmm1
-    test ecx, ecx
-    jnz 3f
-    xor edx, edx
-1:  add edx, 16
-    movdqu xmm1, xmmword ptr [rsp + rdx]
-    pcmpeqb xmm1, xmm0
-    pmovmskb ecx, xmm1
-    test ecx, ecx
-    jz 1b
-    bsf ecx, ecx
-    lea rax, [rdx + rcx]
-    add rsp, 144
-    jmp .Lrl_end
-3:  bsf eax, ecx
-    add rsp, 144
-    jmp .Lrl_end
-2:  xor eax, eax
-    add rsp, 144
-    jmp .Lrl_end
-.Lrl_big:
-    push rbx
-    mov rbx, rsp
-    cmp rdx, 4094
-    ja .Lrl_call
-    mov edx, esi
-    # Reserve the NUL first, then align the buffer itself so .Lhost_str_len
-    # skips its byte loop even when the saved rbx is eight bytes off alignment.
-    lea rax, [rdx + 1]
-    sub rsp, rax
-    and rsp, -16
+    add esi, 15
+    and esi, -16
+    sub rsp, rsi
     mov rsi, rsp
 .Lrl_sys:
     xor rax, rax
     syscall
+    add edx, 15
+    and edx, -16
     test rax, rax
-    jns 4f
-    xor eax, eax
-4:  mov byte ptr [rsp + rax], 0
-    mov rdi, rsp
-    jmp .Lrl_len
-.Lrl_call:
-    .byte 0xE8
-    .long 0
-.Lrl_after:
-    mov rdi, rax
-.Lrl_len:
-    .byte 0xE8
-    .long 0
-.Lrl_restore:
-    mov rsp, rbx
-    pop rbx
+    jle 3f
+    # Clamp the first NUL offset to the byte count on short reads.
+    xor edi, edi
+    pxor xmm0, xmm0
+1:  movdqu xmm1, xmmword ptr [rsp + rdi]
+    pcmpeqb xmm1, xmm0
+    pmovmskb ecx, xmm1
+    test ecx, ecx
+    jnz 2f
+    add edi, 16
+    cmp edi, eax
+    jb 1b
+    jmp 4f
+2:  bsf ecx, ecx
+    add ecx, edi
+    cmp ecx, eax
+    cmovb eax, ecx
+    jmp 4f
+3:  xor eax, eax
+4:  add rsp, rdx
 .Lrl_end:
 
 # cg_is_var_sq(rdi=node_idx, esi=var_id) -> eax=1 if node is `var_id * var_id` (i64)
@@ -21933,7 +21918,12 @@ X64_VEC_PUSH 1, byte, sil
 .Lcm_str_len:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
-    call cg_known_cstr_len
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne 1f
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL; jne 1f
+    cmp dword ptr [rdi + NODE_OFF_SYM], BUILTIN_NET_RECV; jne 1f
+    call cg_emit_recv_len
+    jmp .Lce_ret
+1:  call cg_known_cstr_len
     test eax, eax; jns .Lce_known_len
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8
@@ -23162,6 +23152,14 @@ X64_VEC_PUSH 1, byte, sil
     mov r14d, HELPER_NET_WAIT
     mov r15d, HBIT2_NET_WAIT
 .Lcc_net_2arg_common:
+    call cg_emit_net_args
+    mov rbx, rax
+    jmp .Lcc_net_args_ready
+
+# r12 = two-argument network or string call. Return the second argument's
+# node index in rax for callers that inspect a constant length or payload.
+cg_emit_net_args:
+    push rbx; push r13; sub rsp, 8
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
@@ -23186,13 +23184,17 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, esi; call emit_u32
 .Lcc_net_reg0:
     xor edi, edi; mov esi, r13d; call emit_mov_abi_from_reg
-    jmp .Lcc_net_args_ready
+    jmp .Lcc_net_args_done
 .Lcc_net_eval:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x50; call emit_u8                     # push rax (arg0)
     mov rdi, rbx; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
     mov edi, 0x5F; call emit_u8                     # pop rdi (arg0)
+.Lcc_net_args_done:
+    mov rax, rbx
+    add rsp, 8; pop r13; pop rbx
+    ret
 .Lcc_net_args_ready:
     cmp r14d, HELPER_NET_WAIT; jne 2f
     mov edi, r14d; mov esi, r15d; call emit_call_helper2
