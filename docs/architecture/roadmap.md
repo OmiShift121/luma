@@ -13,7 +13,7 @@ storage in eligible `while` loops.
 - The full compiler supports editable local packages with `luma install --path DIR`, `[dependencies]` and `[lib] entry`. Each package resolves its own imports. Git sources pinned to full commits, lockfiles and a registry remain future work.
 
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
-- The x86_64 and ARM64 backends retain allocated strings and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
+- The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.
 - The comparison suite measures matched HTTP workers and a checked CSV summary. Track single-core performance and peak memory separately from parallel throughput.
 
@@ -21,7 +21,7 @@ storage in eligible `while` loops.
 
 | Area | Next acceptance check |
 | --- | --- |
-| Memory and ownership | Reclaim temporary strings without breaking aliases. Measure memory during a sustained server run and check retained network values. |
+| Memory and ownership | Extend temporary string reuse to more ARM64 loops. Check retained network values and track memory during sustained server runs. |
 | Code generation | Compare inlining, loop-invariant code motion, SIMD, register allocation and profile-guided optimization against checked scalar baselines. Include sorting and floating-point workloads. |
 | Hosts and interoperability | Bring the native ARM64 compiler to full example parity. Test Windows x64 ABI calls, DLLs, Unicode runtime paths, macOS dylibs and complete 64-bit arithmetic on 32-bit targets. |
 | Parallelism and networking | Match worker lifetimes across languages. Add portable pools, cancellation and backpressure. Exercise IOCP and kqueue with partial reads and disconnects. |
