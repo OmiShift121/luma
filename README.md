@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.3 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.3) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.4 release](https://github.com/PopsukKlinmonta/luma/releases/tag/v0.10.4) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 ## Usage
 
@@ -108,7 +108,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 
 The [library guide](https://luma.mindhas403.dev/learn/libraries/) covers local packages, C headers, Rust archives and calling Luma from Python. [Remote packages and lockfiles](https://luma.mindhas403.dev/roadmap/packages/) are still proposals.
 
-## Current status (v0.10.3)
+## Current status (v0.10.4)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -142,6 +142,14 @@ your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
 
+### Changes in 0.10.4
+
+- Set a deadline for a socket read with `net.waitReadable(fd, timeoutMs)`. The [HTTP example](examples/scripts/http_server.lm) uses it to return 408 when a client takes too long to send its headers.
+- [Logwatch](examples/logwatch/) counts failed and slow requests in a stream of Nginx timings. On Linux and macOS ARM64, eligible `while` loops now reuse temporary string storage.
+- Windows x64 programs can open, list and rename files with Unicode paths.
+- After checking a `str?` for null, you can call `.len()` directly. The editor also completes built-in module aliases such as `sockets.` after `import * as sockets from "net";`.
+- On x86_64, the compiler speeds up some remainders by constants. An expression such as `f() % 1` still calls `f()` and checks for overflow.
+
 ### Changes in 0.10.3
 
 - On Apple Silicon, `fs.readLine()` handles the last line of a pipe or file even when it has no trailing newline.
@@ -159,7 +167,7 @@ All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux
 
 The 32-bit backends use word-sized arithmetic and have limited library coverage. They report `E0501` for unsupported float expressions, values wider than one word and unavailable calls. The RISC-V 64 backend supports hardware floats and a subset of the standard library. The self-hosted compiler currently builds 5 of the 11 runnable examples. Use the full compiler for the complete frontend and optimizer.
 
-On x86_64, non-escaping temporary strings allocated inside single-threaded loops are automatically reclaimed each iteration via scoped arena marks without breaking retained strings or map keys. Strings that escape a loop (into outer variables, `Vec<str>`, `Map`, or `return`) remain valid until exit; reuse a `StringBuilder` for long-lived incremental concatenation. [Storage and concurrency details](docs/architecture/memory-safety.md).
+On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime reuses temporary string storage after each iteration when the compiler can prove that no string escapes the loop. Strings that escape a loop (into outer variables, `Vec<str>`, `Map`, or `return`) remain valid until exit; reuse a `StringBuilder` for long-lived incremental concatenation. [Storage and concurrency details](docs/architecture/memory-safety.md).
 
 ### Planned features
 
@@ -171,6 +179,16 @@ On x86_64, non-escaping temporary strings allocated inside single-threaded loops
 ## Performance
 
 On Linux x86_64, the compiler can spread some reductions and recursive calls across cores. Use `--single-core` or `@singleCore` to run them on one core. The [benchmark guide](bench/compare/README.md) includes recent measurements and explains how to repeat them.
+
+### Remainders by constants
+
+On a Ryzen 9 5950X running Linux x86_64, we timed the [integer arithmetic loop](bench/race/kernels.py) on one pinned core with `--release --single-core` and the default safety checks. Each of 40 paired runs made 20 calls. The table shows the median time per call. The compiler uses the shorter sequence only when it can prove that the dividend stays within range.
+
+| Workload | 0.10.3 | 0.10.4 |
+| --- | ---: | ---: |
+| 650,000 iterations with `% 1000003` | 1.974 ms | 1.835 ms |
+
+### Equivalent expressions
 
 The x86_64 compiler recognizes either order of an ASCII range
 check in a byte loop. For example, `c >= 65 && c <= 90` and
