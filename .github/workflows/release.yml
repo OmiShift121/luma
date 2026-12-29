@@ -29,6 +29,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       commit: ${{ steps.meta.outputs.commit }}
+      create_tag: ${{ steps.meta.outputs.create_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,6 +49,7 @@ jobs:
           fi
           # A manual retry can start from a newer workflow on main.
           # Build the existing tag even when its name came from VERSION.
+          CREATE_TAG=false
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             git check-ref-format "refs/tags/$TAG"
             existing=$(git ls-remote --refs origin "refs/tags/$TAG")
@@ -55,11 +57,14 @@ jobs:
               git fetch --depth=1 --no-tags origin "refs/tags/$TAG"
               git checkout --detach FETCH_HEAD
               VER="$(tr -d '[:space:]' < VERSION)"
+            else
+              CREATE_TAG=true
             fi
           fi
           COMMIT=$(git rev-parse HEAD)
           {
             echo "commit=$COMMIT"
+            echo "create_tag=$CREATE_TAG"
             echo "version=$VER"
             echo "tag=$TAG"
           } >> "$GITHUB_OUTPUT"
@@ -306,6 +311,7 @@ jobs:
           TAG: ${{ needs.build-linux.outputs.tag }}
           VER: ${{ needs.build-linux.outputs.version }}
           SOURCE_COMMIT: ${{ needs.build-linux.outputs.commit }}
+          CREATE_TAG: ${{ needs.build-linux.outputs.create_tag }}
         run: |
           chmod +x release_assets/luma-linux-* release_assets/luma-macos-*
           (cd release_assets && sha256sum luma-* > SHA256SUMS.txt)
@@ -363,7 +369,13 @@ jobs:
             gh release edit "$TAG" --repo "$GH_REPO" --title "Luma ${TAG}" --notes-file notes.md
             gh release upload "$TAG" --repo "$GH_REPO" release_assets/* --clobber
           else
-            gh release create "$TAG" --repo "$GH_REPO" --target "$SOURCE_COMMIT" release_assets/* \
+            # An existing tag already identifies the commit. Only specify a
+            # target when a manual run must create a new version tag.
+            target=(--verify-tag)
+            if [[ "$CREATE_TAG" == true ]]; then
+              target=(--target "$SOURCE_COMMIT")
+            fi
+            gh release create "$TAG" --repo "$GH_REPO" "${target[@]}" release_assets/* \
               --title "Luma ${TAG}" \
               --notes-file notes.md
           fi
