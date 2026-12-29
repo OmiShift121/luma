@@ -40,7 +40,7 @@ def main():
             assert recv_msg(proc)["params"]["diagnostics"] == []
 
         sockets = 'import * as sockets from "net";\nfunction main() { '
-        network = ("tcpListen tcpListenReuse tcpAccept tcpConnect send sendBytes copyBytes findHeaderEnd readU32BE writeU32BE readU64BE writeU64BE eqBytes recv recvBytes close udpBind udpSendTo udpRecv udpRecvFrom udpSendToBytes "
+        network = ("tcpListen tcpListenReuse tcpAccept tcpConnect send sendBytes copyBytes findHeaderEnd readU32BE writeU32BE readU64BE writeU64BE eqBytes recv recvBytes close udpBind udpSendTo udpRecv udpRecvFrom udpSendToBytes udpRecvBatch udpSendBatch "
                    "waitReadable setNonBlocking epollCreate epollAdd epollMod epollDel epollWait")
         complete(sockets + "sockets.| }", network, 3, incomplete=True)
         complete(sockets + "println(sockets.wa|itReadable(0, 1)); }", network, 3)

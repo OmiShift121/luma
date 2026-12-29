@@ -749,6 +749,7 @@ parse_common_flags:
     mov qword ptr [rip + g_release], 0
     mov qword ptr [rip + g_single_core], 0
     mov qword ptr [rip + g_no_ovf_checks], 0
+    mov qword ptr [rip + g_no_bounds_checks], 0
     mov qword ptr [rip + g_tcp_spin], 0
     mov qword ptr [rip + m_link_count], 0
     mov qword ptr [rip + m_build_lib], 0
@@ -769,6 +770,8 @@ parse_common_flags:
     mov rdi, rbx; lea rsi, [rip + .Lf_sc];      call cstr_eq; test eax, eax; jnz .Lpcf_sc
     mov rdi, rbx; lea rsi, [rip + .Lf_tcp_spin]; call cstr_eq; test eax, eax; jnz .Lpcf_tcp_spin
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
+    mov rdi, rbx; lea rsi, [rip + .Lf_no_bnd];  call cstr_eq; test eax, eax; jnz .Lpcf_no_bnd
+    mov rdi, rbx; lea rsi, [rip + .Lf_fast];    call cstr_eq; test eax, eax; jnz .Lpcf_fast
     mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
     mov rdi, rbx; lea rsi, [rip + .Lf_out];     call cstr_eq; test eax, eax; jnz .Lpcf_out
     mov rdi, rbx; lea rsi, [rip + .Lf_obj];     call cstr_eq; test eax, eax; jnz .Lpcf_obj
@@ -862,6 +865,14 @@ parse_common_flags:
     jmp .Lpcf_next
 .Lpcf_no_ovf:
     mov qword ptr [rip + g_no_ovf_checks], 1
+    jmp .Lpcf_next
+.Lpcf_no_bnd:
+    mov qword ptr [rip + g_no_bounds_checks], 1
+    jmp .Lpcf_next
+.Lpcf_fast:
+    mov qword ptr [rip + g_release], 1
+    mov qword ptr [rip + g_no_ovf_checks], 1
+    mov qword ptr [rip + g_no_bounds_checks], 1
     jmp .Lpcf_next
 .Lpcf_tcp_spin:
     inc r12
@@ -1398,6 +1409,8 @@ SEC_RODATA
 .Lf_tcp_spin:   .asciz "--tcp-spin"
 .Lf_tcp_auto:   .asciz "auto"
 .Lf_no_ovf:     .asciz "--no-overflow-checks"
+.Lf_no_bnd:     .asciz "--no-bounds-checks"
+.Lf_fast:       .asciz "--fast"
 .Lf_target:     .asciz "--target"
 .Lf_out:        .asciz "-o"
 .Lf_obj:        .asciz "--obj"

@@ -22,8 +22,12 @@ export function h2WriteServerSettings(dst: u8[], off: i64): i64 {
     return off + 27;
 }
 
-// RFC 7541 Appendix B Huffman decoder for URL paths (called only when H-bit=1, e.g. curl/nghttp2).
-function hpackDecodeHuffman(src: readonly u8[], srcOff: i64, srcLen: i64, out: u8[]): i64 {
+// Compact table-driven RFC 7541 Appendix B Huffman decoder for URL paths (curl/nghttp2).
+export function hpackDecodeHuffman(src: readonly u8[], srcOff: i64, srcLen: i64, out: u8[]): i64 {
+    const t5 = "012aceiost";
+    const t6 = " %-./3456789=A_bdfghlmnpru";
+    const t7 = ":BCDEFGHIJKLMNOPQRSTUVWXYjkqvwxyz";
+    const t8 = "&*,;XZ";
     let acc: i64 = 0;
     let nbits: i64 = 0;
     let si: i64 = 0;
@@ -37,81 +41,25 @@ function hpackDecodeHuffman(src: readonly u8[], srcOff: i64, srcLen: i64, out: u
             si += 1;
         }
         if (nbits < 5) { break; }
-
-        const c5 = (acc >> (nbits - 5)) & 31;
         let sym = -1;
         let used = 0;
-        if (c5 <= 9) {
-            used = 5;
-            if (c5 == 0) { sym = 48; }
-            else if (c5 == 1) { sym = 49; }
-            else if (c5 == 2) { sym = 50; }
-            else if (c5 == 3) { sym = 97; }
-            else if (c5 == 4) { sym = 99; }
-            else if (c5 == 5) { sym = 101; }
-            else if (c5 == 6) { sym = 105; }
-            else if (c5 == 7) { sym = 111; }
-            else if (c5 == 8) { sym = 115; }
-            else { sym = 116; }
-        } else if (nbits >= 6) {
+        const c5 = (acc >> (nbits - 5)) & 31;
+        if (c5 <= 9) { used = 5; sym = t5[c5] as i64; }
+        else if (nbits >= 6) {
             const c6 = (acc >> (nbits - 6)) & 63;
-            if (c6 >= 20 && c6 <= 45) {
-                used = 6;
-                if (c6 == 20) { sym = 32; }
-                else if (c6 == 21) { sym = 37; }
-                else if (c6 == 22) { sym = 45; }
-                else if (c6 == 23) { sym = 46; }
-                else if (c6 == 24) { sym = 47; }
-                else if (c6 >= 25 && c6 <= 31) { sym = 51 + (c6 - 25); }
-                else if (c6 == 32) { sym = 61; }
-                else if (c6 == 33) { sym = 65; }
-                else if (c6 == 34) { sym = 95; }
-                else if (c6 == 35) { sym = 98; }
-                else if (c6 == 36) { sym = 100; }
-                else if (c6 == 37) { sym = 102; }
-                else if (c6 == 38) { sym = 103; }
-                else if (c6 == 39) { sym = 104; }
-                else if (c6 == 40) { sym = 108; }
-                else if (c6 == 41) { sym = 109; }
-                else if (c6 == 42) { sym = 110; }
-                else if (c6 == 43) { sym = 112; }
-                else if (c6 == 44) { sym = 114; }
-                else { sym = 117; }
-            } else if (nbits >= 7) {
+            if (c6 >= 20 && c6 <= 45) { used = 6; sym = t6[c6 - 20] as i64; }
+            else if (nbits >= 7) {
                 const c7 = (acc >> (nbits - 7)) & 127;
-                if (c7 >= 92 && c7 <= 123) {
-                    used = 7;
-                    if (c7 == 92) { sym = 58; }
-                    else if (c7 >= 93 && c7 <= 114) { sym = 66 + (c7 - 93); }
-                    else if (c7 == 115) { sym = 89; }
-                    else if (c7 == 116) { sym = 106; }
-                    else if (c7 == 117) { sym = 107; }
-                    else if (c7 == 118) { sym = 113; }
-                    else { sym = 118 + (c7 - 119); }
-                } else if (nbits >= 8) {
+                if (c7 >= 92 && c7 <= 123) { used = 7; sym = t7[c7 - 92] as i64; }
+                else if (nbits >= 8) {
                     const c8 = (acc >> (nbits - 8)) & 255;
-                    if (c8 >= 248 && c8 <= 253) {
-                        used = 8;
-                        if (c8 == 248) { sym = 38; }
-                        else if (c8 == 249) { sym = 42; }
-                        else if (c8 == 250) { sym = 44; }
-                        else if (c8 == 251) { sym = 59; }
-                        else if (c8 == 252) { sym = 88; }
-                        else { sym = 90; }
-                    } else if (nbits >= 10) {
-                        const c10 = (acc >> (nbits - 10)) & 1023;
-                        if (c10 == 0x3FC) { sym = 63; used = 10; }
-                        else { break; }
-                    } else { break; }
-                } else { break; }
-            } else { break; }
-        } else { break; }
-
-        if (sym < 0 || used == 0) { break; }
-        if (olen < maxOut) {
-            out[olen] = sym as u8;
-            olen += 1;
+                    if (c8 >= 248 && c8 <= 253) { used = 8; sym = t8[c8 - 248] as i64; }
+                    else if (nbits >= 10 && ((acc >> (nbits - 10)) & 1023) == 0x3FC) { used = 10; sym = 63; }
+                }
+            }
         }
+        if (used == 0) { break; }
+        if (olen < maxOut) { out[olen] = sym as u8; olen += 1; }
         nbits -= used;
         acc = acc & ((1 << nbits) - 1);
     }
