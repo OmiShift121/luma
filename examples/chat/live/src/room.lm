@@ -1,0 +1,78 @@
+// A single GLib main context owns eight client slots and the replay queue.
+import * as ws from "websocket";
+
+extern "C" function g_queue_new(): ptr;
+extern "C" function g_queue_push_tail(q: ptr, text: str);
+extern "C" function g_queue_get_length(q: ptr): u32;
+extern "C" function g_queue_peek_nth(q: ptr, index: u32): str;
+extern "C" function g_queue_pop_head(q: ptr): str;
+extern "C" function g_strconcat(prefix: str, text: str, end: ptr): str;
+extern "C" function g_free(text: str);
+
+function nickname(slot: i64): str {
+    const names = ["Fern    ", "Sky    ", "Plum    ", "Reed    ", "Mint    ", "Ray    ", "Oak    ", "Lily    "];
+    return names[slot];
+}
+
+unsafe function peerSlot(room: ptr, peer: ptr): i64 {
+    for (const i of 0..8) {
+        if (memRead(room + 8 * i) == peer) { return i; }
+    }
+    return -1;
+}
+
+export "C" function leaveRoom(peer: ptr, room: ptr) {
+    unsafe {
+        const slot = peerSlot(room, peer);
+        if (slot >= 0) {
+            memWrite(room + 8 * slot, 0);
+            ws.release(peer);
+        }
+    }
+}
+
+export "C" function broadcast(peer: ptr, kind: i32, bytes: ptr, room: ptr) {
+    unsafe {
+        const slot = peerSlot(room, peer);
+        if (slot < 0) { return; }
+        const text = ws.readText(kind, bytes);
+        if (text == "" || text.len() > 2048 || text.contains("\n") || text.contains("\r")) {
+            ws.closeSocket(peer);
+            return;
+        }
+        // Copy the borrowed text once. The queue owns this string until eviction.
+        const line = g_strconcat(nickname(slot), text, 0);
+        const history = memRead(room + 64);
+        g_queue_push_tail(history, line);
+        if (g_queue_get_length(history) > 100) { g_free(g_queue_pop_head(history)); }
+        for (const i of 0..8) {
+            const target = memRead(room + 8 * i);
+            if (target != 0) { ws.sendText(target, line); }
+        }
+    }
+}
+
+export "C" function joinRoom(server: ptr, request: ptr, path: str, peer: ptr, room: ptr) {
+    unsafe {
+        const slot = peerSlot(room, 0);
+        if (slot < 0 || path != "/room") {
+            ws.closeSocket(peer);
+            return;
+        }
+        memWrite(room + 8 * slot, ws.retain(peer));
+        ws.watch(peer, fnPtr(broadcast), fnPtr(leaveRoom), room);
+        ws.sendText(peer, nickname(slot));
+        const history = memRead(room + 64);
+        const count = g_queue_get_length(history) as i64;
+        for (const i of 0..count) {
+            ws.sendText(peer, g_queue_peek_nth(history, i as u32));
+        }
+    }
+}
+
+// room points to nine zeroed words owned by the server's main function.
+export unsafe function listen(port: i64, room: ptr): ptr {
+    const server = ws.listenLocal(port, "/room", "http://luma.invalid", fnPtr(joinRoom), room);
+    if (server != 0) { memWrite(room + 64, g_queue_new()); }
+    return server;
+}

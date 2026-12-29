@@ -1,0 +1,287 @@
+// Run a loopback server or join the room with a GTK 3 window.
+import * as os from "os";
+import * as ws from "websocket";
+import { listen } from "./room";
+
+extern "C" function g_main_loop_new(context: ptr, running: i32): ptr;
+extern "C" function g_main_loop_run(loop: ptr);
+extern "C" function g_main_context_iteration(context: ptr, block: i32): i32;
+extern "C" function g_timeout_add(ms: u32, cb: ptr, data: ptr): u32;
+extern "C" function g_signal_connect_data(obj: ptr, signal: str, cb: ptr, data: ptr, destroy: ptr, flags: i32): u64;
+extern "C" function g_object_set_data(obj: ptr, key: str, data: ptr);
+extern "C" function g_object_get_data(obj: ptr, key: str): ptr;
+extern "C" function g_bytes_new(text: str, size: i64): ptr;
+extern "C" function g_bytes_get_data(bytes: ptr, size: ptr): str;
+extern "C" function g_bytes_unref(bytes: ptr);
+extern "C" function g_source_remove(id: u32): i32;
+extern "C" function gtk_init_check(argc: ptr, argv: ptr): i32;
+extern "C" function gtk_main();
+extern "C" function gtk_main_quit();
+extern "C" function gtk_window_new(kind: i32): ptr;
+extern "C" function gtk_window_set_title(window: ptr, title: str);
+extern "C" function gtk_window_set_default_size(window: ptr, w: i32, h: i32);
+extern "C" function gtk_widget_show_all(widget: ptr);
+extern "C" function gtk_widget_destroy(widget: ptr);
+extern "C" function gtk_widget_activate(widget: ptr): i32;
+extern "C" function gtk_widget_grab_focus(widget: ptr);
+extern "C" function gtk_container_add(parent: ptr, child: ptr);
+extern "C" function gtk_container_set_border_width(widget: ptr, width: u32);
+extern "C" function gtk_box_new(orientation: i32, spacing: i32): ptr;
+extern "C" function gtk_box_pack_start(box: ptr, child: ptr, expand: i32, fill: i32, padding: u32);
+extern "C" function gtk_label_new(text: str): ptr;
+extern "C" function gtk_label_set_text(label: ptr, text: str);
+extern "C" function gtk_button_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_scrolled_window_new(horizontal: ptr, vertical: ptr): ptr;
+extern "C" function gtk_text_view_new(): ptr;
+extern "C" function gtk_text_view_set_editable(view: ptr, editable: i32);
+extern "C" function gtk_text_view_set_wrap_mode(view: ptr, mode: i32);
+extern "C" function gtk_text_view_get_buffer(view: ptr): ptr;
+extern "C" function gtk_text_view_scroll_to_iter(view: ptr, at: ptr, margin: f64, align: i32, x: f64, y: f64): i32;
+extern "C" function gtk_text_buffer_set_text(buffer: ptr, text: str, n: i32);
+extern "C" function gtk_text_buffer_get_line_count(buffer: ptr): i32;
+extern "C" function gtk_text_buffer_get_start_iter(buffer: ptr, it: ptr);
+extern "C" function gtk_text_buffer_get_end_iter(buffer: ptr, it: ptr);
+extern "C" function gtk_text_buffer_get_iter_at_line(buffer: ptr, it: ptr, line: i32);
+extern "C" function gtk_text_buffer_insert(buffer: ptr, it: ptr, text: str, n: i32);
+extern "C" function gtk_text_buffer_delete(buffer: ptr, first: ptr, last: ptr);
+extern "C" function gtk_text_buffer_get_text(buffer: ptr, first: ptr, last: ptr, hidden: i32): str;
+extern "C" function gtk_entry_new(): ptr;
+extern "C" function gtk_entry_get_text(entry: ptr): str;
+extern "C" function gtk_entry_set_text(entry: ptr, text: str);
+extern "C" function gtk_entry_set_placeholder_text(entry: ptr, text: str);
+extern "C" function gtk_entry_set_max_length(entry: ptr, n: i32);
+extern "C" function g_free(text: str);
+
+unsafe function widget(window: ptr, key: str): ptr {
+    return g_object_get_data(window, key);
+}
+
+unsafe function buffer(window: ptr): ptr {
+    return gtk_text_view_get_buffer(widget(window, "view"));
+}
+
+export "C" function incoming(peer: ptr, kind: i32, bytes: ptr, window: ptr) {
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    unsafe {
+        const text = ws.readText(kind, bytes);
+        if (text == "" || text.contains("\n") || text.contains("\r")) {
+            ws.closeSocket(peer);
+            return;
+        }
+        const log = buffer(window);
+        if (widget(window, "joined") == 0) {
+            // The greeting identifies this seat. Replace the transcript once,
+            // then accept history and broadcasts in the server's send order.
+            gtk_text_buffer_set_text(log, "", -1);
+            gtk_label_set_text(widget(window, "status"), text);
+            g_object_set_data(window, "joined", peer);
+            return;
+        }
+        gtk_text_buffer_get_end_iter(log, addrOf(a));
+        gtk_text_buffer_insert(log, addrOf(a), text, -1);
+        gtk_text_buffer_insert(log, addrOf(a), "\n", -1);
+        const lines = gtk_text_buffer_get_line_count(log);
+        if (lines > 101) {
+            gtk_text_buffer_get_start_iter(log, addrOf(a));
+            gtk_text_buffer_get_iter_at_line(log, addrOf(b), lines - 101);
+            gtk_text_buffer_delete(log, addrOf(a), addrOf(b));
+        }
+        gtk_text_buffer_get_end_iter(log, addrOf(a));
+        gtk_text_view_scroll_to_iter(widget(window, "view"), addrOf(a), 0.0, 0, 0.0, 0.0);
+    }
+}
+
+export "C" function submit(source: ptr, window: ptr) {
+    unsafe {
+        const entry = widget(window, "entry");
+        const text = gtk_entry_get_text(entry);
+        if (text == "" || text.contains("\n") || text.contains("\r")) { return; }
+        // The view only displays broadcasts. Keep the draft while offline.
+        if (ws.sendText(widget(window, "joined"), text)) {
+            gtk_entry_set_text(entry, "");
+        }
+        gtk_widget_grab_focus(entry);
+    }
+}
+
+export "C" function disconnected(peer: ptr, window: ptr) {
+    unsafe {
+        g_object_set_data(window, "peer", 0);
+        g_object_set_data(window, "joined", 0);
+        gtk_label_set_text(widget(window, "status"), "Offline · retrying");
+        ws.release(peer);
+    }
+}
+
+export "C" function connected(session: ptr, result: ptr, window: ptr) {
+    unsafe {
+        g_object_set_data(window, "pending", 0);
+        const peer = ws.finish(session, result);
+        if (peer == 0) {
+            gtk_label_set_text(widget(window, "status"), "Offline · retrying");
+            return;
+        }
+        g_object_set_data(window, "peer", peer);
+        ws.watch(peer, fnPtr(incoming), fnPtr(disconnected), window);
+    }
+}
+
+export "C" function retry(window: ptr): i32 {
+    unsafe {
+        if (widget(window, "peer") == 0 && widget(window, "pending") == 0) {
+            const url = g_bytes_get_data(widget(window, "url"), 0);
+            const session = widget(window, "session");
+            if (ws.connectAsync(session, url, "http://luma.invalid", fnPtr(connected), window)) {
+                g_object_set_data(window, "pending", session);
+            }
+        }
+    }
+    return 1;
+}
+
+export "C" function quit(window: ptr, data: ptr) {
+    unsafe { gtk_main_quit(); }
+}
+
+unsafe function openWindow(url: str): ptr {
+    const window = gtk_window_new(0);
+    gtk_window_set_title(window, "Luma Chat · Local room");
+    gtk_window_set_default_size(window, 540, 420);
+    const body = gtk_box_new(1, 12);
+    gtk_container_set_border_width(body, 16);
+    gtk_container_add(window, body);
+    const top = gtk_box_new(0, 12);
+    const status = gtk_label_new("Connecting…");
+    gtk_box_pack_start(top, gtk_label_new("# general     ·     Your seat"), 0, 0, 0);
+    gtk_box_pack_start(top, status, 0, 0, 0);
+    gtk_box_pack_start(body, top, 0, 0, 0);
+    const scroll = gtk_scrolled_window_new(0, 0);
+    const view = gtk_text_view_new();
+    gtk_text_view_set_editable(view, 0);
+    gtk_text_view_set_wrap_mode(view, 3);
+    gtk_container_set_border_width(view, 12);
+    gtk_container_add(scroll, view);
+    gtk_box_pack_start(body, scroll, 1, 1, 0);
+    const bar = gtk_box_new(0, 8);
+    const entry = gtk_entry_new();
+    gtk_entry_set_max_length(entry, 512);
+    gtk_entry_set_placeholder_text(entry, "Message #general");
+    const send = gtk_button_new_with_mnemonic("_Send");
+    gtk_box_pack_start(bar, entry, 1, 1, 0);
+    gtk_box_pack_start(bar, send, 0, 0, 0);
+    gtk_box_pack_start(body, bar, 0, 0, 0);
+    g_object_set_data(window, "entry", entry);
+    g_object_set_data(window, "view", view);
+    g_object_set_data(window, "status", status);
+    g_object_set_data(window, "session", ws.newSession());
+    g_object_set_data(window, "url", g_bytes_new(url, url.len() + 1));
+    g_signal_connect_data(entry, "activate", fnPtr(submit), window, 0, 0);
+    g_signal_connect_data(send, "clicked", fnPtr(submit), window, 0, 0);
+    gtk_widget_show_all(window);
+    gtk_widget_grab_focus(entry);
+    retry(window);
+    return window;
+}
+
+unsafe function waitFor(window: ptr, lines: i64) {
+    while (widget(window, "joined") == 0 || gtk_text_buffer_get_line_count(buffer(window)) < lines) {
+        g_main_context_iteration(0, 1);
+    }
+}
+
+unsafe function checkLog(window: ptr) {
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    const log = buffer(window);
+    gtk_text_buffer_get_start_iter(log, addrOf(a));
+    gtk_text_buffer_get_end_iter(log, addrOf(b));
+    const text = gtk_text_buffer_get_text(log, addrOf(a), addrOf(b), 0);
+    assert(text == "Fern    สวัสดี 🌙\nSky    <b>こんにちは</b>\n");
+    g_free(text);
+}
+
+unsafe function testClients(port: i64, url: str) {
+    const first = openWindow(url);
+    while (widget(first, "pending") != 0) { g_main_context_iteration(0, 1); }
+    assert(widget(first, "peer") == 0);
+    const entry = widget(first, "entry");
+    gtk_entry_set_text(entry, "สวัสดี 🌙");
+    gtk_widget_activate(entry);
+    assert(gtk_entry_get_text(entry) == "สวัสดี 🌙");
+    let room: i64[9] = [0; 9];
+    const server = listen(port, addrOf(room));
+    assert(server != 0);
+    retry(first);
+    waitFor(first, 1);
+    const second = openWindow(url);
+    waitFor(second, 1);
+    gtk_widget_activate(entry);
+    waitFor(second, 2);
+    const other = widget(second, "entry");
+    gtk_entry_set_text(other, "<b>こんにちは</b>");
+    gtk_widget_activate(other);
+    waitFor(first, 3);
+    waitFor(second, 3);
+    checkLog(first);
+    checkLog(second);
+
+    // Rejoining should show each line exactly once.
+    ws.closeSocket(widget(second, "peer"));
+    while (widget(second, "peer") != 0) { g_main_context_iteration(0, 1); }
+    retry(second);
+    waitFor(second, 3);
+    checkLog(second);
+    for (const i of 0..105) {
+        gtk_entry_set_text(entry, "bounded history");
+        gtk_widget_activate(entry);
+    }
+    waitFor(second, 101);
+    while (gtk_text_buffer_get_line_count(buffer(first)) < 101) { g_main_context_iteration(0, 1); }
+    assert(gtk_text_buffer_get_line_count(buffer(first)) == 101);
+    ws.closeSocket(widget(first, "peer"));
+    ws.closeSocket(widget(second, "peer"));
+    while (widget(first, "peer") != 0 || widget(second, "peer") != 0) {
+        g_main_context_iteration(0, 1);
+    }
+    ws.release(server);
+    gtk_widget_destroy(first);
+    gtk_widget_destroy(second);
+    println("Two-window chat test passed");
+}
+
+function main() {
+    const mode = os.argStr(1);
+    let port = 9141;
+    if (os.argc() == 3) {
+        try { port = i64.parse(os.argStr(2))?; } catch (e) { os.exit(2); }
+    }
+    if (port < 1 || port > 65535 || os.argc() > 3 || (mode != "server" && mode != "client" && mode != "test")) {
+        println("chat-live server|client|test [PORT]");
+        os.exit(2);
+    }
+    unsafe {
+        if (mode == "server") {
+            let room: i64[9] = [0; 9];
+            const server = listen(port, addrOf(room));
+            if (server == 0) { println("Cannot listen on loopback"); os.exit(1); }
+            println("Listening on ws://127.0.0.1:" + port.toString() + "/room");
+            g_main_loop_run(g_main_loop_new(0, 0));
+            return;
+        }
+        if (gtk_init_check(0, 0) == 0) { println("Chat needs a graphical display."); os.exit(2); }
+        const url = "ws://127.0.0.1:" + port.toString() + "/room";
+        if (mode == "test") { testClients(port, url); return; }
+        const window = ws.retain(openWindow(url));
+        const timer = g_timeout_add(1500, fnPtr(retry), window);
+        g_signal_connect_data(window, "destroy", fnPtr(quit), 0, 0, 0);
+        gtk_main();
+        g_source_remove(timer);
+        const peer = widget(window, "peer");
+        ws.closeSocket(peer);
+        ws.release(peer);
+        ws.release(widget(window, "session"));
+        g_bytes_unref(widget(window, "url"));
+        ws.release(window);
+    }
+}

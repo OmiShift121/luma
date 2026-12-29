@@ -3,7 +3,8 @@
 A Linux desktop example with two local workspaces, four channels and
 a separate draft and history for each channel. Messages live in the
 window until you close it. The example uses synthetic conversations.
-It has no network connection, login or Discord integration.
+For a shared room, try the [WebSocket project](live/) in two windows.
+Both projects run without a Discord account.
 
 ## Build and run
 
