@@ -1134,10 +1134,7 @@ cg_patch_loop_jumps:
     cmp rax, r13
     jne .Lplj_keep
     mov ebx, dword ptr [rsi + r8 * 4]
-    mov rax, rdi
-    lea r11, [rbx + 4]
-    sub rax, r11
-    mov dword ptr [r10 + rbx], eax
+    call cg_patch_chain
     jmp .Lplj_next
 .Lplj_keep:
     mov ebx, dword ptr [rsi + r8 * 4]
@@ -9022,34 +9019,34 @@ cg_emit_jcc_back:
     pop rbx
     ret
 
-# cg_emit_branch_back_if_true(rdi=cond node, rsi=target): the loop-bottom test of a rotated loop
+# A single comparison can still use a short loop backedge. Guard chains
+# may jump past the final jcc internally, so keep its length unchanged.
 cg_emit_branch_back_if_true:
     push rbx
     mov rbx, rsi
-    call cg_emit_branch_if_false            # ends with `0F 8x rel32`, nothing after it yet
+    call cg_emit_true_guard
+    jmp .Lback_guard
+
+cg_emit_branch_back_if_false:
+    push rbx
+    mov rbx, rsi
+    call cg_emit_guard
+.Lback_guard:
+    test edx, edx
+    jnz 1f
     mov rcx, qword ptr [rip + g_code_buf]
     movzx edi, byte ptr [rcx + rax - 1]
     and edi, 15
-    xor edi, 1
     sub rax, 2
     mov qword ptr [rip + g_code_len], rax
     mov rsi, rbx
     call cg_emit_jcc_back
     pop rbx
     ret
-
-# cg_emit_branch_back_if_false(rdi=cond node, rsi=target): jump back to target when cond is false
-cg_emit_branch_back_if_false:
-    push rbx
-    mov rbx, rsi
-    call cg_emit_branch_if_false
-    mov rcx, qword ptr [rip + g_code_buf]
-    movzx edi, byte ptr [rcx + rax - 1]
-    and edi, 15
-    sub rax, 2
-    mov qword ptr [rip + g_code_len], rax
-    mov rsi, rbx
-    call cg_emit_jcc_back
+1:  mov rdi, rbx
+    mov ebx, eax
+    mov r10, qword ptr [rip + g_code_buf]
+    call cg_patch_chain
     pop rbx
     ret
 
@@ -17275,9 +17272,45 @@ cg_local_range:
     pop rbx
     ret
 
-# cg_emit_branch_if_false(rdi=cond_node_idx) -> rax = jcc rel32 patch offset
-# Fuses comparisons (and 1-cycle `x % 2 == 0` / `!= 0`) directly into conditional jumps
+# Resolve the pending conditional jumps at the end of a guard. While a
+# displacement is unpatched, it holds the previous rel32 offset (zero ends
+# the list). A jcc always has at least two opcode bytes before its rel32.
+cg_patch_guard:
+    push rbx
+    mov ebx, edi
+    mov rdi, qword ptr [rip + g_code_len]
+    mov r10, qword ptr [rip + g_code_buf]
+    call cg_patch_chain
+    pop rbx
+    ret
+
+# rdi = target, ebx = head, r10 = code buffer. Clobbers eax, ebx, r11d.
+cg_patch_chain:
+    lea eax, [rdi - 4]
+    sub eax, ebx
+    mov r11d, dword ptr [r10 + rbx]
+    mov dword ptr [r10 + rbx], eax
+    mov ebx, r11d
+    test ebx, ebx
+    jnz cg_patch_chain
+    ret
+
+# rdi = condition -> rax = head of jumps, edx = 1 for a split guard.
+cg_emit_true_guard:
+    xor esi, esi
+    mov edx, 1
+    jmp cg_emit_guard_part
+cg_emit_guard:
+    xor esi, esi
+    xor edx, edx
+    jmp cg_emit_guard_part
+
+# Consumers that need one final condition code (cmov, inline recursion)
+# still evaluate a complex boolean expression into a single register.
 cg_emit_branch_if_false:
+    mov edx, -1
+# rsi = pending jumps, edx = jump on false (0), true (1), or single jcc (-1).
+cg_emit_guard_part:
     push rbp
     mov rbp, rsp
     push rbx
@@ -17285,6 +17318,8 @@ cg_emit_branch_if_false:
     push r13
     push r14
 
+    push rsi                                # [rbp - 40] pending jumps
+    push rdx                                # [rbp - 48] branch sense
     cmp rdi, -1
     je .Lbif_fallback
 
@@ -17375,12 +17410,12 @@ cg_emit_branch_if_false:
     mov rdi, r12
     call cg_local_range
     pop rdi
-    cmp rax, -1; je .Lbif_fallback
+    cmp rax, -1; je .Lbif_chain
     mov r13, r8
     mov r14, rdx
     # lo <= x <= hi iff unsigned(x - lo) <= hi - lo, even at i64 limits.
     sub r14, r13
-    cmp r14, 0x7FFFFFFF; ja .Lbif_fallback
+    cmp r14, 0x7FFFFFFF; ja .Lbif_chain
     mov rdi, rax; call cg_emit_expr
     movsx rax, r13b
     cmp rax, r13; jne 1f
@@ -17397,13 +17432,13 @@ cg_emit_branch_if_false:
 .Lbif_or_pair:
     mov rax, qword ptr [r12 + NODE_OFF_A]
     mov esi, TOK_EQ; call cg_local_cmp
-    cmp rax, -1; je .Lbif_fallback
+    cmp rax, -1; je .Lbif_chain
     mov r13, rdx
     mov r14d, ecx
     mov rax, qword ptr [r12 + NODE_OFF_B]
     mov esi, TOK_EQ; call cg_local_cmp
-    cmp rax, -1; je .Lbif_fallback
-    cmp ecx, r14d; jne .Lbif_fallback
+    cmp rax, -1; je .Lbif_chain
+    cmp ecx, r14d; jne .Lbif_chain
     mov r14, rdx
     # x == a || x == b. The first match leaves ZF set, so the same
     # jcc works in both forward branches and rotated loops.
@@ -17761,6 +17796,43 @@ emit_cmp_rax_imm:
     pop rax
     jmp .Lbif_ret
 
+.Lbif_chain:
+    cmp dword ptr [rbp - 48], -1
+    je .Lbif_fallback
+    # AND skips its right operand on false, OR skips it on true.
+    # If this also decides the enclosing guard, link both branches to
+    # its exit. Otherwise only the left jump skips the right operand.
+    xor r14d, r14d
+    cmp ebx, TOK_OR
+    sete r14b
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov edx, r14d
+    xor esi, esi
+    cmp edx, dword ptr [rbp - 48]
+    cmove rsi, qword ptr [rbp - 40]
+    call cg_emit_guard_part
+    mov r13, rax
+
+    mov rbx, qword ptr [rip + cg_fact_n]
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    mov edx, dword ptr [rbp - 48]
+    mov rsi, qword ptr [rbp - 40]
+    cmp edx, r14d
+    cmove rsi, r13
+    call cg_emit_guard_part
+    mov r12, rax
+    # The right operand may have been skipped. Forget its assumptions.
+    mov rdi, rbx
+    call cg_fact_undo
+    call cg_bchk_clear
+    cmp r14d, dword ptr [rbp - 48]
+    je 1f
+    mov rdi, r13
+    call cg_patch_guard
+1:  mov rax, r12
+    mov edx, 1
+    jmp .Lbif_done
+
 .Lbif_fallback:
     call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xC0; call emit_u8
@@ -17771,6 +17843,16 @@ emit_cmp_rax_imm:
     pop rax
 
 .Lbif_ret:
+    mov edx, dword ptr [rbp - 48]
+    cmp edx, -1
+    je .Lbif_done
+    mov rcx, qword ptr [rip + g_code_buf]
+    xor byte ptr [rcx + rax - 1], dl
+    mov edx, dword ptr [rbp - 40]
+    mov dword ptr [rcx + rax], edx
+    xor edx, edx
+.Lbif_done:
+    add rsp, 16
     pop r14
     pop r13
     pop r12
@@ -19033,9 +19115,7 @@ cg_try_construct:
 .Lcs_if_bc:
     push rdx
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call cg_emit_branch_if_false
-    mov rcx, qword ptr [rip + g_code_buf]
-    xor byte ptr [rcx + rax - 1], 1         # invert jcc -> jump directly when cond is true
+    call cg_emit_true_guard
     pop rdx
     cmp edx, NODE_BREAK
     jne 1f
@@ -19079,8 +19159,8 @@ cg_try_construct:
     call cg_collect_asg
     mov rbx, qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call cg_emit_branch_if_false
-    mov r13, rax                            # jcc_patch_off
+    call cg_emit_guard
+    mov r13, rax                            # guard exits
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + cg_if_then_off], rax
 
@@ -19107,11 +19187,8 @@ cg_try_construct:
     mov r14, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
 
-    mov rax, qword ptr [rip + g_code_len]
-    lea rcx, [r13 + 4]
-    sub rax, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r13], eax
+    mov rdi, r13
+    call cg_patch_guard
 
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov esi, 1
@@ -19136,11 +19213,8 @@ cg_try_construct:
     jmp .Lcs_if_join
 
 .Lcs_if_no_else:
-    mov rax, qword ptr [rip + g_code_len]
-    lea rcx, [r13 + 4]
-    sub rax, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r13], eax
+    mov rdi, r13
+    call cg_patch_guard
     # `if (cond) { ...; return; }`: the rest of the enclosing block runs only when !cond
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_block_exits
@@ -19275,7 +19349,7 @@ cg_try_construct:
     push rax                                # statement to run at the top of the next iteration
     inc qword ptr [rip + cg_loop_depth]
 12: mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call cg_emit_branch_if_false
+    call cg_emit_guard
     mov r14, rax                            # guard jcc patch off
     mov rdi, r12
     call cg_loop_enter
@@ -19390,7 +19464,7 @@ cg_try_construct:
     mov r14, -1
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     cmp rdi, -1; je .Lcs_for_body
-    call cg_emit_branch_if_false
+    call cg_emit_guard
     mov r14, rax
 .Lcs_for_body:
     mov rdi, r12
@@ -19436,15 +19510,12 @@ cg_try_construct:
 # Shared loop exit: r14 = guard jcc patch offset (or -1); patch it and the breaks to here
 .Lcs_loop_exit:
     mov qword ptr [rip + cg_rax_copy_end], -1
-    mov rax, qword ptr [rip + g_code_len]
     cmp r14, -1; je .Lcs_for_brks
-    lea rcx, [r14 + 4]
-    mov r8, rax; sub r8, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r14], r8d
+    mov rdi, r14
+    call cg_patch_guard
 .Lcs_for_brks:
     push qword ptr [rip + cg_brk_cnt]
-    mov rdi, rax
+    mov rdi, qword ptr [rip + g_code_len]
     lea rsi, [rip + cg_brk_offs]
     lea rdx, [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
