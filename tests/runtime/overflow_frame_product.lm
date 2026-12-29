@@ -1,0 +1,11 @@
+// expect-error: integer overflow
+// expect-release: integer overflow
+function product(n: i64): i64 {
+    let factor = 0;
+    unsafe { memWrite(addrOf(factor), 2); }
+    return n * factor;
+}
+
+function main() {
+    println(product(i64.MAX));
+}

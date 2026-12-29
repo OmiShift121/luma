@@ -1,0 +1,9 @@
+// expect-error: integer overflow
+// expect-release: integer overflow
+function scale(n: i64): i64 {
+    return n * (1 << 31);
+}
+
+function main() {
+    println(scale(4294967296));
+}

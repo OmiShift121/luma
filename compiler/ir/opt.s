@@ -467,7 +467,27 @@ opt_fold_prop:
     cmp edx, TOK_STAR;    je .Lfb_mul
     cmp edx, TOK_SLASH;   je .Lfb_div
     cmp edx, TOK_PERCENT; je .Lfb_mod
-    jmp .Lofp_ret
+    # A signed 64-bit shift has no overflow trap. Invalid counts must
+    # reach the runtime check instead of being masked by the host CPU.
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne .Lofp_ret
+    cmp rcx, 63; ja .Lofp_ret
+    # Smaller targets also use TY_I64 for native word expressions.
+    # Only fold shifts on backends with a 64-bit word.
+    mov r8d, dword ptr [rip + g_target]
+    cmp r8d, TARGET_X86_64; je .Lfb_shift
+    cmp r8d, TARGET_KERNEL; je .Lfb_shift
+    cmp r8d, TARGET_OBJ; je .Lfb_shift
+    cmp r8d, TARGET_MACOS_X64; je .Lfb_shift
+    cmp r8d, TARGET_WINDOWS_X64; je .Lfb_shift
+    cmp r8d, TARGET_UEFI; jne .Lofp_ret
+.Lfb_shift:
+    cmp edx, TOK_SHL; je .Lfb_shl
+    cmp edx, TOK_SHR; jne .Lofp_ret
+    sar rax, cl
+    jmp .Lfb_store
+.Lfb_shl:
+    shl rax, cl
+    jmp .Lfb_store
 .Lfb_add: add rax, rcx; jo .Lofp_ret; jmp .Lfb_store
 .Lfb_sub: sub rax, rcx; jo .Lofp_ret; jmp .Lfb_store
 .Lfb_mul: imul rax, rcx; jo .Lofp_ret; jmp .Lfb_store
