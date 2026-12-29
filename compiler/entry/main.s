@@ -1550,7 +1550,7 @@ SEC_RODATA
     .ascii "Usage: luma new <name> [--template <template>]\n\n"
     .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
     .ascii "Options:\n"
-    .asciz "    --template <template>    app (default), lib, mbr, uefi, kernel, embedded\n"
+    .asciz "    --template <template>    app (default), http, lib, mbr, uefi, kernel, embedded\n"
 
 .Lhelp_install:
     .ascii "Usage: luma install NAME[@X.Y.Z]\n"
@@ -1647,7 +1647,7 @@ SEC_RELRO
     .quad 0
 
 SEC_RODATA
-.Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|lib|mbr|uefi|kernel|embedded]\n"
+.Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|http|lib|mbr|uefi|kernel|embedded]\n"
 .Lerr_no_input: .asciz "error: no input file provided and no 'luma.toml' found in current directory\n  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'\n"
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"

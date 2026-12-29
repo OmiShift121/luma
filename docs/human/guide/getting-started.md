@@ -57,6 +57,38 @@ in `luma.toml` and build `my_app.exe`. If an older project has `target = "x86_64
 that selects Linux. Change it to `windows-x86_64` to run on Windows.
 For a single file, `luma build hello.lm` produces `a.exe` on Windows.
 
+### Start a local HTTP server
+
+From the compiler repository, use the full build from `main` to create
+a project in a new directory. The template writes the routes and pins
+the [HTTP package](https://github.com/luma-lang/library/tree/main/network/http)
+in `luma.toml`. Creating the project works offline. The first install
+needs Git and a network connection.
+
+```sh
+./build/luma new api --template http
+cd api
+../build/luma install
+../build/luma test
+../build/luma run
+```
+
+In a second terminal, try the three routes.
+
+```sh
+curl http://127.0.0.1:8080/
+curl http://127.0.0.1:8080/health
+curl --data 'Hello' http://127.0.0.1:8080/echo
+```
+
+Stop the server with Ctrl+C. Change the port or add routes in `src/main.lm`
+and run it again. The server handles one connection at a time on loopback.
+Commit `luma.toml` and `luma.lock` so others can run `luma install --locked`.
+
+On the 0.10.11 release, use `luma new api`, enter `api` and run
+`luma install http`. Copy the [example handler](https://github.com/luma-lang/library/tree/main/network/http#try-it)
+into `src/main.lm` and start it with `luma run`.
+
 ### Share a library between projects
 
 The full compiler supports local packages. From `my_app` in the example above, create a library next to the app and register it.

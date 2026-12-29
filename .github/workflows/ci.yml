@@ -61,6 +61,9 @@ jobs:
           python3 examples/healthcheck/build_targets.py --luma ./build/luma
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target linux-arm64 --runner qemu-aarch64
 
+      - name: Install the HTTP template dependency and test its routes
+        run: timeout 120s python3 tests/cli/http_template.py ./build/luma --live
+
       - name: Install the locked SQLite package and test Healthcheck history
         run: timeout 120s python3 examples/healthcheck/tests/history.py ./build/luma
 

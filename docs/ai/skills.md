@@ -9,7 +9,7 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
   ```
 - **Project**: Use Cargo-style project mode:
   ```bash
-  luma new my_project [--template app|lib|mbr|uefi|kernel|embedded]
+  luma new my_project [--template app|http|lib|mbr|uefi|kernel|embedded]
   luma build [--release] [--no-overflow-checks] [--lib] [--target x86_64|linux-arm64|linux-arm32|linux-x86|riscv64|riscv32|arm-cortex-m|pico|macos-arm64|macos-x86_64|windows-x86_64|windows-x86|windows-arm64|windows-arm32|obj|linux-kernel|uefi|uefi-arm64|mbr] [--single-core] [-l<lib>] [-L<dir>] [--link <file>]
   luma run
   luma check
@@ -18,7 +18,7 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
   luma fmt --stdin
   luma lsp
   ```
-  All 6 project templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` emits RP2040 UF2 firmware).
+  With the full compiler on `main`, `--template http` creates a local server. Run `luma install` in the project before building it. The `embedded` template emits RP2040 UF2 firmware.
 
 With the full compiler, run `luma install --path ../geometry` inside the consuming project to add a local dependency. Install a catalog package with `luma install sqlite` or `luma install sqlite@0.1.0`. For a Git repository, use `luma install --git URL` with one of `--tag TAG`, `--branch BRANCH` or `--rev FULL_COMMIT` and an optional `--subdir DIR`. Commit the manifest and lockfile. Use `luma install --locked` before a CI build.
 
