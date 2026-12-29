@@ -20,6 +20,8 @@ def main():
             for static in (False, True):
                 output = root / f"{libc}-{static}"
                 flags = ["--static"] if static else []
+                if not static and libc == "glibc":
+                    flags.append("--sysroot=/")
                 if static and libc == "glibc" and args.glibc_static_dir:
                     flags.append(f"-L{args.glibc_static_dir.resolve()}")
                 subprocess.run([compiler, "build", program, "--release", "--libc", libc,

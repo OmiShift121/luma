@@ -4,9 +4,9 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.11 keeps package imports separate from native symbols when linking Linux x86-64 programs. [Healthcheck](../../examples/healthcheck/) publishes a local HTTP report and can archive samples in SQLite. The next [Linux service milestone](../../TODO.md#a-linux-service) covers blocked I/O and longer load tests.
+The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops, multi-target builds and native linking. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
 
-The [desktop chat example](../../examples/chat/live/) uses the WebSocket, JSON and SQLite packages. Its optional database mode retries unconfirmed sends by ID and restores the last 100 messages. History pagination and limits for slow receivers are still open.
+The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and SQLite packages. A saved room retries unconfirmed sends, pages through cached history and writes through a bounded worker queue. The [Discord feature map](../../examples/chat/discord.md) describes the separate requirements for a Discord integration.
 
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
@@ -121,7 +121,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.11)
+## 2. Status (as of v0.10.12)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -188,7 +188,9 @@ flowchart LR
     Q --> R["v0.10.9 Library catalog, tags and branches (done)"]
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
     S --> T["v0.10.11 Native symbol visibility (done)"]
-    T --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    T --> U["v0.10.12 Checked loops and native builds (in review)"]
+    U --> V["v0.11.0 Linux service"]
+    V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -212,10 +214,11 @@ flowchart LR
 | **[v0.10.5 Socket buffers and concurrent HTTP](../releases/v0.10.5.md)** released | Binary socket reads, a Linux health check server and optional polling for TCP bursts |
 | **[v0.10.6 TCP polling and split writes](../releases/v0.10.6.md)** released | Less CPU time between bursts, shorter receive code and TCP coalescing for two writes before close |
 | **[v0.10.7 HTTP health checks and vector arguments](../releases/v0.10.7.md)** released | Earlier replies for ready requests, shared TCP close handling and correct vector lengths in x86_64 calls |
+| **[v0.10.8 Git packages](../releases/v0.10.8.md)** | Pinned commits, package directories, lockfiles and offline verification |
 | **[v0.10.9 Package selection](../releases/v0.10.9.md)** | Catalog names, exact versions, Git tags and branches resolve to pinned commits |
 | **[v0.10.10 Temporary strings](../releases/v0.10.10.md)** | Nested loop cleanup, scalar helpers and continuous Healthcheck monitoring |
 | **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
-| **[v0.10.8 Git packages](../releases/v0.10.8.md)** | Pinned commits, package directories, lockfiles and offline verification |
+| **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** in review | Checked arithmetic, desktop targets, native linking and kernel tests |
 
 ## 4. Target architectures
 
@@ -226,7 +229,7 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | Target | Word size | Output | Priority |
 | :--- | :--- | :--- | :--- |
 | x86_64 Linux | 64 | ELF64 (exec & `.o`) | ✅ done |
-| x86_64 Linux kernel | 64 | ELF64 `.o` (`linux-kernel`) | Object output available. [Module and kernel builds](../../TODO.md#linux-kernel-and-standalone-os) are planned. |
+| x86_64 Linux kernel | 64 | ELF64 `.o` (`linux-kernel`) | [Built-in component and external module](../../examples/linux_component/) tested on Linux 6.12.80 in QEMU. |
 | AArch64 (ARM64) Linux | 64 | ELF64 (`linux-arm64`) | ✅ done |
 | macOS ARM64 & x86_64 | 64 | Signed Mach-O 64-bit | ✅ done |
 | Windows x86_64 | 64 | PE32+ Console (`.exe`, `kernel32.dll` + `ws2_32.dll` IAT) | ✅ done |
