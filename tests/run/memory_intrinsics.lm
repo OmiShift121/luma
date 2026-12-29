@@ -1,0 +1,59 @@
+// Six parameters and four live loads exercise the high-register leaf pool.
+// Keep the addresses unaligned and the values wider than their stores.
+unsafe function widths(p: i64, a: i64, b: i64, c: i64, d: i64, step: i64): i64 {
+    memWrite8(p + 1, a);
+    memWrite16(p + 3, b);
+    memWrite32(p + 7, c);
+    memWrite(p + 13, d);
+    const x = memRead8(p + 1) as i64;
+    const y = memRead16(p + 3) as i64;
+    const z = memRead32(p + 7) as i64;
+    const w = memRead(p + 13);
+    memWrite(p + 24, x + y + z + w);
+    memWrite8(p + 23, step);
+    memWrite8(p + 40, x);
+    memWrite16(p + 41, y);
+    memWrite32(p + 43, z);
+    return x + 3*y + 5*z + 7*w + step + a + b + c + d;
+}
+
+// A trace digit records each evaluation without using the console.
+unsafe function mark(trace: i64, digit: i64, value: i64): i64 {
+    memWrite(trace, memRead(trace)*10 + digit);
+    return value;
+}
+
+unsafe function nested(p: i64, trace: i64, seed: i64): i64 {
+    const saved = memRead(p);
+    memWrite8(mark(trace, 1, p + 1), mark(trace, 2, seed + 1));
+    memWrite16(mark(trace, 3, p + 3), mark(trace, 4, seed + 2));
+    memWrite32(mark(trace, 5, p + 7), mark(trace, 6, seed + 3));
+    memWrite(mark(trace, 7, p + 13), mark(trace, 9, memRead32(mark(trace, 8, p + 7)) as i64));
+    return saved + seed + memRead(p + 13);
+}
+
+function main() {
+    let area = [0; 6];
+    unsafe {
+        const p = addrOf(area[0]);
+        assert(widths(p, 0, 0, 0, 0, 0) == 0);
+        const a = 0x1FE;
+        const b = 0x1FEDC;
+        const c = 0x1FEDCBA98;
+        const d = -0x123456789;
+        const total = widths(p, a, b, c, d, 17);
+        assert(total == 0xFE + 3*0xFEDC + 5*0xFEDCBA98 + 7*d + 17 + a + b + c + d);
+        assert(memRead(p + 24) == 0xFE + 0xFEDC + 0xFEDCBA98 + d);
+        assert(memRead8(p + 23) == 17);
+        assert(memRead8(p + 40) == 0xFE && memRead16(p + 41) == 0xFEDC);
+        assert(memRead32(p + 43) == 0xFEDCBA98 && memRead8(p + 47) == 0);
+        assert(memRead8(p) == 0 && memRead8(p + 2) == 0 && memRead16(p + 5) == 0);
+        assert(memRead16(p + 11) == 0 && memRead16(p + 21) == 0);
+        memWrite(p, 9);
+        assert(nested(p, p + 32, 100) == 212);
+        assert(memRead(p + 32) == 123456789);
+        assert(memRead8(p + 1) == 101 && memRead16(p + 3) == 102);
+        assert(memRead32(p + 7) == 103 && memRead(p + 13) == 103);
+    }
+    println("memory intrinsics ok");
+}

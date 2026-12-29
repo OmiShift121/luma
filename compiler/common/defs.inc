@@ -460,7 +460,7 @@
 .equ FN_OFF_VMETA,          48   # u32: index of this function's entries in g_var_meta
 .equ FN_OFF_CALLED,         52
 .equ FN_OFF_NVARS,          56   # u16: total unique var_ids in function
-.equ FN_OFF_IS_LEAF,        58   # u8:  1 if zero NODE_CALLs in body
+.equ FN_OFF_IS_LEAF,        58   # u8:  x86-64 leaf register allocation is allowed
 .equ FN_OFF_TRE_KIND,       59   # u8:  0=none, 1=direct tail rec, 2=additive tail rec
 .equ FN_OFF_IS_PURE,        60   # u8:  1 if side-effect-free (safe for parallel loops)
 .equ FN_OFF_LOOP_CTX,       61   # u8:  1 if (transitively) called repeatedly (from a loop or recursion)

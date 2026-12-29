@@ -1,0 +1,13 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function 'add'
+function add(seed: i64): i64 {
+    let delta = 0;
+    unsafe { memWrite(addrOf(delta), 1); }
+    let total = seed;
+    total += delta;
+    return total;
+}
+
+function main() {
+    println(add(i64.MAX));
+}

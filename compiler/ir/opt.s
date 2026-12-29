@@ -718,6 +718,12 @@ opt_analyze_fn:
     jmp .Loaf_ret
 
 .Loaf_call:
+    # The x86-64 register allocator treats inline memory accesses as leaf
+    # operations. Walk their arguments anyway, as they may contain calls.
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    sub eax, BUILTIN_MEM_READ
+    cmp eax, BUILTIN_MEM_WRITE32 - BUILTIN_MEM_READ
+    jbe .Loaf_list_a
     inc qword ptr [rip + opt_call_cnt]
 .Loaf_list_a:
     mov rbx, qword ptr [r12 + NODE_OFF_A]

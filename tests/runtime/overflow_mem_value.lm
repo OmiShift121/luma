@@ -1,0 +1,10 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function 'store'
+unsafe function store(p: i64) {
+    memWrite8(p, memRead(p) + 1);
+}
+
+function main() {
+    let value = i64.MAX;
+    unsafe { store(addrOf(value)); }
+}

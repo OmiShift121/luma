@@ -1,0 +1,44 @@
+// Stack variables cross the x86-64 signed byte displacement boundary.
+// Each condition mutates its source even when it returns false.
+unsafe function step(p: i64, flag: i64): bool {
+    memWrite(p, memRead(p) + 5);
+    return flag == 1;
+}
+
+function choose(flag: i64, seed: i64): i64 {
+    let words = [0; 14];
+    let first = seed;
+    let second = 0x123456789;
+    let third = -12;
+    let best = 2;
+    unsafe {
+        memWrite(addrOf(words[13]), 70);
+        if (step(addrOf(first), flag)) { best = first; }
+        if (step(addrOf(second), flag - 1)) { best = second; }
+        if (step(addrOf(third), flag - 2)) { best = third; }
+    }
+    if (flag == 4) { best = seed; }
+    return best * 100 + first + second - 0x123456789 + third + words[13];
+}
+
+// Taking the address keeps delta in a stack slot for both operations.
+function adjust(seed: i64): i64 {
+    let delta = 7;
+    let total = seed;
+    unsafe {
+        if (step(addrOf(delta), 1)) { total += delta; }
+    }
+    if (total > delta) { total -= delta; }
+    return total;
+}
+
+function main() {
+    assert(adjust(-3) == 9);
+    assert(adjust(11) == 11);
+    assert(choose(0, 13) == 286);
+    assert(choose(1, 10) == 1583);
+    assert(choose(2, 1) == (0x123456789 + 5) * 100 + 74);
+    assert(choose(3, 2) == -625);
+    assert(choose(4, 1) == 174);
+    println("conditional copies ok");
+}

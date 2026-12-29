@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 2, length 2) at
+// expect-release: index out of bounds (index 2, length 2) in function 'check'
+unsafe function check(p: i64) {
+    let items = [15, 9];
+    const bad = memRead(p);
+    let index = 0;
+    if (bad > 0) { index = bad; }
+    println(items[index]);
+}
+
+function main() {
+    let index = 2;
+    unsafe { check(addrOf(index)); }
+}
