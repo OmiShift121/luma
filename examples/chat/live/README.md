@@ -1,7 +1,7 @@
 # Chat over a local WebSocket
 
 Open two GTK windows and send messages through a Luma server. There
-is one room with eight seats. Each window shows the last 100 messages.
+is one room with eight seats. Each window starts with the last 100 messages.
 Choose a temporary room or save messages in SQLite.
 
 Use this example with trusted local peers. Anyone on the machine can
@@ -47,10 +47,43 @@ server's copy. **Saved** means the server committed the message to
 SQLite. It says nothing about whether someone else read it.
 
 Stop the server with Ctrl+C, then start it again with the same database.
-The windows reconnect and reload the latest 100 messages. SQLite
-retains older messages and their IDs until you remove the database.
-The server reads and writes synchronously, so a slow disk can stall
-the room.
+The windows reconnect and reload the latest 100 messages. The server
+reads the latest 1,000 messages into memory at startup. SQLite writes
+are synchronous, so a slow disk can still stall the room.
+
+## Read older messages and correct a post
+
+In a saved room, use **Older** (Alt+O) to go back another 100 messages.
+New posts increase the unread count beside **Latest** (Alt+L) without
+moving the page. Return to Latest to clear the count and follow the room.
+The server tracks each window's position across new posts. Messages
+outside the 1,000-message cache are unavailable through the window.
+
+To correct your last saved post, type the replacement in the composer
+and click **Replace last**. Pressing Enter sends a new message instead.
+Click **Delete last**, then **Confirm delete** to replace its contents
+with a deletion marker. Both changes appear in place in other windows.
+Only the connection that created a post can change it, and only while
+the post remains in the cache. Reconnecting loses edit rights, even if
+you get the same seat. A retry can recover a receipt without restoring
+those rights. Check the transcript after an interrupted edit or deletion.
+
+## Limit stored history
+
+By default, the database keeps all rows and their IDs. To opt into
+automatic removal of older rows, choose a limit from 100 to 10,000.
+For example, to keep 500 messages in a new database, run
+
+```sh
+./build/release/chat-live server 9141 --db recent.db --keep 500
+```
+
+**Back up existing data first.** The first successful new post trims
+the database to the requested count. Subsequent inserts and removals
+commit together. Use the flag on each restart. The limit counts rows,
+including deletion markers. SQLite can reuse free pages without shrinking
+the database file. An evicted ID can be used again, so a very late retry
+can create a new post after eviction.
 
 ## Run a temporary room
 
@@ -99,7 +132,27 @@ The server accepts up to 2,048 UTF-8 bytes of single-line text. Both the
 input frame and the encoded broadcast must fit in 4,096 bytes. Malformed
 frames and database errors close the connection without acknowledging
 a write. The client retries every 1.5 seconds while the window stays open.
-The replay limit does not bound the outgoing queue for slow clients.
+
+Each peer has an [outgoing queue](src/outgoing.lm) of up to 256 frames.
+The server drains at most eight at once when the output stream is
+writable. It closes the connection on overflow or after 100 consecutive
+blocked checks, about two seconds. The limit covers application frames.
+The socket and libsoup maintain their own buffers.
+
+### Saved room protocol
+
+Send `{"type":"older"}` or `{"type":"latest"}` to fetch a page. The
+server echoes the page type, sends up to 100 ordered message frames
+and ends with `done` or `oldest`. An empty older page produces only
+`oldest` and leaves the current view intact.
+
+To update a cached message from its original connection, send
+`{"type":"edit","id":"example-1","text":"Good evening"}` or
+`{"type":"delete","id":"example-1"}`. The server broadcasts `edited`
+or `deleted` with the original sequence and ID. A deletion keeps a
+tombstone so the ID cannot be replayed during retention. The original
+body is removed from the row. A different connection, missing message
+or second deletion gets a private `denied` response.
 
 ## Run the tests
 
@@ -111,6 +164,7 @@ xvfb-run -a python3 tests/peers.py build/release/chat-live
 
 The tests use temporary databases and ports. They cover both protocols,
 two GTK windows, Thai and Japanese text, emoji, a dropped receipt,
-a locked database, restarts and ordered replay. On Linux they also
+a locked database, restarts, ordered replay, retention, unread counts,
+edits, deletion, reused seats and a slow reader. On Linux they also
 sample server memory every 500 messages after warmup. The 3,000-message
 run fails if the samples span 4 MiB or more.
