@@ -5235,8 +5235,16 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_MATH_SQRT;      je .Lsbm_unary
     cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
     cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
+    cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lsbn_wait
+    cmp ebx, BUILTIN_NET_SEND_BYTES; je .Lsbn_send_bytes
+    cmp ebx, BUILTIN_NET_COPY_BYTES; je .Lsbn_copy_bytes
+    cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lsbn_find_hdr
+    cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lsbn_udp_recv_from
+    cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lsbn_udp_send_bytes
+    cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lsbn_read_u32be
+    cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lsbn_write_u32be
     cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
     cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
@@ -5306,6 +5314,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
     cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
+    cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_now_ms
     cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
     cmp ebx, BUILTIN_OS_CWD;         je .Lsbo_cwd
     cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
@@ -5408,6 +5417,172 @@ sema_cache_loop_len:
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lsbf_mut_bytes
+
+# net.sendBytes(fd: i64, buf: readonly u8[], len: i64): i64
+.Lsbn_send_bytes:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.copyBytes(dst: u8[], dstOff: i64, src: readonly u8[], len: i64): i64
+.Lsbn_copy_bytes:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 4; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.findHeaderEnd(buf: readonly u8[], start: i64, limit: i64): i64
+.Lsbn_find_hdr:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.udpRecvFrom(fd: i64, buf: u8[], peer: u8[]): i64
+.Lsbn_udp_recv_from:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.udpSendToBytes(fd: i64, buf: readonly u8[], len: i64, peer: readonly u8[]): i64
+.Lsbn_udp_send_bytes:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 4; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.readU32BE(buf: readonly u8[], off: i64): i64
+.Lsbn_read_u32be:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.writeU32BE(buf: u8[], off: i64, val: i64): void
+.Lsbn_write_u32be:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_VOID
+    jmp .Lse_ret
 
 # (a: i64, b: i64) -> i64
 .Lsbs_i64_2:
@@ -9970,14 +10145,22 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Lbi_ok:            .asciz "ok"
 .Lbi_err:           .asciz "err"
 .Lbi_net_tl:        .asciz "tcpListen"
+.Lbi_net_tlr:       .asciz "tcpListenReuse"
 .Lbi_net_ta:        .asciz "tcpAccept"
 .Lbi_net_tc:        .asciz "tcpConnect"
 .Lbi_net_sn:        .asciz "send"
+.Lbi_net_snb2:      .asciz "sendBytes"
+.Lbi_net_cpb:       .asciz "copyBytes"
+.Lbi_net_fhdr:      .asciz "findHeaderEnd"
+.Lbi_net_ru32:      .asciz "readU32BE"
+.Lbi_net_wu32:      .asciz "writeU32BE"
 .Lbi_net_rv:        .asciz "recv"
 .Lbi_net_cl:        .asciz "close"
 .Lbi_net_ub:        .asciz "udpBind"
 .Lbi_net_us:        .asciz "udpSendTo"
 .Lbi_net_ur:        .asciz "udpRecv"
+.Lbi_net_urf:       .asciz "udpRecvFrom"
+.Lbi_net_usb:       .asciz "udpSendToBytes"
 .Lbi_net_rvb:       .asciz "recvBytes"
 .Lbi_net_wait:      .asciz "waitReadable"
 .Lbi_mem_read:      .asciz "memRead"
@@ -10005,15 +10188,23 @@ SEC_RELRO
     .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
+    .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
     .quad .Lbi_net_ta;       .long BUILTIN_NET_TCP_ACCEPT, 0
     .quad .Lbi_net_tc;       .long BUILTIN_NET_TCP_CONNECT,0
     .quad .Lbi_net_sn;       .long BUILTIN_NET_SEND,       0
+    .quad .Lbi_net_snb2;     .long BUILTIN_NET_SEND_BYTES, 0
+    .quad .Lbi_net_cpb;      .long BUILTIN_NET_COPY_BYTES, 0
+    .quad .Lbi_net_fhdr;     .long BUILTIN_NET_FIND_HDR,   0
+    .quad .Lbi_net_ru32;     .long BUILTIN_NET_READ_U32BE, 0
+    .quad .Lbi_net_wu32;     .long BUILTIN_NET_WRITE_U32BE, 0
     .quad .Lbi_net_rv;       .long BUILTIN_NET_RECV,       0
     .quad .Lbi_net_rvb;      .long BUILTIN_NET_RECV_BYTES, 0
     .quad .Lbi_net_cl;       .long BUILTIN_NET_CLOSE,      0
     .quad .Lbi_net_ub;       .long BUILTIN_NET_UDP_BIND,   0
     .quad .Lbi_net_us;       .long BUILTIN_NET_UDP_SENDTO, 0
     .quad .Lbi_net_ur;       .long BUILTIN_NET_UDP_RECV,   0
+    .quad .Lbi_net_urf;      .long BUILTIN_NET_UDP_RECV_FROM, 0
+    .quad .Lbi_net_usb;      .long BUILTIN_NET_UDP_SEND_BYTES, 0
     .quad .Lbi_net_wait;     .long BUILTIN_NET_WAIT,       0
     .quad .Lbi_net_snb;      .long BUILTIN_NET_SET_NONBLOCK, 0
     .quad .Lbi_net_epc;      .long BUILTIN_NET_EPOLL_CREATE, 0
@@ -10066,6 +10257,7 @@ SEC_RELRO
     .quad .Lbi_os_nm;        .long BUILTIN_OS_NOW_MS,      0
     .quad .Lbi_os_ex;        .long BUILTIN_OS_EXIT,        0
     .quad .Lbi_os_pd;        .long BUILTIN_OS_PID,         0
+    .quad .Lbi_os_fk;        .long BUILTIN_OS_FORK,        0
     .quad .Lbi_os_sl;        .long BUILTIN_OS_SLEEP_MS,    0
     .quad .Lbi_os_cw;        .long BUILTIN_OS_CWD,         0
     .quad .Lbi_os_cd;        .long BUILTIN_OS_CHDIR,       0
@@ -10404,6 +10596,7 @@ SEC_RODATA
 .Lbi_os_nm:          .asciz "nowMs"
 .Lbi_os_ex:          .asciz "exit"
 .Lbi_os_pd:          .asciz "pid"
+.Lbi_os_fk:          .asciz "fork"
 .Lbi_os_sl:          .asciz "sleepMs"
 .Lbi_os_cw:          .asciz "cwd"
 .Lbi_os_cd:          .asciz "chdir"

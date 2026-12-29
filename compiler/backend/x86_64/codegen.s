@@ -14363,11 +14363,27 @@ x86_64_codegen:
     call emit_bytes
 22:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
-    jz 23f
+    jz 221f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_NET_EPOLL * 8], rax
     lea rdi, [rip + .Lrt_net_epoll_start]
     mov esi, .Lrt_net_epoll_end - .Lrt_net_epoll_start
+    call emit_bytes
+221:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_COPY_BYTES
+    jz 222f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_COPY_BYTES * 8], rax
+    lea rdi, [rip + .Lrt_net_copy_start]
+    mov esi, .Lrt_net_copy_end - .Lrt_net_copy_start
+    call emit_bytes
+222:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_FIND_HDR
+    jz 23f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_FIND_HDR * 8], rax
+    lea rdi, [rip + .Lrt_net_fhdr_start]
+    mov esi, .Lrt_net_fhdr_end - .Lrt_net_fhdr_start
     call emit_bytes
 23:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
@@ -22120,6 +22136,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_MEM_WRITE32; je .Lcc_mem_write32
     cmp ebx, BUILTIN_STR_EQ;      je .Lcc_str_eq
     cmp ebx, BUILTIN_NET_TCP_LISTEN;  je .Lcc_net_listen
+    cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lcc_net_listen_reuse
     cmp ebx, BUILTIN_NET_WAIT;        je .Lcc_net_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT;  je .Lcc_net_accept
     cmp ebx, BUILTIN_NET_TCP_CONNECT; je .Lcc_net_connect
@@ -22135,6 +22152,13 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_FS_REMOVE;       je .Lcc_fs_remove
     cmp ebx, BUILTIN_FS_READ_LINE;    je .Lcc_fs_read_line
     cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lcc_fs_read_bytes
+    cmp ebx, BUILTIN_NET_SEND_BYTES; je .Lcc_fs_write_bytes
+    cmp ebx, BUILTIN_NET_COPY_BYTES; je .Lcc_net_copy_bytes
+    cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lcc_net_find_hdr
+    cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lcc_net_udp_recv_from
+    cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lcc_net_udp_send_bytes
+    cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lcc_net_read_u32be
+    cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lcc_net_write_u32be
     cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lcc_fs_read_bytes
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lcc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lcc_fs_write_exec
@@ -23415,6 +23439,10 @@ cg_known_binding_len:
     mov r14d, HELPER_NET_TCP_LISTEN
     mov r15d, HBIT_NET_TCP_LISTEN
     jmp .Lcc_net_lb_common
+.Lcc_net_listen_reuse:
+    mov r14d, HELPER_NET_TCP_LISTEN
+    mov r15d, HBIT_NET_TCP_LISTEN
+    jmp .Lcc_net_lb_common
 .Lcc_net_udp_bind:
     mov r14d, HELPER_NET_UDP_BIND
     mov r15d, HBIT_NET_UDP_BIND
@@ -23424,7 +23452,11 @@ cg_known_binding_len:
     # 1-arg: (port) -> rdi = port, rsi = 0 (0.0.0.0)
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
-    mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8                              # xor esi, esi
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
+    jne 1f
+    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xCF; call emit_u8
+    mov edi, 0x10000; call emit_u32
+1:  mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8                              # xor esi, esi
     mov edi, r14d; mov esi, r15d; call emit_call_helper
     jmp .Lce_ret
 .Lcc_net_lb_2arg:
@@ -23438,7 +23470,11 @@ cg_known_binding_len:
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax (port)
-    mov edi, 0x5E; call emit_u8                     # pop rsi (ip_net)
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
+    jne 1f
+    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xCF; call emit_u8
+    mov edi, 0x10000; call emit_u32
+1:  mov edi, 0x5E; call emit_u8                     # pop rsi (ip_net)
     mov edi, r14d; mov esi, r15d; call emit_call_helper
     jmp .Lce_ret
 
@@ -23594,8 +23630,145 @@ cg_known_binding_len:
     mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8; mov edi, 0x42; call emit_u8; mov edi, 0xD0; call emit_u8
     mov edi, 0x5E; call emit_u8
     mov edi, 0x5F; call emit_u8
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_SEND_BYTES
+    je .Lcc_net_send_bytes
     mov edi, 0xB9; call emit_u8; mov edi, r15d; call emit_u32
     mov edi, HELPER_FS_RAW_IO; xor esi, esi; call emit_call_helper
+    jmp .Lce_ret
+
+.Lcc_net_send_bytes:
+    lea rdi, [rip + .Llin_snb]
+    mov esi, .Llin_snb_end - .Llin_snb
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+    lea rdi, [rip + .Lmac_snb]
+    mov esi, .Lmac_snb_end - .Lmac_snb
+2:  call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_copy_bytes:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf      # push dst_ptr, dst_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push dstOff
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push src_ptr, src_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov r9, rax (len)
+    mov edi, 0x41; call emit_u8; mov edi, 0x58; call emit_u8                              # pop r8 (src_cap)
+    mov edi, 0x59; call emit_u8                                                           # pop rcx (src_ptr)
+    mov edi, 0x5A; call emit_u8                                                           # pop rdx (dstOff)
+    mov edi, 0x5E; call emit_u8                                                           # pop rsi (dst_cap)
+    mov edi, 0x5F; call emit_u8                                                           # pop rdi (dst_ptr)
+    mov edi, HELPER_NET_COPY_BYTES; mov esi, HBIT2_NET_COPY_BYTES; call emit_call_helper2
+    jmp .Lce_ret
+
+.Lcc_net_find_hdr:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push start
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax (limit)
+    mov edi, 0x5A; call emit_u8                                                           # pop rdx (start)
+    mov edi, 0x5E; call emit_u8                                                           # pop rsi (buf_cap)
+    mov edi, 0x5F; call emit_u8                                                           # pop rdi (buf_ptr)
+    mov edi, HELPER_NET_FIND_HDR; mov esi, HBIT2_NET_FIND_HDR; call emit_call_helper2
+    jmp .Lce_ret
+
+.Lcc_net_udp_recv_from:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push fd
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call .Lcc_push_u8buf                    # push peer_ptr, peer_cap
+    mov edi, 0x41; call emit_u8; mov edi, 0x59; call emit_u8 # pop r9 (peer_cap)
+    mov edi, 0x41; call emit_u8; mov edi, 0x58; call emit_u8 # pop r8 (peer_ptr)
+    mov edi, 0x5A; call emit_u8             # pop rdx (buf_cap)
+    mov edi, 0x5E; call emit_u8             # pop rsi (buf_ptr)
+    mov edi, 0x5F; call emit_u8             # pop rdi (fd)
+    lea rdi, [rip + .Llin_urf]
+    mov esi, .Llin_urf_end - .Llin_urf
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+    lea rdi, [rip + .Lmac_urf]
+    mov esi, .Lmac_urf_end - .Lmac_urf
+2:  call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_udp_send_bytes:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push fd
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push req_len
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call .Lcc_push_u8buf                    # push peer_ptr, peer_cap
+    mov edi, 0x41; call emit_u8; mov edi, 0x59; call emit_u8 # pop r9 (peer_cap)
+    mov edi, 0x41; call emit_u8; mov edi, 0x58; call emit_u8 # pop r8 (peer_ptr)
+    mov edi, 0x58; call emit_u8             # pop rax (req_len)
+    mov edi, 0x5A; call emit_u8             # pop rdx (buf_cap)
+    mov edi, 0x5E; call emit_u8             # pop rsi (buf_ptr)
+    mov edi, 0x5F; call emit_u8             # pop rdi (fd)
+    lea rdi, [rip + .Llin_usb]
+    mov esi, .Llin_usb_end - .Llin_usb
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 2f
+    lea rdi, [rip + .Lmac_usb]
+    mov esi, .Lmac_usb_end - .Lmac_usb
+2:  call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_read_u32be:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax (off)
+    mov edi, 0x5E; call emit_u8 # pop rsi (cap)
+    mov edi, 0x5F; call emit_u8 # pop rdi (ptr)
+    lea rdi, [rip + .Lx64_ru32be]
+    mov esi, .Lx64_ru32be_end - .Lx64_ru32be
+    call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_write_u32be:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8 # push off
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax (val)
+    mov edi, 0x5A; call emit_u8 # pop rdx (off)
+    mov edi, 0x5E; call emit_u8 # pop rsi (cap)
+    mov edi, 0x5F; call emit_u8 # pop rdi (ptr)
+    lea rdi, [rip + .Lx64_wu32be]
+    mov esi, .Lx64_wu32be_end - .Lx64_wu32be
+    call emit_bytes
     jmp .Lce_ret
 
 .Lcc_push_u8buf:
@@ -29059,11 +29232,11 @@ win64_split_args:
     push rbx
     push r12
     push r13
-    sub rsp, 784                            # 64 * 12 = 768 bytes + align
+    sub rsp, 3088                           # 256 * 12 = 3072 bytes + align
     mov r12, rdx                            # out_fds_ptr
     cmp rcx, 0; jle .Lne_w_zero
-    cmp rcx, 64; jbe 3f
-    mov ecx, 64
+    cmp rcx, 256; jbe 3f
+    mov ecx, 256
 3:  mov rbx, rcx                            # maxevents
     mov r13, r8                             # timeout_ms
 4:  mov rdi, rsi                            # epfd (keep rsi across EINTR retry)
@@ -29086,12 +29259,81 @@ win64_split_args:
 .Lne_w_zero:
     xor eax, eax
 .Lne_w_ret:
-    add rsp, 784
+    add rsp, 3088
     pop r13
     pop r12
     pop rbx
     ret
 .Lrt_net_epoll_end:
+
+# --- x86_64 Safe Fast Byte Copy ---
+# HELPER_NET_COPY_BYTES(rdi=dst_ptr, rsi=dst_cap, rdx=dstOff, rcx=src_ptr, r8=src_cap, r9=len) -> rax=dstOff+copied
+.Lrt_net_copy_start:
+    mov rax, rdx
+    test rdx, rdx; js 9f
+    cmp rdx, rsi; jge 9f
+    test r9, r9; jle 9f
+    sub rsi, rdx                            # avail = dst_cap - dstOff
+    cmp r9, rsi; cmova r9, rsi
+    cmp r9, r8; cmova r9, r8
+    add rax, r9                             # ret_val = dstOff + len
+    add rdi, rdx                            # dst += dstOff
+    mov rsi, rcx                            # src
+    mov rcx, r9                             # count
+    cld
+    rep movsb
+9:  ret
+.Lrt_net_copy_end:
+
+# --- x86_64 SSE2 16-Byte SIMD "\r\n\r\n" Scanner ---
+# HELPER_NET_FIND_HDR(rdi=buf_ptr, rsi=buf_cap, rdx=start, rcx=limit) -> rax=end_idx or 0
+.Lrt_net_fhdr_start:
+    xor r8d, r8d
+    test rdx, rdx; cmovs rdx, r8
+    cmp rcx, rsi; cmova rcx, rsi
+    mov r9, rcx; sub r9, rdx
+    cmp r9, 4; jl .Lfh_none
+    lea r8, [rdi + rcx]                     # end
+    lea r9, [rdi + rdx + 3]                 # p = buf + start + 3
+    mov eax, 0x0A0A0A0A
+    movd xmm2, eax
+    pshufd xmm2, xmm2, 0
+    mov r10d, 0x0A0D0A0D
+.Lfh_vec:
+    lea r11, [r9 + 16]
+    cmp r11, r8; ja .Lfh_sc
+    movdqu xmm0, xmmword ptr [r9]
+    pcmpeqb xmm0, xmm2
+    pmovmskb eax, xmm0
+    test eax, eax; jz .Lfh_n16
+.Lfh_hit:
+    bsf ecx, eax
+    cmp dword ptr [r9 + rcx - 3], r10d
+    je .Lfh_found_v
+    btr eax, ecx
+    jnz .Lfh_hit
+.Lfh_n16:
+    add r9, 16
+    jmp .Lfh_vec
+.Lfh_sc:
+    cmp r9, r8; jae .Lfh_none
+    cmp byte ptr [r9], 10; jne .Lfh_sc_n
+    cmp dword ptr [r9 - 3], r10d; je .Lfh_found_s
+.Lfh_sc_n:
+    inc r9
+    jmp .Lfh_sc
+.Lfh_found_v:
+    lea rax, [r9 + rcx + 1]
+    sub rax, rdi
+    ret
+.Lfh_found_s:
+    lea rax, [r9 + 1]
+    sub rax, rdi
+    ret
+.Lfh_none:
+    xor eax, eax
+    ret
+.Lrt_net_fhdr_end:
 
 # --- Linux x86_64 Zero-Libc Concurrency Helper ("sync": Threads, Atomics, Futex Mutex, Bounded MPMC Channel) ---
 # HELPER_SYNC_OP(edi=op, rsi=a1, rdx=a2, rcx=a3) -> rax
@@ -32393,6 +32635,78 @@ win64_split_args:
 X64_RECV_BYTES lin, 0
 X64_RECV_BYTES mac, 1
 
+.macro X64_SEND_BYTES prefix, mac
+.L\prefix\()_snb:
+    xor eax, eax
+    test rdx, rdx; jz 1f
+    dec rax
+    cmp rdi, 0x7fffffff; ja 1f
+    .if \mac
+        X64_NET_SYS 1, 4, 4                 # write(fd, ptr, len)
+    .else
+        mov r10d, 0x4000                    # MSG_NOSIGNAL
+        xor r8d, r8d
+        xor r9d, r9d
+        X64_NET_SYS 0, 44, 4                # sendto(fd, ptr, len, MSG_NOSIGNAL, NULL, 0)
+    .endif
+1:
+.L\prefix\()_snb_end:
+.endm
+X64_SEND_BYTES lin, 0
+X64_SEND_BYTES mac, 1
+
+.macro X64_UDP_RAW prefix, mac
+.L\prefix\()_urf:
+    mov rax, -1
+    cmp r9, 16; jb 1f
+    sub rsp, 16
+    mov dword ptr [rsp], 16
+    xor r10d, r10d
+    mov r9, rsp
+    X64_NET_SYS \mac, 45, 29
+    add rsp, 16
+1:
+.L\prefix\()_urf_end:
+
+.L\prefix\()_usb:
+    cmp r9, 16; jae 2f
+    mov rax, -1
+    jmp 3f
+2:  test rax, rax; jns 4f
+    xor eax, eax
+4:  cmp rax, rdx; cmovb rdx, rax
+    .if \mac
+        xor r10d, r10d
+    .else
+        mov r10d, 0x4000
+    .endif
+    mov r9d, 16
+    X64_NET_SYS \mac, 44, 133
+3:
+.L\prefix\()_usb_end:
+.endm
+X64_UDP_RAW lin, 0
+X64_UDP_RAW mac, 1
+
+.Lx64_ru32be:
+    mov rax, -1
+    cmp rsi, 4; jb 1f
+    lea r9, [rsi - 4]
+    cmp rdx, r9; ja 1f
+    mov eax, dword ptr [rdi + rdx]
+    bswap eax
+1:
+.Lx64_ru32be_end:
+
+.Lx64_wu32be:
+    cmp rsi, 4; jb 1f
+    lea r9, [rsi - 4]
+    cmp rdx, r9; ja 1f
+    bswap ecx
+    mov dword ptr [rdi + rdx], ecx
+1:
+.Lx64_wu32be_end:
+
 .Lwin_rvb:
     xor eax, eax
     test rdx, rdx; jz 1f
@@ -32617,6 +32931,17 @@ X64_POLL mac, 1
     .endif
     lea r10, [rsp + 16]; mov r8d, 4
     X64_NET_SYS \is_mac, 54, 105
+    test r13d, 0x10000
+    jz 97f
+    mov rdi, r12
+    .if \is_mac
+        mov esi, 0xFFFF; mov edx, 0x200
+    .else
+        mov esi, 1; mov edx, 15
+    .endif
+    lea r10, [rsp + 16]; mov r8d, 4
+    X64_NET_SYS \is_mac, 54, 105
+97:
     # Set TCP_NODELAY once on listening socket (inherited by accepted sockets -> saves 1 syscall/conn)
     mov rdi, r12; mov esi, 6; mov edx, 1; lea r10, [rsp + 16]; mov r8d, 4
     X64_NET_SYS \is_mac, 54, 105

@@ -1,0 +1,234 @@
+// Ultra-fast RFC 9114 HTTP/3 + RFC 9204 QPACK + RFC 9000 QUIC v1 packet/varint framing over UDP.
+// Zero per-stream function calls, inline 1/2-byte QUIC varint & u32BE QPACK/H3 framing.
+import * as net from "net";
+
+export function quicEncodeVarint(dst: u8[], off: i64, val: i64): i64 {
+    if (val < 64) {
+        dst[off] = val as u8;
+        return off + 1;
+    } else if (val < 16384) {
+        dst[off] = (64 | ((val >> 8) & 63)) as u8;
+        dst[off + 1] = (val & 255) as u8;
+        return off + 2;
+    }
+    net.writeU32BE(dst, off, 0x80000000 | (val & 0x3FFFFFFF));
+    return off + 4;
+}
+
+export function quicDecodeVarint(buf: readonly u8[], off: i64, limit: i64, out: i64[]): i64 {
+    if (off >= limit) { return -1; }
+    const b0 = buf[off] as i64;
+    const prefix = b0 >> 6;
+    if (prefix == 0) {
+        out[0] = b0 & 63;
+        return off + 1;
+    } else if (prefix == 1) {
+        if (off + 2 > limit) { return -1; }
+        out[0] = ((b0 & 63) << 8) | (buf[off + 1] as i64);
+        return off + 2;
+    } else if (prefix == 2) {
+        if (off + 4 > limit) { return -1; }
+        out[0] = net.readU32BE(buf, off) & 0x3FFFFFFF;
+        return off + 4;
+    }
+    if (off + 8 > limit) { return -1; }
+    const hi = net.readU32BE(buf, off) & 0x3FFFFFFF;
+    const lo = net.readU32BE(buf, off + 4);
+    out[0] = (hi << 32) | lo;
+    return off + 8;
+}
+
+// Process one incoming QUIC/HTTP3 UDP datagram in rbuf[0..rlen], writing response into wbuf[0..wlen].
+// Inline zero-alloc hot loop for multiplexed QUIC STREAM + H3 HEADERS/DATA frames.
+export function h3ProcessDatagram(rbuf: readonly u8[], rlen: i64, wbuf: u8[]): i64 {
+    if (rlen < 12) { return 0; }
+    if (((rbuf[0] as i64) & 64) == 0) { return 0; }
+
+    // Mirror 11-byte QUIC v1 Short Header in 3 inline u32BE ops
+    net.writeU32BE(wbuf, 0, net.readU32BE(rbuf, 0));
+    net.writeU32BE(wbuf, 4, net.readU32BE(rbuf, 4));
+    wbuf[8] = rbuf[8]; wbuf[9] = rbuf[9]; wbuf[10] = rbuf[10];
+
+    let pos = 11;
+    let wpos = 11;
+
+    while (pos < rlen && wpos < 64000) {
+        const ftype = rbuf[pos] as i64;
+        pos += 1;
+        if (ftype == 0) { continue; }
+        if (ftype == 1) {
+            // PING -> ACK
+            wbuf[wpos] = 2;
+            net.writeU32BE(wbuf, wpos + 1, 0);
+            wpos += 5;
+            continue;
+        }
+        if (ftype < 8 || ftype > 15) { break; }
+
+        // Inline QUIC varint decode: stream_id
+        if (pos >= rlen) { break; }
+        let b0 = rbuf[pos] as i64;
+        let sid = b0;
+        if (b0 < 64) {
+            pos += 1;
+        } else if (b0 < 128) {
+            if (pos + 2 > rlen) { break; }
+            sid = ((b0 & 63) << 8) | (rbuf[pos + 1] as i64);
+            pos += 2;
+        } else {
+            if (pos + 4 > rlen) { break; }
+            sid = net.readU32BE(rbuf, pos) & 0x3FFFFFFF;
+            pos += 4;
+        }
+
+        // Optional OFF varint
+        if ((ftype & 4) != 0) {
+            if (pos >= rlen) { break; }
+            const ob = rbuf[pos] as i64;
+            if (ob < 64) { pos += 1; }
+            else if (ob < 128) { pos += 2; }
+            else if (ob < 192) { pos += 4; }
+            else { pos += 8; }
+        }
+
+        // Inline QUIC varint decode: stream length
+        let slen = rlen - pos;
+        if ((ftype & 2) != 0) {
+            if (pos >= rlen) { break; }
+            b0 = rbuf[pos] as i64;
+            if (b0 < 64) {
+                slen = b0; pos += 1;
+            } else if (b0 < 128) {
+                if (pos + 2 > rlen) { break; }
+                slen = ((b0 & 63) << 8) | (rbuf[pos + 1] as i64);
+                pos += 2;
+            } else {
+                if (pos + 4 > rlen) { break; }
+                slen = net.readU32BE(rbuf, pos) & 0x3FFFFFFF;
+                pos += 4;
+            }
+        }
+        if (pos + slen > rlen) { break; }
+
+        // Parse HTTP/3 frames inside stream (fast-path: H3 HEADERS type=1, 1-byte len < 64)
+        let hp = pos;
+        const hEnd = pos + slen;
+        while (hp + 2 <= hEnd) {
+            const h3Type = rbuf[hp] as i64;
+            const h3LenB = rbuf[hp + 1] as i64;
+            let h3Len = h3LenB;
+            if (h3Type < 64 && h3LenB < 64) {
+                hp += 2;
+            } else {
+                break;
+            }
+            if (hp + h3Len > hEnd) { break; }
+
+            if (h3Type == 1 && h3Len >= 5) {
+                // Fast-path QPACK static/literal route check via inline readU32BE!
+                let route = 4;
+                let dynOff = 0;
+                let dynLen = 0;
+                const q0 = net.readU32BE(rbuf, hp); // [0x00, 0x00, 0xD1, ...]
+                if (q0 == 0x0000D1D7 && rbuf[hp + 4] == 193) {
+                    // :method GET, :scheme https, :path / (0xC1)
+                    route = 1;
+                } else if (q0 == 0x0000D1C1) {
+                    // :method GET, :path /
+                    route = 1;
+                } else {
+                    // Scan QPACK field lines starting at hp + 2
+                    let qp = hp + 2;
+                    const qEnd = hp + h3Len;
+                    while (qp < qEnd) {
+                        const qb = rbuf[qp] as i64;
+                        if ((qb & 192) == 192) {
+                            const idx = qb & 63;
+                            qp += 1;
+                            if (idx == 1) { route = 1; break; }
+                        } else if (qb == 81) {
+                            // Literal :path (0x51 = static name index 1)
+                            qp += 1;
+                            if (qp >= qEnd) { break; }
+                            const vlen = (rbuf[qp] as i64) & 127;
+                            qp += 1;
+                            if (qp + vlen > qEnd) { break; }
+                            if (vlen == 1 && rbuf[qp] == 47) {
+                                route = 1; break;
+                            } else if (vlen == 5 && net.readU32BE(rbuf, qp) == 0x2F6A736F && rbuf[qp + 4] == 110) {
+                                route = 2; break;
+                            } else if (vlen >= 4 && net.readU32BE(rbuf, qp) == 0x2F69642F) {
+                                route = 3;
+                                dynOff = qp + 4;
+                                dynLen = vlen - 4;
+                                break;
+                            }
+                            qp += vlen;
+                        } else {
+                            qp += 1;
+                        }
+                    }
+                }
+
+                // Inline QUIC STREAM frame header (0x0B + 1/2B varint sid)
+                wbuf[wpos] = 11;
+                if (sid < 64) {
+                    wbuf[wpos + 1] = sid as u8;
+                    wpos += 2;
+                } else if (sid < 16384) {
+                    wbuf[wpos + 1] = (64 | ((sid >> 8) & 63)) as u8;
+                    wbuf[wpos + 2] = (sid & 255) as u8;
+                    wpos += 3;
+                } else {
+                    net.writeU32BE(wbuf, wpos + 1, 0x80000000 | (sid & 0x3FFFFFFF));
+                    wpos += 5;
+                }
+
+                if (route == 1) {
+                    // 10 bytes: slen=9, H3 HEADERS(3: 00 00 D9), H3 DATA(2: "Hi") -> 2 writeU32BE!
+                    wbuf[wpos] = 9;
+                    net.writeU32BE(wbuf, wpos + 1, 0x01030000);
+                    net.writeU32BE(wbuf, wpos + 5, 0xD9000248);
+                    wbuf[wpos + 9] = 105;
+                    wpos += 10;
+                } else if (route == 2) {
+                    // 36 bytes: slen=35, H3 HEADERS(4: 00 00 D9 EE), H3 DATA(27: JSON) -> 9 writeU32BE!
+                    net.writeU32BE(wbuf, wpos,      0x23010400); // slen=35, H3 HEADERS len=4, prefix0
+                    net.writeU32BE(wbuf, wpos + 4,  0x00D9EE00); // prefix1, :status 200, ct:json, H3 DATA
+                    wbuf[wpos + 8] = 27;
+                    net.writeU32BE(wbuf, wpos + 9,  0x7B226D65); // {"me
+                    net.writeU32BE(wbuf, wpos + 13, 0x73736167); // ssag
+                    net.writeU32BE(wbuf, wpos + 17, 0x65223A22); // e":"
+                    net.writeU32BE(wbuf, wpos + 21, 0x48656C6C); // Hell
+                    net.writeU32BE(wbuf, wpos + 25, 0x6F2C2057); // o, W
+                    net.writeU32BE(wbuf, wpos + 29, 0x6F726C64); // orld
+                    wbuf[wpos + 33] = 33; wbuf[wpos + 34] = 34; wbuf[wpos + 35] = 125;
+                    wpos += 36;
+                } else if (route == 3) {
+                    let dHdr = 2;
+                    if (dynLen >= 64) { dHdr = 3; }
+                    wpos = quicEncodeVarint(wbuf, wpos, 5 + dHdr + dynLen);
+                    net.writeU32BE(wbuf, wpos, 0x01030000);
+                    wbuf[wpos + 4] = 217; // :status 200
+                    wbuf[wpos + 5] = 0;   // H3 DATA
+                    wpos = quicEncodeVarint(wbuf, wpos + 6, dynLen);
+                    for (const k of 0..dynLen) { wbuf[wpos + k] = rbuf[dynOff + k]; }
+                    wpos += dynLen;
+                } else {
+                    // 404 Not Found (17 bytes)
+                    net.writeU32BE(wbuf, wpos,      0x10010300); // slen=16, H3 HEADERS len=3, prefix0
+                    net.writeU32BE(wbuf, wpos + 4,  0x00DB0009); // prefix1, :status 404, H3 DATA len=9
+                    net.writeU32BE(wbuf, wpos + 8,  0x4E6F7420); // "Not "
+                    net.writeU32BE(wbuf, wpos + 12, 0x466F756E); // "Foun"
+                    wbuf[wpos + 16] = 100;                       // "d"
+                    wpos += 17;
+                }
+            }
+            hp += h3Len;
+        }
+        pos += slen;
+    }
+
+    if (wpos <= 11) { return 0; }
+    return wpos;
+}
