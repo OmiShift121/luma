@@ -32444,26 +32444,35 @@ win64_split_args:
 2:  ret
 .Lrt_str_len_end:
 
-# Hosted x86-64 has SSE2 and page sizes divisible by 16. Peel up to
-# alignment so no load crosses a page or starts before the string.
-# Keep the first NUL semantics, including for embedded zero bytes.
-.Lhost_str_len:
+# Scan the first 16 bytes without rounding the pointer down. If fewer
+# than 16 bytes remain on this 4 KiB page, use byte loads to the boundary.
+# The next aligned block can overlap the first one by up to 15 bytes.
+.macro X64_STR_LEN_PREFIX
     push rdx
     mov rdx, rdi
-1:  test dl, 15
-    jz 2f
-    cmp byte ptr [rdx], 0
+    mov eax, edi
+    and eax, 4095
+    cmp eax, 4080
+    jbe 2f
+1:  cmp byte ptr [rdx], 0
     je 4f
     inc rdx
-    jmp 1b
+    test dl, 15
+    jnz 1b
 2:  pxor xmm0, xmm0
-    pcmpeqb xmm0, xmmword ptr [rdx]
+    movdqu xmm1, xmmword ptr [rdx]
+    pcmpeqb xmm0, xmm1
     pmovmskb eax, xmm0
     test eax, eax
     jnz 3f
     add rdx, 16
+    and rdx, -16
     test dl, 63
     jnz 2b
+.endm
+
+.Lhost_str_len:
+    X64_STR_LEN_PREFIX
     # Reduce four aligned blocks to one zero test. Only revisit the line
     # containing a NUL to find the exact byte. Never cross a page boundary.
     pxor xmm1, xmm1
@@ -32487,25 +32496,10 @@ win64_split_args:
 .Lhost_str_len_end:
 
 # Linux x86_64 strlen with one-time CPUID-dispatched 128B/iter AVX2 fast path for >= 64B strings.
-# Preserves all registers except rax (matching .Lhost_str_len contract).
+# Preserves general-purpose registers except rax, like .Lhost_str_len.
 .Llin_str_len_avx2:
-    push rdx
-    mov rdx, rdi
-1:  test dl, 15
-    jz 2f
-    cmp byte ptr [rdx], 0
-    je 4f
-    inc rdx
-    jmp 1b
-2:  pxor xmm0, xmm0
-    pcmpeqb xmm0, xmmword ptr [rdx]
-    pmovmskb eax, xmm0
-    test eax, eax
-    jnz 3f
-    add rdx, 16
-    test dl, 63
-    jnz 2b
-    # Reached 64B alignment (>= 16..64B): check cached CPUID AVX2 flag
+    X64_STR_LEN_PREFIX
+    # Reached 64B alignment. Check the cached CPUID AVX2 flag.
 .Llsl_avx2_bss:
     lea rax, [rip + 0]                      # patched -> cg_avx2_bss_off
     cmp byte ptr [rax], 2

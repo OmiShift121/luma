@@ -125,3 +125,38 @@ verification. This is a separate comparison of two Luma compilers.
 The one-client result is inconclusive. With eight clients, median server
 CPU time went from 4,573 to 4,548 ns per reply. That small improvement
 does not close the gap to the fastest C and Rust runs above.
+
+## Scanning the first bytes of a string
+
+Luma `529a020` checks the first 16 bytes of a string in one load when
+they fit in the current page. The previous version checked individual
+bytes until it reached a 16-byte boundary. The x86-64 string
+length checks still stop at the first zero. The guard-page test covers
+every start offset in two readable pages followed by an unreadable page.
+
+We repeated the [paired test](string-length.csv) above with the same
+handler source and compilers `2f80c53` and `529a020`. Each used the same
+CPU placement, seed, catalog and requests as the byte-store experiment.
+All 1,048,576 timed replies passed. The Luma object grew by 16 bytes.
+With eight clients, median server CPU time went from 4,620 to 4,588 ns
+per request. The one-client result is inconclusive.
+
+| Clients | Paired throughput change | 95% interval |
+| ---: | ---: | ---: |
+| 1 | +0.95% | −0.44% to +1.23% |
+| 8 | +0.45% | +0.14% to +1.05% |
+
+A separate [40-round comparison](length-native.csv) used the native
+command above with seed 161803 and the same toolchain versions.
+The compiler was built on `2f80c53` with the code change in `529a020`.
+The client checked 5,242,880 timed replies. All rounds met the 250 µs
+p99 target. Values are median requests per second.
+
+| Clients | Luma | GCC | Clang | Rust |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 69,263 | 70,277 | 70,601 | 70,315 |
+| 8 | 175,443 | 182,347 | 182,241 | 181,687 |
+
+With eight clients, Luma trailed GCC by 3.82% in paired throughput
+(95% interval 3.46% to 4.37%). The handlers use a common C socket loop.
+The tests cover plain HTTP with one request in flight per connection.
