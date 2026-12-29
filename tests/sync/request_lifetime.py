@@ -1,0 +1,126 @@
+"""Stress independent receive buffers and bounded worker lifetimes on Linux."""
+
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
+import resource
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+SOURCE = Path(__file__).with_suffix(".lm")
+MIB = 1024 * 1024
+
+
+def expect(proc, expected):
+    assert select.select([proc.stdout], [], [], 10)[0], ("timeout", expected)
+    line = proc.stdout.readline().strip()
+    assert line == expected, (expected, line, proc.poll())
+
+
+def resume(proc):
+    proc.stdin.write(b"\n")
+    proc.stdin.flush()
+
+
+@contextmanager
+def child(args, allowance):
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as proc:
+        try:
+            expect(proc, b"ready")
+            root = Path(f"/proc/{proc.pid}")
+            if allowance:
+                # Set the ceiling after exec. QEMU's guest virtual address space
+                # cannot be limited independently of the host emulator here.
+                status = (root / "status").read_text()
+                size = int(status.split("VmSize:")[1].split()[0]) * 1024
+                soft, hard = resource.prlimit(proc.pid, resource.RLIMIT_AS)
+                limit = size + allowance
+                if soft != resource.RLIM_INFINITY:
+                    limit = min(limit, soft)
+                resource.prlimit(proc.pid, resource.RLIMIT_AS, (limit, hard))
+            yield proc, root
+            assert proc.wait(timeout=5) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def request_batch(listener, proc, batch):
+    with ExitStack() as sockets:
+        peers = []
+        for i in range(4):
+            peer = sockets.enter_context(listener.accept()[0])
+            peer.settimeout(5)
+            key = (4 * batch + i) & 255
+            peer.sendall(bytes([key]))
+            peers.append((peer, key))
+        for peer, key in peers:
+            assert peer.recv(1) == b"+"
+        if batch == 33:
+            # All workers have partial frames and all peers remain open.
+            resume(proc)
+        elif batch == 32:
+            for peer, _ in peers:
+                peer.shutdown(socket.SHUT_WR)
+        else:
+            ring = bytes(range(256)) * 2
+            for peer, key in peers:
+                frames = b"".join(ring[start:start+256] * 16 for start in range(key, key + 24))
+                peer.sendall(frames[1:])
+        for peer, key in peers:
+            reply = b"".join(iter(lambda: peer.recv(256), b""))
+            assert reply == (str(key).encode() if batch < 32 else b""), (batch, key, reply)
+    expect(proc, b"joined")
+
+
+def exercise(exe, runner):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(5)
+        address = str(listener.getsockname()[1])
+        with child([*runner, exe, address], 0 if runner else 16 * MIB) as (proc, root):
+            samples = []
+            initial_handles = len(list((root / "fd").iterdir()))
+            resume(proc)
+            for batch in range(34):
+                request_batch(listener, proc, batch)
+                # Take quiescent samples after all four joins, before the next batch.
+                info = (root / "smaps_rollup").read_text()
+                rss_kib = int(info.split("Rss:")[1].split()[0])
+                fds = len(list((root / "fd").iterdir()))
+                samples.append((rss_kib, fds))
+                resume(proc)
+            expect(proc, b"done")
+    rss, handles = zip(*samples[4:])
+    assert all(n == initial_handles for _, n in samples), samples
+    # The emulator retains host thread allocations after guest joins. Its
+    # process RSS includes those allocations and translated code. Enforce
+    # the memory budget only in the native process under RLIMIT_AS.
+    if not runner:
+        assert max(rss) - min(rss) < 4096, samples
+    print(runner or "native", "post-join RSS KiB", min(rss), max(rss), "open files", handles[0])
+
+
+def main():
+    compiler = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "worker"
+        for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
+            if runner and not shutil.which(runner[0]):
+                continue
+            subprocess.run([compiler, "build", "--release", "--target", target, SOURCE, "-o", exe],
+                           check=True, timeout=15)
+            exercise(exe, runner)
+            if not runner:
+                with child([exe, "limit"], 5 * MIB // 2) as (proc, _):
+                    resume(proc)
+                    expect(proc, b"recovered")
+                print("native spawn failed under memory pressure and recovered after join")
+
+
+if __name__ == "__main__":
+    main()

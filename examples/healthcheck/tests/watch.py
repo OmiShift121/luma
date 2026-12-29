@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+from service import exercise as exercise_service
+
 MAIN = Path(__file__).resolve().parents[1] / "src/main.lm"
 
 
@@ -126,3 +128,4 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([sys.argv[1], "build", "--release", "--target", target, MAIN, "-o", exe],
                        check=True, stdout=subprocess.DEVNULL)
         exercise(root, [exe] if target == "x86_64" else ["qemu-aarch64", exe])
+        exercise_service(sys.argv[1], target)

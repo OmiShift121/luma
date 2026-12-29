@@ -384,6 +384,13 @@ if command -v qemu-system-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if "$LUMA" build --release --target linux-kernel "$ROOT/examples/linux_component/component.lm" -o "$TMP/account.o" >/dev/null \
+    && python3 -B "$ROOT/examples/linux_component/check_object.py" "$TMP/account.o"; then
+    ok "Linux accounting object uses the expected callback and stack"
+else
+    fail "Linux accounting component object"
+fi
+
 # 13. Relocatable ELF64 .o (--target linux-kernel & --obj) and C FFI (extern "C" / export "C")
 "$LUMA" build --target linux-kernel "$ROOT/examples/mini_os/src/main.lm" -o "$TMP/mini_os.o" >/dev/null
 if readelf -h "$TMP/mini_os.o" | grep -q "REL (Relocatable file)" \
@@ -3280,6 +3287,12 @@ if timeout 120s python3 tests/fs/string_arena.py "$LUMA"; then
     ok "Flat, nested and helper loops reclaim request strings"
 else
     fail "Request string lifetimes"
+fi
+
+if timeout 45s python3 -B tests/sync/request_lifetime.py "$LUMA"; then
+    ok "Concurrent workers retain request data and release sockets and stacks"
+else
+    fail "Concurrent request lifetimes"
 fi
 
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
