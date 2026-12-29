@@ -384,9 +384,8 @@ if command -v qemu-system-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
-if "$LUMA" build --release --target linux-kernel "$ROOT/examples/linux_component/component.lm" -o "$TMP/account.o" >/dev/null \
-    && python3 -B "$ROOT/examples/linux_component/check_object.py" "$TMP/account.o"; then
-    ok "Linux accounting object uses the expected callback and stack"
+if LUMA="$LUMA" python3 -B "$ROOT/examples/linux_component/test_check_object.py"; then
+    ok "Linux accounting object satisfies the ABI checks and invalid fixtures fail"
 else
     fail "Linux accounting component object"
 fi
