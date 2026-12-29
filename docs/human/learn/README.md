@@ -1,8 +1,9 @@
 # Is the worker still running?
 
 A worker writes a counter after each job. It started at 7 and now reads 12.
-Five jobs finished, unless the worker restarted in between. Build a little
-command that catches that case, then reuse its reporting code in a second app.
+Build a command that reports five completed jobs and warns you if the
+counter drops between readings. A restart that happens between samples
+can go unnoticed if the counter catches up before the next reading.
 
 [API and package lookup](reference.md) · [Service, chat and kernel exercises](projects.md)
 
@@ -80,7 +81,7 @@ elements. That view is a slice. The function can inspect its length and
 index the elements. It returns an integer or an error string. Neither
 depends on the vector's storage after `collect` returns.
 
-**Try it.** In `report/src/readings.lm`, insert `samples[0] = 0;` just above
+**Try it.** In `src/readings.lm`, insert `samples[0] = 0;` just above
 the loop. Run `luma check`. The diagnostic is `E0201` again, this time
 because the parameter is a `readonly i64[]`. Delete your added line and
 check again. Changing a reading would change what the worker reported.
@@ -130,7 +131,7 @@ luma new viewer
 cd viewer
 ```
 
-Replace `viewer/src/main.lm` with these two lines.
+Replace `src/main.lm` with these two lines.
 
 ```typescript
 import { status } from "pace";
@@ -138,20 +139,44 @@ println(status(3, 3));
 ```
 
 Run `luma check`. The import fails with `E0305` because this new project
-doesn't declare the package. Install the local copy and run the program.
+doesn't declare the package. The diagnostic suggests looking for a file
+under `src`. Here `pace` is a separate project with its own manifest.
+Install the local copy and run the program.
 
 ```sh
 luma install --path ../pace
 luma run
 ```
 
-The result is `on pace`. Open `viewer/luma.toml` to see the relative path
-under `[dependencies]`.
+The result is `on pace`. Open `luma.toml` to see the relative path
+under `[dependencies]`. Run `luma test` and open `tests/basic.lm`. The
+sample test checks arithmetic. Replace it with a test for a worker that
+finishes exactly the requested number of jobs.
 
-**Try it.** In `pace/src/main.lm`, change the final return value to
+```typescript
+import { status } from "pace";
+
+@test
+function exactlyOnTarget() {
+    assert(status(3, 3) == "on pace");
+}
+```
+
+Run `luma test` again. It should pass.
+
+**Try it.** In `../pace/src/main.lm`, change the final return value to
 `"ready"`. Run `luma run` in `viewer` again. It prints `ready` without
-another install. Both projects point to that file, so change it back to
-`"on pace"` before retesting `report`.
+another install. Now `luma test` should report one failure. Both projects
+point to that file. Restore `"on pace"` and run `luma test` in both
+`viewer` and `report` to check the fix.
+
+## A first project of your own
+
+Given 17 items and 8 slots per box, how many boxes do you need? Write a
+command that takes those two arguments. Add tests for an empty shipment,
+an exact fit and a box with no slots. Try the largest `i64` as the item
+count. Check your solution against [Boxes](../../../examples/learn/boxes/)
+in `$LESSONS/boxes`. Its README shows how to reproduce a counting bug.
 
 ## Moving from another language
 

@@ -1,0 +1,9 @@
+export function boxesNeeded(items: i64, capacity: i64): Result<i64, str> {
+    if (items < 0) { return err("items cannot be negative"); }
+    if (capacity < 1) { return err("capacity must be positive"); }
+
+    // Count the last box only when some items are left over.
+    const full = items / capacity;
+    if (items % capacity == 0) { return ok(full); }
+    return ok(full + 1);
+}

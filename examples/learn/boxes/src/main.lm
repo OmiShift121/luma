@@ -1,0 +1,26 @@
+import * as os from "os";
+import { boxesNeeded } from "./packing";
+
+function parseCount(label: str, text: str): Result<i64, str> {
+    switch (i64.parse(text)) {
+        case ok(n): return ok(n);
+        case err(reason): return err(label + ": " + reason);
+    }
+}
+
+function run(): Result<i64, str> {
+    if (os.argc() != 3) { return err("usage: boxes ITEMS CAPACITY"); }
+    const items = parseCount("items", os.argStr(1))?;
+    const capacity = parseCount("capacity", os.argStr(2))?;
+    return boxesNeeded(items, capacity);
+}
+
+function main() {
+    try {
+        const boxes = run()?;
+        println(boxes);
+    } catch (reason) {
+        println(reason);
+        os.exit(2);
+    }
+}

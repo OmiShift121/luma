@@ -19,7 +19,7 @@ def edit(path, old, new):
 
 def prepare(work, projects):
     shutil.copyfile(HERE / "first.lm", work / "first.lm")
-    for name in ("pace", "report"):
+    for name in ("pace", "report", "boxes"):
         shutil.copytree(HERE / name, work / name, ignore=shutil.ignore_patterns("build", ".luma"))
     if not projects:
         return
@@ -94,19 +94,40 @@ def course(work, luma):
         run(report, binary, *readings, code=code, output=text + "\n")
     edit(report / "src/readings.lm", "for (const i", "samples[0] = 0;\n    for (const i")
     run(report, luma, "check", code=1, contains="E0201")
+    edit(report / "src/readings.lm", "samples[0] = 0;\n    for (const i", "for (const i")
+    run(report, luma, "check")
     print("PASS readings, resets, invalid input and the read-only slice")
 
     run(work, luma, "new", "viewer")
     viewer = work / "viewer"
-    (viewer / "src/main.lm").write_text(snippet('from "pace"'), encoding="utf8")
+    (viewer / "src/main.lm").write_text(snippet("println(status("), encoding="utf8")
     run(viewer, luma, "check", code=1, contains="E0305")
     run(viewer, luma, "install", "--path", "../pace")
     run(viewer, luma, "run", output="on pace\n")
+    run(viewer, luma, "test", contains="1 passed")
+    (viewer / "tests/basic.lm").write_text(snippet("function exactlyOnTarget()"), encoding="utf8")
+    run(viewer, luma, "test", contains="1 passed")
     edit(work / "pace/src/main.lm", 'return "on pace";', 'return "ready";')
     run(viewer, luma, "run", output="ready\n")
-    print("PASS offline installation and an edit to the local package")
+    run(viewer, luma, "test", code=1, contains="1 failed")
+    edit(work / "pace/src/main.lm", 'return "ready";', 'return "on pace";')
+    run(viewer, luma, "test", contains="1 passed")
+    run(report, luma, "test", contains="4 passed")
+    print("PASS offline installation, package regression and repair in both applications")
+
+    boxes = work / "boxes"
+    run(boxes, luma, "check")
+    run(boxes, luma, "test", contains="6 passed")
+    run(boxes, luma, "run", "--", "17", "8", output="3\n")
+    run(boxes, luma, "build", "--release")
+    binary = boxes / "build/release/boxes"
+    run(boxes, binary, "16", "8", output="2\n")
+    run(boxes, binary, "5", "0", code=2, output="capacity must be positive\n")
+    run(boxes, binary, str(2**63 - 1), "2", output="4611686018427387904\n")
+    print("PASS whole and partial boxes, capacity errors and maximum item count")
 
     find = HERE / "find.lm"
+    run(ROOT, luma, find, "integer division", contains="docs/human/learn/reference.md:")
     run(ROOT, luma, find, "WAITREADABLE", contains="docs/ai/parts/modules.md:")
     run(ROOT, luma, find, "sqlite", contains="docs/human/learn/reference.md:")
     run(ROOT, luma, find, "NoSuchLookupKey", code=1, contains="No matching reference entries")

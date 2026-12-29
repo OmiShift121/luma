@@ -1,0 +1,46 @@
+import { boxesNeeded } from "../src/packing";
+
+function checkCount(items: i64, capacity: i64, expected: i64) {
+    switch (boxesNeeded(items, capacity)) {
+        case ok(n): assert(n == expected, "unexpected box count");
+        case err(_): assert(false, "expected a box count");
+    }
+}
+
+@test
+function partialBox() {
+    checkCount(17, 8, 3);
+}
+
+@test
+function exactFit() {
+    checkCount(16, 8, 2);
+}
+
+@test
+function emptyShipment() {
+    checkCount(0, 8, 0);
+}
+
+@test
+function largeShipment() {
+    checkCount(i64.MAX, 1, i64.MAX);
+    checkCount(i64.MAX, i64.MAX, 1);
+    checkCount(i64.MAX, 2, 4611686018427387904);
+}
+
+@test
+function rejectNegativeItems() {
+    switch (boxesNeeded(-1, 4)) {
+        case ok(_): assert(false);
+        case err(reason): assert(reason == "items cannot be negative");
+    }
+}
+
+@test
+function rejectZeroCapacity() {
+    switch (boxesNeeded(12, 0)) {
+        case ok(_): assert(false);
+        case err(reason): assert(reason == "capacity must be positive");
+    }
+}
