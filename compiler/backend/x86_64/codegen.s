@@ -58,13 +58,15 @@ cg_avx2_bss_off:     .quad 0        # BSS offset of cached runtime CPUID AVX2 fl
 cg_prog_is_mt:       .quad 0        # 1 if any parallel loop/accept/slice-dc/export-C exists in program
 cg_prog_has_unsafe:  .quad 0        # 1 if any unsafe block exists in program
 cg_str_arena_bss_off:.quad 0        # BSS offset of HELPER_STR_ALLOC arena (shared with HELPER_STR_SCOPE)
-cg_fn_has_str_scope: .quad 0        # 1 if current function has a non-escaping string-allocating loop
+cg_str_mark_slots:   .quad 0        # max simultaneously active marks in this function
 cg_str_mark_off:     .quad 0        # negative rbp offset of 24B arena mark slot, or 0
-cg_str_mark_depth:   .quad 0        # loop depth that owns active mark (0 = inactive)
+cg_str_active:       .quad 0        # number of active marks, outermost first
 cg_lstr_fn:          .quad 0
 cg_lstr_vmeta:       .quad 0
 cg_lstr_has_alloc:   .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
 cg_lstr_ok:          .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
+cg_lstr_seen_n:      .quad 0
+cg_lstr_seen:        .space 64 * 4   # allocation-only call walk, one visit per function
 cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
 cg_frame_bytes:      .quad 0        # aligned spill bytes for current function
 cg_pad_rsp:          .quad 0        # 1 if extra `sub rsp, 8` needed for 16B align
@@ -9630,8 +9632,12 @@ cg_lstr_walk:
     mov r13d, esi
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    test r13d, r13d
-    jnz .Llsw_p2
+    cmp r13d, 1
+    je .Llsw_p2
+    # Pass 2 follows scalar-returning helpers for allocations only. Their
+    # variable IDs belong to a different frame, so never record them here.
+    cmp r13d, 2
+    je 2f
     cmp eax, NODE_LET; jne 1f
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
     cmp edx, CG_MAX_VARS; jae .Llsw_kids
@@ -9682,7 +9688,28 @@ cg_lstr_walk:
     mov rcx, rdx; shl rcx, FN_SHIFT; add rcx, qword ptr [rip + g_fns]
     mov edi, dword ptr [rcx + FN_OFF_RET_TYPE]
     call cg_ty_may_hold_str
-    test eax, eax; jz .Llsw_kids
+    test eax, eax; jnz 41f
+    cmp qword ptr [rip + cg_lstr_has_alloc], 0; jne .Llsw_kids
+    test dword ptr [rcx + FN_OFF_FLAGS], FLAG_EXTERN; jnz .Llsw_kids
+    # A helper can consume a string and return only its length. Follow
+    # each callee once. Bound the search even for deeply recursive code.
+    lea rdi, [rip + cg_lstr_seen]
+    xor eax, eax
+42: cmp rax, qword ptr [rip + cg_lstr_seen_n]; jae 43f
+    cmp dword ptr [rdi + rax * 4], edx; je .Llsw_kids
+    inc eax
+    jmp 42b
+43: cmp eax, 64; jae 41f
+    mov dword ptr [rdi + rax * 4], edx
+    inc qword ptr [rip + cg_lstr_seen_n]
+    mov eax, dword ptr [rcx + FN_OFF_NODE]
+    cmp rax, qword ptr [rip + g_node_count]; jae 41f
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov rdi, qword ptr [rax + NODE_OFF_B]
+    mov esi, 2
+    call cg_lstr_walk
+    jmp .Llsw_kids
 41: mov qword ptr [rip + cg_lstr_has_alloc], 1
     jmp .Llsw_kids
 
@@ -9868,6 +9895,7 @@ cg_loop_str_reclaim_ok:
 1:  cmp qword ptr [rip + cg_inl_active], 0; jne .Llsr_no
     cmp qword ptr [rip + cg_par_acc_id], -1; jne .Llsr_no
     cmp qword ptr [rip + cg_guard], 0; jne .Llsr_no
+    cmp qword ptr [rip + cg_try_frame], 0; jne .Llsr_no
     mov rsi, qword ptr [rip + cg_cur_fn_idx]
     mov rdx, qword ptr [rip + cg_cur_vmeta]
 
@@ -9896,6 +9924,7 @@ cg_check_str_loop:
     lea rdi, [rip + cg_lstr_local]
     mov esi, CG_MAX_VARS
     call mem_zero
+    mov qword ptr [rip + cg_lstr_seen_n], 0
     mov qword ptr [rip + cg_lstr_has_alloc], 0
     mov qword ptr [rip + cg_lstr_ok], 1
     mov rdi, rbx; xor esi, esi; call cg_lstr_walk
@@ -9926,9 +9955,9 @@ cg_check_str_loop:
 
 cg_fn_scan_str_scope:
     cmp rdi, -1; je .Lfss_ret
-    cmp qword ptr [rip + cg_fn_has_str_scope], 0; jne .Lfss_ret
     push rbx
     push r12
+    push qword ptr [rip + cg_str_active]
     mov r12, rdi
     shl r12, NODE_SHIFT
     add r12, qword ptr [rip + g_nodes]
@@ -9940,8 +9969,11 @@ cg_fn_scan_str_scope:
     mov rdi, r12
     call cg_loop_str_reclaim_ok
     test eax, eax; jz .Lfss_desc
-    mov qword ptr [rip + cg_fn_has_str_scope], 1
-    jmp .Lfss_done
+    inc qword ptr [rip + cg_str_active]
+    mov rax, qword ptr [rip + cg_str_active]
+    cmp rax, qword ptr [rip + cg_str_mark_slots]
+    jbe .Lfss_desc
+    mov qword ptr [rip + cg_str_mark_slots], rax
 .Lfss_desc:
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
     cmp eax, NODE_BLOCK; je .Lfss_blk
@@ -9986,17 +10018,41 @@ cg_fn_scan_str_scope:
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 2b
 .Lfss_done:
+    pop qword ptr [rip + cg_str_active]
     pop r12
     pop rbx
 .Lfss_ret:
     ret
 
+# Return whether this loop owns a mark. Sibling loops reuse the same slot.
+cg_begin_str_scope:
+    mov rax, qword ptr [rip + cg_str_active]
+    cmp rax, qword ptr [rip + cg_str_mark_slots]
+    jae 1f
+    call cg_loop_str_reclaim_ok
+    test eax, eax
+    jz 1f
+    inc qword ptr [rip + cg_str_active]
+    xor edi, edi
+    call cg_emit_str_scope_op
+    mov eax, 1
+    ret
+1:  xor eax, eax
+    ret
+
+# edi=0 mark, 1 rewind innermost, 2 rewind outermost on function return
 cg_emit_str_scope_op:
     push rbx
     mov ebx, edi
     mov edi, 7
     mov esi, dword ptr [rip + cg_str_mark_off]
-    call cg_emit_lea_rbp
+    cmp ebx, 2
+    je 4f
+    mov eax, dword ptr [rip + cg_str_active]
+    dec eax
+    imul eax, eax, 24
+    sub esi, eax
+4:  call cg_emit_lea_rbp
     test ebx, ebx
     jnz 1f
     mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8
@@ -13260,6 +13316,7 @@ x86_64_codegen:
 4:  test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
     jz 40f
     bts rbx, HELPER_STR_ALLOC
+    bts rbx, HELPER_VEC_FREE
 40: mov qword ptr [rip + g_used_helpers], rbx
 
     bt rbx, HELPER_STR_ALLOC
@@ -14291,6 +14348,11 @@ x86_64_codegen:
     mov rdx, qword ptr [rip + cg_str_arena_bss_off]
     xor ecx, ecx
     call patch_add
+    lea edi, [r13 + .Lss_free - .Lrt_str_scope_start - 4]
+    mov esi, PATCH_HELPER
+    mov edx, HELPER_VEC_FREE
+    xor ecx, ecx
+    call patch_add
 21:
     test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
     jz 22f
@@ -14447,9 +14509,9 @@ x86_64_codegen:
 # Function Prologue / Register Allocation / Epilogue
 cg_emit_epilogue:
     push rbx
-    cmp qword ptr [rip + cg_str_mark_depth], 0
+    cmp qword ptr [rip + cg_str_active], 0
     je .Lepi_no_sscope
-    mov edi, 1
+    mov edi, 2
     call cg_emit_str_scope_op
 .Lepi_no_sscope:
     cmp qword ptr [rip + cg_cur_fn_has_drop], 0
@@ -14644,13 +14706,13 @@ cg_emit_fn:
     mov qword ptr [rip + cg_has_frame], 0
     mov qword ptr [rip + cg_cur_fn_has_drop], 0
     mov qword ptr [rip + cg_pad_rsp], 0
-    mov qword ptr [rip + cg_fn_has_str_scope], 0
+    mov qword ptr [rip + cg_str_mark_slots], 0
     mov qword ptr [rip + cg_str_mark_off], 0
-    mov qword ptr [rip + cg_str_mark_depth], 0
+    mov qword ptr [rip + cg_str_active], 0
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rdi, qword ptr [rax + NODE_OFF_B]
     call cg_fn_scan_str_scope
-    cmp qword ptr [rip + cg_fn_has_str_scope], 0
+    cmp qword ptr [rip + cg_str_mark_slots], 0
     je 10f
     xor r14d, r14d                          # non-leaf: calls HELPER_STR_SCOPE
 10:
@@ -15106,12 +15168,13 @@ cg_emit_fn:
     neg eax
     mov dword ptr [rip + cg_str_cache_off], eax
 .Lcf_frame:
-    cmp qword ptr [rip + cg_fn_has_str_scope], 0
+    cmp qword ptr [rip + cg_str_mark_slots], 0
     je 1f
-    add r9d, 24
-    mov eax, r9d
+    lea eax, [r9 + 24]
     neg eax
     mov dword ptr [rip + cg_str_mark_off], eax
+    imul eax, dword ptr [rip + cg_str_mark_slots], 24
+    add r9d, eax
 1:
     # Emit stack frame only if spill_bytes (r9d) > 0
     test r9d, r9d
@@ -16766,6 +16829,8 @@ cg_emit_stmt:
     push r12
     push r13
     push r14
+    sub rsp, 16
+    mov dword ptr [rbp - 40], 0             # this loop owns an arena mark
     mov qword ptr [rip + cg_rax_end], -1    # a statement may start at a jump target
 
     cmp rdi, -1
@@ -18067,22 +18132,16 @@ cg_try_construct:
     cmp qword ptr [rax + NODE_OFF_A], 1
     jne .Lcs_while_norm
     inc qword ptr [rip + cg_loop_depth]
-    cmp dword ptr [rip + cg_str_mark_off], 0; jge 10f
-    cmp qword ptr [rip + cg_str_mark_depth], 0; jne 10f
-    mov rdi, r12; call cg_loop_str_reclaim_ok
-    test eax, eax; jz 10f
-    mov rax, qword ptr [rip + cg_loop_depth]
-    mov qword ptr [rip + cg_str_mark_depth], rax
-    xor edi, edi; call cg_emit_str_scope_op
-10: mov r14, -1
+    mov rdi, r12; call cg_begin_str_scope
+    mov dword ptr [rbp - 40], eax
+    mov r14, -1
     mov rdi, r12
     call cg_loop_enter
     mov rbx, rax
     call cg_bchk_clear
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]
-    mov rax, qword ptr [rip + cg_str_mark_depth]
-    cmp rax, qword ptr [rip + cg_loop_depth]; jne 11f
+    cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
 11: mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_block
@@ -18097,15 +18156,10 @@ cg_try_construct:
     jmp .Lcs_loop_exit
 
 .Lcs_while_norm:
-    xor eax, eax
-    cmp dword ptr [rip + cg_str_mark_off], 0; jge 10f
-    cmp qword ptr [rip + cg_str_mark_depth], 0; jne 10f
-    mov rdi, r12; call cg_loop_str_reclaim_ok
-10: test eax, eax; jz 11f
+    mov rdi, r12; call cg_begin_str_scope
+    mov dword ptr [rbp - 40], eax
+    test eax, eax; jz 11f
     inc qword ptr [rip + cg_loop_depth]
-    mov rax, qword ptr [rip + cg_loop_depth]
-    mov qword ptr [rip + cg_str_mark_depth], rax
-    xor edi, edi; call cg_emit_str_scope_op
     push -1
     jmp 12f
 11: mov rdi, r12
@@ -18140,8 +18194,7 @@ cg_try_construct:
     jnz .Lcs_while_sink
 1:  call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
-    mov rax, qword ptr [rip + cg_str_mark_depth]
-    cmp rax, qword ptr [rip + cg_loop_depth]; jne 13f
+    cmp dword ptr [rbp - 40], 0; je 13f
     mov edi, 1; call cg_emit_str_scope_op
 13:
 
@@ -18224,14 +18277,9 @@ cg_try_construct:
     call cg_emit_stmt
 .Lcs_for_enter:
     inc qword ptr [rip + cg_loop_depth]
-    cmp dword ptr [rip + cg_str_mark_off], 0; jge 10f
-    cmp qword ptr [rip + cg_str_mark_depth], 0; jne 10f
-    mov rdi, r12; call cg_loop_str_reclaim_ok
-    test eax, eax; jz 10f
-    mov rax, qword ptr [rip + cg_loop_depth]
-    mov qword ptr [rip + cg_str_mark_depth], rax
-    xor edi, edi; call cg_emit_str_scope_op
-10: mov r14, -1
+    mov rdi, r12; call cg_begin_str_scope
+    mov dword ptr [rbp - 40], eax
+    mov r14, -1
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     cmp rdi, -1; je .Lcs_for_body
     call cg_emit_branch_if_false
@@ -18242,8 +18290,7 @@ cg_try_construct:
     mov rbx, rax
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]
-    mov rax, qword ptr [rip + cg_str_mark_depth]
-    cmp rax, qword ptr [rip + cg_loop_depth]; jne 11f
+    cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
 11: push qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -18302,11 +18349,9 @@ cg_try_construct:
     cmp r14, -1
     jne 2f                                  # normal while with 0 breaks -> keep loop-cond bchk facts!
 1:  call cg_bchk_clear
-2:  mov rax, qword ptr [rip + cg_str_mark_depth]
-    test rax, rax; jz 3f
-    cmp rax, qword ptr [rip + cg_loop_depth]; jne 3f
+2:  cmp dword ptr [rbp - 40], 0; je 3f
     mov edi, 1; call cg_emit_str_scope_op
-    mov qword ptr [rip + cg_str_mark_depth], 0
+    dec qword ptr [rip + cg_str_active]
 3:  dec qword ptr [rip + cg_loop_depth]
     mov rdi, r12
     mov rsi, rbx
@@ -18396,14 +18441,9 @@ cg_try_construct:
     mov rbx, rax
 
     inc qword ptr [rip + cg_loop_depth]
-    cmp dword ptr [rip + cg_str_mark_off], 0; jge 10f
-    cmp qword ptr [rip + cg_str_mark_depth], 0; jne 10f
-    mov rdi, r12; call cg_loop_str_reclaim_ok
-    test eax, eax; jz 10f
-    mov rax, qword ptr [rip + cg_loop_depth]
-    mov qword ptr [rip + cg_str_mark_depth], rax
-    xor edi, edi; call cg_emit_str_scope_op
-10: mov rdi, r12
+    mov rdi, r12; call cg_begin_str_scope
+    mov dword ptr [rbp - 40], eax
+    mov rdi, r12
     call cg_emit_range_cmp
     mov edi, 0x0F; call emit_u8
     test dword ptr [r12 + NODE_OFF_EXTRA], 1
@@ -18419,8 +18459,7 @@ cg_try_construct:
     test eax, eax; jnz .Lcs_loop_exit
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
-    mov rax, qword ptr [rip + cg_str_mark_depth]
-    cmp rax, qword ptr [rip + cg_loop_depth]; jne 11f
+    cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
 11: push qword ptr [rip + cg_fact_n]
     mov rdi, r12
@@ -19549,6 +19588,7 @@ cg_try_construct:
     call cg_emit_expr
 
 .Lcs_ret:
+    add rsp, 16
     pop r14
     pop r13
     pop r12
@@ -28856,6 +28896,8 @@ win64_split_args:
     mov esi, 65536 - 16
     cmp rsi, rdi
     cmovb rsi, rdi
+    add rsi, 16                              # link to previous slab, keep 16-byte alignment
+    jo .Lsa_bad
     mov rdi, rsp
     mov edx, 1
     .byte 0xE8; .long 0
@@ -28870,8 +28912,13 @@ win64_split_args:
     pop rdx
     pop rsi
     pop r8
+    sub rdi, 16
     mov qword ptr [r8 + 16], rdi
-    inc qword ptr [r8 + 32]                 # bump slab epoch for scoped arena marks
+    inc qword ptr [r8 + 24]                 # live overflow slab count
+    mov rdi, qword ptr [r8 + 32]
+    mov qword ptr [rax], rdi
+    mov qword ptr [r8 + 32], rax
+    add rax, 16
     pop rdi
 .Lsa_claim:
     sub qword ptr [r8 + 16], rdi
@@ -28910,17 +28957,42 @@ win64_split_args:
     jmp 6f
 4:  mov rcx, qword ptr [r8 + 32]
     cmp rcx, qword ptr [rdi + 16]
-    jne 5f
-    mov rax, qword ptr [rdi]
+    je 5f
+    # Unlink before releasing the slab. The mark can point into the
+    # original BSS arena or an older slab containing live outer strings.
+    mov rax, qword ptr [rcx]
+    mov qword ptr [r8 + 32], rax
+    dec qword ptr [r8 + 24]
+    sub rsp, 16
+    movdqu xmmword ptr [rsp], xmm0          # preserve f64 return across VirtualFree
+    push rdi
+    push rsi
+    push rdx
+    push r9
+    push r10
+    push r11
+    push r8
+    push 0
+    push 0
+    push rcx                                # temporary Vec { data, len, cap }
+    mov rdi, rsp
+    .byte 0xE8; .long 0
+.Lss_free:
+    add rsp, 24
+    pop r8
+    pop r11
+    pop r10
+    pop r9
+    pop rdx
+    pop rsi
+    pop rdi
+    movdqu xmm0, xmmword ptr [rsp]
+    add rsp, 16
+    jmp 4b
+5:  mov rax, qword ptr [rdi]
     mov qword ptr [r8 + 8], rax
     mov rcx, qword ptr [rdi + 8]
     mov qword ptr [r8 + 16], rcx
-    jmp 6f
-5:  mov qword ptr [rdi], rax
-    mov rcx, qword ptr [r8 + 16]
-    mov qword ptr [rdi + 8], rcx
-    mov rcx, qword ptr [r8 + 32]
-    mov qword ptr [rdi + 16], rcx
 6:  mov dword ptr [r8], 0
     pop r8
     pop rcx
@@ -29284,14 +29356,13 @@ win64_split_args:
 
 # The caller holds the arena lock. r8 points to the arena, rdi to a
 # temporary empty byte vector. After sustained allocation, use 2 MiB
-# slabs to amortize mmap calls and allow transparent huge pages. These
-# strings live for the process lifetime, so no Vec header is needed.
+# slabs to amortize mmap calls and allow transparent huge pages. Retain
+# the normal Vec header so a rewind can release these mappings too.
+.equ LIN_VEC_HEADER, 64
 .Llin_slab:
-    cmp byte ptr [r8 + 24], 4
-    jae 1f
-    inc byte ptr [r8 + 24]
-    jmp .Llin_slab_normal
-1:  cmp rsi, 2097152
+    cmp qword ptr [r8 + 24], 4
+    jb .Llin_slab_normal
+    cmp rsi, 2097152 - LIN_VEC_HEADER
     ja .Llin_slab_normal
     push rdi
     push rsi
@@ -29307,8 +29378,10 @@ win64_split_args:
     pop rdi
     test rax, rax
     jle 2f
-    mov qword ptr [rdi], rax
-    mov qword ptr [rdi + 16], 2097152
+    mov qword ptr [rax], 2097152
+    lea rcx, [rax + LIN_VEC_HEADER]
+    mov qword ptr [rdi], rcx
+    mov qword ptr [rdi + 16], 2097152 - LIN_VEC_HEADER
     mov rdi, rax
     mov esi, 2097152
     mov edx, 14                             # MADV_HUGEPAGE (optional)
@@ -29947,7 +30020,6 @@ win64_split_args:
 # Keep payloads one cache line past the page-aligned mapping base.
 # This avoids split cache lines on bulk reads into Vec<u8> and file
 # scratch buffers. Capacity excludes the entire padded header.
-.equ LIN_VEC_HEADER, 64
 .Llin_vec_grow_start:
     cmp qword ptr [rdi + 16], rsi
     jae 9f
@@ -34228,9 +34300,9 @@ cg_emit_par_slice_dc_wrapper:
     mov qword ptr [rip + cg_has_frame], 0
     mov qword ptr [rip + cg_cur_fn_has_drop], 0
     mov qword ptr [rip + cg_pad_rsp], 0
-    mov qword ptr [rip + cg_fn_has_str_scope], 0
+    mov qword ptr [rip + cg_str_mark_slots], 0
     mov qword ptr [rip + cg_str_mark_off], 0
-    mov qword ptr [rip + cg_str_mark_depth], 0
+    mov qword ptr [rip + cg_str_active], 0
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     lea rcx, [rip + g_par_sdc_split]
     mov rax, qword ptr [rcx + rax * 8]

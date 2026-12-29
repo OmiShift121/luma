@@ -24,6 +24,7 @@ a64_fn_loc:         .quad 0
 a64_trap_loc:       .quad 0
 a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
+a64_str_active:     .quad 0         # number of 32-byte string marks on the guest stack
 a64_brk_cnt:        .quad 0
 a64_cnt_cnt:        .quad 0
 a64_brk_offs:       .space A64_MAX_JUMPS * 4
@@ -1238,6 +1239,7 @@ arm64_codegen:
     mov qword ptr [rip + g_used_helpers2], 0
     call cg_detect_prog_mt
     mov qword ptr [rip + a64_loop_depth], 0
+    mov qword ptr [rip + a64_str_active], 0
     mov qword ptr [rip + a64_brk_cnt], 0
     mov qword ptr [rip + a64_cnt_cnt], 0
     mov qword ptr [rip + a64_try_frame], 0
@@ -1554,6 +1556,20 @@ arm64_codegen:
 
 # --- Function Emitter ---
 a64_emit_epilogue:
+    # A scalar return can bypass several loop exits. Rewind the outer
+    # mark before restoring the frame. The scope helper preserves x0/d0.
+    mov rax, qword ptr [rip + a64_str_active]
+    test eax, eax
+    jz .Laepi_no_scope
+    push rbx
+    mov rbx, rax
+1:  dec rbx
+    jz 2f
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    jmp 1b
+2:  call a64_rewind_loop_strings
+    pop rbx
+.Laepi_no_scope:
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
     je .Laepi_done
     push rbx
@@ -1912,8 +1928,8 @@ a64_emit_fn:
     leave
     ret
 
-# Keep a 32-byte arena mark on the guest stack for a non-escaping while
-# loop. A jump to an enclosing catch could bypass the stack adjustment.
+# Each non-escaping loop owns a 32-byte mark on the guest stack.
+# A jump to an enclosing catch could bypass the stack adjustment.
 # Only non-leaf functions save LR and keep locals out of caller registers.
 a64_mark_loop_strings:
     push r14
@@ -1937,6 +1953,7 @@ a64_mark_loop_strings:
     mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
     mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
     mov edi, 0xA90123E9; call a64_emit32    # stp x9, x8, [sp, #16]
+    inc qword ptr [rip + a64_str_active]
     mov eax, 1
 .Lams_ret:
     pop r14
@@ -2003,6 +2020,7 @@ a64_emit_stmt:
     push r13
     push r14
     push r15
+    push 0                                  # [rbp - 48] this loop owns a mark
 
     cmp rdi, -1
     je .Las_ret
@@ -2401,9 +2419,9 @@ a64_emit_vec_assign_body:
     sub rsp, 72
     inc qword ptr [rip + a64_loop_depth]
     call a64_mark_loop_strings
-    mov r14d, eax                           # scoped
+    mov dword ptr [rbp - 48], eax
     mov r13, qword ptr [rip + g_code_len]   # continue target
-    test r14d, r14d; jz 3f
+    test eax, eax; jz 3f
     call a64_rewind_loop_strings
 3:
     mov qword ptr [rsp + 64], 0
@@ -2437,7 +2455,9 @@ a64_emit_vec_assign_body:
     lea rdx, [rip + a64_brk_depths]
     lea rcx, [rip + a64_brk_cnt]
     call a64_patch_loop_jumps
-    test r14d, r14d; jz 4f
+.Las_end_loop:
+    cmp dword ptr [rbp - 48], 0; je 4f
+    dec qword ptr [rip + a64_str_active]
     call a64_rewind_loop_strings            # break or condition false
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
 4:  dec qword ptr [rip + a64_loop_depth]
@@ -2450,8 +2470,12 @@ a64_emit_vec_assign_body:
     je 1f
     call a64_emit_stmt
 1:  inc qword ptr [rip + a64_loop_depth]
+    call a64_mark_loop_strings
+    mov dword ptr [rbp - 48], eax
     mov r13, qword ptr [rip + g_code_len]   # cond top
-    mov r14, -1
+    test eax, eax; jz 5f
+    call a64_rewind_loop_strings
+5:  mov r14, -1
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     cmp rdi, -1
     je 2f
@@ -2486,8 +2510,7 @@ a64_emit_vec_assign_body:
     lea rdx, [rip + a64_brk_depths]
     lea rcx, [rip + a64_brk_cnt]
     call a64_patch_loop_jumps
-    dec qword ptr [rip + a64_loop_depth]
-    jmp .Las_ret
+    jmp .Las_end_loop
 
 # a64_try_vec_sum(rdi=r12 range node) -> eax=1 if specialized checked Vec<i64>/Vec<i32> sum emitted
 a64_try_vec_sum:
@@ -2714,6 +2737,9 @@ a64_try_vec_sum:
     pop rbx                                 # rbx = xI
     push rcx                                # [rsp] = end_imm
     inc qword ptr [rip + a64_loop_depth]
+    call a64_mark_loop_strings
+    mov dword ptr [rbp - 48], eax
+    mov ecx, dword ptr [rsp]
     # Entry guard: cmp xI, #end; b.ge exit
     mov edi, ecx; shl edi, 10
     mov eax, ebx; shl eax, 5
@@ -2721,7 +2747,9 @@ a64_try_vec_sum:
     call a64_emit32
     mov edi, 10; call a64_emit_bcond_ph; mov r14, rax
     mov r13, qword ptr [rip + g_code_len]   # body top
-    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    cmp dword ptr [rbp - 48], 0; je 1f
+    call a64_rewind_loop_strings
+1:  mov rdi, qword ptr [r12 + NODE_OFF_C]
     call a64_emit_block
     mov r15, qword ptr [rip + g_code_len]   # step target (continue)
     # add xI, xI, #1; cmp xI, #end; b.lt top
@@ -2754,13 +2782,18 @@ a64_try_vec_sum:
     # Tight register loop: xI = rbx, xEnd = rax
     push rax                                # [rsp] = xEnd
     inc qword ptr [rip + a64_loop_depth]
+    call a64_mark_loop_strings
+    mov dword ptr [rbp - 48], eax
+    mov eax, dword ptr [rsp]
     mov edi, eax; shl edi, 16
     mov edx, ebx; shl edx, 5
     or edi, edx; or edi, 0xEB00001F         # cmp xI, xEnd
     call a64_emit32
     mov edi, 10; call a64_emit_bcond_ph; mov r14, rax
     mov r13, qword ptr [rip + g_code_len]   # body top
-    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    cmp dword ptr [rbp - 48], 0; je 1f
+    call a64_rewind_loop_strings
+1:  mov rdi, qword ptr [r12 + NODE_OFF_C]
     call a64_emit_block
     mov r15, qword ptr [rip + g_code_len]   # continue target
     mov edi, ebx; shl edi, 5; or edi, ebx; or edi, 0x91000400 # add xI, xI, #1
@@ -2795,8 +2828,12 @@ a64_try_vec_sum:
 
 .Lafr_loop_entry:
     inc qword ptr [rip + a64_loop_depth]
+    call a64_mark_loop_strings
+    mov dword ptr [rbp - 48], eax
     mov r13, qword ptr [rip + g_code_len]   # top
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    test eax, eax; jz 1f
+    call a64_rewind_loop_strings
+1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
     xor esi, esi
     call a64_load_var                       # x0 = i
     mov rax, qword ptr [r12 + NODE_OFF_D]
@@ -2868,8 +2905,7 @@ a64_try_vec_sum:
     lea rdx, [rip + a64_brk_depths]
     lea rcx, [rip + a64_brk_cnt]
     call a64_patch_loop_jumps
-    dec qword ptr [rip + a64_loop_depth]
-    jmp .Las_ret
+    jmp .Las_end_loop
 
 .Las_for_each:
     # A=array ident node, C=body, SYM=elem_var, D>>32=idx_var, AUX=elem_type
@@ -3276,6 +3312,7 @@ a64_try_vec_sum:
     call a64_emit_stmts
 
 .Las_ret:
+    add rsp, 8
     pop r15
     pop r14
     pop r13
@@ -9043,12 +9080,12 @@ a64_emit_str_helpers:
     xor edi, edi; call a64_emit_bcond_ph; mov r14, rax
     mov edi, 0xF85F812A; call a64_emit32    # ldur x10, [x9, #-8]
     mov edi, 0xF900090A; call a64_emit32    # str x10, [x8, #16]
+    mov edi, 0xA9BF7BE0; call a64_emit32    # stp x0, x30, [sp, #-16]!
     mov edi, 0xF81E0FE9; call a64_emit32    # str x9, [sp, #-32]!
-    mov edi, 0xF9000FFE; call a64_emit32    # str x30, [sp, #24]
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
     mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
-    mov edi, 0xF9400FFE; call a64_emit32    # ldr x30, [sp, #24]
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    mov edi, 0xA8C17BE0; call a64_emit32    # ldp x0, x30, [sp], #16
     call a64_emit_b_ph
     mov rdi, rax; mov rsi, r13; call a64_patch_b26
     mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19

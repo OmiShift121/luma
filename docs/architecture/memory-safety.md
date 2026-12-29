@@ -8,12 +8,21 @@ The x86_64 and ARM64 backends represent a string as a pointer to NUL-terminated 
 
 An immutable string returned by concatenation, conversion or a case transform may escape through a return value, a struct or a collection. The runtime reserves the first slab in BSS and grows with fresh allocations of at least 64 KiB. Storage that may still have live references remains allocated until process exit and can grow under sustained allocation. Capacity overflow or failed slab allocation causes a fatal machine trap. Collection buffers have separate automatic cleanup. Appending an integer directly to a builder avoids creating a temporary string.
 
-On x86_64 and in eligible `while` loops on Linux and macOS ARM64, the
-compiler can save the allocation position before a loop. If all temporary
-strings stay within one iteration, the runtime returns to that position
-at the end of the iteration and on `continue` or `break`. On ARM64 it
-also releases new slabs and clears the cached length. A string stored in
-an outer variable or returned to the caller prevents this optimization.
+On hosted x86_64 and on Linux and macOS ARM64, eligible single-threaded
+`while`, C-style `for` and range loops each save a position in the string
+arena. The compiler checks whether a string can outlive an iteration,
+including strings created inside helper calls. When an iteration ends,
+the runtime can reuse those bytes and release any extra slabs. Rewinding
+also clears the function's cached string length. Inner loops leave the
+outer iteration's live strings intact. The allocator can keep released
+pages for reuse, so resident memory can exceed live string storage.
+
+Returning a string, capturing it in an escaping closure or storing it in
+an outer collection can keep the loop from qualifying. Calls across
+unsafe or mutable boundaries and programs with possible concurrent
+access also limit reclamation. These checks do not bound the memory of
+arbitrary programs. See the [request loop test](../../tests/fs/string_arena.py)
+for a separate check of retained bytes and resident memory.
 
 On hosted x86_64 targets, a loop-local `const text = fs.readFile(path)?` can
 use a private byte vector when the code only reads its length, indexes its

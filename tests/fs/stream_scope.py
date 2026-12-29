@@ -1,19 +1,22 @@
-"""An ARM64 loop can reuse temporary strings without touching earlier slabs."""
+"""A loop can reuse temporary strings without touching earlier slabs."""
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 src = Path(__file__).with_suffix(".lm")
-with tempfile.TemporaryDirectory() as tmp:
+
+
+def check(tmp, target, runner):
     exe = Path(tmp) / "stream"
-    subprocess.run([sys.argv[1], "build", "--release", "--target", "linux-arm64",
+    subprocess.run([sys.argv[1], "build", "--release", "--target", target,
                     src, "-o", exe], check=True, stdout=subprocess.DEVNULL)
     # Keep one large string before the mark. Each long line and its copy
     # then need two more slabs. Include continue, break and EOF without LF.
     data = b"a" * 400000 + b"\n"
     rows = [b"", b"123", b"x" * 410000, b"y"] * 24
-    with subprocess.Popen(["qemu-aarch64", exe], stdin=subprocess.PIPE,
+    with subprocess.Popen([*runner, exe], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as proc:
         proc.stdin.write(data)
         samples = []
@@ -28,3 +31,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert output.splitlines() == [str(total).encode(), b"400000", b"97", b"keep 1"], output
     # Ignore QEMU startup and tolerate several MiB of runtime noise.
     assert max(samples[4:]) - min(samples[4:]) < 8192, samples
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    check(tmp, "x86_64", [])
+    if shutil.which("qemu-aarch64"):
+        check(tmp, "linux-arm64", ["qemu-aarch64"])

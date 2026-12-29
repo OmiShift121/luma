@@ -44,7 +44,53 @@ function varyingLengths(n: i64): i64 {
     return total;
 }
 
+struct Message {
+    text: str
+}
+
+function savedClosure(n: i64): (str) => str {
+    for (const i of 0..n) {
+        const prefix = "tag" + i.toString();
+        if (i == 2) { return (s) => prefix + s; }
+    }
+    return (s) => s;
+}
+
+function nestedReturn(n: i64): i64 {
+    for (let batch = 0; batch < n; batch += 1) {
+        const prefix = "outer" + batch.toString();
+        for (const i of 0..n) {
+            const part = prefix + i.toString();
+            if (i == 0) { continue; }
+            if (batch == 2) { return part.len() + i; }
+            if (i == 3) { break; }
+        }
+        assert(prefix == "outer" + batch.toString());
+    }
+    return -1;
+}
+
+function nestedEscape() {
+    const render = savedClosure(4);
+    let kept = Message { text: "" };
+    let items = Vec<str>.new();
+    for (const i of 0..6) {
+        const prefix = "batch" + i.toString();
+        for (const j of 0..8) {
+            const key = prefix + j.toString();
+            if (j == 1) { items.push(key); }
+            if (i == 3 && j == 4) { kept.text = key; }
+        }
+    }
+    assert(nestedReturn(8) == 8);
+    assert(render("!") == "tag2!");
+    assert(kept.text == "batch34");
+    assert(items[0] == "batch01");
+    assert(items[5] == "batch51");
+}
+
 function main() {
+    nestedEscape();
     // 1. Heavy non-escaping loop: ~16+ MB of transient strings reclaimed in-place
     let checksum = 0;
     for (let i of 0..80000) {
