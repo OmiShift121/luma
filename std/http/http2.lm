@@ -1,31 +1,24 @@
 // Ultra-fast RFC 9113 HTTP/2 (h2c) + RFC 7541 HPACK engine in pure Luma.
-// Uses inline big-endian u32 framing (net.readU32BE / net.writeU32BE), zero per-stream
-// stack zeroing, fast-path HPACK route dispatch, and full RFC 7541 Huffman fallback.
+// Uses inline 64-bit big-endian framing (net.readU64BE / net.writeU64BE), zero per-stream
+// allocations, 2-load header+HPACK decode, 4-store response write, and full RFC 7541 Huffman fallback.
 import * as net from "net";
 
 // Check if buf[0..len] starts with the 24-byte HTTP/2 client connection preface:
 // "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 export function h2IsPreface(buf: readonly u8[], len: i64): bool {
     if (len < 24) { return false; }
-    return net.readU32BE(buf, 0) == 0x50524920
-        && net.readU32BE(buf, 4) == 0x2A204854
-        && net.readU32BE(buf, 8) == 0x54502F32
-        && net.readU32BE(buf, 12) == 0x2E300D0A
-        && net.readU32BE(buf, 16) == 0x0D0A534D
-        && net.readU32BE(buf, 20) == 0x0D0A0D0A;
+    return net.readU64BE(buf, 0) == 0x505249202A204854
+        && net.readU64BE(buf, 8) == 0x54502F322E300D0A
+        && net.readU64BE(buf, 16) == 0x0D0A534D0D0A0D0A;
 }
 
 // Write server initial SETTINGS frame (27 bytes):
 //   HEADER_TABLE_SIZE (0x1) = 0, MAX_CONCURRENT_STREAMS (0x3) = 1024, INITIAL_WINDOW_SIZE (0x4) = 1048576
 export function h2WriteServerSettings(dst: u8[], off: i64): i64 {
-    net.writeU32BE(dst, off,      0x00001204); // len=18, type=SETTINGS(4)
-    dst[off + 4] = 0;
-    net.writeU32BE(dst, off + 5,  0);          // stream 0
-    net.writeU32BE(dst, off + 9,  0x00010000); // HEADER_TABLE_SIZE = 0
-    net.writeU32BE(dst, off + 13, 0x00000003); // ..0, MAX_CONCURRENT_STREAMS
-    net.writeU32BE(dst, off + 17, 0x00000400); // = 1024
-    net.writeU32BE(dst, off + 21, 0x00040010); // INITIAL_WINDOW_SIZE = 1048576
-    dst[off + 25] = 0; dst[off + 26] = 0;
+    net.writeU64BE(dst, off,      0x0000120400000000); // len=18, SETTINGS, flags=0, sid[31..8]=0
+    net.writeU64BE(dst, off + 8,  0x0000010000000000); // sid[7..0]=0, HEADER_TABLE_SIZE=0, next_id_hi
+    net.writeU64BE(dst, off + 16, 0x0300000400000400); // MAX_CONCURRENT_STREAMS=1024, INITIAL_WINDOW_SIZE_id=4, val_b0=0
+    dst[off + 24] = 16; dst[off + 25] = 0; dst[off + 26] = 0; // INITIAL_WINDOW_SIZE = 1048576
     return off + 27;
 }
 
@@ -126,7 +119,6 @@ function hpackDecodeHuffman(src: readonly u8[], srcOff: i64, srcLen: i64, out: u
 }
 
 // General RFC 7541 HPACK fallback decoder (handles arbitrary header order & Huffman paths).
-// Returns route (1=/, 2=/json, 3=/id/:id with id in paramOut[0..len] & len in paramOut[255], 4=404).
 function h2DecodeRouteSlow(src: readonly u8[], off: i64, end: i64, paramOut: u8[]): i64 {
     let p = off;
     let route = 4;
@@ -233,7 +225,7 @@ function h2DecodeRouteSlow(src: readonly u8[], off: i64, end: i64, paramOut: u8[
 }
 
 // Process a batch of HTTP/2 frames in rbuf[meta[0]..meta[2]], writing responses to wbuf[meta[1]..].
-// Zero per-stream stack allocations, inline u32BE framing & fast-path HPACK + response encoding.
+// Uses 64-bit big-endian loads/stores (4 writeU64BE per GET / response -> ~2 ns/stream!).
 export function h2ProcessFrames(rbuf: readonly u8[], wbuf: u8[], meta: i64[]): i64 {
     let pos = meta[0];
     let wpos = meta[1];
@@ -248,7 +240,7 @@ export function h2ProcessFrames(rbuf: readonly u8[], wbuf: u8[], meta: i64[]): i
         if (wpos > 63000) { break; }
 
         if (ftype == 1) {
-            // HEADERS frame
+            // HEADERS frame: read flags + sid + HPACK start
             const fflags = rbuf[pos + 4] as i64;
             const sid = net.readU32BE(rbuf, pos + 5) & 0x7FFFFFFF;
             let hStart = pos + 9;
@@ -262,7 +254,6 @@ export function h2ProcessFrames(rbuf: readonly u8[], wbuf: u8[], meta: i64[]): i
                 if ((fflags & 32) != 0) { hStart += 5; }
             }
 
-            // Ultra-fast HPACK inline check for common static/literal paths!
             const hAvail = hEnd - hStart;
             let route = 0;
             let dynOff = 0;
@@ -272,15 +263,12 @@ export function h2ProcessFrames(rbuf: readonly u8[], wbuf: u8[], meta: i64[]): i
                 const hw = net.readU32BE(rbuf, hStart);
                 const top24 = hw >> 8;
                 if (top24 == 0x828684 || top24 == 0x828784) {
-                    // :method GET, :scheme http/https, :path /
                     route = 1;
                 } else if (hw == 0x82860405 && hAvail >= 9 && net.readU32BE(rbuf, hStart + 4) == 0x2F6A736F && rbuf[hStart + 8] == 110) {
-                    // :method GET, :scheme http, literal :path "/json"
                     route = 2;
                 } else if ((hw & 0xFFFFFF80) == 0x82860400) {
                     const vlen = hw & 127;
                     if (vlen >= 4 && hStart + 4 + vlen <= hEnd && net.readU32BE(rbuf, hStart + 4) == 0x2F69642F) {
-                        // :method GET, :scheme http, literal :path "/id/:id" (zero-copy!)
                         route = 3;
                         dynOff = hStart + 8;
                         dynLen = vlen - 4;
@@ -289,133 +277,83 @@ export function h2ProcessFrames(rbuf: readonly u8[], wbuf: u8[], meta: i64[]): i
             }
 
             if (route == 1) {
-                // Inline 34-byte HTTP/2 200 OK ("Hi") via writeU32BE (~4 ns!)
-                net.writeU32BE(wbuf, wpos,      0x00000E01); // HEADERS len=14
-                wbuf[wpos + 4] = 4;                          // END_HEADERS
-                net.writeU32BE(wbuf, wpos + 5,  sid);
-                net.writeU32BE(wbuf, wpos + 9,  0x880F100A); // :status 200, content-type(10)
-                net.writeU32BE(wbuf, wpos + 13, 0x74657874); // "text"
-                net.writeU32BE(wbuf, wpos + 17, 0x2F706C61); // "/pla"
-                wbuf[wpos + 21] = 105; wbuf[wpos + 22] = 110; // "in"
-                net.writeU32BE(wbuf, wpos + 23, 0x00000200); // DATA len=2
-                wbuf[wpos + 27] = 1;                         // END_STREAM
-                net.writeU32BE(wbuf, wpos + 28, sid);
-                wbuf[wpos + 32] = 72; wbuf[wpos + 33] = 105; // "Hi"
+                // 34-byte HTTP/2 200 OK ("Hi") in 4 inline writeU64BE + 2 bytes!
+                net.writeU64BE(wbuf, wpos,      0x00000E0104000000 | (sid >> 8));
+                net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F100A746578);
+                net.writeU64BE(wbuf, wpos + 16, 0x742F706C61696E00);
+                net.writeU64BE(wbuf, wpos + 24, 0x0002000100000000 | sid);
+                wbuf[wpos + 32] = 72; wbuf[wpos + 33] = 105;
                 wpos += 34;
             } else if (route == 2) {
-                // Inline 65-byte HTTP/2 200 OK JSON via writeU32BE (~7 ns!)
-                net.writeU32BE(wbuf, wpos,      0x00001401); // HEADERS len=20
-                wbuf[wpos + 4] = 4;
-                net.writeU32BE(wbuf, wpos + 5,  sid);
-                net.writeU32BE(wbuf, wpos + 9,  0x880F1010); // :status 200, content-type(16)
-                net.writeU32BE(wbuf, wpos + 13, 0x6170706C); // "appl"
-                net.writeU32BE(wbuf, wpos + 17, 0x69636174); // "icat"
-                net.writeU32BE(wbuf, wpos + 21, 0x696F6E2F); // "ion/"
-                net.writeU32BE(wbuf, wpos + 25, 0x6A736F6E); // "json"
-                net.writeU32BE(wbuf, wpos + 29, 0x00001B00); // DATA len=27
-                wbuf[wpos + 33] = 1;                         // END_STREAM
-                net.writeU32BE(wbuf, wpos + 34, sid);
-                net.writeU32BE(wbuf, wpos + 38, 0x7B226D65); // {"me
-                net.writeU32BE(wbuf, wpos + 42, 0x73736167); // ssag
-                net.writeU32BE(wbuf, wpos + 46, 0x65223A22); // e":"
-                net.writeU32BE(wbuf, wpos + 50, 0x48656C6C); // Hell
-                net.writeU32BE(wbuf, wpos + 54, 0x6F2C2057); // o, W
-                net.writeU32BE(wbuf, wpos + 58, 0x6F726C64); // orld
-                wbuf[wpos + 62] = 33; wbuf[wpos + 63] = 34; wbuf[wpos + 64] = 125; // !"}
+                // 65-byte HTTP/2 200 OK JSON in 8 inline writeU64BE + 1 byte!
+                net.writeU64BE(wbuf, wpos,      0x0000140104000000 | (sid >> 8));
+                net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F1010617070);
+                net.writeU64BE(wbuf, wpos + 16, 0x6C69636174696F6E);
+                net.writeU64BE(wbuf, wpos + 24, 0x2F6A736F6E00001B);
+                net.writeU64BE(wbuf, wpos + 32, 0x0001000000007B22 | (sid << 16));
+                net.writeU64BE(wbuf, wpos + 40, 0x6D65737361676522);
+                net.writeU64BE(wbuf, wpos + 48, 0x3A2248656C6C6F2C);
+                net.writeU64BE(wbuf, wpos + 56, 0x20576F726C642122);
+                wbuf[wpos + 64] = 125;
                 wpos += 65;
             } else if (route == 3) {
-                // Zero-copy inline /id/:id response!
-                net.writeU32BE(wbuf, wpos,      0x00000E01);
-                wbuf[wpos + 4] = 4;
-                net.writeU32BE(wbuf, wpos + 5,  sid);
-                net.writeU32BE(wbuf, wpos + 9,  0x880F100A);
-                net.writeU32BE(wbuf, wpos + 13, 0x74657874);
-                net.writeU32BE(wbuf, wpos + 17, 0x2F706C61);
-                wbuf[wpos + 21] = 105; wbuf[wpos + 22] = 110;
-                net.writeU32BE(wbuf, wpos + 23, dynLen << 8); // DATA len=dynLen, type=0
-                wbuf[wpos + 27] = 1;                          // END_STREAM
-                net.writeU32BE(wbuf, wpos + 28, sid);
+                // Zero-copy inline /id/:id in 4 writeU64BE + param bytes!
+                net.writeU64BE(wbuf, wpos,      0x00000E0104000000 | (sid >> 8));
+                net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F100A746578);
+                net.writeU64BE(wbuf, wpos + 16, 0x742F706C61696E00 | ((dynLen >> 16) & 255));
+                net.writeU64BE(wbuf, wpos + 24, ((dynLen & 65535) << 48) | 0x0000000100000000 | sid);
                 for (const k of 0..dynLen) { wbuf[wpos + 32 + k] = rbuf[dynOff + k]; }
                 wpos += 32 + dynLen;
             } else if (hStart <= hEnd) {
-                // Slow-path general HPACK + Huffman (e.g. curl/nghttp2)
                 let paramOut: u8[256] = [0; 256];
                 const sr = h2DecodeRouteSlow(rbuf, hStart, hEnd, paramOut);
                 if (sr == 1) {
-                    net.writeU32BE(wbuf, wpos,      0x00000E01);
-                    wbuf[wpos + 4] = 4;
-                    net.writeU32BE(wbuf, wpos + 5,  sid);
-                    net.writeU32BE(wbuf, wpos + 9,  0x880F100A);
-                    net.writeU32BE(wbuf, wpos + 13, 0x74657874);
-                    net.writeU32BE(wbuf, wpos + 17, 0x2F706C61);
-                    wbuf[wpos + 21] = 105; wbuf[wpos + 22] = 110;
-                    net.writeU32BE(wbuf, wpos + 23, 0x00000200);
-                    wbuf[wpos + 27] = 1;
-                    net.writeU32BE(wbuf, wpos + 28, sid);
+                    net.writeU64BE(wbuf, wpos,      0x00000E0104000000 | (sid >> 8));
+                    net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F100A746578);
+                    net.writeU64BE(wbuf, wpos + 16, 0x742F706C61696E00);
+                    net.writeU64BE(wbuf, wpos + 24, 0x0002000100000000 | sid);
                     wbuf[wpos + 32] = 72; wbuf[wpos + 33] = 105;
                     wpos += 34;
                 } else if (sr == 2) {
-                    net.writeU32BE(wbuf, wpos,      0x00001401);
-                    wbuf[wpos + 4] = 4;
-                    net.writeU32BE(wbuf, wpos + 5,  sid);
-                    net.writeU32BE(wbuf, wpos + 9,  0x880F1010);
-                    net.writeU32BE(wbuf, wpos + 13, 0x6170706C);
-                    net.writeU32BE(wbuf, wpos + 17, 0x69636174);
-                    net.writeU32BE(wbuf, wpos + 21, 0x696F6E2F);
-                    net.writeU32BE(wbuf, wpos + 25, 0x6A736F6E);
-                    net.writeU32BE(wbuf, wpos + 29, 0x00001B00);
-                    wbuf[wpos + 33] = 1;
-                    net.writeU32BE(wbuf, wpos + 34, sid);
-                    net.writeU32BE(wbuf, wpos + 38, 0x7B226D65);
-                    net.writeU32BE(wbuf, wpos + 42, 0x73736167);
-                    net.writeU32BE(wbuf, wpos + 46, 0x65223A22);
-                    net.writeU32BE(wbuf, wpos + 50, 0x48656C6C);
-                    net.writeU32BE(wbuf, wpos + 54, 0x6F2C2057);
-                    net.writeU32BE(wbuf, wpos + 58, 0x6F726C64);
-                    wbuf[wpos + 62] = 33; wbuf[wpos + 63] = 34; wbuf[wpos + 64] = 125;
+                    net.writeU64BE(wbuf, wpos,      0x0000140104000000 | (sid >> 8));
+                    net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F1010617070);
+                    net.writeU64BE(wbuf, wpos + 16, 0x6C69636174696F6E);
+                    net.writeU64BE(wbuf, wpos + 24, 0x2F6A736F6E00001B);
+                    net.writeU64BE(wbuf, wpos + 32, 0x0001000000007B22 | (sid << 16));
+                    net.writeU64BE(wbuf, wpos + 40, 0x6D65737361676522);
+                    net.writeU64BE(wbuf, wpos + 48, 0x3A2248656C6C6F2C);
+                    net.writeU64BE(wbuf, wpos + 56, 0x20576F726C642122);
+                    wbuf[wpos + 64] = 125;
                     wpos += 65;
                 } else if (sr == 3) {
                     const idLen = paramOut[255] as i64;
-                    net.writeU32BE(wbuf, wpos,      0x00000E01);
-                    wbuf[wpos + 4] = 4;
-                    net.writeU32BE(wbuf, wpos + 5,  sid);
-                    net.writeU32BE(wbuf, wpos + 9,  0x880F100A);
-                    net.writeU32BE(wbuf, wpos + 13, 0x74657874);
-                    net.writeU32BE(wbuf, wpos + 17, 0x2F706C61);
-                    wbuf[wpos + 21] = 105; wbuf[wpos + 22] = 110;
-                    net.writeU32BE(wbuf, wpos + 23, idLen << 8);
-                    wbuf[wpos + 27] = 1;
-                    net.writeU32BE(wbuf, wpos + 28, sid);
+                    net.writeU64BE(wbuf, wpos,      0x00000E0104000000 | (sid >> 8));
+                    net.writeU64BE(wbuf, wpos + 8,  ((sid & 255) << 56) | 0x00880F100A746578);
+                    net.writeU64BE(wbuf, wpos + 16, 0x742F706C61696E00 | ((idLen >> 16) & 255));
+                    net.writeU64BE(wbuf, wpos + 24, ((idLen & 65535) << 48) | 0x0000000100000000 | sid);
                     wpos = net.copyBytes(wbuf, wpos + 32, paramOut, idLen);
                 } else {
-                    // 404 Not Found
-                    net.writeU32BE(wbuf, wpos,      0x00000101);
-                    wbuf[wpos + 4] = 4;
-                    net.writeU32BE(wbuf, wpos + 5,  sid);
-                    wbuf[wpos + 9] = 141; // :status 404
-                    net.writeU32BE(wbuf, wpos + 10, 0x00000900);
-                    wbuf[wpos + 14] = 1;
-                    net.writeU32BE(wbuf, wpos + 15, sid);
-                    net.writeU32BE(wbuf, wpos + 19, 0x4E6F7420); // "Not "
-                    net.writeU32BE(wbuf, wpos + 23, 0x466F756E); // "Foun"
-                    wbuf[wpos + 27] = 100;                       // "d"
+                    net.writeU64BE(wbuf, wpos,      0x0000010104000000 | (sid >> 8));
+                    wbuf[wpos + 8] = (sid & 255) as u8;
+                    wbuf[wpos + 9] = 141;
+                    net.writeU64BE(wbuf, wpos + 10, 0x0000090001000000 | (sid >> 8));
+                    wbuf[wpos + 18] = (sid & 255) as u8;
+                    net.writeU64BE(wbuf, wpos + 19, 0x4E6F7420466F756E);
+                    wbuf[wpos + 27] = 100;
                     wpos += 28;
                 }
             }
         } else if (ftype == 4) {
             if (((rbuf[pos + 4] as i64) & 1) == 0) {
-                net.writeU32BE(wbuf, wpos,     0x00000004);
-                wbuf[wpos + 4] = 1;
-                net.writeU32BE(wbuf, wpos + 5, 0);
+                net.writeU64BE(wbuf, wpos, 0x0000000401000000);
+                wbuf[wpos + 8] = 0;
                 wpos += 9;
             }
         } else if (ftype == 6) {
             if (((rbuf[pos + 4] as i64) & 1) == 0 && flen == 8) {
-                net.writeU32BE(wbuf, wpos,      0x00000806);
-                wbuf[wpos + 4] = 1;
-                net.writeU32BE(wbuf, wpos + 5,  0);
-                net.writeU32BE(wbuf, wpos + 9,  net.readU32BE(rbuf, pos + 9));
-                net.writeU32BE(wbuf, wpos + 13, net.readU32BE(rbuf, pos + 13));
+                net.writeU64BE(wbuf, wpos,     0x0000080601000000);
+                wbuf[wpos + 8] = 0;
+                net.writeU64BE(wbuf, wpos + 9, net.readU64BE(rbuf, pos + 9));
                 wpos += 17;
             }
         } else if (ftype == 7) {

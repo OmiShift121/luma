@@ -14379,11 +14379,19 @@ x86_64_codegen:
     call emit_bytes
 222:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_FIND_HDR
-    jz 23f
+    jz 223f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_NET_FIND_HDR * 8], rax
     lea rdi, [rip + .Lrt_net_fhdr_start]
     mov esi, .Lrt_net_fhdr_end - .Lrt_net_fhdr_start
+    call emit_bytes
+223:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_EQ_BYTES
+    jz 23f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_EQ_BYTES * 8], rax
+    lea rdi, [rip + .Lrt_net_eqb_start]
+    mov esi, .Lrt_net_eqb_end - .Lrt_net_eqb_start
     call emit_bytes
 23:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
@@ -22159,6 +22167,9 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lcc_net_udp_send_bytes
     cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lcc_net_read_u32be
     cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lcc_net_write_u32be
+    cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lcc_net_read_u64be
+    cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lcc_net_write_u64be
+    cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lcc_net_eq_bytes
     cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lcc_fs_read_bytes
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lcc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lcc_fs_write_exec
@@ -23769,6 +23780,61 @@ cg_known_binding_len:
     lea rdi, [rip + .Lx64_wu32be]
     mov esi, .Lx64_wu32be_end - .Lx64_wu32be
     call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_read_u64be:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax
+    mov edi, 0x5E; call emit_u8 # pop rsi (cap)
+    mov edi, 0x5F; call emit_u8 # pop rdi (ptr)
+    lea rdi, [rip + .Lx64_ru64be]
+    mov esi, .Lx64_ru64be_end - .Lx64_ru64be
+    call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_write_u64be:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8 # push off
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax (val)
+    mov edi, 0x5A; call emit_u8 # pop rdx (off)
+    mov edi, 0x5E; call emit_u8 # pop rsi (cap)
+    mov edi, 0x5F; call emit_u8 # pop rdi (ptr)
+    lea rdi, [rip + .Lx64_wu64be]
+    mov esi, .Lx64_wu64be_end - .Lx64_wu64be
+    call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_eq_bytes:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call .Lcc_push_u8buf
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8 # push offA
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8 # push offB
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC0; call emit_u8 # mov r8, rax (len)
+    mov edi, 0x59; call emit_u8 # pop rcx (offB)
+    mov edi, 0x5A; call emit_u8 # pop rdx (offA)
+    mov edi, 0x5E; call emit_u8 # pop rsi (cap)
+    mov edi, 0x5F; call emit_u8 # pop rdi (ptr)
+    mov edi, HELPER_NET_EQ_BYTES; mov esi, HBIT2_NET_EQ_BYTES; call emit_call_helper2
     jmp .Lce_ret
 
 .Lcc_push_u8buf:
@@ -29335,6 +29401,26 @@ win64_split_args:
     ret
 .Lrt_net_fhdr_end:
 
+# --- x86_64 Safe Fast Byte-Range Equality ---
+# HELPER_NET_EQ_BYTES(rdi=ptr, rsi=cap, rdx=offA, rcx=offB, r8=len) -> rax=1/0
+.Lrt_net_eqb_start:
+    xor eax, eax
+    test r8, r8; js 9f
+    jz 8f
+    test rdx, rdx; js 9f
+    test rcx, rcx; js 9f
+    lea r9, [rdx + r8]; cmp r9, rsi; ja 9f
+    lea r9, [rcx + r8]; cmp r9, rsi; ja 9f
+    lea rsi, [rdi + rcx]
+    add rdi, rdx
+    mov rcx, r8
+    cld
+    repe cmpsb
+    jne 9f
+8:  mov eax, 1
+9:  ret
+.Lrt_net_eqb_end:
+
 # --- Linux x86_64 Zero-Libc Concurrency Helper ("sync": Threads, Atomics, Futex Mutex, Bounded MPMC Channel) ---
 # HELPER_SYNC_OP(edi=op, rsi=a1, rdx=a2, rcx=a3) -> rax
 # op = BUILTIN_SYNC_* - BUILTIN_SYNC_SPAWN:
@@ -32706,6 +32792,25 @@ X64_UDP_RAW mac, 1
     mov dword ptr [rdi + rdx], ecx
 1:
 .Lx64_wu32be_end:
+
+.Lx64_ru64be:
+    mov rax, -1
+    cmp rsi, 8; jb 1f
+    lea r9, [rsi - 8]
+    cmp rdx, r9; ja 1f
+    mov rax, qword ptr [rdi + rdx]
+    bswap rax
+1:
+.Lx64_ru64be_end:
+
+.Lx64_wu64be:
+    cmp rsi, 8; jb 1f
+    lea r9, [rsi - 8]
+    cmp rdx, r9; ja 1f
+    bswap rcx
+    mov qword ptr [rdi + rdx], rcx
+1:
+.Lx64_wu64be_end:
 
 .Lwin_rvb:
     xor eax, eax

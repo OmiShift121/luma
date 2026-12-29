@@ -230,10 +230,11 @@ function main() {
                 used[fd] = 0;
             }
 
-            // Hardware NEON / SSE2 scan for first "\r\n\r\n" + inline u32BE route dispatch
+            // Hardware NEON / SSE2 scan + u64BE route dispatch + NEON eqBytes pipelined fast path
             const firstEnd = net.findHeaderEnd(rbuf, 0, total);
-            if (firstEnd == total && net.readU32BE(rbuf, 0) == 0x47455420) {
-                if (net.readU32BE(rbuf, 2) == 0x54202F20) {
+            const w0 = net.readU64BE(rbuf, 0);
+            if (firstEnd == total) {
+                if (w0 == 0x474554202F204854) {
                     if (total < 55 || !hasConnectionClose(rbuf, 0, total)) {
                         if (net.sendBytes(fd, respHi, respHiLen) != respHiLen) {
                             net.epollDel(ep, fd);
@@ -241,9 +242,38 @@ function main() {
                         }
                         continue;
                     }
-                } else if (net.readU32BE(rbuf, 4) == 0x2F6A736F && net.readU32BE(rbuf, 6) == 0x736F6E20) {
+                } else if (rbuf[0] == 71 && rbuf[1] == 69 && net.readU64BE(rbuf, 2) == 0x54202F6A736F6E20) {
                     if (total < 60 || !hasConnectionClose(rbuf, 0, total)) {
                         if (net.sendBytes(fd, respJson, respJsonLen) != respJsonLen) {
+                            net.epollDel(ep, fd);
+                            net.close(fd);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            if (firstEnd > 0 && firstEnd < total && firstEnd <= 64) {
+                let firstRoute = 0;
+                if (w0 == 0x474554202F204854 && (firstEnd < 55 || !hasConnectionClose(rbuf, 0, firstEnd))) {
+                    firstRoute = 1;
+                } else if (rbuf[0] == 71 && rbuf[1] == 69 && net.readU64BE(rbuf, 2) == 0x54202F6A736F6E20
+                && (firstEnd < 60 || !hasConnectionClose(rbuf, 0, firstEnd))) {
+                    firstRoute = 2;
+                }
+                if (firstRoute != 0) {
+                    let matched = 1;
+                    let scan = firstEnd;
+                    while (scan + firstEnd <= total && matched < 256 && net.eqBytes(rbuf, 0, scan, firstEnd)) {
+                        matched += 1;
+                        scan += firstEnd;
+                    }
+                    if (scan == total) {
+                        let ok = false;
+                        if (firstRoute == 1) { ok = sendAll(fd, respHiTile, matched * respHiLen); }
+                        else { ok = sendAll(fd, respJsonTile, matched * respJsonLen); }
+                        if (!ok) {
+                            used[fd] = 0;
                             net.epollDel(ep, fd);
                             net.close(fd);
                         }

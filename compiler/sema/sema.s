@@ -5245,6 +5245,9 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lsbn_udp_send_bytes
     cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lsbn_read_u32be
     cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lsbn_write_u32be
+    cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lsbn_read_u32be
+    cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lsbn_write_u32be
+    cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lsbn_eq_bytes
     cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
     cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
     cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
@@ -5582,6 +5585,32 @@ sema_cache_loop_len:
     mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_VOID
+    jmp .Lse_ret
+
+# net.eqBytes(buf: readonly u8[], offA: i64, offB: i64, len: i64): bool
+.Lsbn_eq_bytes:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 4; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL
     jmp .Lse_ret
 
 # (a: i64, b: i64) -> i64
@@ -10154,6 +10183,9 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Lbi_net_fhdr:      .asciz "findHeaderEnd"
 .Lbi_net_ru32:      .asciz "readU32BE"
 .Lbi_net_wu32:      .asciz "writeU32BE"
+.Lbi_net_ru64:      .asciz "readU64BE"
+.Lbi_net_wu64:      .asciz "writeU64BE"
+.Lbi_net_eqb:       .asciz "eqBytes"
 .Lbi_net_rv:        .asciz "recv"
 .Lbi_net_cl:        .asciz "close"
 .Lbi_net_ub:        .asciz "udpBind"
@@ -10197,6 +10229,9 @@ SEC_RELRO
     .quad .Lbi_net_fhdr;     .long BUILTIN_NET_FIND_HDR,   0
     .quad .Lbi_net_ru32;     .long BUILTIN_NET_READ_U32BE, 0
     .quad .Lbi_net_wu32;     .long BUILTIN_NET_WRITE_U32BE, 0
+    .quad .Lbi_net_ru64;     .long BUILTIN_NET_READ_U64BE, 0
+    .quad .Lbi_net_wu64;     .long BUILTIN_NET_WRITE_U64BE, 0
+    .quad .Lbi_net_eqb;      .long BUILTIN_NET_EQ_BYTES,   0
     .quad .Lbi_net_rv;       .long BUILTIN_NET_RECV,       0
     .quad .Lbi_net_rvb;      .long BUILTIN_NET_RECV_BYTES, 0
     .quad .Lbi_net_cl;       .long BUILTIN_NET_CLOSE,      0
