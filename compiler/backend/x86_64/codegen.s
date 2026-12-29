@@ -17351,11 +17351,11 @@ cg_emit_guard_part:
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_NULL; je .Lbif_fallback
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR; je .Lbif_fallback
 
-    # Special 1-cycle fast path: `(expr % 2) == 0` or `(expr % 2) != 0`, and `== 1` / `!= 1`
-    # when expr >= 0
-    cmp ebx, TOK_EQ;  je .Lbif_chk_mod2
+    # Tests of a right shift against zero, or a remainder modulo two
+    # against zero or (for a nonnegative dividend) one.
+    cmp ebx, TOK_EQ;  je .Lbif_chk_bits
     cmp ebx, TOK_NEQ; jne .Lbif_cmp
-.Lbif_chk_mod2:
+.Lbif_chk_bits:
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov r14, qword ptr [r12 + NODE_OFF_B]
     cmp r13, -1; je .Lbif_cmp
@@ -17368,12 +17368,14 @@ cg_emit_guard_part:
     ja .Lbif_cmp
     cmp dword ptr [r13 + NODE_OFF_KIND], NODE_BINARY
     jne .Lbif_cmp
-    cmp dword ptr [r13 + NODE_OFF_EXTRA], TOK_PERCENT
-    jne .Lbif_cmp
     mov rax, qword ptr [r13 + NODE_OFF_B]
     cmp rax, -1; je .Lbif_cmp
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT
+    jne .Lbif_cmp
+    cmp dword ptr [r13 + NODE_OFF_EXTRA], TOK_SHR
+    je .Lbif_shift_zero
+    cmp dword ptr [r13 + NODE_OFF_EXTRA], TOK_PERCENT
     jne .Lbif_cmp
     cmp qword ptr [rax + NODE_OFF_A], 2
     jne .Lbif_cmp
@@ -17415,6 +17417,28 @@ cg_emit_guard_part:
     mov edi, 0x85; jmp .Lbif_emit_jcc_end   # jnz
 .Lbif_m2_neq:
     mov edi, 0x84; jmp .Lbif_emit_jcc_end   # jz
+
+# (x >> k) == 0 iff unsigned(x) <= (1 << k) - 1 for a signed or
+# unsigned 64-bit value. Keep the bound within a sign-extended imm32.
+.Lbif_shift_zero:
+    cmp qword ptr [r14 + NODE_OFF_A], 0; jne .Lbif_cmp
+    cmp dword ptr [r13 + NODE_OFF_AUX], TY_I64; je 1f
+    cmp dword ptr [r13 + NODE_OFF_AUX], TY_U64; jne .Lbif_cmp
+1:  mov rcx, qword ptr [rax + NODE_OFF_A]
+    test rcx, rcx; jz .Lbif_cmp
+    cmp rcx, 31; ja .Lbif_cmp
+    mov r14d, 1
+    shl r14d, cl
+    dec r14d
+    mov rdi, qword ptr [r13 + NODE_OFF_A]
+    call cg_emit_expr
+    mov edi, r14d; call emit_cmp_rax_imm
+    mov edi, 0x0F; call emit_u8
+    cmp ebx, TOK_EQ
+    mov edi, 0x87                           # ja
+    je .Lbif_emit_jcc_end
+    mov edi, 0x86                           # jbe
+    jmp .Lbif_emit_jcc_end
 
 .Lbif_pair:
     cmp ebx, TOK_OR; je .Lbif_or_pair

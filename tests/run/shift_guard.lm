@@ -1,0 +1,36 @@
+function inRange(x: i64): bool {
+    if ((x >> 21) != 0) { return false; }
+    return true;
+}
+
+function small(x: u64): bool {
+    if ((x >> 1) == 0) { return true; }
+    return false;
+}
+
+function trace(seen: i64[], x: i64): i64 {
+    seen[0] += 1;
+    return x;
+}
+
+function main() {
+    assert(!inRange(i64.MIN));
+    assert(!inRange(-1));
+    assert(inRange(0));
+    assert(inRange(2097151));
+    assert(!inRange(2097152));
+    assert(!inRange(i64.MAX));
+    assert(small(0));
+    assert(small(1));
+    assert(!small(2));
+    assert(!small(u64.MAX));
+    let n = 2147483646;
+    while ((n >> 31) == 0) { n += 1; }
+    assert(n == 2147483648);
+    let seen = [0];
+    if ((trace(seen, n) >> 31) != 0 || (trace(seen, n) >> 7) == 0) {
+        assert(seen[0] == 1);
+    }
+    assert(seen[0] == 1);
+    println("ok");
+}
