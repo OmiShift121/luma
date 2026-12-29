@@ -41,6 +41,9 @@ jobs:
           ./build/luma -vV
           readelf -d build/luma | grep -q "There is no dynamic section"
 
+      - name: Generate C declarations and exercise the native ABI
+        run: python3 tools/bindings/test.py
+
       - name: Run full test suite
         run: |
           set -o pipefail
