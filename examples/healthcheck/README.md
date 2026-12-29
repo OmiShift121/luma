@@ -1,13 +1,12 @@
 # Healthcheck
 
 Check whether a local worker is making progress, a service is ready, an export
-contains data or a queue has grown too large. Each invocation reads a config,
-reports every check and exits. Use it from cron, Task Scheduler or a service
-manager. The program only reads local files and runs no external commands.
+contains data or a queue has grown too large. Run it once from cron or Task Scheduler, or use
+[watch mode](#watch-a-worker-on-linux) to check a Linux service continuously. The program only reads local files and runs no external commands.
 
 ## Build and try it
 
-Use the full Luma compiler (0.10.3 or later). From this directory, run
+Use the full Luma compiler (0.10.10 or later). From this directory, run
 
 ```sh
 luma test
@@ -77,7 +76,7 @@ progress, write the new value to a sibling temporary file, then rename it
 over the old file. A static readiness marker can outlive its writer. Pair it
 with a heartbeat if the process must also be alive.
 
-Use `--json` for one JSON object on stdout. Results include the name, kind and
+In one-shot mode, use `--json` for one JSON object on stdout. Results include the name, kind and
 status of every check. Numeric measurements also include `observed` and
 `threshold`. The report omits paths and file contents. Exit codes are 0 for
 success, 1 for failed checks, and 2 for invalid arguments or configuration.
@@ -87,14 +86,97 @@ Run against trusted local paths. A blocked filesystem can exceed the sampling
 window, so set a separate timeout in your scheduler. The Windows runtime uses
 ANSI paths for some filesystem operations. Use ASCII paths for portability.
 
+## Watch a worker on Linux
+
+Build with the full compiler from Luma 0.10.10 or later. In the demo above,
+run the following command in the foreground.
+
+```sh
+./build/release/healthcheck --json --watch-ms 5000 --window-ms 1000 \
+  --timeout-ms 4000 --stop-file "$demo/stop" "$demo/sample.conf"
+```
+
+The first check starts immediately. Each cycle prints a complete JSON report
+on one line. Failed probes keep the watcher running. Change the counter
+between observations to see the worker recover. Create the stop file to
+cancel a pending wait and exit with code 0. Remove it before restarting.
+
+- `--watch-ms` sets the time between starts in milliseconds, from 1 to
+  86400000. Checks run sequentially. If a cycle runs long, the watcher skips
+  missed starts. It never queues more work.
+- `--timeout-ms` sets an optional budget per cycle in the same range. It
+  includes config loading and the shared heartbeat window. Late probes get
+  `deadline_exceeded`. The stop file is checked at most 50 ms apart during
+  sleeps. Both limits are cooperative. A blocked filesystem call or a full
+  stdout pipe can still stall the process.
+- Write a new config to a sibling file, validate it with `--check`, then
+  rename it over the current one. The watcher checks the file at each start.
+  A missing or invalid replacement produces an error line followed by the
+  report for the last valid config. An invalid initial config exits with
+  code 2. A restart discards the saved copy.
+
+### Install as a user service
+
+These commands use the default systemd user paths. Use paths you control.
+The example config expects a file at `~/.config/luma-healthcheck/state/web.status`.
+
+```sh
+install -Dm755 build/release/healthcheck "$HOME/.local/bin/healthcheck"
+install -Dm644 healthcheck.service "$HOME/.config/systemd/user/healthcheck.service"
+mkdir -p "$HOME/.config/luma-healthcheck/state"
+printf 'web ready ready state/web.status\n' > "$HOME/.config/luma-healthcheck/checks.conf"
+printf 'ready\n' > "$HOME/.config/luma-healthcheck/state/web.status"
+systemctl --user daemon-reload
+systemctl --user enable --now healthcheck.service
+journalctl --user -u healthcheck.service -f
+```
+
+Use `systemctl --user stop healthcheck.service` to request shutdown.
+The unit allows five seconds to stop. The user manager controls when the
+service runs, so logging out can stop it. Keep the previous executable and
+configuration together when upgrading. Stop the service, replace both
+files, validate the config and start it again. Restore the pair to roll back.
+
+## Exercise a stalled worker
+
+Try this test in [tests/basic.lm](tests/basic.lm). Before running it, predict
+the result when the worker is alive but the counter stays at 7.
+
+```ts
+@test
+function stalledWorker() {
+    switch (progress(7, 7)) {
+        case ok(delta): {
+            assert(delta == 0);
+            assert(assess("heartbeat", 1, delta) == "insufficient_progress");
+        }
+        case err(_): assert(false);
+    }
+}
+```
+
+Run `luma test`. With this test, all four should pass. Change the second
+7 to 8 and run the test again. The first assertion now fails because
+[progress](src/rules.lm) subtracts the first sample from the second. Change
+the expected delta to 1 and the expected status to `"ok"`. The worker now
+meets the minimum.
+
+In [checks.lm](src/checks.lm), follow the same value from `counter` to
+`measure` and `assess`. A read error takes the `err` branch. A stalled
+worker still returns a valid measurement. The watcher keeps only the
+validated config bytes in a `StringBuilder` between iterations. The probe
+list and the strings used to write each report belong to one cycle.
+
 ## Integration tests
 
 From the repository root, run
 
 ```sh
 python3 examples/healthcheck/tests/integration.py --luma build/luma
+timeout 60s python3 examples/healthcheck/tests/watch.py build/luma
 ```
 
-The tests build all four combinations of debug, release, default and
+The one-shot tests build all four combinations of debug, release, default and
 single-core execution inside a temporary directory. Add
 `--target linux-arm64 --runner qemu-aarch64` to exercise the ARM64 build.
+The Linux watch test checks reloads, cancellation, deadlines, resident memory and open file counts. It also runs under QEMU when `qemu-aarch64` is installed.

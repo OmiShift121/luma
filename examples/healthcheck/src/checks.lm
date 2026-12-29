@@ -108,41 +108,18 @@ function measure(probe: Probe, before: Result<i64, str>): Result<i64, str> {
     }
 }
 
-export function fail(json: bool, line: i64, message: str) {
+function diagnose(json: bool, line: i64, message: str): i64 {
     if (json) {
         println("{\"error\":\"" + message + "\",\"line\":" + line.toString() + "}");
     } else {
         if (line != 0) { print("line " + line.toString() + "  "); }
         println(message);
     }
-    os.exit(2);
+    return 2;
 }
 
-function load(path: str, json: bool): Vec<Probe> {
-    let probes = Vec<Probe>.new();
-    let names = Set<str>.new();
-    const base = directory(path);
-    const result = readText(path, 16384);
-    let text = "";
-    switch (result) {
-        case ok(s): text = s;
-        case err(reason): fail(json, 0, "config " + reason);
-    }
-    const lines = text.split("\n");
-    for (const i of 0..lines.len()) {
-        const line = lines[i].trim();
-        if (line.len() == 0 || line.startsWith("#")) { continue; }
-        if (probes.len() >= 128) { fail(json, i + 1, "too many checks"); }
-        switch (parseProbe(base, line)) {
-            case err(reason): fail(json, i + 1, reason);
-            case ok(probe): {
-                if (!names.add(probe.name)) { fail(json, i + 1, "duplicate check name"); }
-                probes.push(probe);
-            }
-        }
-    }
-    if (probes.len() == 0) { fail(json, 0, "empty config"); }
-    return probes;
+export function fail(json: bool, line: i64, message: str) {
+    os.exit(diagnose(json, line, message));
 }
 
 // Only validated names, known probe kinds and fixed status codes reach
@@ -163,11 +140,33 @@ function report(probe: Probe, status: str, observed: i64, json: bool) {
     }
 }
 
-function run(probes: Vec<Probe>, window: i64, json: bool) {
+function stopping(stop: str): bool {
+    return stop.len() != 0 && fs.exists(stop);
+}
+
+// Stop and timeout are cooperative. Only the scheduler sleeps here.
+function pause(ms: i64, stop: str): bool {
+    let left = ms;
+    while (left > 0) {
+        if (stopping(stop)) { return false; }
+        let slice = left;
+        if (stop.len() != 0 && slice > 50) { slice = 50; }
+        os.sleepMs(slice);
+        left -= slice;
+    }
+    return !stopping(stop);
+}
+
+function expired(deadline: i64): bool {
+    return deadline != 0 && os.nowMs() >= deadline;
+}
+
+function run(probes: Vec<Probe>, window: i64, json: bool, stop: str, deadline: i64): i64 {
     let before = Vec<Result<i64, str>>.new();
     let wait = false;
     for (const probe of probes) {
-        if (probe.kind == "heartbeat") {
+        if (stopping(stop)) { return 3; }
+        if (probe.kind == "heartbeat" && !expired(deadline)) {
             before.push(counter(probe.path));
             wait = true;
         } else {
@@ -175,7 +174,12 @@ function run(probes: Vec<Probe>, window: i64, json: bool) {
             before.push(unused);
         }
     }
-    if (wait) { os.sleepMs(window); }
+    if (wait) {
+        let delay = window;
+        if (deadline != 0 && deadline - os.nowMs() < delay) { delay = deadline - os.nowMs(); }
+        if (!pause(delay, stop)) { return 3; }
+    }
+    if (stopping(stop)) { return 3; }
 
     let failures = 0;
     if (json) { print("{\"checks\":["); }
@@ -183,12 +187,20 @@ function run(probes: Vec<Probe>, window: i64, json: bool) {
         const probe = probes[i];
         let status = "";
         let observed = -1;
-        switch (measure(probe, before[i])) {
-            case ok(value): {
-                observed = value;
-                status = assess(probe.kind, probe.threshold, value);
+        if (expired(deadline)) {
+            status = "deadline_exceeded";
+        } else {
+            switch (measure(probe, before[i])) {
+                case ok(value): {
+                    observed = value;
+                    status = assess(probe.kind, probe.threshold, value);
+                }
+                case err(reason): status = reason;
             }
-            case err(reason): status = reason;
+            if (expired(deadline)) {
+                status = "deadline_exceeded";
+                observed = -1;
+            }
         }
         if (status != "ok") { failures += 1; }
         if (json && i != 0) { print(","); }
@@ -199,15 +211,73 @@ function run(probes: Vec<Probe>, window: i64, json: bool) {
     } else {
         println(failures.toString() + " of " + probes.len().toString() + " failed");
     }
-    if (failures != 0) { os.exit(1); }
+    if (failures != 0) { return 1; }
+    return 0;
+}
+
+// Finish parsing before reading any probe. The vectors belong to one cycle.
+function evaluate(base: str, text: str, json: bool, window: i64, stop: str, deadline: i64): i64 {
+    let probes = Vec<Probe>.new();
+    let names = Set<str>.new();
+    const lines = text.split("\n");
+    for (const i of 0..lines.len()) {
+        const line = lines[i].trim();
+        if (line.len() == 0 || line.startsWith("#")) { continue; }
+        if (probes.len() >= 128) { return diagnose(json, i + 1, "too many checks"); }
+        switch (parseProbe(base, line)) {
+            case err(reason): return diagnose(json, i + 1, reason);
+            case ok(probe): {
+                if (!names.add(probe.name)) { return diagnose(json, i + 1, "duplicate check name"); }
+                probes.push(probe);
+            }
+        }
+    }
+    if (probes.len() == 0) { return diagnose(json, 0, "empty config"); }
+    if (window == 0) {
+        if (json) { println("{\"valid\":true,\"count\":" + probes.len().toString() + "}"); }
+        else { println("valid config, " + probes.len().toString() + " checks"); }
+        return 0;
+    }
+    return run(probes, window, json, stop, deadline);
 }
 
 export function execute(config: str, json: bool, validate: bool, window: i64) {
-    const probes = load(config, json);
-    if (validate) {
-        if (json) { println("{\"valid\":true,\"count\":" + probes.len().toString() + "}"); }
-        else { println("valid config, " + probes.len().toString() + " checks"); }
-        return;
+    let sample = window;
+    if (validate) { sample = 0; }
+    switch (readText(config, 16384)) {
+        case ok(text): os.exit(evaluate(directory(config), text, json, sample, "", 0));
+        case err(reason): fail(json, 0, "config " + reason);
     }
-    run(probes, window, json);
+}
+
+export function watch(config: str, json: bool, window: i64, interval: i64, timeout: i64, stop: str) {
+    const base = directory(config);
+    let saved = StringBuilder.new();
+    while (!stopping(stop)) {
+        const start = os.nowMs();
+        let deadline = 0;
+        if (timeout != 0) { deadline = start + timeout; }
+        let status = 2;
+        switch (readText(config, 16384)) {
+            case err(reason): status = diagnose(json, 0, "config " + reason);
+            case ok(text): {
+                status = evaluate(base, text, json, window, stop, deadline);
+                if (status == 0 || status == 1) {
+                    // Copy bytes out of this iteration's string arena.
+                    saved.clear();
+                    saved.append(text);
+                }
+            }
+        }
+        if (status == 2) {
+            if (saved.isEmpty()) { os.exit(2); }
+            status = evaluate(base, saved.toString(), json, window, stop, deadline);
+        }
+        if (status == 3) { return; }
+        // Skip missed starts instead of running overlapping or catch-up checks.
+        const elapsed = os.nowMs() - start;
+        let delay = interval;
+        if (elapsed > 0) { delay -= elapsed % interval; }
+        if (!pause(delay, stop)) { return; }
+    }
 }

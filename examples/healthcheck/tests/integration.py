@@ -56,6 +56,11 @@ def exercise(command, root):
     for invalid in ("-1", "0", "60001", "1s"):
         assert "error" in report("--window-ms", invalid, code=2)
 
+    for args in (["--watch-ms", "0"], ["--watch-ms", "86400001"], ["--timeout-ms", "5"],
+                 ["--stop-file", "stop"], ["--watch-ms", "5", "--check"],
+                 ["--watch-ms", "5", "--timeout-ms", "-1"], ["--watch-ms", "5", "--stop-file", ""]):
+        assert "error" in report(*args, code=2)
+
     state.write_bytes(b"not-ready")
     count.write_bytes(b"0")
     conf.write_bytes(b"web ready ready state file\njob heartbeat 1 worker.count\n"

@@ -3308,6 +3308,12 @@ else
     fail "Healthcheck project"
 fi
 
+if timeout 60s python3 "$ROOT/examples/healthcheck/tests/watch.py" "$LUMA"; then
+    ok "Healthcheck watch reloads, cancels and bounds resource use"
+else
+    fail "Healthcheck watch mode"
+fi
+
 if python3 "$ROOT/examples/logwatch/tests/integration.py" --luma "$LUMA"; then
     ok "Logwatch error budgets, invalid records and bounded stream memory"
 else
