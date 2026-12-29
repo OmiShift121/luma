@@ -825,6 +825,23 @@ cg_store_var_rax:
     pop rsi
     jmp emit_frame_disp
 
+# emit_frame_op(edi=opcode, esi=hardware register or /extension, edx=frame offset)
+# REX.W with a possible extended register in the ModRM reg field.
+emit_frame_op:
+    push rdx
+    push rsi
+    push rdi
+    shr esi, 3
+    lea edi, [rsi * 4 + 0x48]
+    call emit_u8
+    pop rdi
+    call emit_u8
+    pop rcx
+    and ecx, 7
+    lea edi, [rcx * 8 + 0x85]
+    pop rsi
+    jmp emit_frame_disp
+
 # emit_frame_disp(edi=ModRM for [rbp+disp32], esi=frame offset)
 # Use mod=01 for signed byte offsets. Keep the reg and base fields.
 emit_frame_disp:
@@ -5271,12 +5288,10 @@ cg_try_str_byte_hash:
     call .Lsbh_emit_step
     inc ebx
     cmp ebx, 8; jb .Lsbh_cb_u8
-    # add rsi, 8 (48 83 C6 08); cmp rsi, r10 (4C 39 D6); jbe .Lcb_main8 (0F 86 rel32)
+    # add rsi, 8 (48 83 C6 08); cmp rsi, r10 (4C 39 D6); jbe .Lcb_main8
     mov edi, 0x08C68348; call emit_u32
     mov edi, 0x4C; call emit_u8; mov edi, 0x39; call emit_u8; mov edi, 0xD6; call emit_u8
-    mov edi, 0x0F; call emit_u8; mov edi, 0x86; call emit_u8
-    mov rax, r14; sub rax, qword ptr [rip + g_code_len]; sub rax, 4
-    mov edi, eax; call emit_u32
+    mov edi, 6; mov rsi, r14; call cg_emit_jcc_back
     # Patch jb -> .Lcb_tail
     mov rax, qword ptr [rip + g_code_len]
     lea rcx, [r15 + 4]; sub rax, rcx
@@ -5862,8 +5877,7 @@ cg_try_signed_dec:
     xor edi, edi; call emit_u32
 82: # Clear lowest bit of fmask and loop back to .Lsd_inner while r11d != 0
     lea rdi, [rip + .Lsd_in3]; mov esi, .Lsd_in3_end - .Lsd_in3; call emit_bytes
-    mov rax, r15; sub rax, qword ptr [rip + g_code_len]; sub rax, 4
-    mov edi, eax; call emit_u32
+    mov edi, 5; mov rsi, r15; call cg_emit_jcc_back   # jnz .Lsd_inner
     # Chunk finished! add rsi, r13; xor edx, edx; xor r8d, r8d; jmp .Lsd_fast16
     lea rdi, [rip + .Lsd_f16_done]; mov esi, .Lsd_f16_done_end - .Lsd_f16_done; call emit_bytes
     mov rdi, r14; call cg_emit_jmp_back
@@ -6168,7 +6182,6 @@ cg_try_signed_dec:
 .Lsd_in3:
     lea eax, [r11 - 1]
     and r11d, eax
-    .byte 0x0F, 0x85                        # jnz .Lsd_inner (rel32)
 .Lsd_in3_end:
 .Lsd_f16_done:
     add rsi, r13
@@ -13182,8 +13195,7 @@ x86_64_codegen:
     mov rdi, qword ptr [rcx + rax + MOD_OFF_DISP]
     push rdi; call cstr_len; mov rsi, rax; pop rdi; call add_rodata_cstr
     pop rdi; mov esi, PATCH_RODATA; mov edx, eax; xor ecx, ecx; call patch_add
-    mov rax, r13; sub rax, qword ptr [rip + g_code_len]; sub rax, 5
-    push rax; mov edi, 0xE9; call emit_u8; pop rdi; call emit_u32
+    mov rdi, r13; call cg_emit_jmp_back     # jmp __rt_win_trap
 .Lcg_wtrap_mnext:
     inc rbx
     jmp .Lcg_wtrap_mods
@@ -16641,7 +16653,7 @@ emit_cmp_rax_imm:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_get_var_loc
     cmp eax, 0
-    jl .Lbif_imm_eval_lhs
+    jl .Lbif_frame_imm
     # Direct cmp/test on hardware register `eax` (zero mov to rax)
     test r14, r14
     jnz .Lbif_reg_cmp_nz
@@ -16663,6 +16675,23 @@ emit_cmp_rax_imm:
     jmp .Lbif_jcc_op
 .Lbif_reg_cmp32:
     mov edi, 0x81; mov esi, eax; mov edx, 7; call emit_rex_op_rm
+    mov edi, r14d; call emit_u32
+    jmp .Lbif_jcc_op
+
+.Lbif_frame_imm:
+    # Scalar locals occupy a full slot. cmp [rbp+disp], imm sets the
+    # same flags as loading the slot and comparing it in rax.
+    mov rcx, r13; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_TYPE], TY_I64
+    jne .Lbif_imm_eval_lhs
+    mov edx, eax
+    mov esi, 7
+    movsx rcx, r14b
+    cmp rcx, r14; jne 1f
+    mov edi, 0x83; call emit_frame_op
+    mov edi, r14d; call emit_u8
+    jmp .Lbif_jcc_op
+1:  mov edi, 0x81; call emit_frame_op
     mov edi, r14d; call emit_u32
     jmp .Lbif_jcc_op
 
@@ -16732,12 +16761,19 @@ emit_cmp_rax_imm:
     cmp dword ptr [rcx + NODE_OFF_TYPE], TY_I64
     jne .Lbif_rhs_complex
     push rax
-    mov rdi, r13; call cg_emit_expr
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x3B; call emit_u8
-    mov edi, 0x85
-    pop rsi
-    call emit_frame_disp
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
+    jne 2f
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; call cg_get_var_loc
+    test eax, eax; js 2f
+    lea rcx, [rip + .Lreg_hw]
+    movzx esi, byte ptr [rcx + rax]
+    jmp 3f
+2:  mov rdi, r13; call cg_emit_expr
+    xor esi, esi
+3:  mov edi, 0x3B
+    pop rdx
+    call emit_frame_op
     jmp .Lbif_jcc_op
 1:  push rax                # r_rhs
     # Fast path 1: direct reg-vs-reg `cmp r_lhs, r_rhs` (zero mov to rax)
@@ -16747,8 +16783,18 @@ emit_cmp_rax_imm:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_get_var_loc
     cmp eax, 0
-    jl .Lbif_rr_eval
+    jge 2f
+    mov rcx, r13; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_TYPE], TY_I64
+    jne .Lbif_rr_eval
     pop rsi
+    lea rcx, [rip + .Lreg_hw]
+    movzx esi, byte ptr [rcx + rsi]
+    mov edx, eax
+    mov edi, 0x39                           # cmp [rbp+disp], rhs
+    call emit_frame_op
+    jmp .Lbif_jcc_op
+2:  pop rsi
     mov edi, eax
     call emit_cmp_rr
     jmp .Lbif_jcc_op
@@ -17452,22 +17498,13 @@ cg_emit_stmt:
     pop rdx
     test eax, eax; jns 1f
     # add/sub dst, [rbp+disp]. The overflow check uses the same flags.
-    push rax
-    push rdx
-    lea rcx, [rip + .Lreg_hi]
-    movzx edi, byte ptr [rcx + r13]
-    lea edi, [rdi * 4 + 0x48]
-    call emit_u8
-    pop rdx
     mov edi, 0x03
     cmp edx, TOK_PLUS; je 2f
     mov edi, 0x2B
-2:  call emit_u8
-    lea rcx, [rip + .Lreg_r3]
-    movzx edi, byte ptr [rcx + r13]
-    lea edi, [rdi * 8 + 0x85]
-    pop rsi
-    call emit_frame_disp
+2:  lea rcx, [rip + .Lreg_hw]
+    movzx esi, byte ptr [rcx + r13]
+    mov edx, eax
+    call emit_frame_op
     jmp .Lcs_as_inplace_chk
 1:  mov r8d, eax                            # src_reg_id
     mov eax, 0x01                           # add r/m64, r64
@@ -21034,6 +21071,15 @@ cg_emit_expr:
     cmp r15d, TY_U64
     je .Lb_general
 
+    # -1 - x is ~x for every signed i64, including both endpoints.
+    cmp ebx, TOK_MINUS; jne 1f
+    cmp r15d, TY_I64; jne 1f
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 1f
+    cmp qword ptr [rax + NODE_OFF_A], -1; jne 1f
+    mov rdi, r14; call cg_emit_expr
+    jmp .Lce_un_not
+1:
     # Exact midpoint fusion: `a + (b - a) / 2` when `0 <= a <= b` -> `lea rax, [r_a + r_b]; shr rax, 1`
     cmp ebx, TOK_PLUS; jne .Lb_nb_after_mid
     cmp r15d, TY_I64; jne .Lb_nb_after_mid
@@ -21306,11 +21352,17 @@ cg_emit_expr:
 .Lbc_div1:
     mov rdi, r13; call cg_emit_expr; jmp .Lce_ret
 .Lbc_div2:
-    # mov rcx, rax; shr rcx, 63; add rax, rcx; sar rax, 1
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8; mov edi, 0xE9; call emit_u8; mov edi, 0x3F; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xC8; call emit_u8
+.Lbc_mod2:
+    # cqo; sub rax, rdx biases a negative dividend by one for truncation.
+    mov edi, 0x48; call emit_u8; mov edi, 0x99; call emit_u8
+    mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xD0; call emit_u8
+    cmp ebx, TOK_SLASH; jne 1f
+    # sar rax, 1
     mov edi, 0x48; call emit_u8; mov edi, 0xD1; call emit_u8; mov edi, 0xF8; call emit_u8
+    jmp .Lce_ret
+1:  # and eax, 1; add rax, rdx undoes the bias for signed remainder.
+    mov edi, 0x83; call emit_u8; mov edi, 0xE0; call emit_u8; mov edi, 0x01; call emit_u8
+    mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xD0; call emit_u8
     jmp .Lce_ret
 .Lbc_div_shift:
     # Nonnegative dividend: a plain arithmetic shift, no rounding fixup
@@ -21363,14 +21415,6 @@ cg_emit_expr:
     mov rdi, r13
     call cg_emit_expr                       # Even x % 1 must evaluate x and its traps.
     mov edi, 0x31; call emit_u8; mov edi, 0xC0; call emit_u8; jmp .Lce_ret
-.Lbc_mod2:
-    # Exact signed x % 2: mov rcx, rax; shr rcx, 63; add rax, rcx; and rax, 1; sub rax, rcx
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8; mov edi, 0xE9; call emit_u8; mov edi, 0x3F; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xC8; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xE0; call emit_u8; mov edi, 0x01; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xC8; call emit_u8
-    jmp .Lce_ret
 .Lbc_mod_mask:
     # Nonnegative dividend: and eax, c-1 (zero-extends; the mask is below 2^30)
     cmp r14, 0x80; ja 1f
@@ -21396,7 +21440,7 @@ cg_emit_expr:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_get_var_loc
     cmp eax, 0
-    jl .Lb_general
+    jl .Lbr_frame
 
     mov r14d, eax                           # r_rhs hardware reg_id
     mov rdi, r13
@@ -21410,6 +21454,33 @@ cg_emit_expr:
     # Comparisons against r_rhs
     mov edi, 0x3B; mov esi, r14d; xor edx, edx; call emit_rex_op_rm
     jmp .Lb_cmp_select
+
+.Lbr_frame:
+    # Read a spilled i64 directly. Keep evaluation order when the left
+    # expression mutates an address-taken right operand.
+    cmp r15d, TY_I64; jne .Lb_general
+    cmp ebx, TOK_PLUS; je 1f
+    cmp ebx, TOK_MINUS; je 1f
+    cmp ebx, TOK_STAR; jne .Lb_general
+1:  mov r14d, eax
+    mov rdi, r13; call cg_emit_expr
+    cmp ebx, TOK_STAR; je 2f
+    mov edi, 0x03
+    cmp ebx, TOK_PLUS; je 3f
+    mov edi, 0x2B
+3:  xor esi, esi
+    mov edx, r14d
+    call emit_frame_op
+    BIN_CHECK 0
+    jmp .Lce_ret
+2:  mov edi, 0x48; call emit_u8
+    mov edi, 0x0F; call emit_u8
+    mov edi, 0xAF; call emit_u8
+    mov edi, 0x85
+    mov esi, r14d
+    call emit_frame_disp
+    BIN_CHECK 1
+    jmp .Lce_ret
 
 .Lbr_add:
     mov edi, 0x03; mov esi, r14d; xor edx, edx; call emit_rex_op_rm
@@ -21479,7 +21550,12 @@ cg_emit_expr:
     mov rdi, r13; call cg_emit_expr
     # A scalar right operand can go straight to rcx after evaluating lhs.
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; je .Lb_gen_index
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 3f
+    mov rsi, qword ptr [rax + NODE_OFF_A]
+    mov edi, 1                              # mov rcx, imm
+    call emit_mov_hw_imm
+    jmp .Lb_gen_ready
+3:  cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; je .Lb_gen_index
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; je .Lb_gen_pair
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
     cmp r15d, TY_I64; je 1f
@@ -21488,11 +21564,10 @@ cg_emit_expr:
     test eax, eax; js 2f
     mov esi, eax; mov edi, 0x8B; mov edx, 1; call emit_rex_op_rm
     jmp .Lb_gen_ready
-2:  mov r14d, eax
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x8B; call emit_u8
-    mov edi, 0x8D; call emit_u8
-    mov edi, r14d; call emit_u32
+2:  mov edx, eax
+    mov edi, 0x8B
+    mov esi, 1
+    call emit_frame_op
     jmp .Lb_gen_ready
 .Lb_gen_index:
     cmp r15d, TY_I64; jne .Lb_gen_push

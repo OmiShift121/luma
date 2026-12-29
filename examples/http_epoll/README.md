@@ -63,11 +63,16 @@ at a time and closes on a short write. It keeps an incomplete header or
 up to two validated GETs of at most 1 KiB each in the socket’s 2 KiB slot.
 A complete request can still use the full 2 KiB.
 
-The server compares consecutive headers byte by byte. It can reuse a
-previous parse when only printable bytes in ignored values change and
-Host remains nonempty. Changes to framing, field names, the request line
-or Connection go through the full parser. If you adapt the server to
-route by Host or authenticate requests, check those values on every GET.
+The server skips matching eight-byte blocks at the start of a request,
+then compares the rest byte by byte. It can reuse a previous parse when
+only printable bytes in ignored values change and Host remains nonempty.
+Changes to framing, field names, the request line or Connection go through
+the full parser. After three full parses in a single read, it parses
+the remaining requests directly. This avoids comparing each request
+against two earlier ones when field lengths keep changing.
+
+If you adapt the server to route by Host or authenticate requests,
+check those values on every GET.
 
 ## Limits
 

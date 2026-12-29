@@ -1,0 +1,36 @@
+// The left operand can change the right operand through an alias.
+unsafe function update(p: i64, value: i64): i64 {
+    memWrite(p, value);
+    return 9;
+}
+
+function calculate(seed: i64) {
+    let near = seed;
+    let pad = [0; 20];
+    let far = seed;
+    unsafe {
+        memWrite(addrOf(pad[19]), seed);
+        assert(update(addrOf(near), 5) - near == 4);
+        assert(update(addrOf(far), -4) * far == -36);
+        assert(update(addrOf(near), 128) + near == 137);
+        memWrite(addrOf(far), -129);
+    }
+
+    let hits = 0;
+    if (near > 127) { hits += 1; }
+    if (near == 128) { hits += 2; }
+    if (far < -128) { hits += 4; }
+    if (far == -129) { hits += 8; }
+    if (seed < near) { hits += 16; }
+    if (far < seed) { hits += 32; }
+    if (near > far) { hits += 64; }
+    assert(hits == 127);
+    assert(pad[19] == seed);
+    assert(seed % near == seed);
+    assert(seed / far == 0);
+    println(hits);
+}
+
+function main() {
+    calculate(17);
+}

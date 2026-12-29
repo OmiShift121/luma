@@ -565,15 +565,40 @@ opt_fold_prop:
     cmp edx, TOK_AMP;     je .Lfb_and
     cmp edx, TOK_PIPE;    je .Lfb_or
     cmp edx, TOK_CARET;   je .Lfb_xor
-    cmp edx, TOK_SHL;     je .Lfb_shl
-    cmp edx, TOK_SHR;     je .Lfb_shr
     cmp edx, TOK_EQ;      je .Lfb_eq
     cmp edx, TOK_NEQ;     je .Lfb_neq
     cmp edx, TOK_LT;      je .Lfb_lt
     cmp edx, TOK_LE;      je .Lfb_le
     cmp edx, TOK_GT;      je .Lfb_gt
     cmp edx, TOK_GE;      je .Lfb_ge
-    jmp .Lofp_ret
+    # A signed 64-bit shift has no overflow trap. Invalid counts must
+    # reach the runtime check instead of being masked by the host CPU.
+    cmp edx, TOK_SHL;     je .Lfb_shift_chk
+    cmp edx, TOK_SHR;     jne .Lofp_ret
+.Lfb_shift_chk:
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne .Lofp_ret
+    cmp rcx, 63; ja .Lofp_ret
+    # Smaller targets also use TY_I64 for native word expressions.
+    # Only fold shifts on backends with a 64-bit word.
+    mov r8d, dword ptr [rip + g_target]
+    cmp r8d, TARGET_X86_64;      je .Lfb_shift
+    cmp r8d, TARGET_KERNEL;      je .Lfb_shift
+    cmp r8d, TARGET_OBJ;         je .Lfb_shift
+    cmp r8d, TARGET_MACOS_X64;   je .Lfb_shift
+    cmp r8d, TARGET_WINDOWS_X64; je .Lfb_shift
+    cmp r8d, TARGET_UEFI;        je .Lfb_shift
+    cmp r8d, TARGET_LINUX_ARM64; je .Lfb_shift
+    cmp r8d, TARGET_MACOS_ARM64; je .Lfb_shift
+    cmp r8d, TARGET_WINDOWS_ARM64; je .Lfb_shift
+    cmp r8d, TARGET_UEFI_ARM64;  je .Lfb_shift
+    cmp r8d, TARGET_RISCV64;     jne .Lofp_ret
+.Lfb_shift:
+    cmp edx, TOK_SHL; je .Lfb_shl
+    sar rax, cl
+    jmp .Lfb_store
+.Lfb_shl:
+    shl rax, cl
+    jmp .Lfb_store
 .Lfb_add: add rax, rcx; jo .Lofp_ret; jmp .Lfb_store
 .Lfb_sub: sub rax, rcx; jo .Lofp_ret; jmp .Lfb_store
 .Lfb_mul: imul rax, rcx; jo .Lofp_ret; jmp .Lfb_store
@@ -588,14 +613,6 @@ opt_fold_prop:
 .Lfb_and: and rax, rcx; jmp .Lfb_store
 .Lfb_or:  or rax, rcx;  jmp .Lfb_store
 .Lfb_xor: xor rax, rcx; jmp .Lfb_store
-.Lfb_shl:
-    cmp rcx, 0; jl .Lofp_ret
-    cmp rcx, 62; ja .Lofp_ret
-    shl rax, cl; jmp .Lfb_store
-.Lfb_shr:
-    cmp rcx, 0; jl .Lofp_ret
-    cmp rcx, 63; ja .Lofp_ret
-    sar rax, cl; jmp .Lfb_store
 .Lfb_eq:  cmp rax, rcx; sete al;  jmp .Lfb_bool
 .Lfb_neq: cmp rax, rcx; setne al; jmp .Lfb_bool
 .Lfb_lt:  cmp rax, rcx; setl al;  jmp .Lfb_bool

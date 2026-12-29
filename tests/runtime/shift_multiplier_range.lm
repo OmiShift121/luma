@@ -1,0 +1,9 @@
+// expect-error: shift amount out of range
+// expect-release: shift amount out of range
+function scale(n: i64): i64 {
+    return n * (1 << 64);
+}
+
+function main() {
+    println(scale(0));
+}

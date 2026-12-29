@@ -2885,6 +2885,8 @@ fi
 # v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
 TR32_OK=1
 for tsrc in \
+    'function main() { println(1 >> 32); }' \
+    'function main() { println(1 << 32); }' \
     'function main() { let a: i32[3] = [1, 2, 3]; let i = 5; println(a[i]); }' \
     'function main() { let x = 10; let y = 0; println(x / y); }' \
     'function main() { let x: i32 = 2147483640; let y: i32 = 20; println(x + y); }'; do
