@@ -1,0 +1,29 @@
+import { completed } from "../src/readings";
+import { status } from "pace";
+
+@test
+function reachesGoal() {
+    const readings = [7, 7, 10];
+    switch (completed(readings)) {
+        case ok(n): {
+            assert(n == 3);
+            assert(status(n, 3) == "on pace");
+        }
+        case err(_): assert(false);
+    }
+}
+
+@test
+function detectsRestart() {
+    const readings = [7, 2, 11];
+    switch (completed(readings)) {
+        case ok(_): assert(false);
+        case err(reason): assert(reason == "counter reset");
+    }
+}
+
+@test
+function belowGoal() {
+    assert(status(0, 3) == "stalled");
+    assert(status(2, 3) == "slow");
+}

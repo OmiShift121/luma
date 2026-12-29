@@ -72,6 +72,9 @@ jobs:
           python3 tools/run_examples.py --luma ./build/luma
           python3 tools/run_regressions.py --luma ./build/luma
 
+      - name: Run lessons and the service, GTK and QEMU exercises
+        run: xvfb-run -a python3 examples/learn/check.py --luma ./build/luma --projects
+
       - name: Cross-build Healthcheck and run the ARM64 application under QEMU
         run: |
           python3 examples/healthcheck/build_targets.py --luma ./build/luma

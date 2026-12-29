@@ -287,6 +287,8 @@ On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime re
 
 ### Planned features
 
+[Learn Luma](docs/human/learn/) walks through a script, a tested package and three debugging exercises.
+
 The [development checklist](TODO.md) tracks the Linux service, desktop chat client, kernel work and learning guides. It also includes a first exercise you can run today.
 
 - `char`, returning fixed arrays, nested fixed arrays
