@@ -12,6 +12,8 @@ The [HTTP/1.1 comparison](elysia/) runs the Linux epoll example with
 `--pipeline` and two static Elysia routes on Bun. Try one outstanding
 request per connection first. Larger batches measure the effect of
 pipelining. The driver checks every reply before it counts it.
+Use [`--example http_fast`](elysia/http_fast.md) to run the same driver
+against the worker example and Elysia serving `/json`.
 
 ## Persistent connections
 

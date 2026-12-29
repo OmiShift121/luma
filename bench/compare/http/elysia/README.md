@@ -6,6 +6,10 @@ with [two Elysia routes](server.ts) running on Bun. Both listen on
 It measures loopback throughput for static GETs. There is no TLS,
 authentication, database access or application work per request.
 
+The default example is `http_epoll`. Use [`--example http_fast`](http_fast.md)
+to compare the worker example and Elysia on `/json` with a 27-byte body.
+The request and reply sizes differ between the two benchmarks.
+
 ## Run it
 
 Use a machine with glibc, Python 3.9+, npm, `taskset` and a C compiler

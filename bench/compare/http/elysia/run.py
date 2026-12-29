@@ -24,6 +24,7 @@ def options():
     parser.add_argument("--client-cpus", type=int, nargs="+", required=True)
     parser.add_argument("--clients", type=int, default=64)
     parser.add_argument("--depth", type=int, nargs="+", default=[1, 16, 32])
+    parser.add_argument("--example", choices=["http_epoll", "http_fast"], default="http_epoll")
     parser.add_argument("--headers", choices=[*PATTERNS, "all"], default="all")
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--warm-ms", type=int, default=500)
@@ -40,13 +41,15 @@ def options():
         parser.error("depth must be between 1 and 64")
     if not 1 <= args.rounds or not all(1 <= ms <= 3600000 for ms in (args.warm_ms, args.ms)):
         parser.error("use at least one round and 1–3600000 ms per phase")
+    if args.example == "http_fast" and args.headers == "routes":
+        parser.error("http_fast serves different bodies on /json and /, so routes requires http_epoll")
     if not BUN.is_file():
         parser.error(f"run npm ci --ignore-scripts in {HERE}")
     return args
 
 
 @contextmanager
-def servers(name, binary, cpus):
+def servers(name, binary, cpus, example):
     processes, ports = [], []
     try:
         for cpu in cpus:
@@ -54,7 +57,10 @@ def servers(name, binary, cpus):
                 probe.bind(("127.0.0.1", 0))
                 address = probe.getsockname()
             port = str(address[1])
-            cmd = [binary, port, "--pipeline"] if name == "luma" else [BUN, HERE / "server.ts", port]
+            if name == "luma":
+                cmd = [binary, port, "--pipeline" if example == "http_epoll" else "1"]
+            else:
+                cmd = [BUN, HERE / "server.ts", port, example]
             proc = subprocess.Popen(["taskset", "-c", str(cpu), *cmd], stdout=subprocess.DEVNULL)
             processes.append(proc)
             ports.append(port)
@@ -84,7 +90,7 @@ def servers(name, binary, cpus):
 def measure(args, tmp, name, depth, headers):
     client_mask = ",".join(map(str, args.client_cpus))
     threads = min(args.clients, len(args.client_cpus))
-    with servers(name, tmp / "server", args.server_cpus) as ports:
+    with servers(name, tmp / "server", args.server_cpus, args.example) as ports:
         cmd = ["taskset", "-c", client_mask, tmp / "load", str(threads), str(args.clients),
                str(depth), str(args.warm_ms), str(args.ms), str(PATTERNS.index(headers)), *ports]
         count, seconds = subprocess.check_output(
@@ -111,10 +117,13 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         subprocess.run([args.luma, "build", "--release", "--single-core",
-                        ROOT / "examples/http_epoll/main.lm", "-o", tmp / "server"], check=True)
-        subprocess.run([cc, "-O3", "-Wall", "-Wextra", "-Werror", "-pthread",
+                        ROOT / "examples" / args.example / "main.lm", "-o", tmp / "server"], check=True)
+        flags = ["-DHTTP_FAST"] if args.example == "http_fast" else []
+        subprocess.run([cc, *flags, "-O3", "-Wall", "-Wextra", "-Werror", "-pthread",
                         HERE / "load.c", "-o", tmp / "load"], check=True)
         modes = PATTERNS if args.headers == "all" else [args.headers]
+        if args.example == "http_fast":
+            modes = [mode for mode in modes if mode != "routes"]
         for depth in args.depth:
             for headers in modes:
                 rates = {"luma": [], "elysia": []}

@@ -23,14 +23,23 @@
     } \
 } while (0)
 
-static const char get[] = "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+#ifdef HTTP_FAST
+#define GET_PATH "/json"
+static const char body[] = "{\"message\":\"Hello, World!\"}";
+static const char length[] = "\r\nContent-Length: 27\r\n";
+#else
+#define GET_PATH "/health"
+static const char body[] = "{\"ok\":true}\n";
+static const char length[] = "\r\nContent-Length: 12\r\n";
+#endif
+static const char get[] = "GET " GET_PATH " HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+#ifndef HTTP_FAST
 static const char root[] = "GET / HTTP/1.1\r\nHost: localhost\r\nX: a\r\nConnection: keep-alive\r\n\r\n";
 _Static_assert(sizeof(root) == sizeof(get), "requests must match in size");
+#endif
 enum pattern { SAME, VARY_HOST, ROUTES, FIELDS };
 
-static const char body[] = "{\"ok\":true}\n";
 static const char status[] = "HTTP/1.1 200 OK\r\n";
-static const char length[] = "\r\nContent-Length: 12\r\n";
 static const char type[] = "\r\nContent-Type: application/json\r\n";
 static char requests[2][MAX_DEPTH * (sizeof(get) - 1)];
 static int clients, threads, depth, servers, ports[LIMIT];
@@ -158,6 +167,9 @@ int main(int argc, char **argv) {
     run_ms = atoi(argv[5]);
     int pattern = atoi(argv[6]);
     CHECK(pattern >= SAME && pattern <= FIELDS);
+#ifdef HTTP_FAST
+    CHECK(pattern != ROUTES);
+#endif
     servers = argc - 7;
     CHECK(clients >= 1 && clients <= LIMIT && threads >= 1 && threads <= clients);
     CHECK(servers <= clients && depth >= 1 && depth <= MAX_DEPTH && warm_ms > 0 && run_ms > 0);
@@ -171,8 +183,11 @@ int main(int argc, char **argv) {
     for (int batch = 0; batch < 2; ++batch) {
         for (int i = 0; i < depth; ++i) {
             char *p = requests[batch] + i * (sizeof(get) - 1);
-            int use_root = pattern == ROUTES && (batch * depth + i) % 2;
-            memcpy(p, use_root ? root : get, sizeof(get) - 1);
+            const char *request = get;
+#ifndef HTTP_FAST
+            if (pattern == ROUTES && (batch * depth + i) % 2) request = root;
+#endif
+            memcpy(p, request, sizeof(get) - 1);
             if (pattern == VARY_HOST) {
                 p[host] = 'a' + batch;
                 p[host + 1] = '0' + i / 10;
@@ -184,7 +199,7 @@ int main(int argc, char **argv) {
                 int id = batch * depth + i;
                 int width = 5 + id % 8;
                 int n = snprintf(line, sizeof(line),
-                                 "GET /health HTTP/1.1\r\nHost: %.*s\r\nX-Request-ID: %0*d\r\n\r\n",
+                                 "GET " GET_PATH " HTTP/1.1\r\nHost: %.*s\r\nX-Request-ID: %0*d\r\n\r\n",
                                  width, "testendpoint", 17 - width, id);
                 CHECK(n == (int)sizeof(get) - 1);
                 memcpy(p, line, n);
