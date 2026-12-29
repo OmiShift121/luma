@@ -12123,6 +12123,62 @@ a64_emit_fs_path_op:
     call a64_emit_b_ph; mov qword ptr [rbp - 24], rax
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
 
+    # op == 3: chdir
+    mov edi, 49; mov esi, 12; call a64_emit_syscall_checked
+
+    # Result check
+    mov rsi, qword ptr [rip + g_code_len]
+    mov edi, dword ptr [rbp - 8];  call a64_patch_b26
+    mov edi, dword ptr [rbp - 16]; call a64_patch_b26
+    mov edi, dword ptr [rbp - 24]; call a64_patch_b26
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 11; call a64_emit_bcond_ph; mov r13, rax # b.lt err
+    mov edi, 0xF900013F; call a64_emit32    # str xzr, [x9, #0]
+    mov edi, 0xF900053F; call a64_emit32    # str xzr, [x9, #8]
+    mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xCB0003E0; call a64_emit32    # neg x0, x0
+    mov edi, 0xD280002B; call a64_emit32    # mov x11, #1
+    mov edi, 0xF900012B; call a64_emit32    # str x11, [x9, #0]
+    mov edi, 0xF9000520; call a64_emit32    # str x0, [x9, #8]
+    mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
+    pop r14; pop r13; pop r12; pop rbx
+    leave
+    ret
+
+# a64_emit_fs_stat_op(): __rt_fs_stat_op(x0=path, x1=out_res, x2=op: 0=isDir,1=isFile,2=fileSize)
+a64_emit_fs_stat_op:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 64
+    push rbx; push r12; push r13; push r14
+    mov rax, qword ptr [rip + g_code_len]
+    lea rcx, [rip + g_helper_offs]
+    mov qword ptr [rcx + HELPER_FS_STAT_OP * 8], rax
+    mov edi, 0xD10283FF; call a64_emit32    # sub sp, sp, #160
+    mov edi, 0xAA0103E9; call a64_emit32    # mov x9, x1 (out_res)
+    mov edi, 0xAA0203EA; call a64_emit32    # mov x10, x2 (op)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 1f
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (path)
+    mov edi, 0; mov rsi, -100; call a64_mov_imm64
+    mov edi, 0x910003E2; call a64_emit32    # mov x2, sp
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    jmp 2f
+1:  mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
+2:  mov edi, 79; mov esi, 338; call a64_emit_syscall_checked
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 11; call a64_emit_bcond_ph; mov r12, rax # b.lt err
+    # op == 2: fileSize
+    mov edi, 0xF100095F; call a64_emit32    # cmp x10, #2
+    mov edi, 1; call a64_emit_bcond_ph; mov r13, rax # b.ne bool_op
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 3f
+    mov edi, 0xF9401BE0; call a64_emit32    # ldr x0, [sp, #48] (Linux st_size)
+    jmp 4f
+3:  mov edi, 0xF94033E0; call a64_emit32    # ldr x0, [sp, #96] (macOS st_size)
 4:  mov edi, 0xF900013F; call a64_emit32    # str xzr, [x9, #0]
     mov edi, 0xF9000520; call a64_emit32    # str x0, [x9, #8]
     mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
