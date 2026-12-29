@@ -62,6 +62,12 @@ desktop executables in `build/release`. Look for names such as
 intended system. Projects that link native libraries need separate
 [target builds](../../ai/parts/cli.md).
 
+To share one executable from a Linux x86-64 project, install GNU tar
+and run `luma package`. For example, in `examples/healthcheck` it creates
+`build/release/healthcheck.tar`. The archive contains the executable.
+Supply your own configuration and any native dependencies. See the
+[packaging guide](../../ai/parts/cli.md#package-a-desktop-executable).
+
 For a single file, `luma build hello.lm` produces `a.exe` on Windows.
 
 ### Start a local HTTP server

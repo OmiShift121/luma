@@ -58,6 +58,7 @@ luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
 luma targets list                    # List full compiler targets and file formats
+luma package [--all-targets]         # archive one release executable per target
 luma build --all-targets [--release] # Linux host, standalone desktop project
 luma build [--release] [--libc glibc|musl] [--static] [--sysroot=DIR] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
 luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N|auto] [FILE] [-- ARGS...]
@@ -97,6 +98,23 @@ Here, `luma build` uses the Linux x86-64 default. With `--all-targets`
 it builds only Linux ARM64 and Windows x86-64. Empty lists, repeated
 targets, unsupported platforms and malformed lists stop the build
 before the first output. Earlier files stay in the build directory.
+
+### Package a desktop executable
+
+On a full Linux x86-64 host with GNU tar on `PATH`, run `luma package`
+from a project directory. This builds a release executable, then creates
+`build/release/NAME.tar`. Use `luma package --all-targets` for one
+archive per selected standalone desktop target. Windows archives end
+in `.exe.tar`. Each contains one executable with normalized owner and
+timestamp. A failed archive step leaves the previous tar file intact.
+
+Install native dependencies on the destination separately. The archive
+omits configuration, credentials, database files and other project files.
+Use an ASCII project name containing letters, digits, underscores, dots
+and hyphens, starting with a letter, digit or underscore. Project output
+names are automatic. Omit input files, `-o`, `--lib` and `--obj`.
+
+### Editor protocol
 
 `luma lsp` uses full text synchronization and UTF-16 positions.
 Send the same document URI on open, change, save, requests and close.

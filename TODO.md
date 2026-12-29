@@ -58,7 +58,7 @@ Use a desktop chat client to find the gaps in Luma's GUI, networking and storage
 - [x] [Edit and delete messages in a saved room](examples/chat/live/), page through history and count unread messages. Cap history and queues for slow clients. Run writes on a [worker](examples/chat/live/src/writer.lm). The server restores its cache before listening.
 - [x] [Map Discord features to API permissions and account types](examples/chat/discord.md). The local room has its own protocol. It never signs in to Discord.
 - [ ] Implement supported Discord flows with revocable authorization, OS credential storage, rate-limit handling, heartbeat and session resume. Test revoked access and keep secrets out of logs. Keep bot credentials on a service controlled by the operator.
-- [ ] Package and test on Linux, Windows and macOS. Add notifications, attachments and search. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Publish a feature matrix showing what works locally and what works with Discord.
+- [ ] Test the [Linux launchers](examples/chat/desktop/) on a real desktop and package for Windows and macOS. Add notifications, attachments and full-history search. Search currently covers the displayed page or channel. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Keep the [feature matrix](examples/chat/discord.md) current.
 
 ## Linux kernel and standalone OS
 
@@ -82,7 +82,7 @@ The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some propose
 - [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
 - [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.
 - [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
-- [ ] Add explicit toolchain downloads and packaging for the service and client. Test installation on clean machines with and without native dependencies. The full Linux compiler has `luma targets list`, `luma build --all-targets` with [project lists](docs/ai/parts/cli.md) and independent `--libc` and `--static` options.
+- [ ] Add explicit toolchain downloads and test installation on clean machines with and without native dependencies. [`luma package`](docs/ai/parts/cli.md#package-a-desktop-executable) can archive Healthcheck and the Linux chat executable. The full Linux compiler has `luma targets list`, `luma build --all-targets` with [project lists](docs/ai/parts/cli.md) and independent `--libc` and `--static` options.
 
 ## Packages and tools
 
@@ -90,7 +90,7 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 - [x] Publish [WebSocket 0.1.0](https://github.com/luma-lang/library/tree/e142f500edae9f49f1f0f0dae68c16903830435d/network/websocket) with a loopback listener and a TLS client. Test certificate trust, fragmented messages, malformed input and text limits.
 - [x] Publish [JSON 0.2.0](https://github.com/luma-lang/library/tree/e4ade825583187cc38477a3aa58921419c2c8893/data/json) with typed lookups, Unicode strings and caller-owned byte buffers.
-- [ ] Extend the [local HTTP server](std/http/README.md#local-handlers) and publish streaming I/O and TLS packages. Test total deadlines and slow receivers. The [HTTP client](https://github.com/luma-lang/library/pull/10) covers bounded GET requests, socket timeouts, cancellation, typed errors and certificate trust.
+- [ ] Extend the [local HTTP server](std/http/README.md#local-handlers) and publish streaming I/O and TLS packages. Test total deadlines and slow receivers. The [HTTP client 0.1.0](https://github.com/luma-lang/library/tree/e3d5c0f0169d11ad2cc19fdde84989e029e22f3f/network/httpclient) covers bounded GET requests, socket timeouts, cancellation, typed errors and certificate trust.
 - [x] Extend [SQLite 0.2.0](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite) with bound parameters, writes and transactions.
 - [x] Read bounded [SQLite 0.3.0](https://github.com/luma-lang/library/tree/1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65/database/sqlite) results with integer, text and NULL checks.
 - [ ] Add an optional ORM after the drivers pass integration tests. [PostgreSQL](https://github.com/luma-lang/library/tree/20b55d41ecf92d57ef26ba5214c722487b773cfd/database/postgresql) includes bound parameters, transactions and a repeatable migration.

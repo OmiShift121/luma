@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -61,6 +62,34 @@ def main():
             "portable-linux-arm64", "portable-windows-x86_64.exe"}
         run("build", "--release")
         assert subprocess.check_output([folder / "portable"]) == b"42\n"
+        assert run("package", "--help") == run("help", "package")
+        for flags in (["-o", "out"], ["--lib"], ["--obj"], ["src/main.lm"]):
+            run("package", *flags, status=1, error="luma package")
+        if shutil.which("tar"):
+            # A fresh archive must contain only the requested executable.
+            (folder / "local.env").write_text("ignored")
+            run("package", "--all-targets")
+            archives = sorted(folder.glob("*.tar"))
+            assert len(archives) == 2, archives
+            for archive in archives:
+                with tarfile.open(archive) as tar:
+                    assert tar.getnames() == [archive.stem]
+                    item = tar.getmembers()[0]
+                    assert item.isfile() and item.mode & 0o111 and item.mtime == 0
+                    assert tar.extractfile(item).read() == archive.with_suffix("").read_bytes()
+            run("package")
+            archive = folder / "portable.tar"
+            original_archive = archive.read_bytes()
+            run("package")
+            assert archive.read_bytes() == original_archive
+            no_tar = subprocess.run([compiler, "package"], cwd=root, env=dict(os.environ, PATH=str(root)),
+                                    capture_output=True, text=True, timeout=15)
+            assert no_tar.returncode == 1 and "GNU tar" in no_tar.stderr, no_tar
+            assert archive.read_bytes() == original_archive
+            assert not list(folder.glob(".package-*"))
+        manifest.write_text(initial.replace('name = "portable"', 'name = "../bad"'))
+        run("package", status=1, error="portable name")
+        assert not (root / "build/bad").exists()
         shutil.rmtree(folder)
         for invalid in ('[]', '["x86_64", "x86_64"]', '["bogus"]', '["linux-kernel"]',
                         '["linux-arm64" "windows-x86_64"]', '["x86_64"', '["x86_64"] 5',

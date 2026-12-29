@@ -31,6 +31,10 @@ m_build_lib:    .quad 0
 m_build_obj:    .quad 0
 m_is_build:     .quad 0
 m_all_targets:  .quad 0
+m_package:      .quad 0
+m_archive_path: .space 512
+m_archive_dir:  .space 64
+m_archive_tmp:  .space 96
 m_libc:         .quad 0         # 0 default, 1 glibc, 2 musl
 m_static:       .quad 0
 
@@ -265,6 +269,17 @@ luma_entry:
     lea rsi, [rip + .Lerr_new_usage]
     jmp .Lusage_error
 
+# Package only the executable produced by this invocation. Never scan
+# a project tree or include previous builds, .env files or dependencies.
+.Lcmd_package:
+.if HOST_DARWIN
+    jmp .Lpackage_host
+.elseif HOST_WIN64
+    jmp .Lpackage_host
+.else
+    mov qword ptr [rip + m_package], 1
+.endif
+
 # --- `luma build [flags] [file.lm]` ---
 .Lcmd_build:
     mov qword ptr [rip + m_is_build], 1
@@ -274,6 +289,32 @@ luma_entry:
     call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + m_package], 0
+    je .Lbuild_flags
+    mov qword ptr [rip + g_release], 1
+    mov rax, qword ptr [rip + m_out_file]
+    or rax, qword ptr [rip + m_build_lib]
+    or rax, qword ptr [rip + m_build_obj]
+    or rax, r12
+    jnz .Lpackage_invalid
+    # Require one portable filename. The full suffix is appended later.
+    lea rdi, [rip + g_proj_name]
+    cmp byte ptr [rdi], '.'; je .Lpackage_invalid
+    cmp byte ptr [rdi], '-'; je .Lpackage_invalid
+    cmp byte ptr [rdi], 0; je .Lpackage_invalid
+1:  movzx eax, byte ptr [rdi]
+    inc rdi
+    test al, al; jz .Lbuild_flags
+    cmp al, '-'; je 1b
+    cmp al, '_'; je 1b
+    cmp al, '.'; je 1b
+    lea edx, [rax - '0']
+    cmp edx, 9; jbe 1b
+    or al, 32
+    sub al, 'a'
+    cmp al, 25; jbe 1b
+    jmp .Lpackage_invalid
+.Lbuild_flags:
     cmp qword ptr [rip + m_static], 0
     je 1f
     cmp qword ptr [rip + m_build_lib], 0
@@ -304,6 +345,19 @@ luma_entry:
     cmp rax, qword ptr [rip + g_target]
     jne .Lall_invalid
 1:
+    cmp qword ptr [rip + m_package], 0
+    je .Lbuild_resolve
+    cmp qword ptr [rip + g_native_link], 0
+    jne .Lbuild_resolve
+    lea rdi, [rip + .Ldesktop_targets]
+    mov rax, qword ptr [rip + g_target]
+1:  cmp qword ptr [rdi + 8], 0
+    je .Lpackage_invalid
+    cmp rax, qword ptr [rdi]
+    je .Lbuild_resolve
+    add rdi, 16
+    jmp 1b
+.Lbuild_resolve:
     # Resolve the final extension after processing any source @target.
     mov rdi, r12
     call resolve_output
@@ -313,8 +367,7 @@ luma_entry:
     call link_with_cc
     test eax, eax
     jnz .Lexit_fail
-    xor edi, edi
-    call sys_exit
+    jmp .Lcb_done
 
 .Lcb_direct:
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
@@ -370,8 +423,74 @@ luma_entry:
 .Lcb_sc_msg:
     mov edi, STDOUT_FD; lea rsi, [rip + .Lb_sc]; call write_cstr
 .Lcb_done:
+    cmp qword ptr [rip + m_package], 0
+    je .Lpackage_ok
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    # Stage a private archive on the destination filesystem. If tar or
+    # rename fails, leave any earlier package untouched.
+    lea rdi, [rip + m_archive_path]
+    mov rsi, qword ptr [rip + m_out_file]
+    lea rdx, [rip + .Lpkg_ext]
+    call cstr_concat
+    call sys_getpid
+    lea rdi, [rip + m_archive_dir]
+    lea rsi, [rip + .Lpkg_stage]
+    mov edx, .Lpkg_stage_end - .Lpkg_stage
+    push rax
+    call mem_copy
+    pop rax
+    lea rdi, [rip + m_archive_dir + (.Lpkg_stage_end - .Lpkg_stage)]
+    mov ecx, 10
+1:  xor edx, edx
+    div ecx
+    add dl, '0'
+    mov byte ptr [rdi], dl
+    inc rdi
+    test eax, eax
+    jnz 1b
+    mov byte ptr [rdi], 0
+    lea rdi, [rip + m_archive_dir]
+    mov esi, 0700
+    call sys_mkdir
+    test rax, rax; js .Lpackage_failed
+    lea rdi, [rip + m_archive_tmp]
+    lea rsi, [rip + m_archive_dir]
+    lea rdx, [rip + .Lpkg_tmp]
+    call cstr_concat
+    lea rdi, [rip + .Lpkg_argv]
+    call sys_spawn_cc
+    test eax, eax; jnz .Lpackage_cleanup
+    lea rdi, [rip + m_archive_tmp]
+    lea rsi, [rip + m_archive_path]
+    call sys_rename
+    test rax, rax; js .Lpackage_cleanup
+    call .Lpackage_rmdir
+    mov edi, STDOUT_FD; lea rsi, [rip + .Lpkg_ok]; call write_cstr
+    mov edi, STDOUT_FD; lea rsi, [rip + m_archive_path]; call write_cstr
+    mov edi, STDOUT_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
+    jmp .Lpackage_ok
+.Lpackage_rmdir:
+    lea rdi, [rip + m_archive_dir]
+    mov eax, SYS_RMDIR
+    syscall
+    ret
+.Lpackage_cleanup:
+    lea rdi, [rip + m_archive_tmp]
+    call sys_unlink
+    call .Lpackage_rmdir
+.Lpackage_failed:
+    lea rsi, [rip + .Lerr_package]
+    jmp .Lall_error
+.endif
+.Lpackage_ok:
     xor edi, edi
     call sys_exit
+.Lpackage_invalid:
+    lea rsi, [rip + .Lerr_package_usage]
+    jmp .Lall_error
+.Lpackage_host:
+    lea rsi, [rip + .Lerr_package_host]
+    jmp .Lall_error
 
 # Each child inherits the parsed project and flags. Run the ordinary build
 # in isolation so backend state and output buffers never span two targets.
@@ -1772,6 +1891,7 @@ SEC_RODATA
     .ascii "    new        create a new project\n"
     .ascii "    install    add a library or restore project dependencies\n"
     .ascii "    build      compile a project or file\n"
+    .ascii "    package    archive a release executable (Linux x86-64 host)\n"
     .ascii "    run        compile and run a project or file\n"
     .ascii "    check      check types and memory safety only\n"
     .ascii "    test       discover and run @test / test_* functions\n"
@@ -1826,6 +1946,26 @@ SEC_RODATA
 .Lerr_all:       .asciz "error: --all-targets requires a standalone desktop project without explicit file, target, output or native dependencies\n"
 .Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
 .Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
+.Lc_package:      .asciz "package"
+.Lhelp_package:   .asciz "Usage: luma package [--all-targets | --target T] [build flags]\n\nBuild a desktop project in release mode and archive each executable in build/release. Requires GNU tar on Linux x86-64. Native dependencies stay external.\n"
+.Lerr_package_host: .asciz "error: luma package requires the full Linux x86-64 compiler\n"
+.Lerr_package_usage: .asciz "error: luma package needs a desktop project with a portable name, without a file, -o, --obj or --lib\n"
+.Lerr_package:    .asciz "error: could not create the package. Check GNU tar on PATH and write access to build/release\n"
+.Lpkg_stage:      .ascii "build/release/.package-"
+.Lpkg_stage_end:
+.Lpkg_ext:        .asciz ".tar"
+.Lpkg_tmp:        .asciz "/binary.tar"
+.Lpkg_tar:        .asciz "tar"
+.Lpkg_format:     .asciz "--format=gnu"
+.Lpkg_time:       .asciz "--mtime=@0"
+.Lpkg_owner:      .asciz "--owner=0"
+.Lpkg_group:      .asciz "--group=0"
+.Lpkg_numeric:    .asciz "--numeric-owner"
+.Lpkg_cf:         .asciz "-cf"
+.Lpkg_C:          .asciz "-C"
+.Lpkg_dir:        .asciz "build/release"
+.Lpkg_end:        .asciz "--"
+.Lpkg_ok:         .asciz "Packaged -> "
 .Lhelp_build:
     .ascii "Usage: luma build [options] [FILE]\n\n"
     .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
@@ -1910,11 +2050,19 @@ SEC_RELRO
     .quad TARGET_MACOS_ARM64, .Lall_mac_arm
     .quad 0, 0
 
+# g_proj_outpath is always build/release/NAME for a package.
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+.Lpkg_argv:
+    .quad .Lpkg_tar, .Lpkg_format, .Lpkg_time, .Lpkg_owner, .Lpkg_group, .Lpkg_numeric
+    .quad .Lpkg_cf, m_archive_tmp, .Lpkg_C, .Lpkg_dir, .Lpkg_end, g_proj_outpath + 14, 0
+.endif
+
 # name, help text, handler
 .Lcmd_tab:
     .quad .Lc_install, .Lhelp_install, .Lcmd_install
     .quad .Lc_new,     .Lhelp_new,     .Lcmd_new
     .quad .Lc_build,   .Lhelp_build,   .Lcmd_build
+    .quad .Lc_package, .Lhelp_package, .Lcmd_package
     .quad .Lc_run,     .Lhelp_run,     .Lcmd_run
     .quad .Lc_check,   .Lhelp_check,   .Lcmd_check
     .quad .Lc_test,    .Lhelp_test,    .Lcmd_test

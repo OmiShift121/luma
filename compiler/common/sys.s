@@ -515,7 +515,7 @@ sys_spawn_cc:
     test ecx, ecx
     jz .Lscc_dir_loop
     mov byte ptr [rdi + rcx], '/'
-    # argv[0] is the driver's fixed tool name (cc, git or musl-gcc).
+    # argv[0] is the driver's fixed tool name (cc, git, tar or musl-gcc).
     # At most 500 bytes of directory plus "/" and 9 bytes including NUL.
     mov rax, qword ptr [r12]
     lea rdx, [rdi + rcx + 1]
