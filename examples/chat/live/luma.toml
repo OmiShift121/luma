@@ -1,14 +1,16 @@
 [package]
 name = "chat-live"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2026"
-luma_version = "0.10.10"
+luma_version = "0.10.11"
 
 [build]
 target = "x86_64"
 
 [dependencies.native]
-libs = ["gtk-3", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+libs = ["sqlite3", "gtk-3", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
 
 [dependencies]
+json = { git = "https://github.com/luma-lang/library.git", rev = "e4ade825583187cc38477a3aa58921419c2c8893", subdir = "data/json" }
+sqlite = { git = "https://github.com/luma-lang/library.git", rev = "1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65", subdir = "database/sqlite" }
 websocket = { git = "https://github.com/luma-lang/library.git", rev = "e142f500edae9f49f1f0f0dae68c16903830435d", subdir = "network/websocket" }

@@ -1,6 +1,6 @@
 # Luma development checklist
 
-Try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report) and [SQLite history](examples/healthcheck/history/). Next, test [service shutdown](#a-linux-service) during blocked I/O and add delivery receipts to the [desktop chat](#a-discord-client-in-luma).
+Try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report) and [SQLite history](examples/healthcheck/history/). Next, test [service shutdown](#a-linux-service) during blocked I/O and add history pagination to the [desktop chat](#a-discord-client-in-luma).
 
 The baseline is [Luma 0.10.11](docs/releases/v0.10.11.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
 
@@ -54,7 +54,8 @@ Use a desktop chat client to find the gaps in Luma's GUI, networking and storage
 - [x] Build a [Linux desktop window](examples/chat/README.md) with workspace and channel navigation, local history, a composer and keyboard shortcuts. Exercise Thai, Japanese and emoji in the GTK self-test.
 - [ ] Test input methods, scaling, keyboard-only operation and screen-reader navigation on a real desktop.
 - [x] Connect [two GTK clients](examples/chat/live/) to a local WebSocket server. Test offline startup, sending, reconnects, draft preservation and bounded replay.
-- [ ] Add message IDs, durable storage, acknowledgments and retries. Test a disconnect during send and a server restart without losing or duplicating messages. Support edits, deletion, history pagination and unread counts.
+- [x] [Save chat messages in SQLite](examples/chat/live/#save-messages-across-restarts) and retry unconfirmed sends by ID. [Tests](examples/chat/live/tests/peers.py) cover a lost receipt, a locked database and replay after restart.
+- [ ] Support edits, deletion, history pagination and unread counts. Limit database growth and outgoing queues for slow clients. Move disk I/O off the GTK and server event loops.
 - [ ] Map each Discord feature to a documented API, account type and permission. List gaps in normal user login, history, direct messages, sending messages and voice before promising client compatibility. Keep the [Discord Gateway](https://docs.discord.com/developers/events/gateway) integration separate from the local backend. Follow [Discord's account automation rules](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots).
 - [ ] Implement supported Discord flows with revocable authorization, OS credential storage, rate-limit handling, heartbeat and session resume. Test revoked access and keep secrets out of logs. Keep bot credentials on a service controlled by the operator.
 - [ ] Package and test on Linux, Windows and macOS. Add notifications, attachments and search. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Publish a feature matrix showing what works locally and what works with Discord.
@@ -88,9 +89,11 @@ The command names and flags in these tasks are proposals. Check [the CLI referen
 Keep language semantics, low-level platform primitives and the build tools in this repository. Put reusable integrations in [luma-lang/library](https://github.com/luma-lang/library). Keep application-specific behavior in the applications.
 
 - [x] Publish [WebSocket 0.1.0](https://github.com/luma-lang/library/tree/e142f500edae9f49f1f0f0dae68c16903830435d/network/websocket) with a loopback listener and a TLS client. Test certificate trust, fragmented messages, malformed input and text limits.
-- [ ] Publish JSON, streaming I/O, HTTP client and server and general TLS packages. Add cancellation, connection deadlines, slow receiver limits and typed networking errors.
+- [x] Publish [JSON 0.2.0](https://github.com/luma-lang/library/tree/e4ade825583187cc38477a3aa58921419c2c8893/data/json) with typed lookups, Unicode strings and caller-owned byte buffers.
+- [ ] Publish streaming I/O, HTTP client and server and general TLS packages. Add cancellation, connection deadlines, slow receiver limits and typed networking errors.
 - [x] Extend [SQLite 0.2.0](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite) with bound parameters, writes and transactions.
-- [ ] Support typed rows in SQLite. Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
+- [x] Read bounded [SQLite 0.3.0](https://github.com/luma-lang/library/tree/1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65/database/sqlite) results with integer, text and NULL checks.
+- [ ] Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
 - [ ] Package GUI and accessibility bindings, a Discord API adapter and test helpers. Include a minimal working consumer, native requirements, tested platforms and a versioned release for each package.
 - [ ] Extend the existing [catalog and lockfile workflow](docs/ai/parts/modules.md#git-dependencies) with native dependencies by target, integrity checks, explicit updates, registry publishing and script dependencies. Test fresh, locked and offline builds. Keep builds and editor requests free of implicit downloads.
 

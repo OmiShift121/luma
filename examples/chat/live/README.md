@@ -1,72 +1,116 @@
 # Chat over a local WebSocket
 
-Open two GTK windows and send messages between them through a Luma
-server. This is a separate project from the [offline demo](../).
-It has one shared room, eight temporary seats and a replay buffer for
-the last 100 messages. Use it with trusted local peers. Anyone on the
-machine can join and read the recent conversation.
+Open two GTK windows and send messages through a Luma server. There
+is one room with eight seats. Each window shows the last 100 messages.
+Choose a temporary room or save messages in SQLite.
 
-## Start a conversation
+Use this example with trusted local peers. Anyone on the machine can
+join, read the room and send messages. Seat names are temporary and
+can be reused. The server listens on loopback, checks the path and
+origin and uses plain WebSocket traffic. There is no authentication,
+encryption or Discord connection.
 
-Use the full Luma compiler 0.10.10 or later on Linux x86-64, Git,
-a C linker, GTK 3 and libsoup 3. On Ubuntu install
-`git build-essential libgtk-3-dev libsoup-3.0-dev glib-networking`.
-From this directory, restore the pinned
-[WebSocket package](https://github.com/luma-lang/library/tree/e142f500edae9f49f1f0f0dae68c16903830435d/network/websocket)
-and start the server.
+## Build
+
+Use Linux x86-64 and the full Luma compiler, version 0.10.11 or later.
+On Ubuntu, install the native dependencies with
+
+```sh
+sudo apt install git build-essential libgtk-3-dev libsoup-3.0-dev glib-networking libsqlite3-dev
+```
+
+From `examples/chat/live`, restore the three packages pinned in
+[luma.lock](luma.lock) and build the server and client together.
 
 ```sh
 luma install --locked
 luma build --release
-./build/release/chat-live server 9141
 ```
 
-In two more terminals in this directory, run the same command.
+## Save messages across restarts
+
+Start one server. Choose a database file in a private directory you
+control. Give each server its own file.
+
+```sh
+./build/release/chat-live server 9141 --db room.db
+```
+
+Run this command in two other terminals on the same desktop.
 
 ```sh
 ./build/release/chat-live client 9141
 ```
 
-Each window shows its seat name after joining. Type a message and press
-Enter or Alt+S. Both windows display the server's copy of the message.
-Close a window and open it again to see the recent conversation. A seat
-can be reused by a different person.
+Type a message and press Enter or Alt+S. Both windows display the
+server's copy. **Saved** means the server committed the message to
+SQLite. It says nothing about whether someone else read it.
 
-Stop the server with Ctrl+C. While disconnected, type a draft and press
-Enter. The draft stays in the entry. Start the server again, wait for
-a seat name and press Enter to send it. Restarting the server clears
-the room. Closing a client discards its draft.
+Stop the server with Ctrl+C, then start it again with the same database.
+The windows reconnect and reload the latest 100 messages. SQLite
+retains older messages and their IDs until you remove the database.
+The server reads and writes synchronously, so a slow disk can stall
+the room.
 
-## How it works
+## Run a temporary room
 
-- [room.lm](src/room.lm) listens on `ws://127.0.0.1:9141/room` by default.
-  The server checks the path and origin. These checks do not authenticate
-  a user. The room uses plain loopback traffic and has no persistent
-  accounts or Discord connection.
-- The first text message assigns a seat. The client replaces its previous
-  transcript, then displays replayed and new messages in arrival order.
-  The server sends a copy to the sender too. GTK inserts plain text,
-  including literal angle brackets.
-- [main.lm](src/main.lm) uses GTK's main loop for WebSocket callbacks and
-  retries every 1.5 seconds while disconnected. The client limits a draft
-  to 512 characters. The server accepts single-line UTF-8 up to 2048
-  bytes. Its replay limit does not bound libsoup's outbound queue.
-- Pressing Send clears the draft when the WebSocket accepts the send.
-  A disconnect before delivery can lose that message. There are no
-  delivery receipts, durable retries, edits or deletions yet.
+Omit `--db` to keep the original plain-text protocol. The server forgets
+all messages on restart. Clients clear a draft as soon as the socket
+accepts it, so an interrupted send can lose a message.
+
+```sh
+./build/release/chat-live server 9141
+```
+
+In either mode, a draft typed while offline stays in the entry. Wait
+for a seat name and press Enter to send it. Closing a window discards
+its draft and any unconfirmed send.
+
+## How a saved message travels
+
+1. [The server](src/room.lm) sends a JSON greeting with the seat name,
+   then replays messages in increasing sequence order.
+2. [The GTK client](src/main.lm) assigns an ID and keeps a single
+   unconfirmed frame. You can edit your next draft while it waits.
+3. [The store](src/store.lm) uses bound parameters and a unique ID.
+   The server broadcasts a new message after the transaction commits
+   and sends an acknowledgment to the sender.
+4. A missed acknowledgment triggers a retry with the same ID. The server
+   returns the original sequence number without a second broadcast.
+   A conflicting body for an existing ID closes that connection.
+   The client checks the ID before clearing an unchanged draft.
+
+For example, a client sends the following frame.
+
+```json
+{"type":"send","id":"example-1","text":"สวัสดี 🌙"}
+```
+
+The sender sees two frames for a new message in an empty database.
+
+```json
+{"type":"message","seq":1,"id":"example-1","seat":"Fern","text":"สวัสดี 🌙"}
+{"type":"ack","id":"example-1","seq":1}
+```
+
+[The protocol](src/messages.lm) accepts IDs of 1–64 ASCII letters,
+digits, hyphens or underscores. The client limits drafts to 512 characters.
+The server accepts up to 2,048 UTF-8 bytes of single-line text. Both the
+input frame and the encoded broadcast must fit in 4,096 bytes. Malformed
+frames and database errors close the connection without acknowledging
+a write. The client retries every 1.5 seconds while the window stays open.
+The replay limit does not bound the outgoing queue for slow clients.
 
 ## Run the tests
 
-Install the Python `websockets` package. For a headless Ubuntu host,
-install `python3-websockets xvfb xauth` and run
+Install `python3-websockets xvfb xauth` on Ubuntu, then run
 
 ```sh
 xvfb-run -a python3 tests/peers.py build/release/chat-live
 ```
 
-The test connects independent WebSocket peers to the server, checks
-replay after 105 messages and disconnects a malformed sender. Then it
-opens two GTK windows on a temporary port, sends Thai, Japanese and
-emoji, reconnects one window and checks both transcripts. On a graphical
-desktop you can run `./build/release/chat-live test 9142` to exercise
-only the window test.
+The tests use temporary databases and ports. They cover both protocols,
+two GTK windows, Thai and Japanese text, emoji, a dropped receipt,
+a locked database, restarts and ordered replay. On Linux they also
+sample server memory every 500 messages after warmup. The 3,000-message
+run fails if the samples span 4 MiB or more.

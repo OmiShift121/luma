@@ -1,0 +1,44 @@
+import * as sql from "sqlite";
+import * as wire from "./messages";
+
+// Only the room server writes to this database. Keep older IDs on disk so
+// retrying a message outside the replay window still returns its original ID.
+export unsafe function restore(chunk: ptr, path: str, mut history: Vec<str>): Result<i64, i64> {
+    let q = sql.batch();
+    sql.statement(q, "CREATE TABLE IF NOT EXISTS chat_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, body TEXT NOT NULL)");
+    const created = sql.transaction(path, q)?;
+    q.clear();
+    sql.statement(q, "SELECT seq, id, seat, body FROM (SELECT seq, id, seat, body FROM chat_messages ORDER BY seq DESC LIMIT 100) ORDER BY seq");
+    let rows = sql.rows();
+    const n = sql.queryRows(path, q, 100, rows)?;
+    let last = 0;
+    for (const i of 0..n) {
+        const seq = sql.intAt(rows, i, 0)?;
+        const id = sql.textAt(rows, i, 1)?;
+        const seat = sql.textAt(rows, i, 2)?;
+        const text = sql.textAt(rows, i, 3)?;
+        if (seq <= last || !wire.validId(id) || !wire.validBody(text)) { return err(-1); }
+        const event = wire.message(chunk, seq, id, seat, text);
+        if (event.len() > 4096) { return err(-1); }
+        history.push(event);
+        last = seq;
+    }
+    return ok(last);
+}
+
+export function save(path: str, id: str, seat: str, text: str): Result<i64, i64> {
+    let q = sql.batch();
+    sql.statement(q, "INSERT INTO chat_messages(id, seat, body) VALUES(?1, ?2, ?3) ON CONFLICT(id) DO NOTHING");
+    sql.bindText(q, id);
+    sql.bindText(q, seat);
+    sql.bindText(q, text);
+    const committed = sql.transaction(path, q)?;
+    q.clear();
+    sql.statement(q, "SELECT seq FROM chat_messages WHERE id = ?1 AND body = ?2");
+    sql.bindText(q, id);
+    sql.bindText(q, text);
+    let rows = sql.rows();
+    const n = sql.queryRows(path, q, 1, rows)?;
+    if (n != 1) { return err(-9); }
+    return sql.intAt(rows, 0, 0);
+}
