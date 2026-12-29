@@ -1,22 +1,37 @@
-# `std/http` — High-Throughput HTTP/1.1, HTTP/2 & HTTP/3 Module
+# HTTP examples
 
-Zero-allocation native HTTP/1.1, HTTP/2 (`h2c`), and HTTP/3 (QUIC/QPACK over UDP) modules written in pure Luma.
-
-## Modules
-
-- `http2.lm`: RFC 9113 HTTP/2 binary frame parser/encoder (`HEADERS`, `DATA`, `SETTINGS`, `PING`, `GOAWAY`, `WINDOW_UPDATE`), RFC 7541 HPACK static-table + literal + Huffman decoder (`h2IsPreface`, `h2WriteServerSettings`, `h2ProcessFrames`). Verified with `curl --http2-prior-knowledge` (`nghttp2`).
-- `http3.lm`: RFC 9000 QUIC v1 variable-length integer codec (`quicEncodeVarint`, `quicDecodeVarint`) & Short-Header `STREAM` packet framing, RFC 9114 HTTP/3 `HEADERS`/`DATA` frames, and RFC 9204 QPACK static/literal field codec over non-blocking UDP (`h3ProcessDatagram`). Operates in cleartext QUIC framing mode (ready for plugging in a TLS 1.3 / AEAD cipher layer for internet-facing HTTPS/3).
-- `server.lm`: Unified multi-protocol server (`serveMulti(port, workers)`) that auto-detects HTTP/1.1 vs HTTP/2 on the same TCP port while simultaneously serving HTTP/3 over UDP in the same `kqueue`/`epoll` event loop.
-
-## Usage
+Use a compiler built from `main` to run these examples on loopback.
+The [HTTP/1.1 server](../../examples/http_fast/main.lm) and
+[multi-protocol server](../../examples/http_multi/main.lm) accept a port
+and a worker count. The defaults are 8080 and one worker. With multiple
+workers, the processes share a listener and keep separate event queues.
 
 ```sh
 ./build/luma build --release examples/http_multi/main.lm -o /tmp/http_multi
 /tmp/http_multi 8080 1
+```
 
-# HTTP/1.1
+From another terminal, try the three GET routes. The HTTP/2 commands
+require a curl build with HTTP/2 support.
+
+```sh
 curl http://127.0.0.1:8080/
-# HTTP/2 (h2c)
 curl --http2-prior-knowledge http://127.0.0.1:8080/json
 curl --http2-prior-knowledge http://127.0.0.1:8080/id/42069
 ```
+
+## Scope
+
+- Both examples support HTTP/1.1 GETs with no body. They reuse static replies
+  for `/` and `/json` and echo the ID in `/id/42069`. A pipeline can mix these
+  paths. A `close` token in the Connection field ends the pipeline after the
+  server sends that reply. Each connection can carry up to 512 bytes of an
+  incomplete request across reads.
+- [server.lm](server.lm) recognizes the HTTP/2 connection preface and calls
+  [http2.lm](http2.lm) for cleartext HTTP/2 (h2c) frames and HPACK headers.
+- [http3.lm](http3.lm) is a cleartext UDP experiment with QUIC packet framing
+  and QPACK fields. It lacks the QUIC handshake, TLS and packet protection
+  required by an HTTP/3 client.
+
+Keep these examples on loopback. They implement a subset of HTTP for
+testing and benchmarking.

@@ -1,0 +1,36 @@
+// Inspect one framed HTTP/1.1 request. A Connection field can contain
+// several comma-separated options, each with optional spaces or tabs.
+import * as net from "net";
+
+function hasCloseToken(buf: readonly u8[], start: i64, end: i64): bool {
+    let pos = start;
+    while (pos < end) {
+        while (pos < end && (buf[pos] == 32 || buf[pos] == 9)) { pos += 1; }
+        const token = pos;
+        while (pos < end && buf[pos] != 44 && buf[pos] != 13 && buf[pos] != 10) {
+            pos += 1;
+        }
+        let stop = pos;
+        while (stop > token && (buf[stop - 1] == 32 || buf[stop - 1] == 9)) { stop -= 1; }
+        if (stop - token == 5 && (net.readU32BE(buf, token) | 0x20202020) == 0x636C6F73
+            && (buf[token + 4] | 32) == 101) { return true; }
+        if (pos == end || buf[pos] != 44) { return false; }
+        pos += 1;
+    }
+    return false;
+}
+
+export function hasConnectionClose(buf: readonly u8[], start: i64, end: i64): bool {
+    // Even the shortest matching field needs 20 bytes after the previous LF.
+    // The shortest HTTP/1.1 request line is "X / HTTP/1.1\r\n".
+    let i = start + 13;
+    // Fold the ASCII letters in "connecti" and "on" before comparing.
+    while (i < end - 20) {
+        if (buf[i] == 10 && buf[i + 11] == 58
+            && (net.readU64BE(buf, i + 1) | 0x2020202020202020) == 0x636F6E6E65637469
+            && (buf[i + 9] | 32) == 111 && (buf[i + 10] | 32) == 110
+            && hasCloseToken(buf, i + 12, end)) { return true; }
+        i += 1;
+    }
+    return false;
+}

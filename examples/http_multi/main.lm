@@ -1,4 +1,4 @@
-// Multi-protocol HTTP/1.1 + HTTP/2 (h2c) + HTTP/3 (QUIC/UDP) server using std/http.
+// Loopback HTTP/1.1 and h2c server with an experimental UDP packet handler.
 import { serveMulti } from "../../std/http/server";
 import * as os from "os";
 

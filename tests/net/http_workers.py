@@ -41,6 +41,50 @@ def check_fork(build, runner, tmp):
         assert result.returncode > 0 and b"E0501" in result.stderr, (target, result)
 
 
+def get(path, field=b""):
+    return b"GET " + path + b" HTTP/1.1\r\nHost:x\r\n" + field + b"\r\n"
+
+
+def reply(body, mime=b"text/plain"):
+    return (b"HTTP/1.1 200 OK\r\nContent-Type: " + mime
+            + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+
+
+def exchange(peer, request, expected):
+    peer.sendall(request)
+    data = bytearray()
+    while len(data) < len(expected):
+        part = peer.recv(len(expected) - len(data))
+        assert part, (len(data), len(expected))
+        data.extend(part)
+    assert data == expected, (data[:128], expected[:128])
+
+
+def check_requests(proc, address):
+    hi = reply(b"Hi")
+    json = reply(b'{"message":"Hello, World!"}', b"application/json")
+    with connect(proc, address) as peer:
+        # The first newline occupies a SIMD block without the terminator.
+        exchange(peer, get(b"/") * 256, hi * 256)
+        exchange(peer, get(b"/json") * 256, json * 256)
+        exchange(peer, get(b"/id/42069"), reply(b"42069"))
+        # Neither another field nor a longer token should end the connection.
+        exchange(peer, get(b"/", b"Conspiracy: close\r\nConnection: closer\r\n"), hi)
+        exchange(peer, get(b"/json", b"Connection:close\r\n"), json)
+        assert peer.recv(1) == b""
+
+    with connect(proc, address) as peer:
+        exchange(peer, get(b"/", b"Connection:close\r\n") * 2, hi)
+        assert peer.recv(1) == b""
+
+    with connect(proc, address) as peer:
+        # The requests fit in one read. Their replies span the output buffer.
+        batch = (get(b"/") + get(b"/json")) * 500
+        last = get(b"/id/9", b"cONNECTION: keep-alive,\tClOsE \r\n")
+        exchange(peer, batch + last, (hi + json) * 500 + reply(b"9"))
+        assert peer.recv(1) == b""
+
+
 def check_server(name, build, runner, tmp):
     exe = tmp / name
     source = ROOT / "examples" / name / "main.lm"
@@ -51,24 +95,7 @@ def check_server(name, build, runner, tmp):
         address = probe.getsockname()
     with subprocess.Popen([*runner, exe, str(address[1]), "1"], cwd=tmp) as proc:
         try:
-            with connect(proc, address) as peer:
-                # The first newline occupies a SIMD block without the terminator.
-                for path, mime, body, count in (
-                    (b"/", b"text/plain", b"Hi", 256),
-                    (b"/json", b"application/json", b'{"message":"Hello, World!"}', 256),
-                    (b"/id/42069", b"text/plain", b"42069", 1),
-                ):
-                    request = b"GET " + path + b" HTTP/1.1\r\nHost: localhost\r\n\r\n"
-                    reply = (b"HTTP/1.1 200 OK\r\nContent-Type: " + mime
-                             + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
-                    peer.sendall(request * count)
-                    expected = reply * count
-                    data = bytearray()
-                    while len(data) < len(expected):
-                        part = peer.recv(len(expected) - len(data))
-                        assert part, (name, path, len(data))
-                        data.extend(part)
-                    assert data == expected, (name, path, data[:128])
+            check_requests(proc, address)
         finally:
             proc.terminate()
 
