@@ -564,7 +564,7 @@ unsafe function testClients(port: i64, url: str, path: str) {
     gtk_entry_set_text(entry, "สวัสดี 🌙");
     gtk_widget_activate(entry);
     assert(gtk_entry_get_text(entry) == "สวัสดี 🌙");
-    let room: i64[22] = [0; 22];
+    let room: i64[23] = [0; 23];
     const server = listen(port, addrOf(room), path, 0);
     assert(server != 0);
     retry(first);
@@ -662,7 +662,7 @@ function main() {
     }
     unsafe {
         if (mode == "server") {
-            let room: i64[22] = [0; 22];
+            let room: i64[23] = [0; 23];
             const server = listen(port, addrOf(room), path, keep);
             if (server == 0) { os.exit(1); }
             println("Listening on ws://127.0.0.1:" + port.toString() + "/room");

@@ -1,9 +1,11 @@
 """Use independent WebSocket peers to check the Luma room and replay limit."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, closing, contextmanager
+import errno
 import json
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -214,6 +216,118 @@ async def revisions(uri, restored):
         await asyncio.wait_for(rejoined.wait_closed(), timeout=3)
 
 
+async def failed_edit(uri, db):
+    async with connect(uri) as writer, connect(uri) as reader:
+        await hello(writer)
+        await hello(reader)
+        old = await post(writer, "before", "preserved")
+        assert await read(reader, "message") == old
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("CREATE TRIGGER fail BEFORE UPDATE ON chat_messages "
+                         "BEGIN SELECT RAISE(ABORT, 'forced update failure'); END")
+        await writer.send('{"type":"edit","id":"before","text":"rejected"}')
+        await asyncio.wait_for(writer.wait_closed(), timeout=3)
+        await reader.send('{"type":"latest"}')
+        await read(reader, "latest")
+        assert await read(reader, "message") == old
+        await read(reader, "oldest")
+        await post(reader, "after", "still running")
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("SELECT body FROM chat_messages WHERE id='before'").fetchone() == ("preserved",)
+
+
+@contextmanager
+def stalled_open(db):
+    # Linux asks us to release the lease (SIGIO) when SQLite actually
+    # tries to open this file. Keep it held while probing the main loop.
+    import fcntl
+    loop = asyncio.get_running_loop()
+    opening = asyncio.Event()
+    loop.add_signal_handler(signal.SIGIO, opening.set)
+    try:
+        with db.open("r+b") as file:
+            try:
+                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            except OSError as error:
+                if error.errno not in (errno.EINVAL, errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+                print("SKIP file lease unavailable", error)
+                yield None
+                return
+            try:
+                yield opening
+            finally:
+                fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+    finally:
+        loop.remove_signal_handler(signal.SIGIO)
+
+
+async def stalled_writer(uri, db):
+    async with AsyncExitStack() as peers:
+        writer = await peers.enter_async_context(connect(uri))
+        reader = await peers.enter_async_context(connect(uri))
+        seat = await hello(writer)
+        await hello(reader)
+        old = await post(writer, "old", SAMPLE)
+        assert await read(reader, "message") == old
+        with stalled_open(db) as opening:
+            if opening is None:
+                return
+            await writer.send(send("pending", "original"))
+            await asyncio.wait_for(opening.wait(), timeout=2)
+            edit = '{"type":"edit","id":"pending","text":"revised"}'
+            await writer.send(edit)
+            await writer.send('{"type":"delete","id":"pending"}')
+            await writer.send(edit)
+            await reader.send('{"type":"latest"}')
+            await read(reader, "latest")
+            assert await read(reader, "message") == old
+            await read(reader, "oldest")
+            # The ninth queued write closes only this connection. Its
+            # unstarted jobs must be discarded when SQLite resumes.
+            async with connect(uri) as busy:
+                await hello(busy)
+                assert await read(busy, "message") == old
+                for i in range(8):
+                    await busy.send(send(f"busy-{i}", "queued"))
+                await busy.send('{"type":"older"}')
+                await read(busy, "oldest")
+                await busy.send(send("busy-overflow", "rejected"))
+                await asyncio.wait_for(busy.wait_closed(), timeout=2)
+        first = await read(writer, "message")
+        assert first == await read(reader, "message")
+        assert first["id"] == "pending" and first["text"] == "original"
+        assert (await read(writer, "ack"))["seq"] == first["seq"]
+        for kind, text in (("edited", "revised"), ("deleted", "[deleted]")):
+            event = await read(writer, kind)
+            assert event == await read(reader, kind)
+            assert event["seq"] == first["seq"] and event["text"] == text
+        await read(writer, "denied")
+        # If the writer leaves during a commit, the next occupant of
+        # that seat sees the result but cannot modify it.
+        with stalled_open(db) as opening:
+            await writer.send(send("late", SAMPLE))
+            await asyncio.wait_for(opening.wait(), timeout=2)
+            await writer.close()
+            replacement = await peers.enter_async_context(connect(uri))
+            assert await hello(replacement) == seat
+            assert await read(replacement, "message") == old
+            assert (await read(replacement, "message"))["deleted"]
+            await replacement.send('{"type":"delete","id":"late"}')
+            # A separate request ensures the edit has reached the server.
+            await replacement.send('{"type":"older"}')
+            await read(replacement, "oldest")
+        late = await read(reader, "message")
+        assert late == await read(replacement, "message")
+        assert late["id"] == "late" and late["seat"] == seat
+        await read(replacement, "denied")
+        await post(reader, "live", "recovered")
+        with closing(sqlite3.connect(db)) as conn:
+            assert conn.execute("SELECT id FROM chat_messages ORDER BY seq").fetchall() == [
+                ("old",), ("pending",), ("late",), ("live",)]
+        print("PASS stalled SQLite, ordered edits, queue overflow and seat reuse")
+
+
 async def slow_reader(uri):
     async with connect(uri) as observer, connect(uri) as slow:
         await hello(observer)
@@ -273,6 +387,14 @@ def run(exe):
         assert conn.execute("SELECT count(*) FROM chat_messages").fetchone() == (107,)
         conn.close()
         print("PASS reconnect, lost receipt, conflict, lock, restart and ordered replay")
+        failed = Path(tmp) / "failed.db"
+        with server(exe, "--db", failed) as (uri, _):
+            asyncio.run(asyncio.wait_for(failed_edit(uri, failed), timeout=10))
+        print("PASS rejected SQLite update preserves history and other clients")
+        if sys.platform == "linux":
+            stalled = Path(tmp) / "stalled.db"
+            with server(exe, "--db", stalled) as (uri, _):
+                asyncio.run(asyncio.wait_for(stalled_writer(uri, stalled), timeout=12))
         limited = Path(tmp) / "limited.db"
         for value in ("0", "99", "10001", "oops"):
             invalid = subprocess.run([exe, "server", available_port(), "--db", limited, "--keep", value],

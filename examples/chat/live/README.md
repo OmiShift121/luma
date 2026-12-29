@@ -48,8 +48,10 @@ SQLite. It says nothing about whether someone else read it.
 
 Stop the server with Ctrl+C, then start it again with the same database.
 The windows reconnect and reload the latest 100 messages. The server
-reads the latest 1,000 messages into memory at startup. SQLite writes
-are synchronous, so a slow disk can still stall the room.
+loads up to 1,000 messages from SQLite before it starts listening.
+A slow disk can delay startup. Once the server is running, clients
+can join and read cached history even while a write is waiting on disk.
+The GTK client never opens the database.
 
 ## Read older messages and correct a post
 
@@ -105,9 +107,11 @@ its draft and any unconfirmed send.
    then replays messages in increasing sequence order.
 2. [The GTK client](src/main.lm) assigns an ID and keeps a single
    unconfirmed frame. You can edit your next draft while it waits.
-3. [The store](src/store.lm) uses bound parameters and a unique ID.
-   The server broadcasts a new message after the transaction commits
-   and sends an acknowledgment to the sender.
+3. [The writer](src/writer.lm) runs one SQLite operation at a time
+   on a GLib worker thread. [The store](src/store.lm) uses bound
+   parameters and a unique ID. After a successful commit, the main
+   loop updates the cache, broadcasts the message and acknowledges
+   the sender.
 4. A missed acknowledgment triggers a retry with the same ID. The server
    returns the original sequence number without a second broadcast.
    A conflicting body for an existing ID closes that connection.
@@ -132,6 +136,15 @@ The server accepts up to 2,048 UTF-8 bytes of single-line text. Both the
 input frame and the encoded broadcast must fit in 4,096 bytes. Malformed
 frames and database errors close the connection without acknowledging
 a write. The client retries every 1.5 seconds while the window stays open.
+
+The room accepts up to eight pending writes per connection and 64 in
+total, including the operation in progress. A write beyond either limit
+closes the sending connection. The server skips that connection's
+queued requests, but a write already in progress can still commit.
+A blocked operation delays all later writes until the disk responds.
+During that time pages show only previously committed messages.
+Wait for **Saved** before stopping the server. Ctrl+C does not drain
+the write queue.
 
 Each peer has an [outgoing queue](src/outgoing.lm) of up to 256 frames.
 The server drains at most eight at once when the output stream is
@@ -164,7 +177,12 @@ xvfb-run -a python3 tests/peers.py build/release/chat-live
 
 The tests use temporary databases and ports. They cover both protocols,
 two GTK windows, Thai and Japanese text, emoji, a dropped receipt,
-a locked database, restarts, ordered replay, retention, unread counts,
-edits, deletion, reused seats and a slow reader. On Linux they also
-sample server memory every 500 messages after warmup. The 3,000-message
-run fails if the samples span 4 MiB or more.
+a locked database, a rejected edit, restarts, ordered replay, retention,
+unread counts, deletion, reused seats and a slow reader.
+
+On Linux, a file lease stalls SQLite while other clients join, fetch
+history and fill a sender's queue. The test verifies commit order and
+edit rights after the original sender leaves. It reports a skip if
+the filesystem does not support leases. A separate test samples server
+memory every 500 messages after warmup. The 3,000-message run fails if
+the samples span 4 MiB or more.
