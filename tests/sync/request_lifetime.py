@@ -107,10 +107,19 @@ def exercise(exe, runner):
 
 def main():
     compiler = Path(sys.argv[1]).resolve()
+    invalid = SOURCE.parents[1] / "diagnostics/sync_lifetime_fail.lm"
+    check = subprocess.run([compiler, "check", invalid], text=True, capture_output=True, timeout=10)
+    assert check.returncode == 1 and check.stderr.count("error[E0204]") == 3, check
+    for location in ("8:21", "15:20", "22:36"):
+        assert f"sync_lifetime_fail.lm:{location}" in check.stderr, check.stderr
     with tempfile.TemporaryDirectory() as tmp:
         for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
             if runner and not shutil.which(runner[0]):
                 continue
+            valid = Path(tmp) / f"handles-{target}"
+            subprocess.run([compiler, "build", "--target", target, SOURCE.with_name("handle_lifetime.lm"),
+                            "-o", valid], check=True, timeout=15)
+            assert subprocess.check_output([*runner, valid], timeout=10) == b"ok\n"
             strings = Path(tmp) / f"strings-{target}"
             # Explicit threads still share the string arena in --single-core builds.
             subprocess.run([compiler, "build", "--release", "--single-core", "--target", target,

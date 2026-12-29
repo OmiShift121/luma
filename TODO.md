@@ -32,7 +32,7 @@ The three tests should pass and the last command should print `valid config, 4 c
 
 - [x] [Compare flat and batched loops in CI](tests/fs/string_arena.py). One million request IDs sum to 13,888,890 bytes. The longer run checks 100 batches, allocation positions and resident memory separately.
 - [x] Reclaim temporary strings in eligible nested loops and helper calls. [Lifetime tests](tests/run/str_reclaim.lm) cover strings returned to the caller, captured by closures or stored in structs and collections. Linux runs the tests on x86-64 and on ARM64 under QEMU.
-- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. Document which side releases each C or Rust buffer.
+- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. The [sync diagnostic](docs/ai/parts/safety.md#sync-handles) covers local immutable aliases. Follow the [C and Rust buffer ownership guide](docs/ai/parts/ffi.md#who-releases-a-native-buffer) for native calls.
 - [ ] Test per-thread arenas. [Request lifetime tests](tests/sync/request_lifetime.py) already cover retained responses, concurrent clients, cancellation, worker shutdown, allocation failure and process memory limits. The string arena is still shared.
 - [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks.
 

@@ -1,0 +1,41 @@
+import * as sync from "sync";
+
+function exercise(first: bool) {
+    const count = sync.atomicNew(5);
+    const alias = count;
+    assert(sync.atomicLoad(alias) == 5);
+    if (first) {
+        sync.atomicFree(count);
+    } else {
+        sync.atomicFree(alias);
+    }
+
+    const lock = sync.mutexNew();
+    sync.mutexLock(lock);
+    sync.mutexUnlock(lock);
+    sync.mutexFree(lock);
+    if (first) {
+        const lock = sync.mutexNew();
+        sync.mutexFree(lock);
+    }
+
+    const queue = sync.chanNew(2);
+    assert(sync.chanSend(queue, 42));
+    sync.chanClose(queue);
+    const item = sync.chanRecv(queue);
+    assert(item != null);
+    assert(sync.chanRecv(queue) == null);
+    sync.chanFree(queue);
+
+    let current = sync.atomicNew(11);
+    sync.atomicFree(current);
+    current = sync.atomicNew(12);
+    assert(sync.atomicLoad(current) == 12);
+    sync.atomicFree(current);
+}
+
+function main() {
+    exercise(true);
+    exercise(false);
+    println("ok");
+}
