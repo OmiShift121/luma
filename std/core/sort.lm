@@ -181,10 +181,11 @@ function radixPair(xs: i64[], scratch: i64[], low: i64): bool {
         value += count;
         i += 1;
     }
+    let digit = 0;
     i = 0;
     while (i < n) {
         value = xs[i];
-        const digit = value & 2047;
+        digit = value & 2047;
         scratch[lower[digit]] = value;
         lower[digit] += 1;
         i += 1;
@@ -200,7 +201,7 @@ function radixPair(xs: i64[], scratch: i64[], low: i64): bool {
     i = 0;
     while (i < n) {
         value = scratch[i];
-        const digit = ((value -% low) >> 11) & 1023;
+        digit = ((value -% low) >> 11) & 1023;
         xs[upper[digit]] = value;
         upper[digit] += 1;
         i += 1;
