@@ -1,3 +1,4 @@
+import { publish } from "./status";
 import { decimal, progress, assess } from "./rules";
 import * as os from "os";
 import * as fs from "fs";
@@ -161,11 +162,12 @@ function expired(deadline: i64): bool {
     return deadline != 0 && os.nowMs() >= deadline;
 }
 
+// Return the number of failed checks or -1 for an interrupted cycle.
 function run(probes: Vec<Probe>, window: i64, json: bool, stop: str, deadline: i64): i64 {
     let before = Vec<Result<i64, str>>.new();
     let wait = false;
     for (const probe of probes) {
-        if (stopping(stop)) { return 3; }
+        if (stopping(stop)) { return -1; }
         if (probe.kind == "heartbeat" && !expired(deadline)) {
             before.push(counter(probe.path));
             wait = true;
@@ -177,9 +179,9 @@ function run(probes: Vec<Probe>, window: i64, json: bool, stop: str, deadline: i
     if (wait) {
         let delay = window;
         if (deadline != 0 && deadline - os.nowMs() < delay) { delay = deadline - os.nowMs(); }
-        if (!pause(delay, stop)) { return 3; }
+        if (!pause(delay, stop)) { return -1; }
     }
-    if (stopping(stop)) { return 3; }
+    if (stopping(stop)) { return -1; }
 
     let failures = 0;
     if (json) { print("{\"checks\":["); }
@@ -211,12 +213,14 @@ function run(probes: Vec<Probe>, window: i64, json: bool, stop: str, deadline: i
     } else {
         println(failures.toString() + " of " + probes.len().toString() + " failed");
     }
-    if (failures != 0) { return 1; }
-    return 0;
+    return failures;
 }
 
 // Finish parsing before reading any probe. The vectors belong to one cycle.
-function evaluate(base: str, text: str, json: bool, window: i64, stop: str, deadline: i64): i64 {
+function evaluate(paths: readonly str[], text: str, json: bool, window: i64, deadline: i64): i64 {
+    const base = paths[0];
+    const stop = paths[1];
+    const dir = paths[2];
     let probes = Vec<Probe>.new();
     let names = Set<str>.new();
     const lines = text.split("\n");
@@ -238,20 +242,41 @@ function evaluate(base: str, text: str, json: bool, window: i64, stop: str, dead
         else { println("valid config, " + probes.len().toString() + " checks"); }
         return 0;
     }
-    return run(probes, window, json, stop, deadline);
+    const failed = run(probes, window, json, stop, deadline);
+    if (failed < 0) { return 3; }
+    if (dir.len() != 0 && !publish(dir, probes.len(), failed)) {
+        const _ = diagnose(json, 0, "cannot publish health.json");
+        os.exit(1);
+    }
+    if (failed > 0) { return 1; }
+    return 0;
 }
 
 export function execute(config: str, json: bool, validate: bool, window: i64) {
+    const paths = [directory(config), "", ""];
     let sample = window;
     if (validate) { sample = 0; }
     switch (readText(config, 16384)) {
-        case ok(text): os.exit(evaluate(directory(config), text, json, sample, "", 0));
+        case ok(text): os.exit(evaluate(paths, text, json, sample, 0));
         case err(reason): fail(json, 0, "config " + reason);
     }
 }
 
-export function watch(config: str, json: bool, window: i64, interval: i64, timeout: i64, stop: str) {
-    const base = directory(config);
+struct Schedule {
+    window: i64,
+    interval: i64,
+    timeout: i64
+}
+
+export function schedule(window: i64, interval: i64, timeout: i64): Schedule {
+    return Schedule { window: window, interval: interval, timeout: timeout };
+}
+
+export function watch(config: str, json: bool, timing: Schedule, stop: str, dir: str) {
+    const window = timing.window;
+    const interval = timing.interval;
+    const timeout = timing.timeout;
+    const paths = [directory(config), stop, dir];
     let saved = StringBuilder.new();
     while (!stopping(stop)) {
         const start = os.nowMs();
@@ -261,7 +286,7 @@ export function watch(config: str, json: bool, window: i64, interval: i64, timeo
         switch (readText(config, 16384)) {
             case err(reason): status = diagnose(json, 0, "config " + reason);
             case ok(text): {
-                status = evaluate(base, text, json, window, stop, deadline);
+                status = evaluate(paths, text, json, window, deadline);
                 if (status == 0 || status == 1) {
                     // Copy bytes out of this iteration's string arena.
                     saved.clear();
@@ -271,7 +296,7 @@ export function watch(config: str, json: bool, window: i64, interval: i64, timeo
         }
         if (status == 2) {
             if (saved.isEmpty()) { os.exit(2); }
-            status = evaluate(base, saved.toString(), json, window, stop, deadline);
+            status = evaluate(paths, saved.toString(), json, window, deadline);
         }
         if (status == 3) { return; }
         // Skip missed starts instead of running overlapping or catch-up checks.

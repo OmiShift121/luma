@@ -1,6 +1,6 @@
 # Luma development checklist
 
-The [memory regression](#memory-and-ownership) has a test and a fix. Continue the [Linux service](#a-linux-service) with a local health endpoint. Work on the [desktop client](#a-discord-client-in-luma), [kernel experiments](#linux-kernel-and-standalone-os) and [learning materials](#learning-luma) can start alongside them.
+Try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report) and [SQLite history](examples/healthcheck/history/). Next, test [service shutdown](#a-linux-service) during blocked I/O and connect two [desktop clients](#a-discord-client-in-luma) to a local server.
 
 The baseline is [Luma 0.10.10](docs/releases/v0.10.10.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
 
@@ -41,8 +41,8 @@ Build on [Healthcheck](examples/healthcheck/) and [Logwatch](examples/logwatch/)
 
 - [x] Add [watch mode](examples/healthcheck/README.md#watch-a-worker-on-linux) with sequential scheduling, cooperative deadlines, stop-file cancellation and config reload. [Test](examples/healthcheck/tests/watch.py) that a malformed replacement leaves the previous config active.
 - [ ] Handle stalled filesystems and blocked log consumers. Check shutdown while I/O is blocked.
-- [ ] Add a local health endpoint and structured reports. Test slow clients, partial reads, disconnections, log rotation and a worker that stops making progress.
-- [ ] Store history in SQLite once the package supports writes. Test migrations, rollback, retention limits, database locks and full disks. Keep a file-only configuration.
+- [x] Add a [local health endpoint and structured reports](examples/healthcheck/tests/endpoint.py). Test slow clients, partial reads, disconnections, log rotation and a worker that stops making progress.
+- [x] Sample [history in SQLite](examples/healthcheck/history/). Test [schema initialization, rollback, retention limits and database locks](examples/healthcheck/tests/history.py) and [full disks](examples/healthcheck/tests/full_disk.py). Keep a file-only configuration.
 - [x] Ship a [systemd user service](examples/healthcheck/healthcheck.service), unprivileged installation instructions and a sample configuration.
 - [ ] Automate upgrade and rollback tests. Run a 24-hour load test. Publish throughput, p99 latency, memory and open file counts before and after repeated restarts and reconnects.
 
@@ -84,7 +84,8 @@ The command names and flags in these tasks are proposals. Check [the CLI referen
 Keep language semantics, low-level platform primitives and the build tools in this repository. Put reusable integrations in [luma-lang/library](https://github.com/luma-lang/library). Keep application-specific behavior in the applications.
 
 - [ ] Publish JSON, streaming I/O, HTTP client and server, TLS and WebSocket packages. Use a maintained TLS implementation. Test certificate verification, malformed input, fragmented frames, timeouts and size limits.
-- [ ] Extend [SQLite](https://github.com/luma-lang/library/tree/main/database/sqlite) beyond single-integer queries to typed rows, bound parameters, writes and transactions. Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
+- [x] Extend [SQLite 0.2.0](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite) with bound parameters, writes and transactions.
+- [ ] Support typed rows in SQLite. Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
 - [ ] Package GUI and accessibility bindings, a Discord API adapter and test helpers. Include a minimal working consumer, native requirements, tested platforms and a versioned release for each package.
 - [ ] Extend the existing [catalog and lockfile workflow](docs/ai/parts/modules.md#git-dependencies) with native dependencies by target, integrity checks, explicit updates, registry publishing and script dependencies. Test fresh, locked and offline builds. Keep builds and editor requests free of implicit downloads.
 

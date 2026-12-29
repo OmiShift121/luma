@@ -3322,6 +3322,12 @@ else
     fail "Healthcheck watch mode"
 fi
 
+if timeout 45s python3 "$ROOT/examples/healthcheck/tests/endpoint.py" "$LUMA"; then
+    ok "Healthcheck publishes fresh summaries over loopback HTTP"
+else
+    fail "Healthcheck HTTP endpoint"
+fi
+
 if python3 "$ROOT/examples/logwatch/tests/integration.py" --luma "$LUMA"; then
     ok "Logwatch error budgets, invalid records and bounded stream memory"
 else

@@ -2,7 +2,7 @@
 
 Check whether a local worker is making progress, a service is ready, an export
 contains data or a queue has grown too large. Run it once from cron or Task Scheduler, or use
-[watch mode](#watch-a-worker-on-linux) to check a Linux service continuously. The program only reads local files and runs no external commands.
+[watch mode](#watch-a-worker-on-linux) to check a Linux service continuously. The checks read local files and run no external commands. On Linux you can also [serve a summary over HTTP](#serve-a-health-report) and [save history](history/).
 
 ## Build and try it
 
@@ -115,7 +115,65 @@ cancel a pending wait and exit with code 0. Remove it before restarting.
   report for the last valid config. An invalid initial config exits with
   code 2. A restart discards the saved copy.
 
-### Install as a user service
+## Serve a health report
+
+On Linux, give the watcher a private directory and start the HTTP reader.
+This example uses a single readiness check. Run it from `examples/healthcheck`
+after building the watcher. Choose an unused port on the loopback interface.
+
+```sh
+demo=$(mktemp -d)
+mkdir -m 700 "$demo/reports"
+printf 'web ready ready status\n' > "$demo/checks.conf"
+printf 'ready\n' > "$demo/status"
+luma build --release ../http_epoll/main.lm -o "$demo/health-http"
+./build/release/healthcheck --watch-ms 500 --state-dir "$demo/reports" \
+  --stop-file "$demo/stop" "$demo/checks.conf" > "$demo/checks.log" &
+watcher=$!
+"$demo/health-http" 8080 --state-dir "$demo/reports" --max-age-ms 2000 &
+listener=$!
+sleep 1
+curl -i http://127.0.0.1:8080/health
+printf 'starting\n' > "$demo/status"
+sleep 1
+curl -i http://127.0.0.1:8080/health
+```
+
+Expect HTTP 200, then HTTP 503. Both responses include the publication time
+in Unix milliseconds, the number of checks and the number that failed.
+Only the watcher writes the detailed report to stdout. Every local user
+who can connect to the port can see the counts.
+
+```json
+{"at_ms":1798547776683,"total":1,"failed":1}
+```
+
+Give one watcher exclusive use of the directory. Reserve `health.json` and
+`.health-*.tmp` for the watcher. Keep config files, inputs and logs elsewhere.
+The watcher stages the summary, then renames it over `health.json`. If it
+cannot publish, it exits with code 1. Without `--state-dir` it writes only
+to stdout.
+
+The [HTTP reader](../http_epoll/) checks the file on each request.
+Missing or malformed data returns 503 with `{"error":"unavailable"}`.
+A timestamp in the future or older than `--max-age-ms` returns 503 with
+`{"error":"stale"}`. The default is 15000 ms. Allow time for the watch
+interval and the slowest expected sample. A stopped watcher can still
+appear healthy until the last successful summary expires.
+
+Try [saving history in SQLite](history/) while the demo runs. To stop the
+watcher, see a stale response and close the listener, run
+
+```sh
+touch "$demo/stop"
+wait "$watcher"
+sleep 3
+curl -i http://127.0.0.1:8080/health
+kill "$listener"
+wait "$listener" || true
+```
+
+## Install as a user service
 
 These commands use the default systemd user paths. Use paths you control.
 The example config expects a file at `~/.config/luma-healthcheck/state/web.status`.
@@ -136,6 +194,34 @@ The unit allows five seconds to stop. The user manager controls when the
 service runs, so logging out can stop it. Keep the previous executable and
 configuration together when upgrading. Stop the service, replace both
 files, validate the config and start it again. Restore the pair to roll back.
+
+The watcher publishes to `%t/luma-healthcheck` under the user runtime directory.
+You can add either companion service independently. For the HTTP reader, run
+
+```sh
+luma build --release ../http_epoll/main.lm -o build/release/health-http
+install -Dm755 build/release/health-http "$HOME/.local/bin/health-http"
+install -Dm644 healthcheck-http.service "$HOME/.config/systemd/user/healthcheck-http.service"
+systemctl --user daemon-reload
+systemctl --user enable --now healthcheck-http.service
+curl -i http://127.0.0.1:8080/health
+```
+
+For [SQLite history](history/), install the native dependencies first.
+The unit keeps up to 10000 samples in the user state directory, normally
+`~/.local/state/luma-healthcheck/history.db`.
+
+```sh
+(cd history && luma install --locked && luma build --release)
+install -Dm755 history/build/release/health-history "$HOME/.local/bin/health-history"
+install -Dm644 healthcheck-history.service "$HOME/.config/systemd/user/healthcheck-history.service"
+systemctl --user daemon-reload
+systemctl --user enable --now healthcheck-history.service
+```
+
+Starting either companion starts the watcher. Stopping or restarting
+the watcher propagates to the running companions. After a manual stop,
+start the desired companions again.
 
 ## Exercise a stalled worker
 
@@ -174,9 +260,22 @@ From the repository root, run
 ```sh
 python3 examples/healthcheck/tests/integration.py --luma build/luma
 timeout 60s python3 examples/healthcheck/tests/watch.py build/luma
+timeout 45s python3 examples/healthcheck/tests/endpoint.py build/luma
 ```
 
 The one-shot tests build all four combinations of debug, release, default and
 single-core execution inside a temporary directory. Add
 `--target linux-arm64 --runner qemu-aarch64` to exercise the ARM64 build.
 The Linux watch test checks reloads, cancellation, deadlines, resident memory and open file counts. It also runs under QEMU when `qemu-aarch64` is installed.
+
+The endpoint test covers partial requests, a disconnected client, stale
+data, a stalled worker and log rotation. The following tests require
+[SQLite development files](history/) and Linux x86-64. The first fetches
+the locked package. The second uses an isolated 64 KiB tmpfs and requires
+unprivileged user and mount namespaces.
+
+```sh
+timeout 120s python3 examples/healthcheck/tests/history.py build/luma
+(cd examples/healthcheck/history && luma install --locked && luma build --release)
+python3 examples/healthcheck/tests/full_disk.py examples/healthcheck/history/build/release/health-history
+```

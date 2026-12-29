@@ -1,0 +1,99 @@
+// A separate sampler keeps the watcher independent of SQLite and its locks.
+import { batch, statement, bindInt, transaction } from "sqlite";
+import { readStatus } from "../../src/status";
+import { decimal } from "../../src/rules";
+import * as fs from "fs";
+import * as os from "os";
+
+function record(db: str, fields: readonly i64[], keep: i64): i64 {
+    let changes = batch();
+    // The singleton constraint rejects a schema version we don't know.
+    // Initial migration, insert and retention all commit together.
+    statement(changes, "CREATE TABLE IF NOT EXISTS health_schema(version INTEGER PRIMARY KEY, singleton INTEGER NOT NULL UNIQUE CHECK(singleton=1))");
+    statement(changes, "INSERT INTO health_schema(version,singleton) VALUES(1,1) ON CONFLICT(version) DO NOTHING");
+    statement(changes, "CREATE TABLE IF NOT EXISTS health_samples(at_ms INTEGER PRIMARY KEY CHECK(at_ms>0), total INTEGER NOT NULL CHECK(total BETWEEN 1 AND 128), failed INTEGER NOT NULL CHECK(failed BETWEEN 0 AND total))");
+    statement(changes, "INSERT INTO health_samples(at_ms,total,failed) VALUES(?1,?2,?3) ON CONFLICT(at_ms) DO NOTHING");
+    bindInt(changes, fields[0]);
+    bindInt(changes, fields[1]);
+    bindInt(changes, fields[2]);
+    statement(changes, "DELETE FROM health_samples WHERE at_ms < (SELECT at_ms FROM health_samples ORDER BY at_ms DESC LIMIT 1 OFFSET ?1)");
+    bindInt(changes, keep - 1);
+    switch (transaction(db, changes)) {
+        case ok(_): return 0;
+        case err(code): return code;
+    }
+}
+
+function stopping(stop: str): bool {
+    return stop != "" && fs.exists(stop);
+}
+
+function sample(path: str, db: str, keep: i64, poll: i64, stop: str) {
+    let fields: i64[3] = [0; 3];
+    let last = 0;
+    let previous = 0;
+    while (!stopping(stop)) {
+        let code = 0;
+        if (!readStatus(path, fields) || fields[0] > os.nowMs()) {
+            code = -10;
+        } else if (fields[0] != last) {
+            code = record(db, fields, keep);
+            if (code == 0) { last = fields[0]; }
+        }
+        if (code != previous) {
+            if (code == -10) { println("No valid health snapshot"); }
+            else if (code != 0) {
+                print("SQLite error ");
+                println(code);
+            } else { println("History sampling resumed"); }
+            previous = code;
+        }
+        if (poll == 0) {
+            if (code != 0) { os.exit(1); }
+            return;
+        }
+        let left = poll;
+        while (left > 0) {
+            if (stopping(stop)) { return; }
+            let delay = left;
+            if (delay > 100 && stop != "") { delay = 100; }
+            os.sleepMs(delay);
+            left -= delay;
+        }
+    }
+}
+
+function usage() {
+    println("health-history STATE_DIR DB [--keep N] [--poll-ms N] [--stop-file PATH]");
+}
+
+function main() {
+    if (os.argStr(1) == "--help") { usage(); return; }
+    const dir = os.argStr(1);
+    const db = os.argStr(2);
+    if (dir == "" || db == "" || dir.startsWith("-") || db.startsWith("-") || db == ":memory:") {
+        usage();
+        os.exit(2);
+    }
+    let keep = 10000;
+    let poll = 0;
+    let stop = "";
+    let i = 3;
+    while (i < os.argc()) {
+        const arg = os.argStr(i);
+        const value = os.argStr(i + 1);
+        if (arg == "--keep") {
+            keep = decimal(value);
+            if (keep < 1 || keep > 1000000) { usage(); os.exit(2); }
+        } else if (arg == "--poll-ms") {
+            poll = decimal(value);
+            if (poll < 1 || poll > 86400000) { usage(); os.exit(2); }
+        } else if (arg == "--stop-file") {
+            stop = value;
+            if (stop == "" || stop.startsWith("-")) { usage(); os.exit(2); }
+        } else { usage(); os.exit(2); }
+        i += 2;
+    }
+    if (poll == 0 && stop != "") { usage(); os.exit(2); }
+    sample(dir + "/health.json", db, keep, poll, stop);
+}

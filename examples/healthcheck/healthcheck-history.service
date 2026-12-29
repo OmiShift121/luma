@@ -1,0 +1,19 @@
+[Unit]
+Description=Sample Luma Healthcheck summaries into SQLite
+Requires=healthcheck.service
+After=healthcheck.service
+PartOf=healthcheck.service
+
+[Service]
+Type=exec
+StateDirectory=luma-healthcheck
+StateDirectoryMode=0700
+ExecStart=%h/.local/bin/health-history %t/luma-healthcheck %S/luma-healthcheck/history.db --keep 10000 --poll-ms 500
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

@@ -124,7 +124,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 Run `luma install sqlite` in the directory containing your application's `luma.toml`. The full compiler uses Git to look up the default release in the [library catalog](https://github.com/luma-lang/library/tree/main/catalog). To choose a particular version and check the resulting cache, run these commands.
 
 ```sh
-luma install sqlite@0.1.0
+luma install sqlite@0.2.0
 luma install --locked --offline
 ```
 
@@ -132,7 +132,7 @@ You can also install directly from a repository with `luma install --git URL --t
 
 Luma saves the exact commit. Repeat the install command to update it. Commit `luma.toml` and `luma.lock`. On another machine, run `luma install --locked` to fetch the same commits. Keep the project cache (`.luma/`) out of Git. Builds and editor tools use files already on disk.
 
-The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/4b167561fbef10313610298bd8af7e87c1a8d232/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
+The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
 
 ## Projects to try
 
@@ -177,7 +177,7 @@ separate and fixes hover and diagnostic positions after Unicode text.
 ### Changes in 0.10.10
 
 - Rebuild programs that create temporary strings inside nested loops. The [release notes](docs/releases/v0.10.10.md) show the memory measurements and supported targets.
-- [Watch a worker on Linux](examples/healthcheck/README.md#watch-a-worker-on-linux) with config reloads, a shared sampling window and JSON reports.
+- [Watch a worker on Linux](examples/healthcheck/README.md#watch-a-worker-on-linux) with config reloads, a [local HTTP endpoint](examples/healthcheck/README.md#serve-a-health-report) and optional [SQLite history](examples/healthcheck/history/).
 
 ### Changes in 0.10.9
 

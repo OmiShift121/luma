@@ -91,7 +91,8 @@ def exercise(root, cmd):
 
     stop.unlink()
     update(config, "".join(f"p{i} ready 7 state\n" for i in range(48)))
-    with subprocess.Popen([*cmd, "--watch-ms", "1", "--stop-file", stop, "--json", config],
+    with subprocess.Popen([*cmd, "--watch-ms", "1", "--stop-file", stop, "--state-dir", root,
+                           "--json", config],
                           stdout=subprocess.PIPE) as proc:
         try:
             info = Path(f"/proc/{proc.pid}")
@@ -106,6 +107,8 @@ def exercise(root, cmd):
             stop.touch()
             proc.communicate(timeout=3)
             assert proc.returncode == 0
+            summary = json.loads((root / "health.json").read_bytes())
+            assert summary["total"] == 48 and summary["failed"] == 0, summary
             assert max(rss) - min(rss) < 4096, rss
             assert max(fds) - min(fds) <= 2, fds
             print(cmd[0], "watch RSS KiB", min(rss), max(rss), "open files", min(fds), max(fds))

@@ -47,14 +47,14 @@ Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A
 
 ## Git dependencies
 
-The full compiler uses Git on `PATH`. Inside a project, run `luma install sqlite` to get the default release or `luma install sqlite@0.1.0` for an exact version. Luma reads `catalog/sqlite.toml` from the main branch of [luma-lang/library](https://github.com/luma-lang/library/tree/main/catalog) and checks the package name and version against the selected library's manifest.
+The full compiler uses Git on `PATH`. Inside a project, run `luma install sqlite` to get the default release or `luma install sqlite@0.2.0` for an exact version. Luma reads `catalog/sqlite.toml` from the main branch of [luma-lang/library](https://github.com/luma-lang/library/tree/main/catalog) and checks the package name and version against the selected library's manifest.
 
 Catalog names use up to 127 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Versions have three decimal components without leading zeros. There are no version ranges.
 
-To use another repository, choose one of `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Tags and branches use separate Git namespaces. Supply a short name such as `v1.0.0` or `release/1.x` using up to 255 ASCII letters, digits, dots, slashes, hyphens or underscores. For `--rev`, give a full 40-character lowercase commit ID. Add `--subdir` for a library below the repository root. This command selects the same source as `sqlite@0.1.0`.
+To use another repository, choose one of `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Tags and branches use separate Git namespaces. Supply a short name such as `v1.0.0` or `release/1.x` using up to 255 ASCII letters, digits, dots, slashes, hyphens or underscores. For `--rev`, give a full 40-character lowercase commit ID. Add `--subdir` for a library below the repository root. This command selects the same source as `sqlite@0.2.0`.
 
 ```sh
-luma install --git https://github.com/luma-lang/library.git --rev 4b167561fbef10313610298bd8af7e87c1a8d232 --subdir database/sqlite
+luma install --git https://github.com/luma-lang/library.git --rev 0d2638d980882664dd64733ca8ceaef738aecb2c --subdir database/sqlite
 ```
 
 Luma resolves each name, tag or branch once and records the commit. To update, repeat the add command or choose another version. Luma can replace a pin when the package name, URL and subdirectory match. The update preserves comments and other fields. A conflicting source requires a deliberate manifest edit.
@@ -63,7 +63,7 @@ The installer reads the package name and checks its entry file. It adds a declar
 
 ```toml
 [dependencies]
-sqlite = { git = "https://github.com/luma-lang/library.git", rev = "4b167561fbef10313610298bd8af7e87c1a8d232", subdir = "database/sqlite" }
+sqlite = { git = "https://github.com/luma-lang/library.git", rev = "0d2638d980882664dd64733ca8ceaef738aecb2c", subdir = "database/sqlite" }
 ```
 
 Use an HTTPS URL or a local `file:///` URL. Keep credentials out of manifests and use Git's credential manager for private repositories. Omit `subdir` for a repository with a root package. Subdirectories accept up to 160 ASCII letters, digits, slashes, underscores, hyphens and dots. Components cannot begin with a dot. Use forward slashes. Git packages must use relative entry paths and pin their own dependencies over HTTPS.

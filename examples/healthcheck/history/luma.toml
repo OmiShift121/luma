@@ -1,0 +1,14 @@
+[package]
+name = "health-history"
+version = "0.1.0"
+edition = "2026"
+luma_version = "0.10.10"
+
+[build]
+target = "x86_64"
+
+[dependencies.native]
+libs = ["sqlite3"]
+
+[dependencies]
+sqlite = { git = "https://github.com/luma-lang/library.git", rev = "0d2638d980882664dd64733ca8ceaef738aecb2c", subdir = "database/sqlite" }

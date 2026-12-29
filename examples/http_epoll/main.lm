@@ -1,4 +1,6 @@
 // A bounded loopback health endpoint for Linux. See README.md for limits.
+import { readStatus, encode } from "../healthcheck/src/status";
+import { decimal } from "../healthcheck/src/rules";
 import * as net from "net";
 import * as os from "os";
 
@@ -35,13 +37,13 @@ function parse(data: readonly u8[], start: i64, end: i64): Action {
         if (stop + 1 >= end || data[stop + 1] != 10) { return Action.Bad; }
         if (pos == start) {
             if (!matches(data, pos, stop, "GET /health HTTP/1.1", false)
-                && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return Action.Bad; }
+            && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return Action.Bad; }
         } else {
             let colon = pos;
             while (colon < stop && data[colon] != 58) {
                 const c = data[colon];
                 if (c != 45 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90)
-                    && !(c >= 97 && c <= 122)) { return Action.Bad; }
+                && !(c >= 97 && c <= 122)) { return Action.Bad; }
                 colon += 1;
             }
             if (colon == pos || colon == stop) { return Action.Bad; }
@@ -56,7 +58,7 @@ function parse(data: readonly u8[], start: i64, end: i64): Action {
                 else if (matches(data, value, stop, "close", true)) { connection = 1; }
                 else { return Action.Bad; }
             } else if (matches(data, pos, colon, "content-length", true)
-                || matches(data, pos, colon, "transfer-encoding", true)) { return Action.Bad; }
+            || matches(data, pos, colon, "transfer-encoding", true)) { return Action.Bad; }
         }
         pos = stop + 2;
     }
@@ -70,7 +72,7 @@ function headerEnd(data: readonly u8[], start: i64, end: i64): i64 {
     let pos = start + 3;
     while (pos < end) {
         if (data[pos] == 10 && data[pos - 1] == 13 && data[pos - 2] == 10
-            && data[pos - 3] == 13) { return pos + 1; }
+        && data[pos - 3] == 13) { return pos + 1; }
         pos += 1;
     }
     return 0;
@@ -111,12 +113,54 @@ function drop(ep: i64, fd: i64) {
     net.close(fd);
 }
 
+// Read the file once per request, including requests on a reused socket.
+// A broken producer must never look like a healthy service.
+function sendStatus(fd: i64, path: str, maxAge: i64, keep: bool): bool {
+    let fields: i64[3] = [0; 3];
+    const valid = readStatus(path, fields);
+    const now = os.nowMs();
+    let fresh = false;
+    if (valid && fields[0] <= now) { fresh = now - fields[0] <= maxAge; }
+    let connection = "close";
+    if (keep) { connection = "keep-alive"; }
+    let status = "503 Service Unavailable";
+    if (fresh && fields[2] == 0) { status = "200 OK"; }
+
+    // At most four nonblocking sends. Reuse the same sample on short
+    // writes. Each iteration can release the temporary response bytes.
+    let offset = 0;
+    for (const attempt of 0..4) {
+        let body = "{\"error\":\"unavailable\"}\n";
+        if (fresh) { body = encode(fields[0], fields[1], fields[2]); }
+        else if (valid) { body = "{\"error\":\"stale\"}\n"; }
+        const reply = "HTTP/1.1 " + status + "\r\nConnection: " + connection
+        + "\r\nCache-Control: no-store\r\nContent-Type: application/json\r\nContent-Length: "
+        + body.len().toString() + "\r\n\r\n" + body;
+        let n = 0;
+        if (offset == 0) { n = net.send(fd, reply); }
+        else { n = net.send(fd, reply.slice(offset, reply.len())); }
+        if (n == -4) { continue; }
+        if (n <= 0) { return false; }
+        offset += n;
+        if (offset == reply.len()) { return true; }
+    }
+    return false;
+}
+
 function main() {
     let port = 8080;
-    if (os.argc() > 1) {
-        try { port = i64.parse(os.argStr(1))?; } catch (e) { os.exit(2); }
+    let path = "";
+    let maxAge = 15000;
+    if (os.argc() > 1) { port = decimal(os.argStr(1)); }
+    if (os.argc() > 2) {
+        if (os.argStr(2) != "--state-dir" || os.argStr(3).len() == 0) { os.exit(2); }
+        path = os.argStr(3) + "/health.json";
+        if (os.argc() > 4) {
+            if (os.argc() != 6 || os.argStr(4) != "--max-age-ms") { os.exit(2); }
+            maxAge = decimal(os.argStr(5));
+        }
     }
-    if (port < 1 || port > 65535 || os.argc() > 2) { os.exit(2); }
+    if (port < 1 || port > 65535 || maxAge < 1 || maxAge > 86400000) { os.exit(2); }
     const srv = net.tcpListen("127.0.0.1", port);
     const ep = net.epollCreate();
     if (srv < 0 || ep < 0 || net.setNonBlocking(srv) < 0 || net.epollAdd(ep, srv, 1) < 0) {
@@ -158,7 +202,10 @@ function main() {
                     served[client] = 0;
                     const first = receive(client, data, used);
                     if (first != Action.Wait && first != Action.Keep) {
-                        if (first == Action.Close) { net.send(client, close); }
+                        if (first == Action.Close) {
+                            if (path == "") { net.send(client, close); }
+                            else { sendStatus(client, path, maxAge, false); }
+                        }
                         else if (first == Action.Bad) { net.send(client, bad); }
                         else if (first == Action.Large) { net.send(client, large); }
                         net.close(client);
@@ -170,7 +217,10 @@ function main() {
                         continue;
                     }
                     if (first == Action.Keep) {
-                        if (net.send(client, keep) != keep.len()) {
+                        let sent = false;
+                        if (path == "") { sent = net.send(client, keep) == keep.len(); }
+                        else { sent = sendStatus(client, path, maxAge, true); }
+                        if (!sent) {
                             drop(ep, client);
                             continue;
                         }
@@ -189,14 +239,20 @@ function main() {
             if (action == Action.Wait) { continue; }
             served[fd] += 1;
             if (action == Action.Keep && served[fd] < 64) {
-                if (net.send(fd, keep) == keep.len()) {
+                let sent = false;
+                if (path == "") { sent = net.send(fd, keep) == keep.len(); }
+                else { sent = sendStatus(fd, path, maxAge, true); }
+                if (sent) {
                     used[fd] = 0;
                     expires[fd] = now + 2000;
                     continue;
                 }
             } else if (action == Action.Bad) { net.send(fd, bad); }
             else if (action == Action.Large) { net.send(fd, large); }
-            else if (action != Action.Drop) { net.send(fd, close); }
+            else if (action != Action.Drop) {
+                if (path == "") { net.send(fd, close); }
+                else { sendStatus(fd, path, maxAge, false); }
+            }
             expires[fd] = 0;
             drop(ep, fd);
         }

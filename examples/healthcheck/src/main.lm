@@ -1,4 +1,4 @@
-import { execute, watch, fail } from "./checks";
+import { execute, schedule, watch, fail } from "./checks";
 import { decimal } from "./rules";
 import * as os from "os";
 
@@ -10,6 +10,7 @@ function main() {
     let interval = 0;
     let timeout = 0;
     let stop = "";
+    let dir = "";
     for (const i of 1..os.argc()) {
         if (os.argStr(i) == "--json") { json = true; }
     }
@@ -18,8 +19,9 @@ function main() {
         const arg = os.argStr(i);
         if (arg == "--help") {
             println("healthcheck [--json] [--check] [--window-ms N] CONFIG");
-            println("healthcheck --watch-ms N [--timeout-ms N] [--stop-file PATH] [--json] [--window-ms N] CONFIG");
+            println("healthcheck --watch-ms N [--timeout-ms N] [--stop-file PATH] [--state-dir DIR] [--json] [--window-ms N] CONFIG");
             println("Watch repeats checks and reloads CONFIG. Create PATH to stop.");
+            println("Use --state-dir to publish health.json in a private directory.");
             println("Use --check to validate without reading service files.");
             println("Heartbeats share one sampling window of 1 to 60000 ms (default 1000).");
             println("Exit 0 for healthy, 1 for failed probes, 2 for bad config or usage.");
@@ -42,6 +44,10 @@ function main() {
             i += 1;
             stop = os.argStr(i);
             if (stop.len() == 0 || stop.startsWith("-")) { fail(json, 0, "expected stop file path"); }
+        } else if (arg == "--state-dir") {
+            i += 1;
+            dir = os.argStr(i);
+            if (dir.len() == 0 || dir.startsWith("-")) { fail(json, 0, "expected state directory"); }
         } else if (arg != "--json") {
             if (arg.startsWith("-")) { fail(json, 0, "unknown option"); }
             if (config.len() != 0) { fail(json, 0, "expected one config path"); }
@@ -52,9 +58,13 @@ function main() {
     if (config.len() == 0) { fail(json, 0, "missing config path, see --help"); }
     if (interval != 0) {
         if (validate) { fail(json, 0, "cannot combine --check and --watch-ms"); }
-        watch(config, json, window, interval, timeout, stop);
+        if (dir.len() != 0 && (config == dir + "/health.json" || stop == dir + "/health.json")) {
+            fail(json, 0, "health.json is reserved for the status file");
+        }
+        watch(config, json, schedule(window, interval, timeout), stop, dir);
         return;
     }
+    if (dir.len() != 0) { fail(json, 0, "state directory requires --watch-ms"); }
     if (stop.len() != 0 || timeout != 0) { fail(json, 0, "stop file and timeout require --watch-ms"); }
     execute(config, json, validate, window);
 }

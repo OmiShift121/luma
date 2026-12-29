@@ -1,0 +1,79 @@
+// One local writer publishes a compact summary. Readers never need the
+// config, the paths being monitored or the contents of those files.
+import * as fs from "fs";
+import * as os from "os";
+
+export function encode(at: i64, total: i64, failed: i64): str {
+    return "{\"at_ms\":" + at.toString() + ",\"total\":" + total.toString() + ",\"failed\":" + failed.toString() + "}\n";
+}
+
+export function publish(dir: str, total: i64, failed: i64): bool {
+    // Don't truncate a leftover file or follow a pre-existing symlink.
+    const staging = dir + "/.health-" + os.pid().toString() + ".tmp";
+    switch (fs.mkdir(staging)) {
+        case err(_): return false;
+        case ok(_): {}
+    }
+    const next = staging + "/health.json";
+    const report = encode(os.nowMs(), total, failed);
+    switch (fs.writeFile(next, report)) {
+        case err(_): {}
+        case ok(n): {
+            if (n == report.len()) {
+                switch (fs.rename(next, dir + "/health.json")) {
+                    case ok(_): {
+                        const _ = fs.rmdir(staging);
+                        return true;
+                    }
+                    case err(_): {}
+                }
+            }
+        }
+    }
+    const removed = fs.remove(next);
+    const _ = fs.rmdir(staging);
+    return false;
+}
+
+function literal(data: readonly u8[], offset: i64, size: i64, token: str): i64 {
+    if (offset < 0 || offset + token.len() > size) { return -1; }
+    for (const i of 0..token.len()) {
+        if (data[offset + i] != token[i]) { return -1; }
+    }
+    return offset + token.len();
+}
+
+function number(data: readonly u8[], offset: i64, fields: i64[], index: i64): i64 {
+    if (offset < 0 || offset >= data.len()) { return -1; }
+    let n = 0;
+    let pos = offset;
+    while (pos < data.len()) {
+        const byte = data[pos] as i64;
+        if (byte < 48 || byte > 57) { break; }
+        if (pos != offset && n == 0) { return -1; }
+        const digit = byte - 48;
+        if (n > (i64.MAX - digit) / 10) { return -1; }
+        n = n * 10 + digit;
+        pos += 1;
+    }
+    if (pos == offset) { return -1; }
+    fields[index] = n;
+    return pos;
+}
+
+// Only accept the exact wire format above. An extra byte detects truncation.
+// On success the three slots hold timestamp, total and failed respectively.
+export function readStatus(path: str, fields: i64[]): bool {
+    if (fields.len() < 3 || !fs.isFile(path)) { return false; }
+    let data: u8[97] = [0; 97];
+    const n = fs.readBytes(path, data);
+    if (n <= 0 || n > 96) { return false; }
+    let pos = literal(data, 0, n, "{\"at_ms\":");
+    pos = number(data, pos, fields, 0);
+    pos = literal(data, pos, n, ",\"total\":");
+    pos = number(data, pos, fields, 1);
+    pos = literal(data, pos, n, ",\"failed\":");
+    pos = number(data, pos, fields, 2);
+    if (literal(data, pos, n, "}\n") != n) { return false; }
+    return fields[0] > 0 && fields[1] > 0 && fields[1] <= 128 && fields[2] <= fields[1];
+}

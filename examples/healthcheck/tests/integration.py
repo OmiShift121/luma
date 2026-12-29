@@ -57,6 +57,8 @@ def exercise(command, root):
         assert "error" in report("--window-ms", invalid, code=2)
 
     for args in (["--watch-ms", "0"], ["--watch-ms", "86400001"], ["--timeout-ms", "5"],
+                 ["--state-dir", "reports"], ["--watch-ms", "5", "--state-dir", ""],
+                 ["--watch-ms", "5", "--state-dir", "reports", "--stop-file", "reports/health.json"],
                  ["--stop-file", "stop"], ["--watch-ms", "5", "--check"],
                  ["--watch-ms", "5", "--timeout-ms", "-1"], ["--watch-ms", "5", "--stop-file", ""]):
         assert "error" in report(*args, code=2)

@@ -4,8 +4,9 @@ Description=Monitor local service files with Luma Healthcheck
 [Service]
 Type=exec
 RuntimeDirectory=luma-healthcheck
+RuntimeDirectoryMode=0700
 ExecStartPre=/bin/sh -c 'rm -f "$1/stop"' sh %t/luma-healthcheck
-ExecStart=%h/.local/bin/healthcheck --watch-ms 5000 --window-ms 1000 --timeout-ms 4000 --stop-file %t/luma-healthcheck/stop --json %h/.config/luma-healthcheck/checks.conf
+ExecStart=%h/.local/bin/healthcheck --watch-ms 5000 --window-ms 1000 --timeout-ms 4000 --state-dir %t/luma-healthcheck --stop-file %t/luma-healthcheck/stop --json %h/.config/luma-healthcheck/checks.conf
 ExecStop=/bin/sh -c 'touch "$1/stop" && while kill -0 "$2" 2>/dev/null; do sleep 0.05; done' sh %t/luma-healthcheck $MAINPID
 TimeoutStopSec=5s
 Restart=on-failure

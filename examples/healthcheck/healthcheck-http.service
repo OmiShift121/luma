@@ -1,0 +1,17 @@
+[Unit]
+Description=Serve Luma Healthcheck summaries on loopback
+Requires=healthcheck.service
+After=healthcheck.service
+PartOf=healthcheck.service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/health-http 8080 --state-dir %t/luma-healthcheck --max-age-ms 15000
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
