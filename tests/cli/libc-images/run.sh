@@ -7,9 +7,15 @@ scratch=$(mktemp -d /tmp/luma-libc-smoke.XXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 echo "Using temporary image files in $scratch"
 cp "$1" "$scratch/luma"
+compilers=(luma)
+if [ "$#" -ge 2 ]; then
+    cp "$2" "$scratch/release-luma"
+    chmod u+x "$scratch/release-luma"
+    compilers+=(release-luma)
+fi
 cp "$(dirname "$0")/smoke.sh" "$scratch"
 cd "$scratch"
-sha256sum luma | tee compiler.sha256
+sha256sum "${compilers[@]}" | tee compiler.sha256
 mkdir -m700 home runtime tmp
 export HOME="$PWD/home" XDG_RUNTIME_DIR="$PWD/runtime" TMPDIR="$PWD/tmp"
 local_podman() {
@@ -35,7 +41,7 @@ for d in debian alpine; do
     local_podman rm "$id"
     local_podman rmi "$image"
     cp --remove-destination /etc/resolv.conf "$d/etc/resolv.conf"
-    cp luma smoke.sh "$d/tmp/"
+    cp "${compilers[@]}" smoke.sh "$d/tmp/"
     inside 'sh smoke.sh bare' 2>&1 | tee "$d-bare.log"
     if [ "$d" = debian ]; then
         inside 'apt-get update

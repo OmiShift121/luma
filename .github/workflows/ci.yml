@@ -18,6 +18,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check offline compiler installation
+        run: python3 -B tools/toolchain/test_install.py
+
       - name: Install toolchain and QEMU emulators
         run: |
           sudo apt-get update
@@ -131,6 +134,9 @@ jobs:
           update: false
           install: make mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-gcc
 
+      - name: Check offline compiler installation
+        run: python -B tools/toolchain/test_install.py
+
       - name: Build the Windows x64 compiler
         shell: msys2 {0}
         run: |
@@ -158,6 +164,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check offline compiler installation
+        run: python3 -B tools/toolchain/test_install.py
 
       - name: Ensure Rosetta 2 is available on Apple Silicon runner
         run: |
