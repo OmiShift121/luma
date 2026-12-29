@@ -1,0 +1,87 @@
+// Express-style REST API built with Lumora (native HTTP/1.1 + HTTP/2 in Luma)
+import {
+    lumora, json, jsonObj, jsonMsg, envInt
+} from "lumora";
+
+struct User {
+    id: i64,
+    username: str,
+    email: str,
+
+    function toJson(self): str {
+        return jsonObj()
+            .int("id", self.id)
+            .str("username", self.username)
+            .str("email", self.email)
+            .build();
+    }
+}
+
+function main() {
+    // Initialize Lumora app
+    let app = lumora();
+    const PORT = envInt("PORT", 3000);
+
+    // Middleware
+    app.use(json());
+
+    // In-memory database
+    const users = app.collection("users");
+    app.seed("users", User { id: 1, username: "user1", email: "user1@example.com" }.toJson());
+    app.seed("users", User { id: 2, username: "user2", email: "user2@example.com" }.toJson());
+
+    // Routes
+    app.get("/api/users", (req, res) => {
+        res.json(users.toJsonArray());
+    });
+
+    app.get("/api/users/:id", (req, res) => {
+        const id = req.params.int("id") ?? -1;
+        const user = users.findByInt("id", id);
+        if (user == null) {
+            res.status(404).json(jsonMsg("User not found"));
+            return;
+        }
+        res.json(user);
+    });
+
+    app.post("/api/users", (req, res) => {
+        const username = req.body.str("username") ?? "";
+        const email = req.body.str("email") ?? "";
+
+        if (username == "" || email == "") {
+            res.status(400).json(jsonMsg("Username and email are required"));
+            return;
+        }
+
+        const newUser = User {
+            id: users.length() + 1,
+            username: username,
+            email: email,
+        };
+
+        const encoded = newUser.toJson();
+        users.push(encoded);
+        res.status(201).json(encoded);
+    });
+
+    // Trigger error middleware demo route
+    app.get("/api/boom", (req, res) => {
+        res.throwError("Simulated internal error");
+    });
+
+    // Error handling middleware
+    app.useError((err, req, res, next) => {
+        println(err.stack);
+        if (err.status == 400) {
+            res.status(400).json(jsonMsg(err.message));
+            return;
+        }
+        res.status(500).json(jsonMsg("Something went wrong!"));
+    });
+
+    // Start server
+    app.listen(PORT, () => {
+        println(`Server is running on http://localhost:${PORT}`);
+    });
+}

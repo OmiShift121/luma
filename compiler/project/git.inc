@@ -22,6 +22,7 @@ pg_head:     .space 96
 pg_hash:     .space 64
 pg_verified: .space MOD_MAX * 8
 pg_count:    .quad 0
+pg_has_ver:  .quad 0
 
 SEC_RODATA
 .Lpg_git:      .asciz "--git"
@@ -33,6 +34,11 @@ SEC_RODATA
 .Lpg_revkey:   .asciz "rev"
 .Lpg_subkey:   .asciz "subdir"
 .Lpg_pathkey:  .asciz "path"
+.Lpg_verkey:   .asciz "version"
+.Lpg_env_luma: .asciz "LUMA_HOME"
+.Lpg_env_home: .asciz "HOME"
+.Lpg_reg_luma: .asciz "/registry/"
+.Lpg_reg_home: .asciz "/.luma/registry/"
 .Lpg_dir:      .asciz ".luma"
 .Lpg_prefix:   .asciz ".luma/"
 .Lpg_tmp:      .asciz ".luma/tmp-"
@@ -271,6 +277,7 @@ pg_parse_source:
     mov rdi, rbx
     mov esi, DEP_SIZE
     call mem_zero
+    mov qword ptr [rip + pg_has_ver], 0
 .Lpgs_key:
     mov rdi, r12
     call pk_space
@@ -292,7 +299,13 @@ pg_parse_source:
     lea rdx, [rip + .Lpg_subkey]
     call slice_eq_cstr
     mov r13d, DEP_SUB
+    test eax, eax; jnz .Lpgs_value
+    lea rdx, [rip + .Lpg_verkey]
+    call slice_eq_cstr
     test eax, eax; jz .Lpgs_bad
+    cmp qword ptr [rip + pg_has_ver], 0; jne .Lpgs_bad
+    mov qword ptr [rip + pg_has_ver], 1
+    mov r13d, DEP_SUB
 .Lpgs_value:
     cmp qword ptr [rbx + r13], 0; jne .Lpgs_bad
     mov rdi, r12
@@ -304,6 +317,17 @@ pg_parse_source:
     jmp .Lpgs_key
 .Lpgs_end:
     mov r12, rdi
+    cmp qword ptr [rip + pg_has_ver], 0
+    je .Lpgs_chk_path
+    cmp qword ptr [rbx + DEP_PATH], 0; jne .Lpgs_bad
+    cmp qword ptr [rbx + DEP_URL], 0; jne .Lpgs_bad
+    cmp qword ptr [rbx + DEP_REV], 0; jne .Lpgs_bad
+    mov rdi, qword ptr [rbx + DEP_SUB]
+    call ps_exact
+    test eax, eax; jz .Lpgs_bad
+    mov rax, -1
+    jmp .Lpgs_done
+.Lpgs_chk_path:
     mov rax, qword ptr [rbx + DEP_PATH]
     test rax, rax; jz .Lpgs_git
     cmp qword ptr [rbx + DEP_URL], 0; jne .Lpgs_bad
@@ -325,6 +349,93 @@ pg_parse_source:
     xor eax, eax
 .Lpgs_done:
     mov rdi, r12
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+# pg_getenv(rdi=name_cstr) -> rax=value_cstr (non-empty) or 0
+pg_getenv:
+    push rbx
+    push r12
+    mov r12, rdi
+    mov rbx, qword ptr [rip + g_envp]
+    test rbx, rbx; jz .Lpge_none
+.Lpge_loop:
+    mov rsi, qword ptr [rbx]
+    test rsi, rsi; jz .Lpge_none
+    mov rdi, r12
+.Lpge_cmp:
+    mov al, byte ptr [rdi]
+    test al, al; jz .Lpge_end
+    cmp al, byte ptr [rsi]; jne .Lpge_next
+    inc rdi
+    inc rsi
+    jmp .Lpge_cmp
+.Lpge_end:
+    cmp byte ptr [rsi], '='; jne .Lpge_next
+    inc rsi
+    cmp byte ptr [rsi], 0; je .Lpge_next
+    mov rax, rsi
+    pop r12
+    pop rbx
+    ret
+.Lpge_next:
+    add rbx, 8
+    jmp .Lpge_loop
+.Lpge_none:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+
+# pg_resolve_version(rdi=dep_name_cstr, rsi=ver_cstr) -> rax=pg_paths slot or 0
+pg_resolve_version:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi                            # name
+    mov r13, rsi                            # version
+    lea rdi, [rip + .Lpg_env_luma]
+    call pg_getenv
+    test rax, rax
+    jz .Lprv_home
+    mov r14, rax
+    lea r15, [rip + .Lpg_reg_luma]
+    jmp .Lprv_len
+.Lprv_home:
+    lea rdi, [rip + .Lpg_env_home]
+    call pg_getenv
+    test rax, rax; jz .Lprv_fail
+    mov r14, rax
+    lea r15, [rip + .Lpg_reg_home]
+.Lprv_len:
+    mov rdi, r14; call cstr_len; mov rbx, rax
+    mov rdi, r15; call cstr_len; add rbx, rax
+    mov rdi, r12; call cstr_len; add rbx, rax
+    mov rdi, r13; call cstr_len; add rbx, rax
+    add rbx, 2                              # '-' and '\0'
+    cmp rbx, PG_PATH_CAP; ja .Lprv_fail
+    imul rax, qword ptr [rip + pk_used], PG_PATH_CAP / DEP_SIZE
+    lea rbx, [rip + pg_paths]
+    add rbx, rax
+    mov rdi, rbx
+    mov rsi, r14; call pk_append
+    mov rsi, r15; call pk_append
+    mov rsi, r12; call pk_append
+    mov byte ptr [rdi], '-'
+    inc rdi
+    mov rsi, r13; call pk_append
+    mov byte ptr [rdi], 0
+    mov rax, rbx
+    jmp .Lprv_ret
+.Lprv_fail:
+    xor eax, eax
+.Lprv_ret:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx

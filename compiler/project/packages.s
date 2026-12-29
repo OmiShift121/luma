@@ -411,7 +411,17 @@ pkg_parse:
     test rax, rax; jnz .Lpk_dep_dup
     pop rax
     pop rdi
+    cmp rax, -1
+    jne 1f
+    push rdi
     mov rcx, qword ptr [rbx + PK_END]
+    mov rsi, qword ptr [rcx + DEP_SUB]
+    mov qword ptr [rcx + DEP_SUB], 0
+    mov rdi, r14
+    call pg_resolve_version
+    pop rdi
+    test rax, rax; jz .Lpk_format
+1:  mov rcx, qword ptr [rbx + PK_END]
     mov qword ptr [rcx + DEP_NAME], r14
     mov qword ptr [rcx + DEP_PATH], rax
     add qword ptr [rbx + PK_END], DEP_SIZE
