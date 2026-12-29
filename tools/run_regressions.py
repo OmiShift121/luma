@@ -15,7 +15,7 @@ PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct",
             "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
             "vec_sum", "vec_slice_args", "opt_edge_cases", "str_reclaim", "optional_length",
             "template_strings", "struct_methods", "generics", "functional", "vec_opt_agg",
-            "memory_intrinsics", "frame_copy")
+            "memory_intrinsics", "frame_copy", "shift_assign")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse",
@@ -26,7 +26,7 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "overflow_horner_elem", "overflow_delim_dec",
          "overflow_signed_dec_add", "overflow_signed_dec_sub", "overflow_signed_dec_mul",
          "overflow_dowhile_entry", "index_mem_alias", "index_mem_copy", "index_mem_value",
-         "overflow_mem_add", "overflow_mem_address", "overflow_mem_value",
+         "overflow_mem_add", "overflow_mem_address", "overflow_mem_value", "shift_assign_range",
          "index_str_hash_oob", "index_vec_horner_oob", "index_cond_swap_oob")
 
 

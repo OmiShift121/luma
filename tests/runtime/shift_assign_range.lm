@@ -1,0 +1,7 @@
+// expect-error: shift amount out of range at
+// expect-release: shift amount out of range in function 'main'
+function main() {
+    let bits = 35;
+    bits = bits >> 64;
+    println(bits);
+}

@@ -17270,7 +17270,7 @@ cg_emit_stmt:
     jmp .Lcs_as_done
 
 .Lcs_as_chk_scale:
-    # `dst = dst * imm`, and `dst = dst / 2^k` or `dst = dst % 2^k` when dst >= 0
+    # In-place multiply, constant shifts and power-of-two division/remainder.
     mov r8, qword ptr [rax + NODE_OFF_A]
     shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT
@@ -17287,9 +17287,13 @@ cg_emit_stmt:
     jne .Lcs_as_generic
     lea rcx, [rip + .Lreg_hw]
     movzx r13d, byte ptr [rcx + r13]        # dst hardware reg from here on
-    cmp edx, TOK_STAR
-    je .Lcs_as_imul
-    cmp rsi, 2
+    cmp edx, TOK_STAR; je .Lcs_as_imul
+    cmp edx, TOK_SHR; je .Lcs_as_shift
+    cmp edx, TOK_SHL; je .Lcs_as_shift
+    # Only division and remainder can use the divisor as a power of two.
+    cmp edx, TOK_SLASH; je 1f
+    cmp edx, TOK_PERCENT; jne .Lcs_as_generic
+1:  cmp rsi, 2
     jl .Lcs_as_generic
     lea rcx, [rsi - 1]
     test rcx, rsi
@@ -17327,21 +17331,27 @@ cg_emit_stmt:
     jmp .Lcs_as_done
 .Lcs_as_sar:
     bsf rsi, rsi
+.Lcs_as_shift:
+    cmp rsi, 63; ja .Lcs_as_generic         # preserve the shift-count trap
+    test esi, esi; jz .Lcs_as_done
     push rsi
     mov edi, r13d
     shr edi, 3
     or edi, 0x48
+    and r13d, 7
+    cmp edx, TOK_SHL; je 1f
+    or r13d, 0x18                           # SAR /7, also for nonnegative division
+1:  or r13d, 0xE0                           # SHL /4
     call emit_u8
-    pop rsi
-    cmp esi, 1
-    je 1f
-    push rsi
+    cmp qword ptr [rsp], 1
+    je 2f
     mov edi, 0xC1; call emit_u8
-    mov edi, r13d; and edi, 7; or edi, 0xF8; call emit_u8
+    mov edi, r13d; call emit_u8
     pop rdi; call emit_u8
     jmp .Lcs_as_done
-1:  mov edi, 0xD1; call emit_u8
-    mov edi, r13d; and edi, 7; or edi, 0xF8; call emit_u8
+2:  pop rsi
+    mov edi, 0xD1; call emit_u8
+    mov edi, r13d; call emit_u8
     jmp .Lcs_as_done
 .Lcs_as_imul:
     # imul dst, dst, imm (REX.W R B, 6B ib / 69 id)
