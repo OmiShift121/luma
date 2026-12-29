@@ -82,7 +82,7 @@ The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some propose
 - [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
 - [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.
 - [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
-- [ ] Add project target lists, explicit toolchain downloads and packaging for the service and client. Test installation on clean machines with and without native dependencies. The full Linux compiler has `luma targets list`, `luma build --all-targets` and independent `--libc` and `--static` options.
+- [ ] Add explicit toolchain downloads and packaging for the service and client. Test installation on clean machines with and without native dependencies. The full Linux compiler has `luma targets list`, `luma build --all-targets` with [project lists](docs/ai/parts/cli.md) and independent `--libc` and `--static` options.
 
 ## Packages and tools
 
@@ -120,7 +120,7 @@ Keep safety checks enabled. Build the same source with the old and new compilers
 - [ ] Track integer ranges through branches and loops. Remove an overflow check only when every possible input is safe. Test values at both limits and paths where only an intermediate result overflows.
 - [x] Combine [linear congruential generator](bench/compare/render/) steps when only the final state escapes. Keep the first checked operation and test runtime counts, including zero and partial groups.
 - [x] Reuse integer division for adjacent quotient and remainder operations and improve trial division. [Exercise signed and unsigned values](tests/run/signed_division.lm), zero divisors and the minimum signed value divided by `-1` on x86-64 and ARM64.
-- [ ] Improve register allocation in hot loops. Inspect the scanline renderer for avoidable moves, spills and reloads. Test register pressure and values that must survive a function call.
+- [x] Load scalar arguments directly and reuse registers for locals after the final call in a loop. Inspect the scanline and per-pixel renderers and [check live values across calls](tests/ffi/pressure.c). The per-pixel renderer still trails C and Rust.
 
 ## Learning Luma
 

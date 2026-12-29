@@ -400,7 +400,12 @@ luma_entry:
     mov r15, rax
     lea r14, [rip + .Ldesktop_targets]
 .Lall_next:
-    mov eax, SYS_FORK
+    mov rax, qword ptr [rip + g_proj_desktops]
+    test rax, rax; jz 1f
+    mov rcx, qword ptr [r14]
+    bt rax, rcx
+    jnc .Lall_skip
+1:  mov eax, SYS_FORK
     syscall
     test rax, rax
     js .Lall_process_error
@@ -421,6 +426,7 @@ luma_entry:
     js .Lall_process_error
     test edx, edx
     jnz .Lexit_fail
+.Lall_skip:
     add r14, 16
     cmp qword ptr [r14 + 8], 0
     jne .Lall_next
@@ -1832,7 +1838,7 @@ SEC_RODATA
     .ascii "    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64\n"
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
-    .ascii "    --all-targets        build a standalone project for six desktop targets (Linux host)\n"
+    .ascii "    --all-targets        build selected desktop targets (Linux host, all six by default)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"

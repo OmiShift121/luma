@@ -51,6 +51,24 @@ def main():
                 run("build", "--target", target, *flags, "--single-core", "-o", output)
                 assert binary.read_bytes() == output.read_bytes(), name
             assert subprocess.check_output([folder / "portable-linux-x86_64"]) == b"42\n"
+        manifest = root / "luma.toml"
+        initial = manifest.read_text()
+        folder = root / "build" / "release"
+        shutil.rmtree(folder)
+        manifest.write_text(initial + '  targets = ["linux-arm64", "windows-x86_64", ] # CI\r\n')
+        run("build", "--all-targets", "--release")
+        assert {p.name for p in folder.iterdir()} == {
+            "portable-linux-arm64", "portable-windows-x86_64.exe"}
+        run("build", "--release")
+        assert subprocess.check_output([folder / "portable"]) == b"42\n"
+        shutil.rmtree(folder)
+        for invalid in ('[]', '["x86_64", "x86_64"]', '["bogus"]', '["linux-kernel"]',
+                        '["linux-arm64" "windows-x86_64"]', '["x86_64"', '["x86_64"] 5',
+                        '["x86_64"]\ntargets=["linux-arm64"]'):
+            manifest.write_text(initial + 'targets = ' + invalid)
+            run("build", "--release", "--all-targets", status=1, error="[build] targets")
+            assert not folder.exists() or not list(folder.iterdir())
+        manifest.write_text(initial)
         (root / "src/main.lm").write_text("function main() { missingName(); }")
         run("build", "--all-targets", status=1, error="missingName")
         root = root.parent

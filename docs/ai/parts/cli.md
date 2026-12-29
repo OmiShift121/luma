@@ -84,6 +84,20 @@ in a separate process. An error stops the sequence and leaves earlier
 outputs in place. Omit the source filename, native dependencies, `-o`,
 `--lib`, `--obj` and `--target`. Cross-building does not run the program.
 
+To select a subset, add a single-line array to the existing `[build]`
+section in `luma.toml`. Leave it out to build all six targets.
+
+```toml
+[build]
+target = "x86_64"
+targets = ["linux-arm64", "windows-x86_64"]
+```
+
+Here, `luma build` uses the Linux x86-64 default. With `--all-targets`
+it builds only Linux ARM64 and Windows x86-64. Empty lists, repeated
+targets, unsupported platforms and malformed lists stop the build
+before the first output. Earlier files stay in the build directory.
+
 `luma lsp` uses full text synchronization and UTF-16 positions.
 Send the same document URI on open, change, save, requests and close.
 Formatting a closed or unknown URI returns no edits. Each JSON-RPC body

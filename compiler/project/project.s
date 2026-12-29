@@ -18,6 +18,9 @@ g_proj_link_args:  .space LINK_ARG_CAP * 8
 p_link_pool:    .space 4096
 p_link_pool_len:.quad 0
 p_in_native:    .quad 0
+p_in_build:     .quad 0
+.global g_proj_desktops
+g_proj_desktops: .quad 0
 p_path_tmp:     .space 512
 .global p_toml_buf
 p_toml_buf:     .space 4096
@@ -280,6 +283,8 @@ project_load_manifest:
     mov qword ptr [rip + g_proj_link_count], 0
     mov qword ptr [rip + p_link_pool_len], 0
     mov qword ptr [rip + p_in_native], 0
+    mov qword ptr [rip + p_in_build], 0
+    mov qword ptr [rip + g_proj_desktops], 0
     lea rdi, [rip + g_proj_name]
     lea rsi, [rip + .Ltpl_app]
     lea rdx, [rip + .Lempty_t]
@@ -328,9 +333,16 @@ project_load_manifest:
     mov edx, 21
     call starts_with_n
     mov qword ptr [rip + p_in_native], rax
+    lea rdi, [rbx + r13]
+    lea rsi, [rip + .Lk_sec_build]
+    mov edx, 7
+    call starts_with_n
+    mov qword ptr [rip + p_in_build], rax
     jmp .Lplm_skip_line
 
 .Lplm_chk_nat_keys:
+    cmp qword ptr [rip + p_in_build], 0
+    jne .Lplm_build_key
     cmp qword ptr [rip + p_in_native], 0
     je .Lplm_skip_line
     lea rdi, [rbx + r13]
@@ -355,6 +367,82 @@ project_load_manifest:
     call .Lplm_parse_str_list
     test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
+
+# [build] targets = ["x86_64", "linux-arm64", ...]. Parse the full
+# line before any child can start. The single-target default stays intact.
+.Lplm_build_key:
+    call .Lplm_space
+    lea rax, [r13 + 7]
+    cmp rax, r12; ja .Lplm_skip_line
+    lea rdi, [rbx + r13]
+    lea rsi, [rip + .Lk_desktops]
+    mov edx, 7
+    call starts_with_n
+    test eax, eax; jz .Lplm_skip_line
+    add r13, 7
+    cmp r13, r12; jae .Lplm_bad_targets
+    mov al, byte ptr [rbx + r13]
+    cmp al, '='; je 1f
+    cmp al, ' '; je 1f
+    cmp al, 9; jne .Lplm_skip_line       # unrelated key with the same prefix
+1:  call .Lplm_space
+    cmp al, '='; jne .Lplm_bad_targets
+    cmp qword ptr [rip + g_proj_desktops], 0; jne .Lplm_bad_targets
+    inc r13
+    call .Lplm_space
+    cmp al, '['; jne .Lplm_bad_targets
+.Lplm_next_target:
+    inc r13
+    call .Lplm_space
+    cmp al, ']'; je .Lplm_end_targets
+    cmp al, '"'; jne .Lplm_bad_targets
+    inc r13
+    lea rdi, [rbx + r13]
+    xor esi, esi
+1:  cmp r13, r12; jae .Lplm_bad_targets
+    mov al, byte ptr [rbx + r13]
+    cmp al, 10; je .Lplm_bad_targets
+    cmp al, '"'; je 2f
+    inc rsi
+    inc r13
+    jmp 1b
+2:  call target_parse_slice
+    cmp eax, TARGET_X86_64; je 3f
+    cmp eax, TARGET_LINUX_ARM64; je 3f
+    cmp eax, TARGET_WINDOWS_X64; je 3f
+    cmp eax, TARGET_WINDOWS_ARM64; je 3f
+    cmp eax, TARGET_MACOS_X64; je 3f
+    cmp eax, TARGET_MACOS_ARM64; jne .Lplm_bad_targets
+3:  bts qword ptr [rip + g_proj_desktops], rax
+    jc .Lplm_bad_targets
+    inc r13
+    call .Lplm_space
+    cmp al, ','; je .Lplm_next_target
+    cmp al, ']'; jne .Lplm_bad_targets
+.Lplm_end_targets:
+    cmp qword ptr [rip + g_proj_desktops], 0; je .Lplm_bad_targets
+    inc r13
+    call .Lplm_space
+    cmp r13, r12; jae .Lplm_ok
+    cmp al, 10; je .Lplm_skip_line
+    cmp al, '#'; je .Lplm_skip_line
+.Lplm_bad_targets:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lbad_desktops]
+    call write_cstr
+    mov rax, -2
+    jmp .Lplm_ret
+
+.Lplm_space:
+    xor eax, eax
+1:  cmp r13, r12; jae 3f
+    mov al, byte ptr [rbx + r13]
+    cmp al, ' '; je 2f
+    cmp al, 9; je 2f
+    cmp al, 13; jne 3f
+2:  inc r13
+    jmp 1b
+3:  ret
 
 .Lplm_skip_line:
     cmp r13, r12
@@ -681,6 +769,9 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_name:       .asciz "name = \""
 .Lk_target:     .asciz "target = \""
 .Lk_luma_ver:   .asciz "luma_version = \""
+.Lk_sec_build: .asciz "[build]"
+.Lk_desktops: .asciz "targets"
+.Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct 64-bit desktop targets on one line\n"
 .Lk_sec_native: .asciz "[dependencies.native]"
 .Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
 .Lk_libs:       .asciz "libs"
