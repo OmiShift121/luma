@@ -226,6 +226,8 @@ On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime re
 
 ### Planned features
 
+The [development checklist](TODO.md) tracks the Linux service, desktop chat client, kernel work and learning guides. It also includes a first exercise you can run today.
+
 - `char`, returning fixed arrays, nested fixed arrays
 - Ownership/borrowing beyond slices, `mut` params, scoped string reclamation, and `Vec`/`Map`/`Set`/`StringBuilder` auto-drop (see [docs/architecture/memory-safety.md](docs/architecture/memory-safety.md))
 - Trait bounds on generics, cross-OS Windows/macOS `"sync"` backend, public registry publishing

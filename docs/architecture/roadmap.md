@@ -13,6 +13,8 @@ Luma 0.10.9 installs packages by name, exact version, Git tag or branch. The ful
 
 ### Remaining work
 
+Use the [development checklist](../../TODO.md) for project tasks, dependencies and acceptance tests. It separates the Linux service, Discord client, Linux kernel integration and standalone OS work.
+
 | Area | Next acceptance check |
 | --- | --- |
 | Memory and ownership | Extend temporary string reuse to more ARM64 loops. Check retained network values and track memory during sustained server runs. |
@@ -211,7 +213,7 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | Target | Word size | Output | Priority |
 | :--- | :--- | :--- | :--- |
 | x86_64 Linux | 64 | ELF64 (exec & `.o`) | ✅ done |
-| x86_64 Linux kernel | 64 | ELF64 `.o` (`linux-kernel`) | ✅ done |
+| x86_64 Linux kernel | 64 | ELF64 `.o` (`linux-kernel`) | Object output available. [Module and kernel builds](../../TODO.md#linux-kernel-and-standalone-os) are planned. |
 | AArch64 (ARM64) Linux | 64 | ELF64 (`linux-arm64`) | ✅ done |
 | macOS ARM64 & x86_64 | 64 | Signed Mach-O 64-bit | ✅ done |
 | Windows x86_64 | 64 | PE32+ Console (`.exe`, `kernel32.dll` + `ws2_32.dll` IAT) | ✅ done |

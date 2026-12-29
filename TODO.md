@@ -1,0 +1,97 @@
+# Luma development checklist
+
+Start with the [memory regression](#memory-and-ownership) and a [Linux service](#a-linux-service). Work on the [desktop client](#a-discord-client-in-luma), [kernel experiments](#linux-kernel-and-standalone-os) and [learning materials](#learning-luma) can start alongside them.
+
+The baseline is [Luma 0.10.9](docs/releases/v0.10.9.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
+
+| Proposed milestone | What a programmer should be able to do |
+| --- | --- |
+| 0.10.10 | Run the same workload in flat and nested loops without retaining temporary strings. |
+| 0.11.0 | Build, profile, test and operate a Linux service with bounded memory. |
+| 0.12.0 | Build the same project for multiple systems and choose how it links native libraries. |
+| 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
+| 0.14.0 | Install a desktop chat client and recover a session after losing connectivity. |
+| Kernel work in parallel | Boot Linux with a tested Luma component and boot a separate Luma kernel in QEMU. |
+
+## Start coding today
+
+From a Linux checkout with the [build tools](docs/human/guide/getting-started.md) installed, try the existing Healthcheck project.
+
+```sh
+make
+export PATH="$PWD/build:$PATH"
+cd examples/healthcheck
+luma test
+luma run -- --check sample.conf
+```
+
+The three tests should pass and the last command should print `valid config, 4 checks`. For a first change, add a test for a heartbeat counter that stays at 7. Check that [progress](examples/healthcheck/src/rules.lm) returns a delta of zero and that a minimum of one reports `insufficient_progress`. Follow the [existing tests](examples/healthcheck/tests/basic.lm), then try the [stalled worker demo](examples/healthcheck/README.md).
+
+## Memory and ownership
+
+- [ ] **Reproduce the nested-loop regression in CI.** Extend [the string tests](tests/run/str_reclaim.lm). Build `"request-" + i.toString()` for a million consecutive IDs starting at zero. Compare one loop with ten batches of 100,000. Both must sum the byte lengths to `13,888,890`. Measure live arena bytes after each batch and resident memory separately. Repeat with ten times the batches to detect growth.
+- [ ] Fix reclamation across nested loops and helper calls. Preserve strings returned to the caller, captured by closures or stored in structs and collections. Test early returns, `break`, `continue` and `?` on x86-64 and ARM64.
+- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. Document which side releases each C or Rust buffer.
+- [ ] Test per-thread arenas and per-request cleanup with concurrent clients. Retained responses must survive the next read. Check cancellation, worker shutdown, allocation failure and explicit memory limits.
+- [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks.
+
+## A Linux service
+
+Build on [Healthcheck](examples/healthcheck/) and [Logwatch](examples/logwatch/). Keep their one-shot commands usable from scripts. Start on Linux x86-64 and run the same service tests on ARM64.
+
+- [ ] Add a watch mode with bounded scheduling, deadlines, cancellation, graceful shutdown and config reload. A malformed replacement must leave the previous config active.
+- [ ] Add a local health endpoint and structured reports. Test slow clients, partial reads, disconnections, log rotation and a worker that stops making progress.
+- [ ] Store history in SQLite once the package supports writes. Test migrations, rollback, retention limits, database locks and full disks. Keep a file-only configuration.
+- [ ] Ship a service unit, unprivileged installation instructions, sample configuration and upgrade and rollback tests. Run a 24-hour load test. Publish throughput, p99 latency, memory and open file counts before and after repeated restarts and reconnects.
+
+## A Discord client in Luma
+
+Use a desktop chat client to find the gaps in Luma's GUI, networking and storage support. Develop the interface against synthetic messages and a local server so contributors can run it without a Discord account.
+
+- [ ] Build a desktop window with server and channel navigation, message history, a composer and keyboard shortcuts. Test Thai and other Unicode text, emoji, input methods, scaling and screen-reader navigation.
+- [ ] Connect two clients to a local server. Send, edit and delete messages, paginate history, update unread counts and reconnect without losing or duplicating messages. Bound the cache and test offline startup.
+- [ ] Map each Discord feature to a documented API, account type and permission. List gaps in normal user login, history, direct messages, sending messages and voice before promising client compatibility. Keep the [Discord Gateway](https://docs.discord.com/developers/events/gateway) integration separate from the local backend. Follow [Discord's account automation rules](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots).
+- [ ] Implement supported Discord flows with revocable authorization, OS credential storage, rate-limit handling, heartbeat and session resume. Test revoked access and keep secrets out of logs. Keep bot credentials on a service controlled by the operator.
+- [ ] Package and test on Linux, Windows and macOS. Add notifications, attachments and search. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Publish a feature matrix showing what works locally and what works with Discord.
+
+## Linux kernel and standalone OS
+
+The current `linux-kernel` target emits an x86-64 relocatable ELF object. A Linux module, a Linux kernel containing Luma code and an independently bootable OS each need their own build and test.
+
+- [ ] Audit generated objects for stack limits, red-zone use, register conventions, relocations, alignment, unwinding and unexpected runtime calls. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
+- [ ] Build a small external Linux module with [Kbuild](https://docs.kernel.org/kbuild/modules.html). Call Luma from a thin C adapter, verify data layouts and callbacks, then load, exercise and unload the module repeatedly in a disposable QEMU guest.
+- [ ] Compile a small Luma component into a pinned Linux kernel source tree. Boot the resulting kernel to userspace under QEMU and run the component's tests. Record the required C glue, compiler flags and kernel versions. Expand to a driver or subsystem after this works.
+- [ ] For a standalone Luma kernel, start from the [kernel template](templates/kernel/src/main.lm) and [bare-metal examples](docs/ai/parts/baremetal.md). Document the boot stub and linker script. Test serial and graphical QEMU boot, interrupts, page allocation, scheduling, userspace, files and a shell in stages.
+
+## Compiler and platform support
+
+The command names and flags in these tasks are proposals. Check [the CLI reference](docs/ai/parts/cli.md) for commands available today.
+
+- [ ] Keep standalone Linux builds independent of libc. Add optional glibc and musl selection, static and dynamic linking, target toolchains and sysroots. Test clean glibc and musl environments and report missing or incompatible dependencies.
+- [ ] Add multi-target builds with separate output directories and a command that lists target capabilities. Track compilation and actual execution separately. Run Healthcheck across all 12 desktop targets, starting with the missing `startsWith` operation on smaller backends.
+- [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. Provide an optional tool for generating reviewable C header bindings.
+- [ ] Bring threads, synchronization and portable network polling to macOS and Windows. Test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track full compiler support separately from the self-hosted subset.
+- [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.
+- [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
+- [ ] Try `luma targets list`, `luma build --all-targets` and `luma package` on the service and client. Support a project target list, explicit toolchain downloads and `--libc` selection independent of `--static`. Install the resulting packages on clean machines and verify that missing native dependencies produce useful errors.
+
+## Packages and tools
+
+Keep language semantics, low-level platform primitives and the build tools in this repository. Put reusable integrations in [luma-lang/library](https://github.com/luma-lang/library). Keep application-specific behavior in the applications.
+
+- [ ] Publish JSON, streaming I/O, HTTP client and server, TLS and WebSocket packages. Use a maintained TLS implementation. Test certificate verification, malformed input, fragmented frames, timeouts and size limits.
+- [ ] Extend [SQLite](https://github.com/luma-lang/library/tree/main/database/sqlite) beyond single-integer queries to typed rows, bound parameters, writes and transactions. Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
+- [ ] Package GUI and accessibility bindings, a Discord API adapter and test helpers. Include a minimal working consumer, native requirements, tested platforms and a versioned release for each package.
+- [ ] Extend the existing [catalog and lockfile workflow](docs/ai/parts/modules.md#git-dependencies) with native dependencies by target, integrity checks, explicit updates, registry publishing and script dependencies. Test fresh, locked and offline builds. Keep builds and editor requests free of implicit downloads.
+
+## Performance and binary size
+
+- [ ] Add a repeatable benchmark command. Compare [matched workloads](bench/compare/) with C and Rust, including nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
+- [ ] Measure TCP write coalescing, keep-alive, request parsing and TLS separately. Track throughput, CPU, p50 and p99 latency, peak and steady-state memory, startup, compile time and stripped binary size. Include hardware, tools, flags and run counts.
+- [ ] Evaluate inlining, SIMD, loop optimization, fewer system calls and profile-guided optimization against checked baselines. Measure dead-code elimination, shared constants and separate debug information before adding speed and size profiles. Keep safety checks and test observable behavior in every mode.
+
+## Learning Luma
+
+- [ ] Write a tested path from [a first script](examples/scripts/hello.lm) to a project with modules, tests, error handling, collections, memory lifetimes and an installed package. Give each lesson a small exercise, expected output and a solution.
+- [ ] Add guided changes to the Linux service, desktop client and kernel example. Include a failing test, a debugging walkthrough and a working checkpoint. Explain differences for programmers coming from C, Rust, Python and C#.
+- [ ] Publish searchable API and package references, platform requirements and troubleshooting steps. Run the examples in CI with the documented compiler. Ask a new contributor to build a project, fix a bug and submit a tested change using only the guide.
