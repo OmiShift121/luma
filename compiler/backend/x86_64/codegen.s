@@ -7485,7 +7485,8 @@ cg_try_range_cond_swap:
 #       [optional: if ((c >= LO) && (c <= HI)) { c = c +/- DELTA; }]
 #       s = (((s * C) + c) & M);
 #   }
-# where start >= 0, end - start >= 16, 1 <= C <= 32767, M = 2^b - 1 (1 <= b <= 31),
+# where start >= 0, end = text.len() or a constant >= start + 16,
+# 1 <= C <= 32767, M = 2^b - 1 (1 <= b <= 31),
 # 0 <= LO <= HI <= 255, HI - LO <= 127, 0 <= LO+DELTA, HI+DELTA <= 255.
 # Hoists strlen(text) >= end once (exact checked fallback otherwise), peels iter 0 with full
 # signed overflow checks, then runs 8-byte SSE2 (xmm0..xmm5) + pmaddwd Horner loop.
@@ -7503,7 +7504,7 @@ cg_try_str_hash:
     # [rsp+40] = LO, [rsp+44] = width (HI-LO), [rsp+48] = DELTA (i32), [rsp+52] = M
     # [rsp+56] = C1, [rsp+60] = C2, [rsp+64] = C4, [rsp+68] = C8
     # [rsp+72] = mul_node_ptr, [rsp+80] = add_node_ptr
-    # [rsp+88] = slow_jb_off, [rsp+96] = done_jmp_off
+    # [rsp+88] = slow or tail fixup, [rsp+96] = done fixup, [rsp+104] = store fixup
     mov r12, rdi
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
@@ -7515,7 +7516,7 @@ cg_try_str_hash:
     mov ecx, CG_MAX_VARS / 8
     repe scasq
     jne .Lsh_no
-    # Constant start >= 0 and constant end with end - start >= 16
+    # A nonnegative literal start. The end may be the same string's length.
     mov rax, qword ptr [r12 + NODE_OFF_A]
     cmp rax, -1; je .Lsh_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -7526,12 +7527,33 @@ cg_try_str_hash:
     cmp r14, 0x7FFFFFFF; ja .Lsh_no
     mov qword ptr [rsp + 0], r14
     mov rdi, r12; call cg_fr_const_end
-    test eax, eax; jz .Lsh_no
+    test eax, eax; jnz .Lsh_literal_end
+    # cg_str_range records immutable strings indexed by this counter.
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lsh_no
+    cmp qword ptr [rip + cg_guard], 0; jne .Lsh_no
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lsh_no
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae .Lsh_no
+    lea rcx, [rip + cg_str_range]
+    mov edx, dword ptr [rcx + rax * 4]
+    test edx, edx; je .Lsh_no
+    dec edx
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    cmp rax, -1; je .Lsh_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Lsh_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Lsh_no
+    cmp dword ptr [rax + NODE_OFF_SYM], edx; jne .Lsh_no
+    mov qword ptr [rsp + 8], rdx            # expected string symbol
+    mov qword ptr [rsp + 16], -1            # dynamic length
+    jmp .Lsh_body
+.Lsh_literal_end:
     cmp rdx, 0x7FFFFFFF; ja .Lsh_no
     mov qword ptr [rsp + 8], rdx
     sub rdx, r14
     cmp rdx, 16; jl .Lsh_no
     mov qword ptr [rsp + 16], rdx           # N = end - start
+.Lsh_body:
     # Body block: s0 = let c = (text[i] as i64)
     mov rax, qword ptr [r12 + NODE_OFF_C]
     cmp rax, -1; je .Lsh_no
@@ -7555,7 +7577,9 @@ cg_try_str_hash:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; jne .Lsh_no
     cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Lsh_no
     mov ecx, dword ptr [rax + NODE_OFF_SYM] # text_sym
-    mov dword ptr [rsp + 24], ecx
+    cmp qword ptr [rsp + 16], -1; jne 2f
+    cmp ecx, dword ptr [rsp + 8]; jne .Lsh_no
+2:  mov dword ptr [rsp + 24], ecx
     mov rax, qword ptr [rax + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsh_no
@@ -7684,6 +7708,20 @@ cg_try_str_hash:
     mov edi, dword ptr [rsp + 32]; call cg_load_var_rax # text_sym at [rsp+24]+8
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
     call cg_emit_str_length                 # rax = strlen(rdi), rdi preserved
+    cmp qword ptr [rsp + 24], -1; jne .Lsh_check_end
+    # Skip all work for empty ranges, including seed overflow checks.
+    # rcx tracks bytes after the first checked iteration, even for
+    # strings longer than 4 GiB. Each load needs that many bytes left.
+    lea rdi, [rip + .Lsh_count]
+    mov esi, .Lsh_count_end - .Lsh_count; call emit_bytes
+    mov edi, dword ptr [rsp + 8]; call emit_u32
+    mov edi, 0x0F; call emit_u8; mov edi, 0x86; call emit_u8 # jbe done
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rsp + 104], rax
+    xor edi, edi; call emit_u32
+    mov edi, 0x48; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8
+    jmp .Lsh_fast
+.Lsh_check_end:
     mov edi, 0x48; call emit_u8; mov edi, 0x3D; call emit_u8
     mov edi, dword ptr [rsp + 16]; call emit_u32 # cmp rax, end ([rsp+8]+8)
     mov edi, 0x0F; call emit_u8; mov edi, 0x82; call emit_u8 # jb .Lslow_all
@@ -7691,6 +7729,7 @@ cg_try_str_hash:
     mov qword ptr [rsp + 96], rax           # [rsp+88]+8
     xor edi, edi; call emit_u32
 
+.Lsh_fast:
     # Fast path: rdi = text + start, rax = s
     mov eax, dword ptr [rsp + 8]            # start ([rsp+0]+8)
     test eax, eax; jz 11f
@@ -7741,11 +7780,20 @@ cg_try_str_hash:
     jmp 14f
 13: mov edi, 0xEDEF0F66; call emit_u32      # pxor xmm5, xmm5
 
-14: # 8-byte SSE2 + pmaddwd Horner loop: ecx = (N - 1) >> 3
+14: # Dynamic rcx counts bytes, static ecx counts 8-byte blocks.
     mov r14, qword ptr [rsp + 24]           # N ([rsp+16]+8)
+    cmp r14, -1; jne .Lsh_static_count
+    mov edi, 0x08F98348; call emit_u32      # cmp rcx, 8
+    mov edi, 0x0F; call emit_u8; mov edi, 0x82; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rsp + 96], rax
+    xor edi, edi; call emit_u32
+    jmp .Lsh_vector
+.Lsh_static_count:
     dec r14
     mov edi, 0xB9; call emit_u8
     mov edi, r14d; shr edi, 3; call emit_u32 # mov ecx, (N-1)/8
+.Lsh_vector:
     call cg_align_loop
     mov r15, qword ptr [rip + g_code_len]
     mov edi, 0x077E0FF3; call emit_u32      # movq xmm0, [rdi]
@@ -7778,14 +7826,31 @@ cg_try_str_hash:
     mov edi, 0x01; call emit_u8; mov edi, 0xD6; call emit_u8 # add esi, edx
     mov edi, 0x01; call emit_u8; mov edi, 0xF0; call emit_u8 # add eax, esi
     mov edi, 0x08C78348; call emit_u32      # add rdi, 8
+    cmp r14, -1; jne .Lsh_static_step
+    mov edi, 0x08E98348; call emit_u32      # sub rcx, 8
+    mov edi, 0x08F98348; call emit_u32      # cmp rcx, 8
+    mov edi, 3; mov rsi, r15; call cg_emit_jcc_back # jae vector
+    mov r8, qword ptr [rsp + 96]; call .Lsh_patch
+    jmp .Lsh_tail
+.Lsh_static_step:
     mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8 # dec ecx
     mov edi, 5; mov rsi, r15; call cg_emit_jcc_back
 
+.Lsh_tail:
     # Mask + scalar tail for (N - 1) & 7 bytes
     mov edi, 0x25; call emit_u8; mov edi, dword ptr [rsp + 60]; call emit_u32 # and eax, M
+    cmp r14, -1; jne .Lsh_static_tail
+    mov edi, 0x85; call emit_u8; mov edi, 0xC9; call emit_u8 # test ecx, ecx
+    mov edi, 0x0F; call emit_u8; mov edi, 0x84; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rsp + 112], rax
+    xor edi, edi; call emit_u32
+    jmp .Lsh_byte
+.Lsh_static_tail:
     and r14d, 7
     jz .Lsh_store_fast
     mov edi, 0xB9; call emit_u8; mov edi, r14d; call emit_u32 # mov ecx, rem
+.Lsh_byte:
     mov r15, qword ptr [rip + g_code_len]
     mov edi, 0x0F; call emit_u8; mov edi, 0xB6; call emit_u8; mov edi, 0x17; call emit_u8 # movzx edx, byte [rdi]
     cmp dword ptr [rsp + 44], 0; je 17f
@@ -7801,19 +7866,18 @@ cg_try_str_hash:
     mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8 # dec ecx
     mov edi, 5; mov rsi, r15; call cg_emit_jcc_back
 
+    cmp r14, -1; jne .Lsh_store_fast
+    mov r8, qword ptr [rsp + 112]; call .Lsh_patch
 .Lsh_store_fast:
     mov edi, dword ptr [rsp + 40]; call cg_store_var_rax # s_sym
+    cmp r14, -1; je .Lsh_done
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rsp + 104], rax          # [rsp+96]+8
     xor edi, edi; call emit_u32
 
     # Cold .Lslow_all (exact checked loop when strlen(text) < end)
-    mov rax, qword ptr [rip + g_code_len]
-    mov r8, qword ptr [rsp + 96]
-    lea r9, [r8 + 4]; sub rax, r9
-    mov r10, qword ptr [rip + g_code_buf]
-    mov dword ptr [r10 + r8], eax
+    mov r8, qword ptr [rsp + 96]; call .Lsh_patch
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_store_var_rax
     mov r15, qword ptr [rip + g_code_len]
@@ -7829,16 +7893,17 @@ cg_try_str_hash:
     mov edi, 0xC; mov rsi, r15; call cg_emit_jcc_back
 
     # Patch done jump
-    mov rax, qword ptr [rip + g_code_len]
-    mov r8, qword ptr [rsp + 104]
-    lea r9, [r8 + 4]; sub rax, r9
-    mov r10, qword ptr [rip + g_code_buf]
-    mov dword ptr [r10 + r8], eax
+.Lsh_done:
+    mov r8, qword ptr [rsp + 104]; call .Lsh_patch
     pop rsi                                 # cg_loop_enter save
     mov rdi, r12; call cg_loop_leave
-    mov edi, dword ptr [rsp + 32]; xor esi, esi
+    mov edi, dword ptr [rsp + 32]
+    cmp qword ptr [rsp + 16], -1; jne 20f
+    call cg_fact_kill                       # empty input leaves the seed unmasked
+    jmp 21f
+20: xor esi, esi
     mov edx, dword ptr [rsp + 52]; call cg_fact_put
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_fact_kill
+21: mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_fact_kill
     call cg_bchk_clear
     mov eax, 1
     jmp .Lsh_ret
@@ -7853,6 +7918,17 @@ cg_try_str_hash:
     pop rbx
     pop rbp
     ret
+
+.Lsh_patch:
+    mov rax, qword ptr [rip + g_code_len]
+    lea r9, [r8 + 4]; sub rax, r9
+    mov r10, qword ptr [rip + g_code_buf]
+    mov dword ptr [r10 + r8], eax
+    ret
+.Lsh_count:
+    mov rcx, rax
+    .byte 0x48, 0x81, 0xE9                  # sub rcx, start
+.Lsh_count_end:
 
 # cg_try_delim_dec(rdi=NODE_FOR_RANGE ptr) -> eax=1 if SWAR 4-digit + fast delimited decimal parser emitted
 # Matches:

@@ -1,0 +1,16 @@
+// expect-error: overflow_str_length_add.lm:8:28
+// expect-release: integer overflow in function 'fold'
+function fold(text: str, seed: i64): i64 {
+    let value = seed;
+    for (const i of 0..text.len()) {
+        let c = text[i] as i64;
+        if (c <= 90 && c >= 65) { c += 32; }
+        value = (value * 3 + c) & 127;
+    }
+    return value;
+}
+
+function main() {
+    assert(fold("", i64.MAX) == i64.MAX);
+    println(fold("A", 3074457345618258602));
+}
