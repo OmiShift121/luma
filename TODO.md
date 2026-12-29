@@ -50,7 +50,8 @@ Build on [Healthcheck](examples/healthcheck/) and [Logwatch](examples/logwatch/)
 
 Use a desktop chat client to find the gaps in Luma's GUI, networking and storage support. Develop the interface against synthetic messages and a local server so contributors can run it without a Discord account.
 
-- [ ] Build a desktop window with server and channel navigation, message history, a composer and keyboard shortcuts. Test Thai and other Unicode text, emoji, input methods, scaling and screen-reader navigation.
+- [x] Build a [Linux desktop window](examples/chat/README.md) with workspace and channel navigation, local history, a composer and keyboard shortcuts. Exercise Thai, Japanese and emoji in the GTK self-test.
+- [ ] Test input methods, scaling, keyboard-only operation and screen-reader navigation on a real desktop.
 - [ ] Connect two clients to a local server. Send, edit and delete messages, paginate history, update unread counts and reconnect without losing or duplicating messages. Bound the cache and test offline startup.
 - [ ] Map each Discord feature to a documented API, account type and permission. List gaps in normal user login, history, direct messages, sending messages and voice before promising client compatibility. Keep the [Discord Gateway](https://docs.discord.com/developers/events/gateway) integration separate from the local backend. Follow [Discord's account automation rules](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots).
 - [ ] Implement supported Discord flows with revocable authorization, OS credential storage, rate-limit handling, heartbeat and session resume. Test revoked access and keep secrets out of logs. Keep bot credentials on a service controlled by the operator.

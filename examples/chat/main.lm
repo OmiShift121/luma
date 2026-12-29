@@ -1,0 +1,223 @@
+// A local GTK 3 chat window. Each channel owns its history and draft.
+import * as os from "os";
+
+extern "C" function gtk_init_check(argc: ptr, argv: ptr): i32;
+extern "C" function gtk_main(): void;
+extern "C" function gtk_main_quit(): void;
+extern "C" function gtk_window_new(kind: i32): ptr;
+extern "C" function gtk_window_set_title(window: ptr, title: str): void;
+extern "C" function gtk_window_set_default_size(window: ptr, width: i32, height: i32): void;
+extern "C" function gtk_widget_set_size_request(widget: ptr, width: i32, height: i32): void;
+extern "C" function gtk_widget_show_all(widget: ptr): void;
+extern "C" function gtk_widget_destroy(widget: ptr): void;
+extern "C" function gtk_widget_activate(widget: ptr): i32;
+extern "C" function gtk_widget_grab_focus(widget: ptr): void;
+extern "C" function gtk_container_add(container: ptr, child: ptr): void;
+extern "C" function gtk_container_set_border_width(container: ptr, width: u32): void;
+extern "C" function gtk_box_new(orientation: i32, spacing: i32): ptr;
+extern "C" function gtk_box_pack_start(box: ptr, child: ptr, expand: i32, fill: i32, padding: u32): void;
+extern "C" function gtk_label_new(text: str): ptr;
+extern "C" function gtk_label_set_markup(label: ptr, text: str): void;
+extern "C" function gtk_widget_get_style_context(widget: ptr): ptr;
+extern "C" function gtk_style_context_add_class(context: ptr, name: str): void;
+extern "C" function gtk_box_pack_end(box: ptr, child: ptr, expand: i32, fill: i32, padding: u32): void;
+extern "C" function gtk_text_view_set_pixels_above_lines(view: ptr, pixels: i32): void;
+extern "C" function gtk_entry_set_placeholder_text(entry: ptr, text: str): void;
+extern "C" function gtk_label_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_label_set_mnemonic_widget(label: ptr, widget: ptr): void;
+extern "C" function gtk_button_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_button_clicked(button: ptr): void;
+extern "C" function gtk_stack_new(): ptr;
+extern "C" function gtk_stack_add_titled(stack: ptr, child: ptr, name: str, title: str): void;
+extern "C" function gtk_stack_set_visible_child_name(stack: ptr, name: str): void;
+extern "C" function gtk_stack_get_visible_child_name(stack: ptr): str;
+extern "C" function gtk_stack_switcher_new(): ptr;
+extern "C" function gtk_stack_switcher_set_stack(switcher: ptr, stack: ptr): void;
+extern "C" function gtk_stack_sidebar_new(): ptr;
+extern "C" function gtk_stack_sidebar_set_stack(sidebar: ptr, stack: ptr): void;
+extern "C" function gtk_scrolled_window_new(horizontal: ptr, vertical: ptr): ptr;
+extern "C" function gtk_text_view_new(): ptr;
+extern "C" function gtk_text_view_set_editable(view: ptr, editable: i32): void;
+extern "C" function gtk_text_view_set_wrap_mode(view: ptr, mode: i32): void;
+extern "C" function gtk_text_view_get_buffer(view: ptr): ptr;
+extern "C" function gtk_text_view_scroll_to_iter(view: ptr, at: ptr, margin: f64, align: i32, x: f64, y: f64): i32;
+extern "C" function gtk_text_buffer_set_text(buffer: ptr, text: str, length: i32): void;
+extern "C" function gtk_text_buffer_get_line_count(buffer: ptr): i32;
+extern "C" function gtk_text_buffer_get_start_iter(buffer: ptr, at: ptr): void;
+extern "C" function gtk_text_buffer_get_end_iter(buffer: ptr, at: ptr): void;
+extern "C" function gtk_text_buffer_get_iter_at_line(buffer: ptr, at: ptr, line: i32): void;
+extern "C" function gtk_text_buffer_insert(buffer: ptr, at: ptr, text: str, length: i32): void;
+extern "C" function gtk_text_buffer_delete(buffer: ptr, first: ptr, last: ptr): void;
+extern "C" function gtk_text_buffer_get_text(buffer: ptr, first: ptr, last: ptr, hidden: i32): str;
+extern "C" function gtk_entry_new(): ptr;
+extern "C" function gtk_entry_get_text(entry: ptr): str;
+extern "C" function gtk_entry_set_text(entry: ptr, text: str): void;
+extern "C" function gtk_entry_set_max_length(entry: ptr, length: i32): void;
+extern "C" function g_signal_connect_data(obj: ptr, signal: str, callback: ptr, data: ptr, destroy: ptr, flags: i32): u64;
+extern "C" function g_free(text: str): void;
+
+export "C" function closeWindow(window: ptr, data: ptr) {
+    unsafe { gtk_main_quit(); }
+}
+
+export "C" function clickSend(button: ptr, entry: ptr) {
+    unsafe { gtk_widget_activate(entry); }
+}
+
+export "C" function chatSend(entry: ptr, view: ptr) {
+    // GtkTextIter is an opaque value. Reserve aligned space on the stack.
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    unsafe {
+        const text = gtk_entry_get_text(entry);
+        if (text == "") { return; }
+        const buffer = gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_end_iter(buffer, addrOf(a));
+        gtk_text_buffer_insert(buffer, addrOf(a), "You   ", -1);
+        // GTK copies the borrowed entry text before we clear it.
+        gtk_text_buffer_insert(buffer, addrOf(a), text, -1);
+        gtk_text_buffer_insert(buffer, addrOf(a), "\n", -1);
+        gtk_entry_set_text(entry, "");
+
+        // Each message ends in a newline, so there is one empty final line.
+        const lines = gtk_text_buffer_get_line_count(buffer);
+        if (lines > 201) {
+            gtk_text_buffer_get_start_iter(buffer, addrOf(a));
+            gtk_text_buffer_get_iter_at_line(buffer, addrOf(b), lines - 201);
+            gtk_text_buffer_delete(buffer, addrOf(a), addrOf(b));
+        }
+        gtk_text_buffer_get_end_iter(buffer, addrOf(a));
+        gtk_text_view_scroll_to_iter(view, addrOf(a), 0.0, 0, 0.0, 0.0);
+        gtk_widget_grab_focus(entry);
+    }
+}
+
+unsafe function checkComposer(entry: ptr, button: ptr, view: ptr) {
+    const buffer = gtk_text_view_get_buffer(view);
+    gtk_text_buffer_set_text(buffer, "", -1);
+    gtk_entry_set_text(entry, "สวัสดี 🌙");
+    assert(gtk_widget_activate(entry) != 0);
+    assert(gtk_entry_get_text(entry) == "");
+    gtk_entry_set_text(entry, "こんにちは");
+    gtk_button_clicked(button);
+    gtk_button_clicked(button);
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    gtk_text_buffer_get_start_iter(buffer, addrOf(a));
+    gtk_text_buffer_get_end_iter(buffer, addrOf(b));
+    const history = gtk_text_buffer_get_text(buffer, addrOf(a), addrOf(b), 0);
+    assert(history == "You   สวัสดี 🌙\nYou   こんにちは\n");
+    g_free(history);
+    for (const i of 0..205) {
+        gtk_entry_set_text(entry, "scroll");
+        gtk_button_clicked(button);
+    }
+    assert(gtk_text_buffer_get_line_count(buffer) == 201);
+}
+
+// All headings and topics come from the fixed local fixtures below.
+// Text from the composer always goes through plain text insertion.
+unsafe function heading(text: str): ptr {
+    const label = gtk_label_new("");
+    gtk_label_set_markup(label, "<b>" + text + "</b>");
+    return label;
+}
+
+unsafe function secondary(text: str): ptr {
+    const label = gtk_label_new(text);
+    gtk_style_context_add_class(gtk_widget_get_style_context(label), "dim-label");
+    return label;
+}
+
+unsafe function channel(stack: ptr, name: str, topic: str, history: str, test: bool) {
+    const page = gtk_box_new(1, 12);
+    const title = gtk_box_new(0, 16);
+    gtk_box_pack_start(title, heading(name), 0, 0, 0);
+    gtk_box_pack_start(title, secondary(topic), 0, 0, 0);
+    gtk_box_pack_start(page, title, 0, 0, 0);
+    const scroll = gtk_scrolled_window_new(0, 0);
+    const view = gtk_text_view_new();
+    gtk_text_view_set_editable(view, 0);
+    gtk_text_view_set_wrap_mode(view, 3);
+    gtk_container_set_border_width(view, 16);
+    gtk_text_view_set_pixels_above_lines(view, 8);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(view), history, -1);
+    gtk_container_add(scroll, view);
+    gtk_box_pack_start(page, scroll, 1, 1, 0);
+
+    const bar = gtk_box_new(0, 8);
+    const entry = gtk_entry_new();
+    const label = gtk_label_new_with_mnemonic("_Message");
+    gtk_label_set_mnemonic_widget(label, entry);
+    gtk_entry_set_max_length(entry, 512);
+    gtk_entry_set_placeholder_text(entry, "Write to " + name);
+    const button = gtk_button_new_with_mnemonic("_Send");
+    gtk_style_context_add_class(gtk_widget_get_style_context(button), "suggested-action");
+    gtk_box_pack_start(bar, label, 0, 0, 0);
+    gtk_box_pack_start(bar, entry, 1, 1, 0);
+    gtk_box_pack_start(bar, button, 0, 0, 0);
+    gtk_box_pack_start(page, bar, 0, 0, 0);
+    gtk_stack_add_titled(stack, page, name, name);
+    g_signal_connect_data(entry, "activate", fnPtr(chatSend), view, 0, 0);
+    g_signal_connect_data(button, "clicked", fnPtr(clickSend), entry, 0, 0);
+    if (test) { checkComposer(entry, button, view); }
+}
+
+unsafe function server(servers: ptr, name: str): ptr {
+    const row = gtk_box_new(0, 12);
+    const sidebar = gtk_stack_sidebar_new();
+    const channels = gtk_stack_new();
+    gtk_stack_sidebar_set_stack(sidebar, channels);
+    gtk_widget_set_size_request(sidebar, 168, -1);
+    gtk_box_pack_start(row, sidebar, 0, 0, 0);
+    gtk_box_pack_start(row, channels, 1, 1, 0);
+    gtk_stack_add_titled(servers, row, name, name);
+    return channels;
+}
+
+function main() {
+    const test = os.argStr(1) == "--self-test";
+    unsafe {
+        if (gtk_init_check(0, 0) == 0) {
+            println("Chat needs a graphical display.");
+            os.exit(2);
+        }
+        const window = gtk_window_new(0);
+        gtk_window_set_title(window, "Luma Chat · Local demo");
+        gtk_window_set_default_size(window, 820, 520);
+        const body = gtk_box_new(1, 12);
+        gtk_container_set_border_width(body, 16);
+        gtk_container_add(window, body);
+        const servers = gtk_stack_new();
+        const tabs = gtk_stack_switcher_new();
+        gtk_stack_switcher_set_stack(tabs, servers);
+        const header = gtk_box_new(0, 12);
+        const brand = heading("Luma Chat");
+        gtk_widget_set_size_request(brand, 168, -1);
+        gtk_box_pack_start(header, brand, 0, 0, 0);
+        gtk_box_pack_start(header, tabs, 0, 0, 0);
+        gtk_box_pack_end(header, secondary("Local only"), 0, 0, 0);
+        gtk_box_pack_start(body, header, 0, 0, 0);
+        gtk_box_pack_start(body, servers, 1, 1, 0);
+
+        const club = server(servers, "Night shift");
+        channel(club, "# general", "Plans for tonight", "Lin    สวัสดี 🌙\nRue    Anyone up for a build night?\nLin    I can bring the spare laptop.\nPim    See you at eight!\n", test);
+        channel(club, "# music", "Listening room", "Kai   Piano or drums for the intro?\n", false);
+        const lab = server(servers, "Workshop");
+        channel(lab, "# builds", "Share your projects", "Pim   The kernel just booted in QEMU.\n", false);
+        channel(lab, "# help", "Ask a question", "Ari   How do I run a single test?\n", false);
+        gtk_widget_show_all(window);
+        if (test) {
+            gtk_stack_set_visible_child_name(club, "# music");
+            gtk_stack_set_visible_child_name(servers, "Workshop");
+            assert(gtk_stack_get_visible_child_name(servers) == "Workshop");
+            gtk_stack_set_visible_child_name(servers, "Night shift");
+            assert(gtk_stack_get_visible_child_name(club) == "# music");
+            gtk_widget_destroy(window);
+            println("Chat self-test passed");
+            return;
+        }
+        g_signal_connect_data(window, "destroy", fnPtr(closeWindow), 0, 0, 0);
+        gtk_main();
+    }
+}

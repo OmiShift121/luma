@@ -134,6 +134,12 @@ Luma saves the exact commit. Repeat the install command to update it. Commit `lu
 
 The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/4b167561fbef10313610298bd8af7e87c1a8d232/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
 
+## Projects to try
+
+- [Monitor a worker](examples/healthcheck/README.md) and see how a stalled counter changes a JSON report.
+- [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback.
+- [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and check the VGA screen and serial port.
+
 ## Current status (v0.10.10)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
