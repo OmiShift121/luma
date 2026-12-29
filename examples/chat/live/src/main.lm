@@ -3,6 +3,7 @@ import * as os from "os";
 import * as fs from "fs";
 import * as ws from "websocket";
 import * as wire from "./messages";
+import * as search from "./search";
 import { listen, releaseRoom } from "./room";
 
 extern "C" function g_main_loop_new(context: ptr, running: i32): ptr;
@@ -28,6 +29,7 @@ extern "C" function gtk_init_check(argc: ptr, argv: ptr): i32;
 extern "C" function gtk_main();
 extern "C" function gtk_main_quit();
 extern "C" function gtk_window_new(kind: i32): ptr;
+extern "C" function gtk_window_set_icon_name(window: ptr, name: str);
 extern "C" function gtk_window_set_title(window: ptr, title: str);
 extern "C" function gtk_window_set_default_size(window: ptr, w: i32, h: i32);
 extern "C" function gtk_widget_show_all(widget: ptr);
@@ -41,6 +43,8 @@ extern "C" function gtk_container_set_border_width(widget: ptr, width: u32);
 extern "C" function gtk_box_new(orientation: i32, spacing: i32): ptr;
 extern "C" function gtk_box_pack_start(box: ptr, child: ptr, expand: i32, fill: i32, padding: u32);
 extern "C" function gtk_label_new(text: str): ptr;
+extern "C" function gtk_label_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_label_set_mnemonic_widget(label: ptr, widget: ptr);
 extern "C" function gtk_label_set_text(label: ptr, text: str);
 extern "C" function gtk_button_new_with_mnemonic(text: str): ptr;
 extern "C" function gtk_button_set_label(button: ptr, text: str);
@@ -417,6 +421,7 @@ export "C" function quit(window: ptr, data: ptr) {
 
 unsafe function openWindow(url: str): ptr {
     const window = gtk_window_new(0);
+    gtk_window_set_icon_name(window, "internet-chat");
     g_object_set_data(window, "ids", g_queue_new());
     gtk_window_set_title(window, "Luma Chat · Local room");
     gtk_window_set_default_size(window, 540, 420);
@@ -456,9 +461,13 @@ unsafe function openWindow(url: str): ptr {
     gtk_text_view_set_wrap_mode(view, 3);
     gtk_container_set_border_width(view, 12);
     gtk_container_add(scroll, view);
-    gtk_box_pack_start(body, scroll, 1, 1, 0);
     const bar = gtk_box_new(0, 8);
     const entry = gtk_entry_new();
+    gtk_box_pack_start(body, search.bar(view, entry, "Search this page"), 0, 0, 0);
+    gtk_box_pack_start(body, scroll, 1, 1, 0);
+    const label = gtk_label_new_with_mnemonic("_Message");
+    gtk_label_set_mnemonic_widget(label, entry);
+    gtk_box_pack_start(bar, label, 0, 0, 0);
     gtk_entry_set_max_length(entry, 512);
     gtk_entry_set_placeholder_text(entry, "Message #general");
     const send = gtk_button_new_with_mnemonic("_Send");
@@ -600,6 +609,8 @@ unsafe function testClients(port: i64, url: str, path: str) {
     waitFor(second, 3);
     checkLog(first);
     checkLog(second);
+    search.check(widget(first, "view"), "    ");
+    search.checkKeys(first, "Search this page");
 
     // Rejoining should show each line exactly once.
     ws.closeSocket(widget(second, "peer"));

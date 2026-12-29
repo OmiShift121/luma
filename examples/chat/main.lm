@@ -1,10 +1,12 @@
 // A local GTK 3 chat window. Each channel owns its history and draft.
 import * as os from "os";
+import * as search from "./live/src/search";
 
 extern "C" function gtk_init_check(argc: ptr, argv: ptr): i32;
 extern "C" function gtk_main(): void;
 extern "C" function gtk_main_quit(): void;
 extern "C" function gtk_window_new(kind: i32): ptr;
+extern "C" function gtk_window_set_icon_name(window: ptr, name: str);
 extern "C" function gtk_window_set_title(window: ptr, title: str): void;
 extern "C" function gtk_window_set_default_size(window: ptr, width: i32, height: i32): void;
 extern "C" function gtk_widget_set_size_request(widget: ptr, width: i32, height: i32): void;
@@ -108,6 +110,7 @@ unsafe function checkComposer(entry: ptr, button: ptr, view: ptr) {
     const history = gtk_text_buffer_get_text(buffer, addrOf(a), addrOf(b), 0);
     assert(history == "You   สวัสดี 🌙\nYou   こんにちは\n");
     g_free(history);
+    search.check(view, "yOu");
     for (const i of 0..205) {
         gtk_entry_set_text(entry, "scroll");
         gtk_button_clicked(button);
@@ -143,10 +146,11 @@ unsafe function channel(stack: ptr, name: str, topic: str, history: str, test: b
     gtk_text_view_set_pixels_above_lines(view, 8);
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(view), history, -1);
     gtk_container_add(scroll, view);
-    gtk_box_pack_start(page, scroll, 1, 1, 0);
 
     const bar = gtk_box_new(0, 8);
     const entry = gtk_entry_new();
+    gtk_box_pack_start(page, search.bar(view, entry, "Search this channel"), 0, 0, 0);
+    gtk_box_pack_start(page, scroll, 1, 1, 0);
     const label = gtk_label_new_with_mnemonic("_Message");
     gtk_label_set_mnemonic_widget(label, entry);
     gtk_entry_set_max_length(entry, 512);
@@ -183,6 +187,7 @@ function main() {
             os.exit(2);
         }
         const window = gtk_window_new(0);
+        gtk_window_set_icon_name(window, "internet-chat");
         gtk_window_set_title(window, "Luma Chat · Local demo");
         gtk_window_set_default_size(window, 820, 520);
         const body = gtk_box_new(1, 12);
@@ -208,6 +213,7 @@ function main() {
         channel(lab, "# help", "Ask a question", "Ari   How do I run a single test?\n", false);
         gtk_widget_show_all(window);
         if (test) {
+            search.checkKeys(window, "Search this channel");
             gtk_stack_set_visible_child_name(club, "# music");
             gtk_stack_set_visible_child_name(servers, "Workshop");
             assert(gtk_stack_get_visible_child_name(servers) == "Workshop");

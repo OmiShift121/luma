@@ -99,6 +99,9 @@ jobs:
           ../../../build/luma build --release
           G_DEBUG=fatal-criticals xvfb-run -a /usr/bin/python3 tests/peers.py build/release/chat-live
 
+      - name: Stage both Linux launchers and exercise the installed apps
+        run: xvfb-run -a make -C examples/chat test-install
+
       - name: Build all 12 standalone native host compilers
         run: make dist-compilers
 

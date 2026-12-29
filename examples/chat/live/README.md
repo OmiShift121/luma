@@ -27,6 +27,9 @@ luma install --locked
 luma build --release
 ```
 
+For a Linux menu launcher, see the [installation instructions](../README.md#install-the-desktop-launchers-on-linux).
+The installed binary is named `luma-chat-live`.
+
 ## Save messages across restarts
 
 Start one server. Choose a database file in a private directory you
@@ -52,6 +55,16 @@ loads up to 1,000 messages from SQLite before it starts listening.
 A slow disk can delay startup. Once the server is running, clients
 can join and read cached history even while a write is waiting on disk.
 The GTK client never opens the database.
+
+## Search the current page
+
+Press **Alt+F** to find text in the messages currently displayed.
+Search ignores case and stays on your machine. Press Enter or Alt+N
+for the next match and Alt+P to go back. Escape clears the query and
+returns to the composer. Alt+M focuses the composer without clearing
+the query. After switching pages or receiving a new message, press
+Enter to search the updated text. Search never reads older rows from
+SQLite. Use **Older** to bring another page into view first.
 
 ## Read older messages and correct a post
 
@@ -176,9 +189,10 @@ xvfb-run -a python3 tests/peers.py build/release/chat-live
 ```
 
 The tests use temporary databases and ports. They cover both protocols,
-two GTK windows, Thai and Japanese text, emoji, a dropped receipt,
-a locked database, a rejected edit, restarts, ordered replay, retention,
-unread counts, deletion, reused seats and a slow reader.
+two GTK windows, keyboard search, Thai and Japanese text, emoji,
+a dropped receipt, a locked database, a rejected edit, restarts,
+ordered replay, retention, unread counts, deletion, reused seats and
+a slow reader.
 
 On Linux, a file lease stalls SQLite while other clients join, fetch
 history and fill a sender's queue. The test verifies commit order and
