@@ -6,6 +6,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LUMA="${LUMA:-$ROOT/build/luma}"
 DIST="${DIST:-$ROOT/build/dist}"
 mkdir -p "$DIST"
+# Resolve caller-relative paths before entering the isolated source tree.
+DIST="$(cd "$DIST" && pwd)"
+if [[ "$LUMA" == */* && "$LUMA" != /* ]]; then LUMA="$PWD/$LUMA"; fi
 
 # Each build gets its own host defaults. Concurrent builds and interrupted
 # processes must never change the tracked compiler sources.
@@ -41,7 +44,9 @@ export function hostTargetName(): str {
     return "$hname";
 }
 EOF
-    "$LUMA" build --target "$tgt" "$src/main.lm" -o "$DIST/$outname"
+    # Diagnostics embed the source name. Keep the random directory out
+    # of the binary and the macOS signature that covers it.
+    (cd "$src" && "$LUMA" build --target "$tgt" main.lm -o "$DIST/$outname")
 done
 
 echo "All 12 native host compiler binaries built in $DIST:"

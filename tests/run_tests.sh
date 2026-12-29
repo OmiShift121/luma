@@ -3036,6 +3036,11 @@ fi
 # v0.8.0: Self-hosted Luma compiler cross-compiled to all 12 native host platforms + LIVE bootstrap + Stage-2
 SH_OK=1
 LUMA="$LUMA" DIST="$TMP/dist" bash tools/build_dist_compilers.sh >/dev/null || SH_OK=0
+# A different temporary source path must leave all 12 host images identical.
+mkdir -p "$TMP/another build"
+TMPDIR="$TMP/another build" LUMA="$LUMA" DIST="$TMP/dist-again" \
+    bash tools/build_dist_compilers.sh >/dev/null || SH_OK=0
+diff -qr "$TMP/dist" "$TMP/dist-again" || SH_OK=0
 python3 - "$TMP/dist" "$TMP" "$ROOT" <<'PY' || SH_OK=0
 import subprocess, os, sys, struct, hashlib
 dist, tmp, root = sys.argv[1], sys.argv[2], sys.argv[3]
