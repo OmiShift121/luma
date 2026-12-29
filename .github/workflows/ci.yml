@@ -150,6 +150,10 @@ jobs:
         shell: pwsh
         run: python tools/run_examples.py --luma .\build\luma.exe
 
+      - name: Check string prefixes and suffixes in Windows x86 executables
+        shell: pwsh
+        run: python -B tests/cli/string_affixes.py ./build/luma.exe
+
       - name: Verify Windows projects, DLL imports and runtime regressions
         shell: pwsh
         run: python tools/run_regressions.py --luma .\build\luma.exe

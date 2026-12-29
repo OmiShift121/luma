@@ -10871,7 +10871,7 @@ cg_try_slice1_info:
     pop rbx
     ret
 
-# emit_sib1_op(edi=kind(0=mov imm8, 1=cmp imm8, 2=movzx eax), esi=imm8, edx=base_hw, ecx=idx_hw)
+# emit_sib1_op(edi=kind(0=mov imm8, 1=cmp imm8, 2=movzx eax, 3=store al), esi=imm8, edx=base_hw, ecx=idx_hw)
 emit_sib1_op:
     push rbx
     push r12
@@ -10890,7 +10890,11 @@ emit_sib1_op:
     mov edi, eax; call emit_u8
 1:  cmp ebx, 0; je 2f
     cmp ebx, 1; je 3f
-    mov edi, 0x0F; call emit_u8
+    cmp ebx, 3; jne 8f
+    mov edi, 0x88; call emit_u8             # mov [base + index], al
+    xor eax, eax
+    jmp 4f
+8:  mov edi, 0x0F; call emit_u8
     mov edi, 0xB6; call emit_u8
     xor eax, eax                            # /0 (eax)
     jmp 4f
@@ -10913,7 +10917,7 @@ emit_sib1_op:
     cmp edx, 5
     jne 6f
     xor edi, edi; call emit_u8              # disp8 = 0
-6:  cmp ebx, 2; je 7f
+6:  cmp ebx, 2; jae 7f
     mov edi, r12d; call emit_u8             # imm8
 7:  pop r14
     pop r13
@@ -20157,7 +20161,10 @@ cg_try_construct:
     shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r9 + NODE_OFF_KIND]
     cmp eax, NODE_INT;  je 1f
-    cmp eax, NODE_BOOL; jne .Lcs_ia_generic
+    cmp eax, NODE_BOOL; je 1f
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_MSLICE_BASE + TY_U8
+    je .Lcs_ia_var_idx
+    jmp .Lcs_ia_generic
 1:  push rcx; push rdx; push r8; push r9
     mov edi, dword ptr [r8 + NODE_OFF_SYM]
     call cg_get_var_loc
@@ -20193,6 +20200,7 @@ cg_try_construct:
     shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT
     jne .Lcs_ia_try8_accum
+.Lcs_ia_var_idx:
     push rcx                                # ptr_reg
     push rdx                                # len_reg
     mov edi, dword ptr [r8 + NODE_OFF_SYM]
@@ -20203,6 +20211,8 @@ cg_try_construct:
     jl .Lcs_ia_generic
     mov r13d, eax                           # idx_reg
     mov r14d, ecx                           # ptr_reg
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_MSLICE_BASE + TY_U8
+    je .Lcs_ia_fast_expr
     # Sub-case A: rhs is a reg-allocated NODE_IDENT -> direct `mov [ptr + idx*8], rhs_reg`
     mov r8, qword ptr [r12 + NODE_OFF_B]
     cmp r8, -1; je .Lcs_ia_generic
@@ -20235,7 +20245,8 @@ cg_try_construct:
     call emit_sib8_op
     jmp .Lcs_ret
 .Lcs_ia_fast_expr:
-    # Sub-case B: rhs has no calls -> check bounds, eval rhs -> rax, `mov [ptr + idx*8], rax`
+    # Check the destination before the RHS. With no calls and all address
+    # operands in registers, the store can use them directly after evaluation.
     push rdx
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_node_has_call
@@ -20258,8 +20269,13 @@ cg_try_construct:
     xor esi, esi                            # rax = hw 0
     movzx edx, byte ptr [r8 + r14]
     movzx ecx, byte ptr [r8 + r13]
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_MSLICE_BASE + TY_U8
+    je 1f
     mov edi, 0x89
     call emit_sib8_op
+    jmp .Lcs_ret
+1:  mov edi, 3
+    call emit_sib1_op
     jmp .Lcs_ret
 
 .Lcs_ia_try8_accum:

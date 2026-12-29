@@ -1361,7 +1361,20 @@ x32_emit_expr:
     mov edi, HELPER_STR_LEN; call x32_emit_call_helper; jmp .Lx32e_ret
 2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; call x32_load_var; jmp .Lx32e_ret
 
+.Lx32e_affix:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call x32_emit_expr
+    mov edi, 0x50; call x32_u8
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call x32_emit_expr
+    mov edi, 0xC289; call x32_u16                   # mov edx, eax
+    mov edi, 0x58; call x32_u8                      # pop eax
+    mov edi, r14d; call x32_emit_call_helper
+    jmp .Lx32e_ret
+
 .Lx32e_method:
+    mov r14d, HELPER_STR_STARTS
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_STARTS; je .Lx32e_affix
+    mov r14d, HELPER_STR_ENDS
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_ENDS; je .Lx32e_affix
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .Lx32e_unsupported
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call x32_emit_expr
     mov edi, HELPER_STR_LEN; call x32_emit_call_helper; jmp .Lx32e_ret
@@ -1834,7 +1847,7 @@ x32_emit_runtime_helpers:
 
     # --- HELPER_STR_EQ (eax = s1, edx = s2) -> eax (0/1) ---
 .Lx32h_streq:
-    bt rbx, HELPER_STR_EQ; jnc .Lx32h_slen
+    bt rbx, HELPER_STR_EQ; jnc .Lx32h_ends
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_EQ * 8], rax
     mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8
     mov edi, 0x89; call x32_u8; mov edi, 0xC6; call x32_u8 # mov esi, eax
@@ -1855,6 +1868,50 @@ x32_emit_runtime_helpers:
     mov edi, 0x31; call x32_u8; mov edi, 0xC0; call x32_u8
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0xC3; call x32_u8
+
+    # A suffix must fit before we can align it. Check both strings while
+    # counting its bytes, then advance the receiver until the ends match.
+.Lx32h_ends:
+    bt rbx, HELPER_STR_ENDS; jc .Lx32h_align
+    bt rbx, HELPER_STR_STARTS; jc .Lx32h_starts
+    jmp .Lx32h_slen
+.Lx32h_align:
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_ENDS * 8], rax
+    mov edi, 0xC931; call x32_u16                  # xor ecx, ecx
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x000A3C80; call x32_u32             # cmp byte [edx+ecx], 0
+    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0x00083C80; call x32_u32             # cmp byte [eax+ecx], 0
+    mov edi, 0x85; call x32_emit_jcc_ph; push rax
+    mov edi, 0xC031; call x32_u16                  # xor eax, eax
+    mov edi, 0xC3; call x32_u8                     # ret
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    mov edi, 0x41; call x32_u8                     # inc ecx
+    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x00083C80; call x32_u32             # cmp byte [eax+ecx], 0
+    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0x40; call x32_u8                     # inc eax
+    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+
+    # Both paths compare bytes up to the pattern's terminator.
+.Lx32h_starts:
+    mov r13, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
+    mov edi, 0x0A8A; call x32_u16                  # mov cl, [edx]
+    mov edi, 0xC984; call x32_u16                  # test cl, cl
+    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0x0838; call x32_u16                  # cmp [eax], cl
+    mov edi, 0x85; call x32_emit_jcc_ph; push rax
+    mov edi, 0x4240; call x32_u16                  # inc eax, inc edx
+    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    mov edi, 0xC031; call x32_u16                  # xor eax, eax
+    mov edi, 0xC3; call x32_u8                     # ret
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    xor edi, edi; mov esi, 1; call x32_emit_mov_imm
+    mov edi, 0xC3; call x32_u8
 
     # --- HELPER_STR_LEN (eax = s) -> eax ---
 .Lx32h_slen:

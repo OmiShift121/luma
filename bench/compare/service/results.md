@@ -101,3 +101,27 @@ copies fixed JSON keys with a checked loop. The C and Rust sources
 use bulk string and slice operations. Profile checked byte-copy
 and comparison code generation before attributing the entire gap to
 those loops. The measured server CPU time includes socket work too.
+
+## Reusing a checked byte index
+
+We compiled the same `handler.lm` with `8e242ab` and `8e3dba5`, using
+`--release --single-core --obj`. The x86-64 backend can store a computed
+byte at a checked index held in a register. The quote handler object
+shrank by 80 bytes. The source and destination checks still run before
+an out-of-bounds access.
+
+In [32 paired rounds](byte-stores.csv) per client count, the server ran
+on CPU 10 and the clients on CPUs 1 through 8. Both builds used the same
+transport, catalog and workload. We used seed 271828, 96 warmups per
+connection and 8,192 timed replies per build per round. The programs
+swapped order in consecutive rounds. All 1,048,576 timed replies passed
+verification. This is a separate comparison of two Luma compilers.
+
+| Clients | Paired throughput change | 95% interval |
+| ---: | ---: | ---: |
+| 1 | +0.12% | −0.49% to +0.41% |
+| 8 | +0.43% | +0.17% to +0.77% |
+
+The one-client result is inconclusive. With eight clients, median server
+CPU time went from 4,573 to 4,548 ns per reply. That small improvement
+does not close the gap to the fastest C and Rust runs above.

@@ -2262,9 +2262,22 @@ rv_emit_expr:
 
 .Lrve_method:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    mov r14d, HELPER_STR_STARTS
+    cmp ebx, BUILTIN_STR_STARTS; je .Lrvm_affix
+    mov r14d, HELPER_STR_ENDS
+    cmp ebx, BUILTIN_STR_ENDS; je .Lrvm_affix
     cmp ebx, BUILTIN_STR_LEN;      je .Lrvm_str_len
     cmp ebx, BUILTIN_TO_STRING;    je .Lrvm_to_str
     jmp .Lrve_unsupported
+.Lrvm_affix:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_push_a0
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A0; call rv_pop
+    mov edi, r14d; call rv_emit_call_helper
+    jmp .Lrve_ret
+
 .Lrvm_str_len:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, HELPER_STR_LEN; call rv_emit_call_helper
@@ -2622,6 +2635,54 @@ rv_emit_expr:
     pop r15; pop r14; pop r13; pop r12; pop rbx
     leave; ret
 
+# Both Linux targets use the same RV32I byte loads, branches and XLEN
+# pointer arithmetic. The runtime emitters pass rbx=helper mask and
+# r12=g_helper_offs. Generated calls take a0=text, a1=prefix or suffix.
+.global riscv_emit_str_affixes
+riscv_emit_str_affixes:
+    push r13
+    bt rbx, HELPER_STR_ENDS; jnc .Lrv_affix_compare
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_STR_ENDS * 8], rax
+
+    # Walk t0 ahead of a0 by the suffix length, failing on a shorter text.
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T0; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T1; mov ecx, RV_A1; xor r8d, r8d; call rv_i
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T2; mov ecx, RV_T1; xor r8d, r8d; call rv_i
+    mov edi, 0; mov esi, RV_T2; mov edx, RV_ZERO; mov ecx, 32; call rv_emit_b_short
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T2; mov ecx, RV_T0; xor r8d, r8d; call rv_i
+    mov edi, 1; mov esi, RV_T2; mov edx, RV_ZERO; mov ecx, 12; call rv_emit_b_short
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; xor r8d, r8d; call rv_i
+    mov edi, 0x00008067; call rv_emit32
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T0; mov ecx, RV_T0; mov r8d, 1; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T1; mov ecx, RV_T1; mov r8d, 1; call rv_i
+    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+
+    # Advance both cursors until t0 reaches NUL. Now a0 points at the tail.
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T2; mov ecx, RV_T0; xor r8d, r8d; call rv_i
+    mov edi, 0; mov esi, RV_T2; mov edx, RV_ZERO; mov ecx, 16; call rv_emit_b_short
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T0; mov ecx, RV_T0; mov r8d, 1; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 1; call rv_i
+    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+
+.Lrv_affix_compare:
+    # startsWith enters here. An empty pattern succeeds before reading text.
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T1; mov ecx, RV_A1; xor r8d, r8d; call rv_i
+    mov edi, 0; mov esi, RV_T1; mov edx, RV_ZERO; mov ecx, 24; call rv_emit_b_short
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T0; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, 1; mov esi, RV_T0; mov edx, RV_T1; mov ecx, 16; call rv_emit_b_short
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 1; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A1; mov r8d, 1; call rv_i
+    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    mov edi, 0x13; mov esi, 3; mov edx, RV_A0; mov ecx, RV_T1; mov r8d, 1; call rv_i # seqz a0, t1
+    mov edi, 0x00008067; call rv_emit32
+    pop r13
+    ret
+
 # --- RV64 Runtime Helpers (Linux RV64 ecall syscalls: write=64, exit_group=94, clock_gettime=113) ---
 rv_emit_runtime_helpers:
     push rbp; mov rbp, rsp
@@ -2636,6 +2697,10 @@ rv_emit_runtime_helpers:
 1:  bts rbx, HELPER_STR_ALLOC
 2:  mov qword ptr [rip + g_used_helpers], rbx
 
+    test ebx, HBIT_STR_STARTS | HBIT_STR_ENDS
+    jz 1f
+    call riscv_emit_str_affixes
+1:
     # HELPER_PRINT_STR(a0=cstr)
     bt rbx, HELPER_PRINT_STR; jnc .Lrvh_nl
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_STR * 8], rax
