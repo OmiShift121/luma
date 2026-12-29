@@ -75,7 +75,8 @@ The current `linux-kernel` target emits an x86-64 relocatable ELF object. A Linu
 The command names and flags in these tasks are proposals. Check [the CLI reference](docs/ai/parts/cli.md) for commands available today.
 
 - [ ] Keep standalone Linux builds independent of libc. Add optional glibc and musl selection, static and dynamic linking, target toolchains and sysroots. Test clean glibc and musl environments and report missing or incompatible dependencies.
-- [ ] Add multi-target builds with separate output directories and a command that lists target capabilities. Track compilation and actual execution separately. Run Healthcheck across all 12 desktop targets, starting with the missing `startsWith` operation on smaller backends.
+- [x] [Cross-build Healthcheck](examples/healthcheck/README.md#cross-build-the-command) into separate directories for six 64-bit Linux, Windows and macOS targets. Check executable headers separately from runtime tests.
+- [ ] Generalize multi-target builds in the compiler and list target capabilities. Test Windows ARM64 execution. Bring Healthcheck to the six smaller backends, starting with `startsWith` and `fs.isFile`.
 - [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. Provide an optional tool for generating reviewable C header bindings.
 - [ ] Bring threads, synchronization and portable network polling to macOS and Windows. Test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track full compiler support separately from the self-hosted subset.
 - [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.

@@ -41,6 +41,36 @@ backlog  max-bytes  ok  observed=0 threshold=1048576
 1 of 4 failed
 ```
 
+## Cross-build the command
+
+On Linux x86-64, run the following from `examples/healthcheck` with the full
+compiler on your PATH. Python 3 runs the build and checks the executable
+format and CPU identifier.
+
+```sh
+python3 build_targets.py
+./build/targets/linux-x86_64/healthcheck --check sample.conf
+qemu-aarch64 ./build/targets/linux-arm64/healthcheck --check sample.conf
+```
+
+Each of the six builds has its own directory under `build/targets`. The Linux
+compiler calls its x86-64 target `x86_64`. The other directory names match
+the target flags. Pass `--luma PATH` to choose a compiler or `--output DIR`
+to change the destination. Each successful build replaces its previous
+executable after the header check.
+
+| OS | x86-64 directory | ARM64 directory | How to test the one-shot command |
+| --- | --- | --- | --- |
+| Linux | `linux-x86_64` | `linux-arm64` | Linux host and QEMU user mode |
+| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 runner. ARM64 gets a header check only. |
+| macOS | `macos-x86_64` | `macos-arm64` | Apple Silicon runner with Rosetta for x86-64 |
+
+The build script checks headers without executing the programs. Run
+`python3 tests/integration.py --luma /path/to/luma` on a target host to
+test one-shot checks in four build modes. The continuous watcher and
+HTTP example are tested on Linux. The optional SQLite sampler has its
+own Linux x86-64 build.
+
 ## Configure checks
 
 Write one check per line in the form `name kind argument path`. Use spaces or
