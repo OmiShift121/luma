@@ -91,8 +91,11 @@ For a shift by 1 through 31 bits, the x86-64 compiler can now test
 whether the result is zero with one unsigned comparison. With the same
 Luma source and 100 shuffled rounds on CPU 10, median times dropped from
 3.518 to 3.467 ms on the first input and from 3.520 to 3.455 ms on the
-second. The executable stayed at 7,155 bytes. The older `0aa48ff` build
-was still faster at 3.430 and 3.414 ms in those rounds.
+second. The executable stayed at 7,148 bytes in this test. The
+older `0aa48ff` build was still faster at 3.430 and 3.414 ms in those
+rounds. [Paired samples](shift.csv) compare `3c23244` and `fe473b8`
+with that earlier build. Each round also ran a loop alignment
+experiment, discarded because it slowed the ASCII workload.
 
 We repeated the [37-build comparison](recheck.csv) on CPU 9 with
 checked Luma `fe473b8`, using the same commands and toolchains as above.
