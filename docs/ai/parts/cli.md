@@ -51,6 +51,7 @@ Only the full compiler supports these commands. Use Git on PATH. For example, `l
 ## Project Mode (Cargo style)
 ```bash
 luma new <name>                      # Create default app project
+luma new <name> --template http      # Local HTTP server (full compiler on main)
 luma new <name> --template mbr       # Create 512-byte MBR project
 luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
@@ -118,6 +119,10 @@ processing any input. Each source file must be smaller than 2 MiB. If the
 formatted result reaches this limit, in-place formatting leaves the source
 unchanged. `--stdout` and `--stdin` can still print a larger result if it
 fits the output buffer. Size and I/O errors return exit code 1.
+
+The [HTTP template](../../human/guide/getting-started.md#start-a-local-http-server)
+records a pinned Git dependency without fetching it. Run `luma install` inside
+the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8080`.
 
 ## Info
 ```bash

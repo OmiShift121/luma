@@ -126,6 +126,22 @@ cd hello_app
 
 `luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
 
+### Start a local HTTP project
+
+With the full compiler built from `main` and Git on your path, run
+
+```sh
+luma new api --template http
+cd api
+luma install
+luma run
+```
+
+Open <http://127.0.0.1:8080/> or try `curl --data 'hello' http://127.0.0.1:8080/echo`.
+Edit the handler in `src/main.lm` to add a route. The server handles one local
+client at a time. The [getting started guide](docs/human/guide/getting-started.md#start-a-local-http-server)
+also covers starting with Luma 0.10.11.
+
 ### Use a local library
 
 The full compiler can install a library from a local directory. Changes to that library are picked up the next time you build.

@@ -17,6 +17,7 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.
 - The [Linux epoll example](../../examples/http_epoll/#pipeline-static-requests) can serve pipelined GETs for its two static routes. Watcher reports still read the file for each request.
 - The [HTTP worker example](../../examples/http_fast/main.lm) shares a listener across processes. Tests cover `os.fork()` and pipelined responses on Linux x86_64 and ARM64.
+- The [HTTP project template](../human/guide/getting-started.md#start-a-local-http-server) creates a loopback server with three routes and a pinned dependency.
 - The comparison suite measures matched HTTP workers and a checked CSV summary. Track single-core performance and peak memory separately from parallel throughput.
 
 ### Remaining work

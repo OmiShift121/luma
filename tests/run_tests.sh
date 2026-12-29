@@ -142,6 +142,11 @@ if python3 "$ROOT/tests/cli/git_packages.py" "$LUMA"; then
 else
     fail "Git package workflow"
 fi
+if python3 "$ROOT/tests/cli/http_template.py" "$LUMA"; then
+    ok "Create a local HTTP project offline with a pinned dependency"
+else
+    fail "HTTP project template"
+fi
 if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
     ok "native linking, library output and test targets"
 else
