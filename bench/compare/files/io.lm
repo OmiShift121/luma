@@ -41,6 +41,17 @@ function main() {
                 const s = fs.readFile("text")?;
                 total += sample(s, size);
             }
+        } else if (op == "buffered-text") {
+            // Same ASCII fixture and size + 1 byte capacity as the C and Rust controls.
+            let buf = Vec<u8>.new();
+            for (const i of 0..size) { buf.push(0); }
+            buf.push(0);
+            start();
+            for (const i of 0..count) {
+                const n = fs.readBytes("text", buf);
+                assert(n == size);
+                total += n + (buf[0] as i64) + (buf[n / 2] as i64) + (buf[n - 1] as i64);
+            }
         } else if (op == "write-text") {
             const a = fs.readFile("text")?;
             const b = fs.readFile("other")?;

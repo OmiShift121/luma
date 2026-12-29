@@ -54,6 +54,29 @@ fn main() -> io::Result<()> {
                 total += sample(&fs::read("bytes")?, size);
             }
         }
+        "aligned-text" | "aligned-bytes" => {
+            // Byte-oriented control with the same alignment and length check as C.
+            let text = op == "aligned-text";
+            let path = if text { "text" } else { "bytes" };
+            let mut storage = vec![0u8; size + 64];
+            let offset = storage.as_ptr().align_offset(64);
+            let buf = &mut storage[offset..offset + size + usize::from(text)];
+            if !text {
+                File::open(path)?.read_exact(buf)?;
+            }
+            start();
+            for _ in 0..count {
+                let mut file = File::open(path)?;
+                if text {
+                    let n = file.read(buf)?;
+                    assert!(n <= size);
+                    file.read_exact(&mut buf[n..size])?;
+                } else {
+                    file.read_exact(buf)?;
+                }
+                total += sample(&buf[..size], size);
+            }
+        }
         "read-bytes" => {
             let mut buf = vec![0; size];
             File::open("bytes")?.read_exact(&mut buf)?;
