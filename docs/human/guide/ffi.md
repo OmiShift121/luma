@@ -71,6 +71,13 @@ cc app.o -o app
 
 ## Exporting Luma Functions to C
 
+Use `export function` to share a function between Luma files. When the
+compiler links an executable or a shared library, these names stay local
+to the object. A package can define `close` without replacing the system
+function. Use `export "C" function` for symbols that native code needs
+to call. Direct `--obj` and `--target linux-kernel` output also keeps
+plain exports from the entry file global for assembly callers.
+
 ```ts
 export "C" function lumaAdd(a: i64, b: i64): i64 {
     return a + b;

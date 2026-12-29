@@ -19,7 +19,8 @@ m_is_run:       .quad 0
 g_run_argv:     .quad 0      # borrowed tail of m_argv, starting with the source path
 m_out_file:     .quad 0
 m_link_count:   .quad 0
-m_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
+.global g_native_link
+g_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
 m_link_args:    .space LINK_ARG_CAP * 8
 m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
 m_tmp_obj_path: .space 128
@@ -255,7 +256,7 @@ luma_entry:
     mov rdi, r12
     call resolve_output
     call check_build_output
-    cmp qword ptr [rip + m_native_link], 0
+    cmp qword ptr [rip + g_native_link], 0
     je .Lcb_direct
     call link_with_cc
     test eax, eax
@@ -1151,7 +1152,7 @@ sema_and_opt_worker:
     jnz .Lsow_done
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
-    cmp qword ptr [rip + m_native_link], 0
+    cmp qword ptr [rip + g_native_link], 0
     je .Lsow_opt
     cmp qword ptr [rip + g_target], TARGET_X86_64
     jne .Lsow_bad_link
@@ -1186,7 +1187,7 @@ compile_pipeline:
     je 1f
     cmp qword ptr [rip + m_link_count], 0
     je 1f
-    mov qword ptr [rip + m_native_link], 1
+    mov qword ptr [rip + g_native_link], 1
 1:
     call run_frontend_and_sema
     test eax, eax
@@ -1194,7 +1195,7 @@ compile_pipeline:
     call backend_emit_for_target
     test rax, rax
     jnz .Lcp_err
-    cmp qword ptr [rip + m_native_link], 0
+    cmp qword ptr [rip + g_native_link], 0
     je 2f
     mov qword ptr [rip + g_target], TARGET_X86_64
 2:
@@ -1230,7 +1231,7 @@ do_run_mode:
     mov rax, qword ptr [rip + g_run_argv]
     mov rcx, qword ptr [rip + m_in_file]
     mov qword ptr [rax], rcx
-    cmp qword ptr [rip + m_native_link], 0
+    cmp qword ptr [rip + g_native_link], 0
     jne .Ldrm_linked
     mov rdi, qword ptr [rip + g_out_buf]
     mov rsi, qword ptr [rip + g_out_len]

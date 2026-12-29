@@ -19,6 +19,13 @@ for types, buffers and limitations.
 
 ## Linux x86_64
 
+Use `export function` to share a function between Luma files. When the
+compiler links an executable or a shared library, these names stay local
+to the object. A package can define `close` without replacing the system
+function. Use `export "C" function` for symbols that native code needs
+to call. Direct `--obj` and `--target linux-kernel` output also keeps
+plain exports from the entry file global for assembly callers.
+
 Implemented for Linux `x86_64` via relocatable ELF64 `.o` output (`luma build --obj` / `-c` or `--target linux-kernel`), native shared library emission (`luma build --lib` -> `.so`), CLI linking (`-l<lib>` / `-L<dir>` / `--link <file>`), and declarative `[dependencies.native]` in `luma.toml`:
 
 - Foreign functions: `extern "C" function name(a: T, ...): R;` (up to 16 mixed int/float System V AMD64 ABI args in `rdi..r9`, `xmm0..xmm7`, and stack overflow, `al = xmm_count`, `xmm0` float return, narrow integer sign/zero extension). Must be called inside `unsafe { ... }`.

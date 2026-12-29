@@ -2562,6 +2562,12 @@ else
     fail "Map/Set diagnostics or cross-compile failed"
 fi
 
+if python3 "$ROOT/tests/ffi/visibility.py" "$LUMA"; then
+    ok "Luma module exports cannot replace libc functions in native links"
+else
+    fail "ELF symbol visibility"
+fi
+
 # Native shared library emission: luma build --lib (.so) verified live from Python ctypes
 if command -v cc >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
     cat > "$TMP/shared_lib.lm" <<'EOF'

@@ -32,14 +32,26 @@ eo_first_glob:  .quad 0
 
 SEC_TEXT
 
-# eo_is_main(rdi=FnSym*) -> eax (1 if name == "main", else 0)
-eo_is_main:
+# eo_is_global(rdi=defined FnSym*) -> eax. Imported Luma API names such as
+# close must not interpose on libc. Only explicit C exports cross module
+# boundaries in the ELF namespace. Direct object output also keeps the
+# entry file's plain exports for assembly and freestanding callers.
+eo_is_global:
+    test dword ptr [rdi + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jnz 2f
+    cmp byte ptr [rdi + FN_OFF_MOD], 0
+    jne 1f
+    cmp qword ptr [rip + g_native_link], 0
+    jne 3f
+    test dword ptr [rdi + FN_OFF_FLAGS], FLAG_EXPORT
+    jnz 2f
+3:
     cmp dword ptr [rdi + FN_OFF_NAME_LEN], 4
     jne 1f
     mov rax, qword ptr [rdi + FN_OFF_NAME_PTR]
     cmp dword ptr [rax], 0x6E69616D     # "main" little-endian
     jne 1f
-    mov eax, 1
+2:  mov eax, 1
     ret
 1:  xor eax, eax
     ret
@@ -151,15 +163,15 @@ elf64_obj_emit:
 
     mov r15d, 4                         # next sym_idx
 
-    # Pass A: STB_LOCAL defined functions (not extern, not export, not "main")
+    # Pass A: STB_LOCAL defined functions
     xor ebx, ebx
 .Leo_sa_loop:
     cmp rbx, qword ptr [rip + g_fn_count]
     jae .Leo_sb_start
     mov r13, rbx; shl r13, FN_SHIFT; add r13, qword ptr [rip + g_fns]
-    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_EXPORT
+    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN
     jnz .Leo_sa_next
-    mov rdi, r13; call eo_is_main
+    mov rdi, r13; call eo_is_global
     test eax, eax
     jnz .Leo_sa_next
     mov rdi, qword ptr [r13 + FN_OFF_NAME_PTR]
@@ -180,7 +192,7 @@ elf64_obj_emit:
     # First global symbol index goes into .symtab sh_info
     mov qword ptr [rip + eo_first_glob], r15
 
-    # Pass B: STB_GLOBAL defined functions (export fn or main)
+    # Pass B: STB_GLOBAL defined functions
     xor ebx, ebx
 .Leo_sb_loop:
     cmp rbx, qword ptr [rip + g_fn_count]
@@ -188,12 +200,9 @@ elf64_obj_emit:
     mov r13, rbx; shl r13, FN_SHIFT; add r13, qword ptr [rip + g_fns]
     test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN
     jnz .Leo_sb_next
-    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXPORT
-    jnz .Leo_sb_emit
-    mov rdi, r13; call eo_is_main
+    mov rdi, r13; call eo_is_global
     test eax, eax
     jz .Leo_sb_next
-.Leo_sb_emit:
     mov rdi, qword ptr [r13 + FN_OFF_NAME_PTR]
     mov esi, dword ptr [r13 + FN_OFF_NAME_LEN]
     call eo_add_str

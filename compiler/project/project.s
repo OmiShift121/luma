@@ -695,7 +695,7 @@ g_manifest_path: .asciz "luma.toml"
 .Ltest_body:    .asciz "@test\nfunction test_basic() {\n    const expected = 42;\n    assert(expected == 20 + 22);\n}\n"
 
 .Lsrc_app:      .asciz "// Safe & fast Luma application (multi-core enabled by default)\nfunction add(a: i64, b: i64): i64 {\n    return a + b;\n}\n\nfunction main() {\n    const result = add(20, 22);\n    println(\"Hello from Luma!\");\n    println(result);\n}\n"
-.Lsrc_lib:      .asciz "// Luma library template (C ABI exportable)\nexport function lumaAdd(a: i64, b: i64): i64 {\n    return a + b;\n}\n\nfunction main() {\n    println(lumaAdd(10, 32));\n}\n"
+.Lsrc_lib:      .asciz "// Luma library template (C ABI exportable)\nexport \"C\" function lumaAdd(a: i64, b: i64): i64 {\n    return a + b;\n}\n\nfunction main() {\n    println(lumaAdd(10, 32));\n}\n"
 .Lsrc_mbr:      .asciz "@target(\"mbr\")\n@singleCore\n\n// 512-byte 16-bit Real Mode BIOS Master Boot Record\nfunction main() {\n    println(\"Booted Luma MBR!\");\n}\n"
 .Lsrc_uefi:     .asciz "@target(\"uefi\")\n@singleCore\n\n// UEFI PE32+ Application Skeleton\nfunction main() {\n    println(\"Hello UEFI from Luma!\");\n}\n"
 .Lsrc_kernel:   .asciz "@target(\"linux-kernel\")\n@singleCore\n\n// Freestanding OS / Linux Kernel Module Skeleton\nfunction main() {\n    const ok = 1;\n}\n"

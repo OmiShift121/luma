@@ -52,7 +52,7 @@ def check_new(compiler, root, failures):
     source = lib / "src/main.lm"
     if (result.returncode or not manifest.is_file() or not source.is_file()
             or 'name = "demo_lib"' not in manifest.read_text().splitlines()
-            or "export function" not in source.read_text()):
+            or 'export "C" function lumaAdd(' not in source.read_text()):
         failures.append(f"Invalid nested library project: {result.stdout}")
     if lib.is_dir():
         result = invoke(lib, "build")

@@ -164,7 +164,7 @@ function fib(n: i64): i64 {
 - `function` is the primary keyword (`fn` is also accepted as a transition alias).
 - At most 6 argument registers for Luma functions (a slice uses two, `E0304` otherwise); `extern "C"` declarations support up to 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
-- Functions are private to their file; `export function` lets other files `import` them (see [modules.md](modules.md)), and `export "C" function` / `export function` emits `STB_GLOBAL` symbols when building `.o` with `--obj` or `--target linux-kernel`.
+- Functions are private to their file. Use `export function` for [Luma imports](modules.md) and `export "C" function` for a [native symbol](ffi.md#linux-x86_64). Plain exports in the entry file also remain global in direct `--obj` and `--target linux-kernel` output.
 - **Not supported:** default parameters.
 - **Supported in v0.10.10:**
   - **Aggregate collections & optionals (x86_64 & ARM64):** `Vec<Struct>`, `Vec<Enum>`, `Vec<(T) => R>`, `Vec<T?>`, `Vec<Result<T, E>>` (with `v[i].field = ...`, `v.push()`, `v.pop(): T?`, `for (const p of v)`, and combinators `.map`/`.filter`/`.reduce`/`.find`); aggregate optionals `Struct?`, `Enum?`, `((T) => R)?` with narrowing, `??`, `.unwrapOr()`, `.map()`, and struct fields (`pos: Point?`). Nested owned heap containers (`Vec<Vec<T>>`) and direct self-recursive struct optionals (`struct Node { next: Node?; }`) are rejected at compile time.
