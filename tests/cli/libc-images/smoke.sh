@@ -18,7 +18,7 @@ fail_link() {
     msg="$1"; shift
     rm -f unexpected
     status=0
-    ./luma build example.lm --release "$@" -o unexpected >diagnostic 2>&1 || status=$?
+    "${test_compiler:-./luma}" build example.lm --release "$@" -o unexpected >diagnostic 2>&1 || status=$?
     echo "expected rejection ($*, exit $status)"
     cat diagnostic
     test "$status" -eq 1 && test ! -e unexpected || exit 1
@@ -39,6 +39,15 @@ check_pair() {
     echo "PASS $libc, correct loader for dynamic, no INTERP for static, both printed 6"
 }
 if [ "${1:-}" = bare ]; then
+    if [ -x ./release-luma ]; then
+        ./release-luma --version
+        echo 'println(21 * 2);' >standalone.lm
+        ./release-luma build standalone.lm --release -o standalone
+        test "$(./standalone)" = 42
+        # The release uses -lc to request a native link through cc.
+        test_compiler=./release-luma fail_link 'native linker (cc) failed' -lc
+        echo 'PASS release, standalone printed 42 and native linking failed without cc'
+    fi
     fail_link 'native linker (cc) failed' --libc glibc
     fail_link 'musl-gcc' --libc musl
     exit
@@ -63,6 +72,16 @@ else
     cc -c glibc-only.c -o glibc-only.o
     ./luma build example.lm --release --libc glibc --link glibc-only.o -o compatible
     test "$(./compatible)" = 6
+fi
+if [ -x ./release-luma ]; then
+    ./release-luma build example.lm --release -lc -o release-native
+    readelf -Wl release-native >headers
+    case "$LUMA_TEST_IMAGE" in
+        debian) grep -F 'ld-linux-x86-64' headers ;;
+        alpine) grep -F 'ld-musl-x86_64' headers ;;
+    esac
+    test "$(./release-native)" = 6
+    echo 'PASS release, native build via cc printed 6'
 fi
 check_pair musl ld-musl-x86_64
 fail_link gnu_get_libc_version --libc musl --link glibc-only.o

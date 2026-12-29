@@ -4,6 +4,11 @@ You can run a single `.lm` file or create a project with a build configuration a
 
 ## 1. Build the compiler
 
+To try the released compiler without building it, follow the
+[download instructions](../../../tools/toolchain/). They verify the
+release against the checksums in this checkout. For the latest features
+and the `./build/luma` commands below, build from source.
+
 Build requirements depend on your system.
 
 - **Linux x86_64** requires Make and GNU binutils (`as` and `ld`).
