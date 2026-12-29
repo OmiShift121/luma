@@ -4,7 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.10.10 reclaims temporary strings in eligible nested loops. The [Healthcheck example](../../examples/healthcheck/README.md#watch-a-worker-on-linux) uses this in a long-running process. The next [Linux service milestone](../../TODO.md#a-linux-service) covers a local endpoint, history and longer load tests.
+Luma 0.10.11 keeps package imports separate from native symbols when linking Linux x86-64 programs. [Healthcheck](../../examples/healthcheck/) publishes a local HTTP report and can archive samples in SQLite. The next [Linux service milestone](../../TODO.md#a-linux-service) covers blocked I/O and longer load tests.
 
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
@@ -114,7 +114,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.10)
+## 2. Status (as of v0.10.11)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -180,7 +180,8 @@ flowchart LR
     P --> Q["v0.10.8 Pinned Git dependencies and lockfiles (done)"]
     Q --> R["v0.10.9 Library catalog, tags and branches (done)"]
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
-    S --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    S --> T["v0.10.11 Native symbol visibility (done)"]
+    T --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -206,6 +207,7 @@ flowchart LR
 | **[v0.10.7 HTTP health checks and vector arguments](../releases/v0.10.7.md)** released | Earlier replies for ready requests, shared TCP close handling and correct vector lengths in x86_64 calls |
 | **[v0.10.9 Package selection](../releases/v0.10.9.md)** | Catalog names, exact versions, Git tags and branches resolve to pinned commits |
 | **[v0.10.10 Temporary strings](../releases/v0.10.10.md)** | Nested loop cleanup, scalar helpers and continuous Healthcheck monitoring |
+| **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
 | **[v0.10.8 Git packages](../releases/v0.10.8.md)** | Pinned commits, package directories, lockfiles and offline verification |
 
 ## 4. Target architectures

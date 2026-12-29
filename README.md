@@ -2,7 +2,7 @@
 
 Luma is a systems programming language with TypeScript-style syntax. It compiles to native code for Linux, macOS and Windows. You can also use it to build firmware and BIOS boot sectors.
 
-Luma uses the 2026 edition. See the [0.10.10 release](https://github.com/luma-lang/luma/releases/tag/v0.10.10) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
+Luma uses the 2026 edition. See the [0.10.11 release](https://github.com/luma-lang/luma/releases/tag/v0.10.11) for downloads and the [roadmap](docs/architecture/roadmap.md) for planned changes.
 
 The [website](https://luma.mindhas403.dev) has its own [source repository](https://github.com/luma-lang/website). The [language reference](docs/ai/) lives here.
 
@@ -140,7 +140,7 @@ The SQLite example requires Linux x86-64 and a system SQLite library. Follow the
 - [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback.
 - [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and follow the page allocator and timer interrupt handler.
 
-## Current status (v0.10.10)
+## Current status (v0.10.11)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -173,6 +173,11 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
+
+### Changes in 0.10.11
+
+- Rebuild Linux x86-64 applications that link native libraries. Imported Luma functions such as `close` can no longer replace libc functions by accident. See the [migration notes](docs/releases/v0.10.11.md) for exporting a native API.
+- Serve a [health report](examples/healthcheck/README.md#serve-a-health-report) over loopback HTTP, save samples in [SQLite](examples/healthcheck/history/) or follow the [QEMU kernel](examples/mini_os/) as it allocates pages and handles timer interrupts.
 
 ### Changes in 0.10.10
 
