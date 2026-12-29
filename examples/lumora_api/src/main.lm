@@ -1,29 +1,14 @@
-// Express-style REST API built with Lumora (native HTTP/1.1 + HTTP/2 in Luma)
+// Express.js-compatible REST API built with Lumora
+// Native HTTP/1.1 + HTTP/2 (h2c) + HTTP/3 (QUIC/QPACK) in Luma
+//
+// Usage:
+//   PORT=3000 ./lumora_api
+//   PORT=3000 ./lumora_api --cores 4      # or -j 4 / WORKERS=4
 import * as os from "os";
 import {
-    lumora, json, jsonObj, jsonMsg, envInt
+    lumora, router, json, urlencoded, helmet, rateLimit,
+    cookieOptions, jsonObj, jsonMsg, envInt, envStr
 } from "lumora";
-
-function parseCoresArg(fallback: i64): i64 {
-    const argc = os.argc();
-    let i = 1;
-    while (i + 1 < argc) {
-        const flag = os.argStr(i);
-        if (flag == "--cores" || flag == "--multi-core" || flag == "-j") {
-            const raw = os.argStr(i + 1);
-            let val = 0;
-            let ok = raw.len() > 0;
-            for (const k of 0..raw.len()) {
-                const c = raw[k] as i64;
-                if (c < 48 || c > 57) { ok = false; break; }
-                val = val * 10 + (c - 48);
-            }
-            if (ok && val >= 1 && val <= 256) { return val; }
-        }
-        i += 1;
-    }
-    return fallback;
-}
 
 struct User {
     id: i64,
@@ -39,34 +24,134 @@ struct User {
     }
 }
 
+function parseWorkers(fallback: i64): i64 {
+    let w = fallback;
+    const argc = os.argc();
+    let i = 1;
+    while (i < argc) {
+        const a = os.argStr(i);
+        if ((a == "--cores" || a == "-j") && i + 1 < argc) {
+            const parsed = i64.parse(os.argStr(i + 1));
+            switch (parsed) {
+                case ok(v): { if (v >= 1 && v <= 256) { w = v; } }
+                case err(_): {}
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    return w;
+}
+
 function main() {
     // Initialize Lumora app
     let app = lumora();
     const PORT = envInt("PORT", 3000);
-    const workers = parseCoresArg(envInt("WORKERS", 1));
-    app.workers(workers);
+    const WORKERS = parseWorkers(envInt("WORKERS", 1));
+    app.workers(WORKERS);
 
-    // Middleware
+    // Express-style app settings
+    app.set("env", envStr("NODE_ENV", "production"));
+    app.enable("trust proxy");
+    app.disable("x-powered-by");
+
+    // Global zero-overhead body parsers (0 allocations on GET requests)
     app.use(json());
+    app.use(urlencoded());
 
-    // In-memory database
+    // Path-scoped Express middlewares (zero-alloc prefix matching)
+    app.usePath("/api/info", helmet());
+    app.usePath("/api/info", (req, res, next) => {
+        res.locals.set("service", "lumora_api");
+        next.call();
+    });
+    app.usePath("/api/limited", rateLimit(5, 60000));
+
+    // In-memory indexed database
     const users = app.collection("users");
     app.seed("users", User { id: 1, username: "user1", email: "user1@example.com" }.toJson());
     app.seed("users", User { id: 2, username: "user2", email: "user2@example.com" }.toJson());
 
-    // Routes (zero-copy direct response helpers backed by indexed in-memory DB)
-    app.get("/api/users", (req, res) => {
+    // Static routes registered before dynamic routes -> compiled into O(1) static hash table
+    app.get("/health", (req, res) => {
+        res.json(`{"status":"ok"}`);
+    });
+
+    // Request metadata + res.locals + helmet() + Cache-Control / Vary demo
+    const appEnv = app.getSetting("env") ?? "production";
+    app.get("/api/info", (req, res) => {
+        res.vary("Accept-Encoding")
+           .cacheControl("no-cache")
+           .json(jsonObj()
+               .str("service", res.locals.str("service"))
+               .str("env", appEnv)
+               .str("ip", req.ip())
+               .str("hostname", req.hostname())
+               .str("protocol", req.protocol())
+               .str("httpVersion", req.httpVersion())
+               .bool("xhr", req.xhr())
+               .bool("acceptsJson", req.accepts("json"))
+               .build());
+    });
+
+    // Cookie read/write demo
+    app.get("/api/session", (req, res) => {
+        let opts = cookieOptions();
+        opts.maxAge = 3600;
+        opts.httpOnly = true;
+        opts.sameSite = "Lax";
+        res.cookieOpts("lumora_sid", "active", opts)
+           .json(jsonObj()
+               .str("previous", req.cookies.str("lumora_sid"))
+               .bool("hadCookie", req.cookies.has("lumora_sid"))
+               .build());
+    });
+
+    app.delete("/api/session", (req, res) => {
+        res.clearCookie("lumora_sid")
+           .json(jsonMsg("Session cleared"));
+    });
+
+    // Form URL-encoded POST demo (application/x-www-form-urlencoded)
+    app.post("/api/contact", (req, res) => {
+        const name = req.form.str("name");
+        const message = req.form.str("message");
+        if (name == "" || message == "") {
+            res.status(400).json(jsonMsg("name and message are required"));
+            return;
+        }
+        res.status(201).json(jsonObj()
+            .str("name", name)
+            .str("message", message)
+            .bool("parsed", req.form.isParsed())
+            .build());
+    });
+
+    // Rate-limited endpoint demo (5 reqs / 60s -> 429 Too Many Requests)
+    app.get("/api/limited", (req, res) => {
+        res.json(jsonMsg("within rate limit"));
+    });
+
+    // 301 Redirect demo
+    app.get("/api/old-users", (req, res) => {
+        res.redirectStatus(301, "/api/users");
+    });
+
+    // Trigger error middleware demo route
+    app.get("/api/boom", (req, res) => {
+        res.throwError("Simulated internal error");
+    });
+
+    // Modular Express-style Router for /api/users
+    // Static routes ("/" GET & POST) compile straight into Lumora's O(1) static hash table!
+    let usersRouter = router();
+
+    usersRouter.get("/", (req, res) => {
         users.sendJsonArray(res);
     });
 
-    app.get("/api/users/:id", (req, res) => {
-        const id = req.params.int("id") ?? -1;
-        if (!users.sendByInt(res, "id", id)) {
-            res.status(404).json(jsonMsg("User not found"));
-        }
-    });
-
-    app.post("/api/users", (req, res) => {
+    usersRouter.post("/", (req, res) => {
         const username = req.body.str("username") ?? "";
         const email = req.body.str("email") ?? "";
 
@@ -86,10 +171,39 @@ function main() {
         res.status(201).json(encoded);
     });
 
-    // Trigger error middleware demo route
-    app.get("/api/boom", (req, res) => {
-        res.throwError("Simulated internal error");
+    usersRouter.get("/:id", (req, res) => {
+        const id = req.params.int("id") ?? -1;
+        if (!users.sendByInt(res, "id", id)) {
+            res.status(404).json(jsonMsg("User not found"));
+        }
     });
+
+    usersRouter.put("/:id", (req, res) => {
+        const id = req.params.int("id") ?? -1;
+        const username = req.body.str("username") ?? "";
+        const email = req.body.str("email") ?? "";
+        if (username == "" || email == "") {
+            res.status(400).json(jsonMsg("Username and email are required"));
+            return;
+        }
+        const updated = User { id: id, username: username, email: email }.toJson();
+        if (!users.updateByInt("id", id, updated)) {
+            res.status(404).json(jsonMsg("User not found"));
+            return;
+        }
+        res.json(updated);
+    });
+
+    usersRouter.delete("/:id", (req, res) => {
+        const id = req.params.int("id") ?? -1;
+        if (!users.deleteByInt("id", id)) {
+            res.status(404).json(jsonMsg("User not found"));
+            return;
+        }
+        res.sendStatus(204);
+    });
+
+    app.useRouter("/api/users", usersRouter);
 
     // Error handling middleware
     app.useError((err, req, res, next) => {
@@ -101,8 +215,8 @@ function main() {
         res.status(500).json(jsonMsg("Something went wrong!"));
     });
 
-    // Start server
+    // Start server (HTTP/1.1 + HTTP/2 h2c + HTTP/3 on the same port)
     app.listen(PORT, () => {
-        println(`Server is running on http://localhost:${PORT} (${workers} workers)`);
+        println(`Server is running on http://localhost:${PORT} (${WORKERS} worker(s), H1/H2/H3)`);
     });
 }
