@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Luma Chat Demo
+Comment=Try four local channels with sample messages
+Exec=luma-chat
+TryExec=luma-chat
+Icon=internet-chat
+Terminal=false
+Categories=Network;Chat;

@@ -1,0 +1,8 @@
+function main() {
+    let data: u8[4] = [1, 2, 3, 255];
+    unsafe {
+        const total = sumBytes(addrOf(data[0]), 4);
+        assert(total == 261);
+        println(total);
+    }
+}

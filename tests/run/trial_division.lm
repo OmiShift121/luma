@@ -1,0 +1,56 @@
+// The square check short-circuits the remainder in both forms.
+function count(limit: i64): i64 {
+    let total = 0;
+    for (const n of 2..=limit) {
+        let d = 2;
+        while (d * d <= n && n % d != 0) { d += 1; }
+        if (d * d > n) { total += 1; }
+    }
+    return total;
+}
+
+function flipped(n: i64): bool {
+    let d = 2;
+    while (n >= d * d && 0 != n % d) { d += 1; }
+    if (n < d * d) { return true; }
+    return false;
+}
+
+function withBreak(n: i64): bool {
+    let d = 2;
+    while (d * d <= n) {
+        if (n % d == 0) { break; }
+        d += 1;
+    }
+    if (d * d > n) { return true; }
+    return false;
+}
+
+function observed(n: i64): i64 {
+    let d = 2;
+    while (d * d <= n && n % d != 0) { d += 1; }
+    if (d * d > n) { return 0; }
+    return d;
+}
+
+function opposite(n: i64): bool {
+    let d = 2;
+    while (d * d <= n && n % d == 0) { d += 1; }
+    if (d * d > n) { return true; }
+    return false;
+}
+
+function main() {
+    println(count(100000));
+    println(flipped(121));
+    println(flipped(127));
+    println(flipped(4294967291));
+    println(flipped(4294967297));
+    println(flipped(4294967311));
+    println(flipped(-17));
+    println(withBreak(169));
+    println(withBreak(173));
+    println(observed(323));
+    println(opposite(23));
+    println(opposite(4));
+}

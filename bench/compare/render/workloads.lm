@@ -1,0 +1,263 @@
+export "C" function generator(seed: i64, steps: i64): i64 {
+    let x = seed;
+    for (const i of 0..steps) {
+        x = (x * 1103515245 + 12345) & 0x7fffffff;
+    }
+    return x;
+}
+
+export "C" function primes(limit: i64): i64 {
+    let count = 0;
+    for (const n of 2..=limit) {
+        let d = 2;
+        while (d*d <= n && n%d != 0) { d += 1; }
+        if (d*d > n) { count += 1; }
+    }
+    return count;
+}
+
+export "C" function jump(seed: i64, steps: i64): i64 {
+    let x = seed;
+    let remaining = steps;
+    let a = 1103515245;
+    let b = 12345;
+    while (remaining > 0) {
+        if ((remaining & 1) != 0) { x = (a * x + b) & 0x7fffffff; }
+        b = ((a + 1) * b) & 0x7fffffff;
+        a = (a * a) & 0x7fffffff;
+        remaining = remaining >> 1;
+    }
+    return x;
+}
+
+export "C" function wheel(limit: i64): i64 {
+    let count = 0;
+    for (const i of 2..=limit) {
+        const n = i as u32;
+        if (n < 11) {
+            if (n == 2 || n == 3 || n == 5 || n == 7) { count += 1; }
+            continue;
+        }
+        if (n % 2 == 0 || n % 3 == 0 || n % 5 == 0 || n % 7 == 0) { continue; }
+        let d: u32 = 11;
+        while (d*d <= n && n % d != 0 && n % (d+2) != 0) { d += 6; }
+        if (d*d > n) { count += 1; }
+    }
+    return count;
+}
+
+// Each rotated axis is three i64s. Intersect each camera ray with the
+// near plane, retaining the denominator for exact integer edge tests.
+unsafe fn dotRay(axis: i64, x: i64, y: i64): i64 {
+    return memRead(axis)*(2*x-39) + memRead(axis+8)*(2*y-39) + memRead(axis+16)*108;
+}
+
+export "C" function draw_rays(pixels: i64, axes: i64) {
+    unsafe {
+        for (const face of 0..3) {
+            const a = axes + 24*face;
+            const b = axes + 24*((face+1)%3);
+            const c = axes + 24*((face+2)%3);
+            const h = 5*memRead(a+16) - 1024;
+            if (h <= 0) { continue; }
+            for (const y of 0..40) {
+                for (const x of 0..40) {
+                    const d = dotRay(a, x, y);
+                    if (d <= 0) { continue; }
+                    let u = h*dotRay(b, x, y) - 5*memRead(b+16)*d;
+                    let v = h*dotRay(c, x, y) - 5*memRead(c+16)*d;
+                    if (u < 0) { u = -u; }
+                    if (v < 0) { v = -v; }
+                    let edge = u;
+                    if (v > edge) { edge = v; }
+                    if (edge <= 1024*d) {
+                        let shade = 1 + 3*face;
+                        if (edge > 870*d) { shade += 1; }
+                        if (edge > 956*d) { shade += 1; }
+                        memWrite8(pixels + y*40 + x, shade);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The caller clears a 40 by 40 byte frame and supplies three rotated
+// axes, each a triple of i64s with unit length 1024. Each visible face
+// consists of three nested squares. Paint the outer shade first, then
+// overwrite the interior. Every square intersects a row in one span.
+export "C" function draw_spans(pixels: i64, axes: i64) {
+    unsafe {
+        for (const face of 0..3) {
+            const a = axes + 24*face;
+            const b = axes + 24*((face + 1)%3);
+            const c = axes + 24*((face + 2)%3);
+            const az = memRead(a + 16);
+            const h = 5*az - 1024;
+            if (h <= 0) { continue; }
+
+            // At (x, y), the old ray test was max(abs(U), abs(V)) <= size*D.
+            // D, U and V are linear, with these steps per column and row.
+            const bz = memRead(b + 16);
+            const cz = memRead(c + 16);
+            const dx = 2*memRead(a);
+            const dy = 2*memRead(a + 8);
+            let ux = h*2*memRead(b) - 5*bz*dx;
+            let uy = h*2*memRead(b + 8) - 5*bz*dy;
+            let vx = h*2*memRead(c) - 5*cz*dx;
+            let vy = h*2*memRead(c + 8) - 5*cz*dy;
+
+            // At x=y=0 the ray is (-39,-39,108). Both x and y steps
+            // include a factor of two, so each division here is exact.
+            const startD = 108*az - 39*((dx + dy) >> 1);
+            let startU = -1024*108*bz - 39*((ux + uy) >> 1);
+            let startV = -1024*108*cz - 39*((vx + vy) >> 1);
+
+            // The four x coefficients are size*dx +/- ux and size*dx +/- vx.
+            // Flipping either texture axis or exchanging the axes leaves the
+            // square unchanged. Order them once for all three nested squares.
+            if (ux < 0) { ux = -ux; uy = -uy; startU = -startU; }
+            if (vx < 0) { vx = -vx; vy = -vy; startV = -startV; }
+            if (vx > ux) {
+                const col = ux; ux = vx; vx = col;
+                const line = uy; uy = vy; vy = line;
+                const origin = startU; startU = startV; startV = origin;
+            }
+
+            // Keep the orientation positive so the V+ edge meets the
+            // top vertex of the projected square and V- meets the bottom.
+            if (ux*vy < uy*vx) { vx = -vx; vy = -vy; startV = -startV; }
+            const base = 1 + 3*face;
+            let top = 0;
+            let bottom = 39;
+            for (let level = 2; level >= 0; level -= 1) {
+                let size = 870;
+                if (level == 2) { size = 1024; }
+                if (level == 1) { size = 956; }
+                const shade = base + level;
+                const fill = shade * 0x0101010101010101;
+
+                // Each plane requires x*X + y*Y + C >= 0. For a visible
+                // face, the largest X bounds the left end and the smallest
+                // bounds the right. Either middle edge can limit either end.
+                const sizeX = size*dx;
+                const sizeY = size*dy;
+                const sizeOrigin = size*startD;
+                const uPlusX = sizeX + ux;
+                const uPlusY = sizeY + uy;
+                const uPlusC = sizeOrigin + startU;
+                const vMinusX = sizeX - vx;
+                const vMinusY = sizeY - vy;
+                const vMinusC = sizeOrigin - startV;
+                const vPlusX = sizeX + vx;
+                const vPlusY = sizeY + vy;
+                const vPlusC = sizeOrigin + startV;
+                const uMinusX = sizeX - ux;
+                const uMinusY = sizeY - uy;
+                const uMinusC = sizeOrigin - startU;
+
+                // The extreme rows occur where a lower x bound
+                // meets an upper bound. U+ sets a lower bound and U- an upper one.
+                // Pair each V edge with the opposing U edge and eliminate x.
+                // Round the first row up and the last row down, then clip.
+                if (vPlusX > 0) {
+                    const den = vPlusX*uMinusY - uMinusX*vPlusY;
+                    top = (uMinusX*vPlusC - vPlusX*uMinusC + den - 1) / den;
+                } else {
+                    const den = uPlusX*vPlusY - vPlusX*uPlusY;
+                    top = (vPlusX*uPlusC - uPlusX*vPlusC + den - 1) / den;
+                }
+                if (vMinusX > 0) {
+                    bottom = (uMinusX*vMinusC - vMinusX*uMinusC) / (vMinusX*uMinusY - uMinusX*vMinusY);
+                } else {
+                    bottom = (vMinusX*uPlusC - uPlusX*vMinusC) / (uPlusX*vMinusY - vMinusX*uPlusY);
+                }
+                if (top < 0) { top = 0; }
+                if (bottom > 39) { bottom = 39; }
+                if (bottom < top) { break; }
+
+                // Step the four intercepts in Q31. The initial division
+                // and 39 increments lose less than 40 units in total.
+                // The bias of 41 restores exact integer boundaries. Since
+                // abs(X) <= 20971520, the nearest distinct fraction is
+                // at least 102 Q31 units away, so the floor cannot change.
+                // The largest coefficient shifted here is below 2^30
+                // before scaling. A horizontal edge has no x constraint.
+                const uPlusStep = (uPlusY << 31) / uPlusX;
+                let uPlus = (uPlusC << 31) / uPlusX + 41 + top*uPlusStep;
+                let vMinusStep = 0;
+                let vMinus = (39 << 31);
+                if (vMinusX != 0) {
+                    let den = vMinusX;
+                    if (den < 0) { den = -den; }
+                    vMinusStep = (vMinusY << 31) / den;
+                    vMinus = (vMinusC << 31) / den + 41 + top*vMinusStep;
+                }
+                let vPlusStep = 0;
+                let vPlus = (39 << 31);
+                if (vPlusX != 0) {
+                    let den = vPlusX;
+                    if (den < 0) { den = -den; }
+                    vPlusStep = (vPlusY << 31) / den;
+                    vPlus = (vPlusC << 31) / den + 41 + top*vPlusStep;
+                }
+                const uMinusStep = (uMinusY << 31) / (-uMinusX);
+                let uMinus = (uMinusC << 31) / (-uMinusX) + 41 + top*uMinusStep;
+
+                // lo is the negated lower bound. Keep both ends in Q31
+                // until the four constraints have been combined.
+                let row = pixels + top*40;
+                const stop = pixels + (bottom + 1)*40;
+                while (row < stop) {
+                    let lo = 0;
+                    let hi = (39 << 31);
+                    if (uPlus < lo) { lo = uPlus; }
+                    if (uMinus < hi) { hi = uMinus; }
+                    if (vMinusX > 0) {
+                        if (vMinus < lo) { lo = vMinus; }
+                    } else {
+                        if (vMinus < hi) { hi = vMinus; }
+                    }
+                    if (vPlusX > 0) {
+                        if (vPlus < lo) { lo = vPlus; }
+                    } else {
+                        if (vPlus < hi) { hi = vPlus; }
+                    }
+                    lo = lo >> 31;
+                    hi = hi >> 31;
+                    const width = lo + hi;
+                    if (width >= 0) {
+                        lo = row - lo;
+                        hi += row;
+
+                        // width is the last index minus the first. Overlap
+                        // the two end stores without crossing either edge.
+                        if (width >= 7) {
+                            memWrite(lo, fill);
+                            if (width >= 16) {
+                                memWrite(lo + 8, fill);
+                                memWrite(hi - 15, fill);
+                                if (width >= 32) { memWrite(lo + 16, fill); }
+                            }
+                            memWrite(hi - 7, fill);
+                        } else if (width >= 3) {
+                            memWrite32(lo, fill);
+                            memWrite32(hi - 3, fill);
+                        } else if (width >= 1) {
+                            memWrite16(lo, fill);
+                            memWrite16(hi - 1, fill);
+                        } else {
+                            memWrite8(lo, fill);
+                        }
+                    }
+                    // Move to the next row after using all four current bounds.
+                    uPlus += uPlusStep;
+                    uMinus += uMinusStep;
+                    vMinus += vMinusStep;
+                    vPlus += vPlusStep;
+                    row += 40;
+                }
+            }
+        }
+    }
+}

@@ -29,6 +29,14 @@ m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
 m_build_lib:    .quad 0
 m_build_obj:    .quad 0
+m_is_build:     .quad 0
+m_all_targets:  .quad 0
+m_package:      .quad 0
+m_archive_path: .space 512
+m_archive_dir:  .space 64
+m_archive_tmp:  .space 96
+m_libc:         .quad 0         # 0 default, 1 glibc, 2 musl
+m_static:       .quad 0
 
 SEC_TEXT
 
@@ -154,6 +162,26 @@ luma_entry:
     xor edi, edi
     call sys_exit
 
+.Lcmd_targets:
+    cmp r12, 3
+    jne .Ltargets_usage
+    mov rdi, qword ptr [r13 + 16]
+    lea rsi, [rip + .Lc_list]
+    call cstr_eq
+    test eax, eax
+    jz .Ltargets_usage
+    mov edi, STDOUT_FD
+    lea rsi, [rip + .Ltarget_list]
+    call write_cstr
+    xor edi, edi
+    call sys_exit
+.Ltargets_usage:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lhelp_targets]
+    call write_cstr
+    mov edi, 2
+    call sys_exit
+
 .Lcmd_version:
     call version_verbose_flag
     test eax, eax
@@ -241,17 +269,95 @@ luma_entry:
     lea rsi, [rip + .Lerr_new_usage]
     jmp .Lusage_error
 
+# Package only the executable produced by this invocation. Never scan
+# a project tree or include previous builds, .env files or dependencies.
+.Lcmd_package:
+.if HOST_DARWIN
+    jmp .Lpackage_host
+.elseif HOST_WIN64
+    jmp .Lpackage_host
+.else
+    mov qword ptr [rip + m_package], 1
+.endif
+
 # --- `luma build [flags] [file.lm]` ---
 .Lcmd_build:
+    mov qword ptr [rip + m_is_build], 1
     mov edi, 2
     call parse_common_flags
     mov r12, qword ptr [rip + m_in_file]    # NULL for a project build
     call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + m_package], 0
+    je .Lbuild_flags
+    mov qword ptr [rip + g_release], 1
+    mov rax, qword ptr [rip + m_out_file]
+    or rax, qword ptr [rip + m_build_lib]
+    or rax, qword ptr [rip + m_build_obj]
+    or rax, r12
+    jnz .Lpackage_invalid
+    # Require one portable filename. The full suffix is appended later.
+    lea rdi, [rip + g_proj_name]
+    cmp byte ptr [rdi], '.'; je .Lpackage_invalid
+    cmp byte ptr [rdi], '-'; je .Lpackage_invalid
+    cmp byte ptr [rdi], 0; je .Lpackage_invalid
+1:  movzx eax, byte ptr [rdi]
+    inc rdi
+    test al, al; jz .Lbuild_flags
+    cmp al, '-'; je 1b
+    cmp al, '_'; je 1b
+    cmp al, '.'; je 1b
+    lea edx, [rax - '0']
+    cmp edx, 9; jbe 1b
+    or al, 32
+    sub al, 'a'
+    cmp al, 25; jbe 1b
+    jmp .Lpackage_invalid
+.Lbuild_flags:
+    cmp qword ptr [rip + m_static], 0
+    je 1f
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Llibc_usage
+    cmp qword ptr [rip + m_link_count], 0
+    je 1f
+    mov rax, qword ptr [rip + m_link_count]
+    cmp rax, LINK_ARG_CAP
+    jae .Lpcf_too_many_links
+    lea rdi, [rip + m_link_args]
+    lea rsi, [rip + .Lcc_static]
+    mov qword ptr [rdi + rax * 8], rsi
+    inc qword ptr [rip + m_link_count]
+1:  mov rax, qword ptr [rip + m_libc]
+    or rax, qword ptr [rip + m_static]
+    jz 2f
+    cmp qword ptr [rip + m_cli_target], TARGET_OBJ
+    je .Llibc_usage
+2:  cmp qword ptr [rip + m_all_targets], 0
+    jne .Lbuild_desktops
+.Lbuild_one:
     call compile_pipeline
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + m_all_targets], 0
+    je 1f
+    mov rax, qword ptr [rip + m_cli_target]
+    cmp rax, qword ptr [rip + g_target]
+    jne .Lall_invalid
+1:
+    cmp qword ptr [rip + m_package], 0
+    je .Lbuild_resolve
+    cmp qword ptr [rip + g_native_link], 0
+    jne .Lbuild_resolve
+    lea rdi, [rip + .Ldesktop_targets]
+    mov rax, qword ptr [rip + g_target]
+1:  cmp qword ptr [rdi + 8], 0
+    je .Lpackage_invalid
+    cmp rax, qword ptr [rdi]
+    je .Lbuild_resolve
+    add rdi, 16
+    jmp 1b
+.Lbuild_resolve:
     # Resolve the final extension after processing any source @target.
     mov rdi, r12
     call resolve_output
@@ -261,8 +367,7 @@ luma_entry:
     call link_with_cc
     test eax, eax
     jnz .Lexit_fail
-    xor edi, edi
-    call sys_exit
+    jmp .Lcb_done
 
 .Lcb_direct:
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
@@ -318,8 +423,157 @@ luma_entry:
 .Lcb_sc_msg:
     mov edi, STDOUT_FD; lea rsi, [rip + .Lb_sc]; call write_cstr
 .Lcb_done:
+    cmp qword ptr [rip + m_package], 0
+    je .Lpackage_ok
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    # Stage a private archive on the destination filesystem. If tar or
+    # rename fails, leave any earlier package untouched.
+    lea rdi, [rip + m_archive_path]
+    mov rsi, qword ptr [rip + m_out_file]
+    lea rdx, [rip + .Lpkg_ext]
+    call cstr_concat
+    call sys_getpid
+    lea rdi, [rip + m_archive_dir]
+    lea rsi, [rip + .Lpkg_stage]
+    mov edx, .Lpkg_stage_end - .Lpkg_stage
+    push rax
+    call mem_copy
+    pop rax
+    lea rdi, [rip + m_archive_dir + (.Lpkg_stage_end - .Lpkg_stage)]
+    mov ecx, 10
+1:  xor edx, edx
+    div ecx
+    add dl, '0'
+    mov byte ptr [rdi], dl
+    inc rdi
+    test eax, eax
+    jnz 1b
+    mov byte ptr [rdi], 0
+    lea rdi, [rip + m_archive_dir]
+    mov esi, 0700
+    call sys_mkdir
+    test rax, rax; js .Lpackage_failed
+    lea rdi, [rip + m_archive_tmp]
+    lea rsi, [rip + m_archive_dir]
+    lea rdx, [rip + .Lpkg_tmp]
+    call cstr_concat
+    lea rdi, [rip + .Lpkg_argv]
+    call sys_spawn_tar
+    test eax, eax; jnz .Lpackage_cleanup
+    lea rdi, [rip + m_archive_tmp]
+    lea rsi, [rip + m_archive_path]
+    call sys_rename
+    test rax, rax; js .Lpackage_cleanup
+    call .Lpackage_rmdir
+    mov edi, STDOUT_FD; lea rsi, [rip + .Lpkg_ok]; call write_cstr
+    mov edi, STDOUT_FD; lea rsi, [rip + m_archive_path]; call write_cstr
+    mov edi, STDOUT_FD; lea rsi, [rip + .Ls_nl]; call write_cstr
+    jmp .Lpackage_ok
+.Lpackage_rmdir:
+    lea rdi, [rip + m_archive_dir]
+    mov eax, SYS_RMDIR
+    syscall
+    ret
+.Lpackage_cleanup:
+    lea rdi, [rip + m_archive_tmp]
+    call sys_unlink
+    call .Lpackage_rmdir
+.Lpackage_failed:
+    lea rsi, [rip + .Lerr_package]
+    jmp .Lall_error
+.endif
+.Lpackage_ok:
     xor edi, edi
     call sys_exit
+.Lpackage_invalid:
+    lea rsi, [rip + .Lerr_package_usage]
+    jmp .Lall_error
+.Lpackage_host:
+    lea rsi, [rip + .Lerr_package_host]
+    jmp .Lall_error
+
+# Each child inherits the parsed project and flags. Run the ordinary build
+# in isolation so backend state and output buffers never span two targets.
+.Lbuild_desktops:
+.if HOST_DARWIN
+    jmp .Lall_host
+.elseif HOST_WIN64
+    jmp .Lall_host
+.else
+    test r12, r12
+    jnz .Lall_invalid
+    cmp qword ptr [rip + m_cli_target], -1
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_out_file], 0
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_link_count], 0
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Lall_invalid
+    lea rdi, [rip + g_proj_name]
+    call cstr_len
+    test rax, rax
+    jz .Lall_invalid
+    cmp rax, 230
+    ja .Lall_invalid
+    mov r15, rax
+    lea r14, [rip + .Ldesktop_targets]
+.Lall_next:
+    mov rax, qword ptr [rip + g_proj_desktops]
+    test rax, rax; jz 1f
+    mov rcx, qword ptr [r14]
+    bt rax, rcx
+    jnc .Lall_skip
+1:  mov eax, SYS_FORK
+    syscall
+    test rax, rax
+    js .Lall_process_error
+    jz .Lall_child
+    mov rdi, rax
+    sub rsp, 16
+.Lall_wait:
+    mov rsi, rsp
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, SYS_WAIT4
+    syscall
+    cmp rax, -4                         # EINTR
+    je .Lall_wait
+    mov edx, dword ptr [rsp]
+    add rsp, 16
+    test rax, rax
+    js .Lall_process_error
+    test edx, edx
+    jnz .Lexit_fail
+.Lall_skip:
+    add r14, 16
+    cmp qword ptr [r14 + 8], 0
+    jne .Lall_next
+    xor edi, edi
+    call sys_exit
+.Lall_child:
+    mov rax, qword ptr [r14]
+    mov qword ptr [rip + m_cli_target], rax
+    mov qword ptr [rip + g_target], rax
+    lea rdi, [rip + g_proj_name]
+    add rdi, r15
+    mov rsi, qword ptr [r14 + 8]
+    lea rdx, [rip + .Lall_empty]
+    call cstr_concat
+    jmp .Lbuild_one
+.endif
+.Lall_process_error:
+    lea rsi, [rip + .Lerr_all_process]
+    jmp .Lall_error
+.Lall_host:
+    lea rsi, [rip + .Lerr_all_host]
+    jmp .Lall_error
+.Lall_invalid:
+    lea rsi, [rip + .Lerr_all]
+.Lall_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    jmp .Lexit_fail
 
 # --- `luma run [flags] [file.lm]` ---
 .Lcmd_run:
@@ -774,7 +1028,16 @@ parse_common_flags:
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
     mov rdi, rbx; lea rsi, [rip + .Lf_no_bnd];  call cstr_eq; test eax, eax; jnz .Lpcf_no_bnd
     mov rdi, rbx; lea rsi, [rip + .Lf_fast];    call cstr_eq; test eax, eax; jnz .Lpcf_fast
-    mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
+    cmp qword ptr [rip + m_is_build], 0
+    je 2f
+    mov rdi, rbx; lea rsi, [rip + .Lf_libc];    call cstr_eq; test eax, eax; jnz .Lpcf_libc
+    mov rdi, rbx; lea rsi, [rip + .Lf_static];  call cstr_eq; test eax, eax; jnz .Lpcf_static
+    mov rdi, rbx; lea rsi, [rip + .Lf_root]
+    mov ecx, 10
+    repe cmpsb
+    je .Lpcf_root
+    mov rdi, rbx; lea rsi, [rip + .Lf_all_targets]; call cstr_eq; test eax, eax; jnz .Lpcf_all
+2:  mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
     mov rdi, rbx; lea rsi, [rip + .Lf_out];     call cstr_eq; test eax, eax; jnz .Lpcf_out
     mov rdi, rbx; lea rsi, [rip + .Lf_obj];     call cstr_eq; test eax, eax; jnz .Lpcf_obj
     mov rdi, rbx; lea rsi, [rip + .Lf_c];       call cstr_eq; test eax, eax; jnz .Lpcf_obj
@@ -936,6 +1199,42 @@ parse_common_flags:
 .Lpcf_bad_cores:
     lea rsi, [rip + .Lerr_cores]
     jmp .Lusage_error
+# Static mode by itself leaves the standalone backend unchanged.
+.Lpcf_static:
+    mov qword ptr [rip + m_static], 1
+    jmp .Lpcf_next
+.Lpcf_root:
+    cmp byte ptr [rbx + 10], 0
+    je .Lpcf_bad_flag
+    jmp .Lpcf_link_push
+.Lpcf_libc:
+    cmp qword ptr [rip + m_libc], 0
+    jne .Llibc_usage
+    inc r12
+    cmp r12, qword ptr [rip + m_argc]
+    jae .Lpcf_no_value
+    mov rdi, qword ptr [r13 + r12 * 8]
+    lea rsi, [rip + .Lglibc]
+    call cstr_eq
+    test eax, eax
+    jz 1f
+    mov qword ptr [rip + m_libc], 1
+    lea rbx, [rip + .Lcc_glibc]
+    jmp .Lpcf_link_push
+1:  mov rdi, qword ptr [r13 + r12 * 8]
+    lea rsi, [rip + .Lmusl]
+    call cstr_eq
+    test eax, eax
+    jz .Llibc_usage
+    mov qword ptr [rip + m_libc], 2
+    lea rbx, [rip + .Lcc_libc]
+    jmp .Lpcf_link_push
+.Llibc_usage:
+    lea rsi, [rip + .Lerr_libc]
+    jmp .Lusage_error
+.Lpcf_all:
+    mov qword ptr [rip + m_all_targets], 1
+    jmp .Lpcf_next
 .Lpcf_target:
     inc r12
     cmp r12, qword ptr [rip + m_argc]
@@ -1372,7 +1671,11 @@ link_with_cc_quiet:
 
     # Build argv: ["cc", tmp_obj, "-o", m_out_file, m_link_args..., NULL]
     lea rbx, [rip + m_cc_argv]
-    lea rax, [rip + .Lcc_arg0];       mov qword ptr [rbx + 0], rax
+    lea rax, [rip + .Lcc_arg0]
+    cmp qword ptr [rip + m_libc], 2
+    jne 1f
+    lea rax, [rip + .Lcc_musl]
+1:  mov qword ptr [rbx + 0], rax
     lea rax, [rip + m_tmp_obj_path];  mov qword ptr [rbx + 8], rax
     lea rax, [rip + .Lf_out];         mov qword ptr [rbx + 16], rax
     mov rax, qword ptr [rip + m_out_file]; mov qword ptr [rbx + 24], rax
@@ -1401,13 +1704,21 @@ link_with_cc_quiet:
     jnz 5f
     mov edi, STDOUT_FD; lea rsi, [rip + .Llnk_ok1]; call write_cstr
     mov edi, STDOUT_FD; mov rsi, qword ptr [rip + m_out_file]; call write_cstr
-    mov edi, STDOUT_FD; lea rsi, [rip + .Llnk_ok2]; call write_cstr
+    mov edi, STDOUT_FD
+    lea rsi, [rip + .Llnk_ok2]
+    cmp qword ptr [rip + m_libc], 2
+    jne 1f
+    lea rsi, [rip + .Llnk_musl]
+1:  call write_cstr
 5:  xor eax, eax
     jmp .Llwc_ret
 .Llwc_cc_fail:
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_cc_fail]
-    call write_cstr
+    cmp qword ptr [rip + m_libc], 2
+    jne 1f
+    lea rsi, [rip + .Lerr_musl]
+1:  call write_cstr
 .Llwc_err:
     pop rax
     mov eax, 1
@@ -1475,6 +1786,7 @@ SEC_RODATA
 .Lfmt_stdout_err: .asciz "error: could not write stdout\n"
 .Lcc_arg0:      .asciz "cc"
 .Llnk_ok1:      .asciz "Linked -> "
+.Llnk_musl:     .asciz " (native C/FFI via musl-gcc)\n"
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
@@ -1508,6 +1820,29 @@ SEC_RODATA
 .Lf_verbose:    .asciz "--verbose"
 .Lc_help:       .asciz "help"
 .Lc_version:    .asciz "version"
+.Lc_targets:    .asciz "targets"
+.Lc_list:       .asciz "list"
+.Lhelp_targets: .asciz "Usage: luma targets list\n\nList build targets, output formats and uses.\n"
+.Ltarget_list:
+    .ascii "Target            Format    Use\n"
+    .ascii "x86_64            ELF64     Linux\n"
+    .ascii "linux-arm64       ELF64     Linux\n"
+    .ascii "linux-x86         ELF32     Linux\n"
+    .ascii "linux-arm32       ELF32     Linux\n"
+    .ascii "riscv64           ELF64     Linux\n"
+    .ascii "riscv32           ELF32     Linux\n"
+    .ascii "windows-x86_64    PE32+     Windows\n"
+    .ascii "windows-arm64     PE32+     Windows\n"
+    .ascii "windows-x86       PE32      Windows\n"
+    .ascii "windows-arm32     PE32      Windows\n"
+    .ascii "macos-x86_64      Mach-O    macOS\n"
+    .ascii "macos-arm64       Mach-O    macOS\n"
+    .ascii "obj               ELF64     x86-64 object\n"
+    .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
+    .ascii "mbr               raw       x86 BIOS boot sector\n"
+    .ascii "uefi              PE32+     x86-64 firmware\n"
+    .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
+    .asciz "arm-cortex-m      UF2       RP2040\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
@@ -1556,11 +1891,13 @@ SEC_RODATA
     .ascii "    new        create a new project\n"
     .ascii "    install    add a library or restore project dependencies\n"
     .ascii "    build      compile a project or file\n"
+    .ascii "    package    archive a release executable (Linux x86-64 host)\n"
     .ascii "    run        compile and run a project or file\n"
     .ascii "    check      check types and memory safety only\n"
     .ascii "    test       discover and run @test / test_* functions\n"
     .ascii "    fmt        format Luma source files\n"
     .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
+    .ascii "    targets    list supported build targets with 'luma targets list'\n"
     .ascii "    version    print the Luma version\n"
     .ascii "    help       show help for a command\n\n"
     .ascii "Options:\n"
@@ -1587,6 +1924,50 @@ SEC_RODATA
     .ascii "    --locked     require a matching lockfile and pinned sources\n"
     .asciz "    --offline    use existing checkouts without fetching\n"
 
+.Lf_libc:       .asciz "--libc"
+.Lf_static:     .asciz "--static"
+.Lf_root:       .asciz "--sysroot="
+.Lglibc:        .asciz "glibc"
+.Lmusl:         .asciz "musl"
+.Lcc_musl:      .asciz "musl-gcc"
+.Lcc_static:    .asciz "-static"
+.Lcc_glibc:     .asciz "-Wl,--require-defined=gnu_get_libc_version"
+.Lcc_libc:      .asciz "-lc"
+.Lerr_libc:     .asciz "error: use --libc glibc or --libc musl once per native link. --static requires an executable and cannot be used with --lib or --obj.\n"
+.Lerr_musl:     .asciz "error: could not link with musl-gcc. Check PATH, the musl sysroot and native dependencies.\n"
+.Lf_all_targets: .asciz "--all-targets"
+.Lall_empty:     .asciz ""
+.Lall_linux:     .asciz "-linux-x86_64"
+.Lall_arm:       .asciz "-linux-arm64"
+.Lall_win:       .asciz "-windows-x86_64"
+.Lall_win_arm:   .asciz "-windows-arm64"
+.Lall_mac:       .asciz "-macos-x86_64"
+.Lall_mac_arm:   .asciz "-macos-arm64"
+.Lerr_all:       .asciz "error: --all-targets requires a standalone desktop project without explicit file, target, output or native dependencies\n"
+.Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
+.Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
+.Lc_package:      .asciz "package"
+.Lhelp_package:   .asciz "Usage: luma package [--all-targets | --target T] [build flags]\n\nBuild a desktop project in release mode and archive each executable in build/release. Requires GNU tar on Linux x86-64. Native dependencies stay external.\n"
+.Lerr_package_host: .asciz "error: luma package requires the full Linux x86-64 compiler\n"
+.Lerr_package_usage: .asciz "error: luma package needs a desktop project with a portable name, without a file, -o, --obj or --lib\n"
+.Lerr_package:    .asciz "error: could not create the package. Check GNU tar on PATH and write access to build/release\n"
+.Lpkg_stage:      .ascii "build/release/.package-"
+.Lpkg_stage_end:
+.Lpkg_ext:        .asciz ".tar"
+.Lpkg_tmp:        .asciz "/binary.tar"
+.Lpkg_tar:        .asciz "tar"
+.Lpkg_format:     .asciz "--format=gnu"
+.Lpkg_time:       .asciz "--mtime=@0"
+.Lpkg_owner:      .asciz "--owner=0"
+.Lpkg_group:      .asciz "--group=0"
+.Lpkg_numeric:    .asciz "--numeric-owner"
+.Lpkg_mode:       .asciz "--mode=0755"
+.Lpkg_follow:     .asciz "--dereference"
+.Lpkg_cf:         .asciz "-cf"
+.Lpkg_C:          .asciz "-C"
+.Lpkg_dir:        .asciz "build/release"
+.Lpkg_end:        .asciz "--"
+.Lpkg_ok:         .asciz "Packaged -> "
 .Lhelp_build:
     .ascii "Usage: luma build [options] [FILE]\n\n"
     .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
@@ -1596,6 +1977,10 @@ SEC_RODATA
     .ascii "    --lib              build a native shared library (.so) exporting 'export \"C\"' symbols\n"
     .ascii "    --release            smaller binary; runtime errors name the function, not the line\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
+    .ascii "    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64\n"
+    .ascii "    --static             link native dependencies statically\n"
+    .ascii "    --sysroot=DIR        select the native linker's library root\n"
+    .ascii "    --all-targets        build selected desktop targets (Linux host, all six by default)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
@@ -1658,16 +2043,34 @@ SEC_RODATA
 
 SEC_RELRO
 .p2align 3
+.Ldesktop_targets:
+    .quad TARGET_X86_64, .Lall_linux
+    .quad TARGET_LINUX_ARM64, .Lall_arm
+    .quad TARGET_WINDOWS_X64, .Lall_win
+    .quad TARGET_WINDOWS_ARM64, .Lall_win_arm
+    .quad TARGET_MACOS_X64, .Lall_mac
+    .quad TARGET_MACOS_ARM64, .Lall_mac_arm
+    .quad 0, 0
+
+# g_proj_outpath is always build/release/NAME for a package.
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+.Lpkg_argv:
+    .quad .Lpkg_tar, .Lpkg_format, .Lpkg_time, .Lpkg_owner, .Lpkg_group, .Lpkg_numeric
+    .quad .Lpkg_mode, .Lpkg_follow, .Lpkg_cf, m_archive_tmp, .Lpkg_C, .Lpkg_dir, .Lpkg_end, g_proj_outpath + 14, 0
+.endif
+
 # name, help text, handler
 .Lcmd_tab:
     .quad .Lc_install, .Lhelp_install, .Lcmd_install
     .quad .Lc_new,     .Lhelp_new,     .Lcmd_new
     .quad .Lc_build,   .Lhelp_build,   .Lcmd_build
+    .quad .Lc_package, .Lhelp_package, .Lcmd_package
     .quad .Lc_run,     .Lhelp_run,     .Lcmd_run
     .quad .Lc_check,   .Lhelp_check,   .Lcmd_check
     .quad .Lc_test,    .Lhelp_test,    .Lcmd_test
     .quad .Lc_fmt,     .Lhelp_fmt,     .Lcmd_fmt
     .quad .Lc_lsp,     .Lhelp_lsp,     .Lcmd_lsp
+    .quad .Lc_targets, .Lhelp_targets, .Lcmd_targets
     .quad .Lc_version, .Lhelp_version, .Lcmd_version
     .quad .Lc_help,    .Lhelp_help,    .Lcmd_help
     .quad 0

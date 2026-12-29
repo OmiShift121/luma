@@ -1,0 +1,27 @@
+import * as os from "os";
+import { completed } from "./readings";
+import { status } from "pace";
+
+function collect(): Result<i64, str> {
+    let samples = Vec<i64>.new();
+    for (const i of 1..os.argc()) {
+        const text = os.argStr(i);
+        switch (i64.parse(text)) {
+            case ok(n): samples.push(n);
+            case err(_): return err("invalid reading: " + text);
+        }
+    }
+    return completed(samples);
+}
+
+function main() {
+    try {
+        const jobs = collect()?;
+        print("jobs=");
+        println(jobs);
+        println(status(jobs, 3));
+    } catch (reason) {
+        println(reason);
+        os.exit(2);
+    }
+}

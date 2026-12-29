@@ -1,0 +1,193 @@
+// Search GTK's UTF-8 text buffer without converting character offsets to
+// byte offsets. The query and selection belong to this view only.
+extern "C" function gtk_box_new(orientation: i32, spacing: i32): ptr;
+extern "C" function gtk_box_pack_start(container: ptr, child: ptr, expand: i32, fill: i32, padding: u32);
+extern "C" function gtk_search_entry_new(): ptr;
+extern "C" function gtk_entry_get_text(entry: ptr): str;
+extern "C" function gtk_entry_set_text(entry: ptr, text: str);
+extern "C" function gtk_entry_set_max_length(entry: ptr, limit: i32);
+extern "C" function gtk_entry_set_placeholder_text(entry: ptr, text: str);
+extern "C" function gtk_label_new(text: str): ptr;
+extern "C" function gtk_label_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_label_set_mnemonic_widget(label: ptr, widget: ptr);
+extern "C" function gtk_label_set_text(label: ptr, text: str);
+extern "C" function gtk_label_get_text(label: ptr): str;
+extern "C" function gtk_label_set_width_chars(label: ptr, width: i32);
+extern "C" function gtk_button_new_with_mnemonic(text: str): ptr;
+extern "C" function gtk_button_clicked(button: ptr);
+extern "C" function gtk_widget_set_sensitive(widget: ptr, enabled: i32);
+extern "C" function gtk_widget_get_accessible(widget: ptr): ptr;
+extern "C" function atk_object_set_name(obj: ptr, name: str);
+extern "C" function atk_object_get_name(obj: ptr): str;
+extern "C" function gtk_widget_grab_focus(widget: ptr);
+extern "C" function gtk_widget_activate(widget: ptr): i32;
+extern "C" function gtk_text_view_get_buffer(view: ptr): ptr;
+extern "C" function gtk_text_view_scroll_to_iter(view: ptr, at: ptr, margin: f64, align: i32, x: f64, y: f64): i32;
+extern "C" function gtk_text_buffer_get_start_iter(log: ptr, it: ptr);
+extern "C" function gtk_text_buffer_get_end_iter(log: ptr, it: ptr);
+extern "C" function gtk_text_buffer_get_selection_bounds(log: ptr, first: ptr, last: ptr): i32;
+extern "C" function gtk_text_buffer_select_range(log: ptr, first: ptr, last: ptr);
+extern "C" function gtk_text_buffer_place_cursor(log: ptr, it: ptr);
+extern "C" function gtk_text_iter_get_line(it: ptr): i32;
+extern "C" function gtk_text_iter_forward_search(it: ptr, text: str, flags: i32, first: ptr, last: ptr, limit: ptr): i32;
+extern "C" function gtk_text_iter_backward_search(it: ptr, text: str, flags: i32, first: ptr, last: ptr, limit: ptr): i32;
+extern "C" function g_signal_connect_data(obj: ptr, name: str, callback: ptr, data: ptr, destroy: ptr, flags: i32): u64;
+extern "C" function g_object_set_data(obj: ptr, key: str, data: ptr);
+extern "C" function g_object_get_data(obj: ptr, key: str): ptr;
+
+extern "C" function gtk_window_mnemonic_activate(window: ptr, key: u32, mask: u32): i32;
+extern "C" function gtk_window_get_focus(window: ptr): ptr;
+extern "C" function gtk_bindings_activate(widget: ptr, key: u32, mask: u32): i32;
+
+unsafe function status(query: ptr, text: str, enabled: i32) {
+    gtk_label_set_text(g_object_get_data(query, "result"), text);
+    gtk_widget_set_sensitive(g_object_get_data(query, "previous"), enabled);
+    gtk_widget_set_sensitive(g_object_get_data(query, "next"), enabled);
+}
+
+// Negative goes back, positive goes forward, zero starts a fresh search.
+unsafe function find(query: ptr, direction: i64) {
+    let start: i64[16] = [0; 16];
+    let end: i64[16] = [0; 16];
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    const view = g_object_get_data(query, "view");
+    const log = gtk_text_view_get_buffer(view);
+    const text = gtk_entry_get_text(query);
+    const selected = gtk_text_buffer_get_selection_bounds(log, addrOf(start), addrOf(end)) != 0;
+    if (direction == 0 && selected) { gtk_text_buffer_place_cursor(log, addrOf(start)); }
+    if (text == "") { status(query, "", 0); return; }
+    const ignoreCase: i32 = 4;
+    let found: i32 = 0;
+    let label = "Found";
+    if (direction < 0) {
+        if (selected) { found = gtk_text_iter_backward_search(addrOf(start), text, ignoreCase, addrOf(a), addrOf(b), 0); }
+        if (found == 0) {
+            if (selected) { label = "From end"; }
+            gtk_text_buffer_get_end_iter(log, addrOf(start));
+            found = gtk_text_iter_backward_search(addrOf(start), text, ignoreCase, addrOf(a), addrOf(b), 0);
+        }
+    } else {
+        if (direction > 0 && selected) { found = gtk_text_iter_forward_search(addrOf(end), text, ignoreCase, addrOf(a), addrOf(b), 0); }
+        if (found == 0) {
+            if (direction > 0 && selected) { label = "From top"; }
+            gtk_text_buffer_get_start_iter(log, addrOf(start));
+            found = gtk_text_iter_forward_search(addrOf(start), text, ignoreCase, addrOf(a), addrOf(b), 0);
+        }
+    }
+    if (found == 0) { status(query, "No match", 0); return; }
+    gtk_text_buffer_select_range(log, addrOf(a), addrOf(b));
+    gtk_text_view_scroll_to_iter(view, addrOf(a), 0.05, 1, 0.0, 0.5);
+    status(query, label, 1);
+}
+
+export "C" function searchChanged(query: ptr, data: ptr) {
+    unsafe { find(query, 0); }
+}
+
+export "C" function searchNext(source: ptr, query: ptr) {
+    unsafe { find(query, 1); }
+}
+
+export "C" function searchPrevious(source: ptr, query: ptr) {
+    unsafe { find(query, -1); }
+}
+
+export "C" function searchStop(query: ptr, composer: ptr) {
+    unsafe {
+        gtk_entry_set_text(query, "");
+        gtk_widget_grab_focus(composer);
+    }
+}
+
+// A replay can replace the whole page. Do not move a reader's selection
+// or run another search after every insert.
+export "C" function searchBufferChanged(log: ptr, query: ptr) {
+    unsafe {
+        if (gtk_entry_get_text(query) != "") { status(query, "Press Enter", 1); }
+    }
+}
+
+export unsafe function bar(view: ptr, composer: ptr, hint: str): ptr {
+    const row = gtk_box_new(0, 8);
+    const query = gtk_search_entry_new();
+    const label = gtk_label_new_with_mnemonic("_Find");
+    gtk_label_set_mnemonic_widget(label, query);
+    gtk_entry_set_placeholder_text(query, hint);
+    gtk_entry_set_max_length(query, 512);
+    atk_object_set_name(gtk_widget_get_accessible(query), hint);
+    atk_object_set_name(gtk_widget_get_accessible(view), "Message history");
+    const result = gtk_label_new("");
+    gtk_label_set_width_chars(result, 11);
+    const prev = gtk_button_new_with_mnemonic("_Previous");
+    const next = gtk_button_new_with_mnemonic("_Next");
+    gtk_box_pack_start(row, label, 0, 0, 0);
+    gtk_box_pack_start(row, query, 1, 1, 0);
+    gtk_box_pack_start(row, result, 0, 0, 0);
+    gtk_box_pack_start(row, prev, 0, 0, 0);
+    gtk_box_pack_start(row, next, 0, 0, 0);
+    g_object_set_data(view, "query", query);
+    g_object_set_data(query, "view", view);
+    g_object_set_data(query, "result", result);
+    g_object_set_data(query, "previous", prev);
+    g_object_set_data(query, "next", next);
+    status(query, "", 0);
+    g_signal_connect_data(query, "changed", fnPtr(searchChanged), 0, 0, 0);
+    g_signal_connect_data(query, "activate", fnPtr(searchNext), query, 0, 0);
+    g_signal_connect_data(query, "next-match", fnPtr(searchNext), query, 0, 0);
+    g_signal_connect_data(query, "previous-match", fnPtr(searchPrevious), query, 0, 0);
+    g_signal_connect_data(query, "stop-search", fnPtr(searchStop), composer, 0, 0);
+    g_signal_connect_data(prev, "clicked", fnPtr(searchPrevious), query, 0, 0);
+    g_signal_connect_data(next, "clicked", fnPtr(searchNext), query, 0, 0);
+    g_signal_connect_data(gtk_text_view_get_buffer(view), "changed", fnPtr(searchBufferChanged), query, 0, 0);
+    return row;
+}
+
+unsafe function selectedLine(view: ptr): i32 {
+    let a: i64[16] = [0; 16];
+    let b: i64[16] = [0; 16];
+    if (gtk_text_buffer_get_selection_bounds(gtk_text_view_get_buffer(view), addrOf(a), addrOf(b)) == 0) { return -1; }
+    return gtk_text_iter_get_line(addrOf(a));
+}
+
+// Both test windows start with two messages in Thai and Japanese.
+export unsafe function check(view: ptr, repeated: str) {
+    const query = g_object_get_data(view, "query");
+    const result = g_object_get_data(query, "result");
+    assert(atk_object_get_name(gtk_widget_get_accessible(view)) == "Message history");
+    assert(atk_object_get_name(gtk_widget_get_accessible(query)) != "");
+    gtk_entry_set_text(query, "สวัสดี 🌙");
+    assert(selectedLine(view) == 0);
+    gtk_entry_set_text(query, "こんにちは");
+    assert(selectedLine(view) == 1);
+    gtk_entry_set_text(query, "absent");
+    assert(selectedLine(view) == -1 && gtk_label_get_text(result) == "No match");
+    gtk_entry_set_text(query, repeated);
+    assert(selectedLine(view) == 0);
+    gtk_widget_activate(query);
+    assert(selectedLine(view) == 1);
+    gtk_button_clicked(g_object_get_data(query, "next"));
+    assert(selectedLine(view) == 0 && gtk_label_get_text(result) == "From top");
+    gtk_button_clicked(g_object_get_data(query, "previous"));
+    assert(selectedLine(view) == 1 && gtk_label_get_text(result) == "From end");
+    gtk_entry_set_text(query, "");
+    assert(selectedLine(view) == -1);
+}
+
+// Exercise the actual Alt+M, Alt+F and Escape bindings after the window
+// has been shown, including when hidden channels have the same keys.
+export unsafe function checkKeys(window: ptr, hint: str) {
+    const alt: u32 = 8;
+    assert(gtk_window_mnemonic_activate(window, 109, alt) != 0);
+    const composer = gtk_window_get_focus(window);
+    assert(composer != 0);
+    assert(gtk_window_mnemonic_activate(window, 102, alt) != 0);
+    const query = gtk_window_get_focus(window);
+    assert(query != 0 && query != composer);
+    assert(atk_object_get_name(gtk_widget_get_accessible(query)) == hint);
+    gtk_entry_set_text(query, "find");
+    const escape: u32 = 65307;
+    assert(gtk_bindings_activate(query, escape, 0) != 0);
+    assert(gtk_entry_get_text(query) == "");
+    assert(gtk_window_get_focus(window) == composer);
+}

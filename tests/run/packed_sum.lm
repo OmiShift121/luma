@@ -1,0 +1,41 @@
+// Nonnegative masked terms permit one overflow check after reduction.
+function nested(seed: i64, start: i64): i64 {
+    let total = start;
+    for (const row of 0..13) {
+        for (const col of 0..=71) {
+            total += ((row ^ col) * (row + seed) - col) & 65535;
+        }
+    }
+    return total;
+}
+
+function masked(seed: i64): i64 {
+    let total = 0;
+    for (const i of 0..144) {
+        total += ((i | 115) - seed * (i ^ 719)) & 41781;
+    }
+    return total;
+}
+
+function main() {
+    println(nested(-134217728, i64.MIN));
+    println(nested(134217727, -87));
+    // Wide operands use the scalar loop and retain the full i64 value.
+    println(nested(-134217729, -87));
+    println(nested(134217728, -87));
+    println(masked(7));
+    println(masked(-1125899906842624));
+
+    // The unsigned lane sum can exceed i32.MAX.
+    let total = 0;
+    for (const i of 0..65536) {
+        total += (i | 65535) & 65535;
+    }
+    println(total);
+
+    // The accumulator also appears in the term, so order matters.
+    for (const i of 0..64) {
+        total += (total ^ i) & 15;
+    }
+    println(total);
+}

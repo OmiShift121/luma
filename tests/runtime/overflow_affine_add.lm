@@ -1,0 +1,13 @@
+// expect-error: overflow_affine_add.lm:6:20
+// expect-release: integer overflow in function 'advance'
+function advance(seed: i64): i64 {
+    let x = seed;
+    for (const i of 0..64) {
+        x = (x * 2 + 5) & 31;
+    }
+    return x;
+}
+
+function main() {
+    println(advance(4611686018427387903));
+}

@@ -1,0 +1,87 @@
+// One immutable job crosses into a GLib worker. Only the main context
+// touches the socket, the room and its records.
+import * as ws from "websocket";
+import * as store from "./store";
+
+extern "C" function g_malloc0(size: i64): ptr;
+extern "C" function g_free(data: ptr);
+extern "C" function g_bytes_new(text: str, size: i64): ptr;
+extern "C" function g_bytes_get_data(bytes: ptr, size: ptr): str;
+extern "C" function g_bytes_unref(bytes: ptr);
+extern "C" function g_task_new(source: ptr, cancel: ptr, callback: ptr, data: ptr): ptr;
+extern "C" function g_task_set_task_data(task: ptr, data: ptr, destroy: ptr);
+extern "C" function g_task_run_in_thread(task: ptr, worker: ptr);
+extern "C" function g_task_return_int(task: ptr, result: i64);
+extern "C" function g_task_propagate_int(result: ptr, error: ptr): i64;
+extern "C" function g_object_unref(obj: ptr);
+extern "C" function g_object_get_data(obj: ptr, key: str): ptr;
+extern "C" function g_object_set_data(obj: ptr, key: str, data: ptr);
+
+export unsafe function full(peer: ptr): bool {
+    return g_object_get_data(peer, "pending_writes") >= 8;
+}
+
+// Hold the connection until completion, including if the seat gets reused.
+// Neither the message callback's scratch strings nor its stack survive.
+export unsafe function create(peer: ptr, id: str, seat: str, text: str, revision: bool): ptr {
+    const job = g_malloc0(64);
+    memWrite(job, ws.retain(peer));
+    g_object_set_data(peer, "pending_writes", g_object_get_data(peer, "pending_writes") + 1);
+    memWrite(job + 8, g_bytes_new(id, id.len() + 1));
+    memWrite(job + 16, g_bytes_new(seat, seat.len() + 1));
+    memWrite(job + 24, g_bytes_new(text, text.len() + 1));
+    if (revision) { memWrite(job + 32, 1); }
+    return job;
+}
+
+export unsafe function peer(job: ptr): ptr { return memRead(job); }
+export unsafe function id(job: ptr): str { return g_bytes_get_data(memRead(job + 8), 0); }
+export unsafe function seat(job: ptr): str { return g_bytes_get_data(memRead(job + 16), 0); }
+export unsafe function text(job: ptr): str { return g_bytes_get_data(memRead(job + 24), 0); }
+export unsafe function revision(job: ptr): bool { return memRead(job + 32) != 0; }
+
+export unsafe function release(job: ptr) {
+    const sender = peer(job);
+    g_object_set_data(sender, "pending_writes", g_object_get_data(sender, "pending_writes") - 1);
+    ws.release(sender);
+    g_bytes_unref(memRead(job + 8));
+    g_bytes_unref(memRead(job + 16));
+    g_bytes_unref(memRead(job + 24));
+    g_free(job);
+}
+
+export "C" function writeChat(task: ptr, source: ptr, job: ptr, cancel: ptr) {
+    unsafe {
+        const path = g_bytes_get_data(memRead(job + 40), 0);
+        const seq = memRead(job + 56);
+        let result = -1;
+        if (revision(job)) {
+            switch (store.change(path, seq, id(job), text(job))) {
+                case ok(_): result = seq;
+                case err(_): result = -1;
+            }
+        } else {
+            switch (store.save(path, id(job), seat(job), text(job), memRead(job + 48))) {
+                case ok(n): result = n;
+                case err(_): result = -1;
+            }
+        }
+        g_task_return_int(task, result);
+    }
+}
+
+// The room keeps the path and queue head alive until the completion
+// callback runs on the originating context, after the worker has returned.
+export unsafe function run(job: ptr, path: ptr, keep: i64, seq: i64, callback: ptr, room: ptr) {
+    memWrite(job + 40, path);
+    memWrite(job + 48, keep);
+    memWrite(job + 56, seq);
+    const task = g_task_new(0, 0, callback, room);
+    g_task_set_task_data(task, job, 0);
+    g_task_run_in_thread(task, fnPtr(writeChat));
+    g_object_unref(task);
+}
+
+export unsafe function finish(result: ptr): i64 {
+    return g_task_propagate_int(result, 0);
+}

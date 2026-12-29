@@ -57,7 +57,10 @@ luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
-luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
+luma targets list                    # List full compiler targets and file formats
+luma package [--all-targets]         # archive one release executable per target
+luma build --all-targets [--release] # Linux host, standalone desktop project
+luma build [--release] [--libc glibc|musl] [--static] [--sysroot=DIR] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
 luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N|auto] [FILE] [-- ARGS...]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
@@ -65,6 +68,73 @@ luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/m
 luma fmt   --stdin                        # Read stdin and print formatted source
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
+
+For Linux x86-64 native linking, `luma build --libc glibc` invokes
+`cc` and requires a GNU linker supporting `--require-defined` and the
+glibc version symbol. `--libc musl` invokes `musl-gcc` from PATH without
+falling back to `cc`. Add `--static` to request static native archives.
+`--sysroot=DIR` passes a library root to the native driver. Without
+native inputs, the default build and `--static` use the standalone
+backend. The options are for `build` only.
+
+On x86-64 Alpine, `gcc -dumpmachine` should show a target ending in
+`-linux-musl`. If `musl-gcc` is missing, use the native driver under
+that name for one build. Run this from your project directory.
+
+```sh
+(
+  set -eu
+  gcc -dumpmachine | grep -q -- '-linux-musl$'
+  tools=$(mktemp -d)
+  trap 'rm -rf -- "$tools"' EXIT
+  ln -s "$(command -v gcc)" "$tools/musl-gcc"
+  PATH="$tools:$PATH" luma build --release --libc musl
+)
+```
+
+If the linker reports an undefined `gnu_get_libc_version` on musl, check
+whether the native dependencies require glibc. Rebuild those dependencies
+for musl or target glibc. The [image tests](../../../tests/cli/libc-images/)
+demonstrate both outcomes.
+
+On the full Linux x86-64 compiler, `luma build --all-targets` builds the
+current standalone project for Linux, macOS and Windows, each on x86-64
+and ARM64. The compiler writes `build/debug/NAME-TARGET` or
+`build/release/NAME-TARGET`, with `.exe` for Windows. Each build runs
+in a separate process. An error stops the sequence and leaves earlier
+outputs in place. Omit the source filename, native dependencies, `-o`,
+`--lib`, `--obj` and `--target`. Cross-building does not run the program.
+
+To select a subset, add a single-line array to the existing `[build]`
+section in `luma.toml`. Leave it out to build all six targets.
+
+```toml
+[build]
+target = "x86_64"
+targets = ["linux-arm64", "windows-x86_64"]
+```
+
+Here, `luma build` uses the Linux x86-64 default. With `--all-targets`
+it builds only Linux ARM64 and Windows x86-64. Empty lists, repeated
+targets, unsupported platforms and malformed lists stop the build
+before the first output. Earlier files stay in the build directory.
+
+### Package a desktop executable
+
+On a full Linux x86-64 host with GNU tar on `PATH`, run `luma package`
+from a project directory. This builds a release executable, then creates
+`build/release/NAME.tar`. Use `luma package --all-targets` for one
+archive per selected standalone desktop target. Windows archives end
+in `.exe.tar`. Each contains one executable with normalized owner and
+timestamp. A failed archive step leaves the previous tar file intact.
+
+Install native dependencies on the destination separately. The archive
+omits configuration, credentials, database files and other project files.
+Use an ASCII project name containing letters, digits, underscores, dots
+and hyphens, starting with a letter, digit or underscore. Project output
+names are automatic. Omit input files, `-o`, `--lib` and `--obj`.
+
+### Editor protocol
 
 `luma lsp` uses full text synchronization and UTF-16 positions.
 Send the same document URI on open, change, save, requests and close.
@@ -126,9 +196,9 @@ the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.11 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.10.12 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.11 (hash date) linux/x86_64
+luma version                         # luma version 0.10.12 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 

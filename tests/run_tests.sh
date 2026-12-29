@@ -384,6 +384,12 @@ if command -v qemu-system-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if LUMA="$LUMA" python3 -B "$ROOT/examples/linux_component/test_check_object.py"; then
+    ok "Linux accounting object satisfies the ABI checks and invalid fixtures fail"
+else
+    fail "Linux accounting component object"
+fi
+
 # 13. Relocatable ELF64 .o (--target linux-kernel & --obj) and C FFI (extern "C" / export "C")
 "$LUMA" build --target linux-kernel "$ROOT/examples/mini_os/src/main.lm" -o "$TMP/mini_os.o" >/dev/null
 if readelf -h "$TMP/mini_os.o" | grep -q "REL (Relocatable file)" \
@@ -2598,6 +2604,17 @@ PY
     fi
 fi
 
+# Overwrite every caller-saved register used by the x86-64 allocator.
+if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
+    if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/pressure.lm" -o "$TMP/pressure.o" >/dev/null &&
+       cc -O3 "$ROOT/tests/ffi/pressure.c" "$TMP/pressure.o" -o "$TMP/pressure" &&
+       timeout 15 "$TMP/pressure"; then
+        ok "Register pressure and volatile registers across native calls"
+    else
+        fail "Live values must survive a native call"
+    fi
+fi
+
 # Exercise actual C and Rust callers and keep a returned string across slab refills.
 if command -v cc >/dev/null 2>&1; then
     "$LUMA" build --release --lib "$ROOT/tests/ffi/bridge.lm" -o "$TMP/libbridge.so" >/dev/null
@@ -3280,6 +3297,12 @@ if timeout 120s python3 tests/fs/string_arena.py "$LUMA"; then
     ok "Flat, nested and helper loops reclaim request strings"
 else
     fail "Request string lifetimes"
+fi
+
+if timeout 45s python3 -B tests/sync/request_lifetime.py "$LUMA"; then
+    ok "Concurrent workers retain request data and release sockets and stacks"
+else
+    fail "Concurrent request lifetimes"
 fi
 
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)

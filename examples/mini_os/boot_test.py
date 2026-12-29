@@ -1,7 +1,9 @@
-"""Boot a disposable image and check COM1, VGA, page reuse and timer interrupts."""
+"""Boot disposable QEMU images and check the normal and fatal paths."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,17 @@ def check_clock(proc, root):
         command(proc, "pmemsave", val=address, size=size, filename=str(data))
         return data.read_bytes()
 
+    count = int.from_bytes(read(0x5008, 8), "little")
+    assert 1 <= count <= 128
+    ranges = list(struct.iter_unpack("<QQII", read(0x5100, 24 * count)))
+    covering = False
+    for start, size, kind, flags in ranges:
+        end = start + size
+        if size and flags & 1 and start < 0x50000 and end > 0x40000:
+            assert kind == 1 and not flags & 8, ranges
+            if start <= 0x40000 and end >= 0x50000:
+                covering = True
+    assert covering, ranges
     assert int.from_bytes(read(0x5000, 8), "little") == 0x40000
     # The allocator checked reuse of frame 8, then gave frame 0 to the timer.
     assert read(0x48000, 4096) == bytes(4096)
@@ -51,10 +64,9 @@ def check_clock(proc, root):
     raise AssertionError(("timer stalled or incorrect VGA frames", last, seen))
 
 
-def check(qemu, image, root):
-    serial = root / "serial"
-    cells = root / "cells"
-    screen = root / "screen.ppm"
+@contextmanager
+def boot(qemu, image, root, lines=1):
+    serial = root / (Path(image).name + ".serial")
     with subprocess.Popen([qemu, "-snapshot", "-drive", f"format=raw,if=ide,file={image}",
                            "-boot", "c", "-no-reboot", "-display", "none", "-nic", "none",
                            "-serial", f"file:{serial}", "-qmp", "stdio"],
@@ -64,21 +76,13 @@ def check(qemu, image, root):
             command(proc, "qmp_capabilities")
             deadline = time.monotonic() + 10
             while proc.poll() is None and time.monotonic() < deadline:
-                if serial.exists() and serial.read_bytes().endswith((b"\n", b"!")):
+                output = serial.read_bytes() if serial.exists() else b""
+                if output.endswith(b"!") or output.count(b"\n") >= lines:
                     break
                 time.sleep(0.05)
-            assert serial.read_bytes() == BANNER + b"\r\n", serial.read_bytes()
-            command(proc, "pmemsave", val=0xb8000, size=len(BANNER) * 2, filename=str(cells))
-            assert cells.read_bytes() == b"".join(bytes([ch, 11]) for ch in BANNER)
-            command(proc, "screendump", filename=str(screen))
-            fmt, geometry, depth, pixels = screen.read_bytes().split(b"\n", 3)
-            width, height = map(int, geometry.split())
-            assert fmt == b"P6" and depth == b"255" and len(pixels) == width * height * 3
-            # The bright cyan message occupies the first of 25 text rows.
-            row = pixels[:width * (height // 25) * 3]
-            assert any(g > r and b > r for r, g, b in zip(row[::3], row[1::3], row[2::3]))
-            check_clock(proc, root)
-            assert serial.read_bytes() == BANNER + b"\r\n", serial.read_bytes()
+            else:
+                raise AssertionError((image, proc.poll(), serial.read_bytes() if serial.exists() else None))
+            yield proc, serial
             command(proc, "quit")
             assert proc.wait(timeout=3) == 0
         finally:
@@ -86,5 +90,58 @@ def check(qemu, image, root):
                 proc.kill()
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    check(sys.argv[1], sys.argv[2], Path(tmp))
+def check(qemu, image, root):
+    cells = root / "cells"
+    screen = root / "screen.ppm"
+    with boot(qemu, image, root) as (proc, serial):
+        assert serial.read_bytes() == BANNER + b"\r\n", serial.read_bytes()
+        command(proc, "pmemsave", val=0xb8000, size=len(BANNER) * 2, filename=str(cells))
+        assert cells.read_bytes() == b"".join(bytes([ch, 11]) for ch in BANNER)
+        command(proc, "screendump", filename=str(screen))
+        fmt, geometry, depth, pixels = screen.read_bytes().split(b"\n", 3)
+        width, height = map(int, geometry.split())
+        assert fmt == b"P6" and depth == b"255" and len(pixels) == width * height * 3
+        # The bright cyan message occupies the first of 25 text rows.
+        row = pixels[:width * (height // 25) * 3]
+        assert any(g > r and b > r for r, g, b in zip(row[::3], row[1::3], row[2::3]))
+        check_clock(proc, root)
+        assert serial.read_bytes() == BANNER + b"\r\n", serial.read_bytes()
+
+
+def check_rejected(qemu, image, root, reserved):
+    with boot(qemu, image, root, lines=2) as (proc, serial):
+        assert serial.read_bytes() == b"page pool unavailable\r\n!", serial.read_bytes()
+        memory = root / "memory"
+        command(proc, "pmemsave", val=0x5000, size=8, filename=str(memory))
+        assert memory.read_bytes() == bytes(8)
+        if reserved:
+            command(proc, "pmemsave", val=0x48000, size=8, filename=str(memory))
+            assert int.from_bytes(memory.read_bytes(), "little") == 0x1234
+
+
+def check_fault(qemu, image, root, vector, code, opcode, cr2=None):
+    with boot(qemu, image, root, lines=2) as (_, serial):
+        output = serial.read_bytes()
+        prefix = BANNER + f"\r\nfault vector=0x{vector:02x} code=0x{code:016x} rip=0x".encode()
+        suffix = b"" if cr2 is None else f" cr2=0x{cr2:016x}".encode()
+        assert output.startswith(prefix), output
+        rip = int(output[len(prefix):len(prefix) + 16], 16)
+        assert output == prefix + f"{rip:016x}".encode() + suffix + b"\r\n", output
+        assert 0x7e00 <= rip < 0x9e00, output
+        assert Path(image).read_bytes().startswith(bytes.fromhex(opcode), rip - 0x7c00), output
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("The boot tests require Python assertions")
+    qemu, image, *tests = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        check(qemu, image, root)
+        if tests:
+            empty, reserved, ud, gp, pf = tests
+            check_rejected(qemu, empty, root, False)
+            check_rejected(qemu, reserved, root, True)
+            check_fault(qemu, ud, root, 6, 0, "0f 0b")
+            check_fault(qemu, gp, root, 13, 0x18, "8e c0")
+            check_fault(qemu, pf, root, 14, 0, "48 8b 04 25 00 00 20 00", 0x200000)

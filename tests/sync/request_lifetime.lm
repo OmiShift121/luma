@@ -1,0 +1,112 @@
+// Each worker takes ownership of one socket. Main owns the channel and stop flag.
+import * as fs from "fs";
+import * as net from "net";
+import * as os from "os";
+import * as sync from "sync";
+
+function readFrames(fd: i64, stop: i64): i64 {
+    let buffer: u8[503] = [0; 503];
+    let first = Vec<u8>.new();
+    let count = 0;
+    while (count < 4096 * 24) {
+        if (sync.atomicLoad(stop) != 0) { return -1; }
+        const ready = net.waitReadable(fd, 25);
+        assert(ready >= 0);
+        if (ready == 0) { continue; }
+        const n = net.recvBytes(fd, buffer);
+        if (n == 0) { return -2; }
+        assert(n > 0);
+        for (const i of 0..n) {
+            if (count < 4096) {
+                first.push(buffer[i]);
+            } else {
+                const saved = first[count % 4096] as i64;
+                const expected = (saved + count / 4096) & 255;
+                assert((buffer[i] as i64) == expected);
+            }
+            count += 1;
+        }
+        // A peer can hold this request open or disconnect here.
+        if (count == n) { assert(net.send(fd, "+") == 1); }
+    }
+    const key = (first[0] as i64).toString();
+    assert(net.send(fd, key) == key.len());
+    return count;
+}
+
+function worker(job: i64): i64 {
+    const socket = sync.chanRecv(job);
+    const flag = sync.chanRecv(job);
+    if (socket == null || flag == null) { return -3; }
+    const fd: i64 = socket;
+    const stop: i64 = flag;
+    const result = readFrames(fd, stop);
+    assert(net.close(fd) == 0);
+    return result;
+}
+
+function batch(port: i64, expected: i64) {
+    const stop = sync.atomicNew(0);
+    assert(stop != 0);
+    let jobs = [0; 4];
+    let threads = [0; 4];
+    for (const i of 0..4) {
+        const fd = net.tcpConnect("127.0.0.1", port);
+        assert(fd >= 0);
+        const job = sync.chanNew(2);
+        assert(job != 0);
+        jobs[i] = job;
+        assert(sync.chanSend(job, fd));
+        assert(sync.chanSend(job, stop));
+        threads[i] = sync.spawn(worker, job);
+        assert(threads[i] != 0);
+    }
+    if (expected == -1) {
+        assert(fs.readLine() != null);
+        sync.atomicStore(stop, 1);
+    }
+    for (const i of 0..4) {
+        assert(sync.join(threads[i]) == expected);
+        sync.chanFree(jobs[i]);
+    }
+    sync.atomicFree(stop);
+    println("joined");
+    assert(fs.readLine() != null);
+}
+
+function identity(value: i64): i64 {
+    return value;
+}
+
+// A failed spawn must leave existing handles joinable. Each join releases
+// its stack mapping, so the next spawn can run under the same limit.
+function allocationFailure() {
+    let threads = [0; 8];
+    let n = 0;
+    while (n < 8) {
+        const handle = sync.spawn(identity, n);
+        if (handle == 0) { break; }
+        threads[n] = handle;
+        n += 1;
+    }
+    assert(n > 0 && n < 8);
+    for (const i of 0..n) { assert(sync.join(threads[i]) == i); }
+    const again = sync.spawn(identity, 87);
+    assert(again != 0 && sync.join(again) == 87);
+    println("recovered");
+}
+
+function main() {
+    println("ready");
+    assert(fs.readLine() != null);
+    if (os.argStr(1) == "limit") {
+        allocationFailure();
+        return;
+    }
+    let port = 0;
+    try { port = i64.parse(os.argStr(1))?; } catch (err) { panic(err); }
+    for (const i of 0..32) { batch(port, 4096 * 24); }
+    batch(port, -2);
+    batch(port, -1);
+    println("done");
+}

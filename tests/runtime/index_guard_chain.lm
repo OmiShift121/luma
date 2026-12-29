@@ -1,0 +1,12 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+// A skipped comparison must never establish a bounds check for the body.
+function get(xs: readonly i64[], i: i64, skip: bool): i64 {
+    if ((skip || xs[i] == 2) && i > 0) { return xs[i]; }
+    return 0;
+}
+
+function main() {
+    const xs = [42];
+    println(get(xs, 1, true));
+}

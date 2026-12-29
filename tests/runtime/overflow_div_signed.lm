@@ -1,0 +1,11 @@
+// expect-error: overflow_div_signed.lm:4:14
+// expect-release: integer overflow in function 'divide'
+function divide(n: i64, d: i64): i64 {
+    return n / d;
+}
+
+function main() {
+    assert(divide(-17, -1) == 17);
+    assert(divide(100, 7) == 14);
+    println(divide(i64.MIN, -1));
+}

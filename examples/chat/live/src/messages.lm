@@ -63,8 +63,14 @@ export unsafe function hello(chunk: ptr, seat: str): str {
 }
 
 export unsafe function request(chunk: ptr, id: str, text: str): str {
+    return mutation(chunk, "send", id, text);
+}
+
+export unsafe function mutation(chunk: ptr, kind: str, id: str, text: str): str {
     let out = Vec<u8>.new();
-    append(out, "{\"type\":\"send\",\"id\":");
+    append(out, "{\"type\":");
+    json.appendQuoted(out, kind);
+    append(out, ",\"id\":");
     json.appendQuoted(out, id);
     append(out, ",\"text\":");
     json.appendQuoted(out, text);
@@ -83,15 +89,22 @@ export unsafe function receipt(chunk: ptr, id: str, seq: i64): str {
 }
 
 export unsafe function message(chunk: ptr, seq: i64, id: str, seat: str, text: str): str {
+    return event(chunk, "message", seq, id, seat, text);
+}
+
+export unsafe function event(chunk: ptr, kind: str, seq: i64, id: str, seat: str, text: str): str {
     let out = Vec<u8>.new();
-    append(out, "{\"type\":\"message\",\"seq\":");
+    append(out, "{\"type\":");
+    json.appendQuoted(out, kind);
+    append(out, ",\"seq\":");
     sequence(out, seq);
     append(out, ",\"id\":");
     json.appendQuoted(out, id);
     append(out, ",\"seat\":");
     json.appendQuoted(out, seat);
     append(out, ",\"text\":");
-    json.appendQuoted(out, text);
+    if (text == "") { append(out, "\"[deleted]\",\"deleted\":true"); }
+    else { json.appendQuoted(out, text); }
     out.push(125);
     return finish(chunk, out);
 }
@@ -101,5 +114,13 @@ export unsafe function line(chunk: ptr, seat: str, text: str): str {
     append(out, seat);
     append(out, "    ");
     append(out, text);
+    return finish(chunk, out);
+}
+
+export unsafe function unreadLabel(chunk: ptr, count: i64): str {
+    let out = Vec<u8>.new();
+    append(out, "_Latest (");
+    sequence(out, count);
+    append(out, " unread)");
     return finish(chunk, out);
 }

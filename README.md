@@ -185,7 +185,7 @@ The SQLite example requires Linux x86-64 and a system SQLite library. Follow the
 - [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback. [Connect two windows](examples/chat/live/) through a local WebSocket server and [save messages across restarts](examples/chat/live/#save-messages-across-restarts) with SQLite.
 - [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and follow the page allocator and timer interrupt handler.
 
-## Current status (v0.10.11)
+## Current status (v0.10.12 in development)
 
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
@@ -210,7 +210,7 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 | Native Hosts | The full compiler runs on Linux x86_64, Windows x64 and macOS x86_64. Apple Silicon uses Rosetta for the compiler and defaults to native ARM64 output. The 12 self-hosted binaries implement a smaller language subset. |
 | FFI & GUI | [Windows x64 DLL imports](docs/human/guide/ffi.md#calling-windows-apis) with `extern "kernel32.dll" function` and the Microsoft x64 ABI. Linux x86_64 supports `extern "C"` and `export "C"` (System V AMD64), `.so` libraries via `--lib`, `.o` relocations, CLI linking (`-lSDL2 -lm --link helper.o`) and `[dependencies.native]` in `luma.toml`. Foreign calls require `unsafe`. |
 | Optimizer | x86_64 runtime CPUID-dispatched AVX2 (with portable SSE2 fallback) for `Vec<i32>` sums, `toLower`/`toUpper`, and `strlen`; ARM64 NEON for `strlen`, `toLower`/`toUpper`, `Vec<i32>` sums, plus Linux ARM64 `mremap`/Vec recycling cache and 4 KiB buffered `readLine()`; automatic loop-scoped string arena reclamation for non-escaping loops; x86_64 scalar floating-point expression trees and direct construction of fresh structs, register allocation, constant folding/propagation, strength reduction, constant div/mod via multiply, tail-recursion & do-while fusion, Linux x86_64 work-stealing pool for pure `for .. of` reductions, binary recursion, divide-and-conquer slice recursion, and multi-worker `net.tcpAccept` loops |
-| Tooling | `luma new/install/build/run/check`, `luma test` (`@test`/`test_*` isolated unit test runner), `luma fmt` (preserves comments and supports `--check`/`--stdout`/`--stdin`), `luma lsp` (diagnostics, hover, cross-file definitions, document symbols, member and built-in module completion, and formatting), `luma.toml` (`edition`, `luma_version`, `[lib]`, `[dependencies]`, `[dependencies.native]`), `@luma("x.y.z")`; [VS Code extension (`luma-vscode`)](https://github.com/luma-lang/luma-vscode) v0.8.0 with Format on Save, Run Tests & Build Shared Library; version comes from [VERSION](VERSION) |
+| Tooling | Create projects with `luma new`, install dependencies with `luma install` and run tests with `luma test`. Use `luma fmt` and `luma lsp` in your editor. The [VS Code extension](https://github.com/luma-lang/luma-vscode) v0.8.1 adds starter templates, icons and completions for namespace aliases. |
 
 </details>
 
@@ -218,6 +218,12 @@ The full compiler supports functions, first-class closures `(T) => R` (including
 your editor runs and restart `luma lsp`. In 0.10.0, formatting could replace
 a file with text from another open file. Since 0.10.1, Luma keeps each buffer
 separate and fixes hover and diagnostic positions after Unicode text.
+
+### Changes in 0.10.12
+
+- [Build for six desktop targets](docs/ai/parts/cli.md) from Linux x86-64 and choose glibc or musl for Linux native projects.
+- [Compare checked loops](bench/compare/) against tuned C and Rust builds. See the [change notes](docs/releases/v0.10.12.md) for arithmetic fixes and limits.
+- [Boot a Linux component](examples/linux_component/) in QEMU or [debug a standalone kernel](examples/mini_os/).
 
 ### Changes in 0.10.11
 
@@ -286,6 +292,8 @@ The 32-bit backends use word-sized arithmetic and have limited library coverage.
 On x86_64 and in eligible ARM64 `while` loops on Linux and macOS, the runtime reuses temporary string storage after each iteration when the compiler can prove that no string escapes the loop. Strings that escape a loop (into outer variables, `Vec<str>`, `Map`, or `return`) remain valid until exit; reuse a `StringBuilder` for long-lived incremental concatenation. [Storage and concurrency details](docs/architecture/memory-safety.md).
 
 ### Planned features
+
+[Learn Luma](docs/human/learn/) walks through a script, a tested package and three debugging exercises.
 
 The [development checklist](TODO.md) tracks the Linux service, desktop chat client, kernel work and learning guides. It also includes a first exercise you can run today.
 

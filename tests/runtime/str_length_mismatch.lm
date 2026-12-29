@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 5, length 5)
+// expect-release: index out of bounds (index 5, length 5)
+function fold(text: str, other: str): i64 {
+    let value = 0;
+    for (const i of 0..other.len()) {
+        const c = text[i] as i64;
+        value = (value * 31 + c) & 255;
+    }
+    return value;
+}
+
+function main() {
+    println(fold("short", "a longer string"));
+}

@@ -1,0 +1,14 @@
+// expect-error: overflow_packed_term.lm:6:25
+// expect-release: integer overflow in function 'sum'
+function sum(seed: i64): i64 {
+    let total = 0;
+    for (const i of 0..128) {
+        total += ((seed * i) + 7) & 255;
+    }
+    return total;
+}
+
+function main() {
+    assert(sum(0) == 896);
+    println(sum(4611686018427387904));
+}

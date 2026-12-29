@@ -1,0 +1,46 @@
+// Mixed register and frame operands, including r8/r9 argument positions.
+function combine(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 {
+    return (a + 3*b + 5*c + 7*d + 11*e + 13*f) & 65535;
+}
+
+function pressure(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 {
+    let total = 0;
+    for (const i of 0..33) {
+        const x = combine(f, e, d, c, b, a);
+        const y = combine(a, x, e, i, c, b);
+        let z = combine(y, i, a, b, d, f);
+        if (z > x) { z -= y; }
+        if (z < 0) { z = -z; }
+        const high = x + y + z;
+        total += high * i;
+    }
+    return total;
+}
+
+function bump(address: i64, x: i64): i64 {
+    unsafe {
+        memWrite(address, x);
+    }
+    return x * 3;
+}
+
+function mixed(seed: i64): i64 {
+    let words = [0; 2];
+    let total = 0;
+    unsafe {
+        const p = addrOf(words[0]);
+        for (const i of 0..21) {
+            // The nested call updates memory and can clobber volatile registers.
+            const keep = combine(i, seed, i, seed, i, seed);
+            memWrite(p + 8, bump(p, i + seed));
+            total += keep + memRead(p) + memRead(p + 8);
+        }
+    }
+    return total;
+}
+
+function main() {
+    println(pressure(1, 2, 3, 4, 5, 6));
+    println(pressure(-51, 41, -31, 21, -11, 1));
+    println(mixed(13));
+}

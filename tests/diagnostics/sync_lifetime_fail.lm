@@ -1,0 +1,31 @@
+import * as sync from "sync";
+
+function twice() {
+    const counter = sync.atomicNew(0);
+    const alias = counter;
+    const second = alias;
+    sync.atomicFree(second);
+    sync.atomicFree(counter);
+}
+
+function lockAgain() {
+    const lock = sync.mutexNew();
+    const alias = lock;
+    sync.mutexFree(lock);
+    sync.mutexLock(alias);
+}
+
+function readAgain(ready: bool) {
+    const queue = sync.chanNew(2);
+    sync.chanFree(queue);
+    if (ready) {
+        const item = sync.chanRecv(queue);
+        assert(item == null);
+    }
+}
+
+function main() {
+    twice();
+    lockAgain();
+    readAgain(true);
+}

@@ -17,22 +17,32 @@ make -C examples/mini_os run
 
 Close the QEMU window to exit. On a machine without a graphical display,
 run `make -C examples/mini_os serial` and press Ctrl+A then X to quit.
-The test runs without a window. It checks the serial line, the character
-and color of each VGA cell, visible cyan pixels in the first row, a
-reused page, an advancing clock and all four spinner frames.
+The test boots six images without a window. On a regular boot it checks
+the BIOS memory map, the serial line, the character and color of each
+VGA cell in the banner, visible cyan pixels, a reused page, an advancing
+clock and all four spinner frames. The other five images exercise the
+failure paths described below.
 
 ## Follow the boot process
 
 1. The BIOS loads [boot.s](boot.s) at `0x7c00`. Its first 512 bytes end
    in the boot signature `55 aa`. A disk read error prints `E`.
 2. The stub reads 16 sectors into `0x7e00`. [image.ld](image.ld) checks
-   that all loaded sections fit there. The rest of the image is padding.
+   that all loaded sections fit there. In real mode the stub asks the BIOS
+   for the [E820 memory map](https://uefi.org/specs/ACPI/6.6/15_System_Address_Map_Interfaces.html).
+   It stores up to 128 records at `0x5100`. Each record holds an eight-byte
+   base, an eight-byte length, a four-byte type and four bytes of attributes.
+   For a 20-byte reply it supplies the default attributes of 1. The count
+   at `0x5008` stays zero if the map is missing or exceeds this limit.
 3. Page tables at `0x1000`, `0x2000` and `0x3000` map the first 2 MiB
    to the same physical addresses. The stub enters 64-bit mode, sets the
    stack pointer to `0x70000`, clears BSS and installs 256 interrupt gates
    at `0x4000`. Interrupts stay disabled while Luma's `main` runs.
 4. [pages.lm](src/pages.lm) manages sixteen 4 KiB frames from `0x40000`
-   through `0x4ffff` using one bitmap. The boot test fills the pool, checks
+   through `0x4ffff` using one bitmap. Before writing a frame, `poolUsable`
+   requires a single enabled type 1 range covering the entire pool. Any
+   overlapping reservation takes precedence, regardless of record order.
+   The boot test fills the pool, checks
    exhaustion, rejects invalid and duplicate frees, then checks that a
    reused page is zeroed without changing its neighbors. It reserves a
    page for the clock and stores its address at `0x5000`.
@@ -44,8 +54,33 @@ reused page, an advancing clock and all four spinner frames.
    `hlt`. Vector 32 saves the volatile integer registers and calls Luma's
    `onTick`. The handler increments the clock, updates the second text
    row every four ticks and acknowledges the interrupt. The stub returns
-   with `iretq`. Unexpected vectors or a failed page test print `!` on
-   COM1 and halt.
+   with `iretq`.
+
+## Read a failure on COM1
+
+If the memory check fails, Luma prints `page pool unavailable`. The stub
+prints `!` and halts whenever the clock page is missing. Two tests supply
+an empty map and a map with frame 8 reserved inside a usable range. The
+second test reads a marker back from frame 8 to check it survived.
+
+CPU exceptions on vectors 0 through 31 call `onFault` and halt. The
+serial line gives the vector, error code and saved instruction pointer
+(`rip`). The stub supplies zero for exceptions without a hardware error
+code. Page faults also include the offending address (`cr2`). Other
+unexpected interrupts print `!` and halt.
+
+After `make -C examples/mini_os test`, replay the page fault with
+
+```sh
+qemu-system-x86_64 -snapshot -drive format=raw,if=ide,file=examples/mini_os/build/test-PF.img \
+    -boot c -no-reboot -display none -nic none -serial mon:stdio
+```
+
+Look for vector `0x0e` and `cr2=0x0000000000200000`. The test reads the
+first byte beyond the 2 MiB identity mapping. Other images execute an
+invalid instruction (`test-UD.img`) or load an invalid segment selector
+(`test-GP.img`). The latter reports error code `0x18`. [boot_test.py](boot_test.py)
+checks the instruction bytes at the reported `rip` for all three faults.
 
 ## Try a change
 
@@ -55,8 +90,9 @@ fails because it expects 11 in each high byte and now reads 10. Run the
 windowed example to see green text, then restore `0x0b00` and retest.
 
 Use this image only in an emulator. It assumes a BIOS with extended disk
-reads and a VGA adapter. The fixed pool assumes that the
-specified low memory is usable. It does not discover a physical memory
-map or change page tables. Only the idle loop can be interrupted. To
+reads and a VGA adapter. The BIOS map guards only the fixed pool. The
+bootstrap still assumes low memory for its tables, stack and image.
+The kernel keeps its initial page tables and has no alternate exception
+stack. Only the idle loop can be interrupted by the timer. To
 schedule other code, first handle full CPU context, stack ownership and
 floating-point state. The example has no scheduler or userspace.

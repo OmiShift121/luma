@@ -1,0 +1,59 @@
+// Recording each call makes a skipped, repeated or reordered call visible.
+function visit(trace: i64[], step: i64, result: bool): bool {
+    trace[0] = trace[0] * 10 + step;
+    return result;
+}
+
+function checkMask(mask: i64) {
+    const a = (mask & 1) != 0;
+    const b = (mask & 2) != 0;
+    const c = (mask & 4) != 0;
+    const d = (mask & 8) != 0;
+    let trace = [0];
+    let chosen = 0;
+    if ((visit(trace, 1, a) || visit(trace, 2, b)) && (visit(trace, 3, c) || visit(trace, 4, d))) {
+        chosen = 1;
+    } else if (visit(trace, 5, d) && visit(trace, 6, a) || visit(trace, 7, b)) {
+        chosen = 2;
+    }
+
+    let expected = 1;
+    if (!a) { expected = 12; }
+    if ((mask & 3) != 0) {
+        expected = expected * 10 + 3;
+        if (!c) { expected = expected * 10 + 4; }
+    }
+    if ((mask & 3) != 0 && (mask & 12) != 0) {
+        assert(chosen == 1);
+    } else {
+        expected = expected * 10 + 5;
+        if (d) { expected = expected * 10 + 6; }
+        if ((mask & 9) != 9) { expected = expected * 10 + 7; }
+        if ((mask & 9) == 9 || b) { assert(chosen == 2); } else { assert(chosen == 0); }
+    }
+    assert(trace[0] == expected);
+}
+
+function count(data: readonly i64[], start: i64): i64 {
+    let i = start;
+    while (i >= 0 && i < data.len() && (data[i] == 7 || data[i] == 8)) { i += 1; }
+    return i;
+}
+
+function main() {
+    for (const mask of 0..16) { checkMask(mask); }
+    const data = [7, 8, 7];
+    assert(count(data, -1) == -1);
+    assert(count(data, 0) == 3);
+    assert(count(data, 3) == 3);
+    let sum = 0;
+    for (let i = 0; i < 3 || (i >= 3 && i <= 8); i += 1) {
+        if (i == 0 || i == 2 || (i >= 4 && i <= 5)) { continue; }
+        for (const j of 0..4) {
+            if (j > 2 || (i == 3 && j == 1)) { break; }
+            sum += i;
+        }
+    }
+    assert(sum == 69);
+    println("guards ok");
+}

@@ -1,0 +1,43 @@
+function lower(text: str, seed: i64): i64 {
+    let value = seed;
+    for (const i of 0..text.len()) {
+        let c = text[i] as i64;
+        if (c <= 90 && c >= 65) { c += 32; }
+        value = (value * 31 + c) & 16777215;
+    }
+    return value;
+}
+
+function upper(text: str): i64 {
+    let value = 421;
+    for (const i of 3..text.len()) {
+        let c = text[i] as i64;
+        if (c >= 97 && c <= 122) { c -= 32; }
+        value = (value * 32767 + c) & 2147483647;
+    }
+    return value;
+}
+
+function raw(text: str): i64 {
+    let value = -1234;
+    for (const i of 0..text.len()) {
+        const c = text[i] as i64;
+        value = (value * 131 + c) & 1023;
+    }
+    return value;
+}
+
+function main() {
+    // Empty ranges preserve even seeds that would overflow on the first step.
+    println(lower("", i64.MAX));
+    println(lower("Z", -5));
+    println(lower("@ACXYZ[a", 7));
+    println(lower("@ACXYZ[az", 7));
+    println(lower("@ACXYZ[az!", 7));
+    println(lower("ABCDEéกWxyzABCDE", -9000));
+    println(upper("a"));
+    println(upper("abc"));
+    println(upper("abcd"));
+    println(upper("0123456789abcdefghijkLmnopqrstuvwxyz"));
+    println(raw("éก0123456789!"));
+}

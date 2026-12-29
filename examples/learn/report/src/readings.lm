@@ -1,0 +1,10 @@
+// A restart anywhere in the sample invalidates the total.
+export function completed(samples: readonly i64[]): Result<i64, str> {
+    if (samples.len() < 2) { return err("need at least two readings"); }
+    if (samples[0] < 0) { return err("negative reading"); }
+    for (const i of 1..samples.len()) {
+        if (samples[i] < 0) { return err("negative reading"); }
+        if (samples[i] < samples[i - 1]) { return err("counter reset"); }
+    }
+    return ok(samples[samples.len() - 1] - samples[0]);
+}

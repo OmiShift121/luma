@@ -1,0 +1,12 @@
+// expect-error: division by zero at divmod_zero.lm:4:17
+// expect-release: division by zero in function 'split'
+function split(n: i64, d: i64) {
+    const r = n % d;
+    const q = n / d;
+    println(q + r);
+}
+
+function main() {
+    split(21, 4);
+    split(1, 0);
+}
