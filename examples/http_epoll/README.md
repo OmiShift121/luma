@@ -39,13 +39,43 @@ A missing, invalid, expired or failing report returns 503. The server
 reads a bounded local file on every request, including keep-alive requests.
 Use a trusted local filesystem. A blocked file read can stall the event loop.
 
+## Pipeline static requests
+
+To send several GETs before waiting for a reply, restart the example with
+`--pipeline`. This mode serves the fixed JSON response on both routes.
+The server rejects combining it with `--state-dir`.
+
+```sh
+./build/luma examples/http_epoll/main.lm 8080 --pipeline
+```
+
+In another terminal, send two requests in one write. The last request
+asks the server to close the connection.
+
+```sh
+printf 'GET /health HTTP/1.1\r\nHost: localhost\r\n\r\nGET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' | nc 127.0.0.1 8080
+```
+
+Expect two 200 responses in order. In this mode a connection stays open
+until the client asks to close, an error occurs or the idle deadline
+expires. Each event reads up to 8 KiB. The server sends up to 64 replies
+at a time and closes on a short write. It keeps an incomplete header or
+up to two validated GETs of at most 1 KiB each in the socket’s 2 KiB slot.
+A complete request can still use the full 2 KiB.
+
+The server compares consecutive headers byte by byte. It can reuse a
+previous parse when only printable bytes in ignored values change and
+Host remains nonempty. Changes to framing, field names, the request line
+or Connection go through the full parser. If you adapt the server to
+route by Host or authenticate requests, check those values on every GET.
+
 ## Limits
 
 - Use this as a local example. It only accepts HTTP/1.1 GET requests for
   `/` and `/health`, with a nonempty Host header, printable ASCII and CRLF.
   Header names can contain letters, digits and hyphens. It rejects
-  Content-Length and Transfer-Encoding. Send one request at a time and
-  wait for the whole reply before sending another.
+  Content-Length and Transfer-Encoding. Unless you enable `--pipeline`, send
+  one request at a time and wait for the whole reply before sending another.
 - The server closes by default. Send `Connection: keep-alive` to reuse
   the socket for up to 64 requests. The static response uses a single write.
   The dynamic response allows up to four sends before closing the socket.

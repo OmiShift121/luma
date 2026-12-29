@@ -11,6 +11,7 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.
+- The [Linux epoll example](../../examples/http_epoll/#pipeline-static-requests) can serve pipelined GETs for its two static routes. Watcher reports still read the file for each request.
 - The comparison suite measures matched HTTP workers and a checked CSV summary. Track single-core performance and peak memory separately from parallel throughput.
 
 ### Remaining work

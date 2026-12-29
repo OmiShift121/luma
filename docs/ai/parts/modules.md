@@ -137,6 +137,12 @@ if the call read more bytes. The full compiler's optional
 [`--tcp-spin N` or `--tcp-spin auto`](cli.md) setting changes how a standalone Linux x86_64
 program waits for TCP data. It does not set a timeout or combine reads.
 
+The Linux [epoll example](../../../examples/http_epoll/) accepts one
+request at a time by default. Run
+`luma examples/http_epoll/main.lm 8080 --pipeline` to read several HTTP/1.1
+GETs per event. Each header is limited to 2048 bytes. This option belongs
+to the example, serves static JSON only and excludes `--state-dir`.
+
 ## File I/O on x86_64
 
 `readFile` accepts regular files up to 65,280 bytes. Text uses Luma's

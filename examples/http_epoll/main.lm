@@ -21,10 +21,11 @@ enum Action {
     Large,
     Close,
     Keep,
+    Sent,
 }
 
 // Accept a small HTTP/1.1 subset.
-function parse(data: readonly u8[], start: i64, end: i64): Action {
+function parse(data: readonly u8[], start: i64, end: i64, persistent: bool): Action {
     let pos = start;
     let host = false;
     let connection = 0;
@@ -63,7 +64,7 @@ function parse(data: readonly u8[], start: i64, end: i64): Action {
         pos = stop + 2;
     }
     if (!host || pos != end - 2) { return Action.Bad; }
-    if (connection == 2) { return Action.Keep; }
+    if (connection == 2 || (persistent && connection == 0)) { return Action.Keep; }
     return Action.Close;
 }
 
@@ -87,7 +88,7 @@ function receive(fd: i64, data: u8[], used: i64[]): Action {
     const old = used[fd];
     if (old == 0) {
         const end = headerEnd(chunk, 0, n);
-        if (end == n) { return parse(chunk, 0, n); }
+        if (end == n) { return parse(chunk, 0, n, false); }
         if (end != 0) { return Action.Bad; }
     }
     const base = fd * 2048;
@@ -100,12 +101,150 @@ function receive(fd: i64, data: u8[], used: i64[]): Action {
         const end = headerEnd(data, start, base + size);
         if (end != 0) {
             if (end != base + old + n) { return Action.Bad; }
-            return parse(data, base, end);
+            return parse(data, base, end, false);
         }
     }
     if (size == 2048) { return Action.Large; }
     used[fd] = size;
     return Action.Wait;
+}
+
+// In pipeline mode only the static response can be batched. All replies
+// in this table are whole multiples of the same keep-alive response.
+function flushBatch(fd: i64, count: i64, replies: Vec<str>): bool {
+    if (count == 0) { return true; }
+    const reply = replies[count];
+    return net.send(fd, reply) == count * replies[1].len();
+}
+
+struct Span { start: i64, end: i64 }
+
+struct Reader {
+    partial: i64,
+    recent: Span,
+    older: Span
+}
+
+function reader(partial: i64): Reader {
+    const empty = Span { start: 0, end: 0 };
+    return Reader { partial: partial, recent: empty, older: empty };
+}
+
+// Compare with a fully validated persistent GET from this socket. Only
+// printable, non-space substitutions within ignored field values can
+// leave the response unchanged. A nonempty Host must stay nonempty.
+// Changes to the request line, field names, framing or Connection always
+// go through the parser again.
+function equivalent(data: readonly u8[], span: Span, chunk: readonly u8[], pos: i64): bool {
+    const prior = span.start;
+    const end = span.end;
+    const offset = pos - prior;
+    let valueEnd = prior;
+    for (const i of prior..end) {
+        const next = chunk[i + offset];
+        if (data[i] == next) { continue; }
+        if (next < 33 || next > 126 || data[i] < 32) { return false; }
+        if (i < valueEnd) { continue; }
+        // Find the first colon on this line. A colon inside a value
+        // cannot turn part of the value into a new field name.
+        let line = i;
+        while (line > prior && data[line - 1] != 10) { line -= 1; }
+        if (line == prior) { return false; }
+        let colon = line;
+        while (colon < i && data[colon] != 58) { colon += 1; }
+        if (colon == i) { return false; }
+        if (matches(data, line, colon, "connection", true)) { return false; }
+        valueEnd = i + 1;
+        while (valueEnd < end && data[valueEnd] != 13) { valueEnd += 1; }
+    }
+    return true;
+}
+
+function receiveBatch(fd: i64, data: u8[], mut state: Reader, replies: Vec<str>): Action {
+    let chunk: u8[8192] = [0; 8192];
+    const n = net.recvBytes(fd, chunk);
+    if (n == -11 || n == -4) { return Action.Wait; }
+    if (n <= 0) { return Action.Drop; }
+    const base = fd * 2048;
+    let pos = 0;
+    let pending = 0;
+    // Keep at most two distinct validated spans in this read. Neither
+    // reference survives a receive, even when a client stays connected.
+    let recent = Span { start: 0, end: 0 };
+    let older = Span { start: 0, end: 0 };
+    let result = Action.Wait;
+    // A partial header owns the entire slot. Otherwise two small validated
+    // requests can share it, one in each half. Never reuse another socket's
+    // spans, including when the OS recycles a file descriptor.
+    let old = state.partial;
+    if ((state.recent.end - state.recent.start == n
+    && equivalent(data, state.recent, chunk, 0))
+    || (state.older.end - state.older.start == n
+    && equivalent(data, state.older, chunk, 0))) {
+        if (!flushBatch(fd, 1, replies)) { return Action.Drop; }
+        return Action.Sent;
+    }
+    while (pos < n) {
+        let action = Action.Wait;
+        if (old != 0) {
+            // Finish only the partial header, leaving later requests in chunk.
+            while (pos < n && old < 2048) {
+                data[base + old] = chunk[pos];
+                pos += 1;
+                old += 1;
+                const end = base + old;
+                if (old >= 4 && data[end - 1] == 10 && data[end - 2] == 13
+                && data[end - 3] == 10 && data[end - 4] == 13) {
+                    action = parse(data, base, end, true);
+                    old = 0;
+                    break;
+                }
+            }
+        } else if (recent.end > 0 && pos + (recent.end - recent.start) <= n
+        && equivalent(chunk, recent, chunk, pos)) {
+            action = Action.Keep;
+            pos += recent.end - recent.start;
+        } else if (older.end > 0 && pos + (older.end - older.start) <= n
+        && equivalent(chunk, older, chunk, pos)) {
+            action = Action.Keep;
+            pos += older.end - older.start;
+        } else {
+            const end = headerEnd(chunk, pos, n);
+            if (end == 0) {
+                old = n - pos;
+                if (old >= 2048) { result = Action.Large; break; }
+                for (const i of 0..old) { data[base + i] = chunk[pos + i]; }
+                pos = n;
+            } else {
+                if (end - pos > 2048) { result = Action.Large; break; }
+                action = parse(chunk, pos, end, true);
+                older = recent;
+                recent = Span { start: pos, end: end };
+                pos = end;
+            }
+        }
+        if (old == 2048) { result = Action.Large; break; }
+        if (action == Action.Wait) { break; }
+        if (action != Action.Keep) { result = action; break; }
+        result = Action.Sent;
+        pending += 1;
+        if (pending == 64) {
+            if (!flushBatch(fd, pending, replies)) { return Action.Drop; }
+            pending = 0;
+        }
+    }
+    if (result == Action.Sent && recent.start == 0 && recent.end == n && n <= 1024) {
+        let slot = base;
+        if (state.recent.start == base) { slot += 1024; }
+        for (const i of 0..n) { data[slot + i] = chunk[i]; }
+        const saved = Span { start: slot, end: slot + n };
+        state.older = state.recent;
+        state.recent = saved;
+    } else {
+        state = reader(old);
+    }
+    if (!flushBatch(fd, pending, replies)) { return Action.Drop; }
+    return result;
 }
 
 function drop(ep: i64, fd: i64) {
@@ -152,7 +291,8 @@ function main() {
     let path = "";
     let maxAge = 15000;
     if (os.argc() > 1) { port = decimal(os.argStr(1)); }
-    if (os.argc() > 2) {
+    const pipeline = os.argc() == 3 && os.argStr(2) == "--pipeline";
+    if (!pipeline && os.argc() > 2) {
         if (os.argStr(2) != "--state-dir" || os.argStr(3).len() == 0) { os.exit(2); }
         path = os.argStr(3) + "/health.json";
         if (os.argc() > 4) {
@@ -171,6 +311,13 @@ function main() {
     const close = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"ok\":true}\n";
     const bad = "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
     const large = "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    let readers = Vec<Reader>.new();
+    let batches = Vec<str>.new();
+    if (pipeline) {
+        for (const i of 0..512) { readers.push(reader(0)); }
+        batches.push("");
+        for (const i of 0..64) { batches.push(batches[i] + keep); }
+    }
     // The descriptor indexes a 2 KiB slot. Allocate all storage once.
     let data = Vec<u8>.new();
     for (const i of 0..1048576) { data.push(0); }
@@ -200,8 +347,13 @@ function main() {
                     }
                     used[client] = 0;
                     served[client] = 0;
-                    const first = receive(client, data, used);
-                    if (first != Action.Wait && first != Action.Keep) {
+                    let first = Action.Wait;
+                    if (pipeline) {
+                        let state = reader(0);
+                        first = receiveBatch(client, data, state, batches);
+                        readers[client] = state;
+                    } else { first = receive(client, data, used); }
+                    if (first != Action.Wait && first != Action.Keep && first != Action.Sent) {
                         if (first == Action.Close) {
                             if (path == "") { net.send(client, close); }
                             else { sendStatus(client, path, maxAge, false); }
@@ -235,7 +387,16 @@ function main() {
                 drop(ep, fd);
                 continue;
             }
-            const action = receive(fd, data, used);
+            let action = Action.Wait;
+            if (pipeline) {
+                let state = readers[fd];
+                action = receiveBatch(fd, data, state, batches);
+                readers[fd] = state;
+            } else { action = receive(fd, data, used); }
+            if (action == Action.Sent) {
+                expires[fd] = now + 2000;
+                continue;
+            }
             if (action == Action.Wait) { continue; }
             served[fd] += 1;
             if (action == Action.Keep && served[fd] < 64) {

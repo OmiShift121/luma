@@ -40,6 +40,8 @@ See the [socket API](docs/ai/parts/modules.md) for details.
 On Linux x86_64 and ARM64, the [concurrent example](examples/http_epoll/)
 uses `epoll` to serve other clients while one is still sending its headers.
 Run `./build/luma examples/http_epoll/main.lm 8080` and try the same request.
+Add [`--pipeline`](examples/http_epoll/#pipeline-static-requests) to send
+several GETs on one connection before reading the static JSON replies.
 
 For standalone TCP services on Linux x86_64, try `--tcp-spin auto`
 on a dedicated core. During bursts it tries up to 48 nonblocking reads
