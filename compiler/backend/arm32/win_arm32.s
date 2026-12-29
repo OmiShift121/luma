@@ -1376,9 +1376,23 @@ wa32_emit_expr:
 2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; xor esi, esi; call wa32_load_var; jmp .Lwe_ret
 
 .Lwe_method:
-    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .Lwe_unsupported
+    mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    mov r14d, HELPER_STR_STARTS
+    cmp ebx, BUILTIN_STR_STARTS; je .Lwm_affix
+    mov r14d, HELPER_STR_ENDS
+    cmp ebx, BUILTIN_STR_ENDS; je .Lwm_affix
+    cmp ebx, BUILTIN_STR_LEN; jne .Lwe_unsupported
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
     mov edi, HELPER_STR_LEN; call wa32_emit_bl_helper; jmp .Lwe_ret
+
+.Lwm_affix:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
+    xor edi, edi; call wa32_push
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_expr
+    mov edi, 1; xor esi, esi; call wa32_mov_rr
+    xor edi, edi; call wa32_pop
+    mov edi, r14d; call wa32_emit_bl_helper
+    jmp .Lwe_ret
 
 # --- Calls & Builtins ---
 .Lwe_call:
@@ -1759,7 +1773,7 @@ wa32_emit_runtime_helpers:
     mov edi, WIN_IAT_EXIT_PROCESS; call wa32_call_iat
 
 .Lwh_slen:
-    bt rbx, HELPER_STR_LEN; jnc .Lwh_seq
+    bt rbx, HELPER_STR_LEN; jnc .Lwh_affix
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
     mov edi, 1; xor esi, esi; call wa32_movw        # r1 = 0
@@ -1772,6 +1786,53 @@ wa32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     xor edi, edi; mov esi, 1; call wa32_mov_rr
     mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2  # bx lr; nop
+
+# r0=text, r1=prefix or suffix. Both paths compare unsigned bytes and
+# return a boolean in r0. Only volatile registers are touched.
+.Lwh_affix:
+    test ebx, HBIT_STR_STARTS | HBIT_STR_ENDS; jz .Lwh_seq
+    bt rbx, HELPER_STR_ENDS; jnc .Lwh_prefix
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_STR_ENDS * 8], rax
+
+    # Advance r2 by the suffix length, stopping if the text is shorter.
+    mov edi, 2; xor esi, esi; call wa32_mov_rr
+    mov edi, 3; mov esi, 1; call wa32_mov_rr
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0xF813; mov esi, 0xCB01; call wa32_t2  # ldrb.w r12, [r3], #1
+    mov edi, 0xF1BC; mov esi, 0x0F00; call wa32_t2  # cmp.w r12, #0
+    mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
+    mov edi, 0xF812; mov esi, 0xCB01; call wa32_t2  # ldrb.w r12, [r2], #1
+    mov edi, 0xF1BC; mov esi, 0x0F00; call wa32_t2
+    mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
+    xor edi, edi; xor esi, esi; call wa32_movw
+    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+
+    # Keep the two cursors this far apart until r0 points at the tail.
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0xF812; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r2], #1
+    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
+    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2  # add.w r0, r0, #1
+    mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
+
+.Lwh_prefix:
+    # The empty pattern succeeds before reading a byte of the text.
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
+    mov edi, 0xF811; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r1], #1
+    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
+    mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
+    mov edi, 0xF810; mov esi, 0x2B01; call wa32_t2  # ldrb.w r2, [r0], #1
+    mov edi, 0xEBB2; mov esi, 0x0F03; call wa32_t2  # cmp.w r2, r3
+    mov edi, W_EQ; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
+    xor edi, edi; xor esi, esi; call wa32_movw
+    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
+    xor edi, edi; mov esi, 1; call wa32_movw
+    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
 
 .Lwh_seq:
     bt rbx, HELPER_STR_EQ; jnc .Lwh_argc

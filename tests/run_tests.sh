@@ -2899,6 +2899,12 @@ else
     fail "v0.7.0 binary I/O or 32-bit linux-x86/linux-arm32 live verification failed"
 fi
 
+if python3 -B "$ROOT/tests/cli/string_affixes.py" "$LUMA"; then
+    ok "String prefixes and suffixes match Python across Linux targets"
+else
+    fail "Prefix and suffix comparisons"
+fi
+
 # v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
 TR32_OK=1
 for tsrc in \
@@ -2978,6 +2984,10 @@ function main() {
     let a = [40, 10, 30, 20];
     sort4(a);
     const ans = (fib(10) + a[0] + (big[8191] as i64) + (100 / 4)) & 255;
+    const label = "cat-กล่อง";
+    if (!label.startsWith("cat-") || !label.endsWith("กล่อง")) { os.exit(51); }
+    if (label.startsWith("cats") || label.endsWith("cat-กล่องx")) { os.exit(52); }
+    if (!label.startsWith("") || !label.endsWith("")) { os.exit(53); }
     // 55 + 10 + 17 + 25 = 107
     if (os.argc() > 999) {
         fs.mkdir("unused");
