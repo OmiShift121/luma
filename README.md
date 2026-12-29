@@ -138,7 +138,7 @@ The SQLite example requires Linux x86-64 and a system SQLite library. Follow the
 
 - [Monitor a worker](examples/healthcheck/README.md) and see how a stalled counter changes a JSON report.
 - [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback.
-- [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and check the VGA screen and serial port.
+- [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and follow the page allocator and timer interrupt handler.
 
 ## Current status (v0.10.10)
 

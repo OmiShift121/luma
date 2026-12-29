@@ -14,6 +14,6 @@ SECTIONS
         *(.bss*) *(COMMON)
         bss_end = .;
     }
-    ASSERT(bss_end < 0x60000, "kernel overlaps reserved stack")
+    ASSERT(bss_end <= 0x40000, "kernel overlaps page pool")
     /DISCARD/ : { *(.note*) *(.comment*) *(.eh_frame*) }
 }

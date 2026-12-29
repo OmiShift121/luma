@@ -79,9 +79,65 @@ long_mode:
     sub ecx, edi
     xor eax, eax
     rep stosb
+
+    # 256 interrupt gates, each 16 bytes. All entry points are in this
+    # boot sector, below 64 KiB, so only the low offset word is nonzero.
+    mov edi, 0x4000
+    mov ecx, 256
+    movabs rax, 0x00008e0000080000
+    mov ax, offset fatal
+1:  mov [rdi], rax
+    mov qword ptr [rdi+8], 0
+    add edi, 16
+    loop 1b
+    mov word ptr [0x4000 + 32 * 16], offset timer
+    lidt [idt]
+    mov qword ptr [0x5000], 0
     call main
+    cmp qword ptr [0x5000], 0
+    je fatal
+    sti
+idle:
+    hlt
+    jmp idle
+
+timer:
+    # The CPU aligns RSP and pushes five words. Save the nine volatile
+    # integer registers to align the stack for the SysV call. IRQ0 only
+    # interrupts the idle loop, which has no floating-point state.
+    cld
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    call onTick
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    iretq
+
+fatal:
+    cli
+    mov dx, 0x3f8
+    mov al, '!'
+    out dx, al
 1:  hlt
     jmp 1b
+
+idt:
+    .word 4095
+    .quad 0x4000
 
 .org 510
 .word 0xaa55

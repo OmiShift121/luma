@@ -1,0 +1,46 @@
+// Sixteen 4 KiB frames in the identity mapping. image.ld reserves this range.
+// Only the boot CPU touches the bitmap, with interrupts disabled.
+export unsafe function takePage(bitmap: i64[]): i64 {
+    for (const i of 0..16) {
+        const bit = 1 << i;
+        if ((bitmap[0] & bit) == 0) {
+            bitmap[0] = bitmap[0] | bit;
+            const base = 0x40000 + i * 4096;
+            for (const j of 0..512) { memWrite(base + j * 8, 0); }
+            return base;
+        }
+    }
+    return 0;
+}
+
+export function releasePage(bitmap: i64[], base: i64): bool {
+    if (base < 0x40000 || base >= 0x50000 || (base & 4095) != 0) { return false; }
+    const bit = 1 << ((base - 0x40000) / 4096);
+    if ((bitmap[0] & bit) == 0) { return false; }
+    bitmap[0] = bitmap[0] ^ bit;
+    return true;
+}
+
+// Exercise every frame before using one for the clock.
+export unsafe function checkPages(bitmap: i64[]): bool {
+    for (const i of 0..16) {
+        const base = takePage(bitmap);
+        if (base != 0x40000 + i * 4096) { return false; }
+        memWrite(base, i + 1);
+        memWrite(base + 4088, i + 1);
+    }
+    if (takePage(bitmap) != 0) { return false; }
+    if (releasePage(bitmap, 0x3f000) || releasePage(bitmap, 0x50000)) { return false; }
+    for (const i of 0..512) { memWrite(0x48000 + i * 8, -1); }
+    if (releasePage(bitmap, 0x48001) || !releasePage(bitmap, 0x48000)) { return false; }
+    if (releasePage(bitmap, 0x48000)) { return false; }
+    if (takePage(bitmap) != 0x48000) { return false; }
+    for (const i of 0..16) {
+        const base = 0x40000 + i * 4096;
+        let expected = i + 1;
+        if (i == 8) { expected = 0; }
+        if (memRead(base) != expected || memRead(base + 4088) != expected) { return false; }
+        if (!releasePage(bitmap, base)) { return false; }
+    }
+    return bitmap[0] == 0;
+}

@@ -391,7 +391,7 @@ fi
 
 if command -v qemu-system-x86_64 >/dev/null 2>&1; then
     if make -s -C "$ROOT/examples/mini_os" test LUMA="$LUMA" BUILD="$TMP/mini"; then
-        ok "Freestanding Luma kernel reaches COM1 and the VGA screen in QEMU"
+        ok "Freestanding Luma kernel checks pages and drives VGA with timer interrupts in QEMU"
     else
         fail "Freestanding kernel boot"
     fi

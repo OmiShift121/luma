@@ -13,7 +13,7 @@ $(BUILD):
 $(BUILD)/boot.o: boot.s | $(BUILD)
 	$(AS) --64 -o "$@" "$<"
 
-$(BUILD)/kernel.o: src/main.lm $(LUMA) | $(BUILD)
+$(BUILD)/kernel.o: src/main.lm src/pages.lm $(LUMA) | $(BUILD)
 	"$(LUMA)" build --target linux-kernel --release "$<" -o "$@"
 
 $(IMAGE): $(BUILD)/boot.o $(BUILD)/kernel.o image.ld

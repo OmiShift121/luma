@@ -1,6 +1,8 @@
 @target("linux-kernel")
 @singleCore
 
+import { takePage, checkPages } from "./pages";
+
 // The boot stub identity maps the first 2 MiB, including the VGA text buffer.
 unsafe function serial(ch: u8) {
     for (const retry of 0..65536) {
@@ -8,6 +10,37 @@ unsafe function serial(ch: u8) {
             outb(0x3f8, ch);
             return;
         }
+    }
+}
+
+unsafe function startTimer() {
+    // Map the two PICs to vectors 32..47. Only IRQ0 is unmasked.
+    outb(0x20, 0x11);
+    outb(0xa0, 0x11);
+    outb(0x21, 32);
+    outb(0xa1, 40);
+    outb(0x21, 4);
+    outb(0xa1, 2);
+    outb(0x21, 1);
+    outb(0xa1, 1);
+    outb(0x21, 0xfe);
+    outb(0xa1, 0xff);
+    // PIT channel 0, rate generator, 1193182 / 59659 Hz.
+    outb(0x43, 0x34);
+    outb(0x40, (59659 & 255) as u8);
+    outb(0x40, (59659 >> 8) as u8);
+}
+
+// Called by the assembly interrupt gate while the boot CPU is idle.
+export "C" function onTick() {
+    unsafe {
+        const clock = memRead(0x5000);
+        const ticks = (memRead(clock) + 1) & 0xffffffff;
+        memWrite(clock, ticks);
+        const frames = "|/-\\";
+        const ch = frames[(ticks >> 2) & 3];
+        memWrite16(0xb80a0, 0x0e00 | (ch as i64));
+        outb(0x20, 0x20);
     }
 }
 
@@ -21,6 +54,12 @@ function main() {
         outb(0x3f9, 0);
         outb(0x3fb, 3);
         outb(0x3fc, 3);
+        let pages: i64[1] = [0];
+        if (!checkPages(pages)) { return; }
+        const clock = takePage(pages);
+        if (clock == 0) { return; }
+        memWrite(0x5000, clock);
+        startTimer();
         for (const i of 0..message.len()) {
             const ch = message[i];
             memWrite16(0xb8000 + 2 * i, 0x0b00 | (ch as i64));

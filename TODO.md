@@ -65,7 +65,8 @@ The current `linux-kernel` target emits an x86-64 relocatable ELF object. A Linu
 - [ ] Build a small external Linux module with [Kbuild](https://docs.kernel.org/kbuild/modules.html). Call Luma from a thin C adapter, verify data layouts and callbacks, then load, exercise and unload the module repeatedly in a disposable QEMU guest.
 - [ ] Compile a small Luma component into a pinned Linux kernel source tree. Boot the resulting kernel to userspace under QEMU and run the component's tests. Record the required C glue, compiler flags and kernel versions. Expand to a driver or subsystem after this works.
 - [x] [Boot a standalone Luma kernel](examples/mini_os/README.md) from a BIOS image. Test serial output, VGA text cells and rendered pixels in QEMU. Document the boot stub, linker script and a first exercise.
-- [ ] Add interrupt handling to the standalone kernel. Test page allocation, scheduling, userspace, files and a shell in stages.
+- [x] Handle timer interrupts in Luma and [test a fixed page pool](examples/mini_os/src/pages.lm). Check the ticking clock and VGA spinner in QEMU.
+- [ ] Read the physical memory map, add fault diagnostics and save a full task context. Test scheduling, userspace, files and a shell in stages.
 
 ## Compiler and platform support
 
