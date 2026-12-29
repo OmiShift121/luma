@@ -1,0 +1,15 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+// A conditional move must invalidate the first check before the next guard.
+function pick(xs: readonly i64[], move: bool, pos: i64, next: i64): i64 {
+    let i = pos;
+    const first = xs[i];
+    if (move) { i = next; }
+    if ((xs[i] == 7 && move) || first == 1) { return i; }
+    return first;
+}
+
+function main() {
+    const xs = [7];
+    println(pick(xs, true, 0, 1));
+}

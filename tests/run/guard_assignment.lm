@@ -1,0 +1,36 @@
+// The two arms write different variables. Checking the guard for a possible
+// conditional move must leave no trap sites or call patches behind.
+function select(xs: readonly i64[], i: i64): i64 {
+    let a = 0;
+    let b = 0;
+    if (xs[i] == 1) { a = 10; } else { b = 20; }
+    return a + b;
+}
+
+function tick(visits: i64[]): bool {
+    visits[0] += 1;
+    return true;
+}
+
+function choose(xs: readonly i64[], i: i64, skip: bool, visits: i64[]): i64 {
+    let a = 0;
+    let b = 0;
+    if ((skip || xs[i] == 1) && tick(visits)) {
+        a = 10;
+    } else {
+        b = 20;
+    }
+    return a + b;
+}
+
+function main() {
+    const xs = [1, 2];
+    assert(select(xs, 0) == 10);
+    assert(select(xs, 1) == 20);
+    let visits = [0];
+    assert(choose(xs, 1, false, visits) == 20);
+    assert(choose(xs, 2, true, visits) == 10);
+    assert(choose(xs, 0, false, visits) == 10);
+    assert(visits[0] == 2);
+    println("ok");
+}

@@ -1525,12 +1525,15 @@ cg_fact_put:
 
 # cg_fact_kill(edi=var_id): the variable may now hold any value
 cg_fact_kill:
+    mov rsi, 0x8000000000000000
+    mov rdx, 0x7FFFFFFFFFFFFFFF
+# Assignments, including conditional moves, invalidate the old index check.
+# A range refinement alone does not change the index.
+cg_fact_assign:
     cmp edi, CG_MAX_VARS
-    jae 1f
+    jae cg_fact_put
     lea rcx, [rip + cg_bchk_base]
     mov dword ptr [rcx + rdi * 4], 0
-1:  mov rsi, 0x8000000000000000
-    mov rdx, 0x7FFFFFFFFFFFFFFF
     jmp cg_fact_put
 
 cg_bchk_clear:
@@ -3463,7 +3466,7 @@ cg_try_ifconv:
     cmp rdx, qword ptr [rsp + 24]
     cmovl rdx, qword ptr [rsp + 24]
     mov edi, ebx
-    call cg_fact_put
+    call cg_fact_assign
     mov eax, 1
     jmp .Lic_ret
 .Lic_no:
@@ -3520,7 +3523,17 @@ cg_try_ifconv2:
     mov rdi, r14; call cg_spec_ok
     test eax, eax; jz .Lic2_no
 
-    # Probe condition: require a single-instruction register compare (cg_guard_take == 1, no traps)
+    # Probe only simple scalar comparisons. Discarding emitted bytes cannot
+    # undo the trap sites, relocations or bounds facts of a complex guard.
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_cond_cheap
+    test eax, eax; jz .Lic2_no
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rax + NODE_OFF_AUX]
+    cmp eax, TY_STR; je .Lic2_no
+    cmp eax, TY_U64; ja .Lic2_no
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rsp + 32], rax
     push qword ptr [rip + cg_trap_cnt]
@@ -3529,7 +3542,10 @@ cg_try_ifconv2:
     mov r15, rax                            # cc
     pop rcx
     cmp rcx, qword ptr [rip + cg_trap_cnt]
-    jne .Lic2_rewind
+    je 1f
+    mov qword ptr [rip + cg_trap_cnt], rcx
+    jmp .Lic2_rewind
+1:
     mov rdi, qword ptr [rsp + 32]
     call cg_guard_take
     test eax, eax
@@ -3581,13 +3597,9 @@ cg_try_ifconv2:
 
     # Invalidate facts & bounds-check cache for both updated variables
     mov edi, dword ptr [rsp + 0]
-    cmp edi, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_bchk_base]; mov dword ptr [rcx + rdi * 4], 0
-1:  call cg_fact_kill
+    call cg_fact_kill
     mov edi, dword ptr [rsp + 8]
-    cmp edi, CG_MAX_VARS; jae 2f
-    lea rcx, [rip + cg_bchk_base]; mov dword ptr [rcx + rdi * 4], 0
-2:  call cg_fact_kill
+    call cg_fact_kill
     mov qword ptr [rip + cg_rax_end], -1
     mov eax, 1
     jmp .Lic2_ret
@@ -18728,11 +18740,7 @@ cg_emit_stmt:
     pop rsi
     pop rdx
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    cmp edi, CG_MAX_VARS
-    jae 1f
-    lea rcx, [rip + cg_bchk_base]
-    mov dword ptr [rcx + rdi * 4], 0
-1:  call cg_fact_put
+    call cg_fact_assign
     jmp .Lcs_ret
 
 # --- Return (including Direct & Additive Tail-Recursion Loop Jumps) ---
