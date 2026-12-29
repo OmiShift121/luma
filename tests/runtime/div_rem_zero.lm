@@ -1,0 +1,10 @@
+// expect-error: division by zero at div_rem_zero.lm:4:14
+// expect-release: division by zero in function 'remainder'
+function remainder(n: i64, d: i64): i64 {
+    return n % (d - 1);
+}
+
+function main() {
+    assert(remainder(-9, 4) == 0);
+    println(remainder(i64.MIN, 1));
+}

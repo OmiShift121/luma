@@ -9360,6 +9360,68 @@ emit_test_rr:
     pop rbx
     ret
 
+# IDIV faults on i64.MIN / -1 even when only the remainder is wanted.
+# For a divisor of -1, the remainder is zero and the quotient is -x.
+# NEG sets OF exactly for MIN, and yields MIN in wrapping mode. Leave
+# the following five-byte CQO / IDIV untouched for all other divisors.
+# edi = operator, esi = register id (-1 for rcx).
+cg_emit_div_minus_one:
+    push rdi
+    cmp esi, -1
+    je 1f
+    mov edi, 0x83; mov edx, 7; call emit_rex_op_rm
+    mov edi, 0xFF; call emit_u8             # cmp rhs, -1
+    jmp 2f
+1:  mov edi, 0xFFF98348; call emit_u32      # cmp rcx, -1
+2:  mov edi, 0x75; call emit_u8             # jne normal
+    push qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u8
+    mov edi, 0x31; call emit_u8
+    mov edi, 0xD2; call emit_u8             # xor edx, edx
+    cmp dword ptr [rsp + 8], TOK_PERCENT; je 3f
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xF7; call emit_u8
+    mov edi, 0xD8; call emit_u8             # neg rax
+    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
+3:  mov edi, 0xEB; call emit_u8
+    mov edi, 5; call emit_u8                # skip cqo / idiv
+    pop rcx
+    pop rdi
+.Ldiv_patch_short:
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rcx
+    dec rax
+    add rcx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rcx], al
+    ret
+
+cg_emit_div0_rcx:
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x85; call emit_u8
+    mov edi, 0xC9; call emit_u8             # test rcx, rcx
+    mov edi, 0x75
+    mov esi, TRAP_DIV0
+    jmp cg_emit_skip_trap
+
+# edi = operator, esi = type. Dividend in rax, nonzero divisor in rcx.
+# Both results are live when the caller has fused a quotient/remainder pair.
+cg_emit_div_rcx:
+    cmp esi, TY_U64
+    jne 1f
+    mov edi, 0x31; call emit_u8
+    mov edi, 0xD2; call emit_u8
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xF7; call emit_u8
+    mov edi, 0xF1; jmp emit_u8              # div rcx
+1:  cmp esi, TY_I64; jne 2f
+    mov esi, -1
+    call cg_emit_div_minus_one
+2:  mov edi, 0x48; call emit_u8
+    mov edi, 0x99; call emit_u8
+    mov edi, 0x48; call emit_u8
+    mov edi, 0xF7; call emit_u8
+    mov edi, 0xF9; jmp emit_u8              # idiv rcx
+
 # cg_emit_binop_rc(edi=operator token, esi=operand type): rax = rax <op> rcx with the
 # runtime checks for that type (cg_trap_loc must already be set). Arithmetic and bitwise only.
 cg_emit_binop_rc:
@@ -9414,27 +9476,10 @@ cg_emit_binop_rc:
     mov edi, r15d; mov esi, 1; call cg_emit_arith_check
     jmp .Lbo_ret
 .Lg_div:
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x85; call emit_u8
-    mov edi, 0xC9; call emit_u8
-    mov edi, 0x75
-    mov esi, TRAP_DIV0
-    call cg_emit_skip_trap
-    cmp r15d, TY_U64
-    jne .Lg_idiv
-    mov edi, 0x31; call emit_u8
-    mov edi, 0xD2; call emit_u8
-    mov edi, 0x48; call emit_u8
-    mov edi, 0xF7; call emit_u8
-    mov edi, 0xF1; call emit_u8
-    jmp .Lg_div_res
-.Lg_idiv:
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x99; call emit_u8
-    mov edi, 0x48; call emit_u8
-    mov edi, 0xF7; call emit_u8
-    mov edi, 0xF9; call emit_u8
-.Lg_div_res:
+    call cg_emit_div0_rcx
+    mov edi, ebx
+    mov esi, r15d
+    call cg_emit_div_rcx
     cmp ebx, TOK_PERCENT
     je .Lg_mod_res
     mov edi, r15d
@@ -16412,7 +16457,7 @@ cg_try_divmod_pair:
     push rbx
     push r13
     push r15
-    mov rbx, r8                             # first operator owns the trap
+    mov rbx, r8                             # first operator owns division by zero
     mov r13d, esi
     mov r15d, r11d
     mov qword ptr [rip + cg_rax_end], -1
@@ -16424,9 +16469,16 @@ cg_try_divmod_pair:
     call cg_load_var_rax                    # dividend in rax
     mov rdi, rbx
     call cg_set_loc
-    mov edi, TOK_SLASH
+    call cg_emit_div0_rcx
+    # MIN % -1 succeeds, so in a reversed pair only the following
+    # quotient can trigger the overflow diagnostic.
+    cmp dword ptr [rbx + NODE_OFF_EXTRA], TOK_SLASH; je 1f
+    mov rdi, qword ptr [r14 + NODE_OFF_A]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call cg_set_loc
+1:  mov edi, TOK_SLASH
     mov esi, r15d
-    call cg_emit_binop_rc
+    call cg_emit_div_rcx
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
     mov r15d, dword ptr [r14 + NODE_OFF_SYM]
     cmp dword ptr [rbx + NODE_OFF_EXTRA], TOK_SLASH
@@ -22151,6 +22203,7 @@ cg_emit_expr:
     mov esi, TRAP_DIV0
     call cg_emit_skip_trap
 .Lbr_div_nz:
+    push -1                                 # optional narrow-path exit fixup
     # For hot signed division use the narrow unsigned instruction
     # when both operands fit u32. Zero was already checked above.
     cmp qword ptr [rip + cg_loop_depth], 0; je .Lbr_div_wide
@@ -22171,11 +22224,31 @@ cg_emit_expr:
     lea rcx, [rip + .Lreg_r3]
     movzx edi, byte ptr [rcx + r14]; or edi, 0xF0; call emit_u8
     mov edi, 0xEB; call emit_u8
-    mov edi, 5; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rsp], rax
+    xor edi, edi; call emit_u8
 .Lbr_div_wide:
+    cmp r15d, TY_I64; jne .Lbr_idiv
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call cg_expr_range
+    test rax, rax; jns .Lbr_idiv
+    cmp rdx, -1; jl .Lbr_idiv
+    mov rdi, r13
+    call cg_expr_range
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx; jne .Lbr_idiv
+1:  mov rdi, r12; call cg_set_loc
+    mov edi, ebx
+    mov esi, r14d
+    call cg_emit_div_minus_one
+.Lbr_idiv:
     mov edi, 0x48; call emit_u8; mov edi, 0x99; call emit_u8   # cqo
     mov edi, 0xF7; mov esi, r14d; mov edx, 7; call emit_rex_op_rm # idiv r_rhs
-    cmp ebx, TOK_PERCENT
+    pop rcx
+    cmp rcx, -1; je 2f
+    call .Ldiv_patch_short
+2:  cmp ebx, TOK_PERCENT
     je .Lbr_mod_res
     BIN_CHECK 2
     jmp .Lce_ret

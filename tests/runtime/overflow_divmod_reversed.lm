@@ -1,0 +1,13 @@
+// expect-error: overflow_divmod_reversed.lm:5:17
+// expect-release: integer overflow in function 'split'
+function split(n: i64, d: i64) {
+    const r = n % d;
+    const q = n / d;
+    println(q);
+    println(r);
+}
+
+function main() {
+    split(17, 5);
+    split(i64.MIN, -1);
+}

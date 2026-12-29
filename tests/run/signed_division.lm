@@ -1,0 +1,39 @@
+// Signed remainder is zero even when the quotient would overflow.
+function direct(n: i64, d: i64): i64 {
+    return n % d;
+}
+
+function expression(n: i64, d: i64): i64 {
+    return n % (d - 1);
+}
+
+function repeat(n: i64, d: i64): i64 {
+    let sum = 0;
+    for (const i of 0..3) {
+        sum += n % d;
+    }
+    return sum;
+}
+
+function unsignedPair(n: u64, d: u64) {
+    const q = n / d;
+    const r = n % d;
+    println(q);
+    println(r);
+}
+
+function main() {
+    println(i64.MIN % -1);
+    println(i64.MIN / -2);
+    println(direct(i64.MIN, -1));
+    println(direct(-31, -7));
+    println(direct(31, -7));
+    println(direct(-31, 7));
+    println(expression(i64.MIN, 0));
+    println(expression(-37, 6));
+    println(repeat(i64.MIN, -1));
+    println(repeat(-10, 4));
+    println(repeat(13, 5));
+    unsignedPair(u64.MAX, u64.MAX);
+    unsignedPair(u64.MAX, 2);
+}
