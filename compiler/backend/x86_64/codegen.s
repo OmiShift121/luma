@@ -9379,26 +9379,33 @@ emit_test_rr:
 # edi = operator, esi = register id (-1 for rcx).
 cg_emit_div_minus_one:
     push rdi
-    cmp esi, -1
+    cmp edi, TOK_PERCENT; jne 4f
+    push rsi
+    mov edi, 0x31; call emit_u8
+    mov edi, 0xD2; call emit_u8             # default zero remainder
+    pop rsi
+4:  cmp esi, -1
     je 1f
     mov edi, 0x83; mov edx, 7; call emit_rex_op_rm
     mov edi, 0xFF; call emit_u8             # cmp rhs, -1
     jmp 2f
 1:  mov edi, 0xFFF98348; call emit_u32      # cmp rcx, -1
-2:  mov edi, 0x75; call emit_u8             # jne normal
+2:  pop rdi
+    cmp edi, TOK_PERCENT; jne 3f
+    mov edi, 0x74; call emit_u8             # je past cqo / idiv
+    mov edi, 5; jmp emit_u8
+3:  mov edi, 0x75; call emit_u8             # jne normal
     push qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u8
     mov edi, 0x31; call emit_u8
     mov edi, 0xD2; call emit_u8             # xor edx, edx
-    cmp dword ptr [rsp + 8], TOK_PERCENT; je 3f
     mov edi, 0x48; call emit_u8
     mov edi, 0xF7; call emit_u8
     mov edi, 0xD8; call emit_u8             # neg rax
     mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-3:  mov edi, 0xEB; call emit_u8
+    mov edi, 0xEB; call emit_u8
     mov edi, 5; call emit_u8                # skip cqo / idiv
     pop rcx
-    pop rdi
 .Ldiv_patch_short:
     mov rax, qword ptr [rip + g_code_len]
     sub rax, rcx
