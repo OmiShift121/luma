@@ -2605,6 +2605,17 @@ PY
     fi
 fi
 
+# Overwrite every caller-saved register used by the x86-64 allocator.
+if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
+    if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/pressure.lm" -o "$TMP/pressure.o" >/dev/null &&
+       cc -O3 "$ROOT/tests/ffi/pressure.c" "$TMP/pressure.o" -o "$TMP/pressure" &&
+       timeout 15 "$TMP/pressure"; then
+        ok "Register pressure and volatile registers across native calls"
+    else
+        fail "Live values must survive a native call"
+    fi
+fi
+
 # Exercise actual C and Rust callers and keep a returned string across slab refills.
 if command -v cc >/dev/null 2>&1; then
     "$LUMA" build --release --lib "$ROOT/tests/ffi/bridge.lm" -o "$TMP/libbridge.so" >/dev/null

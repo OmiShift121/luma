@@ -608,8 +608,8 @@ cg_rax_take:
 9:  pop rbx
     ret
 
-# cg_arg_simple(rdi=expr idx) -> eax = 1 for a constant or a variable in a register that is not
-# an argument register: moving it into an argument register needs no other register
+# cg_arg_simple(rdi=expr idx, r12=call): a single move into the ABI register
+# suffices for constants and scalar locals outside the destination registers.
 cg_arg_simple:
     shl rdi, NODE_SHIFT
     add rdi, qword ptr [rip + g_nodes]
@@ -625,8 +625,20 @@ cg_arg_simple:
     mov edi, dword ptr [rdi + NODE_OFF_SYM]
     call cg_get_var_loc
     test eax, eax
-    js 8f
-    lea rcx, [rip + .Lreg_hw]
+    js 1f
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 4
+    ja 2f
+    mov eax, 1                              # these calls never write r8 or r9
+    ret
+1:  cmp eax, -0x1000000; je 8f
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    mov eax, dword ptr [rcx + rdi * 4]
+    cmp eax, TY_I64; je 3f
+    cmp eax, TY_I8; jb 8f
+    cmp eax, TY_U64; ja 8f                  # excludes by-reference and aggregate slots
+3:  mov eax, 1
+    ret
+2:  lea rcx, [rip + .Lreg_hw]
     movzx ecx, byte ptr [rcx + rax]
     mov eax, 1
     cmp ecx, 8
@@ -11269,6 +11281,105 @@ cg_mark_local_decls_cf:
     pop rbx
 9:  ret
 
+# cg_scalar_tail(rdi=node_idx) -> eax=1 if the subtree contains only
+# scalar code and raw memory loads/stores that leave the register pool
+# intact. Unknown nodes, aggregate operations and calls end the suffix.
+cg_scalar_tail:
+    cmp rdi, -1; je .Lstail_yes
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rdi + NODE_OFF_KIND]
+    cmp eax, NODE_INT; je .Lstail_yes
+    cmp eax, NODE_IDENT; je .Lstail_bind
+    cmp eax, NODE_LET; je .Lstail_bind
+    cmp eax, NODE_ASSIGN; je .Lstail_bind
+    cmp eax, NODE_IF; je .Lstail_if
+    cmp eax, NODE_BLOCK; je .Lstail_list
+    cmp eax, NODE_EXPR_STMT; je .Lstail_a
+    cmp eax, NODE_UNARY; je .Lstail_a
+    cmp eax, NODE_BINARY; jne 1f
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_I64; je .Lstail_b
+    jmp .Lstail_no
+1:  cmp eax, NODE_CALL; jne .Lstail_no
+    mov eax, dword ptr [rdi + NODE_OFF_SYM]
+    cmp eax, BUILTIN_MEM_READ; jb .Lstail_no
+    cmp eax, BUILTIN_MEM_WRITE32; ja .Lstail_no
+.Lstail_list:
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+1:  cmp rdi, -1; je .Lstail_yes
+    push rdi
+    call cg_scalar_tail
+    pop rdi
+    test eax, eax; jz .Lstail_no
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rdi + NODE_OFF_NEXT]
+    jmp 1b
+.Lstail_if:
+    push rdi
+    mov rdi, qword ptr [rdi + NODE_OFF_C]
+    call cg_scalar_tail
+    pop rdi
+    test eax, eax; jz .Lstail_no
+.Lstail_b:
+    push rdi
+    mov rdi, qword ptr [rdi + NODE_OFF_B]
+    call cg_scalar_tail
+    pop rdi
+    test eax, eax; jz .Lstail_no
+.Lstail_a:
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    jmp cg_scalar_tail
+.Lstail_bind:
+    mov ecx, dword ptr [rdi + NODE_OFF_SYM]
+    cmp ecx, CG_MAX_VARS; jae .Lstail_no
+    mov rdx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rdx + rcx * 4], TY_I64; jne .Lstail_no
+    cmp eax, NODE_IDENT; jne .Lstail_a
+.Lstail_yes:
+    mov eax, 1
+    ret
+.Lstail_no:
+    xor eax, eax
+    ret
+
+# A local declared after the final call in its lexical block cannot
+# live across another call, even if an enclosing loop calls again on
+# the next iteration. The final call's result also starts life here.
+cg_mark_scalar_tail:
+    cmp qword ptr [rip + cg_cur_fn_has_drop], 0; jne 9f
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz 9f
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    cmp rdi, -1; je 9f
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BLOCK; jne 9f
+    push rbx
+    push r13
+    mov rbx, qword ptr [rdi + NODE_OFF_A]
+    mov r13, -1
+1:  cmp rbx, -1; je 3f
+    mov rdi, rbx
+    call cg_scalar_tail
+    mov rcx, rbx
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    test eax, eax; jnz 2f
+    mov r13, -1
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_LET; jne 4f
+    mov eax, dword ptr [rcx + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae 4f
+    mov rdx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rdx + rax * 4], TY_I64; jne 4f
+2:  cmp r13, -1; cmove r13, rbx
+4:  movsxd rbx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp 1b
+3:  cmp r13, -1; je 8f
+    mov rdi, r13
+    call cg_mark_local_decls_cf
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    jmp 3b
+8:  pop r13
+    pop rbx
+9:  ret
+
 # cg_mark_subtree_cl(rdi=node_idx): mark every variable referenced in subtree as call-live
 cg_mark_subtree_cl:
     cmp rdi, -1
@@ -11388,8 +11499,10 @@ cg_mark_subtree_cl:
     shr rdi, NODE_SHIFT
     call cg_node_has_call
     test eax, eax
-    jnz 1f
-    mov rdi, r12
+    jz 2f
+    call cg_mark_scalar_tail
+    jmp 1f
+2:  mov rdi, r12
     sub rdi, qword ptr [rip + g_nodes]
     shr rdi, NODE_SHIFT
     call cg_mark_local_decls_cf
@@ -23851,8 +23964,8 @@ X64_VEC_PUSH 1, byte, sil
 
 .Lcc_args_stack:
     # Arguments up to the last one that needs code are evaluated in order: all but that last
-    # one are pushed, it goes straight to its register. The rest are variables in registers
-    # or constants and are moved into place after the pops.
+    # one are pushed, it goes straight to its register. Remaining arguments
+    # are simple moves from constants, registers or scalar frame slots.
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 6
     ja .Lcc_args_push_all
     mov r13, qword ptr [r12 + NODE_OFF_A]
@@ -23913,7 +24026,13 @@ X64_VEC_PUSH 1, byte, sil
 3:  push rdi
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_get_var_loc
-    lea rcx, [rip + .Lreg_hw]
+    test eax, eax; jns 6f
+    mov edx, eax
+    pop rsi
+    mov edi, 0x8B
+    call emit_frame_op                       # mov abi, [rbp + spill]
+    jmp 4f
+6:  lea rcx, [rip + .Lreg_hw]
     movzx esi, byte ptr [rcx + rax]
     pop rdi
     call emit_mov_hw
