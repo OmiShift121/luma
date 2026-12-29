@@ -43,6 +43,11 @@ Run `./build/luma examples/http_epoll/main.lm 8080` and try the same request.
 Add [`--pipeline`](examples/http_epoll/#pipeline-static-requests) to send
 several GETs on one connection before reading the static JSON replies.
 
+With a compiler built from `main`, run `./build/luma examples/http_fast/main.lm 8080`
+on Linux to try [the worker example](examples/http_fast/main.lm). It serves
+`/`, `/json` and `/id/42` on loopback. A second argument sets the worker count.
+With more than one worker, the server calls `os.fork()` after opening the listener.
+
 For standalone TCP services on Linux x86_64, try `--tcp-spin auto`
 on a dedicated core. During bursts it tries up to 48 nonblocking reads
 before falling back to the normal read. If all 48 attempts find no data,

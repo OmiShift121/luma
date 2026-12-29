@@ -5317,7 +5317,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
     cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_now_ms
+    cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_fork
     cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
     cmp ebx, BUILTIN_OS_CWD;         je .Lsbo_cwd
     cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
@@ -6408,6 +6408,25 @@ sema_cache_loop_len:
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d
     jmp .Lse_ret
+
+# os.fork(): i64
+.Lsbo_fork:
+    mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_X86_64;      je .Lsbn_i64_0
+    cmp rax, TARGET_OBJ;         je .Lsbn_i64_0
+    cmp rax, TARGET_LINUX_ARM64; je .Lsbn_i64_0
+    cmp rax, TARGET_MACOS_X64;   je .Lsbn_i64_0
+    cmp rax, TARGET_MACOS_ARM64; je .Lsbn_i64_0
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_fork_title]
+    lea rcx, [rip + .Le_fork_cause]
+    lea r8, [rip + .Le_fork_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+    jmp .Lsbn_i64_0
 
 # os.nowMs(): i64
 .Lsbo_now_ms:
@@ -10643,6 +10662,9 @@ SEC_RODATA
 .Le_wait_cause:      .asciz "this backend has no socket polling implementation"
 .Le_wait_help:       .asciz "target Linux or macOS on x86_64 or ARM64, or Windows x64"
 .Le_fsos_code:       .asciz "E0501"
+.Le_fork_title:      .asciz "os.fork() is unavailable on this target"
+.Le_fork_cause:      .asciz "Luma supports fork only on Linux and macOS for x86_64 and ARM64"
+.Le_fork_help:       .asciz "choose x86_64, linux-arm64, macos-x86_64 or macos-arm64, or start workers separately"
 .Le_fsos_title:      .asciz "'fs' and 'os' modules require a hosted OS target"
 .Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, mbr, uefi) have no hosted filesystem or process environment"
 .Le_fsos_help:       .asciz "compile for a hosted target (x86_64, linux-arm64, macos-arm64, macos-x86_64, or windows-x86_64)"

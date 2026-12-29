@@ -22230,6 +22230,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_MATH_SQRT;       je .Lcc_sqrt
     cmp ebx, BUILTIN_MATH_ABS;        je .Lcc_abs
     cmp ebx, BUILTIN_OS_PID;          je .Lcc_os_pid
+    cmp ebx, BUILTIN_OS_FORK;         je .Lcc_os_fork
     cmp ebx, BUILTIN_OS_SLEEP_MS;     je .Lcc_os_sleep_ms
     cmp ebx, BUILTIN_OS_CWD;          je .Lcc_os_cwd
     cmp ebx, BUILTIN_OS_CHDIR;        je .Lcc_os_chdir
@@ -24257,6 +24258,16 @@ cg_known_binding_len:
 .Lcc_os_pid:
     mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8                              # xor esi, esi (op=0)
     mov edi, HELPER_OS_MISC; mov esi, HBIT2_OS_MISC; call emit_call_helper2
+    jmp .Lce_ret
+
+.Lcc_os_fork:
+    lea rdi, [rip + .Llinux_fork]
+    mov esi, .Llinux_fork_end - .Llinux_fork
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 1f
+    lea rdi, [rip + .Lmac_fork]
+    mov esi, .Lmac_fork_end - .Lmac_fork
+1:  call emit_bytes
     jmp .Lce_ret
 
 .Lcc_os_sleep_ms:
@@ -28893,6 +28904,23 @@ win64_split_args:
 .Lmoe_c:  .asciz "-c"
 .Lmac_os_exec_end:
 
+.Llinux_fork:
+    mov eax, SYS_FORK
+    syscall
+.Llinux_fork_end:
+
+.Lmac_fork:
+    mov eax, 0x02000002
+    syscall
+    jnc 1f
+    neg rax                                 # Darwin reports positive errno with carry set.
+    jmp 2f
+1:  test edx, edx                           # Only the child has a nonzero second result.
+    jz 2f
+    xor eax, eax
+2:
+.Lmac_fork_end:
+
 .Lwin_os_exec_start:
     push rbp
     mov rbp, rsp
@@ -29377,6 +29405,7 @@ win64_split_args:
     cmp dword ptr [r9 + rcx - 3], r10d
     je .Lfh_found_v
     btr eax, ecx
+    test eax, eax                           # btr leaves ZF unchanged. Stop at an empty mask.
     jnz .Lfh_hit
 .Lfh_n16:
     add r9, 16

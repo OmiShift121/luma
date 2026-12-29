@@ -105,6 +105,13 @@ import { spawn, join, atomicNew, atomicAdd, mutexNew, mutexLock, mutexUnlock, ch
 - `"net"` (Linux x86_64/ARM64, macOS ARM64/x86_64, Windows x86_64 WinSock2): `tcpListen(port)` / `tcpListen(ip, port)` -> `i64`, `tcpAccept(srvFd)` -> `i64`, `tcpConnect(ip, port)` -> `i64`, `send(fd, data: str)` -> `i64`, `recv(fd, maxBytes)` -> `str`, `recvBytes(fd, buf: u8[])` -> `i64`, `close(fd)` -> `i64`, `udpBind(port)` / `udpBind(ip, port)` -> `i64`, `udpSendTo(fd, ip, port, msg)` -> `i64`, `udpRecv(fd, maxBytes)` -> `str`. On Linux x86_64 and ARM64, also provides non-blocking `epoll` event loop APIs: `setNonBlocking(fd): i64`, `epollCreate(): i64`, `epollAdd(ep, fd, events): i64`, `epollMod(ep, fd, events): i64`, `epollDel(ep, fd): i64`, `epollWait(ep, outFds: i64[], timeoutMs): i64`.
 - `"sync"` (Linux x86_64 and ARM64): `spawn(workerFn, arg: i64): i64` (compile-time checked `(i64) -> i64` OS thread), `join(handle: i64): i64`, `atomicNew(init: i64): i64`, `atomicLoad(a): i64`, `atomicStore(a, val)`, `atomicAdd(a, delta): i64`, `atomicCas(a, expected, desired): bool`, `atomicFree(a)`, `mutexNew(): i64`, `mutexLock(m)`, `mutexUnlock(m)`, `mutexFree(m)`, `chanNew(cap: i64): i64`, `chanSend(ch, val): bool`, `chanRecv(ch): i64?`, `chanClose(ch)`, `chanFree(ch)`.
 
+On `main`, `os.fork(): i64` creates a child process on Linux and macOS
+for x86_64 and ARM64. The parent gets the child's process ID and the
+child gets zero. A negative result means the call failed and no child
+was created. Fork before starting threads. Other targets report `E0501`.
+The [HTTP worker example](../../../examples/http_fast/main.lm) opens a
+single listener before forking so the workers can share it.
+
 On Linux x86_64, the compiler can set `MSG_MORE` on the final two
 `net.send` calls before `net.close` when all three use the same immutable
 TCP descriptor. The second send must be a standalone statement with a

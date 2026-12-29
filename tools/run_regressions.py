@@ -111,6 +111,12 @@ def main():
             passed += 1
             print("PASS formatter pipes and read-only output")
 
+        if sys.platform == "darwin" and args.target in (None, "macos-x86_64", "macos-arm64"):
+            subprocess.run([sys.executable, "-B", ROOT / "tests/net/http_workers.py",
+                            build[0], *build[2:]], check=True, timeout=60)
+            passed += 1
+            print("PASS fork parent and child results")
+
         if args.target == "macos-x86_64":
             subprocess.run([sys.executable, ROOT / "tests/net/readable.py", build[0],
                             "--target", args.target], check=True, timeout=60)
