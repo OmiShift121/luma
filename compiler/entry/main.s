@@ -768,6 +768,8 @@ parse_common_flags:
     jmp .Lpcf_done
 1:  mov rdi, rbx; lea rsi, [rip + .Lf_release]; call cstr_eq; test eax, eax; jnz .Lpcf_rel
     mov rdi, rbx; lea rsi, [rip + .Lf_sc];      call cstr_eq; test eax, eax; jnz .Lpcf_sc
+    mov rdi, rbx; lea rsi, [rip + .Lf_mc];      call cstr_eq; test eax, eax; jnz .Lpcf_mc
+    mov rdi, rbx; lea rsi, [rip + .Lf_cores];   call cstr_eq; test eax, eax; jnz .Lpcf_j
     mov rdi, rbx; lea rsi, [rip + .Lf_tcp_spin]; call cstr_eq; test eax, eax; jnz .Lpcf_tcp_spin
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
     mov rdi, rbx; lea rsi, [rip + .Lf_no_bnd];  call cstr_eq; test eax, eax; jnz .Lpcf_no_bnd
@@ -863,6 +865,9 @@ parse_common_flags:
 .Lpcf_sc:
     mov qword ptr [rip + g_single_core], 1
     jmp .Lpcf_next
+.Lpcf_mc:
+    mov qword ptr [rip + g_single_core], 0
+    jmp .Lpcf_next
 .Lpcf_no_ovf:
     mov qword ptr [rip + g_no_ovf_checks], 1
     jmp .Lpcf_next
@@ -911,12 +916,26 @@ parse_common_flags:
     cmp r12, qword ptr [rip + m_argc]
     jae .Lpcf_no_value
     mov rdi, qword ptr [r13 + r12 * 8]
-    lea rsi, [rip + .Ls_one]
-    call cstr_eq
-    test eax, eax
-    jz .Lpcf_next
+    cmp byte ptr [rdi], 0; je .Lpcf_bad_cores
+    xor eax, eax
+1:  movzx edx, byte ptr [rdi]
+    sub edx, '0'
+    cmp edx, 9; ja .Lpcf_bad_cores
+    imul eax, eax, 10
+    add eax, edx
+    cmp eax, 256; ja .Lpcf_bad_cores
+    inc rdi
+    cmp byte ptr [rdi], 0; jne 1b
+    test eax, eax; jz .Lpcf_bad_cores
+    mov qword ptr [rip + g_cpu_count], rax
+    cmp eax, 1; jne 2f
     mov qword ptr [rip + g_single_core], 1
     jmp .Lpcf_next
+2:  mov qword ptr [rip + g_single_core], 0
+    jmp .Lpcf_next
+.Lpcf_bad_cores:
+    lea rsi, [rip + .Lerr_cores]
+    jmp .Lusage_error
 .Lpcf_target:
     inc r12
     cmp r12, qword ptr [rip + m_argc]
@@ -1406,6 +1425,8 @@ SEC_RODATA
 .Lf_v:          .asciz "-V"
 .Lf_release:    .asciz "--release"
 .Lf_sc:         .asciz "--single-core"
+.Lf_mc:         .asciz "--multi-core"
+.Lf_cores:      .asciz "--cores"
 .Lf_tcp_spin:   .asciz "--tcp-spin"
 .Lf_tcp_auto:   .asciz "auto"
 .Lf_no_ovf:     .asciz "--no-overflow-checks"
@@ -1461,6 +1482,7 @@ SEC_RODATA
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
 .Lerr_tcp_spin: .asciz "error: --tcp-spin expects auto or an integer from 0 to 128\n"
+.Lerr_cores:    .asciz "error: --cores / -j expects an integer between 1 and 256\n"
 .Lerr_spin_target: .asciz "error[E0501]: --tcp-spin requires a standalone Linux x86_64 executable without native linking\n"
 .Lerr_lib_obj: .asciz "error: --lib cannot be combined with --obj, -c or --target obj\n"
 .Lerr_lib_run: .asciz "error: --lib builds a shared library; use 'luma build --lib' instead\n"
@@ -1576,8 +1598,10 @@ SEC_RODATA
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
+    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
+    .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
     .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
-    .asciz "    -j 1                 same as --single-core\n"
+    .asciz "    --fast               same as --release --no-overflow-checks --no-bounds-checks\n"
 
 .Lhelp_run:
     .ascii "Usage: luma run [options] [FILE] [-- ARGS...]\n\n"
@@ -1587,7 +1611,9 @@ SEC_RODATA
     .ascii "    --release            same code as `luma build --release`\n"
     .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)\n"
-    .asciz "    --single-core        do not run loops on several cores\n"
+    .ascii "    --single-core        do not run loops on several cores\n"
+    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
+    .asciz "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
 
 .Lhelp_check:
     .ascii "Usage: luma check [FILE]\n\n"

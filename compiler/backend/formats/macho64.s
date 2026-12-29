@@ -269,7 +269,7 @@ sha256_hash:
 macho64_emit:
     push rbp
     mov rbp, rsp
-    sub rsp, 80                             # locals: [-64]=code_off, [-72]=data_vmsize
+    sub rsp, 96                             # locals: [-64]=code_off, [-72]=data_vmsize, [-80]=le_hdr, [-88]=bind_size
     push rbx
     push r12
     push r13
@@ -311,8 +311,13 @@ macho64_emit:
     and rax, rcx
     mov r15, rax                            # r15 = text_size = le_off
 
-    # sig_off = le_off + 16 (4B empty strtab + 12B pad)
-    lea r8, [r15 + 16]
+    # sig_off = le_off + le_hdr (16 normally, 80 when macOS x86_64 pthread bind table is present)
+    mov eax, 16
+    cmp qword ptr [rip + g_macho_pthread_bss_off], 0
+    jl 1f
+    mov eax, 80
+1:  mov qword ptr [rbp - 80], rax           # le_hdr
+    lea r8, [r15 + rax]
     mov qword ptr [rbp - 24], r8            # sig_off = code_limit
 
     # n_slots = (sig_off + 4095) >> 12
@@ -327,7 +332,8 @@ macho64_emit:
     mov qword ptr [rbp - 40], r9            # cd_len
     mov qword ptr [rbp - 48], r10           # sb_len
 
-    lea r11, [r10 + 16]                     # le_size = 16 + sb_len
+    mov rax, qword ptr [rbp - 80]           # le_hdr
+    lea r11, [r10 + rax]                    # le_size = le_hdr + sb_len
     mov qword ptr [rbp - 56], r11           # le_size
 
     # total_size = text_size + le_size
@@ -456,6 +462,32 @@ macho64_emit:
     # --- 5. LC_DYLD_INFO_ONLY (48 bytes at rbx + 0x48) ---
     mov dword ptr [rbx + 0x48 + 0], LC_DYLD_INFO_ONLY
     mov dword ptr [rbx + 0x48 + 4], 48
+    mov rax, qword ptr [rip + g_macho_pthread_bss_off]
+    test rax, rax
+    jl .Lm64_no_bind
+    # Emit dyld bind opcodes at r12 + r15 + 16 (binding _pthread_create and _pthread_join into __DATA)
+    lea rdi, [r12 + r15 + 16]
+    mov rsi, rdi                            # start ptr
+    mov byte ptr [rdi], 0x11; inc rdi       # BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | 1 (libSystem)
+    mov byte ptr [rdi], 0x40; inc rdi       # BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+    push rsi; lea rsi, [rip + .Lm_sym_pc]; mov edx, 16; call mem_copy; pop rsi
+    mov byte ptr [rdi], 0x51; inc rdi       # BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER
+    mov byte ptr [rdi], 0x72; inc rdi       # BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | 2 (__DATA)
+    mov rax, qword ptr [rip + g_macho_pthread_bss_off]
+1:  mov cl, al; and cl, 0x7F; shr rax, 7
+    test rax, rax; jz 2f
+    or cl, 0x80; mov byte ptr [rdi], cl; inc rdi; jmp 1b
+2:  mov byte ptr [rdi], cl; inc rdi
+    mov byte ptr [rdi], 0x90; inc rdi       # BIND_OPCODE_DO_BIND (_pthread_create)
+    mov byte ptr [rdi], 0x40; inc rdi       # BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+    push rsi; lea rsi, [rip + .Lm_sym_pj]; mov edx, 14; call mem_copy; pop rsi
+    mov byte ptr [rdi], 0x90; inc rdi       # BIND_OPCODE_DO_BIND (_pthread_join)
+    mov byte ptr [rdi], 0x00; inc rdi       # BIND_OPCODE_DONE
+    sub rdi, rsi                            # bind_size
+    lea eax, [r15 + 16]
+    mov dword ptr [rbx + 0x48 + 16], eax    # bind_off
+    mov dword ptr [rbx + 0x48 + 20], edi    # bind_size
+.Lm64_no_bind:
 
     # --- 6. LC_SYMTAB (24 bytes at rbx + 0x78) ---
     mov dword ptr [rbx + 0x78 + 0],  LC_SYMTAB
@@ -597,6 +629,16 @@ SEC_RODATA
 .Lm_dyld:       .asciz "/usr/lib/dyld"
 .Lm_libsystem:  .asciz "/usr/lib/libSystem.B.dylib"
 .Lm_ident:      .asciz "luma"
+.Lm_sym_pc:     .asciz "_pthread_create"
+.Lm_sym_pj:     .asciz "_pthread_join"
+
+SEC_DATA
+.global g_macho_pthread_bss_off
+.p2align 3
+g_macho_pthread_bss_off:
+    .quad -1
+
+SEC_RODATA
 
 .p2align 2
 .Lsha256_iv:

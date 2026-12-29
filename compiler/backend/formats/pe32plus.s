@@ -751,6 +751,10 @@ SEC_RODATA
 .Lpe_fn_40:     .asciz "FindNextFileW"
 .Lpe_fn_41:     .asciz "GetCurrentDirectoryW"
 .Lpe_fn_42:     .asciz "SetCurrentDirectoryW"
+.Lpe_fn_43:     .asciz "CreateThread"
+.Lpe_fn_44:     .asciz "CreateEventA"
+.Lpe_fn_45:     .asciz "SetEvent"
+.Lpe_fn_46:     .asciz "ResetEvent"
 .Lpe_ws2_dll:   .asciz "ws2_32.dll"
 .Lpe_ws_0:      .asciz "WSAStartup"
 .Lpe_ws_1:      .asciz "socket"
@@ -780,6 +784,7 @@ SEC_RELRO
     .quad .Lpe_fn_32, .Lpe_fn_33, .Lpe_fn_34, .Lpe_fn_35
     .quad .Lpe_fn_36, .Lpe_fn_37, .Lpe_fn_38, .Lpe_fn_39
     .quad .Lpe_fn_40, .Lpe_fn_41, .Lpe_fn_42
+    .quad .Lpe_fn_43, .Lpe_fn_44, .Lpe_fn_45, .Lpe_fn_46
 .Lpe_ws2_names:
     .quad .Lpe_ws_0, .Lpe_ws_1, .Lpe_ws_2, .Lpe_ws_3
     .quad .Lpe_ws_4, .Lpe_ws_5, .Lpe_ws_6, .Lpe_ws_7

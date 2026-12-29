@@ -36,232 +36,182 @@ emit_tok:
     mov qword ptr [rax + TOK_OFF_IVAL], r9
     ret
 
-# lex_keyword(rdi=ptr, rsi=len) -> eax (TOK_LET..TOK_EXPORT or TOK_IDENT)
+# lex_keyword(rdi=ptr, rsi=len) -> eax (O(1) length-dispatched packed-int lookup, 0 calls)
 lex_keyword:
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
+    cmp rsi, 2
+    jb .Lkw_ident
+    cmp rsi, 8
+    ja .Lkw_ident
+    cmp rsi, 4
+    je .Lkw_len4
+    jb .Lkw_len23
+    cmp rsi, 6
+    je .Lkw_len6
+    jb .Lkw_len5
+    cmp rsi, 7
+    je .Lkw_len7
+    # len == 8: function, readonly, continue
+    mov ecx, dword ptr [rdi]
+    mov edx, dword ptr [rdi + 4]
+    cmp ecx, 0x636E7566         # "func"
+    jne 1f
+    cmp edx, 0x6E6F6974         # "tion"
+    je .Lret_fn
+    jmp .Lkw_ident
+1:  cmp ecx, 0x64616572         # "read"
+    jne 2f
+    cmp edx, 0x796C6E6F         # "only"
+    je .Lret_readonly
+    jmp .Lkw_ident
+2:  cmp ecx, 0x746E6F63         # "cont"
+    jne .Lkw_ident
+    cmp edx, 0x65756E69         # "inue"
+    je .Lret_continue
+    jmp .Lkw_ident
 
-    lea rdx, [rip + .Lkw_let]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_let
+.Lkw_len23:
+    cmp rsi, 2
+    jne .Lkw_len3
+    movzx ecx, word ptr [rdi]
+    cmp ecx, 0x6669             # "if"
+    je .Lret_if
+    cmp ecx, 0x6E66             # "fn"
+    je .Lret_fn
+    cmp ecx, 0x7361             # "as"
+    je .Lret_as
+    jmp .Lkw_ident
 
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_const]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_const
+.Lkw_len3:
+    movzx ecx, word ptr [rdi]
+    movzx edx, byte ptr [rdi + 2]
+    shl edx, 16
+    or ecx, edx
+    cmp ecx, 0x0074656C         # "let"
+    je .Lret_let
+    cmp ecx, 0x00726F66         # "for"
+    je .Lret_for
+    cmp ecx, 0x00797274         # "try"
+    je .Lret_try
+    jmp .Lkw_ident
 
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_function]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_fn
+.Lkw_len4:
+    mov ecx, dword ptr [rdi]
+    cmp ecx, 0x65736C65         # "else"
+    je .Lret_else
+    cmp ecx, 0x65757274         # "true"
+    je .Lret_true
+    cmp ecx, 0x6C6C756E         # "null"
+    je .Lret_null
+    cmp ecx, 0x65736163         # "case"
+    je .Lret_case
+    cmp ecx, 0x6D756E65         # "enum"
+    je .Lret_enum
+    jmp .Lkw_ident
 
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_fn]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_fn
+.Lkw_len5:
+    mov ecx, dword ptr [rdi]
+    movzx edx, byte ptr [rdi + 4]
+    cmp ecx, 0x736E6F63         # "cons"
+    jne 1f
+    cmp edx, 't'
+    je .Lret_const
+    jmp .Lkw_ident
+1:  cmp ecx, 0x6C696877         # "whil"
+    jne 2f
+    cmp edx, 'e'
+    je .Lret_while
+    jmp .Lkw_ident
+2:  cmp ecx, 0x736C6166         # "fals"
+    jne 3f
+    cmp edx, 'e'
+    je .Lret_false
+    jmp .Lkw_ident
+3:  cmp ecx, 0x61657262         # "brea"
+    jne 4f
+    cmp edx, 'k'
+    je .Lret_break
+    jmp .Lkw_ident
+4:  cmp ecx, 0x63746163         # "catc"
+    jne .Lkw_ident
+    cmp edx, 'h'
+    je .Lret_catch
+    jmp .Lkw_ident
 
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_readonly]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_readonly
+.Lkw_len6:
+    mov ecx, dword ptr [rdi]
+    movzx edx, word ptr [rdi + 4]
+    cmp ecx, 0x75746572         # "retu"
+    jne 1f
+    cmp edx, 0x6E72             # "rn"
+    je .Lret_return
+    jmp .Lkw_ident
+1:  cmp ecx, 0x61736E75         # "unsa"
+    jne 2f
+    cmp edx, 0x6566             # "fe"
+    je .Lret_unsafe
+    jmp .Lkw_ident
+2:  cmp ecx, 0x6F706D69         # "impo"
+    jne 3f
+    cmp edx, 0x7472             # "rt"
+    je .Lret_import
+    jmp .Lkw_ident
+3:  cmp ecx, 0x75727473         # "stru"
+    jne 4f
+    cmp edx, 0x7463             # "ct"
+    je .Lret_struct
+    jmp .Lkw_ident
+4:  cmp ecx, 0x6F707865         # "expo"
+    jne 5f
+    cmp edx, 0x7472             # "rt"
+    je .Lret_export
+    jmp .Lkw_ident
+5:  cmp ecx, 0x65747865         # "exte"
+    jne 6f
+    cmp edx, 0x6E72             # "rn"
+    je .Lret_extern
+    jmp .Lkw_ident
+6:  cmp ecx, 0x74697773         # "swit"
+    jne .Lkw_ident
+    cmp edx, 0x6863             # "ch"
+    je .Lret_switch
+    jmp .Lkw_ident
 
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_return]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_return
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_if]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_if
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_else]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_else
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_while]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_while
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_unsafe]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_unsafe
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_true]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_true
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_false]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_false
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_extern]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_extern
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_export]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_export
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_for]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_for
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_break]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_break
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_continue]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_continue
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_as]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_as
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_import]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_import
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_enum]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_enum
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_switch]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_switch
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_case]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_case
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_default]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_default
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_struct]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_struct
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_null]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_null
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_try]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_try
-
-    mov rdi, rbx
-    mov rsi, r12
-    lea rdx, [rip + .Lkw_catch]
-    call slice_eq_cstr
-    test eax, eax
-    jnz .Lret_catch
-
+.Lkw_len7:
+    cmp dword ptr [rdi], 0x61666564     # "defa"
+    jne .Lkw_ident
+    cmp word ptr [rdi + 4], 0x6C75      # "ul"
+    jne .Lkw_ident
+    cmp byte ptr [rdi + 6], 't'
+    je .Lret_default
+.Lkw_ident:
     mov eax, TOK_IDENT
-    jmp .Lkw_done
-.Lret_null:     mov eax, TOK_NULL;     jmp .Lkw_done
-.Lret_try:      mov eax, TOK_TRY;      jmp .Lkw_done
-.Lret_catch:    mov eax, TOK_CATCH;    jmp .Lkw_done
-.Lret_enum:     mov eax, TOK_ENUM;     jmp .Lkw_done
-.Lret_switch:   mov eax, TOK_SWITCH;   jmp .Lkw_done
-.Lret_case:     mov eax, TOK_CASE;     jmp .Lkw_done
-.Lret_default:  mov eax, TOK_DEFAULT;  jmp .Lkw_done
-.Lret_struct:   mov eax, TOK_STRUCT;   jmp .Lkw_done
-.Lret_let:      mov eax, TOK_LET;      jmp .Lkw_done
-.Lret_const:    mov eax, TOK_CONST;    jmp .Lkw_done
-.Lret_fn:       mov eax, TOK_FN;       jmp .Lkw_done
-.Lret_readonly: mov eax, TOK_READONLY; jmp .Lkw_done
-.Lret_return:   mov eax, TOK_RETURN;   jmp .Lkw_done
-.Lret_if:       mov eax, TOK_IF;       jmp .Lkw_done
-.Lret_else:     mov eax, TOK_ELSE;     jmp .Lkw_done
-.Lret_while:    mov eax, TOK_WHILE;    jmp .Lkw_done
-.Lret_unsafe:   mov eax, TOK_UNSAFE;   jmp .Lkw_done
-.Lret_true:     mov eax, TOK_TRUE;     jmp .Lkw_done
-.Lret_false:    mov eax, TOK_FALSE;    jmp .Lkw_done
-.Lret_extern:   mov eax, TOK_EXTERN;   jmp .Lkw_done
-.Lret_export:   mov eax, TOK_EXPORT;   jmp .Lkw_done
-.Lret_for:      mov eax, TOK_FOR;      jmp .Lkw_done
-.Lret_break:    mov eax, TOK_BREAK;    jmp .Lkw_done
-.Lret_continue: mov eax, TOK_CONTINUE; jmp .Lkw_done
-.Lret_as:       mov eax, TOK_AS;       jmp .Lkw_done
-.Lret_import:   mov eax, TOK_IMPORT
-.Lkw_done:
-    pop r12
-    pop rbx
     ret
+.Lret_null:     mov eax, TOK_NULL;     ret
+.Lret_try:      mov eax, TOK_TRY;      ret
+.Lret_catch:    mov eax, TOK_CATCH;    ret
+.Lret_enum:     mov eax, TOK_ENUM;     ret
+.Lret_switch:   mov eax, TOK_SWITCH;   ret
+.Lret_case:     mov eax, TOK_CASE;     ret
+.Lret_default:  mov eax, TOK_DEFAULT;  ret
+.Lret_struct:   mov eax, TOK_STRUCT;   ret
+.Lret_let:      mov eax, TOK_LET;      ret
+.Lret_const:    mov eax, TOK_CONST;    ret
+.Lret_fn:       mov eax, TOK_FN;       ret
+.Lret_readonly: mov eax, TOK_READONLY; ret
+.Lret_return:   mov eax, TOK_RETURN;   ret
+.Lret_if:       mov eax, TOK_IF;       ret
+.Lret_else:     mov eax, TOK_ELSE;     ret
+.Lret_while:    mov eax, TOK_WHILE;    ret
+.Lret_unsafe:   mov eax, TOK_UNSAFE;   ret
+.Lret_true:     mov eax, TOK_TRUE;     ret
+.Lret_false:    mov eax, TOK_FALSE;    ret
+.Lret_extern:   mov eax, TOK_EXTERN;   ret
+.Lret_export:   mov eax, TOK_EXPORT;   ret
+.Lret_for:      mov eax, TOK_FOR;      ret
+.Lret_break:    mov eax, TOK_BREAK;    ret
+.Lret_continue: mov eax, TOK_CONTINUE; ret
+.Lret_as:       mov eax, TOK_AS;       ret
+.Lret_import:   mov eax, TOK_IMPORT;   ret
 
 # lexer_run() -> rax (0 ok, -1 on error)
 # Registers:
@@ -446,42 +396,23 @@ lexer_run:
 .Llex_ident:
     mov r8, r14             # start pos
     mov r9d, ebx            # start col
+    lea r10, [rip + .Llex_id_tab]
 .Lid_loop:
+    inc r14
+    inc ebx
     cmp r14, r13
     jae .Lid_done
     movzx eax, byte ptr [r12 + r14]
-    cmp al, '_'
-    je .Lid_ok
-    cmp al, 'a'
-    jb .Lid_c2
-    cmp al, 'z'
-    jbe .Lid_ok
-.Lid_c2:
-    cmp al, 'A'
-    jb .Lid_c3
-    cmp al, 'Z'
-    jbe .Lid_ok
-.Lid_c3:
-    cmp al, '0'
-    jb .Lid_done
-    cmp al, '9'
-    ja .Lid_done
-.Lid_ok:
-    inc r14
-    inc ebx
-    jmp .Lid_loop
+    cmp byte ptr [r10 + rax], 0
+    jne .Lid_loop
 .Lid_done:
     lea rdi, [r12 + r8]
     mov rsi, r14
     sub rsi, r8
-    push r8
-    push r9
-    push rsi
-    call lex_keyword
-    pop r8                  # len
-    pop rdx                 # start col
-    pop rcx                 # start pos
-    add rcx, r12            # ptr
+    call lex_keyword        # preserves r8, r9, r12..r15, rbx, rdi, rsi
+    mov rcx, rdi            # ptr
+    mov r8d, esi            # len
+    mov edx, r9d            # start col
     mov edi, eax            # kind
     mov esi, r15d           # line
     xor r9d, r9d
@@ -1279,33 +1210,25 @@ SEC_RODATA
     .double 1e16, 1e32, 1e64, 1e128, 1e256
 .Lpow10_300:
     .double 1e300
-.Lkw_let:      .asciz "let"
-.Lkw_const:    .asciz "const"
-.Lkw_function: .asciz "function"
-.Lkw_fn:       .asciz "fn"
-.Lkw_readonly: .asciz "readonly"
-.Lkw_return: .asciz "return"
-.Lkw_if:     .asciz "if"
-.Lkw_else:   .asciz "else"
-.Lkw_while:  .asciz "while"
-.Lkw_unsafe: .asciz "unsafe"
-.Lkw_true:   .asciz "true"
-.Lkw_false:  .asciz "false"
-.Lkw_extern:   .asciz "extern"
-.Lkw_export:   .asciz "export"
-.Lkw_for:      .asciz "for"
-.Lkw_break:    .asciz "break"
-.Lkw_continue: .asciz "continue"
-.Lkw_as:       .asciz "as"
-.Lkw_import:   .asciz "import"
-.Lkw_enum:     .asciz "enum"
-.Lkw_switch:   .asciz "switch"
-.Lkw_case:     .asciz "case"
-.Lkw_default:  .asciz "default"
-.Lkw_struct:   .asciz "struct"
-.Lkw_null:     .asciz "null"
-.Lkw_try:      .asciz "try"
-.Lkw_catch:    .asciz "catch"
+.Llex_id_tab:
+    # 0..47
+    .fill 48, 1, 0
+    # 48..57 ('0'..'9')
+    .fill 10, 1, 1
+    # 58..64
+    .fill 7, 1, 0
+    # 65..90 ('A'..'Z')
+    .fill 26, 1, 1
+    # 91..94
+    .fill 4, 1, 0
+    # 95 ('_')
+    .byte 1
+    # 96 ('`')
+    .byte 0
+    # 97..122 ('a'..'z')
+    .fill 26, 1, 1
+    # 123..255
+    .fill 133, 1, 0
 .Lerr_big_title: .asciz "integer literal is too large"
 .Lerr_big_cause: .asciz "the literal does not fit in 64 bits (largest is u64.MAX = 18446744073709551615)"
 .Lerr_big_help:  .asciz "use a smaller value"

@@ -547,25 +547,29 @@
 .equ WIN_IAT_FIND_NEXT_W,     40
 .equ WIN_IAT_GET_CUR_DIR_W,   41
 .equ WIN_IAT_SET_CUR_DIR_W,   42
-.equ WIN_IAT_K32_WIN64_CNT, 43
+.equ WIN_IAT_CREATE_THREAD,   43
+.equ WIN_IAT_CREATE_EVENT_A,  44
+.equ WIN_IAT_SET_EVENT,       45
+.equ WIN_IAT_RESET_EVENT,     46
+.equ WIN_IAT_K32_WIN64_CNT, 47
 # The maximum number of tokens is reached with alternating letters and spaces.
 .equ WIN_ARGS_SLOTS,        16385
 .equ WIN_ARGS_BYTES,        32768 * 3
 .equ WIN_ARGS_TEXT,         64 + WIN_ARGS_SLOTS * 8
 # Winsock follows the kernel32 terminator when "net" is imported.
-.equ WIN_IAT_WSA_STARTUP,   44
-.equ WIN_IAT_SOCKET,        45
-.equ WIN_IAT_BIND,          46
-.equ WIN_IAT_LISTEN,        47
-.equ WIN_IAT_ACCEPT,        48
-.equ WIN_IAT_CONNECT,       49
-.equ WIN_IAT_SEND,          50
-.equ WIN_IAT_RECV,          51
-.equ WIN_IAT_CLOSESOCKET,   52
-.equ WIN_IAT_SENDTO,        53
-.equ WIN_IAT_RECVFROM,      54
-.equ WIN_IAT_SETSOCKOPT,    55
-.equ WIN_IAT_WSA_POLL,      56
+.equ WIN_IAT_WSA_STARTUP,   48
+.equ WIN_IAT_SOCKET,        49
+.equ WIN_IAT_BIND,          50
+.equ WIN_IAT_LISTEN,        51
+.equ WIN_IAT_ACCEPT,        52
+.equ WIN_IAT_CONNECT,       53
+.equ WIN_IAT_SEND,          54
+.equ WIN_IAT_RECV,          55
+.equ WIN_IAT_CLOSESOCKET,   56
+.equ WIN_IAT_SENDTO,        57
+.equ WIN_IAT_RECVFROM,      58
+.equ WIN_IAT_SETSOCKOPT,    59
+.equ WIN_IAT_WSA_POLL,      60
 .equ WIN_IAT_WS2_COUNT,     13
 
 # --- UEFI .data Section Offsets (relative to .data start) ---
@@ -668,6 +672,7 @@
 .equ HELPER_NET_FIND_HDR,   87
 .equ HELPER_NET_EQ_BYTES,   88
 .equ HELPER_NET_UDP_BATCH,  89
+.equ HELPER_MATH_OP,        90
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -695,6 +700,7 @@
 .equ HBIT2_NET_FIND_HDR,    16777216
 .equ HBIT2_NET_EQ_BYTES,    33554432
 .equ HBIT2_NET_UDP_BATCH,   67108864
+.equ HBIT2_MATH_OP,         134217728
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -933,3 +939,26 @@
 .equ BUILTIN_NET_EQ_BYTES,      0x100A4
 .equ BUILTIN_NET_UDP_RECV_BATCH,0x100A5
 .equ BUILTIN_NET_UDP_SEND_BATCH,0x100A6
+.equ BUILTIN_MATH_FLOOR,       0x100A7
+.equ BUILTIN_MATH_CEIL,        0x100A8
+.equ BUILTIN_MATH_ROUND,       0x100A9
+.equ BUILTIN_MATH_TRUNC,       0x100AA
+.equ BUILTIN_MATH_MIN,         0x100AB
+.equ BUILTIN_MATH_MAX,         0x100AC
+.equ BUILTIN_MATH_IS_NAN,      0x100AD
+.equ BUILTIN_MATH_IS_INF,      0x100AE
+.equ BUILTIN_MATH_FMOD,        0x100AF
+.equ BUILTIN_MATH_SIN,         0x100B0
+.equ BUILTIN_MATH_COS,         0x100B1
+.equ BUILTIN_MATH_TAN,         0x100B2
+.equ BUILTIN_MATH_EXP,         0x100B3
+.equ BUILTIN_MATH_LN,          0x100B4
+.equ BUILTIN_MATH_LOG2,        0x100B5
+.equ BUILTIN_MATH_LOG10,       0x100B6
+.equ BUILTIN_MATH_POW,         0x100B7
+.equ BUILTIN_MATH_ATAN,        0x100B8
+.equ BUILTIN_MATH_ATAN2,       0x100B9
+.equ BUILTIN_MATH_ASIN,        0x100BA
+.equ BUILTIN_MATH_ACOS,        0x100BB
+.equ BUILTIN_MATH_PI,          0x100BC
+.equ BUILTIN_MATH_E,           0x100BD

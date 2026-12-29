@@ -438,25 +438,120 @@ opt_fold_prop:
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_INT
     je .Lofp_fold_ints
     mov edx, dword ptr [r12 + NODE_OFF_EXTRA]
-    cmp edx, TOK_PLUS; je .Lofp_swap
-    cmp edx, TOK_STAR; je .Lofp_swap
-    cmp edx, TOK_EQ;   je .Lofp_swap
-    cmp edx, TOK_NEQ;  je .Lofp_swap
+    cmp edx, TOK_PLUS;      je .Lofp_swap
+    cmp edx, TOK_PLUS_WRAP; je .Lofp_swap
+    cmp edx, TOK_STAR;      je .Lofp_swap
+    cmp edx, TOK_STAR_WRAP; je .Lofp_swap
+    cmp edx, TOK_AMP;       je .Lofp_swap
+    cmp edx, TOK_PIPE;      je .Lofp_swap
+    cmp edx, TOK_CARET;     je .Lofp_swap
+    cmp edx, TOK_EQ;        je .Lofp_swap
+    cmp edx, TOK_NEQ;       je .Lofp_swap
     jmp .Lofp_ret
 .Lofp_swap:
     mov rax, qword ptr [r12 + NODE_OFF_A]
     mov rcx, qword ptr [r12 + NODE_OFF_B]
     mov qword ptr [r12 + NODE_OFF_A], rcx
     mov qword ptr [r12 + NODE_OFF_B], rax
-    jmp .Lofp_ret
+    # Re-check algebraic/strength-reduction rules with RHS=NODE_INT
+    xchg r13, r14
 
 .Lofp_chk_both:
+    # Algebraic identities & power-of-two strength reduction when RHS (r14) is NODE_INT
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_INT
+    jne .Lofp_ret
+    mov eax, dword ptr [r13 + NODE_OFF_KIND]
+    cmp eax, NODE_INT
+    je .Lofp_fold_ints
+    # Only eliminate RHS/LHS when LHS (r13) is pure (NODE_IDENT)
+    mov rcx, qword ptr [r14 + NODE_OFF_A]
+    mov edx, dword ptr [r12 + NODE_OFF_EXTRA]
+    mov esi, dword ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, NODE_IDENT
+    jne .Lofp_sr_only
+    # Identities producing LHS (x)
+    test rcx, rcx
+    jnz .Lofp_id_one
+    cmp edx, TOK_PLUS;       je .Lofp_keep_lhs
+    cmp edx, TOK_PLUS_WRAP;  je .Lofp_keep_lhs
+    cmp edx, TOK_MINUS;      je .Lofp_keep_lhs
+    cmp edx, TOK_MINUS_WRAP; je .Lofp_keep_lhs
+    cmp edx, TOK_PIPE;       je .Lofp_keep_lhs
+    cmp edx, TOK_CARET;      je .Lofp_keep_lhs
+    cmp edx, TOK_SHL;        je .Lofp_keep_lhs
+    cmp edx, TOK_SHR;        je .Lofp_keep_lhs
+    # Identities producing 0
+    cmp edx, TOK_STAR;       je .Lofp_zero
+    cmp edx, TOK_STAR_WRAP;  je .Lofp_zero
+    cmp edx, TOK_AMP;        je .Lofp_zero
+    jmp .Lofp_ret
+.Lofp_id_one:
+    cmp rcx, 1
+    jne .Lofp_sr_only
+    cmp edx, TOK_STAR;       je .Lofp_keep_lhs
+    cmp edx, TOK_STAR_WRAP;  je .Lofp_keep_lhs
+    cmp edx, TOK_SLASH;      je .Lofp_keep_lhs
+    cmp edx, TOK_PERCENT;    je .Lofp_zero
+    jmp .Lofp_ret
+.Lofp_keep_lhs:
+    mov eax, dword ptr [r13 + NODE_OFF_KIND]
+    mov dword ptr [r12 + NODE_OFF_KIND], eax
+    mov eax, dword ptr [r13 + NODE_OFF_FLAGS]
+    mov dword ptr [r12 + NODE_OFF_FLAGS], eax
+    mov eax, dword ptr [r13 + NODE_OFF_TOK]
+    mov dword ptr [r12 + NODE_OFF_TOK], eax
+    mov rax, qword ptr [r13 + NODE_OFF_SYM]
+    mov qword ptr [r12 + NODE_OFF_SYM], rax
+    mov rax, qword ptr [r13 + NODE_OFF_A]
+    mov qword ptr [r12 + NODE_OFF_A], rax
+    jmp .Lofp_ret
+.Lofp_zero:
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_INT
+    mov dword ptr [r12 + NODE_OFF_FLAGS], 0
+    mov qword ptr [r12 + NODE_OFF_A], 0
+    jmp .Lofp_ret
+.Lofp_sr_only:
+    # Power-of-two strength reduction (exact, zero overflow risk!):
+    #   unsigned u / 2^k  -> u >> k
+    #   unsigned u % 2^k  -> u & (2^k - 1)
+    #   wrapping x *% 2^k -> x << k  (only i64/u64 with 0 < k < 64)
+    test rcx, rcx; jle .Lofp_ret
+    lea rax, [rcx - 1]
+    test rcx, rax; jnz .Lofp_ret            # not a power of 2
+    bsf r8, rcx                             # k = log2(rcx)
+    test r8, r8; jz .Lofp_ret               # k == 0 handled by identity rule
+    cmp edx, TOK_STAR_WRAP
+    je .Lofp_sr_mul
+    cmp esi, TY_U8;  je .Lofp_sr_udiv
+    cmp esi, TY_U16; je .Lofp_sr_udiv
+    cmp esi, TY_U32; je .Lofp_sr_udiv
+    cmp esi, TY_U64; je .Lofp_sr_udiv
+    jmp .Lofp_ret
+.Lofp_sr_mul:
+    cmp esi, TY_I64; je 1f
+    cmp esi, TY_U64; jne .Lofp_ret
+1:  cmp r8, 63; jae .Lofp_ret
+    mov dword ptr [r12 + NODE_OFF_EXTRA], TOK_SHL
+    mov qword ptr [r14 + NODE_OFF_A], r8
+    jmp .Lofp_ret
+.Lofp_sr_udiv:
+    cmp edx, TOK_SLASH
+    je 2f
+    cmp edx, TOK_PERCENT
+    jne .Lofp_ret
+    mov dword ptr [r12 + NODE_OFF_EXTRA], TOK_AMP
+    mov qword ptr [r14 + NODE_OFF_A], rax   # rcx - 1
+    jmp .Lofp_ret
+2:  mov dword ptr [r12 + NODE_OFF_EXTRA], TOK_SHR
+    mov qword ptr [r14 + NODE_OFF_A], r8    # log2(rcx)
     jmp .Lofp_ret
 
 .Lofp_fold_ints:
     # Fold only when the exact result is representable in the expression's type;
     # anything that would overflow is left for the runtime check.
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_U64
+    je .Lofp_ret
+    cmp dword ptr [r13 + NODE_OFF_TYPE], TY_U64
     je .Lofp_ret
     mov rax, qword ptr [r13 + NODE_OFF_A]
     mov rcx, qword ptr [r14 + NODE_OFF_A]
@@ -467,6 +562,17 @@ opt_fold_prop:
     cmp edx, TOK_STAR;    je .Lfb_mul
     cmp edx, TOK_SLASH;   je .Lfb_div
     cmp edx, TOK_PERCENT; je .Lfb_mod
+    cmp edx, TOK_AMP;     je .Lfb_and
+    cmp edx, TOK_PIPE;    je .Lfb_or
+    cmp edx, TOK_CARET;   je .Lfb_xor
+    cmp edx, TOK_SHL;     je .Lfb_shl
+    cmp edx, TOK_SHR;     je .Lfb_shr
+    cmp edx, TOK_EQ;      je .Lfb_eq
+    cmp edx, TOK_NEQ;     je .Lfb_neq
+    cmp edx, TOK_LT;      je .Lfb_lt
+    cmp edx, TOK_LE;      je .Lfb_le
+    cmp edx, TOK_GT;      je .Lfb_gt
+    cmp edx, TOK_GE;      je .Lfb_ge
     jmp .Lofp_ret
 .Lfb_add: add rax, rcx; jo .Lofp_ret; jmp .Lfb_store
 .Lfb_sub: sub rax, rcx; jo .Lofp_ret; jmp .Lfb_store
@@ -478,7 +584,30 @@ opt_fold_prop:
 .Lfb_mod:
     test rcx, rcx; jz .Lofp_ret
     cmp rcx, -1; je .Lofp_ret
-    cqo; idiv rcx; mov rax, rdx
+    cqo; idiv rcx; mov rax, rdx; jmp .Lfb_store
+.Lfb_and: and rax, rcx; jmp .Lfb_store
+.Lfb_or:  or rax, rcx;  jmp .Lfb_store
+.Lfb_xor: xor rax, rcx; jmp .Lfb_store
+.Lfb_shl:
+    cmp rcx, 0; jl .Lofp_ret
+    cmp rcx, 62; ja .Lofp_ret
+    shl rax, cl; jmp .Lfb_store
+.Lfb_shr:
+    cmp rcx, 0; jl .Lofp_ret
+    cmp rcx, 63; ja .Lofp_ret
+    sar rax, cl; jmp .Lfb_store
+.Lfb_eq:  cmp rax, rcx; sete al;  jmp .Lfb_bool
+.Lfb_neq: cmp rax, rcx; setne al; jmp .Lfb_bool
+.Lfb_lt:  cmp rax, rcx; setl al;  jmp .Lfb_bool
+.Lfb_le:  cmp rax, rcx; setle al; jmp .Lfb_bool
+.Lfb_gt:  cmp rax, rcx; setg al;  jmp .Lfb_bool
+.Lfb_ge:  cmp rax, rcx; setge al
+.Lfb_bool:
+    movzx eax, al
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_BOOL
+    mov dword ptr [r12 + NODE_OFF_FLAGS], 0
+    mov qword ptr [r12 + NODE_OFF_A], rax
+    jmp .Lofp_ret
 .Lfb_store:
     mov rbx, rax
     mov rdi, rax

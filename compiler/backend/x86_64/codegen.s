@@ -14346,12 +14346,79 @@ x86_64_codegen:
 21:
     test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
     jz 22f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 211f
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    je 212f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], rax
     lea rdi, [rip + .Lrt_sync_op_start]
     mov esi, .Lrt_sync_op_end - .Lrt_sync_op_start
     call emit_bytes
+    jmp 22f
+211:
+    mov rax, qword ptr [rip + g_bss_size]
+    add rax, 15
+    and rax, -16
+    mov qword ptr [rip + g_macho_pthread_bss_off], rax
+    mov r14, rax
+    add rax, 16
+    mov qword ptr [rip + g_bss_size], rax
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], r13
+    lea rdi, [rip + .Lrt_sync_mac_start]
+    mov esi, .Lrt_sync_mac_end - .Lrt_sync_mac_start
+    call emit_bytes
+    lea edi, [r13 + .Lms_pcreate_end - .Lrt_sync_mac_start - 4]
+    mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lms_pjoin_end - .Lrt_sync_mac_start - 4]
+    mov esi, PATCH_BSS; lea rdx, [r14 + 8]; xor ecx, ecx; call patch_add
+    jmp 22f
+212:
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], r13
+    lea rdi, [rip + .Lrt_sync_win_start]
+    mov esi, .Lrt_sync_win_end - .Lrt_sync_win_start
+    call emit_bytes
+    lea edi, [r13 + .Lws_p_va1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ct  - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_THREAD;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_vf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_wf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ch1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_vf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_va2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_vf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_va3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ce1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_wf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_se1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ch2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_vf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_va4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ce2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ce3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ce4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_se2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_re1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_wf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_se3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_re2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_wf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_se4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_se5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ch3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ch4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_ch5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_vf5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
 22:
+    test qword ptr [rip + g_used_helpers2], HBIT2_MATH_OP
+    jz 220f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_MATH_OP * 8], rax
+    lea rdi, [rip + .Lrt_math_op_start]
+    mov esi, .Lrt_math_op_end - .Lrt_math_op_start
+    call emit_bytes
+220:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f
     mov rax, qword ptr [rip + g_code_len]
@@ -22275,6 +22342,29 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_FS_LIST_DIR;     je .Lcc_fs_list_dir
     cmp ebx, BUILTIN_MATH_SQRT;       je .Lcc_sqrt
     cmp ebx, BUILTIN_MATH_ABS;        je .Lcc_abs
+    cmp ebx, BUILTIN_MATH_PI;         je .Lcc_math_pi
+    cmp ebx, BUILTIN_MATH_E;          je .Lcc_math_e
+    cmp ebx, BUILTIN_MATH_IS_NAN;     je .Lcc_math_isnan
+    cmp ebx, BUILTIN_MATH_IS_INF;     je .Lcc_math_isinf
+    cmp ebx, BUILTIN_MATH_MIN;        je .Lcc_math_minmax
+    cmp ebx, BUILTIN_MATH_MAX;        je .Lcc_math_minmax
+    cmp ebx, BUILTIN_MATH_FLOOR;      je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_CEIL;       je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_ROUND;      je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_TRUNC;      je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_SIN;        je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_COS;        je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_TAN;        je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_EXP;        je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_LN;         je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_LOG2;       je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_LOG10;      je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_ATAN;       je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_ASIN;       je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_ACOS;       je .Lcc_math_u
+    cmp ebx, BUILTIN_MATH_FMOD;       je .Lcc_math_b
+    cmp ebx, BUILTIN_MATH_POW;        je .Lcc_math_b
+    cmp ebx, BUILTIN_MATH_ATAN2;      je .Lcc_math_b
     cmp ebx, BUILTIN_OS_PID;          je .Lcc_os_pid
     cmp ebx, BUILTIN_OS_FORK;         je .Lcc_os_fork
     cmp ebx, BUILTIN_OS_SLEEP_MS;     je .Lcc_os_sleep_ms
@@ -24348,6 +24438,117 @@ cg_known_binding_len:
     mov edi, 0x7E0F4866; call emit_u32
     mov edi, 0xC0; call emit_u8             # movq rax, xmm0
     jmp .Lce_ret
+
+emit_u16:
+    push rbx; mov ebx, edi; call emit_u8; mov edi, ebx; shr edi, 8; pop rbx; jmp emit_u8
+
+.Lcc_math_pi:
+    mov edi, 0xB848; call emit_u16          # movabs rax, PI
+    movabs rdi, 0x400921FB54442D18; call emit_u64
+    jmp .Lce_ret
+.Lcc_math_e:
+    mov edi, 0xB848; call emit_u16          # movabs rax, E
+    movabs rdi, 0x4005BF0A8B145769; call emit_u64
+    jmp .Lce_ret
+.Lcc_math_isnan:
+.Lcc_math_isinf:
+    mov r14, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r14; call cg_emit_expr
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_TYPE], TY_F32; je 1f
+    mov edi, 0xF0BA0F48; call emit_u32; mov edi, 63; call emit_u8 # btr rax, 63
+    mov edi, 0xB948; call emit_u16; movabs rdi, 0x7FF0000000000000; call emit_u64
+    mov edi, 0x3948; call emit_u16; mov edi, 0xC8; call emit_u8 # cmp rax, rcx (48 39 C8)
+    jmp 2f
+1:  mov edi, 0x25; call emit_u8; mov edi, 0x7FFFFFFF; call emit_u32
+    mov edi, 0x3D; call emit_u8; mov edi, 0x7F800000; call emit_u32
+2:  mov edi, 0x970F                     # seta al
+    cmp ebx, BUILTIN_MATH_IS_NAN; je 3f
+    mov edi, 0x940F                     # sete al
+3:  call emit_u16; mov edi, 0xC0; call emit_u8
+    mov edi, 0xB60F; call emit_u16; mov edi, 0xC0; call emit_u8 # movzx eax, al (0F B6 C0)
+    jmp .Lce_ret
+.Lcc_math_minmax:
+    mov r14, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r14; call cg_emit_expr
+    mov edi, 0x50; call emit_u8         # push a
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr # rax = b
+    mov edi, 0x59; call emit_u8         # pop rcx (a)
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC1; call emit_u8 # movq xmm0, rcx (a)
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC8; call emit_u8 # movq xmm1, rax (b)
+    mov edi, 0xC15D0FF2                 # minsd xmm0, xmm1
+    cmp ebx, BUILTIN_MATH_MIN; je 1f
+    mov edi, 0xC15F0FF2                 # maxsd xmm0, xmm1
+1:  cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne 2f
+    inc edi                             # minss / maxss
+2:  call emit_u32
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8 # movq rax, xmm0
+    jmp .Lce_ret
+.Lcc_math_u:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne 1f
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8 # movq xmm0, rax
+    mov edi, 0xC05A0FF3; call emit_u32  # cvtss2sd xmm0, xmm0
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8 # movq rax, xmm0
+1:  mov edi, 0x8948; call emit_u16; mov edi, 0xC6; call emit_u8 # mov rsi, rax (48 89 C6)
+    xor edx, edx
+    call .Lcc_math_op_id
+    push rax
+    mov edi, 0xBF; call emit_u8
+    pop rdi; call emit_u32
+    mov edi, HELPER_MATH_OP; mov esi, HBIT2_MATH_OP; call emit_call_helper2
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne .Lce_ret
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8 # movq xmm0, rax
+    mov edi, 0xC05A0FF2; call emit_u32  # cvtsd2ss xmm0, xmm0
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8 # movq rax, xmm0
+    jmp .Lce_ret
+.Lcc_math_b:
+    mov r14, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r14; call cg_emit_expr
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne 1f
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+    mov edi, 0xC05A0FF3; call emit_u32
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+1:  mov edi, 0x50; call emit_u8         # push a (f64 bits)
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne 2f
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+    mov edi, 0xC05A0FF3; call emit_u32
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+2:  mov edi, 0x8948; call emit_u16; mov edi, 0xC2; call emit_u8 # mov rdx, rax (b)
+    mov edi, 0x5E; call emit_u8         # pop rsi (a)
+    call .Lcc_math_op_id
+    push rax
+    mov edi, 0xBF; call emit_u8
+    pop rdi; call emit_u32
+    mov edi, HELPER_MATH_OP; mov esi, HBIT2_MATH_OP; call emit_call_helper2
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; jne .Lce_ret
+    mov edi, 0x6E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+    mov edi, 0xC05A0FF2; call emit_u32
+    mov edi, 0x7E0F4866; call emit_u32; mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcc_math_op_id:
+    xor eax, eax
+    cmp ebx, BUILTIN_MATH_FLOOR; je 9f
+    mov eax, 1; cmp ebx, BUILTIN_MATH_CEIL;  je 9f
+    mov eax, 2; cmp ebx, BUILTIN_MATH_ROUND; je 9f
+    mov eax, 3; cmp ebx, BUILTIN_MATH_TRUNC; je 9f
+    mov eax, 4; cmp ebx, BUILTIN_MATH_FMOD;  je 9f
+    mov eax, 5; cmp ebx, BUILTIN_MATH_SIN;   je 9f
+    mov eax, 6; cmp ebx, BUILTIN_MATH_COS;   je 9f
+    mov eax, 7; cmp ebx, BUILTIN_MATH_TAN;   je 9f
+    mov eax, 8; cmp ebx, BUILTIN_MATH_EXP;   je 9f
+    mov eax, 9; cmp ebx, BUILTIN_MATH_LN;    je 9f
+    mov eax, 10; cmp ebx, BUILTIN_MATH_LOG2; je 9f
+    mov eax, 11; cmp ebx, BUILTIN_MATH_LOG10;je 9f
+    mov eax, 12; cmp ebx, BUILTIN_MATH_POW;  je 9f
+    mov eax, 13; cmp ebx, BUILTIN_MATH_ATAN; je 9f
+    mov eax, 14; cmp ebx, BUILTIN_MATH_ATAN2;je 9f
+    mov eax, 15; cmp ebx, BUILTIN_MATH_ASIN; je 9f
+    mov eax, 16
+9:  ret
 
 .Lcc_os_pid:
     mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8                              # xor esi, esi (op=0)
@@ -30015,6 +30216,1016 @@ win64_split_args:
     xor eax, eax
     ret
 .Lrt_sync_op_end:
+
+# --- macOS x86_64 Concurrency Helper ("sync": pthread_create/join via dyld bind, __ulock_wait/wake, Atomics, Mutex, MPMC Channel) ---
+.Lrt_sync_mac_start:
+    cmp edi, 0;  je .Lms_spawn
+    cmp edi, 1;  je .Lms_join
+    cmp edi, 2;  je .Lms_anew
+    cmp edi, 3;  je .Lms_aload
+    cmp edi, 4;  je .Lms_astore
+    cmp edi, 5;  je .Lms_aadd
+    cmp edi, 6;  je .Lms_acas
+    cmp edi, 7;  je .Lms_free4k
+    cmp edi, 8;  je .Lms_mnew
+    cmp edi, 9;  je .Lms_mlock
+    cmp edi, 10; je .Lms_munlock
+    cmp edi, 11; je .Lms_free4k
+    cmp edi, 12; je .Lms_cnew
+    cmp edi, 13; je .Lms_csend
+    cmp edi, 14; je .Lms_crecv
+    cmp edi, 15; je .Lms_cclose
+    cmp edi, 16; je .Lms_cfree
+    xor eax, eax
+    ret
+
+# spawn(rsi=fn_ptr, rdx=arg) -> rax=tcb handle (TCB[0]=fn, [8]=arg, [16]=ret, [24]=pthread_t)
+.Lms_spawn:
+    push rbx; push r12; push r13
+    mov r12, rsi; mov r13, rdx
+    xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x1002
+    mov r8, -1; xor r9d, r9d
+    mov eax, 0x20000C5; syscall             # Darwin SYS_mmap
+    jc .Lms_sp_fail
+    mov rbx, rax
+    mov qword ptr [rbx + 0], r12
+    mov qword ptr [rbx + 8], r13
+    mov qword ptr [rbx + 16], 0
+    mov qword ptr [rbx + 24], 0
+    lea rdi, [rbx + 24]                     # &tcb.pthread_t
+    xor esi, esi                            # attr = NULL
+    lea rdx, [rip + .Lms_tramp]             # start_routine
+    mov rcx, rbx                            # arg = tcb
+    .byte 0xFF, 0x15; .long 0               # call qword ptr [rip + _pthread_create_slot]
+.Lms_pcreate_end:
+    test eax, eax; jnz .Lms_sp_unmap
+    mov rax, rbx
+    pop r13; pop r12; pop rbx; ret
+.Lms_tramp:
+    push rbx
+    mov rbx, rdi
+    mov rdi, qword ptr [rbx + 8]
+    call qword ptr [rbx + 0]
+    mov qword ptr [rbx + 16], rax
+    pop rbx
+    ret
+.Lms_sp_unmap:
+    mov rdi, rbx; mov esi, 4096; mov eax, 0x2000049; syscall
+.Lms_sp_fail:
+    xor eax, eax
+    pop r13; pop r12; pop rbx; ret
+
+# join(rsi=tcb) -> rax=ret_val
+.Lms_join:
+    test rsi, rsi; jz .Lms_ret0
+    push rbx
+    sub rsp, 16
+    mov rbx, rsi
+    mov rdi, qword ptr [rbx + 24]           # pthread_t
+    mov rsi, rsp                            # &retval
+    .byte 0xFF, 0x15; .long 0               # call qword ptr [rip + _pthread_join_slot]
+.Lms_pjoin_end:
+    mov rax, qword ptr [rbx + 16]
+    mov qword ptr [rsp], rax
+    mov rdi, rbx; mov esi, 4096; mov eax, 0x2000049; syscall # Darwin SYS_munmap
+    mov rax, qword ptr [rsp]
+    add rsp, 16
+    pop rbx
+    ret
+
+# Atomics
+.Lms_anew:
+    push rsi
+    xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x1002; mov r8, -1; xor r9d, r9d
+    mov eax, 0x20000C5; syscall
+    pop rdx
+    jc .Lms_ret0
+    mov qword ptr [rax], rdx
+    ret
+.Lms_aload:
+    mfence
+    mov rax, qword ptr [rsi]
+    ret
+.Lms_astore:
+    mov rax, rdx
+    xchg qword ptr [rsi], rax
+    ret
+.Lms_aadd:
+    mov rax, rdx
+    lock xadd qword ptr [rsi], rax
+    ret
+.Lms_acas:
+    mov rax, rdx
+    lock cmpxchg qword ptr [rsi], rcx
+    sete al
+    movzx eax, al
+    ret
+.Lms_free4k:
+    test rsi, rsi; jz .Lms_ret0
+    mov rdi, rsi; mov esi, 4096; mov eax, 0x2000049; syscall
+    ret
+
+# __ulock_wait / __ulock_wake Mutex (Drepper 3-state: 0=free, 1=locked, 2=contended)
+.Lms_mnew:
+    xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x1002; mov r8, -1; xor r9d, r9d
+    mov eax, 0x20000C5; syscall
+    jc .Lms_ret0
+    ret
+.Lms_mlock:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg dword ptr [rsi], ecx
+    je .Lms_ret0
+    push rbx
+    mov rbx, rsi
+    cmp eax, 2; je 2f
+1:  mov eax, 2
+    xchg dword ptr [rbx], eax
+    test eax, eax; jz 3f
+2:  mov edi, 0x01000001; mov rsi, rbx; mov edx, 2; xor r10d, r10d
+    mov eax, 0x2000203; syscall             # Darwin __ulock_wait(m, 2)
+    jmp 1b
+3:  pop rbx
+    ret
+.Lms_munlock:
+    mov eax, -1
+    lock xadd dword ptr [rsi], eax
+    cmp eax, 1; je .Lms_ret0
+    mov dword ptr [rsi], 0
+    mov edi, 0x01000001; xor edx, edx
+    mov eax, 0x2000204; syscall             # Darwin __ulock_wake(m, 1)
+    ret
+
+# Bounded MPMC Channel (same layout as Linux)
+.Lms_cnew:
+    cmp rsi, 1; jge 1f
+    mov esi, 1
+1:  push rsi
+    lea rsi, [rsi * 8 + 64 + 4095]
+    and rsi, -4096
+    push rsi
+    xor edi, edi; mov edx, 3; mov r10d, 0x1002; mov r8, -1; xor r9d, r9d
+    mov eax, 0x20000C5; syscall
+    pop rdx
+    pop rcx
+    jc .Lms_ret0
+    mov qword ptr [rax + 16], rcx
+    mov qword ptr [rax + 48], rdx
+    ret
+
+.Lms_csend:
+    push rbx; push r12
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lms_mlock
+    cmp dword ptr [rbx + 4], 0; jne 4f
+    mov rax, qword ptr [rbx + 24]
+    cmp rax, qword ptr [rbx + 16]; jae 3f
+    mov rcx, qword ptr [rbx + 40]
+    mov qword ptr [rbx + 64 + rcx * 8], r12
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 40], rcx
+    inc qword ptr [rbx + 24]
+    inc dword ptr [rbx + 8]
+    mov rsi, rbx; call .Lms_munlock
+    mov edi, 0x01000001; lea rsi, [rbx + 8]; xor edx, edx
+    mov eax, 0x2000204; syscall
+    mov eax, 1
+    pop r12; pop rbx; ret
+3:  mov eax, dword ptr [rbx + 12]
+    push rax
+    mov rsi, rbx; call .Lms_munlock
+    pop rdx
+    mov edi, 0x01000001; lea rsi, [rbx + 12]; xor r10d, r10d
+    mov eax, 0x2000203; syscall
+    jmp 1b
+4:  mov rsi, rbx; call .Lms_munlock
+    xor eax, eax
+    pop r12; pop rbx; ret
+
+.Lms_crecv:
+    push rbx; push r12; push r13
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lms_mlock
+    cmp qword ptr [rbx + 24], 0; jz 3f
+    mov rcx, qword ptr [rbx + 32]
+    mov r13, qword ptr [rbx + 64 + rcx * 8]
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 32], rcx
+    dec qword ptr [rbx + 24]
+    inc dword ptr [rbx + 12]
+    mov rsi, rbx; call .Lms_munlock
+    mov edi, 0x01000001; lea rsi, [rbx + 12]; xor edx, edx
+    mov eax, 0x2000204; syscall
+    mov qword ptr [r12 + 0], 1
+    mov qword ptr [r12 + 8], r13
+    mov rax, r12
+    pop r13; pop r12; pop rbx; ret
+3:  cmp dword ptr [rbx + 4], 0; jne 4f
+    mov r13d, dword ptr [rbx + 8]
+    mov rsi, rbx; call .Lms_munlock
+    mov edi, 0x01000001; lea rsi, [rbx + 8]; mov edx, r13d; xor r10d, r10d
+    mov eax, 0x2000203; syscall
+    jmp 1b
+4:  mov rsi, rbx; call .Lms_munlock
+    mov qword ptr [r12 + 0], 0
+    mov qword ptr [r12 + 8], 0
+    mov rax, r12
+    pop r13; pop r12; pop rbx; ret
+
+.Lms_cclose:
+    push rbx
+    mov rbx, rsi
+    mov rsi, rbx; call .Lms_mlock
+    mov dword ptr [rbx + 4], 1
+    inc dword ptr [rbx + 8]
+    inc dword ptr [rbx + 12]
+    mov rsi, rbx; call .Lms_munlock
+    mov edi, 0x01000101; lea rsi, [rbx + 8]; xor edx, edx
+    mov eax, 0x2000204; syscall
+    mov edi, 0x01000101; lea rsi, [rbx + 12]; xor edx, edx
+    mov eax, 0x2000204; syscall
+    pop rbx
+    ret
+
+.Lms_cfree:
+    test rsi, rsi; jz .Lms_ret0
+    mov rdi, rsi; mov rsi, qword ptr [rsi + 48]; mov eax, 0x2000049; syscall
+    ret
+.Lms_ret0:
+    xor eax, eax
+    ret
+.Lrt_sync_mac_end:
+
+# --- Windows x86_64 Concurrency Helper ("sync": CreateThread, CreateEventA, Atomics, Mutex, Bounded MPMC Channel) ---
+# Internal ABI: edi=op, rsi=a1, rdx=a2, rcx=a3 -> rax. Win32 IAT calls use MS x64 (rcx,rdx,r8,r9 + 32B shadow).
+.Lrt_sync_win_start:
+    cmp edi, 0;  je .Lws_spawn
+    cmp edi, 1;  je .Lws_join
+    cmp edi, 2;  je .Lws_anew
+    cmp edi, 3;  je .Lws_aload
+    cmp edi, 4;  je .Lws_astore
+    cmp edi, 5;  je .Lws_aadd
+    cmp edi, 6;  je .Lws_acas
+    cmp edi, 7;  je .Lws_afree
+    cmp edi, 8;  je .Lws_mnew
+    cmp edi, 9;  je .Lws_mlock
+    cmp edi, 10; je .Lws_munlock
+    cmp edi, 11; je .Lws_mfree
+    cmp edi, 12; je .Lws_cnew
+    cmp edi, 13; je .Lws_csend
+    cmp edi, 14; je .Lws_crecv
+    cmp edi, 15; je .Lws_cclose
+    cmp edi, 16; je .Lws_cfree
+    xor eax, eax
+    ret
+
+# spawn(rsi=fn_ptr, rdx=arg) -> rax=tcb ([0]=fn, [8]=arg, [16]=ret, [24]=hThread)
+.Lws_spawn:
+    push rbx; push r12; push r13
+    sub rsp, 48                             # 32B shadow + 16B stack args (rsp % 16 == 0)
+    mov r12, rsi; mov r13, rdx
+    xor ecx, ecx; mov edx, 4096; mov r8d, 0x3000; mov r9d, 4
+    .byte 0xFF, 0x15; .long 0               # VirtualAlloc
+.Lws_p_va1:
+    test rax, rax; jz .Lws_sp_fail
+    mov rbx, rax
+    mov qword ptr [rbx + 0], r12
+    mov qword ptr [rbx + 8], r13
+    mov qword ptr [rbx + 16], 0
+    mov qword ptr [rbx + 24], 0
+    xor ecx, ecx                            # lpThreadAttributes
+    xor edx, edx                            # dwStackSize (default)
+    lea r8, [rip + .Lws_tramp]              # lpStartAddress
+    mov r9, rbx                             # lpParameter
+    mov qword ptr [rsp + 32], 0             # dwCreationFlags
+    mov qword ptr [rsp + 40], 0             # lpThreadId
+    .byte 0xFF, 0x15; .long 0               # CreateThread
+.Lws_p_ct:
+    test rax, rax; jz .Lws_sp_free
+    mov qword ptr [rbx + 24], rax
+    mov rax, rbx
+    add rsp, 48; pop r13; pop r12; pop rbx; ret
+.Lws_tramp:
+    push rbx
+    mov rbx, rcx                            # MS x64 arg1 = tcb
+    mov rdi, qword ptr [rbx + 8]            # Luma internal ABI arg1 = arg
+    call qword ptr [rbx + 0]
+    mov qword ptr [rbx + 16], rax
+    pop rbx
+    ret
+.Lws_sp_free:
+    mov rcx, rbx; xor edx, edx; mov r8d, 0x8000
+    .byte 0xFF, 0x15; .long 0               # VirtualFree
+.Lws_p_vf1:
+.Lws_sp_fail:
+    xor eax, eax
+    add rsp, 48; pop r13; pop r12; pop rbx; ret
+
+# join(rsi=tcb) -> rax=ret_val
+.Lws_join:
+    test rsi, rsi; jz .Lws_ret0
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+    mov rcx, qword ptr [rbx + 24]; mov edx, 0xFFFFFFFF
+    .byte 0xFF, 0x15; .long 0               # WaitForSingleObject
+.Lws_p_wf1:
+    mov rcx, qword ptr [rbx + 24]
+    .byte 0xFF, 0x15; .long 0               # CloseHandle
+.Lws_p_ch1:
+    push qword ptr [rbx + 16]
+    sub rsp, 40                             # keep 16B aligned + 32B shadow
+    mov rcx, rbx; xor edx, edx; mov r8d, 0x8000
+    .byte 0xFF, 0x15; .long 0               # VirtualFree
+.Lws_p_vf2:
+    add rsp, 40
+    pop rax
+    add rsp, 32; pop rbx; ret
+
+# Atomics
+.Lws_anew:
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+    xor ecx, ecx; mov edx, 4096; mov r8d, 0x3000; mov r9d, 4
+    .byte 0xFF, 0x15; .long 0               # VirtualAlloc
+.Lws_p_va2:
+    test rax, rax; jz 1f
+    mov qword ptr [rax], rbx
+1:  add rsp, 32; pop rbx; ret
+.Lws_aload:
+    mfence
+    mov rax, qword ptr [rsi]
+    ret
+.Lws_astore:
+    mov rax, rdx
+    xchg qword ptr [rsi], rax
+    ret
+.Lws_aadd:
+    mov rax, rdx
+    lock xadd qword ptr [rsi], rax
+    ret
+.Lws_acas:
+    mov rax, rdx
+    lock cmpxchg qword ptr [rsi], rcx
+    sete al
+    movzx eax, al
+    ret
+.Lws_afree:
+    test rsi, rsi; jz .Lws_ret0
+    sub rsp, 40
+    mov rcx, rsi; xor edx, edx; mov r8d, 0x8000
+    .byte 0xFF, 0x15; .long 0               # VirtualFree
+.Lws_p_vf3:
+    add rsp, 40; xor eax, eax; ret
+
+# Mutex: [0]=u32 state (0/1/2), [8]=hEvent (auto-reset)
+.Lws_mnew:
+    push rbx; sub rsp, 32
+    xor ecx, ecx; mov edx, 4096; mov r8d, 0x3000; mov r9d, 4
+    .byte 0xFF, 0x15; .long 0               # VirtualAlloc
+.Lws_p_va3:
+    test rax, rax; jz 1f
+    mov rbx, rax
+    xor ecx, ecx; xor edx, edx; xor r8d, r8d; xor r9d, r9d
+    .byte 0xFF, 0x15; .long 0               # CreateEventA(NULL, 0, 0, NULL)
+.Lws_p_ce1:
+    mov qword ptr [rbx + 8], rax
+    mov rax, rbx
+1:  add rsp, 32; pop rbx; ret
+.Lws_mlock:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg dword ptr [rsi], ecx
+    je .Lws_ret0
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+1:  mov eax, 2
+    xchg dword ptr [rbx], eax
+    test eax, eax; jz 2f
+    mov rcx, qword ptr [rbx + 8]; mov edx, 0xFFFFFFFF
+    .byte 0xFF, 0x15; .long 0               # WaitForSingleObject
+.Lws_p_wf2:
+    jmp 1b
+2:  add rsp, 32; pop rbx; ret
+.Lws_munlock:
+    mov eax, -1
+    lock xadd dword ptr [rsi], eax
+    cmp eax, 1; je .Lws_ret0
+    mov dword ptr [rsi], 0
+    sub rsp, 40
+    mov rcx, qword ptr [rsi + 8]
+    .byte 0xFF, 0x15; .long 0               # SetEvent
+.Lws_p_se1:
+    add rsp, 40; xor eax, eax; ret
+.Lws_mfree:
+    test rsi, rsi; jz .Lws_ret0
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+    mov rcx, qword ptr [rbx + 8]
+    test rcx, rcx; jz 1f
+    .byte 0xFF, 0x15; .long 0               # CloseHandle
+.Lws_p_ch2:
+1:  mov rcx, rbx; xor edx, edx; mov r8d, 0x8000
+    .byte 0xFF, 0x15; .long 0               # VirtualFree
+.Lws_p_vf4:
+    add rsp, 32; pop rbx; xor eax, eax; ret
+
+# Bounded MPMC Channel:
+# [0]=u32 lock, [4]=u32 closed, [8]=hMutexEvt(auto), [16]=cap, [24]=len, [32]=head, [40]=tail,
+# [48]=hNotEmpty(manual,0), [56]=hNotFull(manual,1), [64..]=i64 ring[cap]
+.Lws_cnew:
+    push rbx; push r12; sub rsp, 40
+    cmp rsi, 1; jge 1f
+    mov esi, 1
+1:  mov r12, rsi                            # cap
+    lea rdx, [rsi * 8 + 64 + 4095]
+    and rdx, -4096
+    xor ecx, ecx; mov r8d, 0x3000; mov r9d, 4
+    .byte 0xFF, 0x15; .long 0               # VirtualAlloc
+.Lws_p_va4:
+    test rax, rax; jz 2f
+    mov rbx, rax
+    mov qword ptr [rbx + 16], r12
+    xor ecx, ecx; xor edx, edx; xor r8d, r8d; xor r9d, r9d
+    .byte 0xFF, 0x15; .long 0               # CreateEventA (mutex, auto, 0)
+.Lws_p_ce2:
+    mov qword ptr [rbx + 8], rax
+    xor ecx, ecx; mov edx, 1; xor r8d, r8d; xor r9d, r9d
+    .byte 0xFF, 0x15; .long 0               # CreateEventA (notEmpty, manual, 0)
+.Lws_p_ce3:
+    mov qword ptr [rbx + 48], rax
+    xor ecx, ecx; mov edx, 1; mov r8d, 1; xor r9d, r9d
+    .byte 0xFF, 0x15; .long 0               # CreateEventA (notFull, manual, 1)
+.Lws_p_ce4:
+    mov qword ptr [rbx + 56], rax
+    mov rax, rbx
+2:  add rsp, 40; pop r12; pop rbx; ret
+
+.Lws_csend:
+    push rbx; push r12; sub rsp, 40
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lws_mlock
+    cmp dword ptr [rbx + 4], 0; jne 4f
+    mov rax, qword ptr [rbx + 24]
+    cmp rax, qword ptr [rbx + 16]; jae 3f
+    mov rcx, qword ptr [rbx + 40]
+    mov qword ptr [rbx + 64 + rcx * 8], r12
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 40], rcx
+    inc qword ptr [rbx + 24]
+    mov rcx, qword ptr [rbx + 48]
+    .byte 0xFF, 0x15; .long 0               # SetEvent(notEmpty) under lock
+.Lws_p_se2:
+    mov rsi, rbx; call .Lws_munlock
+    mov eax, 1
+    add rsp, 40; pop r12; pop rbx; ret
+3:  mov rcx, qword ptr [rbx + 56]
+    .byte 0xFF, 0x15; .long 0               # ResetEvent(notFull) under lock
+.Lws_p_re1:
+    mov rsi, rbx; call .Lws_munlock
+    mov rcx, qword ptr [rbx + 56]; mov edx, 0xFFFFFFFF
+    .byte 0xFF, 0x15; .long 0               # WaitForSingleObject(notFull)
+.Lws_p_wf3:
+    jmp 1b
+4:  mov rsi, rbx; call .Lws_munlock
+    xor eax, eax
+    add rsp, 40; pop r12; pop rbx; ret
+
+.Lws_crecv:
+    push rbx; push r12; push r13; sub rsp, 32
+    mov rbx, rsi; mov r12, rdx
+1:  mov rsi, rbx; call .Lws_mlock
+    cmp qword ptr [rbx + 24], 0; jz 3f
+    mov rcx, qword ptr [rbx + 32]
+    mov r13, qword ptr [rbx + 64 + rcx * 8]
+    inc rcx
+    cmp rcx, qword ptr [rbx + 16]; jb 2f
+    xor ecx, ecx
+2:  mov qword ptr [rbx + 32], rcx
+    dec qword ptr [rbx + 24]
+    mov rcx, qword ptr [rbx + 56]
+    .byte 0xFF, 0x15; .long 0               # SetEvent(notFull) under lock
+.Lws_p_se3:
+    mov rsi, rbx; call .Lws_munlock
+    mov qword ptr [r12 + 0], 1
+    mov qword ptr [r12 + 8], r13
+    mov rax, r12
+    add rsp, 32; pop r13; pop r12; pop rbx; ret
+3:  cmp dword ptr [rbx + 4], 0; jne 4f
+    mov rcx, qword ptr [rbx + 48]
+    .byte 0xFF, 0x15; .long 0               # ResetEvent(notEmpty) under lock
+.Lws_p_re2:
+    mov rsi, rbx; call .Lws_munlock
+    mov rcx, qword ptr [rbx + 48]; mov edx, 0xFFFFFFFF
+    .byte 0xFF, 0x15; .long 0               # WaitForSingleObject(notEmpty)
+.Lws_p_wf4:
+    jmp 1b
+4:  mov rsi, rbx; call .Lws_munlock
+    mov qword ptr [r12 + 0], 0
+    mov qword ptr [r12 + 8], 0
+    mov rax, r12
+    add rsp, 32; pop r13; pop r12; pop rbx; ret
+
+.Lws_cclose:
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+    mov rsi, rbx; call .Lws_mlock
+    mov dword ptr [rbx + 4], 1
+    mov rcx, qword ptr [rbx + 48]
+    .byte 0xFF, 0x15; .long 0               # SetEvent(notEmpty)
+.Lws_p_se4:
+    mov rcx, qword ptr [rbx + 56]
+    .byte 0xFF, 0x15; .long 0               # SetEvent(notFull)
+.Lws_p_se5:
+    mov rsi, rbx; call .Lws_munlock
+    add rsp, 32; pop rbx; ret
+
+.Lws_cfree:
+    test rsi, rsi; jz .Lws_ret0
+    push rbx; sub rsp, 32
+    mov rbx, rsi
+    mov rcx, qword ptr [rbx + 8]
+    test rcx, rcx; jz 1f
+    .byte 0xFF, 0x15; .long 0               # CloseHandle(mutexEvt)
+.Lws_p_ch3:
+1:  mov rcx, qword ptr [rbx + 48]
+    test rcx, rcx; jz 2f
+    .byte 0xFF, 0x15; .long 0               # CloseHandle(notEmpty)
+.Lws_p_ch4:
+2:  mov rcx, qword ptr [rbx + 56]
+    test rcx, rcx; jz 3f
+    .byte 0xFF, 0x15; .long 0               # CloseHandle(notFull)
+.Lws_p_ch5:
+3:  mov rcx, rbx; xor edx, edx; mov r8d, 0x8000
+    .byte 0xFF, 0x15; .long 0               # VirtualFree
+.Lws_p_vf5:
+    add rsp, 32; pop rbx; xor eax, eax; ret
+.Lws_ret0:
+    xor eax, eax
+    ret
+.Lrt_sync_win_end:
+
+# --- Zero-Libc Pure-SSE2 Math Helper ("math": floor/ceil/round/trunc/fmod/sin/cos/tan/exp/ln/log2/log10/pow/atan/atan2/asin/acos) ---
+# HELPER_MATH_OP(edi=op, rsi=a_bits, rdx=b_bits) -> rax=res_bits (full IEEE-754 double precision)
+.Lrt_math_op_start:
+    movq xmm0, rsi
+    movq xmm1, rdx
+    cmp edi, 0;  je .Lmth_floor
+    cmp edi, 1;  je .Lmth_ceil
+    cmp edi, 2;  je .Lmth_round
+    cmp edi, 3;  je .Lmth_trunc
+    cmp edi, 4;  je .Lmth_fmod
+    cmp edi, 5;  je .Lmth_sin
+    cmp edi, 6;  je .Lmth_cos
+    cmp edi, 7;  je .Lmth_tan
+    cmp edi, 8;  je .Lmth_exp
+    cmp edi, 9;  je .Lmth_ln
+    cmp edi, 10; je .Lmth_log2
+    cmp edi, 11; je .Lmth_log10
+    cmp edi, 12; je .Lmth_pow
+    cmp edi, 13; je .Lmth_atan
+    cmp edi, 14; je .Lmth_atan2
+    cmp edi, 15; je .Lmth_asin
+    cmp edi, 16; je .Lmth_acos
+    movq rax, xmm0
+    ret
+
+# Internal trunc(xmm0) -> xmm0 (preserves huge/NaN/Inf, clobbers rax, xmm2, xmm3)
+.Lmth_trunc_fn:
+    movq rax, xmm0
+    btr rax, 63
+    cmp rax, qword ptr [rip + .Lmth_two52]
+    jae 1f
+    cvttsd2si rax, xmm0
+    cvtsi2sd xmm0, rax
+1:  ret
+.Lmth_trunc:
+    call .Lmth_trunc_fn
+    movq rax, xmm0
+    ret
+.Lmth_floor:
+    movapd xmm4, xmm0
+    call .Lmth_trunc_fn
+    ucomisd xmm0, xmm4
+    jbe 1f
+    subsd xmm0, qword ptr [rip + .Lmth_one]
+1:  movq rax, xmm0
+    ret
+.Lmth_ceil:
+    movapd xmm4, xmm0
+    call .Lmth_trunc_fn
+    ucomisd xmm0, xmm4
+    jae 1f
+    addsd xmm0, qword ptr [rip + .Lmth_one]
+1:  movq rax, xmm0
+    ret
+.Lmth_round:
+    movsd xmm2, qword ptr [rip + .Lmth_half]
+    movq rax, xmm0
+    test rax, rax
+    jns 1f
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm2, xmm7
+1:  addsd xmm0, xmm2
+    call .Lmth_trunc_fn
+    movq rax, xmm0
+    ret
+.Lmth_fmod:
+    movapd xmm4, xmm0
+    divsd xmm0, xmm1
+    call .Lmth_trunc_fn
+    mulsd xmm0, xmm1
+    subsd xmm4, xmm0
+    movq rax, xmm4
+    ret
+
+# Internal sincos(xmm0) -> xmm0=sin, xmm1=cos (Cody-Waite, clobbers rax,rcx,rdx,xmm2..xmm6)
+.Lmth_sincos_fn:
+    movapd xmm2, xmm0
+    mulsd xmm2, qword ptr [rip + .Lmth_inv_pi2]
+    # k = round(xmm2)
+    movsd xmm3, qword ptr [rip + .Lmth_half]
+    movq rax, xmm2
+    test rax, rax
+    jns 1f
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm3, xmm7
+1:  addsd xmm2, xmm3
+    cvttsd2si rcx, xmm2                     # k (int64)
+    cvtsi2sd xmm2, rcx                      # k (double)
+    movapd xmm3, xmm2
+    mulsd xmm3, qword ptr [rip + .Lmth_pi2_hi]
+    subsd xmm0, xmm3
+    mulsd xmm2, qword ptr [rip + .Lmth_pi2_lo]
+    subsd xmm0, xmm2                        # r
+    movapd xmm2, xmm0
+    mulsd xmm2, xmm0                        # r2
+    # sin poly: s = 1 - r2*c*s
+    movsd xmm3, qword ptr [rip + .Lmth_one] # s = 1
+    lea rax, [rip + .Lmth_sin_c]
+    mov edx, 6
+2:  movapd xmm4, xmm2
+    mulsd xmm4, qword ptr [rax]
+    mulsd xmm4, xmm3
+    movsd xmm3, qword ptr [rip + .Lmth_one]
+    subsd xmm3, xmm4
+    add rax, 8
+    dec edx; jnz 2b
+    mulsd xmm3, xmm0                        # s *= r
+    # cos poly: c = 1 - r2*coef*c
+    movsd xmm4, qword ptr [rip + .Lmth_one] # c = 1
+    lea rax, [rip + .Lmth_cos_c]
+    mov edx, 7
+3:  movapd xmm5, xmm2
+    mulsd xmm5, qword ptr [rax]
+    mulsd xmm5, xmm4
+    movsd xmm4, qword ptr [rip + .Lmth_one]
+    subsd xmm4, xmm5
+    add rax, 8
+    dec edx; jnz 3b
+    and ecx, 3
+    cmp ecx, 0; je .Lsc_q0
+    cmp ecx, 1; je .Lsc_q1
+    cmp ecx, 2; je .Lsc_q2
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm4, xmm7
+    movapd xmm0, xmm4; movapd xmm1, xmm3; ret
+.Lsc_q0:
+    movapd xmm0, xmm3; movapd xmm1, xmm4; ret
+.Lsc_q1:
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm3, xmm7
+    movapd xmm0, xmm4; movapd xmm1, xmm3; ret
+.Lsc_q2:
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm3, xmm7
+    xorpd xmm4, xmm7
+    movapd xmm0, xmm3; movapd xmm1, xmm4; ret
+
+.Lmth_sin:
+    call .Lmth_sincos_fn
+    movq rax, xmm0; ret
+.Lmth_cos:
+    call .Lmth_sincos_fn
+    movq rax, xmm1; ret
+.Lmth_tan:
+    call .Lmth_sincos_fn
+    divsd xmm0, xmm1
+    movq rax, xmm0; ret
+
+# Internal exp(xmm0) -> xmm0
+.Lmth_exp_fn:
+    ucomisd xmm0, qword ptr [rip + .Lmth_exp_hi]
+    ja .Lexp_inf
+    ucomisd xmm0, qword ptr [rip + .Lmth_exp_lo]
+    jb .Lexp_zero
+    movapd xmm2, xmm0
+    mulsd xmm2, qword ptr [rip + .Lmth_inv_ln2]
+    movsd xmm3, qword ptr [rip + .Lmth_half]
+    movq rax, xmm2
+    test rax, rax
+    jns 1f
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm3, xmm7
+1:  addsd xmm2, xmm3
+    cvttsd2si rcx, xmm2                     # k
+    cvtsi2sd xmm2, rcx
+    movapd xmm3, xmm2
+    mulsd xmm3, qword ptr [rip + .Lmth_ln2_hi]
+    subsd xmm0, xmm3
+    mulsd xmm2, qword ptr [rip + .Lmth_ln2_lo]
+    subsd xmm0, xmm2                        # r
+    movsd xmm2, qword ptr [rip + .Lmth_one] # p = 1
+    lea rax, [rip + .Lmth_exp_c]
+    mov edx, 13
+2:  mulsd xmm2, xmm0
+    mulsd xmm2, qword ptr [rax]
+    addsd xmm2, qword ptr [rip + .Lmth_one]
+    add rax, 8
+    dec edx; jnz 2b
+    cmp rcx, -1022
+    jl .Lexp_dn
+    add rcx, 1023
+    shl rcx, 52
+    movq xmm3, rcx
+    mulsd xmm2, xmm3
+    movapd xmm0, xmm2; ret
+.Lexp_dn:
+    add rcx, 1023 + 512
+    shl rcx, 52
+    movq xmm3, rcx
+    mulsd xmm2, xmm3
+    mulsd xmm2, qword ptr [rip + .Lmth_scale_dn]
+    movapd xmm0, xmm2; ret
+.Lexp_inf:
+    movq xmm0, qword ptr [rip + .Lmth_pinf]; ret
+.Lexp_zero:
+    xorpd xmm0, xmm0; ret
+.Lmth_exp:
+    call .Lmth_exp_fn
+    movq rax, xmm0; ret
+
+# Internal ln(xmm0) -> xmm0
+.Lmth_ln_fn:
+    xorpd xmm2, xmm2
+    ucomisd xmm0, xmm2
+    jp .Lln_nan
+    jb .Lln_nan
+    je .Lln_ninf
+    movq rax, xmm0
+    cmp rax, qword ptr [rip + .Lmth_pinf]
+    je .Lln_pinf
+    mov rcx, rax
+    shr rcx, 52
+    and ecx, 0x7FF
+    sub rcx, 1023                           # e
+    cmp rcx, -1023
+    jne 1f
+    mulsd xmm0, qword ptr [rip + .Lmth_two54]
+    movq rax, xmm0
+    mov rcx, rax
+    shr rcx, 52
+    and ecx, 0x7FF
+    sub rcx, 1023 + 54
+1:  movabs rdx, 0x000FFFFFFFFFFFFF
+    and rax, rdx
+    movabs rdx, 0x3FF0000000000000
+    or rax, rdx
+    movq xmm0, rax                          # m in [1, 2)
+    ucomisd xmm0, qword ptr [rip + .Lmth_sqrt2]
+    jbe 2f
+    mulsd xmm0, qword ptr [rip + .Lmth_half]
+    inc rcx
+2:  movapd xmm2, xmm0
+    subsd xmm2, qword ptr [rip + .Lmth_one] # m - 1
+    addsd xmm0, qword ptr [rip + .Lmth_one] # m + 1
+    divsd xmm2, xmm0                        # t
+    movapd xmm3, xmm2
+    mulsd xmm3, xmm2                        # t2
+    xorpd xmm4, xmm4                        # p = 0
+    lea rax, [rip + .Lmth_ln_c]
+    mov edx, 14
+3:  mulsd xmm4, xmm3
+    addsd xmm4, qword ptr [rax]
+    add rax, 8
+    dec edx; jnz 3b
+    mulsd xmm4, xmm2
+    mulsd xmm4, qword ptr [rip + .Lmth_two] # 2*t*p
+    cvtsi2sd xmm5, rcx
+    mulsd xmm5, qword ptr [rip + .Lmth_ln2]
+    addsd xmm4, xmm5
+    movapd xmm0, xmm4; ret
+.Lln_nan:
+    movq xmm0, qword ptr [rip + .Lmth_qnan]; ret
+.Lln_ninf:
+    movq xmm0, qword ptr [rip + .Lmth_ninf]; ret
+.Lln_pinf:
+    movq xmm0, qword ptr [rip + .Lmth_pinf]; ret
+.Lmth_ln:
+    call .Lmth_ln_fn
+    movq rax, xmm0; ret
+.Lmth_log2:
+    call .Lmth_ln_fn
+    mulsd xmm0, qword ptr [rip + .Lmth_inv_ln2]
+    movq rax, xmm0; ret
+.Lmth_log10:
+    call .Lmth_ln_fn
+    mulsd xmm0, qword ptr [rip + .Lmth_inv_ln10]
+    movq rax, xmm0; ret
+
+# pow(xmm0=x, xmm1=y)
+.Lmth_pow:
+    xorpd xmm2, xmm2
+    ucomisd xmm1, xmm2
+    jp 1f
+    jne 1f
+    movsd xmm0, qword ptr [rip + .Lmth_one]
+    movq rax, xmm0; ret
+1:  ucomisd xmm0, xmm2
+    jp 2f
+    jne 2f
+    ucomisd xmm1, xmm2
+    ja .Lpow_zero
+    mov rax, qword ptr [rip + .Lmth_pinf]; ret
+.Lpow_zero:
+    xor eax, eax; ret
+2:  ucomisd xmm0, xmm2
+    ja .Lpow_pos
+    # x < 0: check if y is integer
+    movapd xmm5, xmm0                       # save x
+    movapd xmm0, xmm1
+    call .Lmth_trunc_fn
+    ucomisd xmm0, xmm1
+    jne .Lpow_nan
+    cvttsd2si r8, xmm1                      # save parity in r8
+    movapd xmm0, xmm5
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm0, xmm7
+    call .Lmth_ln_fn
+    mulsd xmm0, xmm1
+    call .Lmth_exp_fn
+    test r8b, 1
+    jz 3f
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm0, xmm7
+3:  movq rax, xmm0; ret
+.Lpow_pos:
+    call .Lmth_ln_fn
+    mulsd xmm0, xmm1
+    call .Lmth_exp_fn
+    movq rax, xmm0; ret
+.Lpow_nan:
+    mov rax, qword ptr [rip + .Lmth_qnan]; ret
+
+# Internal atan(xmm0) -> xmm0 (clobbers rax, rcx, rdx, xmm2..xmm6)
+.Lmth_atan_fn:
+    xor ecx, ecx                            # flags: bit0=neg, bit1=hi, bit2=red
+    movq rax, xmm0
+    test rax, rax
+    jns 1f
+    or ecx, 1
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm0, xmm7
+1:  ucomisd xmm0, qword ptr [rip + .Lmth_one]
+    jbe 2f
+    or ecx, 2
+    movsd xmm2, qword ptr [rip + .Lmth_one]
+    divsd xmm2, xmm0
+    movapd xmm0, xmm2
+2:  ucomisd xmm0, qword ptr [rip + .Lmth_tan_pi12]
+    jbe 3f
+    or ecx, 4
+    movapd xmm2, xmm0
+    mulsd xmm2, qword ptr [rip + .Lmth_sqrt3]
+    subsd xmm2, qword ptr [rip + .Lmth_one]
+    addsd xmm0, qword ptr [rip + .Lmth_sqrt3]
+    divsd xmm2, xmm0
+    movapd xmm0, xmm2
+3:  movapd xmm2, xmm0
+    mulsd xmm2, xmm0                        # x2
+    xorpd xmm3, xmm3                        # p = 0
+    lea rax, [rip + .Lmth_atn_c]
+    mov edx, 11
+4:  mulsd xmm3, xmm2
+    addsd xmm3, qword ptr [rax]
+    add rax, 8
+    dec edx; jnz 4b
+    mulsd xmm3, xmm0                        # r = x * p
+    test ecx, 4; jz 5f
+    addsd xmm3, qword ptr [rip + .Lmth_pi_6]
+5:  test ecx, 2; jz 6f
+    movsd xmm2, qword ptr [rip + .Lmth_pi_2]
+    subsd xmm2, xmm3
+    movapd xmm3, xmm2
+6:  test ecx, 1; jz 7f
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm3, xmm7
+7:  movapd xmm0, xmm3; ret
+.Lmth_atan:
+    call .Lmth_atan_fn
+    movq rax, xmm0; ret
+
+# atan2(xmm0=y, xmm1=x)
+.Lmth_atan2_fn:
+    xorpd xmm2, xmm2
+    ucomisd xmm1, xmm2
+    jp .Lat2_nan
+    ja .Lat2_x_pos
+    jb .Lat2_x_neg
+    ucomisd xmm0, xmm2
+    ja .Lat2_pos_pi2
+    jb .Lat2_neg_pi2
+    xorpd xmm0, xmm0; ret
+.Lat2_x_pos:
+    divsd xmm0, xmm1
+    jmp .Lmth_atan_fn
+.Lat2_x_neg:
+    movapd xmm6, xmm0                       # save y sign
+    divsd xmm0, xmm1
+    call .Lmth_atan_fn
+    xorpd xmm2, xmm2
+    ucomisd xmm6, xmm2
+    jb 1f
+    addsd xmm0, qword ptr [rip + .Lmth_pi]; ret
+1:  subsd xmm0, qword ptr [rip + .Lmth_pi]; ret
+.Lat2_pos_pi2:
+    movsd xmm0, qword ptr [rip + .Lmth_pi_2]; ret
+.Lat2_neg_pi2:
+    movsd xmm0, qword ptr [rip + .Lmth_pi_2]
+    movsd xmm7, qword ptr [rip + .Lmth_sign]; xorpd xmm0, xmm7; ret
+.Lat2_nan:
+    movsd xmm0, qword ptr [rip + .Lmth_qnan]; ret
+.Lmth_atan2:
+    call .Lmth_atan2_fn
+    movq rax, xmm0; ret
+
+# asin(xmm0=x) = atan2(x, sqrt(1 - x*x))
+.Lmth_asin:
+    movapd xmm1, xmm0
+    mulsd xmm1, xmm0
+    movsd xmm2, qword ptr [rip + .Lmth_one]
+    subsd xmm2, xmm1
+    sqrtsd xmm1, xmm2
+    call .Lmth_atan2_fn
+    movq rax, xmm0; ret
+# acos(xmm0=x) = atan2(sqrt(1 - x*x), x)
+.Lmth_acos:
+    movapd xmm1, xmm0
+    movapd xmm2, xmm0
+    mulsd xmm2, xmm0
+    movsd xmm0, qword ptr [rip + .Lmth_one]
+    subsd xmm0, xmm2
+    sqrtsd xmm0, xmm0
+    call .Lmth_atan2_fn
+    movq rax, xmm0; ret
+
+.p2align 3
+.Lmth_sign:     .quad 0x8000000000000000
+.Lmth_two52:    .quad 0x4330000000000000
+.Lmth_two54:    .quad 0x4350000000000000
+.Lmth_half:     .quad 0x3FE0000000000000
+.Lmth_one:      .quad 0x3FF0000000000000
+.Lmth_two:      .quad 0x4000000000000000
+.Lmth_pi:       .quad 0x400921FB54442D18
+.Lmth_pi_2:     .quad 0x3FF921FB54442D18
+.Lmth_pi_6:     .quad 0x3FE0C152382D7365
+.Lmth_pi2_hi:   .quad 0x3FF921FB54400000
+.Lmth_pi2_lo:   .quad 0x3DD0B4611A626331
+.Lmth_inv_pi2:  .quad 0x3FE45F306DC9C883
+.Lmth_ln2_hi:   .quad 0x3FE62E42FEFA0000
+.Lmth_ln2_lo:   .quad 0x3D7CF78000000000
+.Lmth_inv_ln2:  .quad 0x3FF71547652B82FE
+.Lmth_ln2:      .quad 0x3FE62E42FEFA39EF
+.Lmth_inv_ln10: .quad 0x3FDBCB7B1526E50D
+.Lmth_sqrt2:    .quad 0x3FF6A09E667F3BCD
+.Lmth_sqrt3:    .quad 0x3FFBB67AE8584CAA
+.Lmth_tan_pi12: .quad 0x3FD126145E9ECD58
+.Lmth_exp_hi:   .quad 0x40862E42FEFA39EF
+.Lmth_exp_lo:   .quad 0xC0874910D52D3052
+.Lmth_scale_dn: .quad 0x1FF0000000000000
+.Lmth_pinf:     .quad 0x7FF0000000000000
+.Lmth_ninf:     .quad 0xFFF0000000000000
+.Lmth_qnan:     .quad 0x7FF8000000000000
+.Lmth_sin_c:
+    .quad 0x3F7A41A41A41A41A, 0x3F829E4129E4129E, 0x3F8C71C71C71C71C
+    .quad 0x3F98618618618618, 0x3FA999999999999A, 0x3FC5555555555555
+.Lmth_cos_c:
+    .quad 0x3F76816816816817, 0x3F7F07C1F07C1F08, 0x3F86C16C16C16C17
+    .quad 0x3F92492492492492, 0x3FA1111111111111, 0x3FB5555555555555
+    .quad 0x3FE0000000000000
+.Lmth_exp_c:
+    .quad 0x3FB3B13B13B13B14, 0x3FB5555555555555, 0x3FB745D1745D1746
+    .quad 0x3FB999999999999A, 0x3FBC71C71C71C71C, 0x3FC0000000000000
+    .quad 0x3FC2492492492492, 0x3FC5555555555555, 0x3FC999999999999A
+    .quad 0x3FD0000000000000, 0x3FD5555555555555, 0x3FE0000000000000
+    .quad 0x3FF0000000000000
+.Lmth_ln_c:
+    .quad 0x3FA2F684BDA12F68, 0x3FA47AE147AE147B, 0x3FA642C8590B2164
+    .quad 0x3FA8618618618618, 0x3FAAF286BCA1AF28, 0x3FAE1E1E1E1E1E1E
+    .quad 0x3FB1111111111111, 0x3FB3B13B13B13B14, 0x3FB745D1745D1746
+    .quad 0x3FBC71C71C71C71C, 0x3FC2492492492492, 0x3FC999999999999A
+    .quad 0x3FD5555555555555, 0x3FF0000000000000
+.Lmth_atn_c:
+    .quad 0x3FA8618618618618, 0xBFAAF286BCA1AF28, 0x3FAE1E1E1E1E1E1E
+    .quad 0xBFB1111111111111, 0x3FB3B13B13B13B14, 0xBFB745D1745D1746
+    .quad 0x3FBC71C71C71C71C, 0xBFC2492492492492, 0x3FC999999999999A
+    .quad 0xBFD5555555555555, 0x3FF0000000000000
+.Lrt_math_op_end:
 
 # The caller holds the arena lock. r8 points to the arena, rdi to a
 # temporary empty byte vector. After sustained allocation, use 2 MiB

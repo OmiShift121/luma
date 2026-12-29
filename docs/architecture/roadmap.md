@@ -153,7 +153,7 @@ function main() {
 | | Socket buffers and HTTP concurrency | v0.10.5 added `net.recvBytes`, a Linux event loop example and optional adaptive polling for Linux x86_64 | Portable event loops |
 | | Socket readiness and Unicode file paths | v0.10.4 added `net.waitReadable` on the full desktop targets and Unicode paths in the Windows x64 runtime | Portable event loops |
 | | Hardware square root and absolute value | `math.sqrt`, `math.abs` on x86_64, ARM64 and RISC-V 64 | Extend the math library |
-| | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 (`"sync"` module: `spawn`/`join`, `Atomic`, futex `Mutex`, bounded MPMC `Channel` on Linux x86_64 & Linux ARM64 + automatic parallel loops on Linux x86_64) | Cross-OS Windows/macOS `"sync"` |
+| | Threads, channels, atomics, mutexes | ✅ v0.9.0 / v0.10.0 / v0.10.11 (`"sync"` module: `spawn`/`join`, `Atomic`, `Mutex`, bounded MPMC `Channel` on Linux x86_64 & ARM64 (`clone`/`futex`), macOS ARM64 (Mach `thread_create_running`/`__ulock`) & x86_64 (`pthread`/`__ulock`), Windows x86_64 & ARM64 (`CreateThread`/`CreateEventA`) + automatic parallel loops on Linux x86_64) | 32-bit targets |
 | **Tooling** | Modules / imports | ✅ v0.2.3: `export function`, `import { f as g } from "./file.lm";`, `"fs"`/`"os"`/`"net"`/`"sync"` | — |
 | | Build system + VS Code extension | ✅ `luma new/install/build/run/check/test/fmt/lsp`, `luma file.lm ARGS`, `luma run -- ARGS` + [`luma-vscode`](https://github.com/luma-lang/luma-vscode) v0.8.0 | public registry publishing |
 | | Formatter (`luma fmt`) | ✅ v0.5.0 (`--check`, `--stdout`, `--stdin`, Format on Save in VS Code) | — |

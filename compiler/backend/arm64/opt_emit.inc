@@ -837,27 +837,29 @@ a64_analyze_fn:
     jbe 1f
     mov r13d, A64_MAX_VARS
 1:
-    # Reset per-function tables
-    lea rdi, [rip + a64_var_weight]; mov esi, A64_MAX_VARS * 4; call mem_zero
-    lea rdi, [rip + a64_var_flags];  mov esi, A64_MAX_VARS;     call mem_zero
-    lea rdi, [rip + a64_var_tried];  mov esi, A64_MAX_VARS;     call mem_zero
-    mov qword ptr [rip + a64_scan_pos], 0
-    mov qword ptr [rip + a64_hoist_f64_on], 0
-    mov qword ptr [rip + a64_div1_var], -1
-    mov qword ptr [rip + a64_div2_num], -1
-    mov qword ptr [rip + a64_div2_den], -1
+    # Reset per-function tables (only 0..nvars instead of full A64_MAX_VARS!)
+    test r13d, r13d
+    jz .Laaf_tables_done
+    lea rdi, [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
+    lea rdi, [rip + a64_var_flags];  mov esi, r13d;             call mem_zero
+    lea rdi, [rip + a64_var_tried];  mov esi, r13d;             call mem_zero
     lea rcx, [rip + a64_var_loc]
     lea r8,  [rip + a64_var_first]
     lea r9,  [rip + a64_var_last]
     xor eax, eax
-2:  cmp eax, A64_MAX_VARS
-    jae 3f
+2:  cmp eax, r13d
+    jae .Laaf_tables_done
     mov dword ptr [rcx + rax * 4], -1
     mov dword ptr [r8  + rax * 4], -1
     mov dword ptr [r9  + rax * 4], -1
     inc eax
     jmp 2b
-3:
+.Laaf_tables_done:
+    mov qword ptr [rip + a64_scan_pos], 0
+    mov qword ptr [rip + a64_hoist_f64_on], 0
+    mov qword ptr [rip + a64_div1_var], -1
+    mov qword ptr [rip + a64_div2_num], -1
+    mov qword ptr [rip + a64_div2_den], -1
     mov qword ptr [rip + a64_fn_is_leaf], 1
     mov qword ptr [rip + a64_fn_has_ext], 0
     mov qword ptr [rip + a64_used_int_mask], 0

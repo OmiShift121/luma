@@ -1640,10 +1640,30 @@ a32_emit_runtime_helpers:
     mov edi, 0xB2611000; call a32_emit32            # rsblt r1, r1, #0
     mov edi, 0xB2244001; call a32_emit32            # eorlt r4, r4, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1]
-    # Binary restoring unsigned division: r0=num, r1=den -> r2=quot, r3=rem, r6=bit(32)
+    # Binary restoring unsigned division with O(1) early-exit & branchless leading-zero skip (ARMv4/5/6/7 safe!)
+    mov edi, 0xE1500001; call a32_emit32            # cmp r0, r1
+    mov edi, 0x33A02000; call a32_emit32            # movlo r2, #0
+    mov edi, 0x31A03000; call a32_emit32            # movlo r3, r0
+    mov edi, 3; call a32_emit_b_ph; push rax        # [2] blo done
+    mov edi, 0x03A02001; call a32_emit32            # moveq r2, #1
+    mov edi, 0x03A03000; call a32_emit32            # moveq r3, #0
+    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [3] beq done
     mov edi, 0xE3A02000; call a32_emit32            # r2 = 0 (quot)
-    mov edi, 0xE3A03000; call a32_emit32            # r3 = 0 (rem)
     mov edi, 0xE3A06020; call a32_emit32            # r6 = 32
+    # Branchless leading-zero skip (4-bit granularity): cuts 32 iters -> 4..8 iters on small/medium ints!
+    mov edi, 0xE1A03820; call a32_emit32            # mov r3, r0, lsr #16
+    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
+    mov edi, 0x01A00800; call a32_emit32            # moveq r0, r0, lsl #16
+    mov edi, 0x02466010; call a32_emit32            # subeq r6, r6, #16
+    mov edi, 0xE1A03C20; call a32_emit32            # mov r3, r0, lsr #24
+    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
+    mov edi, 0x01A00400; call a32_emit32            # moveq r0, r0, lsl #8
+    mov edi, 0x02466008; call a32_emit32            # subeq r6, r6, #8
+    mov edi, 0xE1A03E20; call a32_emit32            # mov r3, r0, lsr #28
+    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
+    mov edi, 0x01A00200; call a32_emit32            # moveq r0, r0, lsl #4
+    mov edi, 0x02466004; call a32_emit32            # subeq r6, r6, #4
+    mov edi, 0xE3A03000; call a32_emit32            # r3 = 0 (rem)
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xE1B00080; call a32_emit32            # lsls r0, r0, #1 (C = top bit of num)
     mov edi, 0xE0A33003; call a32_emit32            # adc r3, r3, r3 (rem = (rem<<1) | C)
@@ -1654,6 +1674,8 @@ a32_emit_runtime_helpers:
     mov edi, 0xE2566001; call a32_emit32            # subs r6, r6, #1
     mov edi, CC_NE; call a32_emit_b_ph
     mov edi, eax; mov esi, r13d; call a32_patch_b
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [3]
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [2]
     mov edi, 0xE1A00002; call a32_emit32            # r0 = quot
     mov edi, 0xE1A01003; call a32_emit32            # r1 = rem
     mov edi, 0xE3540000; call a32_emit32            # cmp r4, #0

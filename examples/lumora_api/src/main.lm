@@ -1,7 +1,29 @@
 // Express-style REST API built with Lumora (native HTTP/1.1 + HTTP/2 in Luma)
+import * as os from "os";
 import {
     lumora, json, jsonObj, jsonMsg, envInt
 } from "lumora";
+
+function parseCoresArg(fallback: i64): i64 {
+    const argc = os.argc();
+    let i = 1;
+    while (i + 1 < argc) {
+        const flag = os.argStr(i);
+        if (flag == "--cores" || flag == "--multi-core" || flag == "-j") {
+            const raw = os.argStr(i + 1);
+            let val = 0;
+            let ok = raw.len() > 0;
+            for (const k of 0..raw.len()) {
+                const c = raw[k] as i64;
+                if (c < 48 || c > 57) { ok = false; break; }
+                val = val * 10 + (c - 48);
+            }
+            if (ok && val >= 1 && val <= 256) { return val; }
+        }
+        i += 1;
+    }
+    return fallback;
+}
 
 struct User {
     id: i64,
@@ -21,6 +43,8 @@ function main() {
     // Initialize Lumora app
     let app = lumora();
     const PORT = envInt("PORT", 3000);
+    const workers = parseCoresArg(envInt("WORKERS", 1));
+    app.workers(workers);
 
     // Middleware
     app.use(json());
@@ -30,19 +54,16 @@ function main() {
     app.seed("users", User { id: 1, username: "user1", email: "user1@example.com" }.toJson());
     app.seed("users", User { id: 2, username: "user2", email: "user2@example.com" }.toJson());
 
-    // Routes
+    // Routes (zero-copy direct response helpers backed by indexed in-memory DB)
     app.get("/api/users", (req, res) => {
-        res.json(users.toJsonArray());
+        users.sendJsonArray(res);
     });
 
     app.get("/api/users/:id", (req, res) => {
         const id = req.params.int("id") ?? -1;
-        const user = users.findByInt("id", id);
-        if (user == null) {
+        if (!users.sendByInt(res, "id", id)) {
             res.status(404).json(jsonMsg("User not found"));
-            return;
         }
-        res.json(user);
     });
 
     app.post("/api/users", (req, res) => {
@@ -82,6 +103,6 @@ function main() {
 
     // Start server
     app.listen(PORT, () => {
-        println(`Server is running on http://localhost:${PORT}`);
+        println(`Server is running on http://localhost:${PORT} (${workers} workers)`);
     });
 }

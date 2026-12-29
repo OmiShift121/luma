@@ -46,12 +46,103 @@ s_cap_bound_cnt: .quad 0    # bound-variable stack during capture scan
 s_cap_bound_ptr: .space 128 * 8
 s_cap_bound_len: .space 128 * 4
 s_comb_cnt:      .quad 0    # cached combinator helper functions (up to 128)
+s_fn_ht_built:   .quad 0    # number of g_fns entries indexed in s_fn_ht_slots
+s_fn_ht_base:    .quad 0    # cached g_fns pointer (invalidates table if reset)
+s_fn_ht_slots:   .space 4096 * 4  # O(1) open-addressed (mod, name) -> fn_idx + 1 (0=empty)
 s_comb_cache:    .space 128 * 16  # { op(4), param0_ty(4), cb_ty(4), fn_idx(4) }
 
 SEC_TEXT
 
+# sema_fn_hash(rdi=ptr, rsi=len, edx=mod) -> eax (0..4095)
+sema_fn_hash:
+    mov eax, 2166136261
+    xor r8d, r8d
+1:  cmp r8, rsi
+    jae 2f
+    movzx ecx, byte ptr [rdi + r8]
+    xor eax, ecx
+    imul eax, eax, 16777619
+    inc r8
+    jmp 1b
+2:  imul edx, edx, 16777619
+    xor eax, edx
+    and eax, 4095
+    ret
+
+# sema_sync_fn_ht(): keeps O(1) s_fn_ht_slots in sync with g_fns[0..g_fn_count]
+sema_sync_fn_ht:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r14, qword ptr [rip + g_fn_count]
+    mov r15, qword ptr [rip + g_fns]
+    cmp r14, 3072
+    jae .Lsfht_done                         # >75% full: caller falls back to linear
+    mov rbx, qword ptr [rip + s_fn_ht_built]
+    cmp r15, qword ptr [rip + s_fn_ht_base]
+    jne .Lsfht_reset
+    cmp r14, rbx
+    jb .Lsfht_reset
+    je .Lsfht_done
+    jmp .Lsfht_ins_loop
+.Lsfht_reset:
+    lea rdi, [rip + s_fn_ht_slots]
+    xor eax, eax
+    mov ecx, 2048                           # 4096 * 4 / 8
+    cld
+    rep stosq
+    mov qword ptr [rip + s_fn_ht_base], r15
+    xor ebx, ebx
+.Lsfht_ins_loop:
+    cmp rbx, r14
+    jae .Lsfht_upd
+    mov r12, rbx
+    shl r12, FN_SHIFT
+    add r12, r15
+    mov rdi, qword ptr [r12 + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [r12 + FN_OFF_NAME_LEN]
+    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    call sema_fn_hash
+    mov r13d, eax
+    lea r9, [rip + s_fn_ht_slots]
+.Lsfht_probe:
+    mov eax, dword ptr [r9 + r13 * 4]
+    test eax, eax
+    jz .Lsfht_store
+    dec eax
+    shl rax, FN_SHIFT
+    add rax, r15
+    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    cmp ecx, edx
+    jne .Lsfht_next
+    mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
+    cmp ecx, dword ptr [r12 + FN_OFF_NAME_LEN]
+    jne .Lsfht_next
+    push r9
+    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
+    mov esi, ecx
+    mov rdx, qword ptr [r12 + FN_OFF_NAME_PTR]
+    call slice_eq
+    pop r9
+    test eax, eax
+    jnz .Lsfht_skip
+.Lsfht_next:
+    inc r13d
+    and r13d, 4095
+    jmp .Lsfht_probe
+.Lsfht_store:
+    lea eax, [rbx + 1]
+    mov dword ptr [r9 + r13 * 4], eax
+.Lsfht_skip:
+    inc rbx
+    jmp .Lsfht_ins_loop
+.Lsfht_upd:
+    mov qword ptr [rip + s_fn_ht_built], r14
+.Lsfht_done:
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
+
 # find_fn(rdi=name_ptr, rsi=name_len) -> rax (fn_idx or -1)
-# Sees the functions of module g_cur_mod and the functions it imports.
+# O(1) hash lookup for g_cur_mod functions, fallback to imports (or linear if >=3072 fns).
 .global sema_find_fn
 sema_find_fn:
     push rbx
@@ -60,8 +151,51 @@ sema_find_fn:
     push r14
     mov r12, rdi
     mov r13, rsi
-    xor ebx, ebx
     mov r14, qword ptr [rip + g_fn_count]
+    cmp r14, 3072
+    jae .Lff_linear
+    cmp r14, qword ptr [rip + s_fn_ht_built]
+    jne 1f
+    mov rax, qword ptr [rip + g_fns]
+    cmp rax, qword ptr [rip + s_fn_ht_base]
+    je 2f
+1:  call sema_sync_fn_ht
+2:  mov rdi, r12
+    mov rsi, r13
+    mov edx, dword ptr [rip + g_cur_mod]
+    call sema_fn_hash
+    mov ebx, eax
+.Lff_ht_probe:
+    lea r9, [rip + s_fn_ht_slots]
+    mov eax, dword ptr [r9 + rbx * 4]
+    test eax, eax
+    jz .Lff_imports
+    dec eax
+    push rax
+    shl rax, FN_SHIFT
+    add rax, qword ptr [rip + g_fns]
+    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    cmp rcx, qword ptr [rip + g_cur_mod]
+    jne .Lff_ht_next
+    mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne .Lff_ht_next
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, qword ptr [rax + FN_OFF_NAME_PTR]
+    call slice_eq
+    test eax, eax
+    jnz .Lff_ht_hit
+.Lff_ht_next:
+    pop rax
+    inc ebx
+    and ebx, 4095
+    jmp .Lff_ht_probe
+.Lff_ht_hit:
+    pop rax
+    jmp .Lff_ret
+.Lff_linear:
+    xor ebx, ebx
 .Lff_loop:
     cmp rbx, r14
     jae .Lff_imports
@@ -71,10 +205,12 @@ sema_find_fn:
     movzx ecx, byte ptr [rax + FN_OFF_MOD]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lff_next
+    mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne .Lff_next
     mov rdi, r12
     mov rsi, r13
     mov rdx, qword ptr [rax + FN_OFF_NAME_PTR]
-    mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
     call slice_eq
     test eax, eax
     jnz .Lff_found
@@ -127,10 +263,12 @@ sema_find_import:
     mov eax, dword ptr [rax + IMP_OFF_LOCAL]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
+    mov ecx, dword ptr [rax + TOK_OFF_LEN]
+    cmp r13d, ecx
+    jne .Lfi_next
     mov rdi, r12
     mov rsi, r13
     mov rdx, qword ptr [rax + TOK_OFF_PTR]
-    mov ecx, dword ptr [rax + TOK_OFF_LEN]
     call slice_eq
     test eax, eax
     jnz .Lfi_found
@@ -171,10 +309,12 @@ sema_find_ns_import:
     mov eax, dword ptr [rax + IMP_OFF_LOCAL]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
+    mov ecx, dword ptr [rax + TOK_OFF_LEN]
+    cmp r13d, ecx
+    jne .Lfni_next
     mov rdi, r12
     mov rsi, r13
     mov rdx, qword ptr [rax + TOK_OFF_PTR]
-    mov ecx, dword ptr [rax + TOK_OFF_LEN]
     call slice_eq
     test eax, eax
     jnz .Lfni_found
@@ -451,13 +591,21 @@ find_var:
     mov rax, rbx
     shl rax, VAR_SHIFT
     add rax, qword ptr [rip + g_vars]
+    mov ecx, dword ptr [rax + VAR_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne .Lfv_next
+    mov rdx, qword ptr [rax + VAR_OFF_NAME_PTR]
+    test r13d, r13d
+    jz .Lfv_found
+    mov r8b, byte ptr [r12]
+    cmp r8b, byte ptr [rdx]
+    jne .Lfv_next
     mov rdi, r12
     mov rsi, r13
-    mov rdx, qword ptr [rax + VAR_OFF_NAME_PTR]
-    mov ecx, dword ptr [rax + VAR_OFF_NAME_LEN]
     call slice_eq
     test eax, eax
     jnz .Lfv_found
+.Lfv_next:
     dec rbx
     jmp .Lfv_loop
 .Lfv_found:
@@ -5234,6 +5382,29 @@ sema_cache_loop_len:
     mov r14, qword ptr [r12 + NODE_OFF_A]   # arg0
     cmp ebx, BUILTIN_MATH_SQRT;      je .Lsbm_unary
     cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_FLOOR;     je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_CEIL;      je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_ROUND;     je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_TRUNC;     je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_SIN;       je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_COS;       je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_TAN;       je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_EXP;       je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_LN;        je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_LOG2;      je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_LOG10;     je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_ATAN;      je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_ASIN;      je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_ACOS;      je .Lsbm_unary
+    cmp ebx, BUILTIN_MATH_IS_NAN;    je .Lsbm_unary_bool
+    cmp ebx, BUILTIN_MATH_IS_INF;    je .Lsbm_unary_bool
+    cmp ebx, BUILTIN_MATH_MIN;       je .Lsbm_binary
+    cmp ebx, BUILTIN_MATH_MAX;       je .Lsbm_binary
+    cmp ebx, BUILTIN_MATH_FMOD;      je .Lsbm_binary
+    cmp ebx, BUILTIN_MATH_POW;       je .Lsbm_binary
+    cmp ebx, BUILTIN_MATH_ATAN2;     je .Lsbm_binary
+    cmp ebx, BUILTIN_MATH_PI;        je .Lsbm_const
+    cmp ebx, BUILTIN_MATH_E;         je .Lsbm_const
     cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lsbn_listen_bind
     cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
@@ -5359,6 +5530,36 @@ sema_cache_loop_len:
     cmp eax, TY_F32; je 1f
     cmp eax, TY_F64; jne .Lsbn_tyerr
 1:  mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    jmp .Lse_ret
+.Lsbm_unary_bool:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [r14 + NODE_OFF_TYPE]
+    cmp eax, TY_F32; je 1f
+    cmp eax, TY_F64; jne .Lsbn_tyerr
+1:  mov eax, TY_BOOL
+    jmp .Lse_ret
+.Lsbm_binary:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_F64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [r14 + NODE_OFF_TYPE]
+    cmp eax, TY_F32; je 1f
+    cmp eax, TY_F64; jne .Lsbn_tyerr
+1:  movsxd r15, dword ptr [r14 + NODE_OFF_NEXT]
+    shl r15, NODE_SHIFT
+    add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_TYPE], eax
+    jne .Lsbn_tyerr
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    jmp .Lse_ret
+.Lsbm_const:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_F64
+    cmp r13d, 0; jne .Lse_arity_err_bi
+    mov eax, TY_F64
     jmp .Lse_ret
 
 # (port: i64) OR (ip: str, port: i64) -> i64
@@ -10401,8 +10602,31 @@ SEC_RELRO
     .quad .Lbi_os_xc;        .long BUILTIN_OS_EXEC,        0
     .quad .Lbi_os_xo;        .long BUILTIN_OS_EXEC_OUT,    0
     .quad 0, 0
-.Lbi_sqrt: .asciz "sqrt"
-.Lbi_abs:  .asciz "abs"
+.Lbi_sqrt:  .asciz "sqrt"
+.Lbi_abs:   .asciz "abs"
+.Lbi_floor: .asciz "floor"
+.Lbi_ceil:  .asciz "ceil"
+.Lbi_round: .asciz "round"
+.Lbi_trunc: .asciz "trunc"
+.Lbi_min:   .asciz "min"
+.Lbi_max:   .asciz "max"
+.Lbi_isnan: .asciz "isNaN"
+.Lbi_isinf: .asciz "isInf"
+.Lbi_fmod:  .asciz "fmod"
+.Lbi_sin:   .asciz "sin"
+.Lbi_cos:   .asciz "cos"
+.Lbi_tan:   .asciz "tan"
+.Lbi_exp:   .asciz "exp"
+.Lbi_ln:    .asciz "ln"
+.Lbi_log2:  .asciz "log2"
+.Lbi_log10: .asciz "log10"
+.Lbi_pow:   .asciz "pow"
+.Lbi_atan:  .asciz "atan"
+.Lbi_atan2: .asciz "atan2"
+.Lbi_asin:  .asciz "asin"
+.Lbi_acos:  .asciz "acos"
+.Lbi_pi:    .asciz "pi"
+.Lbi_e:     .asciz "e"
 .Lbi_net_snb:  .asciz "setNonBlocking"
 .Lbi_net_epc:  .asciz "epollCreate"
 .Lbi_net_epa:  .asciz "epollAdd"
@@ -10428,8 +10652,31 @@ SEC_RELRO
 .Lbi_sync_cf:  .asciz "chanFree"
 .balign 8
 .Lbi_math_tab:
-    .quad .Lbi_sqrt; .long BUILTIN_MATH_SQRT, 0
-    .quad .Lbi_abs;  .long BUILTIN_MATH_ABS, 0
+    .quad .Lbi_sqrt;  .long BUILTIN_MATH_SQRT,   0
+    .quad .Lbi_abs;   .long BUILTIN_MATH_ABS,    0
+    .quad .Lbi_floor; .long BUILTIN_MATH_FLOOR,  0
+    .quad .Lbi_ceil;  .long BUILTIN_MATH_CEIL,   0
+    .quad .Lbi_round; .long BUILTIN_MATH_ROUND,  0
+    .quad .Lbi_trunc; .long BUILTIN_MATH_TRUNC,  0
+    .quad .Lbi_min;   .long BUILTIN_MATH_MIN,    0
+    .quad .Lbi_max;   .long BUILTIN_MATH_MAX,    0
+    .quad .Lbi_isnan; .long BUILTIN_MATH_IS_NAN, 0
+    .quad .Lbi_isinf; .long BUILTIN_MATH_IS_INF, 0
+    .quad .Lbi_fmod;  .long BUILTIN_MATH_FMOD,   0
+    .quad .Lbi_sin;   .long BUILTIN_MATH_SIN,    0
+    .quad .Lbi_cos;   .long BUILTIN_MATH_COS,    0
+    .quad .Lbi_tan;   .long BUILTIN_MATH_TAN,    0
+    .quad .Lbi_exp;   .long BUILTIN_MATH_EXP,    0
+    .quad .Lbi_ln;    .long BUILTIN_MATH_LN,     0
+    .quad .Lbi_log2;  .long BUILTIN_MATH_LOG2,   0
+    .quad .Lbi_log10; .long BUILTIN_MATH_LOG10,  0
+    .quad .Lbi_pow;   .long BUILTIN_MATH_POW,    0
+    .quad .Lbi_atan;  .long BUILTIN_MATH_ATAN,   0
+    .quad .Lbi_atan2; .long BUILTIN_MATH_ATAN2,  0
+    .quad .Lbi_asin;  .long BUILTIN_MATH_ASIN,   0
+    .quad .Lbi_acos;  .long BUILTIN_MATH_ACOS,   0
+    .quad .Lbi_pi;    .long BUILTIN_MATH_PI,     0
+    .quad .Lbi_e;     .long BUILTIN_MATH_E,      0
     .quad 0, 0
 .Lbi_uefi_tab:
     .quad .Lbi_uefi_arch;    .long BUILTIN_UEFI_ARCH,      0

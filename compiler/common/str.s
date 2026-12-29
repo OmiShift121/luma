@@ -41,15 +41,26 @@ cstr_eq:
 slice_eq:
     cmp rsi, rcx
     jne .Lse_no
+    cmp rdi, rdx
+    je .Lse_yes
     xor r8d, r8d
-.Lse_loop:
+    lea r9, [rsi - 8]
+.Lse_wloop:
+    cmp r8, r9
+    jg .Lse_bloop
+    mov rax, qword ptr [rdi + r8]
+    cmp rax, qword ptr [rdx + r8]
+    jne .Lse_no
+    add r8, 8
+    jmp .Lse_wloop
+.Lse_bloop:
     cmp r8, rsi
     jae .Lse_yes
     mov al, byte ptr [rdi + r8]
     cmp al, byte ptr [rdx + r8]
     jne .Lse_no
     inc r8
-    jmp .Lse_loop
+    jmp .Lse_bloop
 .Lse_yes:
     mov eax, 1
     ret
@@ -80,12 +91,16 @@ slice_eq_cstr:
     xor eax, eax
     ret
 
-# mem_copy(rdi=dst, rsi=src, rdx=len) -> rax (dst)
+# mem_copy(rdi=dst, rsi=src, rdx=len) -> rax (dst); advances rdi by len
 .global mem_copy
 mem_copy:
     mov rax, rdi
     mov rcx, rdx
+    shr rcx, 3
     cld
+    rep movsq
+    mov rcx, rdx
+    and ecx, 7
     rep movsb
     ret
 
@@ -94,7 +109,11 @@ mem_copy:
 mem_zero:
     xor eax, eax
     mov rcx, rsi
+    shr rcx, 3
     cld
+    rep stosq
+    mov rcx, rsi
+    and ecx, 7
     rep stosb
     ret
 

@@ -1,0 +1,49 @@
+import * as math from "math";
+
+function near(a: f64, b: f64): bool {
+    return math.abs(a - b) < 0.0000000001;
+}
+
+function main() {
+    let ok = true;
+    ok = ok && near(math.pi(), 3.141592653589793);
+    ok = ok && near(math.e(), 2.718281828459045);
+    ok = ok && (math.floor(-2.3) == -3.0) && (math.floor(2.9) == 2.0);
+    ok = ok && (math.ceil(-2.3) == -2.0) && (math.ceil(2.1) == 3.0);
+    ok = ok && (math.round(-2.5) == -3.0) && (math.round(2.5) == 3.0);
+    ok = ok && (math.trunc(-2.9) == -2.0) && (math.trunc(2.9) == 2.0);
+    ok = ok && (math.min(-3.0, 5.0) == -3.0) && (math.max(-3.0, 5.0) == 5.0);
+    ok = ok && near(math.fmod(10.5, 3.0), 1.5);
+    ok = ok && near(math.fmod(-10.5, 3.0), -1.5);
+    ok = ok && near(math.sin(0.0), 0.0);
+    ok = ok && near(math.sin(math.pi() / 2.0), 1.0);
+    ok = ok && near(math.cos(0.0), 1.0);
+    ok = ok && near(math.cos(math.pi()), -1.0);
+    ok = ok && near(math.tan(math.pi() / 4.0), 1.0);
+    ok = ok && near(math.sin(1.23) * math.sin(1.23) + math.cos(1.23) * math.cos(1.23), 1.0);
+    ok = ok && near(math.exp(0.0), 1.0);
+    ok = ok && near(math.exp(1.0), math.e());
+    ok = ok && near(math.ln(math.e()), 1.0);
+    ok = ok && near(math.ln(math.exp(3.7)), 3.7);
+    ok = ok && near(math.log2(1024.0), 10.0);
+    ok = ok && near(math.log10(1000.0), 3.0);
+    ok = ok && near(math.pow(2.0, 10.0), 1024.0);
+    ok = ok && near(math.pow(2.5, 3.7), 29.67413253642086);
+    ok = ok && near(math.pow(-2.0, 3.0), -8.0);
+    ok = ok && near(math.pow(-2.0, 4.0), 16.0);
+    ok = ok && near(math.atan(1.0), math.pi() / 4.0);
+    ok = ok && near(math.atan2(1.0, -1.0), 3.0 * math.pi() / 4.0);
+    ok = ok && near(math.atan2(-1.0, -1.0), -3.0 * math.pi() / 4.0);
+    ok = ok && near(math.asin(0.5), math.pi() / 6.0);
+    ok = ok && near(math.acos(0.5), math.pi() / 3.0);
+    const nan = math.ln(-1.0);
+    const inf = math.exp(1000.0);
+    ok = ok && math.isNaN(nan) && !math.isInf(nan);
+    ok = ok && math.isInf(inf) && !math.isNaN(inf);
+    ok = ok && !math.isNaN(1.0) && !math.isInf(1.0);
+    if (ok) {
+        println("MATH_OK");
+    } else {
+        println("MATH_FAIL");
+    }
+}

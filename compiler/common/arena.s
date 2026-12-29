@@ -530,14 +530,17 @@ enum_find:
     mov rax, rbx
     shl rax, ENUM_SHIFT
     lea rcx, [rip + g_enums]
+    mov ecx, dword ptr [rcx + rax + ENUM_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne 10f
+    lea r8, [rip + g_enums]
     mov rdi, r12
     mov rsi, r13
-    mov rdx, qword ptr [rcx + rax + ENUM_OFF_NAME_PTR]
-    mov ecx, dword ptr [rcx + rax + ENUM_OFF_NAME_LEN]
+    mov rdx, qword ptr [r8 + rax + ENUM_OFF_NAME_PTR]
     call slice_eq
     test eax, eax
     jnz 3f
-    inc rbx
+10: inc rbx
     jmp 1b
 3:  mov eax, ebx
     jmp 4f
@@ -566,15 +569,17 @@ enum_find_variant:
     jae 2f
     mov rax, rbx
     shl rax, EVAR_SHIFT
-    lea rcx, [rip + g_evars]
+    lea r8, [rip + g_evars]
+    mov ecx, dword ptr [r8 + rax + EVAR_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne 10f
     mov rdi, r12
     mov rsi, r13
-    mov rdx, qword ptr [rcx + rax + EVAR_OFF_NAME_PTR]
-    mov ecx, dword ptr [rcx + rax + EVAR_OFF_NAME_LEN]
+    mov rdx, qword ptr [r8 + rax + EVAR_OFF_NAME_PTR]
     call slice_eq
     test eax, eax
     jnz 3f
-    inc ebx
+10: inc ebx
     jmp 1b
 3:  mov eax, ebx
     jmp 4f
@@ -598,15 +603,17 @@ struct_find:
     jae 2f
     mov rax, rbx
     shl rax, STRUCT_SHIFT
-    lea rcx, [rip + g_structs]
+    lea r8, [rip + g_structs]
+    mov ecx, dword ptr [r8 + rax + STRUCT_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne 10f
     mov rdi, r12
     mov rsi, r13
-    mov rdx, qword ptr [rcx + rax + STRUCT_OFF_NAME_PTR]
-    mov ecx, dword ptr [rcx + rax + STRUCT_OFF_NAME_LEN]
+    mov rdx, qword ptr [r8 + rax + STRUCT_OFF_NAME_PTR]
     call slice_eq
     test eax, eax
     jnz 3f
-    inc rbx
+10: inc rbx
     jmp 1b
 3:  mov eax, ebx
     jmp 4f
@@ -635,15 +642,17 @@ struct_find_field:
     jae 2f
     mov rax, rbx
     shl rax, SFIELD_SHIFT
-    lea rcx, [rip + g_sfields]
+    lea r8, [rip + g_sfields]
+    mov ecx, dword ptr [r8 + rax + SFIELD_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne 10f
     mov rdi, r12
     mov rsi, r13
-    mov rdx, qword ptr [rcx + rax + SFIELD_OFF_NAME_PTR]
-    mov ecx, dword ptr [rcx + rax + SFIELD_OFF_NAME_LEN]
+    mov rdx, qword ptr [r8 + rax + SFIELD_OFF_NAME_PTR]
     call slice_eq
     test eax, eax
     jnz 3f
-    inc ebx
+10: inc ebx
     jmp 1b
 3:  mov eax, ebx
     jmp 4f

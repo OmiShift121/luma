@@ -47,7 +47,7 @@ def main():
         complete(sockets + "const sockets = 1; sockets.| }", "toString", incomplete=True)
         complete(sockets + "other.sockets.| }", "", incomplete=True)
         complete('import { sqrt } from "math";\nfunction main() { sqrt.| }', "", incomplete=True)
-        complete('import * as m from "math";\nfunction main() { m.| }', "sqrt abs", 3, incomplete=True)
+        complete('import * as m from "math";\nfunction main() { m.| }', "sqrt abs floor ceil round trunc min max isNaN isInf fmod sin cos tan exp ln log2 log10 pow atan atan2 asin acos pi e", 3, incomplete=True)
         structs = "struct Car { wheels: i64 }\nstruct Fruit { apples: i64; pears: i64 }\n"
         start = structs + "function main() {\n    const item = Fruit { apples: 1, pears: 2 };\n"
         complete(start + "    println(item.|apples);\n}", "apples pears", 5)
