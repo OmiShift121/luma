@@ -12,6 +12,35 @@ python3 bench/compare/files/run.py --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
 
+## Run the matched suite
+
+On Linux x86-64 the following command checks nested loops, integer GCD,
+both orders of an ASCII range test, quicksort, adaptive and fixed radix
+sorts, and HTTP with one and eight connections. It needs GCC, Rust and
+Python 3. The optional `--clang` adds a second C compiler for loops and
+sorting. Save each run in a new directory.
+
+```sh
+python3 bench/compare/run_all.py --only matched -n 40 --http-reqs 5000 --clang clang --results build/comparisons
+python3 bench/compare/render/run.py --luma ./build/luma -n 40 --json build/comparisons/render.json
+```
+
+The [loop runner](loops/run.py) checks each output against Python before
+collecting paired samples. Each child reads the input and waits for a start
+signal. Timing includes the signal and the output line. The ASCII tests
+process the same bytes 32 times and carry the result between passes.
+Use `--seed 5827` for another input. For loops and sorting, `--tuned`
+adds native CPU and LTO builds and `--pgo` also trains separate profiles.
+See the [tool requirements](sort/README.md#comparing-tuned-builds).
+
+HTTP uses GCC and Rust at optimization level 3. Each gets a Linux
+`MSG_MORE` variant as well as the original server, with one worker and a
+shared listener pool. Both use the same byte checks. These fixed replies
+measure socket overhead. They exclude TLS, parsing and application work.
+The [rendering runner](render/) checks every pixel, and includes separate
+arithmetic tests. CI stores a short run of all four reports for inspection.
+CI fails on wrong results. Use a quiet machine and longer runs for timing.
+
 ## Rules for fair comparisons
 
 Our [performance goal](../../TODO.md#performance-and-binary-size) applies to each workload. Use these rules for new claims. Existing measurements cover only the programs, flags and machines listed with them.
@@ -76,12 +105,12 @@ HTTP varied between two seven-round runs at 5,000 requests per mode. With eight 
 ## Single-core radix sort
 
 Run `python3 bench/compare/sort/radix.py -n 40` to compare the original
-quicksort with stable integer radix sort. The script shuffles eight
+quicksort with stable integer radix sort. The [sort runner](sort/) shuffles ten
 binaries each round. They share the original quicksort edge cases, input
 generator and output checks. Only the main 40 sorts of 10,000 integers
 switch algorithms. Each radix implementation reuses 80,000 bytes of
-scratch space. The C and Rust rows include both the original 8-bit
-digits and tuned 11-bit digits.
+scratch space. C and Rust include the same adaptive algorithm alongside fixed 8-bit
+and 11-bit digits. The measurements below predate those adaptive ports.
 
 Luma samples the first 128 keys of unsorted arrays with at least 4,096
 elements. For a sampled span of 17 to 21 bits, it tries an aligned
