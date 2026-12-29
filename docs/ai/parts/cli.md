@@ -57,6 +57,8 @@ luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
+luma targets list                    # List full compiler targets and file formats
+luma build --all-targets [--release] # Linux host, standalone desktop project
 luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
 luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N|auto] [FILE] [-- ARGS...]
 luma check [FILE]                    # Type & memory-safety check only
@@ -65,6 +67,14 @@ luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/m
 luma fmt   --stdin                        # Read stdin and print formatted source
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
+
+On the full Linux x86-64 compiler, `luma build --all-targets` builds the
+current standalone project for Linux, macOS and Windows, each on x86-64
+and ARM64. The compiler writes `build/debug/NAME-TARGET` or
+`build/release/NAME-TARGET`, with `.exe` for Windows. Each build runs
+in a separate process. An error stops the sequence and leaves earlier
+outputs in place. Omit the source filename, native dependencies, `-o`,
+`--lib`, `--obj` and `--target`. Cross-building does not run the program.
 
 `luma lsp` uses full text synchronization and UTF-16 positions.
 Send the same document URI on open, change, save, requests and close.

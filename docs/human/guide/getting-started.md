@@ -55,6 +55,13 @@ cd my_app
 On Windows x64, new app and library projects use `target = "windows-x86_64"`
 in `luma.toml` and build `my_app.exe`. If an older project has `target = "x86_64"`,
 that selects Linux. Change it to `windows-x86_64` to run on Windows.
+Run `luma targets list` to see available formats. In a standalone project
+on Linux x86-64, run `luma build --release --all-targets` to create six
+desktop executables in `build/release`. Look for names such as
+`my_app-linux-arm64` and `my_app-windows-x86_64.exe`. Test each on its
+intended system. Projects that link native libraries need separate
+[target builds](../../ai/parts/cli.md).
+
 For a single file, `luma build hello.lm` produces `a.exe` on Windows.
 
 ### Start a local HTTP server

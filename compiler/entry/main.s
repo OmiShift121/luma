@@ -29,6 +29,8 @@ m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
 m_build_lib:    .quad 0
 m_build_obj:    .quad 0
+m_is_build:     .quad 0
+m_all_targets:  .quad 0
 
 SEC_TEXT
 
@@ -154,6 +156,26 @@ luma_entry:
     xor edi, edi
     call sys_exit
 
+.Lcmd_targets:
+    cmp r12, 3
+    jne .Ltargets_usage
+    mov rdi, qword ptr [r13 + 16]
+    lea rsi, [rip + .Lc_list]
+    call cstr_eq
+    test eax, eax
+    jz .Ltargets_usage
+    mov edi, STDOUT_FD
+    lea rsi, [rip + .Ltarget_list]
+    call write_cstr
+    xor edi, edi
+    call sys_exit
+.Ltargets_usage:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lhelp_targets]
+    call write_cstr
+    mov edi, 2
+    call sys_exit
+
 .Lcmd_version:
     call version_verbose_flag
     test eax, eax
@@ -243,15 +265,25 @@ luma_entry:
 
 # --- `luma build [flags] [file.lm]` ---
 .Lcmd_build:
+    mov qword ptr [rip + m_is_build], 1
     mov edi, 2
     call parse_common_flags
     mov r12, qword ptr [rip + m_in_file]    # NULL for a project build
     call resolve_input_only
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + m_all_targets], 0
+    jne .Lbuild_desktops
+.Lbuild_one:
     call compile_pipeline
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + m_all_targets], 0
+    je 1f
+    mov rax, qword ptr [rip + m_cli_target]
+    cmp rax, qword ptr [rip + g_target]
+    jne .Lall_invalid
+1:
     # Resolve the final extension after processing any source @target.
     mov rdi, r12
     call resolve_output
@@ -320,6 +352,83 @@ luma_entry:
 .Lcb_done:
     xor edi, edi
     call sys_exit
+
+# Each child inherits the parsed project and flags. Run the ordinary build
+# in isolation so backend state and output buffers never span two targets.
+.Lbuild_desktops:
+.if HOST_DARWIN
+    jmp .Lall_host
+.elseif HOST_WIN64
+    jmp .Lall_host
+.else
+    test r12, r12
+    jnz .Lall_invalid
+    cmp qword ptr [rip + m_cli_target], -1
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_out_file], 0
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_link_count], 0
+    jne .Lall_invalid
+    cmp qword ptr [rip + m_build_lib], 0
+    jne .Lall_invalid
+    lea rdi, [rip + g_proj_name]
+    call cstr_len
+    test rax, rax
+    jz .Lall_invalid
+    cmp rax, 230
+    ja .Lall_invalid
+    mov r15, rax
+    lea r14, [rip + .Ldesktop_targets]
+.Lall_next:
+    mov eax, SYS_FORK
+    syscall
+    test rax, rax
+    js .Lall_process_error
+    jz .Lall_child
+    mov rdi, rax
+    sub rsp, 16
+.Lall_wait:
+    mov rsi, rsp
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, SYS_WAIT4
+    syscall
+    cmp rax, -4                         # EINTR
+    je .Lall_wait
+    mov edx, dword ptr [rsp]
+    add rsp, 16
+    test rax, rax
+    js .Lall_process_error
+    test edx, edx
+    jnz .Lexit_fail
+    add r14, 16
+    cmp qword ptr [r14 + 8], 0
+    jne .Lall_next
+    xor edi, edi
+    call sys_exit
+.Lall_child:
+    mov rax, qword ptr [r14]
+    mov qword ptr [rip + m_cli_target], rax
+    mov qword ptr [rip + g_target], rax
+    lea rdi, [rip + g_proj_name]
+    add rdi, r15
+    mov rsi, qword ptr [r14 + 8]
+    lea rdx, [rip + .Lall_empty]
+    call cstr_concat
+    jmp .Lbuild_one
+.endif
+.Lall_process_error:
+    lea rsi, [rip + .Lerr_all_process]
+    jmp .Lall_error
+.Lall_host:
+    lea rsi, [rip + .Lerr_all_host]
+    jmp .Lall_error
+.Lall_invalid:
+    lea rsi, [rip + .Lerr_all]
+.Lall_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    jmp .Lexit_fail
 
 # --- `luma run [flags] [file.lm]` ---
 .Lcmd_run:
@@ -774,6 +883,7 @@ parse_common_flags:
     mov rdi, rbx; lea rsi, [rip + .Lf_no_ovf];  call cstr_eq; test eax, eax; jnz .Lpcf_no_ovf
     mov rdi, rbx; lea rsi, [rip + .Lf_no_bnd];  call cstr_eq; test eax, eax; jnz .Lpcf_no_bnd
     mov rdi, rbx; lea rsi, [rip + .Lf_fast];    call cstr_eq; test eax, eax; jnz .Lpcf_fast
+    mov rdi, rbx; lea rsi, [rip + .Lf_all_targets]; call cstr_eq; test eax, eax; jnz .Lpcf_all
     mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
     mov rdi, rbx; lea rsi, [rip + .Lf_out];     call cstr_eq; test eax, eax; jnz .Lpcf_out
     mov rdi, rbx; lea rsi, [rip + .Lf_obj];     call cstr_eq; test eax, eax; jnz .Lpcf_obj
@@ -936,6 +1046,11 @@ parse_common_flags:
 .Lpcf_bad_cores:
     lea rsi, [rip + .Lerr_cores]
     jmp .Lusage_error
+.Lpcf_all:
+    cmp qword ptr [rip + m_is_build], 0
+    je .Lpcf_bad_flag
+    mov qword ptr [rip + m_all_targets], 1
+    jmp .Lpcf_next
 .Lpcf_target:
     inc r12
     cmp r12, qword ptr [rip + m_argc]
@@ -1508,6 +1623,29 @@ SEC_RODATA
 .Lf_verbose:    .asciz "--verbose"
 .Lc_help:       .asciz "help"
 .Lc_version:    .asciz "version"
+.Lc_targets:    .asciz "targets"
+.Lc_list:       .asciz "list"
+.Lhelp_targets: .asciz "Usage: luma targets list\n\nList build targets, output formats and uses.\n"
+.Ltarget_list:
+    .ascii "Target            Format    Use\n"
+    .ascii "x86_64            ELF64     Linux\n"
+    .ascii "linux-arm64       ELF64     Linux\n"
+    .ascii "linux-x86         ELF32     Linux\n"
+    .ascii "linux-arm32       ELF32     Linux\n"
+    .ascii "riscv64           ELF64     Linux\n"
+    .ascii "riscv32           ELF32     Linux\n"
+    .ascii "windows-x86_64    PE32+     Windows\n"
+    .ascii "windows-arm64     PE32+     Windows\n"
+    .ascii "windows-x86       PE32      Windows\n"
+    .ascii "windows-arm32     PE32      Windows\n"
+    .ascii "macos-x86_64      Mach-O    macOS\n"
+    .ascii "macos-arm64       Mach-O    macOS\n"
+    .ascii "obj               ELF64     x86-64 object\n"
+    .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
+    .ascii "mbr               raw       x86 BIOS boot sector\n"
+    .ascii "uefi              PE32+     x86-64 firmware\n"
+    .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
+    .asciz "arm-cortex-m      UF2       RP2040\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
@@ -1561,6 +1699,7 @@ SEC_RODATA
     .ascii "    test       discover and run @test / test_* functions\n"
     .ascii "    fmt        format Luma source files\n"
     .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
+    .ascii "    targets    list supported build targets with 'luma targets list'\n"
     .ascii "    version    print the Luma version\n"
     .ascii "    help       show help for a command\n\n"
     .ascii "Options:\n"
@@ -1587,6 +1726,17 @@ SEC_RODATA
     .ascii "    --locked     require a matching lockfile and pinned sources\n"
     .asciz "    --offline    use existing checkouts without fetching\n"
 
+.Lf_all_targets: .asciz "--all-targets"
+.Lall_empty:     .asciz ""
+.Lall_linux:     .asciz "-linux-x86_64"
+.Lall_arm:       .asciz "-linux-arm64"
+.Lall_win:       .asciz "-windows-x86_64"
+.Lall_win_arm:   .asciz "-windows-arm64"
+.Lall_mac:       .asciz "-macos-x86_64"
+.Lall_mac_arm:   .asciz "-macos-arm64"
+.Lerr_all:       .asciz "error: --all-targets requires a standalone desktop project without explicit file, target, output or native dependencies\n"
+.Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
+.Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
 .Lhelp_build:
     .ascii "Usage: luma build [options] [FILE]\n\n"
     .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
@@ -1596,6 +1746,7 @@ SEC_RODATA
     .ascii "    --lib              build a native shared library (.so) exporting 'export \"C\"' symbols\n"
     .ascii "    --release            smaller binary; runtime errors name the function, not the line\n"
     .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
+    .ascii "    --all-targets        build a standalone project for six desktop targets (Linux host)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
@@ -1658,6 +1809,15 @@ SEC_RODATA
 
 SEC_RELRO
 .p2align 3
+.Ldesktop_targets:
+    .quad TARGET_X86_64, .Lall_linux
+    .quad TARGET_LINUX_ARM64, .Lall_arm
+    .quad TARGET_WINDOWS_X64, .Lall_win
+    .quad TARGET_WINDOWS_ARM64, .Lall_win_arm
+    .quad TARGET_MACOS_X64, .Lall_mac
+    .quad TARGET_MACOS_ARM64, .Lall_mac_arm
+    .quad 0, 0
+
 # name, help text, handler
 .Lcmd_tab:
     .quad .Lc_install, .Lhelp_install, .Lcmd_install
@@ -1668,6 +1828,7 @@ SEC_RELRO
     .quad .Lc_test,    .Lhelp_test,    .Lcmd_test
     .quad .Lc_fmt,     .Lhelp_fmt,     .Lcmd_fmt
     .quad .Lc_lsp,     .Lhelp_lsp,     .Lcmd_lsp
+    .quad .Lc_targets, .Lhelp_targets, .Lcmd_targets
     .quad .Lc_version, .Lhelp_version, .Lcmd_version
     .quad .Lc_help,    .Lhelp_help,    .Lcmd_help
     .quad 0

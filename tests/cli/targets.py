@@ -24,6 +24,36 @@ def main():
                                      f"stdout={result.stdout!r} stderr={result.stderr!r}")
             return result.stdout
 
+        assert run("targets", "--help") == run("help", "targets")
+        for args in ((), ("other",), ("list", "extra")):
+            run("targets", *args, status=2, error="targets list")
+        rows = run("targets", "list").splitlines()[1:]
+        assert len({row.split()[0] for row in rows}) == 18
+        assert {"x86_64", "windows-arm64", "linux-kernel", "uefi-arm64"} <= {
+            row.split()[0] for row in rows}
+        run("new", "portable")
+        root = root / "portable"
+        (root / "src/main.lm").write_text(source.read_text())
+        for flags in (["--obj"], ["--lib"], ["--target", "x86_64"],
+                      ["-o", "out"], ["src/main.lm"], ["-lm"]):
+            run("build", "--all-targets", *flags, status=1, error="--all-targets")
+        for mode, flags in (("debug", []), ("release", ["--release"])):
+            folder = root / "build" / mode
+            run("build", *flags, "--all-targets", "--single-core")
+            for name, target, ext in (
+                ("linux-x86_64", "x86_64", ""), ("linux-arm64", "linux-arm64", ""),
+                ("macos-x86_64", "macos-x86_64", ""), ("macos-arm64", "macos-arm64", ""),
+                ("windows-x86_64", "windows-x86_64", ".exe"),
+                ("windows-arm64", "windows-arm64", ".exe"),
+            ):
+                binary = folder / f"portable-{name}{ext}"
+                run("build", "--target", target, *flags, "--single-core", "-o", output)
+                assert binary.read_bytes() == output.read_bytes(), name
+            assert subprocess.check_output([folder / "portable-linux-x86_64"]) == b"42\n"
+        (root / "src/main.lm").write_text("function main() { missingName(); }")
+        run("build", "--all-targets", status=1, error="missingName")
+        root = root.parent
+
         # Check the resolved target before starting a test process.
         assert "1 passed" in run("test", "tests.lm")
         for target in ("windows-x86_64", "uefi", "obj"):
