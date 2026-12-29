@@ -82,11 +82,38 @@ def main():
             original_archive = archive.read_bytes()
             run("package")
             assert archive.read_bytes() == original_archive
+            (folder / "portable").chmod(0o644)
+            subprocess.run([compiler, "package"], cwd=root, check=True, timeout=15,
+                           env=dict(os.environ, TAR_OPTIONS="--exclude=portable"))
+            assert archive.read_bytes() == original_archive
+            with tarfile.open(archive) as tar:
+                assert tar.getmember("portable").mode == 0o755
             no_tar = subprocess.run([compiler, "package"], cwd=root, env=dict(os.environ, PATH=str(root)),
                                     capture_output=True, text=True, timeout=15)
             assert no_tar.returncode == 1 and "GNU tar" in no_tar.stderr, no_tar
             assert archive.read_bytes() == original_archive
             assert not list(folder.glob(".package-*"))
+        for section in ("  [build]", "[ build ]"):
+            shutil.rmtree(folder)
+            manifest.write_text('[package]\nname="portable"\n' + section +
+                                '\ntargets=["linux-arm64"]\n   [tool.other]\ntargets=["something-else"]\n')
+            run("build", "--all-targets", "--release")
+            assert [p.name for p in folder.iterdir()] == ["portable-linux-arm64"]
+        for invalid in ("targets", "targets#comment"):
+            manifest.write_text(initial + invalid + "\n")
+            run("build", "--all-targets", status=1, error="[build] targets")
+        manifest.write_text("""[ package ]
+name="compact"
+ [ build ] # CI
+ target="windows-arm64"
+ "targets"=['linux-arm64']
+  [tool.other]
+ targets=["other"]
+""")
+        run("build", "--all-targets", "--release")
+        assert (folder / "compact-linux-arm64").is_file()
+        run("build", "--release")
+        assert (folder / "compact.exe").read_bytes()[:2] == b"MZ"
         manifest.write_text(initial.replace('name = "portable"', 'name = "../bad"'))
         run("package", status=1, error="portable name")
         assert not (root / "build/bad").exists()

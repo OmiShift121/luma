@@ -458,7 +458,7 @@ luma_entry:
     lea rdx, [rip + .Lpkg_tmp]
     call cstr_concat
     lea rdi, [rip + .Lpkg_argv]
-    call sys_spawn_cc
+    call sys_spawn_tar
     test eax, eax; jnz .Lpackage_cleanup
     lea rdi, [rip + m_archive_tmp]
     lea rsi, [rip + m_archive_path]
@@ -1961,6 +1961,8 @@ SEC_RODATA
 .Lpkg_owner:      .asciz "--owner=0"
 .Lpkg_group:      .asciz "--group=0"
 .Lpkg_numeric:    .asciz "--numeric-owner"
+.Lpkg_mode:       .asciz "--mode=0755"
+.Lpkg_follow:     .asciz "--dereference"
 .Lpkg_cf:         .asciz "-cf"
 .Lpkg_C:          .asciz "-C"
 .Lpkg_dir:        .asciz "build/release"
@@ -2054,7 +2056,7 @@ SEC_RELRO
 .if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
 .Lpkg_argv:
     .quad .Lpkg_tar, .Lpkg_format, .Lpkg_time, .Lpkg_owner, .Lpkg_group, .Lpkg_numeric
-    .quad .Lpkg_cf, m_archive_tmp, .Lpkg_C, .Lpkg_dir, .Lpkg_end, g_proj_outpath + 14, 0
+    .quad .Lpkg_mode, .Lpkg_follow, .Lpkg_cf, m_archive_tmp, .Lpkg_C, .Lpkg_dir, .Lpkg_end, g_proj_outpath + 14, 0
 .endif
 
 # name, help text, handler

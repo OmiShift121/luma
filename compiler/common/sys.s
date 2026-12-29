@@ -446,7 +446,9 @@ run_elf_in_memory:
     leave
     ret
 
-# Spawn one of the two fixed host tools, cc or git, without a shell.
+# Spawn one of the fixed host tools without a shell.
+.global sys_spawn_tar
+sys_spawn_tar:
 .global sys_spawn_git
 sys_spawn_git:
 .global sys_spawn_cc
@@ -469,6 +471,26 @@ sys_spawn_cc:
     mov r13, qword ptr [rip + g_envp]
     test r13, r13
     jz .Lscc_fallbacks
+    mov rax, qword ptr [r12]
+    cmp byte ptr [rax], 't'             # only tar takes ambient TAR_OPTIONS
+    jne .Lscc_env_loop
+    # A user default such as --exclude can silently remove the entire
+    # executable. Compact the child's environment in place before exec.
+    mov r8, r13
+    mov r9, r13
+1:  mov rsi, qword ptr [r8]
+    add r8, 8
+    test rsi, rsi
+    jz 2f
+    lea rdi, [rip + .Ltar_options]
+    mov ecx, 12
+    repe cmpsb
+    je 1b
+    mov rax, qword ptr [r8 - 8]
+    mov qword ptr [r9], rax
+    add r9, 8
+    jmp 1b
+2:  mov qword ptr [r9], 0
 .Lscc_env_loop:
     mov rbx, qword ptr [r13]
     test rbx, rbx
@@ -636,6 +658,7 @@ sys_spawn_path:
     ret
 
 SEC_RODATA
+.Ltar_options: .asciz "TAR_OPTIONS="
 .Lcc_fb1:
     .asciz "/usr/bin/cc"
 .Lcc_fb2:
