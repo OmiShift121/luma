@@ -1,0 +1,47 @@
+// Only the final value escapes. An empty loop must skip both operations.
+function advance(seed: i64, n: i64): i64 {
+    let state = seed;
+    for (const i of 0..n) {
+        state = (state * 1103515245 + 12345) & 2147483647;
+    }
+    return state;
+}
+
+function count(n: i64): i64 {
+    println("count");
+    return n;
+}
+
+function mixed(seed: i64, n: i64): i64 {
+    let state = seed;
+    for (const i of 0..=30) {
+        state = (state * 17 + 21) & 255;
+    }
+    for (const i of 0..count(n)) {
+        state = (state * 3 + 77) & 63;
+    }
+    // A mask with holes cannot use modular composition.
+    for (const i of 0..n) {
+        state = (state * 13 + 2) & 197;
+    }
+    return state;
+}
+
+function main() {
+    println(advance(i64.MAX, -1));
+    println(advance(i64.MIN, 0));
+    println(advance(-47, 1));
+    println(advance(4, 2));
+    println(advance(-22, 3));
+    println(advance(1, 2000000));
+    println(advance(0, 127));
+    println(mixed(-5, 33));
+    // Intermediate states remain visible to other statements.
+    let state = 1;
+    let sum = 0;
+    for (const i of 0..17) {
+        state = (state * 23 + 3) & 511;
+        sum += state;
+    }
+    println(sum);
+}

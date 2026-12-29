@@ -1,0 +1,50 @@
+function split(n: i64, d: i64) {
+    const q = n / d;
+    const r = n % d;
+    println(q);
+    println(r);
+}
+
+function reversed(n: i64, d: i64) {
+    const r = n % d;
+    const q = n / d;
+    println(r);
+    println(q);
+}
+
+function unsignedPair(n: u64, d: u64) {
+    const q = n / d;
+    const r = n % d;
+    println(q);
+    println(r);
+}
+
+function other(n: i64, d: i64, otherD: i64) {
+    const q = n / d;
+    const r = n % otherD;
+    println(q);
+    println(r);
+}
+
+function observe(n: i64): i64 {
+    println("read");
+    return n;
+}
+
+function calls(n: i64, d: i64) {
+    const q = observe(n) / d;
+    const r = observe(n) % d;
+    println(q + r);
+}
+
+function main() {
+    split(-31, 7);
+    split(i64.MIN, 3);
+    reversed(31, -7);
+    reversed(-31, -7);
+    reversed(100, 13);
+    unsignedPair(u64.MAX, 10);
+    unsignedPair(31, 7);
+    other(37, 5, 7);
+    calls(100, 7);
+}
