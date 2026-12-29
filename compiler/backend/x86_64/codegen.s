@@ -17778,6 +17778,137 @@ emit_cmp_rax_imm:
     leave
     ret
 
+# Recognize Euclid's remainder recurrence:
+#   while (b != 0) { const t = a % b; a = b; b = t; }
+# Both operands remain in u32 whenever they start in u32. Check the width
+# once, then rotate the two values in registers. Wide signed inputs retain
+# truncating remainder semantics, including MIN % -1 == 0.
+cg_try_rem_loop:
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lrem_no
+    mov r11, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, -1; je .Lrem_no
+    shl rax, NODE_SHIFT; add rax, r11
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lrem_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_NEQ; jne .Lrem_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lrem_no
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, r11
+    shl rdx, NODE_SHIFT; add rdx, r11
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne 1f
+    xchg rcx, rdx
+1:  cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lrem_no
+    mov r9d, dword ptr [rcx + NODE_OFF_SYM]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; jne .Lrem_no
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lrem_no
+    cmp qword ptr [rdx + NODE_OFF_A], 0; jne .Lrem_no
+
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    cmp rax, -1; je .Lrem_no
+    shl rax, NODE_SHIFT; add rax, r11
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lrem_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    cmp rax, -1; je .Lrem_no
+    shl rax, NODE_SHIFT; add rax, r11
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LET; jne .Lrem_no
+    mov r10d, dword ptr [rax + NODE_OFF_SYM]
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    cmp rcx, -1; je .Lrem_no
+    shl rcx, NODE_SHIFT; add rcx, r11
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BINARY; jne .Lrem_no
+    cmp dword ptr [rcx + NODE_OFF_EXTRA], TOK_PERCENT; jne .Lrem_no
+    cmp dword ptr [rcx + NODE_OFF_AUX], TY_I64; jne .Lrem_no
+    mov rdx, qword ptr [rcx + NODE_OFF_A]
+    mov rcx, qword ptr [rcx + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, r11
+    shl rcx, NODE_SHIFT; add rcx, r11
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Lrem_no
+    mov r8d, dword ptr [rdx + NODE_OFF_SYM]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lrem_no
+    cmp dword ptr [rcx + NODE_OFF_SYM], r9d; jne .Lrem_no
+    cmp r8d, r9d; je .Lrem_no
+    cmp r8d, r10d; je .Lrem_no
+    cmp r9d, r10d; je .Lrem_no
+    mov ecx, r8d
+    mov edx, r9d
+    call .Lrem_assign; jne .Lrem_no
+    mov ecx, r9d
+    mov edx, r10d
+    call .Lrem_assign; jne .Lrem_no
+    cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Lrem_no
+    mov edi, r8d; call cg_fact_ok; test eax, eax; jz .Lrem_no
+    mov edi, r9d; call cg_fact_ok; test eax, eax; jz .Lrem_no
+    mov edi, r10d; call cg_fact_ok; test eax, eax; jz .Lrem_no
+
+    push rbx
+    push r13
+    mov ebx, r8d
+    mov r13d, r9d
+    mov edi, r13d; call cg_load_var_rax
+    mov edi, 1; call cg_rax_take
+    mov edi, ebx; call cg_load_var_rax
+    lea rdi, [rip + .Lrem_body]
+    mov esi, .Lrem_end - .Lrem_body; call emit_bytes
+    mov edi, ebx; call cg_store_var_rax
+    mov edi, 0x31; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    mov edi, r13d; call cg_store_var_rax
+    mov edi, ebx; call cg_fact_kill
+    mov edi, r13d; xor esi, esi; xor edx, edx; call cg_fact_put
+    call cg_bchk_clear
+    pop r13
+    pop rbx
+    mov eax, 1
+    ret
+.Lrem_no:
+    xor eax, eax
+    ret
+# Advance one statement and set ZF only for an assignment ecx = edx.
+.Lrem_assign:
+    movsxd rax, dword ptr [rax + NODE_OFF_NEXT]
+    cmp rax, -1; je 1f
+    shl rax, NODE_SHIFT; add rax, r11
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_ASSIGN; jne 2f
+    cmp dword ptr [rax + NODE_OFF_SYM], ecx; jne 2f
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, r11
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne 2f
+    cmp dword ptr [rcx + NODE_OFF_SYM], edx
+2:  ret
+1:  test rax, rax
+    ret
+.Lrem_body:
+    test rcx, rcx
+    jz .Lrem_end
+    mov rdx, rax
+    or rdx, rcx
+    shr rdx, 32
+    jnz .Lrem_wide
+    mov edx, eax
+    cmp eax, ecx
+    jb .Lrem_rotate                         # a < b implies a % b == a
+.Lrem_narrow:
+    xor edx, edx
+    div ecx
+.Lrem_rotate:
+    mov eax, ecx
+    mov ecx, edx
+    test ecx, ecx
+    jnz .Lrem_narrow
+    jmp .Lrem_end
+.Lrem_wide:
+    xor edx, edx
+    cmp rcx, -1
+    je 1f
+    cqo
+    idiv rcx
+1:  mov rax, rcx
+    mov rcx, rdx
+    test rcx, rcx
+    jnz .Lrem_wide
+.Lrem_end:
+
 cg_emit_stmt:
     push rbp
     mov rbp, rsp
@@ -19131,6 +19262,8 @@ cg_try_construct:
     jmp .Lcs_loop_exit
 
 .Lcs_while_norm:
+    call cg_try_rem_loop
+    test eax, eax; jnz .Lcs_ret
     mov rdi, r12; call cg_begin_str_scope
     mov dword ptr [rbp - 40], eax
     test eax, eax; jz 11f
