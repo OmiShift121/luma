@@ -346,9 +346,15 @@ ephemeral loopback port. Try a short run before leaving it running for
 ```sh
 python3 examples/healthcheck/tests/soak.py build/luma --seconds 10 --restart 5
 python3 examples/healthcheck/tests/soak.py build/luma --seconds 86400 > healthcheck.jsonl
+python3 examples/healthcheck/tests/soak_report.py healthcheck.jsonl --seconds 86400 > report.md
 ```
 
-Add `--target linux-arm64` to run both binaries under `qemu-aarch64`.
+The [reporter](tests/soak_report.py) checks the final record, active
+duration, restart sequence and request counts before printing a report.
+It shows the median and worst window p99. An exact p99 for the whole run
+cannot be reconstructed from per-window percentiles.
+
+Add `--target linux-arm64` to the load command to run both binaries under `qemu-aarch64`.
 The default load is ten requests per second with a fresh connection
 every ten requests. Both services restart hourly. Each one-minute record
 includes throughput, the 99th percentile of request latency (including

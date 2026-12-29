@@ -86,7 +86,14 @@ jobs:
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target linux-arm64 --runner qemu-aarch64
 
       - name: Measure the Healthcheck processes and open connections
-        run: python3 -B tools/memory/test.py --luma ./build/luma
+        run: |
+          python3 -B tools/memory/test.py --luma ./build/luma
+          python3 examples/healthcheck/tests/soak.py ./build/luma --seconds 6 --restart 3 --window 2 > build/soak.jsonl
+          python3 examples/healthcheck/tests/soak_report.py build/soak.jsonl --seconds 6
+          head -n -1 build/soak.jsonl > build/partial.jsonl
+          if python3 examples/healthcheck/tests/soak_report.py build/partial.jsonl; then
+            exit 1
+          fi
 
       - name: Install the HTTP template dependency and test its routes
         run: timeout 120s python3 tests/cli/http_template.py ./build/luma --live
