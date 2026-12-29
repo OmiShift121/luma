@@ -1,0 +1,66 @@
+name: ARM64 packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross-build release archives with the full compiler
+        run: |
+          make
+          cd examples/healthcheck
+          ../../build/luma package --all-targets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: healthcheck-arm64
+          path: |
+            examples/healthcheck/build/release/healthcheck-linux-arm64.tar
+            examples/healthcheck/build/release/healthcheck-windows-arm64.exe.tar
+          if-no-files-found: error
+
+  linux:
+    needs: package
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: healthcheck-arm64
+          path: packages
+      - name: Run the packaged Linux binary on ARM64
+        run: |
+          test "$(uname -m)" = aarch64
+          tar -xf packages/healthcheck-linux-arm64.tar -C packages
+          python3 examples/healthcheck/tests/integration.py --binary packages/healthcheck-linux-arm64
+
+  windows:
+    needs: package
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: healthcheck-arm64
+          path: packages
+      - name: Run the packaged Windows binary on ARM64
+        shell: pwsh
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
+            throw 'Expected an ARM64 Windows host'
+          }
+          tar -xf packages/healthcheck-windows-arm64.exe.tar -C packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python examples/healthcheck/tests/integration.py --binary packages/healthcheck-windows-arm64.exe

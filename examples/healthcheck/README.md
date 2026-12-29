@@ -61,11 +61,15 @@ executable after the header check.
 
 | OS | x86-64 directory | ARM64 directory | How to test the one-shot command |
 | --- | --- | --- | --- |
-| Linux | `linux-x86_64` | `linux-arm64` | Linux host and QEMU user mode |
-| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 runner. ARM64 gets a header check only. |
+| Linux | `linux-x86_64` | `linux-arm64` | Linux hosts and QEMU user mode |
+| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 and ARM64 runners. |
 | macOS | `macos-x86_64` | `macos-arm64` | Apple Silicon runner with Rosetta for x86-64 |
 
-The build script checks headers without executing the programs. Run
+The build script checks headers without executing the programs.
+The [ARM64 workflow](../../.github/workflows/arm64.yml) unpacks the
+two release archives on separate hosts and runs the one-shot checks.
+You can repeat them with `python tests/integration.py --binary PATH`
+from this directory. Run
 `python3 tests/integration.py --luma /path/to/luma` on a target host to
 test one-shot checks in four build modes. The continuous watcher and
 HTTP example are tested on Linux. The optional SQLite sampler has its

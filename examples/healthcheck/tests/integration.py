@@ -122,11 +122,18 @@ def report_config(command, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=PROJECT.parents[1] / "build" / "luma")
+    parser.add_argument("--binary", type=Path, help="exercise a prebuilt executable on this host")
     parser.add_argument("--target")
     parser.add_argument("--runner")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        if args.binary:
+            if args.target:
+                parser.error("--target selects a build target and cannot be used with --binary")
+            exercise(([args.runner] if args.runner else []) + [args.binary.resolve()], root)
+            print("PASS healthcheck", args.binary)
+            return
         compiler = [args.luma.resolve(), "build"]
         if args.target:
             compiler.extend(["--target", args.target])
