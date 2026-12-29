@@ -1,0 +1,51 @@
+// Synchronize eight workers, keep each conversion live across many arena
+// refills, then check every original value after the last worker finishes.
+import * as sync from "sync";
+
+// This loop would qualify for an arena rewind in a single-threaded
+// program. During concurrent allocations it must leave other workers alone.
+function temporary(base: i64): i64 {
+    let total = 0;
+    for (const i of 0..4096) {
+        const n = base + i;
+        total += n.toString().len();
+    }
+    return total;
+}
+
+function worker(gate: i64): i64 {
+    const id = sync.atomicAdd(gate, 1);
+    while (sync.atomicLoad(gate) < 8) {}
+    const base = 1000000 * (id + 1);
+    if (id % 2 == 0) { assert(temporary(base) == 28672); }
+    let values = Vec<str>.new();
+    for (const i of 0..4096) {
+        const n = base + i;
+        values.push(n.toString());
+    }
+    if (id % 2 == 1) { assert(temporary(base) == 28672); }
+    const _ = sync.atomicAdd(gate, 1);
+    while (sync.atomicLoad(gate) < 16) {}
+    try {
+        for (const i of 0..4096) {
+            const value = i64.parse(values[i])?;
+            if (value != base + i) { return -1; }
+        }
+    } catch (e) {
+        return -2;
+    }
+    return 4096;
+}
+
+function main() {
+    const gate = sync.atomicNew(0);
+    assert(gate != 0);
+    let threads = [0; 8];
+    for (const i of 0..8) {
+        threads[i] = sync.spawn(worker, gate);
+        assert(threads[i] != 0);
+    }
+    for (const i of 0..8) { assert(sync.join(threads[i]) == 4096); }
+    sync.atomicFree(gate);
+    println("32768 independent strings");
+}

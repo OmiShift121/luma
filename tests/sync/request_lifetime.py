@@ -108,10 +108,17 @@ def exercise(exe, runner):
 def main():
     compiler = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        exe = Path(tmp) / "worker"
         for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
             if runner and not shutil.which(runner[0]):
                 continue
+            strings = Path(tmp) / f"strings-{target}"
+            # Explicit threads still share the string arena in --single-core builds.
+            subprocess.run([compiler, "build", "--release", "--single-core", "--target", target,
+                            SOURCE.with_name("string_alloc.lm"), "-o", strings], check=True, timeout=15)
+            output = subprocess.check_output([*runner, strings], timeout=10)
+            assert output == b"32768 independent strings\n", (target, output)
+            print(target, output.decode().strip())
+            exe = Path(tmp) / f"worker-{target}"
             subprocess.run([compiler, "build", "--release", "--target", target, SOURCE, "-o", exe],
                            check=True, timeout=15)
             exercise(exe, runner)
