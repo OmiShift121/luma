@@ -6,6 +6,13 @@ Clang with pthreads. All sockets use loopback. Select CPU IDs available on
 your machine. Add `--baseline /path/to/older/luma` to either fixed-message benchmark to time
 the same Luma source with an older compiler.
 
+## Static JSON with Elysia
+
+The [HTTP/1.1 comparison](elysia/) runs the Linux epoll example with
+`--pipeline` and two static Elysia routes on Bun. Try one outstanding
+request per connection first. Larger batches measure the effect of
+pipelining. The driver checks every reply before it counts it.
+
 ## Persistent connections
 
 ```sh

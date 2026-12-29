@@ -1,0 +1,8 @@
+{
+  "name": "luma-http-comparison",
+  "private": true,
+  "dependencies": {
+    "@oven/bun-linux-x64": "1.5.0",
+    "elysia": "1.4.34"
+  }
+}

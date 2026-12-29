@@ -96,6 +96,8 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 ## Performance and binary size
 
+- [x] [Compare static GETs with Elysia on Bun](bench/compare/http/elysia/). Test eight clients without pipelining, change the Host header, alternate routes and vary field lengths. Record single-worker and multiworker results separately.
+- [ ] Reduce the cost of parsing each new header. Use the `fields` workload to check requests whose line endings move. Keep the [malformed and fragmented request tests](tests/net/epoll_http.py) passing on Linux x86-64 and ARM64.
 - [ ] Add a repeatable benchmark command. Compare [matched workloads](bench/compare/) with C and Rust, including nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
 - [ ] Measure TCP write coalescing, keep-alive, request parsing and TLS separately. Track throughput, CPU, p50 and p99 latency, peak and steady-state memory, startup, compile time and stripped binary size. Include hardware, tools, flags and run counts.
 - [ ] Evaluate inlining, SIMD, loop optimization, fewer system calls and profile-guided optimization against checked baselines. Measure dead-code elimination, shared constants and separate debug information before adding speed and size profiles. Keep safety checks and test observable behavior in every mode.
