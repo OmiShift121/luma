@@ -59,7 +59,7 @@ luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
 luma targets list                    # List full compiler targets and file formats
 luma build --all-targets [--release] # Linux host, standalone desktop project
-luma build [--release] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
+luma build [--release] [--libc glibc|musl] [--static] [--sysroot=DIR] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
 luma run   [--release] [--no-overflow-checks] [--single-core] [--tcp-spin N|auto] [FILE] [-- ARGS...]
 luma check [FILE]                    # Type & memory-safety check only
 luma test  [--single-core] [FILE]    # Discover & run @test / test_* functions in isolated processes
@@ -67,6 +67,14 @@ luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/m
 luma fmt   --stdin                        # Read stdin and print formatted source
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
+
+For Linux x86-64 native linking, `luma build --libc glibc` invokes
+`cc` and requires a GNU linker supporting `--require-defined` and the
+glibc version symbol. `--libc musl` invokes `musl-gcc` from PATH without
+falling back to `cc`. Add `--static` to request static native archives.
+`--sysroot=DIR` passes a library root to the native driver. Without
+native inputs, the default build and `--static` use the standalone
+backend. The options are for `build` only.
 
 On the full Linux x86-64 compiler, `luma build --all-targets` builds the
 current standalone project for Linux, macOS and Windows, each on x86-64

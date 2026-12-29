@@ -515,12 +515,19 @@ sys_spawn_cc:
     test ecx, ecx
     jz .Lscc_dir_loop
     mov byte ptr [rdi + rcx], '/'
+    # argv[0] is the driver's fixed tool name (cc, git or musl-gcc).
+    # At most 500 bytes of directory plus "/" and 9 bytes including NUL.
     mov rax, qword ptr [r12]
-    mov edx, 0x00006363                    # cc
-    cmp byte ptr [rax], 'g'
-    jne 1f
-    mov edx, 0x00746967                    # git
-1:  mov dword ptr [rdi + rcx + 1], edx
+    lea rdx, [rdi + rcx + 1]
+    lea r8, [rbp - 16]
+1:  cmp rdx, r8
+    jae .Lscc_missing
+    mov cl, byte ptr [rax]
+    mov byte ptr [rdx], cl
+    inc rax
+    inc rdx
+    test cl, cl
+    jnz 1b
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]
     mov eax, SYS_EXECVE
@@ -529,8 +536,8 @@ sys_spawn_cc:
 
 .Lscc_fallbacks:
     mov rax, qword ptr [r12]
-    cmp byte ptr [rax], 'g'
-    je .Lscc_missing
+    cmp byte ptr [rax], 'c'
+    jne .Lscc_missing
     lea rdi, [rip + .Lcc_fb1]
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]

@@ -1,5 +1,6 @@
 """Exercise the Linux x86_64 driver's target and output-mode decisions."""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -83,6 +84,17 @@ def main():
             run("build", source, *flags, "-o", output)
             assert output.read_bytes()[16:18] == b"\x01\x00"  # ELF ET_REL
 
+        for flags in (["--libc", "other"], ["--libc", "musl", "--libc", "glibc"],
+                      ["--libc", "musl", "--obj"], ["--static", "--lib"],
+                      ["--static", "--obj"], ["--sysroot="]):
+            run("build", source, *flags, status=2)
+        run("build", source, "--static", "-o", output)
+        assert b"INTERP" not in subprocess.check_output(["readelf", "-l", output])
+        assert subprocess.check_output([output]) == b"42\n"
+        missing = subprocess.run([compiler, "build", source, "--libc", "musl", "-o", output],
+                                 cwd=root, env=dict(os.environ, PATH=str(root)),
+                                 capture_output=True, text=True, timeout=15)
+        assert missing.returncode == 1 and "musl-gcc" in missing.stderr
         if not shutil.which("cc"):
             return
         math = Path(__file__).resolve().parents[2] / "examples/scripts/ffi_math.lm"
