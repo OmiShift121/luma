@@ -1,0 +1,10 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function 'load'
+unsafe function load(p: i64): i64 {
+    return memRead(p + memRead(p));
+}
+
+function main() {
+    let offset = i64.MAX;
+    unsafe { println(load(addrOf(offset))); }
+}

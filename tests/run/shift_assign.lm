@@ -1,0 +1,27 @@
+// A power-of-two shift count is still a count, never a divisor.
+function main() {
+    let a = 35;
+    a = a >> 2;
+    println(a);
+    let b = 5;
+    b = b << 4;
+    println(b);
+    let c = -33;
+    c = c >> 1;
+    println(c);
+    c = c >> 63;
+    println(c);
+    let d = 7;
+    d = d << 0;
+    d = d >> 0;
+    println(d);
+    let e = 35;
+    e = e / 4;
+    println(e);
+    let f = 35;
+    f = f % 4;
+    println(f);
+    let g = 35;
+    g = g *% 4;
+    println(g);
+}

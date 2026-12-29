@@ -88,6 +88,17 @@ Commit `luma.toml` and `luma.lock`. Ignore the `.luma/` directory, which holds a
 - Directives in any file (`@singleCore`, `@luma("x.y.z")`, ...) apply to the whole program.
 - `from` is only special inside an import; it stays a normal name elsewhere. `import` is a keyword.
 
+## Local HTTP servers
+
+Run `luma install http` in a project and [write a handler](../../../std/http/README.md#local-handlers).
+The `http` package exports `serve`, `text`, `json`, `notFound` and `withStatus`.
+Pass the handler directly to `serve(port, (req) => { ... })` for parameter
+type inference. Route on `req.method` and `req.path`. Read the raw query without
+the leading `?` from `req.query` and UTF-8 POST text from `req.body`.
+`json` takes a serialized JSON string. The server listens on `127.0.0.1`
+and handles one connection at a time. Use the built-in `net` module for
+direct socket access.
+
 ## Built-in modules and namespace imports
 Namespace imports work for built-in `"math"`, `"fs"`, `"os"`, `"net"`, `"sync"` and `"uefi"` (and `"std/..."` / `"luma/..."` aliases) as well as local modules:
 ```ts

@@ -1,0 +1,20 @@
+// expect-error: index out of bounds (index 2, length 2) at
+// expect-release: index out of bounds (index 2, length 2) in function 'check'
+unsafe function mutate(p: i64): bool {
+    memWrite(p, 2);
+    return true;
+}
+
+function check() {
+    let items = [15, 9];
+    let source = 0;
+    let index = 0;
+    unsafe {
+        if (mutate(addrOf(source))) { index = source; }
+    }
+    println(items[index]);
+}
+
+function main() {
+    check();
+}

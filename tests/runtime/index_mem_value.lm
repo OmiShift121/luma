@@ -1,0 +1,11 @@
+// expect-error: index out of bounds (index 2, length 2) at
+// expect-release: index out of bounds (index 2, length 2) in function 'store'
+unsafe function store(p: i64) {
+    let values = [1, 2];
+    memWrite(p, values[memRead(p)]);
+}
+
+function main() {
+    let index = 2;
+    unsafe { store(addrOf(index)); }
+}
