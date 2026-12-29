@@ -1,12 +1,12 @@
 # Luma development checklist
 
-Start with the [memory regression](#memory-and-ownership) and a [Linux service](#a-linux-service). Work on the [desktop client](#a-discord-client-in-luma), [kernel experiments](#linux-kernel-and-standalone-os) and [learning materials](#learning-luma) can start alongside them.
+The [memory regression](#memory-and-ownership) has a test and a fix. Continue the [Linux service](#a-linux-service) with a local health endpoint. Work on the [desktop client](#a-discord-client-in-luma), [kernel experiments](#linux-kernel-and-standalone-os) and [learning materials](#learning-luma) can start alongside them.
 
-The baseline is [Luma 0.10.9](docs/releases/v0.10.9.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
+The baseline is [Luma 0.10.10](docs/releases/v0.10.10.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
-| 0.10.10 | Run the same workload in flat and nested loops without retaining temporary strings. |
+| 0.10.10 (done) | Run the same workload in flat and nested loops without retaining temporary strings. |
 | 0.11.0 | Build, profile, test and operate a Linux service with bounded memory. |
 | 0.12.0 | Build the same project for multiple systems and choose how it links native libraries. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
@@ -25,12 +25,12 @@ luma test
 luma run -- --check sample.conf
 ```
 
-The three tests should pass and the last command should print `valid config, 4 checks`. For a first change, add a test for a heartbeat counter that stays at 7. Check that [progress](examples/healthcheck/src/rules.lm) returns a delta of zero and that a minimum of one reports `insufficient_progress`. Follow the [existing tests](examples/healthcheck/tests/basic.lm), then try the [stalled worker demo](examples/healthcheck/README.md).
+The three tests should pass and the last command should print `valid config, 4 checks`. For a first change, add a test for a heartbeat counter that stays at 7. Check that [progress](examples/healthcheck/src/rules.lm) returns a delta of zero and that a minimum of one reports `insufficient_progress`. Follow the [worked exercise](examples/healthcheck/README.md#exercise-a-stalled-worker), then try the [stalled worker demo](examples/healthcheck/README.md).
 
 ## Memory and ownership
 
-- [ ] **Reproduce the nested-loop regression in CI.** Extend [the string tests](tests/run/str_reclaim.lm). Build `"request-" + i.toString()` for a million consecutive IDs starting at zero. Compare one loop with ten batches of 100,000. Both must sum the byte lengths to `13,888,890`. Measure live arena bytes after each batch and resident memory separately. Repeat with ten times the batches to detect growth.
-- [ ] Fix reclamation across nested loops and helper calls. Preserve strings returned to the caller, captured by closures or stored in structs and collections. Test early returns, `break`, `continue` and `?` on x86-64 and ARM64.
+- [x] [Compare flat and batched loops in CI](tests/fs/string_arena.py). One million request IDs sum to 13,888,890 bytes. The longer run checks 100 batches, allocation positions and resident memory separately.
+- [x] Reclaim temporary strings in eligible nested loops and helper calls. [Lifetime tests](tests/run/str_reclaim.lm) cover strings returned to the caller, captured by closures or stored in structs and collections. Linux runs the tests on x86-64 and on ARM64 under QEMU.
 - [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. Document which side releases each C or Rust buffer.
 - [ ] Test per-thread arenas and per-request cleanup with concurrent clients. Retained responses must survive the next read. Check cancellation, worker shutdown, allocation failure and explicit memory limits.
 - [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks.
@@ -39,10 +39,12 @@ The three tests should pass and the last command should print `valid config, 4 c
 
 Build on [Healthcheck](examples/healthcheck/) and [Logwatch](examples/logwatch/). Keep their one-shot commands usable from scripts. Start on Linux x86-64 and run the same service tests on ARM64.
 
-- [ ] Add a watch mode with bounded scheduling, deadlines, cancellation, graceful shutdown and config reload. A malformed replacement must leave the previous config active.
+- [x] Add [watch mode](examples/healthcheck/README.md#watch-a-worker-on-linux) with sequential scheduling, cooperative deadlines, stop-file cancellation and config reload. [Test](examples/healthcheck/tests/watch.py) that a malformed replacement leaves the previous config active.
+- [ ] Handle stalled filesystems and blocked log consumers. Check shutdown while I/O is blocked.
 - [ ] Add a local health endpoint and structured reports. Test slow clients, partial reads, disconnections, log rotation and a worker that stops making progress.
 - [ ] Store history in SQLite once the package supports writes. Test migrations, rollback, retention limits, database locks and full disks. Keep a file-only configuration.
-- [ ] Ship a service unit, unprivileged installation instructions, sample configuration and upgrade and rollback tests. Run a 24-hour load test. Publish throughput, p99 latency, memory and open file counts before and after repeated restarts and reconnects.
+- [x] Ship a [systemd user service](examples/healthcheck/healthcheck.service), unprivileged installation instructions and a sample configuration.
+- [ ] Automate upgrade and rollback tests. Run a 24-hour load test. Publish throughput, p99 latency, memory and open file counts before and after repeated restarts and reconnects.
 
 ## A Discord client in Luma
 
