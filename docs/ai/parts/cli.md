@@ -77,6 +77,26 @@ falling back to `cc`. Add `--static` to request static native archives.
 native inputs, the default build and `--static` use the standalone
 backend. The options are for `build` only.
 
+On x86-64 Alpine, `gcc -dumpmachine` should show a target ending in
+`-linux-musl`. If `musl-gcc` is missing, use the native driver under
+that name for one build. Run this from your project directory.
+
+```sh
+(
+  set -eu
+  gcc -dumpmachine | grep -q -- '-linux-musl$'
+  tools=$(mktemp -d)
+  trap 'rm -rf -- "$tools"' EXIT
+  ln -s "$(command -v gcc)" "$tools/musl-gcc"
+  PATH="$tools:$PATH" luma build --release --libc musl
+)
+```
+
+If the linker reports an undefined `gnu_get_libc_version` on musl, check
+whether the native dependencies require glibc. Rebuild those dependencies
+for musl or target glibc. The [image tests](../../../tests/cli/libc-images/)
+demonstrate both outcomes.
+
 On the full Linux x86-64 compiler, `luma build --all-targets` builds the
 current standalone project for Linux, macOS and Windows, each on x86-64
 and ARM64. The compiler writes `build/debug/NAME-TARGET` or
