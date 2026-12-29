@@ -1,5 +1,38 @@
 # HTTP examples
 
+## Local handlers
+
+For a local API, use the [http package](https://github.com/luma-lang/library/tree/main/network/http).
+The full compiler can install it by name starting with Luma 0.10.11.
+
+```sh
+luma new echo
+cd echo
+luma install http
+```
+
+Replace `src/main.lm` with this handler and run `luma run`.
+
+```ts
+import { serve, text, notFound } from "http";
+import * as os from "os";
+
+os.exit(serve(8080, (req) => {
+    if (req.method == "POST" && req.path == "/echo") {
+        return text(req.body);
+    }
+    return notFound();
+}));
+```
+
+Try `curl --data 'Hello' http://127.0.0.1:8080/echo` from another shell.
+The server binds to loopback, handles one client at a time and closes
+each connection after the response. It accepts GET, HEAD and UTF-8 POST
+bodies up to 64 KiB. Use the examples below to explore persistent connections
+and multiple workers on Linux.
+
+## Linux workers
+
 Use a compiler built from `main` to run these examples on loopback.
 The [HTTP/1.1 server](../../examples/http_fast/main.lm) and
 [multi-protocol server](../../examples/http_multi/main.lm) accept a port

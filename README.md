@@ -37,6 +37,28 @@ Use `--timeout-ms 1500` to shorten that deadline. With `--stop-file stop.txt`,
 creating `stop.txt` lets the server finish the current client and exit.
 See the [socket API](docs/ai/parts/modules.md) for details.
 
+### Write your own HTTP handler
+
+In a Luma project, run `luma install http`. Put this handler in `src/main.lm`
+and start it with `luma run`. Try `curl http://127.0.0.1:8080/health`.
+
+```ts
+import { serve, json, notFound } from "http";
+import * as os from "os";
+
+os.exit(serve(8080, (req) => {
+    if (req.path == "/health") { return json("{\"ok\":true}"); }
+    return notFound();
+}));
+```
+
+The [HTTP package](https://github.com/luma-lang/library/tree/main/network/http)
+serves one local client at a time. The handler receives the method, path,
+query string and body. See the [POST example](std/http/README.md#local-handlers)
+to echo text.
+
+### Serve concurrent requests on Linux
+
 On Linux x86_64 and ARM64, the [concurrent example](examples/http_epoll/)
 uses `epoll` to serve other clients while one is still sending its headers.
 Run `./build/luma examples/http_epoll/main.lm 8080` and try the same request.
