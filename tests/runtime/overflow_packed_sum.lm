@@ -1,0 +1,13 @@
+// expect-error: overflow_packed_sum.lm:6:15
+// expect-release: integer overflow in function 'sum'
+function sum(start: i64): i64 {
+    let total = start;
+    for (const i of 0..128) {
+        total += (i * 31) & 65535;
+    }
+    return total;
+}
+
+function main() {
+    println(sum(i64.MAX - 10000));
+}
