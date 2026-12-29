@@ -2,5 +2,13 @@
 version = 1
 
 [[package]]
+name = "json"
+source = { git = "https://github.com/luma-lang/library.git", rev = "e4ade825583187cc38477a3aa58921419c2c8893", subdir = "data/json" }
+
+[[package]]
+name = "sqlite"
+source = { git = "https://github.com/luma-lang/library.git", rev = "1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65", subdir = "database/sqlite" }
+
+[[package]]
 name = "websocket"
 source = { git = "https://github.com/luma-lang/library.git", rev = "e142f500edae9f49f1f0f0dae68c16903830435d", subdir = "network/websocket" }

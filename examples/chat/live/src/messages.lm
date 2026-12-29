@@ -1,0 +1,105 @@
+import * as json from "json";
+
+// Native callbacks borrow strings from one GLib chunk. Copy a string into
+// the queue, the GTK buffer or a GBytes object before releasing the chunk.
+extern "C" function g_string_chunk_new(size: i64): ptr;
+extern "C" function g_string_chunk_insert_len(chunk: ptr, bytes: ptr, n: i64): str;
+extern "C" function g_string_chunk_free(chunk: ptr);
+
+export unsafe function scratch(): ptr {
+    return g_string_chunk_new(1024);
+}
+
+export unsafe function release(chunk: ptr) {
+    g_string_chunk_free(chunk);
+}
+
+unsafe function finish(chunk: ptr, bytes: Vec<u8>): str {
+    if (bytes.isEmpty()) { return ""; }
+    return g_string_chunk_insert_len(chunk, addrOf(bytes[0]), bytes.len());
+}
+
+export unsafe function field(chunk: ptr, doc: str, name: str): Result<str, i64> {
+    let bytes = Vec<u8>.new();
+    const count = json.readString(doc, name, bytes)?;
+    return ok(finish(chunk, bytes));
+}
+
+function append(mut bytes: Vec<u8>, text: str) {
+    for (const i of 0..text.len()) { bytes.push(text[i]); }
+}
+
+function sequence(mut bytes: Vec<u8>, n: i64) {
+    if (n >= 10) { sequence(bytes, n / 10); }
+    bytes.push((48 + n % 10) as u8);
+}
+
+export function validId(id: str): bool {
+    if (id.len() == 0 || id.len() > 64) { return false; }
+    for (const i of 0..id.len()) {
+        const c = id[i];
+        if (c >= 65 && c <= 90) { continue; }
+        if (c >= 97 && c <= 122) { continue; }
+        if (c >= 48 && c <= 57) { continue; }
+        if (c != 45 && c != 95) { return false; }
+    }
+    return true;
+}
+
+export function validBody(text: str): bool {
+    if (text.len() == 0 || text.len() > 2048) { return false; }
+    for (const i of 0..text.len()) {
+        if (text[i] < 32 || text[i] == 127) { return false; }
+    }
+    return true;
+}
+
+export unsafe function hello(chunk: ptr, seat: str): str {
+    let out = Vec<u8>.new();
+    append(out, "{\"type\":\"hello\",\"seat\":");
+    json.appendQuoted(out, seat);
+    out.push(125);
+    return finish(chunk, out);
+}
+
+export unsafe function request(chunk: ptr, id: str, text: str): str {
+    let out = Vec<u8>.new();
+    append(out, "{\"type\":\"send\",\"id\":");
+    json.appendQuoted(out, id);
+    append(out, ",\"text\":");
+    json.appendQuoted(out, text);
+    out.push(125);
+    return finish(chunk, out);
+}
+
+export unsafe function receipt(chunk: ptr, id: str, seq: i64): str {
+    let out = Vec<u8>.new();
+    append(out, "{\"type\":\"ack\",\"id\":");
+    json.appendQuoted(out, id);
+    append(out, ",\"seq\":");
+    sequence(out, seq);
+    out.push(125);
+    return finish(chunk, out);
+}
+
+export unsafe function message(chunk: ptr, seq: i64, id: str, seat: str, text: str): str {
+    let out = Vec<u8>.new();
+    append(out, "{\"type\":\"message\",\"seq\":");
+    sequence(out, seq);
+    append(out, ",\"id\":");
+    json.appendQuoted(out, id);
+    append(out, ",\"seat\":");
+    json.appendQuoted(out, seat);
+    append(out, ",\"text\":");
+    json.appendQuoted(out, text);
+    out.push(125);
+    return finish(chunk, out);
+}
+
+export unsafe function line(chunk: ptr, seat: str, text: str): str {
+    let out = Vec<u8>.new();
+    append(out, seat);
+    append(out, "    ");
+    append(out, text);
+    return finish(chunk, out);
+}

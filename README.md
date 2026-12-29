@@ -131,7 +131,7 @@ The installer adds `geometry = { path = "../geometry" }` under `[dependencies]` 
 Run `luma install sqlite` in the directory containing your application's `luma.toml`. The full compiler uses Git to look up the default release in the [library catalog](https://github.com/luma-lang/library/tree/main/catalog). To choose a particular version and check the resulting cache, run these commands.
 
 ```sh
-luma install sqlite@0.2.0
+luma install sqlite@0.3.0
 luma install --locked --offline
 ```
 
@@ -139,12 +139,12 @@ You can also install directly from a repository with `luma install --git URL --t
 
 Luma saves the exact commit. Repeat the install command to update it. Commit `luma.toml` and `luma.lock`. On another machine, run `luma install --locked` to fetch the same commits. Keep the project cache (`.luma/`) out of Git. Builds and editor tools use files already on disk.
 
-The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
+The SQLite example requires Linux x86-64 and a system SQLite library. Follow the [native linking instructions](https://github.com/luma-lang/library/tree/1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65/database/sqlite#installation) before running it. See [package installation](docs/ai/parts/modules.md#git-dependencies) and the [library guide](https://luma.mindhas403.dev/learn/libraries/) for details.
 
 ## Projects to try
 
 - [Monitor a worker](examples/healthcheck/README.md) and see how a stalled counter changes a JSON report.
-- [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback. [Connect two windows](examples/chat/live/) through a local WebSocket server.
+- [Build a local chat window](examples/chat/README.md) with GTK 3 on Linux x86-64. Switch channels, type a message and test the send callback. [Connect two windows](examples/chat/live/) through a local WebSocket server and [save messages across restarts](examples/chat/live/#save-messages-across-restarts) with SQLite.
 - [Boot a standalone kernel](examples/mini_os/README.md) in a QEMU window and follow the page allocator and timer interrupt handler.
 
 ## Current status (v0.10.11)

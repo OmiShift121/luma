@@ -6,6 +6,8 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 Luma 0.10.11 keeps package imports separate from native symbols when linking Linux x86-64 programs. [Healthcheck](../../examples/healthcheck/) publishes a local HTTP report and can archive samples in SQLite. The next [Linux service milestone](../../TODO.md#a-linux-service) covers blocked I/O and longer load tests.
 
+The [desktop chat example](../../examples/chat/live/) uses the WebSocket, JSON and SQLite packages. Its optional database mode retries unconfirmed sends by ID and restores the last 100 messages. History pagination and limits for slow receivers are still open.
+
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.

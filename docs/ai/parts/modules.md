@@ -49,6 +49,8 @@ Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A
 
 The full compiler uses Git on `PATH`. Inside a project, run `luma install sqlite` to get the default release or `luma install sqlite@0.2.0` for an exact version. Luma reads `catalog/sqlite.toml` from the main branch of [luma-lang/library](https://github.com/luma-lang/library/tree/main/catalog) and checks the package name and version against the selected library's manifest.
 
+The [chat project](../../../examples/chat/live/luma.toml) shows how to combine three packages from different subdirectories of the same repository. It pins `json@0.2.0`, `sqlite@0.3.0` and `websocket@0.1.0`. JSON uses Luma alone. The application declares the native SQLite, GTK, GLib and libsoup libraries under `[dependencies.native]`.
+
 Catalog names use up to 127 ASCII letters, digits, underscores or hyphens and cannot start with a hyphen. Versions have three decimal components without leading zeros. There are no version ranges.
 
 To use another repository, choose one of `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Tags and branches use separate Git namespaces. Supply a short name such as `v1.0.0` or `release/1.x` using up to 255 ASCII letters, digits, dots, slashes, hyphens or underscores. For `--rev`, give a full 40-character lowercase commit ID. Add `--subdir` for a library below the repository root. This command selects the same source as `sqlite@0.2.0`.
