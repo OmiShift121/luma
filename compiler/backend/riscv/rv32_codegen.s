@@ -1361,9 +1361,23 @@ r32_emit_expr:
 2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; mov esi, R32_A0; call r32_load_var; jmp .Lr32e_ret
 
 .Lr32e_method:
-    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .Lr32e_unsupported
+    mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    mov r14d, HELPER_STR_STARTS
+    cmp ebx, BUILTIN_STR_STARTS; je .Lr32m_affix
+    mov r14d, HELPER_STR_ENDS
+    cmp ebx, BUILTIN_STR_ENDS; je .Lr32m_affix
+    cmp ebx, BUILTIN_STR_LEN; jne .Lr32e_unsupported
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper; jmp .Lr32e_ret
+
+.Lr32m_affix:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
+    call r32_push_a0
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call r32_emit_expr
+    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
+    mov edi, R32_A0; call r32_pop
+    mov edi, r14d; call r32_emit_call_helper
+    jmp .Lr32e_ret
 
 .Lr32e_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
@@ -1645,6 +1659,10 @@ r32_emit_runtime_helpers:
     mov rbx, qword ptr [rip + g_used_helpers]
     lea r12, [rip + g_helper_offs]
 
+    test ebx, HBIT_STR_STARTS | HBIT_STR_ENDS
+    jz 1f
+    call riscv_emit_str_affixes
+1:
     # HELPER_PRINT_STR(a0=cstr)
     bt rbx, HELPER_PRINT_STR; jnc .Lr32h_nl
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_STR * 8], rax

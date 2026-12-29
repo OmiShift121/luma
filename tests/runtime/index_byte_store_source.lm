@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+// A checked destination index says nothing about the other slice.
+function copy(out: u8[], input: readonly u8[], i: i64) {
+    const first = out[i];
+    out[i] = input[i];
+    assert(first == 7);
+}
+
+function main() {
+    let out: u8[2] = [7, 7];
+    const input: u8[1] = [8];
+    copy(out, input, 1);
+}
