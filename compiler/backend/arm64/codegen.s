@@ -1787,16 +1787,11 @@ a64_dce_walk:
 
     cmp ebx, NODE_CALL; jne 1f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    cmp edi, BUILTIN_SYNC_SPAWN; jne 11f
-    # sync.spawn(fn_ident, arg): mark fn_ident's sym!
-    mov rax, qword ptr [r12 + NODE_OFF_A]
-    cmp rax, -1; je 12f
-    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov edi, dword ptr [rax + NODE_OFF_SYM]
-    call a64_dce_mark
-    jmp 12f
+    cmp edi, BUILTIN_SYNC_SPAWN; je 10f
+    cmp edi, BUILTIN_FN_PTR;     jne 11f
+10: mov edi, dword ptr [r12 + NODE_OFF_AUX] # sync.spawn / fnPtr store target fn_idx in NODE_OFF_AUX
 11: call a64_dce_mark
-12: mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
     jmp .Ladw_next
 
 1:  cmp ebx, NODE_CLOSURE; jne 2f
@@ -1804,21 +1799,7 @@ a64_dce_walk:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a64_dce_walk
     jmp .Ladw_next
 
-2:  # Leaf kinds (A/B/C are scalar values, NOT child node indices)
-    cmp ebx, NODE_INT; je .Ladw_next
-    cmp ebx, NODE_STR; je .Ladw_next
-    cmp ebx, NODE_BOOL; je .Ladw_next
-    cmp ebx, NODE_FLOAT; je .Ladw_next
-    cmp ebx, NODE_NULL; je .Ladw_next
-    cmp ebx, NODE_IDENT; je .Ladw_next
-    cmp ebx, NODE_LEN; je .Ladw_next
-    cmp ebx, NODE_OPT_UNWRAP; je .Ladw_next
-    cmp ebx, NODE_BREAK; je .Ladw_next
-    cmp ebx, NODE_CONTINUE; je .Ladw_next
-    cmp ebx, NODE_PARAM; je .Ladw_next
-    cmp ebx, NODE_DIRECTIVE; je .Ladw_next
-
-    # Single-child A only
+2:  # Single-child A only
     cmp ebx, NODE_ARRAY_LIT; je .Ladw_a
     cmp ebx, NODE_CAST; je .Ladw_a
     cmp ebx, NODE_UNARY; je .Ladw_a
@@ -1837,7 +1818,7 @@ a64_dce_walk:
     cmp ebx, NODE_ASSIGN; je .Ladw_a
     cmp ebx, NODE_LET; je .Ladw_a
 
-    # Two-child A + B
+    # Two-child A + B (including NODE_CALL_IND where C is fn_ty, NOT a node!)
     cmp ebx, NODE_BINARY; je .Ladw_ab
     cmp ebx, NODE_WHILE; je .Ladw_ab
     cmp ebx, NODE_TRY; je .Ladw_ab
@@ -1845,15 +1826,29 @@ a64_dce_walk:
     cmp ebx, NODE_INDEX_ASSIGN; je .Ladw_ab
     cmp ebx, NODE_FIELD_ASSIGN; je .Ladw_ab
     cmp ebx, NODE_METHOD; je .Ladw_ab
+    cmp ebx, NODE_CALL_IND; je .Ladw_ab
 
     # A + C (NODE_FOR_EACH)
-    cmp ebx, NODE_FOR_EACH; jne .Ladw_abc
+    cmp ebx, NODE_FOR_EACH; jne 3f
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call a64_dce_walk
     jmp .Ladw_next
 
+3:  # Three-child A + B + C (explicit whitelist only)
+    cmp ebx, NODE_IF; je .Ladw_abc
+    cmp ebx, NODE_FOR_RANGE; je .Ladw_abc
+    cmp ebx, NODE_SWITCH; je .Ladw_abc
+    cmp ebx, NODE_CASE; je .Ladw_abc
+
+    # Four-child A + B + C + D (NODE_FOR: init, cond, step, body)
+    cmp ebx, NODE_FOR; jne .Ladw_next
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call a64_dce_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_C]; call a64_dce_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_D]; call a64_dce_walk
+    jmp .Ladw_next
+
 .Ladw_abc:
-    # Three-child A + B + C (IF, FOR, FOR_RANGE, SWITCH, CASE)
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a64_dce_walk
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call a64_dce_walk
