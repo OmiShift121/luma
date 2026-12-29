@@ -4,12 +4,21 @@ import { decimal } from "../healthcheck/src/rules";
 import * as net from "net";
 import * as os from "os";
 
-function matches(data: readonly u8[], start: i64, end: i64, text: str, fold: bool): bool {
+function matchesIgnoreCase(data: readonly u8[], start: i64, end: i64, text: str): bool {
     if (end - start != text.len()) { return false; }
     for (const i of 0..text.len()) {
         let c = data[start + i] as i64;
-        if (fold && c >= 65 && c <= 90) { c += 32; }
+        if (c >= 65 && c <= 90) { c += 32; }
         if (c != (text[i] as i64)) { return false; }
+    }
+    return true;
+}
+
+function startsWith(data: readonly u8[], start: i64, end: i64, text: str): bool {
+    const n = text.len();
+    if (end - start < n) { return false; }
+    for (const i of 0..n) {
+        if (data[start + i] != text[i]) { return false; }
     }
     return true;
 }
@@ -29,54 +38,53 @@ function parse(data: readonly u8[], start: i64, end: i64, persistent: bool): Act
     let pos = start;
     let host = false;
     let connection = 0;
+    const health = "GET /health HTTP/1.1\r\n";
+    const root = "GET / HTTP/1.1\r\n";
+    if (startsWith(data, pos, end, health)) {
+        pos += health.len();
+    } else if (startsWith(data, pos, end, root)) {
+        pos += root.len();
+    } else { return Action.Bad; }
+
     while (pos < end - 2) {
-        let stop = pos;
-        while (stop < end && data[stop] != 13) {
-            if (data[stop] < 32 || data[stop] > 126) { return Action.Bad; }
+        let colon = pos;
+        while (colon < end) {
+            const c = data[colon];
+            if (c == 58) { break; }
+            // Setting bit 5 folds ASCII letters into a single range.
+            const lower = (c as i64) | 32;
+            if (!(lower >= 97 && lower <= 122) && c != 45
+            && !(c >= 48 && c <= 57)) { return Action.Bad; }
+            colon += 1;
+        }
+        if (colon == pos || colon == end) { return Action.Bad; }
+        let value = colon + 1;
+        while (value < end && data[value] == 32) { value += 1; }
+        let stop = value;
+        while (stop < end) {
+            const c = data[stop];
+            if (c == 13) { break; }
+            if (c < 32 || c > 126) { return Action.Bad; }
             stop += 1;
         }
         if (stop + 1 >= end || data[stop + 1] != 10) { return Action.Bad; }
-        if (pos == start) {
-            if (!matches(data, pos, stop, "GET /health HTTP/1.1", false)
-            && !matches(data, pos, stop, "GET / HTTP/1.1", false)) { return Action.Bad; }
-        } else {
-            let colon = pos;
-            while (colon < stop && data[colon] != 58) {
-                const c = data[colon];
-                if (c != 45 && !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90)
-                && !(c >= 97 && c <= 122)) { return Action.Bad; }
-                colon += 1;
-            }
-            if (colon == pos || colon == stop) { return Action.Bad; }
-            let value = colon + 1;
-            while (value < stop && data[value] == 32) { value += 1; }
-            if (matches(data, pos, colon, "host", true)) {
-                if (host || value == stop) { return Action.Bad; }
-                host = true;
-            } else if (matches(data, pos, colon, "connection", true)) {
-                if (connection != 0) { return Action.Bad; }
-                if (matches(data, value, stop, "keep-alive", true)) { connection = 2; }
-                else if (matches(data, value, stop, "close", true)) { connection = 1; }
-                else { return Action.Bad; }
-            } else if (matches(data, pos, colon, "content-length", true)
-            || matches(data, pos, colon, "transfer-encoding", true)) { return Action.Bad; }
-        }
+        const nameLen = colon - pos;
+        // Fold the four ASCII letters of "host" in one word.
+        if (nameLen == 4 && (net.readU32BE(data, pos) | 0x20202020) == 0x686f7374) {
+            if (host || value == stop) { return Action.Bad; }
+            host = true;
+        } else if (nameLen == 10 && matchesIgnoreCase(data, pos, colon, "connection")) {
+            if (connection != 0) { return Action.Bad; }
+            if (matchesIgnoreCase(data, value, stop, "keep-alive")) { connection = 2; }
+            else if (matchesIgnoreCase(data, value, stop, "close")) { connection = 1; }
+            else { return Action.Bad; }
+        } else if ((nameLen == 14 && matchesIgnoreCase(data, pos, colon, "content-length"))
+        || (nameLen == 17 && matchesIgnoreCase(data, pos, colon, "transfer-encoding"))) { return Action.Bad; }
         pos = stop + 2;
     }
     if (!host || pos != end - 2) { return Action.Bad; }
     if (connection == 2 || (persistent && connection == 0)) { return Action.Keep; }
     return Action.Close;
-}
-
-// Look for the first CRLF CRLF, including a delimiter split across reads.
-function headerEnd(data: readonly u8[], start: i64, end: i64): i64 {
-    let pos = start + 3;
-    while (pos < end) {
-        if (data[pos] == 10 && data[pos - 1] == 13 && data[pos - 2] == 10
-        && data[pos - 3] == 13) { return pos + 1; }
-        pos += 1;
-    }
-    return 0;
 }
 
 // Read once. A complete header in the first chunk needs no per-client copy.
@@ -87,7 +95,7 @@ function receive(fd: i64, data: u8[], used: i64[]): Action {
     if (n <= 0) { return Action.Drop; }
     const old = used[fd];
     if (old == 0) {
-        const end = headerEnd(chunk, 0, n);
+        const end = net.findHeaderEnd(chunk, 0, n);
         if (end == n) { return parse(chunk, 0, n, false); }
         if (end != 0) { return Action.Bad; }
     }
@@ -98,7 +106,7 @@ function receive(fd: i64, data: u8[], used: i64[]): Action {
     if (old > 0) {
         let start = base;
         if (old > 3) { start += old - 3; }
-        const end = headerEnd(data, start, base + size);
+        const end = net.findHeaderEnd(data, start, base + size);
         if (end != 0) {
             if (end != base + old + n) { return Action.Bad; }
             return parse(data, base, end, false);
@@ -140,7 +148,13 @@ function equivalent(data: readonly u8[], span: Span, chunk: readonly u8[], pos: 
     const end = span.end;
     const offset = pos - prior;
     let valueEnd = prior;
-    for (const i of prior..end) {
+    // The caller checked that a whole span fits. Skip equal words,
+    // then apply the same field checks starting at the first differing word.
+    let first = prior;
+    while (first + 8 <= end && net.readU64BE(data, first) == net.readU64BE(chunk, first + offset)) {
+        first += 8;
+    }
+    for (const i of first..end) {
         const next = chunk[i + offset];
         if (data[i] == next) { continue; }
         if (next < 33 || next > 126 || data[i] < 32) { return false; }
@@ -153,7 +167,7 @@ function equivalent(data: readonly u8[], span: Span, chunk: readonly u8[], pos: 
         let colon = line;
         while (colon < i && data[colon] != 58) { colon += 1; }
         if (colon == i) { return false; }
-        if (matches(data, line, colon, "connection", true)) { return false; }
+        if (matchesIgnoreCase(data, line, colon, "connection")) { return false; }
         valueEnd = i + 1;
         while (valueEnd < end && data[valueEnd] != 13) { valueEnd += 1; }
     }
@@ -168,6 +182,9 @@ function receiveBatch(fd: i64, data: u8[], mut state: Reader, replies: Vec<str>)
     const base = fd * 2048;
     let pos = 0;
     let pending = 0;
+    // After three distinct parses in one read, stop probing the two
+    // saved spans. The next read starts with a fresh comparison budget.
+    let parsed = 0;
     // Keep at most two distinct validated spans in this read. Neither
     // reference survives a receive, even when a client stays connected.
     let recent = Span { start: 0, end: 0 };
@@ -200,16 +217,16 @@ function receiveBatch(fd: i64, data: u8[], mut state: Reader, replies: Vec<str>)
                     break;
                 }
             }
-        } else if (recent.end > 0 && pos + (recent.end - recent.start) <= n
+        } else if (parsed < 3 && recent.end > 0 && pos + (recent.end - recent.start) <= n
         && equivalent(chunk, recent, chunk, pos)) {
             action = Action.Keep;
             pos += recent.end - recent.start;
-        } else if (older.end > 0 && pos + (older.end - older.start) <= n
+        } else if (parsed < 3 && older.end > 0 && pos + (older.end - older.start) <= n
         && equivalent(chunk, older, chunk, pos)) {
             action = Action.Keep;
             pos += older.end - older.start;
         } else {
-            const end = headerEnd(chunk, pos, n);
+            const end = net.findHeaderEnd(chunk, pos, n);
             if (end == 0) {
                 old = n - pos;
                 if (old >= 2048) { result = Action.Large; break; }
@@ -217,6 +234,7 @@ function receiveBatch(fd: i64, data: u8[], mut state: Reader, replies: Vec<str>)
                 pos = n;
             } else {
                 if (end - pos > 2048) { result = Action.Large; break; }
+                parsed += 1;
                 action = parse(chunk, pos, end, true);
                 older = recent;
                 recent = Span { start: pos, end: end };

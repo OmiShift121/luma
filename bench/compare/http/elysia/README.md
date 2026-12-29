@@ -53,7 +53,9 @@ leave it at `all` to run all four.
 
 Luma checks each candidate against up to two validated GETs from the same
 connection. This can help when a client polls two routes. Moving the end
-of the Host line in `fields` forces a fresh parse on every request.
+of the Host line in `fields` forces a fresh parse on every request. After
+three full parses in one read, the current epoll example skips further
+comparisons for the rest of that read.
 The Luma example accepts a small HTTP subset. Elysia uses static
 `Response` objects. Bun adds Date and ETag, while Luma sends an explicit
 keep-alive header. In these runs the complete replies were 146 bytes
