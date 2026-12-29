@@ -2604,8 +2604,16 @@ PY
     fi
 fi
 
-# Overwrite every caller-saved register used by the x86-64 allocator.
 if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
+    if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/str_len.lm" -o "$TMP/str_len.o" >/dev/null &&
+       cc -O3 "$ROOT/tests/ffi/str_len.c" "$TMP/str_len.o" -o "$TMP/str_len" &&
+       timeout 15 "$TMP/str_len"; then
+        ok "str.len() stops at the first NUL before a guard page at every alignment"
+    else
+        fail "str.len() with a guard page"
+    fi
+
+    # Overwrite every caller-saved register used by the x86-64 allocator.
     if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/pressure.lm" -o "$TMP/pressure.o" >/dev/null &&
        cc -O3 "$ROOT/tests/ffi/pressure.c" "$TMP/pressure.o" -o "$TMP/pressure" &&
        timeout 15 "$TMP/pressure"; then
