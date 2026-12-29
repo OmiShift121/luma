@@ -8,6 +8,19 @@ make
 bash tests/cli/libc-images/run.sh "$PWD/build/luma"
 ```
 
+To also check a downloaded Linux x86-64 release, pass the verified
+executable as the second argument.
+
+```sh
+bash tests/cli/libc-images/run.sh "$PWD/build/luma" /path/to/luma-linux-x86_64
+```
+
+The release must build a standalone program that prints `42` in each
+bare image. Building the C example with `-lc` must fail until `cc` and
+the development packages are available. Then it must print `6` using
+the distribution's native loader. This check works with v0.10.11,
+which predates `--libc`.
+
 The script downloads two official images pinned by digest. It extracts
 each root filesystem separately, verifies that missing linkers cause
 the build to fail, then downloads the distribution's current compiler
@@ -20,7 +33,7 @@ directory on exit. Network access is required.
 | Debian 13 slim | glibc and musl, each dynamic and static | glibc-only object linked against musl |
 | Alpine 3.23 | musl, dynamic and static | glibc link, glibc-only object linked against musl |
 
-Each executable calls C `strlen` and must print `6`. The test checks the
+Each native executable calls C `strlen` and must print `6`. The test checks the
 interpreter path on dynamic outputs and verifies that static executables
 have no interpreter. It builds a small object on Debian that references
 `gnu_get_libc_version`. Both musl toolchains must diagnose that missing
