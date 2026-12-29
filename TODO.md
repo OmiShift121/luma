@@ -34,7 +34,7 @@ The three tests should pass and the last command should print `valid config, 4 c
 - [x] Reclaim temporary strings in eligible nested loops and helper calls. [Lifetime tests](tests/run/str_reclaim.lm) cover strings returned to the caller, captured by closures or stored in structs and collections. Linux runs the tests on x86-64 and on ARM64 under QEMU.
 - [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. The [sync diagnostic](docs/ai/parts/safety.md#sync-handles) covers local immutable aliases. Follow the [C and Rust buffer ownership guide](docs/ai/parts/ffi.md#who-releases-a-native-buffer) for native calls.
 - [ ] Test per-thread arenas. [Request lifetime tests](tests/sync/request_lifetime.py) already cover retained responses, concurrent clients, cancellation, worker shutdown, allocation failure and process memory limits. The string arena is still shared.
-- [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks.
+- [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks. [Sample running Linux processes](tools/memory/) for RSS, peak RSS, file descriptors and threads.
 
 ## A Linux service
 
@@ -103,9 +103,9 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 When a source change speeds up a Luma program, apply the same technique to C and Rust and tune each implementation. Retain faster alternatives in every language. For compiler changes, measure the same Luma source before and after the change.
 
-- [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. Save the fastest correct builds for each workload and repeat on fresh inputs.
+- [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. The [loop study](bench/compare/loops/) covers two seeds and 13 builds. Extend tuned builds and fresh-input repeats to each remaining workload.
 - [x] Port the [adaptive radix sort](bench/compare/sort/) to C and Rust with the same sampling, combined histograms and fallback. Exercise outliers and different sizes alongside the 8-bit and 11-bit variants. The tuned comparisons still show a Luma deficit.
-- [ ] Track end-to-end performance alongside microbenchmarks. Start with log processing, file I/O and an HTTP service that parses requests and reads application data. Publish all results and a reproducible case for each gap. Profile the bottleneck, improve Luma and rerun all three languages.
+- [ ] Track end-to-end performance alongside microbenchmarks. Extend the [log processor](bench/compare/logs/), [file I/O](bench/compare/files/) and [dynamic HTTP](bench/compare/service/) comparisons. Publish all results and a reproducible case for each gap. Profile the bottleneck, improve Luma and rerun all three languages.
 - [x] [Compare static GETs with Elysia on Bun](bench/compare/http/elysia/). Test eight clients without pipelining, change the Host header, alternate routes and vary field lengths. Record single-worker and multiworker results separately.
 - [x] [Reduce repeated header scans](https://github.com/luma-lang/luma/pull/20) in the epoll example. The `fields` workload varies header lengths on each request. [Tests](tests/net/epoll_http.py) cover malformed and fragmented requests on Linux x86-64 and ARM64.
 - [x] Run [the matched suite](bench/compare/README.md#run-the-matched-suite) with one command. Verify nested loops, integer math, both ASCII orders, fixed and adaptive radix sorts and HTTP with one and eight clients. Keep single-worker and multiworker measurements separate.

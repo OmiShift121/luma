@@ -12,6 +12,13 @@ python3 bench/compare/files/run.py --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
 
+## Results to reproduce
+
+- [Checked loops](loops/) ran faster on both measured seeds than the 12 tested C and Rust builds.
+- [Access logs](logs/) took about 31% less time after the branch optimization. GCC still processed the same logs faster.
+- [Adaptive sorting](sort/) and [matching renderers](render/) still show gaps. Compare the same algorithm in every language.
+- [Dynamic HTTP](service/results.md) checks parsed requests, runtime data and serialized replies over a shared transport. Fixed replies measure a different workload.
+
 ## Run the matched suite
 
 On Linux x86-64 the following command checks nested loops, integer GCD,

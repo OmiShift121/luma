@@ -85,6 +85,7 @@ columns use the fastest build of each compiler in the second study.
 | 123456789 | 10.493 | 7.170 | 5.274 | 6.615 | 6.259 |
 | 422462129 | 10.304 | 7.138 | 5.244 | 6.664 | 6.313 |
 
+[All samples](samples.csv) include both studies and each build.
 The Luma executable shrank from 3,991 to 3,558 bytes. GCC, Clang and
 Rust still finished this workload faster. The two Luma compilers ran
 in separate studies, so their medians are descriptive. The paired

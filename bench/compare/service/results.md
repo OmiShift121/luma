@@ -1,0 +1,103 @@
+# Quote service measurements
+
+On this Linux host, Luma needed more CPU time per quote than the C and
+Rust handlers. With native CPU flags for C and Rust, Clang had the highest
+median throughput at both concurrency levels. Luma trailed Clang by a
+median of 1.62% in paired one-client rounds and 4.96% with eight clients.
+The same C transport serves every handler.
+
+## Reproduce the run
+
+See [the workload and verification rules](README.md). The reference run
+used Linux 7.4.0 on an AMD Ryzen 9 5950X, Python 3.14.11, GCC 16.2.0,
+Clang 23.1.7, rustc 1.100.1 and Luma 0.10.12 from `48cf9a8`.
+Both runs used the same saved Luma executable. Its SHA-256 was
+`c4ace45a6b21a955f7cd1044b31c9718932cd02a85eabf07bcd50df3669192f3`.
+Background system activity was possible. Each build ran ten times
+in each position for each concurrency level.
+
+Run these commands from the repository root with the desired compiler
+in `build/luma`. Adjust CPU IDs for another machine.
+
+```sh
+python3 bench/compare/service/run.py \
+  --cpu 0 --client-cpus 1 2 3 4 5 6 7 15 --rounds 40 --seed 271828 \
+  --requests 16384 --warmup 128 --budget-us 250 --csv service-native.csv
+python3 bench/compare/service/run.py --portable \
+  --cpu 0 --client-cpus 1 2 3 4 5 6 7 15 --rounds 40 --seed 271828 \
+  --requests 16384 --warmup 128 --budget-us 250 --csv service-portable.csv
+```
+
+Each sample includes 16,384 timed replies after 128 warmups per client.
+The server's CPU time and peak resident memory exclude the load generator.
+Tables show medians except for minimum elapsed time and the count of
+rounds over the 250 µs p99 limit. Every timed response passed the byte
+check, including expected 404 replies. Across both profiles, clients
+verified 10,485,760 timed replies.
+
+The portable and native runs also differ in how the shared C transport
+and Rust load generator were compiled. Compare handlers within a profile.
+The results cover the stated flags. They do not establish a maximum
+for any compiler.
+
+## Native C and Rust
+
+[Raw native samples](native.csv)
+
+| Clients | Handler | req/s | Min ms | Median ms | p50 µs | p95 µs | p99 µs | CPU ns/req | Peak KiB | Over budget |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Luma | 67,311 | 229.00 | 243.41 | 14.66 | 15.54 | 18.38 | 6,332 | 2,464 | 0/40 |
+| 1 | GCC | 68,786 | 226.27 | 238.19 | 14.33 | 15.33 | 18.14 | 6,028 | 2,456 | 0/40 |
+| 1 | Clang | 68,837 | 222.89 | 238.01 | 14.31 | 15.19 | 18.16 | 6,029 | 2,460 | 0/40 |
+| 1 | Rust | 68,453 | 225.19 | 239.35 | 14.36 | 15.50 | 18.52 | 6,070 | 2,732 | 0/40 |
+| 8 | Luma | 170,024 | 94.10 | 96.36 | 39.60 | 79.43 | 81.87 | 3,771 | 2,456 | 0/40 |
+| 8 | GCC | 177,064 | 89.77 | 92.53 | 37.77 | 75.59 | 77.89 | 3,520 | 2,476 | 0/40 |
+| 8 | Clang | 178,719 | 89.63 | 91.67 | 37.59 | 75.15 | 77.12 | 3,502 | 2,456 | 0/40 |
+| 8 | Rust | 177,433 | 89.96 | 92.34 | 37.72 | 75.51 | 78.06 | 3,520 | 2,712 | 0/40 |
+
+## Portable C and Rust
+
+[Raw portable samples](portable.csv)
+
+| Clients | Handler | req/s | Min ms | Median ms | p50 µs | p95 µs | p99 µs | CPU ns/req | Peak KiB | Over budget |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Luma | 67,519 | 230.80 | 242.66 | 14.64 | 15.21 | 18.09 | 6,310 | 2,458 | 0/40 |
+| 1 | GCC | 68,554 | 224.90 | 239.00 | 14.44 | 14.95 | 17.78 | 6,085 | 2,462 | 0/40 |
+| 1 | Clang | 68,768 | 219.97 | 238.25 | 14.37 | 15.00 | 17.73 | 6,018 | 2,476 | 0/40 |
+| 1 | Rust | 68,526 | 227.14 | 239.09 | 14.44 | 15.02 | 17.82 | 6,089 | 2,712 | 0/40 |
+| 8 | Luma | 169,068 | 96.21 | 96.91 | 39.94 | 80.05 | 83.66 | 3,805 | 2,462 | 0/40 |
+| 8 | GCC | 176,983 | 91.81 | 92.57 | 38.00 | 76.14 | 79.07 | 3,534 | 2,460 | 0/40 |
+| 8 | Clang | 177,017 | 91.64 | 92.56 | 38.04 | 76.18 | 79.26 | 3,543 | 2,464 | 0/40 |
+| 8 | Rust | 177,173 | 91.94 | 92.47 | 38.04 | 76.20 | 79.09 | 3,547 | 2,724 | 0/40 |
+
+## Paired throughput differences
+
+Each percentage compares Luma with the other handler in the same
+round. Negative values mean Luma processed fewer requests per second.
+All intervals lie below zero in this run. No build exceeded the p99
+budget in any round.
+
+| Profile | Clients | Other handler | Luma ahead | Median difference | 95% interval |
+| --- | ---: | --- | ---: | ---: | --- |
+| native | 1 | GCC | 10/40 | -1.55% | [-2.21%, -0.92%] |
+| native | 1 | Clang | 4/40 | -1.62% | [-2.35%, -1.14%] |
+| native | 1 | Rust | 10/40 | -1.53% | [-2.08%, -1.01%] |
+| native | 8 | GCC | 4/40 | -4.55% | [-4.88%, -3.73%] |
+| native | 8 | Clang | 3/40 | -4.96% | [-5.92%, -4.48%] |
+| native | 8 | Rust | 5/40 | -4.12% | [-5.63%, -3.29%] |
+| portable | 1 | GCC | 4/40 | -1.60% | [-2.31%, -1.33%] |
+| portable | 1 | Clang | 3/40 | -1.97% | [-2.62%, -1.65%] |
+| portable | 1 | Rust | 6/40 | -1.50% | [-1.97%, -1.01%] |
+| portable | 8 | GCC | 4/40 | -4.52% | [-4.69%, -4.27%] |
+| portable | 8 | Clang | 1/40 | -4.51% | [-4.83%, -4.20%] |
+| portable | 8 | Rust | 5/40 | -4.52% | [-4.72%, -4.26%] |
+
+## Where to look next
+
+At eight clients, native Luma used about 269 more server CPU
+nanoseconds per request than native Clang. In the Luma object,
+`take` compares the request prefix one byte at a time and `append`
+copies fixed JSON keys with a checked loop. The C and Rust sources
+use bulk string and slice operations. Profile checked byte-copy
+and comparison code generation before attributing the entire gap to
+those loops. The measured server CPU time includes socket work too.

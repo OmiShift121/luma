@@ -56,3 +56,27 @@ times each column separately with a monotonic clock. It checks every run
 and exits on a mismatch. Short CI runs check correctness. Sub-microsecond
 generator timings include call and clock overhead. Record repeated
 measurements on a quiet host before drawing performance conclusions.
+
+## Measured gaps on x86-64
+
+The [40-round samples](samples.csv) cover both the default run on
+logical CPU 7 and a separate `--native --checked` run on CPU 10. Both
+used an AMD Ryzen 9 5950X, Linux, Luma `639359f`, GCC 16.2, Clang 23.1
+and Rust 1.100.1. Each renderer produced all 1,638,400 expected bytes
+and preserved its guards on every run. The table shows default-build
+medians in milliseconds.
+
+| Workload | Luma | GCC | Clang | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| Per-pixel, 1,024 frames | 30.4179 | 16.3329 | 15.8385 | 4.3382 |
+| Scanlines, 1,024 frames | 0.8194 | 0.6241 | 0.6790 | 0.6760 |
+| Trial division | 1.2232 | 4.2889 | 3.7263 | 3.7120 |
+| Wheel trial division | 1.4663 | 1.2047 | 1.2756 | 1.2717 |
+
+The scanline algorithm improved all four results. The per-pixel gap
+is especially large against Rust. GCC's wheel implementation also
+edged out Luma's best prime count. The final-state generator can skip
+intermediate values. All four jump implementations took about 0.4 µs
+in this run, too short to rank reliably. The renderer study excludes
+LTO and PGO. These are userspace timings. They cannot establish how
+fast a kernel will run under KVM.

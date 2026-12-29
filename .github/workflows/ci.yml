@@ -61,6 +61,7 @@ jobs:
         run: |
           mkdir -p build/comparisons
           python3 bench/compare/run_all.py --only matched -n 2 --http-reqs 500 --clang clang --results build/comparisons
+          python3 bench/compare/service/run.py --smoke
           python3 -B bench/compare/logs/report.py --luma ./build/luma --clang clang --rows 50000 --check
           python3 bench/compare/render/run.py --luma ./build/luma -n 3 --json build/comparisons/render.json
 
@@ -83,6 +84,9 @@ jobs:
         run: |
           python3 examples/healthcheck/build_targets.py --luma ./build/luma
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target linux-arm64 --runner qemu-aarch64
+
+      - name: Measure the Healthcheck processes and open connections
+        run: python3 -B tools/memory/test.py --luma ./build/luma
 
       - name: Install the HTTP template dependency and test its routes
         run: timeout 120s python3 tests/cli/http_template.py ./build/luma --live
