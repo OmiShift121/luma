@@ -1,0 +1,39 @@
+// A direct byte store must preserve its neighbours and read the previous value.
+function reverse(bytes: u8[], lo: i64, hi: i64) {
+    let left = lo;
+    let right = hi;
+    while (left < right) {
+        const a = bytes[left];
+        bytes[left] = bytes[right];
+        bytes[right] = a;
+        left += 1;
+        right -= 1;
+    }
+}
+
+function writeByte(bytes: u8[], i: i64, x: i64) {
+    bytes[i] = (x + 1) as u8;
+    bytes[i] = ((bytes[i] as i64) ^ 128) as u8;
+}
+
+function nextByte(counter: i64[]): u8 {
+    counter[0] += 1;
+    return 254;
+}
+
+function viaCall(bytes: u8[], i: i64, counter: i64[]) {
+    bytes[i] = nextByte(counter);
+}
+
+function main() {
+    let bytes: u8[6] = [9, 0, 1, 128, 255, 7];
+    reverse(bytes, 1, 4);
+    assert(bytes[0] == 9 && bytes[1] == 255 && bytes[2] == 128);
+    assert(bytes[3] == 1 && bytes[4] == 0 && bytes[5] == 7);
+    writeByte(bytes, 4, 254);
+    assert(bytes[3] == 1 && bytes[4] == 127 && bytes[5] == 7);
+    let counter = [0];
+    viaCall(bytes, 5, counter);
+    assert(bytes[5] == 254 && counter[0] == 1);
+    println("ok");
+}

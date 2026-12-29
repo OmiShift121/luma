@@ -1,0 +1,15 @@
+// expect-error: index out of bounds (index 1, length 1)
+// expect-release: index out of bounds (index 1, length 1)
+// Check the destination before evaluating the source, after reassigning i.
+function copy(bytes: u8[], swap: bool, start: i64, next: i64, source: i64) {
+    let i = start;
+    const first = bytes[i];
+    if (swap) { i = next; }
+    bytes[i] = bytes[source];
+    assert(first == 7);
+}
+
+function main() {
+    let bytes: u8[1] = [7];
+    copy(bytes, true, 0, 1, 2);
+}
