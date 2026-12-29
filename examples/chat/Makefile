@@ -1,5 +1,5 @@
 LUMA ?= ../../build/luma
-GTK_LIBS ?= $(shell pkg-config --libs gtk+-3.0)
+GTK_LIBS ?= $(shell pkg-config --libs gtk+-3.0 atk)
 BUILD ?= build
 PREFIX ?= /usr/local
 BINDIR = $(DESTDIR)$(PREFIX)/bin

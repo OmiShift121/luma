@@ -27,7 +27,7 @@ def prepare(work, projects):
     # Keep learners' copies independent of the checkout, including its cached builds.
     for project, paths in {
         "healthcheck": ("src", "luma.toml", "sample.conf", "tests/basic.lm"),
-        "chat": ("main.lm", "Makefile"),
+        "chat": ("main.lm", "Makefile", "live/src/search.lm"),
         "mini_os": ("src", "boot.s", "image.ld", "boot_test.py", "Makefile"),
     }.items():
         for name in paths:
