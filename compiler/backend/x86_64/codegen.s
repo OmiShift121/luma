@@ -14387,11 +14387,24 @@ x86_64_codegen:
     call emit_bytes
 223:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EQ_BYTES
-    jz 23f
+    jz 224f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_NET_EQ_BYTES * 8], rax
     lea rdi, [rip + .Lrt_net_eqb_start]
     mov esi, .Lrt_net_eqb_end - .Lrt_net_eqb_start
+    call emit_bytes
+224:
+    test qword ptr [rip + g_used_helpers2], HBIT2_NET_UDP_BATCH
+    jz 23f
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_NET_UDP_BATCH * 8], rax
+    lea rdi, [rip + .Lrt_net_ubatch_lin_start]
+    mov esi, .Lrt_net_ubatch_lin_end - .Lrt_net_ubatch_lin_start
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 225f
+    lea rdi, [rip + .Lrt_net_ubatch_mac_start]
+    mov esi, .Lrt_net_ubatch_mac_end - .Lrt_net_ubatch_mac_start
+225:
     call emit_bytes
 23:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
@@ -22165,6 +22178,8 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lcc_net_find_hdr
     cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lcc_net_udp_recv_from
     cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lcc_net_udp_send_bytes
+    cmp ebx, BUILTIN_NET_UDP_RECV_BATCH; je .Lcc_net_udp_recv_batch
+    cmp ebx, BUILTIN_NET_UDP_SEND_BATCH; je .Lcc_net_udp_send_batch
     cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lcc_net_read_u32be
     cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lcc_net_write_u32be
     cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lcc_net_read_u64be
@@ -23748,6 +23763,54 @@ cg_known_binding_len:
     lea rdi, [rip + .Lmac_usb]
     mov esi, .Lmac_usb_end - .Lmac_usb
 2:  call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_net_udp_recv_batch:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push fd
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push bufs_ptr, bufs_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push peers_ptr, peers_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push lens_ptr, lens_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr                       # rax = stride
+    lea rdi, [rip + .Lx64_urb_pre]
+    mov esi, .Lx64_urb_pre_end - .Lx64_urb_pre
+    call emit_bytes
+    mov edi, HELPER_NET_UDP_BATCH; mov esi, HBIT2_NET_UDP_BATCH; call emit_call_helper2
+    jmp .Lce_ret
+
+.Lcc_net_udp_send_batch:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push fd
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push bufs_ptr, bufs_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push peers_ptr, peers_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call .Lcc_push_u8buf      # push lens_ptr, lens_cap
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push req_count
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr                       # rax = stride
+    lea rdi, [rip + .Lx64_usb_pre]
+    mov esi, .Lx64_usb_pre_end - .Lx64_usb_pre
+    call emit_bytes
+    mov edi, HELPER_NET_UDP_BATCH; mov esi, HBIT2_NET_UDP_BATCH; call emit_call_helper2
     jmp .Lce_ret
 
 .Lcc_net_read_u32be:
@@ -29449,6 +29512,227 @@ win64_split_args:
 8:  mov eax, 1
 9:  ret
 .Lrt_net_eqb_end:
+
+# Inline call-site clampers for x86_64 udpRecvBatch / udpSendBatch -> (rdi=fd|flag, rsi=bufs, rdx=peers, rcx=lens, r8=cnt, r9=stride)
+.Lx64_urb_pre:
+    mov r9, rax                             # r9 = stride
+    pop r8                                  # r8 = lens_cap
+    pop rcx                                 # rcx = lens_ptr
+    pop r10                                 # r10 = peers_cap
+    pop rdx                                 # rdx = peers_ptr
+    pop rax                                 # rax = bufs_cap
+    pop rsi                                 # rsi = bufs_ptr
+    pop rdi                                 # rdi = fd
+    test r9, r9
+    jle 1f
+    push rdx
+    xor edx, edx
+    div r9                                  # rax = bufs_cap / stride
+    pop rdx
+    cmp r8, rax
+    cmova r8, rax
+    shr r10, 4
+    cmp r8, r10
+    cmova r8, r10
+    mov eax, 32
+    cmp r8, rax
+    cmova r8, rax
+    jmp 2f
+1:  xor r8d, r8d
+2:
+.Lx64_urb_pre_end:
+
+.Lx64_usb_pre:
+    mov r9, rax                             # r9 = stride
+    pop r11                                 # r11 = req_count
+    pop r8                                  # r8 = lens_cap
+    pop rcx                                 # rcx = lens_ptr
+    pop r10                                 # r10 = peers_cap
+    pop rdx                                 # rdx = peers_ptr
+    pop rax                                 # rax = bufs_cap
+    pop rsi                                 # rsi = bufs_ptr
+    pop rdi                                 # rdi = fd
+    test r9, r9
+    jle 1f
+    test r11, r11
+    jle 1f
+    cmp r8, r11
+    cmova r8, r11
+    push rdx
+    xor edx, edx
+    div r9
+    pop rdx
+    cmp r8, rax
+    cmova r8, rax
+    shr r10, 4
+    cmp r8, r10
+    cmova r8, r10
+    mov eax, 32
+    cmp r8, rax
+    cmova r8, rax
+    mov rax, 0x100000000
+    or rdi, rax
+    jmp 2f
+1:  xor r8d, r8d
+2:
+.Lx64_usb_pre_end:
+
+# Linux x86_64 Batch UDP Helper: recvmmsg (299) / sendmmsg (307)
+.Lrt_net_ubatch_lin_start:
+    test r8, r8
+    jle 90f
+    mov eax, edi
+    test eax, eax
+    js 91f
+    push rbx; push rbp; push r12; push r13; push r14; push r15
+    sub rsp, 2568                           # 2048B mmsghdr[32] + 512B iovec[32] + align
+    mov r12, rdi                            # fd | (isSend << 32)
+    mov r13, rsi                            # bufs_ptr
+    mov r14, rdx                            # peers_ptr
+    mov r15, rcx                            # lens_ptr
+    mov rbx, r8                             # count
+    mov rbp, r9                             # stride
+    xor ecx, ecx                            # i = 0
+10: cmp rcx, rbx
+    jae 20f
+    mov rax, rcx; shl rax, 6; lea rdx, [rsp + rax]        # &msgs[i] (64B)
+    mov rax, rcx; shl rax, 4; lea r8, [rsp + 2048 + rax]  # &iovs[i]
+    lea r9, [r14 + rax]                                   # &peers[i*16]
+    mov rax, rcx; imul rax, rbp; add rax, r13             # &bufs[i*stride]
+    mov qword ptr [r8], rax
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 11f
+    mov qword ptr [r8 + 8], rbp
+    jmp 12f
+11: mov rax, qword ptr [r15 + rcx * 8]
+    test rax, rax
+    jns 111f
+    xor eax, eax
+111: cmp rax, rbp
+    cmova rax, rbp
+    mov qword ptr [r8 + 8], rax
+12: mov qword ptr [rdx], r9
+    mov qword ptr [rdx + 8], 16
+    mov qword ptr [rdx + 16], r8
+    mov qword ptr [rdx + 24], 1
+    mov qword ptr [rdx + 32], 0
+    mov qword ptr [rdx + 40], 0
+    mov qword ptr [rdx + 48], 0
+    mov qword ptr [rdx + 56], 0
+    inc rcx
+    jmp 10b
+20: mov edi, r12d
+    mov rsi, rsp
+    mov rdx, rbx
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 30f
+    mov r10d, 0x40                          # MSG_DONTWAIT
+    xor r8d, r8d                            # timeout = NULL
+    mov eax, 299                            # SYS_recvmmsg
+    syscall
+    test rax, rax
+    jle 40f
+    xor ecx, ecx
+21: cmp rcx, rax
+    jae 40f
+    mov rdx, rcx; shl rdx, 6
+    mov r8d, dword ptr [rsp + rdx + 56]
+    mov qword ptr [r15 + rcx * 8], r8
+    inc rcx
+    jmp 21b
+30: mov r10d, 0x4000                        # MSG_NOSIGNAL
+    mov eax, 307                            # SYS_sendmmsg
+    syscall
+40: add rsp, 2568
+    pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx
+    ret
+90: xor eax, eax
+    ret
+91: mov rax, -1
+    ret
+.Lrt_net_ubatch_lin_end:
+
+# macOS x86_64 Batch UDP Helper: recvmsg_x (0x20001E0) / sendmsg_x (0x20001E1)
+.Lrt_net_ubatch_mac_start:
+    test r8, r8
+    jle 90f
+    mov eax, edi
+    test eax, eax
+    js 91f
+    push rbx; push rbp; push r12; push r13; push r14; push r15
+    sub rsp, 2568
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    mov rbp, r9
+    xor ecx, ecx
+10: cmp rcx, rbx
+    jae 20f
+    imul rdx, rcx, 56; add rdx, rsp
+    mov rax, rcx; shl rax, 4; lea r8, [rsp + 2048 + rax]
+    lea r9, [r14 + rax]
+    mov rax, rcx; imul rax, rbp; add rax, r13
+    mov qword ptr [r8], rax
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 11f
+    mov qword ptr [r8 + 8], rbp
+    jmp 12f
+11: mov rax, qword ptr [r15 + rcx * 8]
+    test rax, rax
+    jns 111f
+    xor eax, eax
+111: cmp rax, rbp
+    cmova rax, rbp
+    mov qword ptr [r8 + 8], rax
+12: mov qword ptr [rdx], r9
+    mov qword ptr [rdx + 8], 16
+    mov qword ptr [rdx + 16], r8
+    mov qword ptr [rdx + 24], 1
+    mov qword ptr [rdx + 32], 0
+    mov qword ptr [rdx + 40], 0
+    mov qword ptr [rdx + 48], 0
+    inc rcx
+    jmp 10b
+20: mov edi, r12d
+    mov rsi, rsp
+    mov rdx, rbx
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 30f
+    mov r10d, 0x80                          # Darwin MSG_DONTWAIT
+    mov eax, 0x20001E0                      # SYS_recvmsg_x
+    syscall
+    jnc 205f
+    neg rax
+    jmp 40f
+205: test rax, rax
+    jle 40f
+    xor ecx, ecx
+21: cmp rcx, rax
+    jae 40f
+    imul rdx, rcx, 56
+    mov r8, qword ptr [rsp + rdx + 48]
+    mov qword ptr [r15 + rcx * 8], r8
+    inc rcx
+    jmp 21b
+30: xor r10d, r10d
+    mov eax, 0x20001E1                      # SYS_sendmsg_x
+    syscall
+    jnc 40f
+    neg rax
+40: add rsp, 2568
+    pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx
+    ret
+90: xor eax, eax
+    ret
+91: mov rax, -1
+    ret
+.Lrt_net_ubatch_mac_end:
 
 # --- Linux x86_64 Zero-Libc Concurrency Helper ("sync": Threads, Atomics, Futex Mutex, Bounded MPMC Channel) ---
 # HELPER_SYNC_OP(edi=op, rsi=a1, rdx=a2, rcx=a3) -> rax

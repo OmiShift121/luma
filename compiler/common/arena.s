@@ -88,6 +88,8 @@ g_cpu_count:    .quad 0
 g_release:      .quad 0
 .global g_no_ovf_checks
 g_no_ovf_checks: .quad 0
+.global g_no_bounds_checks
+g_no_bounds_checks: .quad 0
 .global g_tcp_spin
 g_tcp_spin:     .quad 0     # Linux x86-64: probe count before a blocking TCP read (-1 for auto)
 .global g_used_helpers

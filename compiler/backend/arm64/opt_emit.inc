@@ -1989,7 +1989,7 @@ a64_emit_branch_false:
     cmp eax, TY_F32;  je .Labf_fb
     cmp eax, TY_F64;  je .Labf_f64
 
-    # Integer comparison: try fast reg/imm cmp
+    # Integer comparison: try fast reg/imm cmp (both <=4095 inline AND >4095 direct x1, ZERO stack push!)
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_try_ireg; mov r15d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -1997,7 +1997,7 @@ a64_emit_branch_false:
     jne .Labf_int_reg
     mov rcx, qword ptr [rax + NODE_OFF_A]
     cmp rcx, 4095
-    ja .Labf_int_reg
+    ja .Labf_int_bigimm
     cmp r15d, 0; jge 1f
     push rcx
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
@@ -2007,6 +2007,17 @@ a64_emit_branch_false:
     shl r15d, 5
     or edi, r15d
     or edi, 0xF100001F                      # cmp xA, #imm12
+    call a64_emit32
+    jmp .Labf_int_bcond
+.Labf_int_bigimm:
+    cmp r15d, 0; jge 11f
+    push rcx
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    pop rcx
+    xor r15d, r15d
+11: mov edi, 1; mov rsi, rcx; call a64_mov_imm64 # x1 = big imm (0 stack pushes!)
+    shl r15d, 5
+    mov edi, 0xEB01001F; or edi, r15d       # cmp xA, x1
     call a64_emit32
     jmp .Labf_int_bcond
 

@@ -5243,6 +5243,8 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lsbn_find_hdr
     cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lsbn_udp_recv_from
     cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lsbn_udp_send_bytes
+    cmp ebx, BUILTIN_NET_UDP_RECV_BATCH; je .Lsbn_udp_recv_batch
+    cmp ebx, BUILTIN_NET_UDP_SEND_BATCH; je .Lsbn_udp_send_batch
     cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lsbn_read_u32be
     cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lsbn_write_u32be
     cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lsbn_read_u32be
@@ -5546,6 +5548,83 @@ sema_cache_loop_len:
     cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
     cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
 2:  mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.udpRecvBatch(fd: i64, bufs: u8[], peers: u8[], lens: i64[], stride: i64): i64
+.Lsbn_udp_recv_batch:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 5; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_I64; je 3f
+    cmp ecx, TY_ARRAY_BASE + TY_I64; je 3f
+    cmp ecx, TY_VEC_BASE + TY_I64; jne .Lsbn_tyerr
+3:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# net.udpSendBatch(fd: i64, bufs: readonly u8[], peers: readonly u8[], lens: readonly i64[], count: i64, stride: i64): i64
+.Lsbn_udp_send_batch:
+    call .Lsbf_check_hosted
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 6; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 2f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_I64; je 3f
+    cmp ecx, TY_MSLICE_BASE + TY_I64; je 3f
+    cmp ecx, TY_ARRAY_BASE + TY_I64; je 3f
+    cmp ecx, TY_VEC_BASE + TY_I64; jne .Lsbn_tyerr
+3:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
     jmp .Lse_ret
 
 # net.readU32BE(buf: readonly u8[], off: i64): i64
@@ -10212,6 +10291,8 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Lbi_net_ur:        .asciz "udpRecv"
 .Lbi_net_urf:       .asciz "udpRecvFrom"
 .Lbi_net_usb:       .asciz "udpSendToBytes"
+.Lbi_net_urb:       .asciz "udpRecvBatch"
+.Lbi_net_usb2:      .asciz "udpSendBatch"
 .Lbi_net_rvb:       .asciz "recvBytes"
 .Lbi_net_wait:      .asciz "waitReadable"
 .Lbi_mem_read:      .asciz "memRead"
@@ -10259,6 +10340,8 @@ SEC_RELRO
     .quad .Lbi_net_ur;       .long BUILTIN_NET_UDP_RECV,   0
     .quad .Lbi_net_urf;      .long BUILTIN_NET_UDP_RECV_FROM, 0
     .quad .Lbi_net_usb;      .long BUILTIN_NET_UDP_SEND_BYTES, 0
+    .quad .Lbi_net_urb;      .long BUILTIN_NET_UDP_RECV_BATCH, 0
+    .quad .Lbi_net_usb2;     .long BUILTIN_NET_UDP_SEND_BATCH, 0
     .quad .Lbi_net_wait;     .long BUILTIN_NET_WAIT,       0
     .quad .Lbi_net_snb;      .long BUILTIN_NET_SET_NONBLOCK, 0
     .quad .Lbi_net_epc;      .long BUILTIN_NET_EPOLL_CREATE, 0
