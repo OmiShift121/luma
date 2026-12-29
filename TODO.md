@@ -79,7 +79,7 @@ The command names and flags in these tasks are proposals. Check [the CLI referen
 - [x] [Cross-build Healthcheck](examples/healthcheck/README.md#cross-build-the-command) into separate directories for six 64-bit Linux, Windows and macOS targets. Check executable headers separately from runtime tests.
 - [ ] Generalize multi-target builds in the compiler and list target capabilities. Test Windows ARM64 execution. Bring Healthcheck to the six smaller backends, starting with `startsWith` and `fs.isFile`.
 - [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. Provide an optional tool for generating reviewable C header bindings.
-- [ ] Bring threads, synchronization and portable network polling to macOS and Windows. Test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track full compiler support separately from the self-hosted subset.
+- [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
 - [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.
 - [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
 - [ ] Try `luma targets list`, `luma build --all-targets` and `luma package` on the service and client. Support a project target list, explicit toolchain downloads and `--libc` selection independent of `--static`. Install the resulting packages on clean machines and verify that missing native dependencies produce useful errors.
@@ -90,7 +90,7 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 - [x] Publish [WebSocket 0.1.0](https://github.com/luma-lang/library/tree/e142f500edae9f49f1f0f0dae68c16903830435d/network/websocket) with a loopback listener and a TLS client. Test certificate trust, fragmented messages, malformed input and text limits.
 - [x] Publish [JSON 0.2.0](https://github.com/luma-lang/library/tree/e4ade825583187cc38477a3aa58921419c2c8893/data/json) with typed lookups, Unicode strings and caller-owned byte buffers.
-- [ ] Publish streaming I/O, HTTP client and server and general TLS packages. Add cancellation, connection deadlines, slow receiver limits and typed networking errors.
+- [ ] Extend the [local HTTP server](std/http/README.md#local-handlers) and publish HTTP client, streaming I/O and TLS packages. Add cancellation, connection deadlines, slow receiver limits and typed networking errors.
 - [x] Extend [SQLite 0.2.0](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite) with bound parameters, writes and transactions.
 - [x] Read bounded [SQLite 0.3.0](https://github.com/luma-lang/library/tree/1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65/database/sqlite) results with integer, text and NULL checks.
 - [ ] Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
@@ -100,10 +100,20 @@ Keep language semantics, low-level platform primitives and the build tools in th
 ## Performance and binary size
 
 - [x] [Compare static GETs with Elysia on Bun](bench/compare/http/elysia/). Test eight clients without pipelining, change the Host header, alternate routes and vary field lengths. Record single-worker and multiworker results separately.
-- [ ] Reduce the cost of parsing each new header. Use the `fields` workload to check requests whose line endings move. Keep the [malformed and fragmented request tests](tests/net/epoll_http.py) passing on Linux x86-64 and ARM64.
-- [ ] Add a repeatable benchmark command. Compare [matched workloads](bench/compare/) with C and Rust, including nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
+- [x] [Reduce repeated header scans](https://github.com/luma-lang/luma/pull/20) in the epoll example. The `fields` workload varies header lengths on each request. [Tests](tests/net/epoll_http.py) cover malformed and fragmented requests on Linux x86-64 and ARM64.
+- [ ] Extend the [benchmark runner](bench/compare/run_all.py) so one command compares Luma, C and Rust on nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
 - [ ] Measure TCP write coalescing, keep-alive, request parsing and TLS separately. Track throughput, CPU, p50 and p99 latency, peak and steady-state memory, startup, compile time and stripped binary size. Include hardware, tools, flags and run counts.
 - [ ] Evaluate inlining, SIMD, loop optimization, fewer system calls and profile-guided optimization against checked baselines. Measure dead-code elimination, shared constants and separate debug information before adding speed and size profiles. Keep safety checks and test observable behavior in every mode.
+
+### Single-core compiler work
+
+Keep safety checks enabled. Build the same source with the old and new compilers, then compare generated instructions, median runtime and executable size.
+
+- [ ] Run the same algorithms in Luma, C and Rust in CI. Test per-pixel and scanline rendering separately and compare framebuffers byte for byte. Verify the final generator value and prime count. Fail on incorrect output. Record timings, compiler versions, flags and overflow settings for each build.
+- [ ] Track integer ranges through branches and loops. Remove an overflow check only when every possible input is safe. Test values at both limits and paths where only an intermediate result overflows.
+- [ ] Optimize scalar loops that repeatedly update a linear congruential generator (LCG). Combine steps when only the final value is used and no intermediate trap can be lost. Test runtime loop counts, including zero and counts that leave a partial group.
+- [ ] Improve integer division and remainder in loops such as trial division for primes. Reuse a division when both results are needed. Test signed and unsigned inputs, negative remainders, zero divisors and the minimum signed value divided by `-1`.
+- [ ] Improve register allocation in hot loops. Inspect the scanline renderer for avoidable moves, spills and reloads. Test register pressure and values that must survive a function call.
 
 ## Learning Luma
 
