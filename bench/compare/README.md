@@ -12,6 +12,17 @@ python3 bench/compare/files/run.py --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
 
+## Rules for fair comparisons
+
+Our [performance goal](../../TODO.md#performance-and-binary-size) applies to each workload. Use these rules for new claims. Existing measurements cover only the programs, flags and machines listed with them.
+
+1. **Define the work first.** Choose the primary metric, inputs, precision, resource limits and timing boundaries before tuning. Match cores, workers, concurrency and warmup. Separate single-core and multicore results. For a service, measure throughput at the same p99 latency and error limits. Report CPU and memory use.
+2. **Give every language the same improvements.** Port source optimizations in all directions, including algorithms, data layout, buffer reuse, batching and SIMD. Tune each port and keep faster alternatives. If a port is missing, flag the comparison as incomplete. Never weaken a competitor or hard-code benchmark answers.
+3. **Isolate compiler changes.** Build unchanged Luma source with the old and new compilers. For cross-language compiler comparisons, match algorithms. Run per-pixel and scanline rendering as separate cases. For applications, let each language use its fastest correct approach with the same user-visible behavior. Measure complete HTTP requests separately from fixed socket replies.
+4. **Tune the builds.** Keep Luma's safety checks on in `--release`. Start with GCC and Clang `-O3` and `rustc -C opt-level=3`. Report portable builds separately from tuned builds. Try native CPU flags, link-time optimization and profile-guided optimization where available. Use separate training and evaluation data. Keep the faster baseline if extra flags hurt. Document unavailable tools and differences in overflow, bounds and floating-point behavior.
+5. **Verify and repeat.** Check results against an independent reference, including edge cases and inputs held back from tuning. Reject incorrect results and undefined behavior. Rotate execution order in paired rounds. Publish sources, commands, versions, hardware, raw samples, medians and uncertainty. The [paired HTTP test](http/paired.py) shows how to estimate a 95% interval for the median difference.
+6. **Count wins per workload.** Compare checked Luma with the fastest valid C build and the fastest valid Rust build for that case. Confirm the lead over both on fresh runs. If either 95% interval for the paired difference includes zero, the lead is unproven. Publish losses, ties and missing results alongside wins. Reopen the comparison when a faster implementation appears.
+
 ## What the measurements cover
 
 - The math, sorting and systems programs use matching inputs and compare outputs. Compare single-core rows first. The threaded implementations differ in when they start and reuse threads.

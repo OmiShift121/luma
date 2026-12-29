@@ -99,6 +99,13 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 ## Performance and binary size
 
+**Keep optimizing Luma until it beats the fastest verified C and Rust implementations on every benchmark and real application we test, with safety checks enabled.** Track each workload, platform and core count separately. Keep losses, ties and missing comparisons open. Follow the [rules for fair comparisons](bench/compare/README.md#rules-for-fair-comparisons) before claiming a win.
+
+When a source change speeds up a Luma program, apply the same technique to C and Rust and tune each implementation. Retain faster alternatives in every language. For compiler changes, measure the same Luma source before and after the change.
+
+- [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. Save the fastest correct builds for each workload and repeat on fresh inputs.
+- [ ] Port [Luma's adaptive radix sort](std/core/sort.lm) to [C](bench/compare/sort/radix.c) and [Rust](bench/compare/sort/radix.rs). Match the sampling, combined histograms and fallback for outliers. Retain the 8-bit and 11-bit variants and test varied key ranges and input sizes.
+- [ ] Track end-to-end performance alongside microbenchmarks. Start with log processing, file I/O and an HTTP service that parses requests and reads application data. Publish all results and a reproducible case for each gap. Profile the bottleneck, improve Luma and rerun all three languages.
 - [x] [Compare static GETs with Elysia on Bun](bench/compare/http/elysia/). Test eight clients without pipelining, change the Host header, alternate routes and vary field lengths. Record single-worker and multiworker results separately.
 - [x] [Reduce repeated header scans](https://github.com/luma-lang/luma/pull/20) in the epoll example. The `fields` workload varies header lengths on each request. [Tests](tests/net/epoll_http.py) cover malformed and fragmented requests on Linux x86-64 and ARM64.
 - [ ] Extend the [benchmark runner](bench/compare/run_all.py) so one command compares Luma, C and Rust on nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
