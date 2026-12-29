@@ -1,12 +1,32 @@
 @target("linux-kernel")
 @singleCore
 
-// Freestanding OS / Linux kernel module target skeleton
-unsafe function writeVgaCell(offset: i64, entry: i64) {
-    const base = 0xB8000;
-    memWrite(base + offset, entry);
+// The boot stub identity maps the first 2 MiB, including the VGA text buffer.
+unsafe function serial(ch: u8) {
+    for (const retry of 0..65536) {
+        if ((inb(0x3fd) & 32) != 0) {
+            outb(0x3f8, ch);
+            return;
+        }
+    }
 }
 
 function main() {
-    const status = 1;
+    const message = "Luma kernel ready";
+    unsafe {
+        // COM1, 115200 baud, 8 data bits, no parity, one stop bit.
+        outb(0x3f9, 0);
+        outb(0x3fb, 128);
+        outb(0x3f8, 1);
+        outb(0x3f9, 0);
+        outb(0x3fb, 3);
+        outb(0x3fc, 3);
+        for (const i of 0..message.len()) {
+            const ch = message[i];
+            memWrite16(0xb8000 + 2 * i, 0x0b00 | (ch as i64));
+            serial(ch);
+        }
+        serial(13);
+        serial(10);
+    }
 }

@@ -389,6 +389,14 @@ else
     fail "linux-kernel ELF64 .o validation failed"
 fi
 
+if command -v qemu-system-x86_64 >/dev/null 2>&1; then
+    if make -s -C "$ROOT/examples/mini_os" test LUMA="$LUMA" BUILD="$TMP/mini"; then
+        ok "Freestanding Luma kernel reaches COM1 and the VGA screen in QEMU"
+    else
+        fail "Freestanding kernel boot"
+    fi
+fi
+
 (
     cd "$TMP"
     "$LUMA" new demo_kern --template kernel >/dev/null
