@@ -39,6 +39,7 @@ def response(peer, keep=False, status=200):
 
 
 def exercise(proc, address):
+    varied_gets(proc, address, pipelined=False)
     with connect(proc, address) as slow:
         slow.sendall(GET)
         with ExitStack() as stack:
@@ -123,7 +124,40 @@ def batch(peer, count):
     assert data == expected
 
 
+def varied_gets(proc, address, pipelined):
+    # Change values at fixed offsets, then move later fields by varying lengths.
+    requests = []
+    for i, width in enumerate((8, 8, 8, 31, 32, 33, 16, 64, 128, 960, 960, 8)):
+        path = "/" if i % 4 == 3 else "/health"
+        host = ("Host", "HOST", "hOsT", "host")[i % 4]
+        requests.append((
+            f"GET {path} HTTP/1.1\r\n{host}: edge{i % 3}.example:8080\r\n"
+            f"X-Trace: node:{i:0{width}x}\r\nUser-Agent: monitor/1.{i}\r\n"
+            "Accept: application/json\r\nConnection: keep-alive\r\n\r\n"
+        ).encode("ascii"))
+
+    with connect(proc, address) as peer:
+        if pipelined:
+            # Wait for the first replies while the next field is incomplete.
+            first, rest = requests[:4], b"".join(requests[4:])
+            cut = rest.index(b"node:") + len(b"node:")
+            peer.sendall(b"".join(first) + rest[:cut])
+            batch(peer, len(first))
+            peer.sendall(rest[cut:] + CLOSE)
+            batch(peer, len(requests) - len(first))
+        else:
+            for request in requests:
+                cut = request.index(b".example")
+                peer.sendall(request[:cut])
+                time.sleep(0.01)
+                peer.sendall(request[cut:])
+                response(peer, keep=True)
+            peer.sendall(CLOSE)
+        response(peer)
+
+
 def pipeline(proc, address):
+    varied_gets(proc, address, pipelined=True)
     implicit = GET + b"\r\n"
     other = b"GET / HTTP/1.1\r\nHost: example\r\nX-Trace: a:b\r\n\r\n"
     with connect(proc, address) as peer:
