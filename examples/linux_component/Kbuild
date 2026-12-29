@@ -1,0 +1,6 @@
+ifdef KBUILD_EXTMOD
+obj-m += luma_account.o
+else
+obj-y += luma_account.o
+endif
+luma_account-y := adapter.o component.o

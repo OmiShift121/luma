@@ -1,0 +1,15 @@
+@target("linux-kernel")
+@singleCore
+
+extern "C" function recordTotal(bytes: i64): i64;
+
+// The adapter owns the pair of signed 64-bit counters throughout the call.
+export "C" function accountBytes(counters: i64, length: i64): i64 {
+    if (counters == 0 || length != 16) { return -1; }
+    unsafe {
+        const read = memRead(counters);
+        const written = memRead(counters + 8);
+        if (read < 0 || written < 0 || read > i64.MAX - written) { return -1; }
+        return recordTotal(read + written);
+    }
+}
