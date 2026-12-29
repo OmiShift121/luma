@@ -7,12 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.8.0; defaults to v<VERSION>)'
+        description: 'Existing tag to rebuild. Leave blank to use v<VERSION>.'
         required: false
         default: ''
+      macos_runner:
+        description: Apple Silicon runner
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-linux:
@@ -21,6 +28,7 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -38,9 +46,24 @@ jobs:
           else
             TAG="v${VER}"
           fi
-          echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Release tag: ${TAG} (VERSION=${VER})"
+          # A manual retry can start from a newer workflow on main.
+          # Build the existing tag even when its name came from VERSION.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            git check-ref-format "refs/tags/$TAG"
+            existing=$(git ls-remote --refs origin "refs/tags/$TAG")
+            if [[ -n "$INPUT_TAG" || -n "$existing" ]]; then
+              git fetch --depth=1 --no-tags origin "refs/tags/$TAG"
+              git checkout --detach FETCH_HEAD
+              VER="$(tr -d '[:space:]' < VERSION)"
+            fi
+          fi
+          COMMIT=$(git rev-parse HEAD)
+          {
+            echo "commit=$COMMIT"
+            echo "version=$VER"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG} (VERSION=${VER}, commit=$COMMIT)"
 
       - name: Install toolchain and QEMU emulators
         run: |
@@ -105,6 +128,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-linux.outputs.commit }}
 
       - name: Setup MSYS2 UCRT64
         uses: msys2/setup-msys2@v2
@@ -115,12 +140,14 @@ jobs:
 
       - name: Build the Windows x64 compiler
         shell: msys2 {0}
+        env:
+          SOURCE_COMMIT: ${{ needs.build-linux.outputs.commit }}
         run: |
           # The MSYS2 shell may not have git on PATH.
           make clean
-          make LUMA_COMMIT="${GITHUB_SHA:0:7}" LUMA_COMMIT_FULL="$GITHUB_SHA"
+          make LUMA_COMMIT="${SOURCE_COMMIT:0:7}" LUMA_COMMIT_FULL="$SOURCE_COMMIT"
           ./build/luma.exe -vV | tee version.txt
-          grep -F "commit-hash: $GITHUB_SHA" version.txt
+          grep -F "commit-hash: $SOURCE_COMMIT" version.txt
           mkdir -p win_assets
           cp build/luma.exe win_assets/luma-windows-x86_64.exe
 
@@ -172,10 +199,12 @@ jobs:
   build-macos:
     name: Build & Verify Full macOS Compiler (+ Native Apple Silicon Smoke Test)
     needs: build-linux
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build-linux.outputs.commit }}
 
       - name: Ensure Rosetta 2 is available on Apple Silicon runner
         run: |
@@ -247,11 +276,14 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    permissions:
+      contents: write
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.build-linux.outputs.commit }}
           sparse-checkout: docs/releases
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -273,6 +305,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build-linux.outputs.tag }}
           VER: ${{ needs.build-linux.outputs.version }}
+          SOURCE_COMMIT: ${{ needs.build-linux.outputs.commit }}
         run: |
           chmod +x release_assets/luma-linux-* release_assets/luma-macos-*
           (cd release_assets && sha256sum luma-* > SHA256SUMS.txt)
@@ -330,7 +363,7 @@ jobs:
             gh release edit "$TAG" --repo "$GH_REPO" --title "Luma ${TAG}" --notes-file notes.md
             gh release upload "$TAG" --repo "$GH_REPO" release_assets/* --clobber
           else
-            gh release create "$TAG" --repo "$GH_REPO" release_assets/* \
+            gh release create "$TAG" --repo "$GH_REPO" --target "$SOURCE_COMMIT" release_assets/* \
               --title "Luma ${TAG}" \
               --notes-file notes.md
           fi
