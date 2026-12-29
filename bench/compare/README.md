@@ -8,7 +8,7 @@ make test
 make bench
 python3 bench/compare/run_all.py -n 7 --http-reqs 5000
 python3 bench/compare/logs/run.py -n 40
-python3 bench/compare/files/run.py --rounds 11
+python3 bench/compare/files/run.py --clang clang --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
 
@@ -65,7 +65,7 @@ Our [performance goal](../../TODO.md#performance-and-binary-size) applies to eac
 - The HTTP benchmark runs fixed-response servers on loopback with one and eight client connections. Luma, C and Rust each have a single-worker configuration and a shared-listener pool capped at eight workers by CPU affinity. The harness verifies the thread count, warms each server with 200 requests, rotates the server order, checks the exact response and reports medians across rounds. The reported p99 is the median of each round's p99. This test excludes TLS, keep-alive and request parsing.
 - The [Elysia comparison](http/elysia/) runs two static JSON routes on persistent sockets. Compare individual requests with batches, then change the Host header or alternate routes.
 - The log benchmark measures a complete CLI invocation including process startup, a warmed file read, integer parsing, aggregation and output. It generates 750, 3,000 and 6,000 records and independently checks all three totals for every run. It shuffles program order with a fixed seed. It accepts `--luma PATH` and the `CC` environment variable. It can run separately on Windows and macOS with the full compiler, Rust and a C compiler installed.
-- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. It compares Luma to Rust's standard file APIs and includes Rust implementations that reuse buffers or overwrite in place. `read-helper-text` moves the length and byte checks into a function.
+- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. Pass `--clang clang --pgo` to test GCC, Clang and Rust with native, LTO and profile-guided builds. The tests include aligned reads and in-place overwrites. `read-helper-text` moves the length and byte checks into a function.
 - The [processing benchmark](processing/README.md) measures growing vectors, scanning signed integers and folding ASCII before hashing. It checks each result independently and can compare two Luma compilers, optimized Rust, checked Rust and C in shuffled order.
 
 ## Checked x86_64 loops and recursion
