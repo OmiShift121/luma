@@ -64,7 +64,7 @@ Use a desktop chat client to find the gaps in Luma's GUI, networking and storage
 
 The current `linux-kernel` target emits an x86-64 relocatable ELF object. A Linux module, a Linux kernel containing Luma code and an independently bootable OS each need their own build and test.
 
-- [ ] Audit generated objects for stack limits, red-zone use, register conventions, relocations, alignment, unwinding and unexpected runtime calls. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
+- [ ] Extend the [accounting object audit](examples/linux_component/check_object.py) to unwinding, absolute stack alignment and call chains. It checks stack paths, red-zone use, saved registers, relocations and callback alignment for this example. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
 - [x] [Build an external module with Kbuild](examples/linux_component/Kbuild). Check layouts and a callback through a thin C adapter, then load, exercise and unload the module three times in a disposable QEMU guest.
 - [x] [Boot Linux 6.12.80 with a built-in Luma component](examples/linux_component/) and run its checks through userspace under QEMU. The example records the source hash, configuration, compiler flags and C glue.
 - [x] [Boot a standalone Luma kernel](examples/mini_os/README.md) from a BIOS image. Test serial output, VGA text cells and rendered pixels in QEMU. Document the boot stub, linker script and a first exercise.

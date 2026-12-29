@@ -84,3 +84,25 @@ each name identifies the algorithm. The next part identifies the compiler
 (`c` is GCC, `clang` is Clang, `rs` is Rust and `lm` is Luma).
 `_native` adds CPU tuning, `_lto` uses CPU tuning with LTO and
 `_lto_pgo` adds profile feedback to the LTO build.
+
+## Repeat with the shift comparison change
+
+For a shift by 1 through 31 bits, the x86-64 compiler can now test
+whether the result is zero with one unsigned comparison. With the same
+Luma source and 100 shuffled rounds on CPU 10, median times dropped from
+3.518 to 3.467 ms on the first input and from 3.520 to 3.455 ms on the
+second. The executable stayed at 7,155 bytes. The older `0aa48ff` build
+was still faster at 3.430 and 3.414 ms in those rounds.
+
+We repeated the [37-build comparison](recheck.csv) on CPU 9 with
+checked Luma `fe473b8`, using the same commands and toolchains as above.
+Each entry is the fastest verified median in milliseconds for that compiler.
+
+| Input seed | Luma | GCC | Clang | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| 123456789 | 3.476 | 3.353 | 2.972 | 3.098 |
+| 422462129 | 3.418 | 3.304 | 2.917 | 3.047 |
+
+On the second input, Luma took 16.58% longer than native Clang in paired
+rounds (95% interval +16.27% to +17.61%) and 12.25% longer than Rust
+with native tuning, LTO and PGO (+11.75% to +13.05%).

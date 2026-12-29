@@ -59,3 +59,23 @@ ASCII orders went from about 1.05 to 0.18 ms. The combined executable
 grows because it contains both guarded fast paths and general code.
 Compare [access logs](../logs/), [sorting](../sort/) and
 [rendering](../render/) for workloads where Luma still trails.
+
+## Repeat with the shift comparison change
+
+The same commands on CPU 7 with checked Luma `fe473b8` produced the
+following median times in milliseconds. Each compiler column uses the
+fastest median of its verified builds. [All 40 rounds](recheck.csv)
+include portable, native, LTO and PGO alternatives for GCC, Clang and
+Rust. These are separate sessions, so differences from the earlier
+table include changes in machine load.
+
+| Workload | Seed | Luma | GCC | Clang | Rust |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nested loops | 173 | 0.0968 | 0.2596 | 0.1245 | 0.1179 |
+| Integer GCD | 173 | 1.1210 | 1.4497 | 1.3528 | 2.1486 |
+| ASCII lower bound first | 173 | 0.1823 | 0.9376 | 0.7356 | 0.7318 |
+| ASCII upper bound first | 173 | 0.1810 | 0.9292 | 0.7315 | 0.7255 |
+| Nested loops | 5827 | 0.0947 | 0.2538 | 0.1217 | 0.1155 |
+| Integer GCD | 5827 | 2.7718 | 3.2208 | 3.0288 | 3.0906 |
+| ASCII lower bound first | 5827 | 0.1813 | 0.9287 | 0.7307 | 0.7247 |
+| ASCII upper bound first | 5827 | 0.1808 | 0.9288 | 0.7310 | 0.7246 |
