@@ -230,7 +230,7 @@ separate and fixes hover and diagnostic positions after Unicode text.
 ### Changes in 0.10.12
 
 - [Build a Linux kernel component](tools/kernel/) with your kernel’s compiler and run the [module tests in QEMU](examples/linux_component/).
-- [Build for six desktop targets](docs/ai/parts/cli.md) from Linux x86-64 and choose glibc or musl for Linux native projects.
+- [Build and package for up to 12 targets](docs/ai/parts/cli.md) from Linux x86-64. Choose glibc or musl for native Linux projects.
 - [Compare checked loops](bench/compare/) against tuned C and Rust builds. See the [change notes](docs/releases/v0.10.12.md) for arithmetic fixes and limits.
 - [Boot a Linux component](examples/linux_component/) in QEMU or [debug a standalone kernel](examples/mini_os/).
 

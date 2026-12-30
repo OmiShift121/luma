@@ -390,12 +390,11 @@ project_load_manifest:
     call .Lplm_string
     jc .Lplm_bad_targets
     call target_parse_slice
-    cmp eax, TARGET_X86_64; je 3f
-    cmp eax, TARGET_LINUX_ARM64; je 3f
-    cmp eax, TARGET_WINDOWS_X64; je 3f
-    cmp eax, TARGET_WINDOWS_ARM64; je 3f
-    cmp eax, TARGET_MACOS_X64; je 3f
-    cmp eax, TARGET_MACOS_ARM64; jne .Lplm_bad_targets
+    lea rdx, [rip + project_targets]
+2:  cmp qword ptr [rdx + 8], 0; je .Lplm_bad_targets
+    cmp rax, qword ptr [rdx]; je 3f
+    add rdx, 16
+    jmp 2b
 3:  bts qword ptr [rip + g_proj_desktops], rax
     jc .Lplm_bad_targets
     call .Lplm_space
@@ -764,7 +763,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_sec_build:  .asciz "build"
 .Lbad_field:    .asciz "error: invalid project field in luma.toml (expected a table or a quoted value, name up to 240 bytes)\n"
 .Lk_desktops: .asciz "targets"
-.Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct 64-bit desktop targets on one line\n"
+.Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct Linux, Windows or macOS targets on one line\n"
 .Lk_sec_native: .asciz "dependencies.native"
 .Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
 .Lk_libs:       .asciz "libs"

@@ -11,6 +11,7 @@ The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and S
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
 - The [HTTP package](../../std/http/README.md#local-handlers) handles local GET, HEAD and POST requests. Install it with `luma install http` and write the routes in a single handler.
+- The Linux x86-64 driver can [build and package](../ai/parts/cli.md) standalone projects for 12 Linux, Windows and macOS targets. Six require an explicit entry in `[build] targets`.
 - The x86_64 backend emits memory loads and stores directly. It also keeps the shift count check for assignments such as `x = x >> 64`.
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need 64-bit timestamps and more collection operations to run the watcher.
