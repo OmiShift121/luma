@@ -75,6 +75,19 @@ int main(void) {
     run(*CC, "app.o", "call.c", "-o", "test")
     run("./test")
 
+    # Public names can coincide with the generated C identifiers. At -O0
+    # the compiler can emit a separate symbol for every private helper.
+    source.write_text("""
+export "C" function lm_f1(n: i64): i64 { return helper(n); }
+function helper(n: i64): i64 { return n + 1; }
+export "C" function lm_tmp_addr(n: i64): i64 { unsafe { return memRead(n); } }
+export "C" function lm_tmp_div(n: i64): i64 { return 48 / n; }
+""")
+    run(LUMA, "build", *KERNEL, source)
+    run(*CC, "-O0", "-c", output, "-o", "names.o")
+    names = {row.split()[-1] for row in run("nm", "-g", "--defined-only", "names.o").splitlines()}
+    assert names == {"lm_f1", "lm_tmp_addr", "lm_tmp_div"}, names
+
     saved = output.read_bytes()
     for code in (
         'function main() { println(1); }',

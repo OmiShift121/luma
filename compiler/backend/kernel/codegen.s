@@ -96,7 +96,14 @@ kernel_c_emit:
     mov rdi, r12
     call eo_is_global
     test eax, eax
-    jz .Lproto
+    jnz .Lsymbol
+    # A public function may itself be named lm_f1. Give private functions
+    # assembler names that cannot be spelled by a Luma source identifier.
+    KC_TEXT .Lasm_start
+    KC_TEXT .Lprivate_name
+    mov edi, ebx
+    call kc_num
+    jmp .Lend_symbol
 .Lsymbol:
     KC_TEXT .Lasm_start
     mov rdi, qword ptr [r12 + FN_OFF_NAME_PTR]
@@ -116,8 +123,8 @@ kernel_c_emit:
     jmp .Lcheck_name
 .Lname_ok:
     call kc_append
+.Lend_symbol:
     KC_TEXT .Lasm_end
-.Lproto:
     KC_TEXT .Lsemi
     jmp .Lnext_fn
 .Lbody:
@@ -464,6 +471,7 @@ SEC_RODATA
 .Lunused:        .asciz " __attribute__((unused)) "
 .Lvar_name:      .asciz "lm_v"
 .Lfn_name:       .asciz "lm_f"
+.Lprivate_name:  .asciz "lm.private."
 .Lspace:         .asciz " "
 .Lopen:          .asciz "("
 .Lclose:         .asciz ")"

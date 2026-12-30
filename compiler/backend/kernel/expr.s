@@ -361,6 +361,10 @@ SEC_RODATA
 .Lchecked:   .asciz "#define lm_tmp_checks 1\n"
 .Lunchecked: .asciz "#define lm_tmp_checks 0\n"
 .Lhelpers:
+    # Keep private symbols disjoint from all legal export names even at -O0.
+    .ascii "static inline void lm_tmp_trap(void) __asm__(LM_PREFIX \"lm.trap\");\n"
+    .ascii "static inline lm_u64 lm_tmp_div(lm_u64, lm_u64, lm_bool) __asm__(LM_PREFIX \"lm.div\");\n"
+    .ascii "static inline lm_ptr lm_tmp_addr(lm_u64) __asm__(LM_PREFIX \"lm.addr\");\n"
     # GCC can implement __builtin_trap with abort on OpenRISC and SuperH.
     # Linux exports abort. Standalone freestanding builds have no such
     # symbol, so use an illegal instruction on these two targets.
