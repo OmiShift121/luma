@@ -122,7 +122,7 @@ GCC_TARGETS = {
 TARGETS = {**CLANG_TARGETS, **GCC_TARGETS}
 
 
-def audit(path, target, example):
+def audit(path, target, export=None, imports=()):
     with path.open("rb") as obj:
         header = obj.read(20)
     if target.format != "ELF":
@@ -148,7 +148,7 @@ def audit(path, target, example):
             int.from_bytes(header[16:18], order) != 1 or
             int.from_bytes(header[18:20], order) != target.machine):
         raise ValueError(f"expected a {target.bits}-bit {order}-endian {target.triple} ELF object")
-    if not example:
+    if export is None:
         return
     env = dict(os.environ, LC_ALL="C")
     symbols = subprocess.check_output(["readelf", "-Ws", path], text=True, env=env)
@@ -163,14 +163,15 @@ def audit(path, target, example):
             functions.add(fields[-1])
     if target.machine == 21:
         undefined.discard(".TOC.")  # PowerPC64 linker-defined table of contents
-    if functions != {"accountBytes"} or undefined != {"recordTotal"}:
-        raise ValueError(f"unexpected exports {functions} or imports {undefined}")
-    relocations = subprocess.check_output(["readelf", "-Wr", path], text=True, env=env)
-    if "recordTotal" not in relocations.split():
-        raise ValueError("missing callback relocation")
+    if functions != {export} or undefined != set(imports):
+        raise ValueError(f"{path.name}: unexpected exports {functions} or imports {undefined}")
+    if imports:
+        relocations = subprocess.check_output(["readelf", "-Wr", path], text=True, env=env)
+        if not set(imports).issubset(relocations.split()):
+            raise ValueError(f"{path.name}: missing callback relocation")
 
 
-def build(args, directory, source, name):
+def build(args, directory, source, arrays, name):
     target = TARGETS[name]
     linker = args.lld
     emulator = "qemu-" + name
@@ -187,14 +188,22 @@ def build(args, directory, source, name):
     cc.extend(COMMON.split() + target.flags.split())
     obj = directory / (name + ".o")
     subprocess.run([*cc, "-c", source, "-o", obj], check=True)
-    audit(obj, target, args.source is None)
+    if args.source:
+        audit(obj, target)
+    else:
+        audit(obj, target, "accountBytes", ("recordTotal",))
+    if arrays:
+        slots = directory / (name + "-arrays.o")
+        subprocess.run([*cc, "-c", arrays, "-o", slots], check=True)
+        audit(slots, target, "slotValue")
     if args.run:
         probe = directory / "probe.o"
         exe = directory / "test"
         entry = ".text\\n.global _start\\n_start:\\n" + target.entry.replace("; ", "\\n")
         code = (HERE / "probe.c").read_text() + f'\n__asm__("{entry}\\n");\n'
-        subprocess.run([*cc, "-x", "c", "-c", "-", "-o", probe], input=code, text=True, check=True)
-        subprocess.run([linker, "-static", "-e", "_start", probe, obj, "-o", exe], check=True)
+        subprocess.run([*cc, "-DLUMA_ARRAY_PROBE", "-x", "c", "-c", "-", "-o", probe],
+                       input=code, text=True, check=True)
+        subprocess.run([linker, "-static", "-e", "_start", probe, obj, slots, "-o", exe], check=True)
         subprocess.run([emulator, exe], check=True, timeout=10)
     if args.output:
         shutil.copyfile(obj, args.output)
@@ -259,10 +268,17 @@ def main():
             shutil.copyfile(obj, args.output)
             print(f"Built {args.output} for {args.triple} without a profile audit")
             return 0
+        # Keep user-supplied sources and saved component objects independent
+        # of the extra test fixture. Every QEMU run links both components.
+        arrays = None
+        if args.run or not args.output:
+            arrays = directory / "arrays.c"
+            subprocess.run([args.luma, "build", "--target", "linux-kernel-c", "--release",
+                            HERE / "arrays.lm", "-o", arrays], check=True)
         failed = []
         for name in names:
             try:
-                build(args, directory, source, name)
+                build(args, directory, source, arrays, name)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 failed.append(name)
                 print(f"FAIL {name} {error}", file=sys.stderr)

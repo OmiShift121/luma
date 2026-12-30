@@ -27,6 +27,11 @@ kc_expr:
     mov edx, 1
     jmp .Lexpr
 
+.global kc_store
+kc_store:
+    mov edx, 2
+    jmp .Lexpr
+
 # Nested operands must produce values. Raw memory builtins accept loosely
 # typed arguments, so reject void subexpressions before emitting invalid C.
 .global kc_value
@@ -49,11 +54,14 @@ kc_value:
     cmp r14d, TY_STR; je .Lbad
     mov eax, dword ptr [r13 + NODE_OFF_KIND]
     mov ebx, dword ptr [r13 + NODE_OFF_EXTRA]
+    cmp edx, 2; je .Lstore
     cmp r14d, TY_VOID; jne 1f
     test edx, edx; jz .Lbad
     cmp eax, NODE_CALL; jne .Lbad
 1:  cmp eax, NODE_CALL; je .Lcall
     cmp eax, NODE_IDENT; je .Lvar
+    cmp eax, NODE_LEN; je .Llength
+    cmp eax, NODE_INDEX; je .Lindex
     cmp eax, NODE_BINARY; je .Lbinary
     cmp eax, NODE_UNARY; je .Lunary
     cmp eax, NODE_INT; je .Lliteral
@@ -71,6 +79,45 @@ kc_value:
     jnz .Lbad
     mov edi, dword ptr [r13 + NODE_OFF_SYM]
     call kc_var
+    jmp .Ldone
+
+.Llength:
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov rsi, r12
+    call kc_length
+    jmp .Ldone
+.Lindex:
+    call .Lelement
+    jmp .Ldone
+.Lelement:
+    sub rsp, 8
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    call kc_var
+    KCX_TEXT .Lindex_begin
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov rsi, r12
+    call kc_length
+    KCX_TEXT .Lcomma
+    mov rdi, qword ptr [r13 + NODE_OFF_A]
+    call kc_value
+    add rsp, 8
+    lea rdi, [rip + .Lindex_end]
+    jmp kc_puts
+
+# Evaluate and check the index before running the RHS. In a compound
+# assignment the RHS may modify the same element, so read it afterwards.
+.Lstore:
+    KCX_TEXT .Ldest
+    call .Lelement
+    KCX_TEXT .Lrhs
+    mov rdi, qword ptr [r13 + NODE_OFF_B]
+    call kc_value
+    KCX_TEXT .Lstore_begin
+    cmp ebx, TOK_ASSIGN; je .Lstore_plain
+    mov r15d, r14d
+    jmp .Loperator
+.Lstore_plain:
+    KCX_TEXT .Lstore_end
     jmp .Ldone
 
 .Lliteral:
@@ -129,6 +176,7 @@ kc_value:
     cmp r15d, TY_U64; ja .Lbad
     cmp r15d, TY_VOID; je .Lbad
     cmp r15d, TY_STR; je .Lbad
+.Loperator:
     cmp ebx, TOK_SLASH; je .Ldivmod
     cmp ebx, TOK_PERCENT; je .Ldivmod
     cmp ebx, TOK_PLUS; jb .Lbad
@@ -153,12 +201,17 @@ kc_value:
     mov edi, r15d
     call kc_type
     call .Lid
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX_ASSIGN
+    je .Lstore_operands
     mov rdi, qword ptr [r13 + NODE_OFF_A]
     call kc_value
     KCX_TEXT .Lcomma
     mov rdi, qword ptr [r13 + NODE_OFF_B]
     call kc_value
     jmp .Lclose_expr
+.Lstore_operands:
+    KCX_TEXT .Lcompound_end
+    jmp .Ldone
 
 .Llogic:
     KCX_TEXT .Llogic_begin
@@ -244,9 +297,14 @@ kc_value:
     KCX_TEXT .Lauto
     call .Larg_name
     KCX_TEXT .Lassign
+    call .Lbuffer_arg
+    jnc 1f
+    call kc_var
+    jmp 2f
+1:
     mov rdi, r15
     call kc_value
-    KCX_TEXT .Lsemi
+2:  KCX_TEXT .Lsemi
     call .Lnext
     jmp .Lbind
 .Linvoke:
@@ -257,6 +315,14 @@ kc_value:
     cmp r15, -1; je .Linvoked
 .Largs:
     call .Larg_name
+    call .Lbuffer_arg
+    jnc 1f
+    push rdi
+    KCX_TEXT .Lcomma
+    pop rdi
+    mov rsi, r15
+    call kc_length
+1:
     call .Lnext
     cmp r15, -1; je .Linvoked
     KCX_TEXT .Lcomma
@@ -270,6 +336,23 @@ kc_value:
     add rsp, 8
     mov rdi, r15
     jmp kc_num
+# A buffer argument is a variable reference. Look up the original type
+# because sema may have converted a fixed array to a readonly slice.
+.Lbuffer_arg:
+    mov rax, r15
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
+    jne 1f
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    push rdi
+    call kc_meta
+    pop rdi
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE + 16
+    ret
+1:  clc
+    ret
 .Lnext:
     shl r15, NODE_SHIFT
     add r15, qword ptr [rip + g_nodes]
@@ -326,6 +409,13 @@ SEC_RODATA
 .Lassert_begin: .asciz "((void)(("
 .Lassert_end:   .asciz ") ? (void)0 : lm_tmp_trap()))"
 .Ltrap:         .asciz "lm_tmp_trap()"
+.Lindex_begin:  .asciz "[lm_tmp_index("
+.Lindex_end:    .asciz ")]"
+.Ldest:         .asciz "({ __auto_type lm_tmp_dst = &"
+.Lrhs:          .asciz "; __auto_type lm_tmp_rhs = "
+.Lstore_begin:  .asciz "; *lm_tmp_dst = "
+.Lstore_end:    .asciz "lm_tmp_rhs; })"
+.Lcompound_end: .asciz "*lm_tmp_dst, lm_tmp_rhs); })"
 
 .Ladd:  .asciz "lm_tmp_math(add, "
 .Lsub:  .asciz "lm_tmp_math(sub, "
@@ -372,6 +462,11 @@ SEC_RODATA
     .ascii "#if !defined(__KERNEL__) && defined(__or1k__)\n\t__asm__ __volatile__(\".long 0xffffffff\" ::: \"memory\");\n"
     .ascii "#elif !defined(__KERNEL__) && defined(__sh__)\n\t__asm__ __volatile__(\".short 0x0000\" ::: \"memory\");\n"
     .ascii "#else\n\t__builtin_trap();\n#endif\n\t__builtin_unreachable();\n}\n"
+    # Compare before converting the subscript to the target's pointer width.
+    .ascii "static inline __attribute__((unused)) lm_ptr lm_tmp_index(lm_i64 n, lm_u64 i)\n{\n"
+    .ascii "\tif (i >= (lm_u64)n) lm_tmp_trap();\n\treturn (lm_ptr)i;\n}\n"
+    .ascii "#define lm_tmp_fill(V,X) do { __typeof__((V)[0]) lm_init = (X); "
+    .ascii "for (lm_ptr lm_j=0; lm_j<sizeof(V)/sizeof((V)[0]); ++lm_j) (V)[lm_j]=lm_init; } while(0)\n"
     .ascii "#define lm_tmp_vals(T,N,A,B) T lm_tmp_a##N = (A); T lm_tmp_b##N = (B)\n"
     .ascii "#define lm_tmp_op(OP,T,N,A,B) ({ lm_tmp_vals(T,N,A,B); (lm_tmp_a##N OP lm_tmp_b##N); })\n"
     .ascii "#define lm_tmp_wrap(OP,T,N,A,B) ({ lm_tmp_vals(T,N,A,B); (T)((lm_u64)lm_tmp_a##N OP (lm_u64)lm_tmp_b##N); })\n"

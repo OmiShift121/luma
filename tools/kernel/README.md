@@ -49,7 +49,34 @@ through an unsigned pointer-sized integer before passing an `i64` address
 on a 32-bit target. Reads and writes use the target's native byte order.
 Use architecture-specific kernel accessors in the adapter for device I/O.
 
-This target rejects hosted services, floats, general strings, collections,
+### Local arrays and slices
+
+Use a fixed array for a small buffer. Pass it to another Luma function as
+`T[]` to allow writes or `readonly T[]` for reads. The compiler carries the
+element count with the pointer. For example, [arrays.lm](arrays.lm) passes
+two arrays with different element types to the same function.
+
+```ts
+function update(slots: i64[], index: i64, value: i64) {
+    if (index >= 0 && index < slots.len()) { slots[index] = value; }
+}
+
+export "C" function first(index: i64, value: i64): i64 {
+    let slots: i64[4] = [7; 4];
+    update(slots, index, value);
+    return slots[0];
+}
+```
+
+The array lives on the kernel stack. Check the stack budget for your target
+before increasing its size. List initializers run left to right and a repeat
+initializer runs once. Every indexed access checks the full index against
+the element count before converting to the target pointer width. Invalid
+indices trap even in release builds. Check untrusted indices explicitly so
+you can return an error instead. Keep slice parameters internal and use
+scalar parameters and results for exported and external functions.
+
+This target rejects hosted services, floats, general strings, growable collections,
 structs and inline assembly. Keep platform-specific code in the adapter.
 Compiling a component requires a GNU C compiler such as GCC or Clang.
 Check undefined symbols when linking a new program. Some targets need
@@ -60,7 +87,10 @@ toolchain helpers for wide multiplication, unwind data or traps.
 On Linux 6.12.80, Kbuild compiled and linked the accounting example and
 its C adapter for 25 configurations covering all 21 architecture directories.
 Both default builds and `W=1 KCFLAGS=-Werror` builds passed. Each produced
-a relocatable `luma_account.o`. Use a separate build directory per configuration.
+a relocatable `luma_account.o`. The same 25 configurations compiled
+[arrays.lm](arrays.lm) to `arrays.o` with both sets of flags. These are
+component build checks. The guest tests below cover a smaller set of kernels.
+Use a separate build directory per configuration.
 
 | Toolchain | Kbuild ARCH and configuration |
 | --- | --- |
@@ -99,20 +129,21 @@ python3 tools/kernel/check_targets.py --target aarch64 --target mips
 python3 tools/kernel/check_targets.py --run --target aarch64 --target mips
 ```
 
-The checker compiles [component.lm](../../examples/linux_component/component.lm)
-once, then uses each target's compiler to produce a separate object. Each
-ELF check verifies the CPU, bit width, byte order, relocatable file type,
-the exported `accountBytes` function and the single external callback
-`recordTotal`. Unexpected imports such as compiler helpers fail the test.
-The COFF, Mach-O and WebAssembly checks cover object format and target
-architecture or memory width.
+By default the checker compiles [component.lm](../../examples/linux_component/component.lm)
+and [arrays.lm](arrays.lm) into separate objects for each target. Each ELF check
+verifies the CPU, bit width, byte order, file type and symbols. The accounting
+example exports `accountBytes` and calls `recordTotal`. The array example exports
+`slotValue` and needs no external symbols. Unexpected imports such as compiler
+helpers fail the check. The COFF, Mach-O and WebAssembly checks cover object
+format and target architecture or memory width.
 
-With `--run`, a [separate C caller](probe.c) links statically with the
-object and runs in QEMU user mode without libc. It passes aligned 64-bit
-counters by address and checks the callback argument, call count and return
-value. It also checks null pointers, short inputs, negative values and a
-sum that would overflow. The test process uses a Linux exit system call.
-It runs entirely in userspace.
+With `--run`, a [C caller](probe.c) links statically with both objects and runs
+in QEMU user mode without libc. It checks the accounting callback, null pointers,
+short inputs, negative values and a sum that would overflow. It also passes
+four indices to `slotValue`, which reads from a byte array through a read-only
+slice and writes into a second array through a mutable slice. Each result checks
+both the updated value and an adjacent slot that should still hold its initial
+value. The test process exits through a Linux system call.
 
 Omit `--target` to check all enabled profiles. With `--run`, the default
 set includes only runnable profiles. An explicit unsupported target,

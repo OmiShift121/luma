@@ -1,6 +1,9 @@
 // Linux user-mode caller for the object produced from component.lm.
 typedef __INT64_TYPE__ i64;
 extern i64 accountBytes(i64 address, i64 bytes);
+#ifdef LUMA_ARRAY_PROBE
+extern i64 slotValue(i64 index, i64 value);
+#endif
 
 static volatile unsigned int calls;
 static volatile i64 observed;
@@ -39,5 +42,14 @@ int probe(void)
     pair[1] = 1;
     if (accountBytes(address, 16) != -1 || calls != 2)
         return 5;
+
+#ifdef LUMA_ARRAY_PROBE
+    // Each result includes the unsigned byte offset and a neighboring 7.
+    if (slotValue(0, 11) != 21 || slotValue(1, -140) != -5)
+        return 6;
+    if (slotValue(2, 0x1234567800000000LL) != 0x123456780000000cLL ||
+        slotValue(3, 17) != 279)
+        return 7;
+#endif
     return 0;
 }
