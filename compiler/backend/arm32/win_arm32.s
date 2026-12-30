@@ -2699,7 +2699,7 @@ wa32_emit_runtime_helpers:
     mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     mov edi, 1; mov esi, 0x80000000; call wa32_mov_imm32
-    mov edi, 2; mov esi, 1; call wa32_movw          # FILE_SHARE_READ
+    mov edi, 2; mov esi, .Lwin_read_share; call wa32_movw
     mov edi, 3; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; call wa32_mov_abs
     mov edi, 12; mov esi, 3; call wa32_movw         # OPEN_EXISTING
     mov edi, W_AL; call wa32_emit_b_ph; mov r14, rax

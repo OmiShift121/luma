@@ -234,6 +234,18 @@ It can leave a partial file on failure. Use `writeBytes` for binary data.
 The [runtime tests](../../../tests/cli/file_results.py) cover a short write,
 a missing path and a file larger than 4 GiB.
 
+## Windows file sharing
+
+When a worker publishes a counter or configuration file, write a temporary
+file, close it, then replace the destination. A reader with an open handle
+can finish reading the previous version. The next open sees the replacement.
+
+On Windows, `fs.readBytes` permits other handles to read or rename the file.
+The same applies to `fs.readFile` and `fs.fileSize` on Windows x64 and ARM64.
+These reads still conflict with a writer that has the file open for in-place
+updates. Always check the read result. Separate calls to `fs.fileSize` and
+`fs.readBytes` can observe different versions.
+
 ## File I/O on x86_64
 
 `readFile` accepts regular files up to 65,280 bytes. Text uses Luma's

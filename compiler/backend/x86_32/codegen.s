@@ -3173,7 +3173,7 @@ SEC_RODATA
     jmp 13f
 12: push 3                           # OPEN_EXISTING
     push 0
-    push 1
+    push .Lwin_read_share
     push 0x80000000
 13: push ebx
     .byte 0xff, 0x15

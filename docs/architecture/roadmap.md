@@ -14,6 +14,7 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 - The Linux x86-64 driver can [build and package](../ai/parts/cli.md) standalone projects for 12 Linux, Windows and macOS targets. Six require an explicit entry in `[build] targets`.
 - The x86_64 backend can use a register directly to index a fixed `i64` array. [Sorting measurements](../../bench/compare/sort/#fixed-array-indexing) cover five seeds, including a case with no clear speedup. Shift assignments such as `x = x >> 64` retain the shift count check.
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
+- Windows file readers allow replacement by rename. The [file tests](../../tests/cli/file_results.py) check both rename and write access on Windows x86 and x64.
 - [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need 64-bit timestamps and more collection operations to run the watcher.
 - [Checked vector sums](../../bench/compare/sum/) use AVX2 or SSE2 on Linux x86-64. The benchmark includes short vectors, wide integers and inputs read at runtime.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
