@@ -232,7 +232,7 @@ separate and fixes hover and diagnostic positions after Unicode text.
 - [Build a Linux kernel component](tools/kernel/) with your kernel’s compiler and run the [module tests in QEMU](examples/linux_component/).
 - [Build for six desktop targets](docs/ai/parts/cli.md) from Linux x86-64 and choose glibc or musl for Linux native projects.
 - [Compare checked loops](bench/compare/) against tuned C and Rust builds. See the [change notes](docs/releases/v0.10.12.md) for arithmetic fixes and limits.
-- [Boot a Linux component](examples/linux_component/) in QEMU or [debug a standalone kernel](examples/mini_os/).
+- Try [checked arrays and slices](tools/kernel/arrays.lm) in a portable kernel component or [debug a standalone kernel](examples/mini_os/).
 
 ### Changes in 0.10.11
 

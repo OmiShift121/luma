@@ -1,0 +1,16 @@
+@target("linux-kernel-c")
+@singleCore
+
+function storeSlot(slots: i64[], offsets: readonly u8[], index: i64, value: i64) {
+    if (slots.len() == 4 && offsets.len() == 4) {
+        slots[index] = value + (offsets[index] as i64);
+    }
+}
+
+// The next slot must still contain the initial value after the slice write.
+export "C" function slotValue(index: i64, value: i64): i64 {
+    const offsets: u8[4] = [3, 128, 5, 255];
+    let slots: i64[4] = [7; 4];
+    storeSlot(slots, offsets, index, value);
+    return slots[index] + slots[(index + 1) & 3];
+}

@@ -75,6 +75,39 @@ kernel_c_emit:
     shl r14, NODE_SHIFT
     add r14, qword ptr [rip + g_nodes]
     mov edi, dword ptr [r14 + NODE_OFF_TYPE]
+    cmp edi, TY_SLICE_BASE
+    jb .Lscalar_param
+    cmp edi, TY_ARRAY_BASE
+    jae .Lbad_fn
+    # Keep the C boundary scalar. An internal slice always originates in
+    # a fixed array and carries its element count through every call.
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXTERN
+    jnz .Lbad_fn
+    mov rdi, r12
+    call eo_is_global
+    test eax, eax
+    jnz .Lbad_fn
+    mov edi, dword ptr [r14 + NODE_OFF_TYPE]
+    cmp edi, TY_MSLICE_BASE
+    jae 2f
+    KC_TEXT .Lconst
+2:  mov edi, dword ptr [r14 + NODE_OFF_TYPE]
+    and edi, 15
+    call kc_type
+    KC_TEXT .Lstar
+    test r15d, r15d
+    jz 2f
+    KC_TEXT .Lunused
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]
+    call kc_var
+2:  KC_TEXT .Lslice_size
+    test r15d, r15d
+    jz 1f
+    KC_TEXT .Lunused
+    mov edi, dword ptr [r14 + NODE_OFF_SYM]
+    call kc_length_name
+    jmp 1f
+.Lscalar_param:
     call kc_type
     test r15d, r15d
     jz 1f
@@ -175,7 +208,8 @@ kc_stmt:
     add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
     cmp eax, NODE_BLOCK; je .Lblock
-    cmp eax, NODE_LET; je .Lsimple
+    cmp eax, NODE_LET; je .Llet
+    cmp eax, NODE_INDEX_ASSIGN; je .Lsimple
     cmp eax, NODE_ASSIGN; je .Lsimple
     cmp eax, NODE_EXPR_STMT; je .Lsimple
     cmp eax, NODE_IF; je .Lif
@@ -196,6 +230,17 @@ kc_stmt:
     jmp .Lterminal
 .Lcontinue:
     KC_TEXT .Lcontinue_text
+    jmp .Lterminal
+.Llet:
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    call kc_meta
+    cmp al, TY_ARRAY_BASE
+    jb .Lsimple
+    cmp al, TY_ARRAY_BASE + 16
+    jae .Lsimple
+    mov rdi, r12
+    mov esi, eax
+    call kc_array_init
     jmp .Lterminal
 .Lsimple:
     mov rdi, rbx
@@ -298,6 +343,8 @@ kc_simple:
     shl rbx, NODE_SHIFT
     add rbx, qword ptr [rip + g_nodes]
     mov eax, dword ptr [rbx + NODE_OFF_KIND]
+    cmp eax, NODE_INDEX_ASSIGN
+    je .Lstore
     cmp eax, NODE_EXPR_STMT
     je .Lexpr_stmt
     cmp eax, NODE_ASSIGN
@@ -319,15 +366,127 @@ kc_simple:
     mov rdi, qword ptr [rbx + NODE_OFF_A]
     pop rbx
     jmp kc_expr
+.Lstore:
+    pop rbx
+    jmp kc_store
 .Lbad_simple:
     pop rbx
     jmp kc_error
 2:  ret
 
-kc_local_type:
+# kc_array_init(rdi = declaration, esi = full array type)
+# Emit each element as a separate statement. C initializer lists do not
+# specify evaluation order and an element may call a stateful function.
+kc_array_init:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebx, dword ptr [rdi + NODE_OFF_SYM]
+    mov r12, qword ptr [rdi + NODE_OFF_A]
+    cmp r12, qword ptr [rip + g_node_count]
+    jae .Lbad_init
+    mov r13, r12
+    shl r13, NODE_SHIFT
+    add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_ARRAY_LIT
+    jne .Lbad_init
+    mov r14d, esi
+    shr r14d, 16
+    cmp r14d, dword ptr [r13 + NODE_OFF_EXTRA]
+    jne .Lbad_init
+    mov edi, esi
+    and edi, 15
+    call kc_type
+    KC_TEXT .Lunused
+    mov edi, ebx
+    call kc_var
+    KC_TEXT .Lbracket
+    mov edi, r14d
+    call kc_num
+    KC_TEXT .Ldecl_end
+    mov r12, qword ptr [r13 + NODE_OFF_A]
+    test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_ARR_REPEAT
+    jz .Lelements
+    KC_TEXT .Lfill
+    mov edi, ebx
+    call kc_var
+    KC_TEXT .Lsep
+    mov rdi, r12
+    call kc_value
+    KC_TEXT .Lclose
+    jmp .Larray_done
+.Lelements:
+    xor r15d, r15d
+.Larray_next:
+    cmp r12, qword ptr [rip + g_node_count]
+    jae .Lbad_init
+    mov edi, ebx
+    call kc_var
+    KC_TEXT .Lbracket
+    mov edi, r15d
+    call kc_num
+    KC_TEXT .Lset
+    mov rdi, r12
+    call kc_value
+    inc r15d
+    cmp r15d, r14d
+    jae .Larray_done
+    KC_TEXT .Lsemi
+    shl r12, NODE_SHIFT
+    add r12, qword ptr [rip + g_nodes]
+    movsxd r12, dword ptr [r12 + NODE_OFF_NEXT]
+    jmp .Larray_next
+.Lbad_init:
+    mov rdi, r12
+    call kc_error
+.Larray_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+kc_length_name:
+    push rdi
+    KC_TEXT .Llength
+    pop rdi
+    jmp kc_num
+
+# kc_length(edi = variable id, rsi = node index). Keep the result a Luma
+# i64 even on a target with 32-bit size_t.
+.global kc_length
+kc_length:
+    push rdi
+    call kc_meta
+    pop rdi
+    cmp al, TY_SLICE_BASE
+    jb .Lbad_len
+    cmp al, TY_ARRAY_BASE
+    jb kc_length_name
+    cmp al, TY_ARRAY_BASE + 16
+    jae .Lbad_len
+    shr eax, 16
+    push rax
+    KC_TEXT .Llong
+    pop rdi
+    jmp kc_num
+.Lbad_len:
+    mov rdi, rsi
+    jmp kc_error
+
+.global kc_meta
+kc_meta:
     add rdi, qword ptr [rip + kc_vmeta]
     mov rcx, qword ptr [rip + g_var_meta]
-    mov edi, dword ptr [rcx + rdi * 4]
+    mov eax, dword ptr [rcx + rdi * 4]
+    ret
+
+kc_local_type:
+    call kc_meta
+    mov edi, eax
     test edi, edi
     jz .Ltype_error
 .global kc_type
@@ -470,6 +629,15 @@ SEC_RODATA
 .Lstatic:        .asciz "static __attribute__((unused)) "
 .Lunused:        .asciz " __attribute__((unused)) "
 .Lvar_name:      .asciz "lm_v"
+.Lbracket:  .asciz "["
+.Ldecl_end: .asciz "];\n"
+.Lset:      .asciz "] = "
+.Lfill:     .asciz "lm_tmp_fill("
+.Llength:   .asciz "lm_n"
+.Llong:     .asciz "(lm_i64)"
+.Lconst:         .asciz "const "
+.Lstar:          .asciz " *"
+.Lslice_size:    .asciz ", lm_i64"
 .Lfn_name:       .asciz "lm_f"
 .Lprivate_name:  .asciz "lm.private."
 .Lspace:         .asciz " "
@@ -493,6 +661,6 @@ SEC_RODATA
 .Ldiscard:       .asciz "(void)"
 .Lcode:          .asciz "E0501"
 .Ltitle:         .asciz "unsupported code for linux-kernel-c"
-.Lcause:         .asciz "this target supports freestanding scalar functions and integer operations"
-.Lhelp:          .asciz "use integers and booleans, and put platform services behind extern \"C\" functions"
+.Lcause:         .asciz "this target supports scalar functions, local arrays and internal slice parameters"
+.Lhelp:          .asciz "use integers and booleans at the C boundary and keep platform services behind extern \"C\" functions"
 .Lsize_error:    .asciz "error[E0501]: generated C exceeds the output buffer for linux-kernel-c\n"

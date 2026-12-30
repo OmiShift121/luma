@@ -206,7 +206,7 @@ luma help [COMMAND]                  # short help, or help for one command (same
 
 - All 6 templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` produces a RP2040 `.uf2` firmware image).
 - Targets: `x86_64`, `linux-arm64`, `linux-arm32` (`arm32`/`armv7`), `linux-x86` (`x86`/`i386`), `riscv64`, `riscv32`, `arm-cortex-m` (`pico`), `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `windows-x86` (`win32`), `windows-arm64`, `windows-arm32` (`windows-armnt`), `obj`, `linux-kernel`, `linux-kernel-c`, `uefi`, `uefi-arm64`, `mbr`.
-- `linux-kernel` writes an x86-64 ELF object. `linux-kernel-c` writes freestanding GNU C for scalar components. Use [Kbuild](../../../tools/kernel/) to compile the generated file for the target architecture.
+- `linux-kernel` writes an x86-64 ELF object. `linux-kernel-c` writes freestanding GNU C for [Kbuild](../../../tools/kernel/). Use fixed local integer arrays and pass them to internal functions as `T[]` or `readonly T[]`. Exports and external functions take scalar arguments. Check [the example](../../../tools/kernel/arrays.lm) for a mutable and a read-only slice.
 - `make dist-compilers` cross-compiles `compiler_selfhost/` into 12 standalone native compiler binaries in `build/dist/` (Linux x86_64/ARM64/ARM32/x86/RISC-V 64/32, macOS ARM64/x86_64, Windows x64/x86/ARM64/ARM32).
 - `--lib` emits a native shared library (`.so`, default `libluma.so`) exporting `export "C"` symbols callable from C, Python (`ctypes`), or Rust.
 - `--release` keeps every overflow, bounds and division check but makes smaller binaries: runtime errors name the function (`in function 'f' (defined at file.lm:3)`) instead of the exact `file:line:col`.

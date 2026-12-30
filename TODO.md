@@ -65,7 +65,8 @@ Use a desktop chat client to find the gaps in Luma's GUI, networking and storage
 The native `linux-kernel` target emits an x86-64 ELF object. The portable `linux-kernel-c` target emits freestanding GNU C so Kbuild can select the architecture and ABI.
 
 - [x] [Cross-compile the accounting component](tools/kernel/) for all 21 architecture directories in Linux 6.12.80. Verify the object and C callback on 32-bit and 64-bit systems in both byte orders.
-- [ ] Extend the portable target to checked slices, fixed arrays and structs. Test layout and alignment on each ABI. Expand guest boots beyond the configurations in the [kernel example](examples/linux_component/).
+- [x] Check [local arrays and internal slice parameters](tools/kernel/arrays.lm) on the portable target. Test reads, writes and bounds traps in [debug and release](tests/cli/kernel_arrays.py). Build the array component with 25 Linux configurations across all 21 architecture directories.
+- [ ] Extend the portable target to structs. Test layout and alignment on each ABI. Expand guest boots beyond the configurations in the [kernel example](examples/linux_component/).
 
 - [ ] Extend the [accounting object audit](examples/linux_component/check_object.py) to unwinding, absolute stack alignment and call chains. It checks stack paths, red-zone use, saved registers, relocations and callback alignment for this example. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
 - [x] [Build an external module with Kbuild](examples/linux_component/Kbuild). Check layouts and a callback through a thin C adapter, then load, exercise and unload the module three times in a disposable QEMU guest.

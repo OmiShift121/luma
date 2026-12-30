@@ -405,8 +405,9 @@ else
 fi
 
 if LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_c.py" \
-   && LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_expressions.py"; then
-    ok "Portable kernel component, C ABI, checked arithmetic and diagnostics"
+   && LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_expressions.py" \
+   && LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_arrays.py"; then
+    ok "Portable kernel component, C ABI, checked arithmetic, arrays and slices"
 else
     fail "Portable kernel component"
 fi
