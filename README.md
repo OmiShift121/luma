@@ -229,7 +229,7 @@ separate and fixes hover and diagnostic positions after Unicode text.
 
 ### Changes in 0.10.12
 
-- [Build a Linux kernel component](tools/kernel/) with your kernel’s compiler and run the [module tests in QEMU](examples/linux_component/).
+- [Build a Linux kernel component](tools/kernel/) with your kernel’s compiler. [Boot it in QEMU](examples/linux_component/) to check a callback and array writes on 32-bit and 64-bit Linux.
 - [Build and package for up to 12 targets](docs/ai/parts/cli.md) from Linux x86-64. Choose glibc or musl for native Linux projects.
 - [Compare checked loops](bench/compare/) against tuned C and Rust builds. See the [change notes](docs/releases/v0.10.12.md) for arithmetic fixes and limits.
 - Try [checked arrays and slices](tools/kernel/arrays.lm) in a portable kernel component or [debug a standalone kernel](examples/mini_os/).

@@ -4,3 +4,7 @@ else
 obj-y += luma_account.o
 endif
 luma_account-y := adapter.o component.o
+ifneq ($(wildcard $(src)/arrays.c),)
+luma_account-y += arrays.o
+CFLAGS_adapter.o += -DLUMA_TEST_ARRAYS
+endif

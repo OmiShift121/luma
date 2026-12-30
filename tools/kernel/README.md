@@ -101,9 +101,11 @@ Use a separate build directory per configuration.
 
 For example, set `KERNEL` to the extracted Linux source directory. For
 Hexagon and Xtensa, enable `CONFIG_MODULES` after configuring and run
-`olddefconfig` before `modules_prepare`. The x86-64, ARMv7-A (little-endian and BE8), ARM64 and RISC-V
-[guest tests](../../examples/linux_component/) also link the final
-module, load it and call the Luma code.
+`olddefconfig` before `modules_prepare`. The [QEMU guest tests](../../examples/linux_component/)
+also link the final module, load it and call the Luma code. On the portable
+target they verify all four array slots at boot and on each module load.
+To include those checks in a manual build, generate `arrays.c` from
+[`arrays.lm`](arrays.lm) alongside `component.c` before running Kbuild.
 
 ```sh
 work=$(mktemp -d)
