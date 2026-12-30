@@ -5115,6 +5115,49 @@ cg_emit_vec_sum64:
     test rcx, rcx
     .byte 0x0F, 0x84                        # jz .Lvs_done (rel32 follows)
 .Lvs_tz_end:
+
+# Only for .sum(), which starts at zero. At most 2^30 inputs of 32 bits
+# bound every signed prefix to [-2^61, 2^61) and unsigned prefix to [0, 2^62).
+# Adding 2^31 maps signed 32-bit values to [0, 2^32). Unsigned uses bias 0.
+# Test the high halves before committing each block of 64. A failed test
+# leaves rax, rsi and rcx at the start of that block for checked addition.
+.Lsum_sse:
+    cmp rcx, 128
+    jb .Lsum_sse_end
+    cmp rcx, 0x40000000
+    ja .Lsum_sse_end
+    .byte 0xbf                                # mov edi, bias
+.Lsum_sse_bias:
+    .long 0
+    movq xmm0, rdi
+    punpcklqdq xmm0, xmm0
+2:  xor edi, edi
+    pxor xmm1, xmm1                         # partial sums
+    pxor xmm2, xmm2                         # OR of the biased inputs
+1:
+    .irp offset, 0, 16, 32, 48
+    movdqu xmm3, xmmword ptr [rsi + rdi * 8 + \offset]
+    paddq xmm1, xmm3
+    paddq xmm3, xmm0
+    por xmm2, xmm3
+    .endr
+    add edi, 8
+    cmp edi, 64
+    jb 1b
+    pshufd xmm3, xmm2, 0xdd                 # high dwords of both lanes
+    movq rdx, xmm3
+    test rdx, rdx
+    jnz .Lsum_sse_end
+    pshufd xmm3, xmm1, 0xee
+    paddq xmm1, xmm3
+    movq rdx, xmm1
+    add rax, rdx
+    add rsi, 512
+    sub rcx, 64
+    cmp rcx, 64
+    jae 2b
+.Lsum_sse_end:
+
 .Lvs32_avx2:
     cmp rcx, 16
     jb .Lvs32_avx2_end
@@ -23538,6 +23581,13 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, 0xC68948; call emit_u24        # mov rsi, rax (&vec)
     mov edi, 0xC031; call emit_u16          # xor eax, eax
     lea rdi, [rip + .Lvs_init]; mov esi, .Lvs_add64 - .Lvs_init; call emit_bytes
+    lea rdi, [rip + .Lsum_sse]; mov esi, .Lsum_sse_bias - .Lsum_sse; call emit_bytes
+    xor edi, edi
+    cmp dword ptr [r12 + NODE_OFF_AUX], TY_U64
+    je 1f
+    mov edi, 0x80000000
+1:  call emit_u32
+    lea rdi, [rip + .Lsum_sse_bias + 4]; mov esi, .Lsum_sse_end - .Lsum_sse_bias - 4; call emit_bytes
     mov edi, dword ptr [r12 + NODE_OFF_AUX]
     call cg_emit_vec_sum64
     jmp .Lce_ret

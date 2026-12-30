@@ -4,7 +4,7 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops, multi-target builds and native linking. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
+The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops and vector sums, multi-target builds and native linking. [Built-in JSON and regex examples](../human/learn/builtins.md) show how to use the new modules alongside installed packages. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
 
 The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and SQLite packages. A saved room retries unconfirmed sends, pages through cached history and writes through a bounded worker queue. The [Discord feature map](../../examples/chat/discord.md) describes the separate requirements for a Discord integration.
 
