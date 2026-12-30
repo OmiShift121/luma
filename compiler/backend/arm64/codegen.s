@@ -5541,6 +5541,14 @@ a64_emit_expr:
     cmp ebx, BUILTIN_STR_REPLACE;  je .Lam_str_replace
     cmp ebx, BUILTIN_STR_UPPER;    je .Lam_str_upper
     cmp ebx, BUILTIN_STR_LOWER;    je .Lam_str_lower
+    cmp ebx, BUILTIN_VEC_SORT;     je .Lam_vec_sort
+    cmp ebx, BUILTIN_VEC_REVERSE;  je .Lam_vec_reverse
+    cmp ebx, BUILTIN_VEC_FILL;     je .Lam_vec_fill
+    cmp ebx, BUILTIN_VEC_SUM;      je .Lam_vec_sum
+    cmp ebx, BUILTIN_STR_TRIM_START
+    jb .Lae_ret
+    cmp ebx, BUILTIN_STR_CHAR_CODE_AT
+    jbe .Lam_str_ext
     jmp .Lae_ret
 
 .Lam_map_set:
@@ -5883,6 +5891,94 @@ a64_emit_expr:
     mov edi, 0x9A9FB7E1; call a64_emit32    # cset x1, ge
     mov edi, 0xF9000061; call a64_emit32    # str x1, [x3, #0]
     mov edi, 0xAA0303E0; call a64_emit32    # mov x0, x3
+    jmp .Lae_ret
+
+.Lam_str_ext:
+    # (x0=op 0..7, x1=s, x2=arg1, x3=arg2) -> HELPER_STR_EXT (wrapper sets x4=alloc_fn)
+    mov r14d, ebx
+    sub r14d, BUILTIN_STR_TRIM_START        # op = 0..7
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    mov r15d, dword ptr [r12 + NODE_OFF_EXTRA]
+    test r15d, r15d
+    jnz .Lam_se_a1
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+    mov edi, 0xD2800002; call a64_emit32    # mov x2, #0
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    jmp .Lam_se_call
+.Lam_se_a1:
+    call a64_push_x0                        # push s
+    mov r13, qword ptr [r12 + NODE_OFF_B]
+    mov rdi, r13; call a64_emit_expr
+    cmp r15d, 1
+    jne .Lam_se_a2
+    mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (arg1)
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    mov edi, 1; call a64_pop                # x1 = s
+    jmp .Lam_se_call
+.Lam_se_a2:
+    call a64_push_x0                        # push arg1
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a64_emit_expr
+    mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0 (arg2)
+    mov edi, 2; call a64_pop                # x2 = arg1
+    mov edi, 1; call a64_pop                # x1 = s
+.Lam_se_call:
+    xor edi, edi; mov esi, r14d; call a64_mov_imm64 # x0 = op
+    mov edi, HELPER_STR_EXT; mov esi, HBIT2_STR_EXT; call a64_emit_bl_helper2
+    cmp ebx, BUILTIN_STR_LAST_INDEX_OF
+    jne .Lae_ret
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    mov esi, 3
+    call a64_lea_var                        # x3 = &temp_opt_slot
+    mov edi, 0xF9000460; call a64_emit32    # str x0, [x3, #8]
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0x9A9FB7E1; call a64_emit32    # cset x1, ge
+    mov edi, 0xF9000061; call a64_emit32    # str x1, [x3, #0]
+    mov edi, 0xAA0303E0; call a64_emit32    # mov x0, x3
+    jmp .Lae_ret
+
+.Lam_vec_sort:
+    # (x0=&vec, x1=kind(0=i64,1=u64,2=f64), x2=0) -> HELPER_VEC_SORT
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    xor esi, esi
+    cmp eax, TY_U64; jne 1f; mov esi, 1; jmp 2f
+1:  cmp eax, TY_F64; jne 2f; mov esi, 2
+2:  mov edi, 1; call a64_mov_imm64          # x1 = kind
+    mov edi, 0xD2800002; call a64_emit32    # x2 = 0 (op=sort)
+    mov edi, HELPER_VEC_SORT; mov esi, HBIT2_VEC_SORT; call a64_emit_bl_helper2
+    jmp .Lae_ret
+
+.Lam_vec_reverse:
+    # (x0=&vec, x1=elem_sz, x2=1) -> HELPER_VEC_SORT
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]
+    call ty_elem_stride
+    mov esi, eax; mov edi, 1; call a64_mov_imm64 # x1 = elem_sz
+    mov edi, 0xD2800022; call a64_emit32    # mov x2, #1 (op=reverse)
+    mov edi, HELPER_VEC_SORT; mov esi, HBIT2_VEC_SORT; call a64_emit_bl_helper2
+    jmp .Lae_ret
+
+.Lam_vec_fill:
+    # (x0=&vec, x1=val, x2=(elem_sz<<8)|2) -> HELPER_VEC_SORT
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_push_x0
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call a64_emit_expr
+    mov edi, 0xAA0003E1; call a64_emit32    # x1 = val
+    xor edi, edi; call a64_pop              # x0 = &vec
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]
+    call ty_elem_stride
+    shl eax, 8; or eax, 2
+    mov esi, eax; mov edi, 2; call a64_mov_imm64
+    mov edi, HELPER_VEC_SORT; mov esi, HBIT2_VEC_SORT; call a64_emit_bl_helper2
+    jmp .Lae_ret
+
+.Lam_vec_sum:
+    # (x0=&vec, x1=0, x2=3) -> x0 = sum (i64/u64) via NEON 64B loop
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 0xD2800001; call a64_emit32    # mov x1, #0
+    mov edi, 0xD2800062; call a64_emit32    # mov x2, #3 (op=sum)
+    mov edi, HELPER_VEC_SORT; mov esi, HBIT2_VEC_SORT; call a64_emit_bl_helper2
     jmp .Lae_ret
 
 .Lam_to_string:
@@ -6231,6 +6327,15 @@ a64_emit_expr:
     cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lac_sync_chan_recv
     cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lac_sync_1
     cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lac_sync_1
+    cmp ebx, BUILTIN_JSON_VALIDATE
+    jb .Lac_not_jr
+    cmp ebx, BUILTIN_JSON_COUNT_MATCHES
+    jbe .Lac_json_op
+    cmp ebx, BUILTIN_REGEX_TEST
+    jb .Lac_not_jr
+    cmp ebx, BUILTIN_REGEX_SPLIT
+    jbe .Lac_regex_op
+.Lac_not_jr:
 
     # User function call (native AAPCS64 d0..d6 for f64, zero-push direct args)
     mov rax, rbx
@@ -7651,6 +7756,95 @@ a64_parse_mem_addr:
     mov eax, 15; cmp ebx, BUILTIN_MATH_ASIN;  je 9f
     mov eax, 16
 9:  ret
+
+.Lac_json_op:
+    # HELPER_JSON_OP(x0=op 0..12, x1=s, x2=arg1, x3=arg2, x4=out_opt) -> x0 (wrapper sets x5=alloc_fn)
+    mov r14d, ebx
+    sub r14d, BUILTIN_JSON_VALIDATE         # op = 0..12
+    mov r15d, dword ptr [r12 + NODE_OFF_EXTRA]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call a64_emit_expr        # s
+    cmp r15d, 1
+    jne .Lac_jo_a2
+    mov edi, 0xAA0003E1; call a64_emit32    # x1 = s
+    mov edi, 0xD2800002; call a64_emit32    # x2 = 0
+    mov edi, 0xD2800003; call a64_emit32    # x3 = 0
+    jmp .Lac_jo_opt
+.Lac_jo_a2:
+    call a64_push_x0                        # push s
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call a64_emit_expr        # arg1
+    cmp r15d, 2
+    jne .Lac_jo_a3
+    mov edi, 0xAA0003E2; call a64_emit32    # x2 = arg1
+    mov edi, 0xD2800003; call a64_emit32    # x3 = 0
+    mov edi, 1; call a64_pop                # x1 = s
+    jmp .Lac_jo_opt
+.Lac_jo_a3:
+    call a64_push_x0                        # push arg1
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a64_emit_expr # arg2
+    mov edi, 0xAA0003E3; call a64_emit32    # x3 = arg2
+    mov edi, 2; call a64_pop                # x2 = arg1
+    mov edi, 1; call a64_pop                # x1 = s
+.Lac_jo_opt:
+    # Ops returning Optional<T> at NODE_OFF_D: 2,3,4,5,6,7,9 (mask = 0x02FC)
+    mov eax, 1
+    mov ecx, r14d
+    shl eax, cl
+    test eax, 0x02FC
+    jz .Lac_jo_noopt
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    mov esi, 4
+    call a64_lea_var                        # x4 = &temp_opt
+    jmp .Lac_jo_call
+.Lac_jo_noopt:
+    mov edi, 0xD2800004; call a64_emit32    # x4 = 0
+.Lac_jo_call:
+    xor edi, edi; mov esi, r14d; call a64_mov_imm64 # x0 = op
+    mov edi, HELPER_JSON_OP; mov esi, HBIT2_JSON_OP; call a64_emit_bl_helper2
+    jmp .Lae_ret
+
+.Lac_regex_op:
+    # HELPER_REGEX_OP(x0=op 0..7, x1=pat, x2=text, x3=arg3) -> x0 (wrapper sets x4=alloc, x5=vec_push)
+    mov r14d, ebx
+    sub r14d, BUILTIN_REGEX_TEST            # op = 0..7
+    mov r15d, dword ptr [r12 + NODE_OFF_EXTRA]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call a64_emit_expr        # pat
+    call a64_push_x0
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call a64_emit_expr        # text
+    cmp r15d, 3
+    jne .Lac_ro_2
+    call a64_push_x0                        # push text
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a64_emit_expr # repl
+    mov edi, 0xAA0003E3; call a64_emit32    # x3 = repl
+    mov edi, 2; call a64_pop                # x2 = text
+    mov edi, 1; call a64_pop                # x1 = pat
+    jmp .Lac_ro_call
+.Lac_ro_2:
+    mov edi, 0xAA0003E2; call a64_emit32    # x2 = text
+    mov edi, 1; call a64_pop                # x1 = pat
+    # Ops using NODE_OFF_D (out_opt / out_vec): 1,2,4,7 (mask = 0x96)
+    mov eax, 1
+    mov ecx, r14d
+    shl eax, cl
+    test eax, 0x96
+    jz .Lac_ro_noout
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    mov esi, 3
+    call a64_lea_var                        # x3 = &temp_slot
+    jmp .Lac_ro_call
+.Lac_ro_noout:
+    mov edi, 0xD2800003; call a64_emit32    # x3 = 0
+.Lac_ro_call:
+    xor edi, edi; mov esi, r14d; call a64_mov_imm64 # x0 = op
+    mov edi, HELPER_REGEX_OP; mov esi, HBIT2_REGEX_OP; call a64_emit_bl_helper2
+    jmp .Lae_ret
 
 .Lac_os_pid:
     mov edi, 0xD2800001; call a64_emit32                                  # mov x1, #0
@@ -10866,7 +11060,21 @@ a64_emit_str_helpers:
     bts rbx, HELPER_SB_TO_STR
     bts rbx, HELPER_VEC_FREE
     bts rbx, HELPER_STR_ALLOC
-83:
+83: test r13, HBIT2_STR_EXT
+    jz 84f
+    bts rbx, HELPER_STR_ALLOC
+84: test r13, HBIT2_JSON_OP
+    jz 85f
+    bts rbx, HELPER_STR_ALLOC
+85: test r13, HBIT2_REGEX_OP
+    jz 86f
+    bts rbx, HELPER_STR_ALLOC
+    bts rbx, HELPER_VEC_PUSH
+86: test r13d, HBIT2_VEC_SORT
+    jz 87f
+    bts rbx, HELPER_VEC_GROW
+    bts rbx, HELPER_VEC_FREE
+87:
     # Transitive deps for Map/Set, Vec<T>, StringBuilder, str.split/trim/replace/case, fs.readLine, and strings
     bt rbx, HELPER_MAP_SET; jnc 9f
     bts rbx, HELPER_VEC_GROW
@@ -11199,41 +11407,7 @@ a64_emit_str_helpers:
     call a64_emit_net_epi
 
 .Lash_indexof:
-    # --- HELPER_STR_INDEX_OF(x0=hay, x1=needle) -> x0=idx or -1 ---
-    bt rbx, HELPER_STR_INDEX_OF
-    jnc .Lash_i2s
-    mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [r12 + HELPER_STR_INDEX_OF * 8], rax
-    mov edi, 0x39400022; call a64_emit32    # ldrb w2, [x1]
-    mov edi, 2; call a64_emit_cbnz_ph; push rax
-    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
-    mov edi, 0xD65F03C0; call a64_emit32    # ret
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD2800002; call a64_emit32    # x2 = 0 (outer idx)
-    mov r13, qword ptr [rip + g_code_len]   # outer loop
-    mov edi, 0xAA0203E3; call a64_emit32    # x3 = x2 (hay cursor)
-    mov edi, 0xD2800004; call a64_emit32    # x4 = 0 (needle cursor)
-    mov r14, qword ptr [rip + g_code_len]   # inner loop
-    mov edi, 0x38646825; call a64_emit32    # ldrb w5, [x1, x4]
-    mov edi, 5; call a64_emit_cbz_ph; push rax # found!
-    mov edi, 0x38636806; call a64_emit32    # ldrb w6, [x0, x3]
-    mov edi, 6; call a64_emit_cbz_ph; push rax # not found!
-    mov edi, 0x6B0500DF; call a64_emit32    # cmp w6, w5
-    mov edi, 1; call a64_emit_bcond_ph; mov r15, rax # b.ne next_outer
-    mov edi, 0x91000463; call a64_emit32    # add x3, x3, #1
-    mov edi, 0x91000484; call a64_emit32    # add x4, x4, #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x91000442; call a64_emit32    # add x2, x2, #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    # not found:
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x92800000; call a64_emit32    # movn x0, #0 (-1)
-    mov edi, 0xD65F03C0; call a64_emit32    # ret
-    # found:
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
-    mov edi, 0xD65F03C0; call a64_emit32    # ret
+    # Emitted via a64_emit_simd_str (16-byte NEON SIMD indexOf + str_ext + O(n) MSB Radix Sort)
 
 .Lash_i2s:
     # --- HELPER_I64_TO_STR(x0=val) -> x0=str ---
@@ -13712,8 +13886,19 @@ a64_emit_str_helpers:
     jz 45f
     call a64_emit_sync_op
 45: test qword ptr [rip + g_used_helpers2], HBIT2_MATH_OP
-    jz 5f
+    jz 46f
     call a64_emit_math_op
+46: bt qword ptr [rip + g_used_helpers], HELPER_STR_INDEX_OF
+    jc 461f
+    test dword ptr [rip + g_used_helpers2], HBIT2_STR_EXT | HBIT2_VEC_SORT
+    jz 47f
+461: call a64_emit_simd_str
+47: test qword ptr [rip + g_used_helpers2], HBIT2_JSON_OP
+    jz 48f
+    call a64_emit_json_op
+48: test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
+    jz 5f
+    call a64_emit_regex_op
 5:  pop r15
     pop r14
     pop r13
@@ -15840,3 +16025,101 @@ SEC_RODATA
     .long 0x13B13B14, 0x3FB3B13B, 0x745D1746, 0xBFB745D1, 0x1C71C71C, 0x3FBC71C7, 0x92492492, 0xBFC24924
     .long 0x9999999A, 0x3FC99999, 0x55555555, 0xBFD55555, 0x00000000, 0x3FF00000
 .La64_math_blob_end:
+
+SEC_TEXT
+# --- Pure ARM64 NEON SIMD String + TypeScript Str Ext + O(n) MSB Radix Sort (simd_str_blob.s) ---
+a64_emit_simd_str:
+    push rbx; push r12; push r13; push r14; push r15
+    xor r13d, r13d                          # patch offset for wrap_strext -> blob+4 (0 if none)
+    xor r14d, r14d                          # patch offset for wrap_vecsort -> blob+8 (0 if none)
+    test dword ptr [rip + g_used_helpers2], HBIT2_STR_EXT
+    jz 1f
+    # Trampoline: b HELPER_STR_ALLOC (4B), then HELPER_STR_EXT wrapper: adr x4, -4; b blob+4
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_STR_EXT * 8], rax
+    mov edi, 0x10FFFFE4; call a64_emit32    # adr x4, -4 (&tramp_alloc)
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b blob+4 (patched below!)
+1:  test dword ptr [rip + g_used_helpers2], HBIT2_VEC_SORT
+    jz 15f
+    # Trampolines: b HELPER_VEC_GROW (-8), b HELPER_VEC_FREE (-4)
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_VEC_GROW
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_VEC_FREE
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_VEC_SORT * 8], rax
+    mov edi, 0x10FFFFC3; call a64_emit32    # adr x3, -8 (&tramp_vgrow)
+    mov edi, 0x10FFFFC4; call a64_emit32    # adr x4, -8 (&tramp_vfree)
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b blob+8 (patched below!)
+15: mov r15, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_STR_INDEX_OF * 8], r15
+    test r13, r13; jz 16f
+    mov edi, r13d; lea esi, [r15d + 4]; call a64_patch_b26
+16: test r14, r14; jz 17f
+    mov edi, r14d; lea esi, [r15d + 8]; call a64_patch_b26
+17: lea rbx, [rip + .La64_simd_str_blob]
+    lea r12, [rip + .La64_simd_str_blob_end]
+2:  cmp rbx, r12; jae 3f
+    mov edi, dword ptr [rbx]; call a64_emit32
+    add rbx, 4; jmp 2b
+3:  pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
+
+# --- Pure ARM64 NEON SIMD RFC-8259 JSON Engine (json_blob.s) ---
+a64_emit_json_op:
+    push rbx; push r12
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_JSON_OP * 8], rax
+    mov edi, 0x10FFFFE5; call a64_emit32    # adr x5, -4 (&tramp_alloc) -> falls into json_blob
+    lea rbx, [rip + .La64_json_blob]
+    lea r12, [rip + .La64_json_blob_end]
+2:  cmp rbx, r12; jae 3f
+    mov edi, dword ptr [rbx]; call a64_emit32
+    add rbx, 4; jmp 2b
+3:  pop r12; pop rbx
+    ret
+
+# --- Pure ARM64 NEON SIMD-Prefiltered Thompson NFA Regex Engine (regex_blob.s) ---
+a64_emit_regex_op:
+    push rbx; push r12
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC (+0)
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_VEC_PUSH (+4)
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_REGEX_OP * 8], rax
+    mov edi, 0x10FFFFC4; call a64_emit32    # adr x4, -8 (&tramp_alloc)
+    mov edi, 0x10FFFFC5; call a64_emit32    # adr x5, -8 (&tramp_vpush) -> falls into regex_blob
+    lea rbx, [rip + .La64_regex_blob]
+    lea r12, [rip + .La64_regex_blob_end]
+2:  cmp rbx, r12; jae 3f
+    mov edi, dword ptr [rbx]; call a64_emit32
+    add rbx, 4; jmp 2b
+3:  pop r12; pop rbx
+    ret
+
+SEC_RODATA
+.p2align 3
+.La64_simd_str_blob:
+.include "compiler/backend/arm64/simd_str_blob.inc"
+.La64_simd_str_blob_end:
+.p2align 3
+.La64_json_blob:
+.include "compiler/backend/arm64/json_blob.inc"
+.La64_json_blob_end:
+.p2align 3
+.La64_regex_blob:
+.include "compiler/backend/arm64/regex_blob.inc"
+.La64_regex_blob_end:

@@ -340,6 +340,18 @@ mod_import:
     lea rdx, [rip + .Lmd_sync2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_sync3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_json2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_json3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_regex1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_regex2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_regex3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
     mov qword ptr [rip + g_pkg_error], 0
     mov rbx, qword ptr [rip + md_path_len]
     mov rdi, qword ptr [rsp + 16]
@@ -401,6 +413,14 @@ mod_import:
 .Lmi_is_sync:
     add rsp, 24
     mov eax, MOD_BUILTIN_SYNC
+    jmp .Lmi_ret
+.Lmi_is_json:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_JSON
+    jmp .Lmi_ret
+.Lmi_is_regex:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_REGEX
     jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
@@ -645,3 +665,9 @@ SEC_RODATA
 .Lmd_sync1:     .asciz "sync"
 .Lmd_sync2:     .asciz "std/sync"
 .Lmd_sync3:     .asciz "luma/sync"
+.Lmd_json1:     .asciz "json"
+.Lmd_json2:     .asciz "std/json"
+.Lmd_json3:     .asciz "luma/json"
+.Lmd_regex1:    .asciz "regex"
+.Lmd_regex2:    .asciz "std/regex"
+.Lmd_regex3:    .asciz "luma/regex"

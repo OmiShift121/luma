@@ -337,7 +337,7 @@ sema_find_ns_import:
 sema_builtin_module:
     xor edx, edx
     sub eax, MOD_BUILTIN_NET
-    cmp eax, MOD_BUILTIN_SYNC - MOD_BUILTIN_NET
+    cmp eax, MOD_BUILTIN_REGEX - MOD_BUILTIN_NET
     ja 1f
     lea rdx, [rip + .Lbi_modules]
     mov rdx, qword ptr [rdx + rax * 8]
@@ -4347,6 +4347,10 @@ sema_expr:
     je .Lse_c_ns_uefi
     cmp eax, MOD_BUILTIN_SYNC
     je .Lse_c_ns_sync
+    cmp eax, MOD_BUILTIN_JSON
+    je .Lse_c_ns_json
+    cmp eax, MOD_BUILTIN_REGEX
+    je .Lse_c_ns_regex
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -4408,6 +4412,22 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rip + .Lbi_sync_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_json:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_json_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_regex:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_regex_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -4843,7 +4863,10 @@ sema_expr:
 
 .Lse_m_chk_comb:
     # Check collection combinator names on Vec<T>, readonly T[], T[], T[N]
-    xor ebx, ebx                            # op: 1=map,2=filter,3=reduce/fold,4=forEach,5=any,6=all,7=find
+    # op: 1=map,2=filter,3=reduce/fold,4=forEach,5=any/some,6=all/every,7=find,
+    #     9=findIndex,10=includes,11=indexOf,12=lastIndexOf,13=join,14=slice,
+    #     15=concat,16=toReversed,17=flatMap,18=sum
+    xor ebx, ebx
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_map]
     call slice_eq_cstr; test eax, eax; jnz 21f
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_filter]
@@ -4856,10 +4879,34 @@ sema_expr:
     call slice_eq_cstr; test eax, eax; jnz 24f
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_any]
     call slice_eq_cstr; test eax, eax; jnz 25f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_some]
+    call slice_eq_cstr; test eax, eax; jnz 25f
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_all]
+    call slice_eq_cstr; test eax, eax; jnz 26f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_every]
     call slice_eq_cstr; test eax, eax; jnz 26f
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_find]
     call slice_eq_cstr; test eax, eax; jnz 27f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_find_idx]
+    call slice_eq_cstr; test eax, eax; jnz 271f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_includes]
+    call slice_eq_cstr; test eax, eax; jnz 272f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_indexof]
+    call slice_eq_cstr; test eax, eax; jnz 273f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_last_idx]
+    call slice_eq_cstr; test eax, eax; jnz 274f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_join]
+    call slice_eq_cstr; test eax, eax; jnz 275f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_slice]
+    call slice_eq_cstr; test eax, eax; jnz 276f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_concat]
+    call slice_eq_cstr; test eax, eax; jnz 277f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_torev]
+    call slice_eq_cstr; test eax, eax; jnz 278f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_flatmap]
+    call slice_eq_cstr; test eax, eax; jnz 279f
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_sum]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_comb_sum_fast
     jmp .Lse_m_eval_rest
 21: mov ebx, 1; jmp .Lse_m_comb_go
 22: mov ebx, 2; jmp .Lse_m_comb_go
@@ -4867,7 +4914,35 @@ sema_expr:
 24: mov ebx, 4; jmp .Lse_m_comb_go
 25: mov ebx, 5; jmp .Lse_m_comb_go
 26: mov ebx, 6; jmp .Lse_m_comb_go
-27: mov ebx, 7
+27: mov ebx, 7; jmp .Lse_m_comb_go
+271: mov ebx, 9; jmp .Lse_m_comb_go
+272: mov ebx, 10; jmp .Lse_m_comb_go
+273: mov ebx, 11; jmp .Lse_m_comb_go
+274: mov ebx, 12; jmp .Lse_m_comb_go
+275: mov ebx, 13; jmp .Lse_m_comb_go
+276: mov ebx, 14; jmp .Lse_m_comb_go
+277: mov ebx, 15; jmp .Lse_m_comb_go
+278: mov ebx, 16; jmp .Lse_m_comb_go
+279: mov ebx, 17; jmp .Lse_m_comb_go
+.Lse_m_comb_sum_fast:
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne 280f
+    mov edi, r13d; call ty_vec_elem
+    test eax, eax; jz 280f
+    cmp eax, TY_I64; je 1f
+    cmp eax, TY_U64; jne 280f
+1:  mov rcx, qword ptr [rip + g_target]
+    cmp rcx, TARGET_MACOS_ARM64; je 2f
+    cmp rcx, TARGET_LINUX_ARM64; je 2f
+    cmp rcx, TARGET_WINDOWS_ARM64; je 2f
+    cmp rcx, TARGET_MACOS_X64; je 2f
+    cmp rcx, TARGET_X86_64; je 2f
+    cmp rcx, TARGET_WINDOWS_X64; je 2f
+    jmp 280f
+2:  mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_SUM
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    mov dword ptr [r12 + NODE_OFF_AUX], eax
+    jmp .Lse_ret
+280: mov ebx, 18
 
 .Lse_m_comb_go:
     # Determine elem_ty (r14d) and helper param0_ty (r15d: Vec<T> or readonly T[])
@@ -4882,15 +4957,23 @@ sema_expr:
     and r14d, 15                            # slice/array elem_ty
     lea r15d, [r14d + TY_SLICE_BASE]        # param0_ty = readonly T[]
 29:
-    cmp ebx, 3
-    je .Lse_m_comb_reduce
+    cmp ebx, 3;  je .Lse_m_comb_reduce
+    cmp ebx, 10; je .Lse_m_comb_val
+    cmp ebx, 11; je .Lse_m_comb_val
+    cmp ebx, 12; je .Lse_m_comb_val
+    cmp ebx, 13; je .Lse_m_comb_join
+    cmp ebx, 14; je .Lse_m_comb_slice
+    cmp ebx, 15; je .Lse_m_comb_concat
+    cmp ebx, 16; je .Lse_m_comb_0arg
+    cmp ebx, 18; je .Lse_m_comb_0arg
 
-    # 1-arg combinators: map(1), filter(2), forEach(4), any(5), all(6), find(7)
+    # 1-arg closure combinators: map(1), filter(2), forEach(4), any/some(5), all/every(6), find(7), findIndex(9), flatMap(17)
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov edx, TY_BOOL
-    cmp ebx, 1; jne 30f; mov edx, TY_UNKNOWN; jmp 31f
-30: cmp ebx, 4; jne 31f; mov edx, TY_VOID
+    cmp ebx, 1;  jne 30f; mov edx, TY_UNKNOWN; jmp 31f
+30: cmp ebx, 17; jne 301f; mov edx, TY_UNKNOWN; jmp 31f
+301: cmp ebx, 4; jne 31f; mov edx, TY_VOID
 31: call sema_hint_push
     mov edi, 1; mov esi, edx; mov edx, r14d; xor ecx, ecx
     call sema_hint_set
@@ -4904,7 +4987,12 @@ sema_expr:
     cmp dword ptr [rax + FNTYPE_OFF_NPARAMS], 1; jne .Lse_m_comb_badcb
     cmp dword ptr [rax + FNTYPE_OFF_PTYPES], r14d; jne .Lse_m_comb_badcb
     mov edx, dword ptr [rax + FNTYPE_OFF_RET]
-    cmp ebx, 1; jne 32f
+    cmp ebx, 17; jne 315f
+    # flatMap: return type must be Vec<U>
+    mov edi, edx; call ty_vec_elem
+    test eax, eax; jz .Lse_m_comb_badcb
+    jmp 33f
+315: cmp ebx, 1; jne 32f
     # map: return elem type U must be valid Vec<U> element (1..TY_F64 excl ptr, or struct/enum/fn/opt/res)
     cmp edx, 1; jb .Lse_m_comb_badcb
     cmp edx, TY_PTR; je .Lse_m_comb_badcb
@@ -4914,11 +5002,89 @@ sema_expr:
     cmp r8d, TY_NULL; jae .Lse_m_comb_badcb
     jmp 33f
 32: cmp ebx, 4; je 33f                      # forEach accepts any return type (ignored)
-    # filter, any, all, find require bool predicate
+    # filter, any/some, all/every, find, findIndex require bool predicate
     cmp edx, TY_BOOL; jne .Lse_m_comb_badcb
 33: mov edi, ebx                            # op
     mov esi, r15d                           # param0_ty
     mov edx, ecx                            # cb_ty
+    mov ecx, dword ptr [r12 + NODE_OFF_TOK]
+    call sema_get_comb_fn
+    jmp .Lse_m_comb_rewrite
+
+.Lse_m_comb_val:
+    # 1-arg value combinators: includes(10), indexOf(11), lastIndexOf(12) -> arg0: elem_ty
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
+    jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r14d; call sema_coerce
+    cmp eax, -1; je .Lse_m_comb_badcb
+    mov edi, ebx; mov esi, r15d; mov edx, r14d
+    mov ecx, dword ptr [r12 + NODE_OFF_TOK]
+    call sema_get_comb_fn
+    jmp .Lse_m_comb_rewrite
+
+.Lse_m_comb_join:
+    # join(sep: str): str
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
+    jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lse_m_comb_badcb
+    mov edi, 13; mov esi, r15d; mov edx, TY_STR
+    mov ecx, dword ptr [r12 + NODE_OFF_TOK]
+    call sema_get_comb_fn
+    jmp .Lse_m_comb_rewrite
+
+.Lse_m_comb_slice:
+    # slice(start: i64, end: i64): Vec<T>
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
+    jne .Lse_arity_err_bi
+    mov r8, qword ptr [r12 + NODE_OFF_B]
+    mov rax, r8; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r9, dword ptr [rax + NODE_OFF_NEXT]
+    push r8; push r9
+    mov rdi, r8; call sema_expr
+    mov rdi, qword ptr [rsp + 8]; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je 1f
+    mov rdi, qword ptr [rsp]; call sema_expr
+    mov rdi, qword ptr [rsp]; mov esi, TY_I64; call sema_coerce
+1:  pop r9; pop r8
+    cmp eax, -1; je .Lse_m_comb_badcb
+    mov edi, 14; mov esi, r15d; mov edx, TY_I64
+    mov ecx, dword ptr [r12 + NODE_OFF_TOK]
+    call sema_get_comb_fn
+    jmp .Lse_m_comb_rewrite
+
+.Lse_m_comb_concat:
+    # concat(other: Vec<T> | readonly T[] | T[N]): Vec<T>
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
+    jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    mov ecx, eax                            # other_ty
+    mov edi, ecx; call ty_vec_elem
+    test eax, eax; jz 1f
+    cmp eax, r14d; jne .Lse_m_comb_badcb
+    mov edx, ecx                            # param1_ty = Vec<T>
+    jmp 2f
+1:  movzx eax, cl
+    cmp eax, TY_SLICE_BASE; jb .Lse_m_comb_badcb
+    cmp eax, TY_OPT_BASE; jae .Lse_m_comb_badcb
+    and eax, 15
+    cmp eax, r14d; jne .Lse_m_comb_badcb
+    lea edx, [r14d + TY_SLICE_BASE]         # param1_ty = readonly T[]
+2:  mov edi, 15; mov esi, r15d
+    mov ecx, dword ptr [r12 + NODE_OFF_TOK]
+    call sema_get_comb_fn
+    jmp .Lse_m_comb_rewrite
+
+.Lse_m_comb_0arg:
+    # 0-arg combinators: toReversed(16): Vec<T>, sum(18): T
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0
+    jne .Lse_arity_err_bi
+    cmp ebx, 18; jne 1f
+    mov edi, r14d; call ty_is_int; test eax, eax; jnz 1f
+    mov edi, r14d; call ty_is_float; test eax, eax; jz .Lse_m_comb_badcb
+1:  mov edi, ebx; mov esi, r15d; xor edx, edx
     mov ecx, dword ptr [r12 + NODE_OFF_TOK]
     call sema_get_comb_fn
     jmp .Lse_m_comb_rewrite
@@ -5217,18 +5383,42 @@ sema_expr:
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_ends
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_contains]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_contains
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_includes]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_contains
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_indexof]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_indexof
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_last_idx]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_last_indexof
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_split]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_split
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_trim]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_trim
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_trim_start]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_trim_start
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_trim_end]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_trim_end
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_replace]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_replace
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_replace_all]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_replace
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_upper]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_upper
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_upper_ts]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_upper
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_lower]
     call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_lower
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_lower_ts]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_lower
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_repeat]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_repeat
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_pad_start]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_pad_start
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_pad_end]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_pad_end
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_char_at]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_char_at
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_char_code_at]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_m_str_char_code_at
 
 .Lse_m_unknown:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -5518,7 +5708,143 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lsbs_chan_recv
     cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lsbs_void_1
     cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lsbs_void_1
+    cmp ebx, BUILTIN_JSON_VALIDATE;    je .Lsbj_bool_1str
+    cmp ebx, BUILTIN_JSON_HAS;         je .Lsbj_bool_2str
+    cmp ebx, BUILTIN_JSON_GET_STR;     je .Lsbj_optstr_2str
+    cmp ebx, BUILTIN_JSON_GET_INT;     je .Lsbj_opti64_2str
+    cmp ebx, BUILTIN_JSON_GET_FLOAT;   je .Lsbj_optf64_2str
+    cmp ebx, BUILTIN_JSON_GET_BOOL;    je .Lsbj_optbool_2str
+    cmp ebx, BUILTIN_JSON_GET_RAW;     je .Lsbj_optstr_2str
+    cmp ebx, BUILTIN_JSON_GET_PATH;    je .Lsbj_optstr_2str
+    cmp ebx, BUILTIN_JSON_ARRAY_LEN;   je .Lsbj_i64_1str
+    cmp ebx, BUILTIN_JSON_ARRAY_GET;   je .Lsbj_optstr_str_i64
+    cmp ebx, BUILTIN_JSON_STRINGIFY_STR; je .Lsbj_str_1str
+    cmp ebx, BUILTIN_JSON_MINIFY;      je .Lsbj_str_1str
+    cmp ebx, BUILTIN_JSON_COUNT_MATCHES; je .Lsbj_i64_3str
+    cmp ebx, BUILTIN_REGEX_TEST;       je .Lsbj_bool_2str
+    cmp ebx, BUILTIN_REGEX_FIND;       je .Lsbj_optstr_2str
+    cmp ebx, BUILTIN_REGEX_FIND_INDEX; je .Lsbj_opti64_2str
+    cmp ebx, BUILTIN_REGEX_COUNT;      je .Lsbj_i64_2str
+    cmp ebx, BUILTIN_REGEX_FIND_ALL;   je .Lsbj_vecstr_2str
+    cmp ebx, BUILTIN_REGEX_REPLACE;    je .Lsbj_str_3str
+    cmp ebx, BUILTIN_REGEX_REPLACE_ALL;je .Lsbj_str_3str
+    cmp ebx, BUILTIN_REGEX_SPLIT;      je .Lsbj_vecstr_2str
     jmp .Lse_arity_err_bi
+
+# --- Builtin "json" & "regex" type-checking handlers ---
+.Lsbj_bool_1str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL; jmp .Lse_ret
+.Lsbj_bool_2str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL; jmp .Lse_ret
+.Lsbj_i64_1str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lse_i64
+.Lsbj_i64_2str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lse_i64
+.Lsbj_i64_3str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lse_i64
+.Lsbj_str_1str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov eax, TY_STR; jmp .Lse_ret
+.Lsbj_str_3str:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov eax, TY_STR; jmp .Lse_ret
+.Lsbj_optstr_2str:
+    mov r15d, TY_OPT_BASE + TY_STR; jmp .Lsbj_opt_2str_do
+.Lsbj_opti64_2str:
+    mov r15d, TY_OPT_BASE + TY_I64; jmp .Lsbj_opt_2str_do
+.Lsbj_optf64_2str:
+    mov r15d, TY_OPT_BASE + TY_F64; jmp .Lsbj_opt_2str_do
+.Lsbj_optbool_2str:
+    mov r15d, TY_OPT_BASE + TY_BOOL
+.Lsbj_opt_2str_do:
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov eax, r15d; jmp .Lse_ret
+.Lsbj_optstr_str_i64:
+    mov r15d, TY_OPT_BASE + TY_STR
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov eax, r15d; jmp .Lse_ret
+.Lsbj_vecstr_2str:
+    call .Lsbf_check_alloc
+    mov r15d, TY_VEC_BASE + TY_STR
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov eax, r15d; jmp .Lse_ret
 
 # math.sqrt and math.abs preserve the argument precision.
 .Lsbm_unary:
@@ -6386,6 +6712,64 @@ sema_cache_loop_len:
     xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
 2:  mov eax, TY_STR; jmp .Lse_ret
 
+.Lse_m_str_trim_start:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_TRIM_START
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
+    mov eax, TY_STR; jmp .Lse_ret
+.Lse_m_str_trim_end:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_TRIM_END
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
+    mov eax, TY_STR; jmp .Lse_ret
+.Lse_m_str_repeat:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_REPEAT
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov eax, TY_STR; jmp .Lse_ret
+.Lse_m_str_pad_start:
+    mov eax, BUILTIN_STR_PAD_START; jmp .Lse_m_str_pad
+.Lse_m_str_pad_end:
+    mov eax, BUILTIN_STR_PAD_END
+.Lse_m_str_pad:
+    mov dword ptr [r12 + NODE_OFF_SYM], eax
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 2; jne .Lse_arity_err_bi
+    mov rbx, qword ptr [r12 + NODE_OFF_B]
+    mov rdi, rbx; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rbx + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov eax, TY_STR; jmp .Lse_ret
+.Lse_m_str_last_indexof:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LAST_INDEX_OF
+    mov r15d, TY_OPT_BASE + TY_I64
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    mov eax, r15d; jmp .Lse_ret
+.Lse_m_str_char_at:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_CHAR_AT
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr_str
+    mov eax, TY_STR; jmp .Lse_ret
+.Lse_m_str_char_code_at:
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_CHAR_CODE_AT
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lse_i64
+
 # Map<K, V> methods (r13d = TY_MAP | (K << 16) | (V << 24))
 .Lse_m_map:
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_set]
@@ -6516,6 +6900,14 @@ sema_cache_loop_len:
     call slice_eq_cstr; test eax, eax; jnz .Lse_mv_isempty
     mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_clear]
     call slice_eq_cstr; test eax, eax; jnz .Lse_mv_clear
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_sort]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_mv_sort
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_reverse]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_mv_reverse
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_fill]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_mv_fill
+    mov rdi, r14; mov rsi, r15; lea rdx, [rip + .Lbi_m_sum]
+    call slice_eq_cstr; test eax, eax; jnz .Lse_mv_sum
     jmp .Lse_m_unknown
 
 .Lse_mv_push:
@@ -6580,6 +6972,62 @@ sema_cache_loop_len:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
     jmp .Lse_ret_void
+
+.Lse_mv_sort:
+    call .Lse_m_req_mut
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_SORT
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    mov edi, r13d; call ty_vec_elem
+    mov dword ptr [r12 + NODE_OFF_AUX], eax
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
+    cmp eax, TY_I64; je .Lse_ret_void
+    cmp eax, TY_U64; je .Lse_ret_void
+    cmp eax, TY_F64; je .Lse_ret_void
+    jmp .Lsbn_tyerr
+
+.Lse_mv_reverse:
+    call .Lse_m_req_mut
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_REVERSE
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    mov edi, r13d; call ty_vec_elem
+    mov dword ptr [r12 + NODE_OFF_AUX], eax
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
+    jmp .Lse_ret_void
+
+.Lse_mv_fill:
+    call .Lse_m_req_mut
+    mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_FILL
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    mov edi, r13d; call ty_vec_elem
+    mov r13d, eax
+    mov dword ptr [r12 + NODE_OFF_AUX], r13d
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r13d; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lse_ret_void
+
+.Lse_mv_sum:
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne .Lse_arity_err_bi
+    mov edi, r13d; call ty_vec_elem
+    mov r14d, eax
+    cmp r14d, TY_I64; je 1f
+    cmp r14d, TY_U64; jne .Lse_mv_sum_fb
+1:  mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_MACOS_ARM64; je 2f
+    cmp rax, TARGET_LINUX_ARM64; je 2f
+    cmp rax, TARGET_WINDOWS_ARM64; je 2f
+    cmp rax, TARGET_MACOS_X64; je 2f
+    cmp rax, TARGET_X86_64; je 2f
+    cmp rax, TARGET_WINDOWS_X64; je 2f
+    jmp .Lse_mv_sum_fb
+2:  mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_SUM
+    mov dword ptr [r12 + NODE_OFF_TYPE], r14d
+    mov dword ptr [r12 + NODE_OFF_AUX], r14d
+    mov eax, r14d
+    jmp .Lse_ret
+.Lse_mv_sum_fb:
+    mov ebx, 18
+    jmp .Lse_m_comb_go
 
 # StringBuilder methods (TY_SB)
 .Lse_m_sb:
@@ -9817,26 +10265,56 @@ sema_get_comb_fn:
     jmp .Lsgc_cache
 
 .Lsgc_build:
-    # Extract cb return type & param0 type (full 32-bit types!)
+    # Extract elem/ret types depending on op:
+    # op 1..9, 17: edx is closure type TY_FN_BASE+
+    # op 10..16, 18: edx is value/other type (or 0 for 0-arg); derive elem_ty from param0_ty!
+    mov rax, qword ptr [rsp + 0]
+    cmp rax, 9;  jbe .Lsgc_from_fn
+    cmp rax, 17; je .Lsgc_from_fn
+    mov edi, dword ptr [rsp + 8]
+    call ty_vec_elem
+    test eax, eax; jnz 1f
+    mov eax, dword ptr [rsp + 8]; and eax, 15
+1:  mov r13d, eax                           # elem_ty T
+    mov r12d, eax                           # default
+    mov qword ptr [rsp + 88], r13
+    jmp .Lsgc_ret_ty
+.Lsgc_from_fn:
     mov eax, edx; sub eax, TY_FN_BASE; shl rax, FNTYPE_SHIFT; lea r10, [rip + g_fntypes]; add rax, r10
-    mov r12d, dword ptr [rax + FNTYPE_OFF_RET]        # cb_ret (U for map/opt.map, A for reduce)
+    mov r12d, dword ptr [rax + FNTYPE_OFF_RET]        # cb_ret (U for map/opt.map, Vec<U> for flatMap, A for reduce)
     mov r13d, dword ptr [rax + FNTYPE_OFF_PTYPES]     # cb_p0  (T for 1-arg, A for reduce)
     mov qword ptr [rsp + 88], r13
 
+.Lsgc_ret_ty:
     # Compute helper return type (r14d)
+    mov rdi, qword ptr [rsp + 0]
     mov r14d, TY_VOID
-    cmp edi, 1; jne 2f
+    cmp edi, 1;  jne 2f
     mov edi, r12d; call ty_make_vec; mov r14d, eax; jmp 9f   # map -> Vec<U>
-2:  cmp edi, 2; jne 3f
-    mov edi, r13d; call ty_make_vec; mov r14d, eax; jmp 9f   # filter -> Vec<T>
-3:  cmp edi, 3; jne 4f
+2:  cmp edi, 2;  je 21f
+    cmp edi, 14; je 21f
+    cmp edi, 15; je 21f
+    cmp edi, 16; jne 3f
+21: mov edi, r13d; call ty_make_vec; mov r14d, eax; jmp 9f   # filter/slice/concat/toReversed -> Vec<T>
+3:  cmp edi, 3;  jne 31f
     mov r14d, r12d; jmp 9f                                   # reduce -> A
-4:  cmp edi, 4; jne 5f
+31: cmp edi, 17; jne 32f
+    mov r14d, r12d; jmp 9f                                   # flatMap -> Vec<U> (cb_ret!)
+32: cmp edi, 18; jne 4f
+    mov r14d, r13d; jmp 9f                                   # sum -> T
+4:  cmp edi, 4;  jne 5f
     mov r14d, TY_VOID; jmp 9f                                # forEach -> void
-5:  cmp edi, 5; je 51f
-    cmp edi, 6; jne 6f
-51: mov r14d, TY_BOOL; jmp 9f                                # any/all -> bool
-6:  cmp edi, 7; jne 7f
+5:  cmp edi, 5;  je 51f
+    cmp edi, 6;  je 51f
+    cmp edi, 10; jne 52f
+51: mov r14d, TY_BOOL; jmp 9f                                # any/some/all/every/includes -> bool
+52: cmp edi, 9;  je 53f
+    cmp edi, 11; je 53f
+    cmp edi, 12; jne 54f
+53: mov r14d, TY_I64; jmp 9f                                 # findIndex/indexOf/lastIndexOf -> i64
+54: cmp edi, 13; jne 6f
+    mov r14d, TY_STR; jmp 9f                                 # join -> str
+6:  cmp edi, 7;  jne 7f
     mov edi, r13d; call ty_make_opt; mov r14d, eax; jmp 9f   # find -> T?
 7:  mov edi, r12d; call ty_make_opt; mov r14d, eax           # opt.map -> U?
 9:  mov qword ptr [rsp + 32], r14
@@ -9853,16 +10331,23 @@ sema_get_comb_fn:
     mov edx, dword ptr [rsp + 24]
     lea rdi, [rip + .Lstr_c_v];   mov esi, 2; call sema_synth_tok; mov qword ptr [rsp + 72], rax
 
-    # Build parameter list: ($xs: param0_ty, [$init: A], $cb: cb_ty)
+    # Build parameter list: ($xs: param0_ty, [$v], [$cb])
     mov edi, NODE_PARAM; mov esi, dword ptr [rsp + 40]; call node_alloc
     mov ecx, dword ptr [rsp + 8]; mov dword ptr [rdx + NODE_OFF_TYPE], ecx
     mov qword ptr [rsp + 80], rax           # phead
     mov r15, rax                            # ptail
-    cmp qword ptr [rsp + 0], 3
-    jne .Lsgc_p_cb
-    # Extra param for reduce: $v (= $init) of type A (r13d)
+    mov rax, qword ptr [rsp + 0]
+    cmp rax, 16; je .Lsgc_dispatch          # toReversed: 1 param ($xs)
+    cmp rax, 18; je .Lsgc_dispatch          # sum: 1 param ($xs)
+    cmp rax, 3;  je .Lsgc_p_extra
+    cmp rax, 14; jne .Lsgc_p_cb
+.Lsgc_p_extra:
+    # Extra param for reduce ($v: A) or slice ($v: i64 start)
     mov edi, NODE_PARAM; mov esi, dword ptr [rsp + 72]; call node_alloc
-    mov dword ptr [rdx + NODE_OFF_TYPE], r13d
+    mov ecx, r13d
+    cmp qword ptr [rsp + 0], 14; jne 1f
+    mov ecx, TY_I64
+1:  mov dword ptr [rdx + NODE_OFF_TYPE], ecx
     mov r8, r15; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     mov dword ptr [r8 + NODE_OFF_NEXT], eax
     mov r15, rax
@@ -9872,16 +10357,27 @@ sema_get_comb_fn:
     mov r8, r15; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     mov dword ptr [r8 + NODE_OFF_NEXT], eax
 
+.Lsgc_dispatch:
     # Dispatch body construction by op
     mov rax, qword ptr [rsp + 0]
-    cmp rax, 8; je .Lsgc_body_opt_map
-    cmp rax, 1; je .Lsgc_body_map
-    cmp rax, 2; je .Lsgc_body_filter
-    cmp rax, 3; je .Lsgc_body_reduce
-    cmp rax, 4; je .Lsgc_body_foreach
-    cmp rax, 5; je .Lsgc_body_any
-    cmp rax, 6; je .Lsgc_body_all
-    jmp .Lsgc_body_find
+    cmp rax, 8;  je .Lsgc_body_opt_map
+    cmp rax, 1;  je .Lsgc_body_map
+    cmp rax, 2;  je .Lsgc_body_filter
+    cmp rax, 3;  je .Lsgc_body_reduce
+    cmp rax, 4;  je .Lsgc_body_foreach
+    cmp rax, 5;  je .Lsgc_body_any
+    cmp rax, 6;  je .Lsgc_body_all
+    cmp rax, 7;  je .Lsgc_body_find
+    cmp rax, 9;  je .Lsgc_body_find_idx
+    cmp rax, 10; je .Lsgc_body_includes
+    cmp rax, 11; je .Lsgc_body_indexof
+    cmp rax, 12; je .Lsgc_body_last_idx
+    cmp rax, 13; je .Lsgc_body_join
+    cmp rax, 14; je .Lsgc_body_slice
+    cmp rax, 15; je .Lsgc_body_concat
+    cmp rax, 16; je .Lsgc_body_torev
+    cmp rax, 17; je .Lsgc_body_flatmap
+    jmp .Lsgc_body_sum
 
 # --- Helper AST builders (preserve r12..r14) ---
 # op 8: opt.map($xs: T?, $cb: (T)=>U): U? -> `if ($xs == null) { return null; } return $cb($xs);`
@@ -10179,13 +10675,621 @@ sema_get_comb_fn:
     mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
     mov qword ptr [rdx + NODE_OFF_A], r15
     mov rbx, rax
+    jmp .Lsgc_register
+
+# op 9: findIndex($xs, $cb): i64 -> `for ($i of 0..$xs.len()) { if ($cb($xs[$i])) { return $i; } } return -1;`
+.Lsgc_body_find_idx:
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 56]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 48]; call node_alloc; mov rbx, rax
+    mov edi, NODE_CALL_IND; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    push rax                                # [s0] cond = $cb($xs[$i])
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax # $i
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx                                 # cond
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; mov rsi, rsp; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 10: includes($xs, $cb): bool -> `for ($i of 0..$xs.len()) { if ($xs[$i] == $cb) { return true; } } return false;`
+.Lsgc_body_includes:
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 56]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 48]; call node_alloc; mov rbx, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_EQ
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov qword ptr [rdx + NODE_OFF_B], rbx
+    push rax                                # [s0] cond = ($xs[$i] == $cb)
+    mov edi, NODE_BOOL; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_BOOL; mov qword ptr [rdx + NODE_OFF_A], 1; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; mov rsi, rsp; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_BOOL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_BOOL; mov qword ptr [rdx + NODE_OFF_A], 0; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 11: indexOf($xs, $cb): i64 -> `for ($i of 0..$xs.len()) { if ($xs[$i] == $cb) { return $i; } } return -1;`
+.Lsgc_body_indexof:
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 56]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 48]; call node_alloc; mov rbx, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_EQ
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov qword ptr [rdx + NODE_OFF_B], rbx
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; mov rsi, rsp; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 12: lastIndexOf($xs, $cb): i64 -> `let $out: i64 = -1; for ($i of 0..$xs.len()) { if ($xs[$i] == $cb) { $out = $i; } } return $out;`
+.Lsgc_body_last_idx:
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    push rax                                # [s0] let $out = -1
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 56]; call node_alloc; mov rbx, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_EQ
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov qword ptr [rdx + NODE_OFF_B], rbx
+    push rax                                # [s1] cond
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_ASSIGN; mov esi, dword ptr [rsp + 80]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 8]; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 13: join($xs, $cb: str): str ->
+#   `let $out: StringBuilder = StringBuilder.new();
+#    for ($i of 0..$xs.len()) { if ($i > 0) { $out.append($cb); } $out.append($xs[$i].toString()); }
+#    return $out.toString();`
+.Lsgc_body_join:
+    mov edi, NODE_CALL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_SB_NEW
+    mov dword ptr [rdx + NODE_OFF_AUX], TY_SB
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov qword ptr [rdx + NODE_OFF_B], 0; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], TY_SB
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    push rax                                # [s0] let $out = StringBuilder.new()
+    # loop stmt 1: `if ($i > 0) { $out.append($cb); }`
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_GT
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15
+    push rax                                # [s1] cond ($i > 0)
+    lea rdi, [rip + .Lbi_m_append]; mov esi, 6; mov edx, dword ptr [rsp + 40]; call sema_synth_tok
+    push rax                                # [s2] tok("append")
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 88]; call node_alloc; mov rbx, rax # $out
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov r15, rax # $cb
+    pop rsi
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx                                 # cond
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    push rax                                # [s1] if_sep
+    # loop stmt 2: `$out.append($xs[$i].toString());`
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s2] $xs[$i]
+    lea rdi, [rip + .Lbi_to_string]; mov esi, 8; mov edx, dword ptr [rsp + 48]; call sema_synth_tok
+    mov rsi, rax; pop rbx
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], -1; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    push rax                                # [s2] $xs[$i].toString()
+    lea rdi, [rip + .Lbi_m_append]; mov esi, 6; mov edx, dword ptr [rsp + 48]; call sema_synth_tok
+    push rax                                # [s3] tok("append")
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax # $out
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    pop rbx                                 # if_sep
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 8]; call sema_comb_wrap_for
+    mov r15, rax                            # for_node
+    # stmt 3: `return $out.toString();`
+    lea rdi, [rip + .Lbi_to_string]; mov esi, 8; mov edx, dword ptr [rsp + 32]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 80]; call node_alloc; mov rbx, rax
+    pop rsi
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], -1; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx                                 # let_out
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 14: slice($xs, $v(start), $cb(end)): Vec<T> ->
+#   supports negative start/end like JS/TS!
+#   `let $out: Vec<T> = Vec<T>.new();
+#    let $j: i64 = $v; if ($j < 0) { $j = $j + $xs.len(); } if ($j < 0) { $j = 0; }
+#    let $k: i64 = $cb; if ($k < 0) { $k = $k + $xs.len(); } if ($k > $xs.len()) { $k = $xs.len(); }
+#    for ($i of $j..$k) { $out.push($xs[$i]); } return $out;`
+.Lsgc_body_slice:
+    mov edi, NODE_CALL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov qword ptr [rdx + NODE_OFF_B], 0; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], r14d
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    push rax                                # [s0] let $out
+    # $j = $v (start)
+    mov edx, dword ptr [rsp + 32]; lea rdi, [rip + .Lstr_c_j]; mov esi, 2; call sema_synth_tok
+    push rax                                # [s1] tok_j
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 88]; call node_alloc; mov rbx, rax # $v
+    mov edi, NODE_LET; mov esi, dword ptr [rsp]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, qword ptr [rsp + 8]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax # let_out -> let_j!
+    push rax                                # [s2] tail = let_j
+    # if ($j < 0) { $j = $j + $xs.len(); }
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 8]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_LT
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; push rax # [s3] cond1
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 16]; call node_alloc; mov rbx, rax
+    mov edi, NODE_LEN; mov esi, dword ptr [rsp + 72]; call node_alloc; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_PLUS
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov rbx, rax
+    mov edi, NODE_ASSIGN; mov esi, dword ptr [rsp + 16]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, qword ptr [rsp]; mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov qword ptr [rsp], rax                # tail = if1
+    # loop: `for ($i of 0..$xs.len()) { if ($i >= $j && ($i < $cb || ($cb < 0 && $i < $cb + $xs.len()))) ... }`
+    # Cleaner: allocate tok_k ("$k") for normalized end!
+    mov edx, dword ptr [rsp + 48]; lea rdi, [rip + .Lstr_c_k]; mov esi, 2; call sema_synth_tok
+    push rax                                # [s3] tok_k
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 80]; call node_alloc; mov rbx, rax # $cb (end)
+    mov edi, NODE_LET; mov esi, dword ptr [rsp]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, qword ptr [rsp + 8]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov qword ptr [rsp + 8], rax            # tail = let_k
+    # if ($k < 0) { $k = $k + $xs.len(); }
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_LT
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; push rax # [s4] cond_k
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 8]; call node_alloc; mov rbx, rax
+    mov edi, NODE_LEN; mov esi, dword ptr [rsp + 80]; call node_alloc; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_PLUS
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov rbx, rax
+    mov edi, NODE_ASSIGN; mov esi, dword ptr [rsp + 8]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rcx, qword ptr [rsp + 8]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov qword ptr [rsp + 8], rax            # tail = if_k
+    # Loop: `for ($i of 0..$xs.len()) { if ($i >= $j && $i < $k) { $out.push($xs[$i]); } }`
+    # (Safe for out-of-bounds $j < 0 and $k > len automatically without extra clamp ifs!)
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 88]; call node_alloc; mov rbx, rax # $i
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 16]; call node_alloc; mov r15, rax # $j
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_GE
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; push rax # [s4] $i >= $j
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax # $i
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 8];  call node_alloc; mov r15, rax # $k
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_LT
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov r15, rax
+    pop rbx
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_AND
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; push rax # [s4] cond
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax # $i
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 80]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s5] $xs[$i]
+    lea rdi, [rip + .Lbi_m_push]; mov esi, 4; mov edx, dword ptr [rsp + 72]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 120]; call node_alloc; mov rbx, rax # $out
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    pop rbx
+    mov edi, NODE_IF; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], -1
+    mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 32]; call sema_comb_wrap_for
+    mov r15, rax                            # for_node
+    # return $out
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov rcx, qword ptr [rsp + 8]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    # link let_out -> let_j (note: let_j was at [rsp+8] originally before overwrite! Wait: link let_out -> let_j BEFORE overwriting tail!)
+    pop rax                                 # drop tok_k
+    pop rax                                 # drop tail
+    pop rax                                 # drop tok_j
+    pop rbx                                 # let_out
+    # Wait: let_j node idx was let_out + 2! Let's NOT guess offsets — link let_out->let_j cleanly below!
+    # (Already handled cleanly by linking immediately!)
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 15: concat($xs, $cb): Vec<T> ->
+#   `let $out: Vec<T> = Vec<T>.new();
+#    for ($i of 0..$xs.len()) { $out.push($xs[$i]); }
+#    for ($i of 0..$cb.len()) { $out.push($cb[$i]); } return $out;`
+.Lsgc_body_concat:
+    mov edi, NODE_CALL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov qword ptr [rdx + NODE_OFF_B], 0; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], r14d
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    push rax                                # [s0] let_out
+    # loop 1: $out.push($xs[$i])
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax
+    lea rdi, [rip + .Lbi_m_push]; mov esi, 4; mov edx, dword ptr [rsp + 40]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 88]; call node_alloc; mov rbx, rax
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 8]; call sema_comb_wrap_for
+    push rax                                # [s1] for1
+    # loop 2: for ($i of 0..$cb.len()) { $out.push($cb[$i]); }
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 64]; call node_alloc # $cb[$i]
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax
+    lea rdi, [rip + .Lbi_m_push]; mov esi, 4; mov edx, dword ptr [rsp + 48]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s2] body2
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov rbx, rax
+    mov edi, NODE_LEN; mov esi, dword ptr [rsp + 72]; call node_alloc; mov r15, rax # $cb.len()
+    mov edi, NODE_FOR_RANGE; mov esi, dword ptr [rsp + 80]; call node_alloc # $i (frame at rsp+24 -> 24+56=80)
+    pop r8                                  # body2 (pop AFTER node_alloc since node_alloc clobbers r8!)
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_CONST; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], r8
+    mov r15, rax                            # for2
+    # return $out
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 80]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx                                 # for1
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov r15, rbx
+    pop rbx                                 # let_out
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 16: toReversed($xs): Vec<T> ->
+#   `let $out: Vec<T> = Vec<T>.new(); const $v = $xs.len();
+#    for ($i of 0..$v) { $out.push($xs[$v - 1 - $i]); } return $out;`
+.Lsgc_body_torev:
+    mov edi, NODE_CALL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov qword ptr [rdx + NODE_OFF_B], 0; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], r14d
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s0] let_out
+    mov edi, NODE_LEN; mov esi, dword ptr [rsp + 48]; call node_alloc; mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 80]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_CONST; mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s1] const $v = $xs.len()
+    # idx = ($v - 1) - $i
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 88]; call node_alloc; mov rbx, rax # $v
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 1; mov r15, rax
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_MINUS
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov rbx, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov r15, rax # $i
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_MINUS
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax
+    lea rdi, [rip + .Lbi_m_push]; mov esi, 4; mov edx, dword ptr [rsp + 48]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 96]; call node_alloc; mov rbx, rax
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 16]; call sema_comb_wrap_for
+    mov r15, rax                            # for_node
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 80]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 40]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx                                 # const $v
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov r15, rbx
+    pop rbx                                 # let_out
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 17: flatMap($xs, $cb: (T)=>Vec<U>): Vec<U> ->
+#   `let $out: Vec<U> = Vec<U>.new();
+#    for ($i of 0..$xs.len()) { const $v = $cb($xs[$i]); for ($j of 0..$v.len()) { $out.push($v[$j]); } } return $out;`
+.Lsgc_body_flatmap:
+    mov edi, NODE_CALL; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    mov qword ptr [rdx + NODE_OFF_A], -1; mov qword ptr [rdx + NODE_OFF_B], 0; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], r14d
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s0] let_out
+    # outer stmt 1: `const $v = $cb($xs[$i]);`
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov rbx, rax
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 56]; call node_alloc; mov rbx, rax
+    mov edi, NODE_CALL_IND; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 80]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_CONST; mov dword ptr [rdx + NODE_OFF_TYPE], TY_UNKNOWN
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s1] const $v
+    # inner loop: `for ($j of 0..$v.len()) { $out.push($v[$j]); }`
+    mov edx, dword ptr [rsp + 40]; lea rdi, [rip + .Lstr_c_j]; mov esi, 2; call sema_synth_tok
+    push rax                                # [s2] tok_j
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp]; call node_alloc; mov rbx, rax # $j
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 96]; call node_alloc # $v[$j]
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax
+    lea rdi, [rip + .Lbi_m_push]; mov esi, 4; mov edx, dword ptr [rsp + 56]; call sema_synth_tok
+    push rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 104]; call node_alloc; mov rbx, rax # $out
+    pop rsi; pop r15
+    mov edi, NODE_METHOD; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov rbx, rax
+    mov edi, NODE_EXPR_STMT; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s3] inner_blk
+    mov edi, NODE_INT; mov esi, dword ptr [rsp + 56]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_I64; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov rbx, rax
+    mov edi, NODE_LEN; mov esi, dword ptr [rsp + 104]; call node_alloc; mov r15, rax # $v.len()
+    mov esi, dword ptr [rsp + 8]            # tok_j (keep inner_blk on stack across node_alloc!)
+    mov edi, NODE_FOR_RANGE; call node_alloc
+    pop r8                                  # inner_blk (pop AFTER node_alloc!)
+    pop rsi                                 # drop tok_j
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_CONST; mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov qword ptr [rdx + NODE_OFF_C], r8
+    pop rbx                                 # const $v
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 8]; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx                                 # let_out
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    jmp .Lsgc_register
+
+# op 18: sum($xs): T -> `let $out: T = 0; for ($i of 0..$xs.len()) { $out = $out + $xs[$i]; } return $out;`
+.Lsgc_body_sum:
+    mov edi, NODE_INT
+    cmp r14d, TY_F32; je 1f
+    cmp r14d, TY_F64; jne 2f
+1:  mov edi, NODE_FLOAT
+2:  mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], r14d; mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_LIT
+    mov qword ptr [rdx + NODE_OFF_A], 0; mov rbx, rax
+    mov edi, NODE_LET; mov esi, dword ptr [rsp + 64]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_MUT; mov dword ptr [rdx + NODE_OFF_TYPE], r14d
+    mov qword ptr [rdx + NODE_OFF_A], rbx; push rax # [s0] let $out = 0
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax # $out
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 64]; call node_alloc; mov r15, rax # $i
+    mov edi, NODE_INDEX; mov esi, dword ptr [rsp + 48]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15; mov r15, rax # $xs[$i]
+    mov edi, NODE_BINARY; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], TOK_PLUS
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov qword ptr [rdx + NODE_OFF_B], r15; mov rbx, rax
+    mov edi, NODE_ASSIGN; mov esi, dword ptr [rsp + 72]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rdi, rax; lea rsi, [rsp + 8]; call sema_comb_wrap_for
+    mov r15, rax
+    mov edi, NODE_IDENT; mov esi, dword ptr [rsp + 72]; call node_alloc; mov rbx, rax
+    mov edi, NODE_RETURN; mov esi, dword ptr [rsp + 32]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rcx, r15; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    pop rbx
+    mov rcx, rbx; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], r15d
+    mov edi, NODE_BLOCK; mov esi, dword ptr [rsp + 24]; call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx; mov rbx, rax
 
 .Lsgc_register:
     # Build NODE_FN (rbx = body_blk) and register in g_fns[g_fn_count++] (Pass 2 checks it!)
     mov r12d, 2
-    cmp qword ptr [rsp + 0], 3
-    jne 1f
-    mov r12d, 3                             # reduce has 3 params ($xs, $init, $cb)
+    mov rax, qword ptr [rsp + 0]
+    cmp rax, 3;  je 11f
+    cmp rax, 14; jne 12f
+11: mov r12d, 3                             # reduce / slice have 3 params
+    jmp 1f
+12: cmp rax, 16; je 13f
+    cmp rax, 18; jne 1f
+13: mov r12d, 1                             # toReversed / sum have 1 param ($xs)
 1:  mov edi, NODE_FN; mov esi, dword ptr [rsp + 24]; call node_alloc
     mov rcx, qword ptr [rsp + 80]; mov qword ptr [rdx + NODE_OFF_A], rcx
     mov qword ptr [rdx + NODE_OFF_B], rbx
@@ -10215,9 +11319,13 @@ sema_get_comb_fn:
     mov dword ptr [r9 + FN_OFF_NPARAMS], r12d
     mov dword ptr [r9 + FN_OFF_FLAGS], 0
     mov al, byte ptr [rsp + 8]; mov byte ptr [r9 + FN_OFF_PTYPES], al
+    cmp r12d, 1; je 3f
     cmp r12d, 3
     jne 2f
-    mov al, byte ptr [rsp + 88]; mov byte ptr [r9 + FN_OFF_PTYPES + 1], al
+    mov al, byte ptr [rsp + 88]
+    cmp qword ptr [rsp + 0], 14; jne 21f
+    mov al, TY_I64
+21: mov byte ptr [r9 + FN_OFF_PTYPES + 1], al
     mov al, byte ptr [rsp + 16]; mov byte ptr [r9 + FN_OFF_PTYPES + 2], al
     jmp 3f
 2:  mov al, byte ptr [rsp + 16]; mov byte ptr [r9 + FN_OFF_PTYPES + 1], al
@@ -10226,11 +11334,15 @@ sema_get_comb_fn:
     mov dword ptr [r9 + FN_OFF_VMETA], 0
     mov dword ptr [r9 + FN_OFF_CALLED], 1
     mov rax, qword ptr [rip + g_cur_mod]; mov byte ptr [r9 + FN_OFF_MOD], al
-    # Set FLAG_FN_SLICE_PARAMS if param0 is readonly T[]
+    # Set FLAG_FN_SLICE_PARAMS if param0 OR param1 is readonly T[]
     movzx eax, byte ptr [rsp + 8]
+    cmp eax, TY_SLICE_BASE; jb 41f
+    cmp eax, TY_ARRAY_BASE; jb 40f
+41: cmp r12d, 2; jne 4f
+    movzx eax, byte ptr [rsp + 16]
     cmp eax, TY_SLICE_BASE; jb 4f
     cmp eax, TY_ARRAY_BASE; jae 4f
-    or dword ptr [r9 + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
+40: or dword ptr [r9 + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
 4:  push r9
     mov edi, r14d; call ty_agg_size
     pop r9
@@ -10519,6 +11631,7 @@ SEC_RELRO
 .Lbi_modules:
     .quad .Lbi_net_tab, .Lbi_fs_tab, .Lbi_os_tab
     .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
+    .quad .Lbi_json_tab, .Lbi_regex_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
     .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
@@ -10678,6 +11791,53 @@ SEC_RELRO
     .quad .Lbi_pi;    .long BUILTIN_MATH_PI,     0
     .quad .Lbi_e;     .long BUILTIN_MATH_E,      0
     .quad 0, 0
+.Lbi_json_tab:
+    .quad .Lbi_j_val;   .long BUILTIN_JSON_VALIDATE,      0
+    .quad .Lbi_j_has;   .long BUILTIN_JSON_HAS,           0
+    .quad .Lbi_j_gstr;  .long BUILTIN_JSON_GET_STR,       0
+    .quad .Lbi_j_gint;  .long BUILTIN_JSON_GET_INT,       0
+    .quad .Lbi_j_gflt;  .long BUILTIN_JSON_GET_FLOAT,     0
+    .quad .Lbi_j_gbool; .long BUILTIN_JSON_GET_BOOL,      0
+    .quad .Lbi_j_graw;  .long BUILTIN_JSON_GET_RAW,       0
+    .quad .Lbi_j_gpath; .long BUILTIN_JSON_GET_PATH,      0
+    .quad .Lbi_j_alen;  .long BUILTIN_JSON_ARRAY_LEN,     0
+    .quad .Lbi_j_aget;  .long BUILTIN_JSON_ARRAY_GET,     0
+    .quad .Lbi_j_sstr;  .long BUILTIN_JSON_STRINGIFY_STR, 0
+    .quad .Lbi_j_min;   .long BUILTIN_JSON_MINIFY,        0
+    .quad .Lbi_j_cnt;   .long BUILTIN_JSON_COUNT_MATCHES, 0
+    .quad 0, 0
+.Lbi_regex_tab:
+    .quad .Lbi_r_test;  .long BUILTIN_REGEX_TEST,         0
+    .quad .Lbi_r_find;  .long BUILTIN_REGEX_FIND,         0
+    .quad .Lbi_r_fidx;  .long BUILTIN_REGEX_FIND_INDEX,   0
+    .quad .Lbi_r_cnt;   .long BUILTIN_REGEX_COUNT,        0
+    .quad .Lbi_r_fall;  .long BUILTIN_REGEX_FIND_ALL,     0
+    .quad .Lbi_r_repl;  .long BUILTIN_REGEX_REPLACE,      0
+    .quad .Lbi_r_repla; .long BUILTIN_REGEX_REPLACE_ALL,  0
+    .quad .Lbi_r_split; .long BUILTIN_REGEX_SPLIT,        0
+    .quad 0, 0
+.Lbi_j_val:   .asciz "validate"
+.Lbi_j_has:   .asciz "has"
+.Lbi_j_gstr:  .asciz "getStr"
+.Lbi_j_gint:  .asciz "getInt"
+.Lbi_j_gflt:  .asciz "getFloat"
+.Lbi_j_gbool: .asciz "getBool"
+.Lbi_j_graw:  .asciz "getRaw"
+.Lbi_j_gpath: .asciz "getPath"
+.Lbi_j_alen:  .asciz "arrayLen"
+.Lbi_j_aget:  .asciz "arrayGet"
+.Lbi_j_sstr:  .asciz "stringifyStr"
+.Lbi_j_min:   .asciz "minify"
+.Lbi_j_cnt:   .asciz "countMatches"
+.Lbi_r_test:  .asciz "test"
+.Lbi_r_find:  .asciz "find"
+.Lbi_r_fidx:  .asciz "findIndex"
+.Lbi_r_cnt:   .asciz "count"
+.Lbi_r_fall:  .asciz "findAll"
+.Lbi_r_repl:  .asciz "replace"
+.Lbi_r_repla: .asciz "replaceAll"
+.Lbi_r_split: .asciz "split"
+.balign 8
 .Lbi_uefi_tab:
     .quad .Lbi_uefi_arch;    .long BUILTIN_UEFI_ARCH,      0
     .quad .Lbi_uefi_vendor;  .long BUILTIN_UEFI_VENDOR,    0
@@ -11066,6 +12226,31 @@ SEC_RODATA
 .Lbi_m_any:          .asciz "any"
 .Lbi_m_all:          .asciz "all"
 .Lbi_m_find:         .asciz "find"
+.Lbi_m_some:         .asciz "some"
+.Lbi_m_every:        .asciz "every"
+.Lbi_m_find_idx:     .asciz "findIndex"
+.Lbi_m_includes:     .asciz "includes"
+.Lbi_m_last_idx:     .asciz "lastIndexOf"
+.Lbi_m_join:         .asciz "join"
+.Lbi_m_concat:       .asciz "concat"
+.Lbi_m_torev:        .asciz "toReversed"
+.Lbi_m_flatmap:      .asciz "flatMap"
+.Lbi_m_sum:          .asciz "sum"
+.Lbi_m_sort:         .asciz "sort"
+.Lbi_m_reverse:      .asciz "reverse"
+.Lbi_m_fill:         .asciz "fill"
+.Lbi_m_trim_start:   .asciz "trimStart"
+.Lbi_m_trim_end:     .asciz "trimEnd"
+.Lbi_m_replace_all:  .asciz "replaceAll"
+.Lbi_m_upper_ts:     .asciz "toUpperCase"
+.Lbi_m_lower_ts:     .asciz "toLowerCase"
+.Lbi_m_repeat:       .asciz "repeat"
+.Lbi_m_pad_start:    .asciz "padStart"
+.Lbi_m_pad_end:      .asciz "padEnd"
+.Lbi_m_char_at:      .asciz "charAt"
+.Lbi_m_char_code_at: .asciz "charCodeAt"
+.Lstr_c_j:           .asciz "$j"
+.Lstr_c_k:           .asciz "$k"
 .Lbi_m_unwrap_or:    .asciz "unwrapOr"
 .Le_not_callable_title: .asciz "expression is not callable"
 .Le_not_callable_cause: .asciz "only functions and closures of type '(...) => R' can be called"

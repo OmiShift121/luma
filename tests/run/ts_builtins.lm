@@ -1,0 +1,113 @@
+function isEven(x: i64): bool { return (x % 2) == 0; }
+function isPos(x: i64): bool { return x > 0; }
+function gt10(x: i64): bool { return x > 10; }
+function dupPair(x: i64): Vec<i64> {
+    let out: Vec<i64> = Vec.new();
+    out.push(x);
+    out.push(x * 10);
+    return out;
+}
+
+function main() {
+    // 1. TypeScript Array combinators
+    let a: Vec<i64> = Vec.new();
+    a.push(3); a.push(6); a.push(9); a.push(12); a.push(6);
+    println(a.some(isEven));
+    println(a.every(isPos));
+    println(a.every(isEven));
+    println(a.findIndex(gt10));
+    println(a.includes(9));
+    println(a.includes(99));
+    println(a.indexOf(6));
+    println(a.lastIndexOf(6));
+    println(a.join("-"));
+    println(a.sum());
+
+    const sl = a.slice(1, 4);
+    println(sl.join(","));
+    const neg = a.slice(-2, 5);
+    println(neg.join(","));
+
+    const more = [100, 200];
+    const cat = sl.concat(more);
+    println(cat.join(","));
+
+    const rev = sl.toReversed();
+    println(rev.join(","));
+
+    const fm = rev.flatMap(dupPair);
+    println(fm.join(","));
+
+    // 2. Native Vec.sort() (O(n) MSB Radix Sort) for i64, u64, f64 + reverse() + fill()
+    let si: Vec<i64> = Vec.new();
+    si.push(42); si.push(-100); si.push(0); si.push(7); si.push(-1); si.push(42); si.push(999999); si.push(-999999);
+    si.sort();
+    println(si.join(","));
+    si.reverse();
+    println(si.join(","));
+    si.fill(5);
+    println(si.join(","));
+
+    // Larger sort > 32 elements to exercise full MSB radix pass + recursion!
+    let big: Vec<i64> = Vec.new();
+    let i: i64 = 0;
+    let seed: i64 = 123456789;
+    while (i < 500) {
+        seed = (seed * 1103515245 + 12345) % 2147483647;
+        big.push(seed - 1000000000);
+        i = i + 1;
+    }
+    big.sort();
+    let sortedOk: bool = true;
+    i = 1;
+    while (i < 500) {
+        if (big[i - 1] > big[i]) { sortedOk = false; }
+        i = i + 1;
+    }
+    println(sortedOk);
+
+    // f64 sort (negative + zero + positive!)
+    let sf: Vec<f64> = Vec.new();
+    sf.push(3.5); sf.push(-2.25); sf.push(0.0); sf.push(-100.5); sf.push(1.25);
+    sf.sort();
+    let fOk: bool = (sf[0] == -100.5) && (sf[1] == -2.25) && (sf[2] == 0.0) && (sf[3] == 1.25) && (sf[4] == 3.5);
+    println(fOk);
+
+    // u8 fill & reverse
+    let bytes: Vec<u8> = Vec.new();
+    bytes.push(1 as u8); bytes.push(2 as u8); bytes.push(3 as u8); bytes.push(4 as u8);
+    bytes.reverse();
+    println(bytes[0] as i64);
+    println(bytes[3] as i64);
+    bytes.fill(77 as u8);
+    println(bytes[2] as i64);
+
+    // 3. TypeScript String methods + SIMD indexOf
+    const s = "   hello world   ";
+    println("[" + s.trimStart() + "]");
+    println("[" + s.trimEnd() + "]");
+    println("ab".repeat(4));
+    println("42".padStart(5, "0"));
+    println("hi".padEnd(6, "._"));
+    println("hello world".includes("world"));
+    println("hello world".includes("xyz"));
+    println("Hello".toUpperCase());
+    println("Hello".toLowerCase());
+    println("a-b-c".replaceAll("-", ":"));
+    println("abcdef".charAt(2));
+    println("abcdef".charAt(99));
+    println("ABC".charCodeAt(1));
+    println("ABC".charCodeAt(9));
+
+    const li = "banana".lastIndexOf("na");
+    println(li ?? -1);
+    const li2 = "banana".lastIndexOf("zz");
+    println(li2 ?? -1);
+
+    // SIMD indexOf on >64-byte string (1-byte, 2-byte, multi-byte, missing)
+    const longStr = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_NEEDLE_end!";
+    println(longStr.indexOf("N") ?? -1);
+    println(longStr.indexOf("NE") ?? -1);
+    println(longStr.indexOf("_NEEDLE_") ?? -1);
+    println(longStr.indexOf("MISSING") ?? -1);
+}

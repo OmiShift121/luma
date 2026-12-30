@@ -1,0 +1,53 @@
+import * as regex from "regex";
+
+function main() {
+    // 1. Tier 1: PF_PURE_LIT (exact + (?i) + long string)
+    println(regex.test("world", "hello world!"));
+    println(regex.test("(?i)WORLD", "hello world!"));
+    println(regex.find("needle", "0123456789abcdefghijklmnopqrstuvwxyz_needle_end") ?? "NONE");
+    println(regex.findIndex("needle", "0123456789abcdefghijklmnopqrstuvwxyz_needle_end") ?? -1);
+    println(regex.count("ab", "ababxababab"));
+
+    // 2. Tier 2: PF_PURE_ALT_LIT (ERROR|WARN|FATAL)
+    const logs = "INFO ok\nERROR disk full\nWARN slow\nINFO ok\nFATAL panic\nERROR net\n";
+    println(regex.count("ERROR|WARN|FATAL", logs));
+    const hits = regex.findAll("ERROR|WARN|FATAL", logs);
+    println(hits.join(","));
+
+    // 3. Tier 3: PF_LIT_PREFIX
+    println(regex.find("ERROR [0-9]+", "ok ERROR 503 failed") ?? "NONE");
+    println(regex.count("user_[a-z]+", "user_alice user_bob admin user_carol"));
+
+    // 4. Tier 4: PF_MULTI_FIRST
+    const mf = regex.findAll("(foo|bar)[0-9]+", "xx foo12 yy bar999 zz baz5");
+    println(mf.join(","));
+
+    // 5. Tier 5: PF_ANCHORED
+    println(regex.test("^hello", "hello world"));
+    println(regex.test("^world", "hello world"));
+    println(regex.test("world$", "hello world"));
+
+    // 6. Tier 6: PF_RANGE_FIRST
+    println(regex.find("[0-9]{4}-[0-9]{2}-[0-9]{2}", "date: 2026-12-30 done") ?? "NONE");
+    const nums = regex.findAll("\\d+", "a12 b345 c6");
+    println(nums.join(","));
+
+    // 7. Tier 0: PF_GENERAL (greedy, lazy, word boundary, negated class, multiline, bounded)
+    println(regex.find("a.*b", "xx a1b2b yy") ?? "NONE");
+    println(regex.find("a.*?b", "xx a1b2b yy") ?? "NONE");
+    println(regex.count("\\bcat\\b", "cat scatter bobcat cat"));
+    println(regex.find("[^a-z]+", "hello123world") ?? "NONE");
+    println(regex.count("(?m)^item", "item1\nfoo\nitem2\nitem3"));
+    println(regex.find("a{2,4}", "baaaaaac") ?? "NONE");
+
+    // 8. replace, replaceAll, split
+    println(regex.replace("\\d+", "v1.23.456", "X"));
+    println(regex.replaceAll("\\d+", "v1.23.456", "X"));
+    const parts = regex.split("[,;\\s]+", "one, two;  three,four");
+    println(parts.join("|"));
+
+    // 9. ReDoS immunity test: (a+)+b on 500 'a's must return false instantly!
+    const evil = "a".repeat(500);
+    println(regex.test("(a+)+b", evil));
+    println(regex.test("(a+)+b", evil + "b"));
+}

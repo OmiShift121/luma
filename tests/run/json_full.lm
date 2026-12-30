@@ -1,0 +1,58 @@
+import * as json from "json";
+
+function main() {
+    const doc = "{\"name\":\"Luma\\t\\\"v1\\\"\",\"age\":42,\"neg\":-17,\"pi\":3.14159,\"exp\":1.5e-2,\"ok\":true,\"no\":false,\"nil\":null,\"uni\":\"\\u0041\\u00e9\\u2603\",\"nested\":{\"x\":99},\"users\":[{\"name\":\"Alice\",\"roles\":[\"admin\",\"dev\"]},{\"name\":\"Bob\",\"roles\":[\"user\"]}]}";
+
+    // 1. validate (valid + invalid RFC-8259)
+    println(json.validate(doc));
+    println(json.validate("[1, 2, 3]"));
+    println(json.validate("{\"a\":1,}"));
+    println(json.validate("{\"a\":01}"));
+    println(json.validate("{unquoted:1}"));
+    println(json.validate("true extra"));
+
+    // 2. has / getStr / getInt / getFloat / getBool / getRaw
+    println(json.has(doc, "name"));
+    println(json.has(doc, "missing"));
+    println(json.getStr(doc, "name") ?? "NONE");
+    println(json.getStr(doc, "uni") ?? "NONE");
+    println(json.getStr(doc, "age") ?? "NONE");
+    println(json.getInt(doc, "age") ?? -1);
+    println(json.getInt(doc, "neg") ?? -1);
+    println(json.getInt(doc, "name") ?? -999);
+
+    const piOpt = json.getFloat(doc, "pi");
+    const piVal = piOpt ?? 0.0;
+    println((piVal > 3.14) && (piVal < 3.15));
+    const expVal = json.getFloat(doc, "exp") ?? 0.0;
+    println((expVal > 0.014) && (expVal < 0.016));
+
+    println(json.getBool(doc, "ok") ?? false);
+    println(json.getBool(doc, "no") ?? true);
+    println(json.getRaw(doc, "nested") ?? "NONE");
+
+    // 3. getPath (dot + array index traversal)
+    println(json.getPath(doc, "nested.x") ?? "NONE");
+    println(json.getPath(doc, "users.0.name") ?? "NONE");
+    println(json.getPath(doc, "users.0.roles.1") ?? "NONE");
+    println(json.getPath(doc, "users.1.name") ?? "NONE");
+    println(json.getPath(doc, "users.5.name") ?? "NONE");
+
+    // 4. arrayLen & arrayGet
+    const arr = "[10, \"hi\", {\"k\":1}, [2,3]]";
+    println(json.arrayLen(arr));
+    println(json.arrayGet(arr, 0) ?? "NONE");
+    println(json.arrayGet(arr, 1) ?? "NONE");
+    println(json.arrayGet(arr, 2) ?? "NONE");
+    println(json.arrayGet(arr, 9) ?? "NONE");
+
+    // 5. stringifyStr & minify
+    println(json.stringifyStr("hi \"there\"\n\t\\ok"));
+    println(json.minify(" { \"a\" : [ 1 , \"x  y\" ] , \"b\" : true } "));
+
+    // 6. countMatches (streaming NDJSON filter)
+    const ndjson = "{\"level\":\"INFO\",\"code\":200}\n{\"level\":\"ERROR\",\"code\":500}\n{\"level\":\"WARN\",\"code\":404}\n{\"level\":\"ERROR\",\"code\":503}\n{\"level\":\"ERROR\",\"code\":500}\n";
+    println(json.countMatches(ndjson, "level", "ERROR"));
+    println(json.countMatches(ndjson, "code", "500"));
+    println(json.countMatches(ndjson, "level", "DEBUG"));
+}
