@@ -12941,6 +12941,20 @@ cg_check_fixed_index:
     jmp cg_array_check
 1:  ret
 
+# r12 is the indexed assignment. A failed proof must request a check,
+# regardless of the range upper bound left in rdx by cg_expr_range.
+cg_emit_index_store_addr:
+    mov edx, 1
+    movzx eax, byte ptr [r12 + NODE_OFF_AUX]
+    sub eax, TY_ARRAY_BASE
+    cmp eax, 16; jae 1f
+    mov rdi, r12; call cg_fixed_idx_safe
+    mov edx, 1
+    sub edx, eax                           # check unless proven in bounds
+1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    mov esi, dword ptr [r12 + NODE_OFF_AUX]
+    jmp cg_emit_elem_addr
+
 # cg_emit_elem_addr(edi=base var id, esi=array/slice/vec type, edx=1 to bounds-check)
 # Input: rax = index. Output: rsi = element address. Uses rcx, rdx. cg_trap_loc must be set.
 cg_emit_elem_addr:
@@ -20674,16 +20688,7 @@ cg_try_construct:
     mov edi, eax; call emit_u32
     jmp .Lcs_ret
 .Lcs_ia_addr_gen:
-    mov edx, 1
-    movzx eax, byte ptr [r12 + NODE_OFF_AUX]
-    sub eax, TY_ARRAY_BASE
-    cmp eax, 16; jae 1f
-    mov rdi, r12; call cg_fixed_idx_safe
-    test eax, eax; jz 1f
-    xor edx, edx
-1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    mov esi, dword ptr [r12 + NODE_OFF_AUX]
-    call cg_emit_elem_addr                  # bounds check (when edx=1) + rsi = &arr[idx]
+    call cg_emit_index_store_addr
     # Direct `mov qword ptr [rsi], rhs_reg`: REX(0x48|(rhs_hi<<2)) 89 (0x06|(rhs_r3<<3))
     lea rcx, [rip + .Lreg_hi]
     movzx edi, byte ptr [rcx + r13]
@@ -20699,16 +20704,7 @@ cg_try_construct:
     call cg_emit_expr                       # index -> rax
     mov rdi, r12
     call cg_set_loc
-    mov edx, 1
-    movzx eax, byte ptr [r12 + NODE_OFF_AUX]
-    sub eax, TY_ARRAY_BASE
-    cmp eax, 16; jae 1f
-    mov rdi, r12; call cg_fixed_idx_safe
-    test eax, eax; jz 1f
-    xor edx, edx
-1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    mov esi, dword ptr [r12 + NODE_OFF_AUX]
-    call cg_emit_elem_addr                  # bounds check (when edx=1), rsi = &xs[i]
+    call cg_emit_index_store_addr
     mov edi, 0x56; call emit_u8             # push rsi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_expr                       # rhs -> rax

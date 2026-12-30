@@ -1,0 +1,9 @@
+// expect-error: index out of bounds (index 4294967296, length 4) at
+// expect-release: index out of bounds (index 4294967296, length 4) in function
+function store(i: i64, value: i64) {
+    let data = [0; 4];
+    data[i] = value;
+}
+function main() {
+    store(4294967296, 7);
+}
