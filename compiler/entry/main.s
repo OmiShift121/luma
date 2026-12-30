@@ -349,7 +349,7 @@ luma_entry:
     je .Lbuild_resolve
     cmp qword ptr [rip + g_native_link], 0
     jne .Lbuild_resolve
-    lea rdi, [rip + .Ldesktop_targets]
+    lea rdi, [rip + project_targets]
     mov rax, qword ptr [rip + g_target]
 1:  cmp qword ptr [rdi + 8], 0
     je .Lpackage_invalid
@@ -517,10 +517,16 @@ luma_entry:
     cmp rax, 230
     ja .Lall_invalid
     mov r15, rax
-    lea r14, [rip + .Ldesktop_targets]
+    lea r14, [rip + project_targets]
 .Lall_next:
     mov rax, qword ptr [rip + g_proj_desktops]
-    test rax, rax; jz 1f
+    test rax, rax; jnz 2f
+    # Existing projects without a list build the original six platforms.
+    lea rcx, [rip + .Loptional_targets]
+    cmp r14, rcx
+    je .Lall_done
+    jmp 1f
+2:
     mov rcx, qword ptr [r14]
     bt rax, rcx
     jnc .Lall_skip
@@ -549,6 +555,7 @@ luma_entry:
     add r14, 16
     cmp qword ptr [r14 + 8], 0
     jne .Lall_next
+.Lall_done:
     xor edi, edi
     call sys_exit
 .Lall_child:
@@ -1957,6 +1964,12 @@ SEC_RODATA
 .Lall_win_arm:   .asciz "-windows-arm64"
 .Lall_mac:       .asciz "-macos-x86_64"
 .Lall_mac_arm:   .asciz "-macos-arm64"
+.Lall_x86:       .asciz "-linux-x86"
+.Lall_arm32:     .asciz "-linux-arm32"
+.Lall_rv32:      .asciz "-linux-riscv32"
+.Lall_rv64:      .asciz "-linux-riscv64"
+.Lall_win_x86:   .asciz "-windows-x86"
+.Lall_win_arm32: .asciz "-windows-arm32"
 .Lerr_all:       .asciz "error: --all-targets requires a standalone desktop project without explicit file, target, output or native dependencies\n"
 .Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
 .Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
@@ -1994,7 +2007,7 @@ SEC_RODATA
     .ascii "    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64\n"
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
-    .ascii "    --all-targets        build selected desktop targets (Linux host, all six by default)\n"
+    .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
     .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
@@ -2057,13 +2070,22 @@ SEC_RODATA
 
 SEC_RELRO
 .p2align 3
-.Ldesktop_targets:
+# The manifest parser, multi-target builder and packager share this list.
+.global project_targets
+project_targets:
     .quad TARGET_X86_64, .Lall_linux
     .quad TARGET_LINUX_ARM64, .Lall_arm
     .quad TARGET_WINDOWS_X64, .Lall_win
     .quad TARGET_WINDOWS_ARM64, .Lall_win_arm
     .quad TARGET_MACOS_X64, .Lall_mac
     .quad TARGET_MACOS_ARM64, .Lall_mac_arm
+.Loptional_targets:
+    .quad TARGET_LINUX_X86, .Lall_x86
+    .quad TARGET_LINUX_ARM32, .Lall_arm32
+    .quad TARGET_RISCV32, .Lall_rv32
+    .quad TARGET_RISCV64, .Lall_rv64
+    .quad TARGET_WINDOWS_X86, .Lall_win_x86
+    .quad TARGET_WINDOWS_ARM32, .Lall_win_arm32
     .quad 0, 0
 
 # g_proj_outpath is always build/release/NAME for a package.

@@ -1,4 +1,4 @@
-"""Exercise the filesystem and Result ABI in generated Linux and PE32 programs."""
+"""Check files, Result handling and text operations in Linux and PE32 programs."""
 
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 LINUX = {
     "linux-x86": "qemu-i386",
@@ -195,18 +196,151 @@ function main() {
         raise AssertionError((target, "file size limit", output))
 
 
-def check_width(luma, work, target):
+def check_text(luma, work, target, release, runner, live):
+    source = Path(__file__).with_name("portable_text.lm").read_text(encoding="utf-8")
+    exe = build(luma, work, target, release, source)
+    if not live:
+        return
+    cmd = [runner, exe] if runner else [exe]
+    output = subprocess.check_output(cmd, cwd=work, timeout=15, encoding="utf-8")
+    expected = ("true\n7\n0-21474836482147483647\n180000\nAAAA\néx\n1\n"
+                "falsetrue\n18890\nabc-123\nretained\n9\n")
+    if output != expected:
+        raise AssertionError((target, release, "text", expected, output))
+    for bounds in ("-1, 1", "0, 2", "1, 0"):
+        source = 'function main() { const s = "a"; println(s.slice(' + bounds + ')); }'
+        build(luma, work, target, release, source)
+        result = subprocess.run(cmd, cwd=work, timeout=10, capture_output=True)
+        if result.returncode != 101:
+            raise AssertionError((target, release, bounds, result))
+
+
+def check_riscv64_storage(luma, work, runner):
+    # Keep the outer builder and vector live while allocating over 100 MiB
+    # across iterations. The 16 MiB guest limit requires temporary cleanup.
+    source = """
+function main() {
+    let sum = 0;
+    let output = StringBuilder.new();
+    let nums = Vec<i64>.new();
+    for (const i of 0..200) {
+        let x = StringBuilder.new();
+        let v = Vec<i64>.new();
+        let names = Set<str>.new();
+        for (const j of 0..32768) {
+            x.appendByte(65);
+            v.push(j);
+        }
+        for (const j of 0..64) { names.add(j.toString()); }
+        const big = x.toString();
+        sum += big.len() + v[32767] + names.len();
+        output.appendByte(66);
+        nums.push(i);
+        if (i == 100) { continue; }
+        if (i == 199) { break; }
+    }
+    println(sum);
+    println(output.len());
+    const text = output.toString();
+    println(text[199]);
+    println(nums[100]);
+}
+"""
+    exhaust = """
+function main() {
+    let s = "x";
+    for (const i of 0..25) { s = s + s; }
+    println(s.len());
+}
+"""
+    slices = """
+import * as fs from "fs";
+function modify(data: u8[], used: i64[]) {
+    assert(data.len() == 2);
+    assert(used.len() == 512);
+    data[1] = 77;
+    used[1] = 19;
+}
+function check(data: readonly u8[]) {
+    assert(data.len() == 2);
+    assert(data[1] == 77);
+}
+function borrowed(data: Vec<u8>) { check(data); }
+function main() {
+    let data = Vec<u8>.new();
+    let other = 42;
+    let used: i64[512] = [0; 512];
+    data.push(65);
+    data.push(0);
+    modify(data, used);
+    check(data);
+    borrowed(data);
+    assert(used[1] == 19);
+    assert(other == 42);
+    assert(fs.writeBytes("vector", data, 2) == 2);
+    data[1] = 0;
+    assert(fs.readBytes("vector", data) == 2);
+    check(data);
+    println("PASS");
+}
+"""
+    for program, expected in (
+        (source, (0, b"13119800\n200\n66\n100\n", b"")),
+        (exhaust, (101, b"", b"error: allocation failed\n")),
+        (slices, (0, b"PASS\n", b"")),
+    ):
+        exe = build(luma, work, "riscv64", True, program)
+        # QEMU inherits the host stack limit, which can exceed the entire
+        # guest budget on CI. Reserve a fixed stack within that budget.
+        result = subprocess.run([runner, "-s", "1M", "-R", "16M", exe], cwd=work,
+                                capture_output=True, timeout=20)
+        if (result.returncode, result.stdout, result.stderr) != expected:
+            raise AssertionError(("riscv64 storage", result))
+
+
+def check_delay(luma, work, target, runner, live):
+    source = """import * as os from "os";
+function main() {
+    os.sleepMs(-1);
+    os.sleepMs(0);
+    os.sleepMs(40);
+    println(7);
+}
+"""
+    exe = build(luma, work, target, True, source)
+    if live:
+        cmd = [runner, exe] if runner else [exe]
+        start = time.monotonic()
+        output = subprocess.check_output(cmd, timeout=5, cwd=work)
+        elapsed = time.monotonic() - start
+        # Win32 Sleep can finish one scheduler tick before the requested delay.
+        if output.strip() != b"7" or elapsed < 0.020:
+            raise AssertionError((target, "sleepMs", elapsed, output))
+
+
+def check_unsupported(luma, work, target):
     if target == "riscv64":
         return
-    source = work / "wide.lm"
-    source.write_text(
-        "function main() { switch (0) { case 4294967296: println(1); default: println(0); } }",
-        encoding="utf-8",
-    )
-    result = subprocess.run([luma, "build", "--target", target, source, "-o", work / "wide"],
-                            capture_output=True, timeout=10)
-    if result.returncode == 0 or b"E0501" not in result.stderr + result.stdout:
-        raise AssertionError((target, "oversized switch case", result))
+    programs = {
+        "switch": "function main() { switch (0) { case 4294967296: println(1); default: println(0); } }",
+        "timestamp": 'import * as os from "os"; function main() { println(os.nowMs()); }',
+        "copy": "function main() { let x = StringBuilder.new(); let y = x; println(y.len()); }",
+        "reassign": """
+function replace(mut x: StringBuilder) { let y = StringBuilder.new(); y.append("Z"); x = y; }
+function main() { let x = StringBuilder.new(); replace(x); println(x.toString()); }
+""",
+        "return": """
+function make(): StringBuilder { let x = StringBuilder.new(); x.append("a"); return x; }
+function main() { println(make().toString()); }
+""",
+    }
+    for name, program in programs.items():
+        source = work / f"{name}.lm"
+        source.write_text(program, encoding="utf-8")
+        result = subprocess.run([luma, "build", "--target", target, source, "-o", work / "unsupported"],
+                                capture_output=True, timeout=10)
+        if result.returncode != 1 or b"E0501" not in result.stderr + result.stdout:
+            raise AssertionError((target, name, result))
 
 
 def exercise(luma, root):
@@ -218,6 +352,7 @@ def exercise(luma, root):
         for release in (False, True):
             work = root / f"{target}-{release}"
             work.mkdir()
+            check_text(luma, work, target, release, runner, live)
             source, expected = prepare(work, target)
             exe = build(luma, work, target, release, source)
             if not live:
@@ -230,7 +365,10 @@ def exercise(luma, root):
                 raise AssertionError((target, release, "unexpected contents after rename"))
         if live and runner:
             check_short_write(luma, work, target, runner)
-        check_width(luma, work, target)
+            if target == "riscv64":
+                check_riscv64_storage(luma, work, runner)
+        check_delay(luma, work, target, runner, live)
+        check_unsupported(luma, work, target)
         print(f"{target} debug and release: {'passed' if live else 'built only'}")
 
 

@@ -1,0 +1,6 @@
+import * as fs from "fs";
+
+function main() {
+    const entries = fs.listDir(".");
+    println(entries.len());
+}

@@ -105,19 +105,30 @@ in a separate process. An error stops the sequence and leaves earlier
 outputs in place. Omit the source filename, native dependencies, `-o`,
 `--lib`, `--obj` and `--target`. Cross-building does not run the program.
 
-To select a subset, add a single-line array to the existing `[build]`
-section in `luma.toml`. Leave it out to build all six targets.
+To choose the targets, add a single-line array to the existing `[build]`
+section in `luma.toml`. Leave it out to build the six defaults.
 
 ```toml
 [build]
 target = "x86_64"
-targets = ["linux-arm64", "windows-x86_64"]
+targets = ["linux-arm64", "riscv64", "windows-x86_64"]
 ```
 
 Here, `luma build` uses the Linux x86-64 default. With `--all-targets`
-it builds only Linux ARM64 and Windows x86-64. Empty lists, repeated
-targets, unsupported platforms and malformed lists stop the build
-before the first output. Earlier files stay in the build directory.
+it builds only for Linux ARM64, Linux RISC-V 64 and Windows x86-64
+as selected in the list.
+
+| System | Included by default | Available by request |
+| --- | --- | --- |
+| Linux | `x86_64`, `linux-arm64` | `linux-x86`, `linux-arm32`, `riscv32`, `riscv64` |
+| Windows | `windows-x86_64`, `windows-arm64` | `windows-x86`, `windows-arm32` |
+| macOS | `macos-x86_64`, `macos-arm64` | |
+
+The filenames for the two RISC-V targets end in `-linux-riscv32` and
+`-linux-riscv64`. Check [runtime support](modules.md#text-on-32-bit-and-risc-v-targets)
+before adding a platform. Empty lists, repeated targets, unsupported
+platforms and malformed lists stop the build before the first output.
+Earlier files stay in the build directory.
 
 ### Package a desktop executable
 

@@ -175,6 +175,36 @@ request at a time by default. Run
 GETs per event. Each header is limited to 2048 bytes. This option belongs
 to the example, serves static JSON only and excludes `--state-dir`.
 
+## Text on 32-bit and RISC-V targets
+
+These targets support string concatenation, `trim()`, `slice(start, end)` and
+`StringBuilder`. Slice offsets count UTF-8 bytes. A negative start, reversed
+range or end past the byte length stops the program with exit code 101.
+
+```ts
+function main() {
+    let name = StringBuilder.new();
+    name.append("worker-");
+    name.appendInt(7);
+    const saved = name.toString();
+    name.clear();
+    println(saved);  // worker-7
+}
+```
+
+Use a local builder and pass it to a function as `mut buf: StringBuilder`.
+On the 32-bit targets, copying or returning a builder or reassigning a
+borrowed builder produces `E0501`. Return `buf.toString()` to keep the
+text after the function returns. The snapshot keeps its contents when
+you reuse the builder. On RISC-V 64, assigning a local builder to another
+variable moves its contents and leaves the source empty. For a
+long-running process, test the actual loop and its memory use. A string
+that escapes a loop can retain storage until the program exits.
+
+The five 32-bit targets support `os.sleepMs(ms)`. They cannot yet represent
+a full Unix timestamp in milliseconds. Programs that call `os.nowMs()`
+receive `E0501` there.
+
 ## Files on 32-bit and RISC-V targets
 
 Linux x86, ARM32, RISC-V 32 and RISC-V 64 and Windows x86 and ARM32

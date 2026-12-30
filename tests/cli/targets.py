@@ -42,6 +42,7 @@ def main():
         for mode, flags in (("debug", []), ("release", ["--release"])):
             folder = root / "build" / mode
             run("build", *flags, "--all-targets", "--single-core")
+            assert len(list(folder.iterdir())) == 6, list(folder.iterdir())
             for name, target, ext in (
                 ("linux-x86_64", "x86_64", ""), ("linux-arm64", "linux-arm64", ""),
                 ("macos-x86_64", "macos-x86_64", ""), ("macos-arm64", "macos-arm64", ""),
@@ -55,6 +56,30 @@ def main():
         manifest = root / "luma.toml"
         initial = manifest.read_text()
         folder = root / "build" / "release"
+        shutil.rmtree(folder)
+        # Mix the original desktop targets and opt-in backends. Each file must
+        # match the same source built with the ordinary single-target command.
+        selected = {
+            "x86_64": "linux-x86_64", "linux-x86": "linux-x86",
+            "linux-arm32": "linux-arm32", "riscv32": "linux-riscv32",
+            "riscv64": "linux-riscv64", "windows-x86": "windows-x86.exe",
+            "windows-arm32": "windows-arm32.exe",
+        }
+        names = ", ".join(f'"{name}"' for name in selected)
+        manifest.write_text(initial + f"targets = [{names}]\n")
+        run("build", "--all-targets", "--release")
+        assert {p.name for p in folder.iterdir()} == {f"portable-{s}" for s in selected.values()}
+        if shutil.which("tar"):
+            run("package", "--all-targets")
+            assert len(list(folder.glob("*.tar"))) == len(selected)
+        for target, suffix in selected.items():
+            binary = folder / f"portable-{suffix}"
+            run("build", "--target", target, "--release", "-o", output)
+            assert binary.read_bytes() == output.read_bytes(), target
+            if shutil.which("tar"):
+                with tarfile.open(folder / f"{binary.name}.tar") as tar:
+                    assert tar.getnames() == [binary.name]
+                    assert tar.extractfile(binary.name).read() == binary.read_bytes()
         shutil.rmtree(folder)
         manifest.write_text(initial + '  targets = ["linux-arm64", "windows-x86_64", ] # CI\r\n')
         run("build", "--all-targets", "--release")

@@ -306,7 +306,7 @@ fi
 
 # Missing target capabilities must issue a located diagnostic before writing an executable.
 for target in windows-x86 windows-arm32 linux-x86 linux-arm32 riscv32 riscv64; do
-    sources=(diagnostics/unsupported_builder run/string_lifetime)
+    sources=(diagnostics/unsupported_list_dir run/string_lifetime)
     if [[ "$target" != riscv64 ]]; then
         sources+=(run/float_struct runtime/overflow_parallel_prefix)
     fi
@@ -2945,9 +2945,9 @@ else
 fi
 
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
-    ok "Filesystem operations and Result handling on Linux and PE32 targets"
+    ok "Strings, filesystem operations and Result handling on Linux and PE32 targets"
 else
-    fail "Filesystem operations and Result handling"
+    fail "Strings, filesystem operations and Result handling"
 fi
 
 # v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
