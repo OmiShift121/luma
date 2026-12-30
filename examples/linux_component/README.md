@@ -1,8 +1,9 @@
 # Run Luma inside Linux
 
-This example checks the same Luma accounting function twice. First Linux
-calls it during boot. Then the guest loads a module containing the function
-three times and unloads it after each test. No host module is installed.
+Linux calls a Luma accounting function during boot. Then the guest loads
+a module containing that function three times and unloads it after each
+test. Portable builds also check array reads and writes on every call to
+the test routine. No host module is installed.
 
 Use a Linux x86-64 machine with GNU Make, GCC, binutils, Python 3, tar, xz,
 flex, bison, bc, perl, pkg-config, libelf development headers and
@@ -30,18 +31,38 @@ emulator. Set `CROSS_COMPILE` if your toolchain uses a different prefix.
 ```sh
 archive=linux-6.12.80.tar.xz
 TARGET=linux-kernel-c bash examples/linux_component/test.sh "$archive"
-ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- bash examples/linux_component/test.sh "$archive"
-ARCH=armeb CROSS_COMPILE=arm-linux-gnueabi- bash examples/linux_component/test.sh "$archive"
-ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- bash examples/linux_component/test.sh "$archive"
-ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- bash examples/linux_component/test.sh "$archive"
+ARCH=riscv32 CROSS_COMPILE=riscv32-linux- bash examples/linux_component/test.sh "$archive"
 ```
 
-The `arm` and `armeb` tests run ARMv7-A with little-endian and big-endian
-data respectively. The latter needs a toolchain that supports BE8.
-Kbuild compiles the generated `component.c` for each guest. The adapters
-pass a 64-bit integer address on every architecture. The [cross-compilation
-guide](../../tools/kernel/) explains how to build your own component against
-a prepared Linux kernel and lists the tested architectures.
+For x86-64 use the first command. For a cross-build, substitute the
+two variables from your guest's row in the second command. The prefixes
+below match the kernel.org GCC 14.2.0 nolibc toolchains. Use an absolute
+prefix such as
+`/opt/cross/riscv32-linux/bin/riscv32-linux-` if the tools are outside
+your shell's search path.
+
+| ARCH | CROSS_COMPILE | QEMU guest |
+| --- | --- | --- |
+| `x86_64` | Leave unset | x86-64 with the portable target selected above |
+| `i386` | `i386-linux-` | 32-bit x86 |
+| `arm` | `arm-linux-gnueabi-` | ARMv7-A, little-endian |
+| `armeb` | `arm-linux-gnueabi-` | ARMv7-A, big-endian data (BE8) |
+| `arm64` | `aarch64-linux-` | ARM64 |
+| `loongarch` | `loongarch64-linux-` | LoongArch64 |
+| `mips` | `mips-linux-` | MIPS32 Malta, big-endian |
+| `mipsel` | `mips-linux-` | MIPS32 Malta, little-endian |
+| `powerpc` | `powerpc64-linux-` | PowerPC64 pSeries, big-endian |
+| `riscv32` | `riscv32-linux-` | RISC-V 32 |
+| `riscv` | `riscv64-linux-` | RISC-V 64 |
+| `s390` | `s390-linux-` | s390x, big-endian |
+
+The ARM toolchain needs BE8 support for `armeb`. The Malta tests use
+the O32 ABI. The MIPS toolchain above supports both byte orders.
+
+Kbuild compiles the generated `component.c` and `arrays.c` for each
+portable guest. The adapter passes a 64-bit integer address on every
+architecture. The [cross-compilation guide](../../tools/kernel/) explains
+how to build your own component against a prepared Linux kernel.
 
 ## What runs
 
@@ -52,6 +73,11 @@ a prepared Linux kernel and lists the tested architectures.
   their layout, passes a borrowed pointer and length, and expects Luma
   to call back once with 4,608 bytes. Null, short and overflowing inputs
   must return an error without calling back. No allocation takes place.
+- On the portable target, [arrays.lm](../../tools/kernel/arrays.lm)
+  passes a mutable slice and a read-only slice to a helper. The adapter
+  checks each slot in turn. A write must leave the next slot unchanged.
+  Look for `luma: checked all four array slots` four times
+  in the console log, once at boot and once per module load.
 - [Kbuild](Kbuild) combines the adapter with the same Luma object in
   `drivers/luma` and in an external module. [guest.config](guest.config)
   selects a small test kernel with frame pointers and module unloading.

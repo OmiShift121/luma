@@ -7,6 +7,9 @@ struct counters {
 };
 
 extern s64 accountBytes(s64 address, s64 bytes);
+#ifdef LUMA_TEST_ARRAYS
+extern s64 slotValue(s64 index, s64 value);
+#endif
 s64 recordTotal(s64 bytes);
 
 static unsigned int calls;
@@ -33,6 +36,12 @@ static int __init luma_check(void)
 	pair.read = S64_MAX;
 	if (accountBytes(address, sizeof(pair)) != -1 || calls != 1)
 		return -EINVAL;
+#ifdef LUMA_TEST_ARRAYS
+	if (slotValue(0, 400) != 410 || slotValue(1, 400) != 535 ||
+	    slotValue(2, 400) != 412 || slotValue(3, 400) != 662)
+		return -EINVAL;
+	pr_info("luma: checked all four array slots\n");
+#endif
 #ifdef MODULE
 	pr_info("luma: module verified 4608 bytes\n");
 #else

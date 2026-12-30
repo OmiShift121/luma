@@ -66,7 +66,8 @@ The native `linux-kernel` target emits an x86-64 ELF object. The portable `linux
 
 - [x] [Cross-compile the accounting component](tools/kernel/) for all 21 architecture directories in Linux 6.12.80. Verify the object and C callback on 32-bit and 64-bit systems in both byte orders.
 - [x] Check [local arrays and internal slice parameters](tools/kernel/arrays.lm) on the portable target. Test reads, writes and bounds traps in [debug and release](tests/cli/kernel_arrays.py). Build the array component with 25 Linux configurations across all 21 architecture directories.
-- [ ] Extend the portable target to structs. Test layout and alignment on each ABI. Expand guest boots beyond the configurations in the [kernel example](examples/linux_component/).
+- [x] Boot [12 portable guest configurations](examples/linux_component/) in QEMU. Verify checked array accesses and C callbacks at boot and during three module load and unload cycles.
+- [ ] Extend the portable target to structs. Test layout and alignment on each ABI. Add guest tests for architectures that currently have only build or user-mode checks.
 
 - [ ] Extend the [accounting object audit](examples/linux_component/check_object.py) to unwinding, absolute stack alignment and call chains. It checks stack paths, red-zone use, saved registers, relocations and callback alignment for this example. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
 - [x] [Build an external module with Kbuild](examples/linux_component/Kbuild). Check layouts and a callback through a thin C adapter, then load, exercise and unload the module three times in a disposable QEMU guest.

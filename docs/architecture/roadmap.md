@@ -233,7 +233,7 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | :--- | :--- | :--- | :--- |
 | x86_64 Linux | 64 | ELF64 (exec & `.o`) | ✅ done |
 | x86_64 Linux kernel | 64 | ELF64 `.o` (`linux-kernel`) | [Built-in component and external module](../../examples/linux_component/) tested on Linux 6.12.80 in QEMU. |
-| Portable Linux kernel component | 32 / 64 | GNU C for Kbuild (`linux-kernel-c`) | [Local arrays and slices](../../tools/kernel/) built with 25 Linux 6.12.80 configurations. The C interface accepts scalars. |
+| Portable Linux kernel component | 32 / 64 | GNU C for Kbuild (`linux-kernel-c`) | [Local arrays and slices](../../tools/kernel/) built with 25 Linux 6.12.80 configurations. [QEMU guests](../../examples/linux_component/) check array writes in both byte orders. The C interface accepts scalars. |
 | AArch64 (ARM64) Linux | 64 | ELF64 (`linux-arm64`) | ✅ done |
 | macOS ARM64 & x86_64 | 64 | Signed Mach-O 64-bit | ✅ done |
 | Windows x86_64 | 64 | PE32+ Console (`.exe`, `kernel32.dll` + `ws2_32.dll` IAT) | ✅ done |
