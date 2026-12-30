@@ -12941,6 +12941,25 @@ cg_check_fixed_index:
     jmp cg_array_check
 1:  ret
 
+# Emit an i64 operation on [rbp + index*8 + disp32]. The opcode in
+# edi uses rax as its index. An immediately preceding register copy can
+# be folded into REX.X and the SIB field. If the bounds check needed
+# rax, cg_rax_reuse leaves the copy and the check intact.
+cg_emit_fixed_i64:
+    cmp qword ptr [rip + cg_rax_kind], 0; jne 1f
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 1f
+    call cg_rax_reuse
+    test eax, eax; jz 1f
+    mov eax, ecx; and eax, 8; shr eax, 2
+    or edi, eax                              # REX.X
+    and ecx, 7; shl ecx, 27
+    or edi, ecx                              # SIB.index
+1:  call emit_u32
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
+    mov edi, eax; jmp emit_u32
+
 # r12 is the indexed assignment. A failed proof must request a check,
 # regardless of the range upper bound left in rdx by cg_expr_range.
 cg_emit_index_store_addr:
@@ -20625,9 +20644,7 @@ cg_try_construct:
     mov edi, 0xC5848348                      # add [rbp + rax*8 + disp32], imm8
     cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_PLUS; je 2f
     mov edi, 0xC5AC8348                      # sub [rbp + rax*8 + disp32], imm8
-2:  call emit_u32
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
-    mov edi, eax; call emit_u32
+2:  call cg_emit_fixed_i64
     mov edi, r13d; call emit_u8
     mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
     jmp .Lcs_ret
@@ -20674,18 +20691,15 @@ cg_try_construct:
 .Lcs_ia_addr:
     cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64
     jne .Lcs_ia_addr_gen
-    # Direct fixed [i64; N] store: optional bounds check + `mov [rbp + rax*8 + disp32], rhs_reg`
     mov rdi, r12; call cg_check_fixed_index
     lea rcx, [rip + .Lreg_hi]
     movzx edi, byte ptr [rcx + r13]
-    shl edi, 2; or edi, 0x48; call emit_u8
-    mov edi, 0x89; call emit_u8
+    shl edi, 2                              # REX.R
     lea rcx, [rip + .Lreg_r3]
-    movzx edi, byte ptr [rcx + r13]
-    shl edi, 3; or edi, 0x84; call emit_u8
-    mov edi, 0xC5; call emit_u8
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
-    mov edi, eax; call emit_u32
+    movzx eax, byte ptr [rcx + r13]
+    shl eax, 19                             # ModRM.reg
+    or edi, eax; or edi, 0xC5848948
+    call cg_emit_fixed_i64
     jmp .Lcs_ret
 .Lcs_ia_addr_gen:
     call cg_emit_index_store_addr
@@ -21365,9 +21379,7 @@ cg_emit_expr:
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
     cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne 1f
     mov rdi, r12; call cg_check_fixed_index
-    mov edi, 0xC5848B48; call emit_u32      # mov rax, [rbp + rax*8 + disp32]
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
-    mov edi, eax; call emit_u32
+    mov edi, 0xC5848B48; call cg_emit_fixed_i64
     jmp .Lce_ret
 1:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]

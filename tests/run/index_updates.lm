@@ -17,7 +17,22 @@ function check(x: i64): i64 {
     return n;
 }
 
+function checkIndexedStores(seed: i64) {
+    let data = [0; 16];
+    for (const i of 0..16) {
+        const j = (i + seed) & 15;
+        const value = i + 1;
+        data[j] = value;
+        data[j] += 9;
+        data[j] -= 2;
+    }
+    for (const i of 0..16) {
+        assert(data[i] == ((i - seed) & 15) + 8);
+    }
+}
+
 function main() {
+    checkIndexedStores(11);
     update(1, 2);
     update(3, 3);
     println(check(-9223372036854775808));
