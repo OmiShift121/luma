@@ -680,6 +680,7 @@
 .equ HELPER_REGEX_OP,       92
 .equ HELPER_STR_EXT,        93
 .equ HELPER_VEC_SORT,       94
+.equ HELPER_SUM_PREFIX,     95
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -712,6 +713,7 @@
 .equ HBIT2_REGEX_OP,        536870912
 .equ HBIT2_STR_EXT,         1073741824
 .equ HBIT2_VEC_SORT,        2147483648
+.equ SUM_PREFIX_BIT,        32             # bit index in g_used_helpers2 for bt/bts
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2

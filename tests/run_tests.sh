@@ -282,6 +282,20 @@ for SRC in "$ROOT"/tests/runtime/*.lm; do
     fi
 done
 
+# The qemu64 CPU has SSE2 without AVX. Exercise the same generated code
+# on that CPU even when the host takes the AVX2 path.
+if command -v qemu-x86_64 >/dev/null 2>&1; then
+    "$LUMA" build --release "$ROOT/tests/run/vec_sum.lm" -o "$TMP/vec_sum" >/dev/null
+    rc=0
+    msg="$(qemu-x86_64 -cpu qemu64 "$TMP/rel_overflow_sum_prefix" 2>&1)" || rc=$?
+    if qemu-x86_64 -cpu qemu64 "$TMP/vec_sum" | cmp - "$ROOT/tests/run/vec_sum.out" \
+       && [[ "$rc" == 101 && "$msg" == *"integer overflow"* ]]; then
+        ok "Checked vector sums and intermediate overflow without AVX2"
+    else
+        fail "Checked vector sums on qemu64 (overflow rc=$rc, message=$msg)"
+    fi
+fi
+
 rc=0
 math_errors="$("$LUMA" check "$ROOT/tests/diagnostics/math_fail.lm" 2>&1)" || rc=$?
 if [[ "$rc" == 1 && "$math_errors" == *"error[E0401]"* && "$math_errors" == *"error[E0303]"* ]]; then

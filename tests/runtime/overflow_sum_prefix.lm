@@ -2,11 +2,11 @@
 // expect-release: integer overflow in function 'main'
 function main() {
     let values = Vec<i64>.new();
-    for (const i of 0..128) { values.push(0); }
-    // The final value fits, but the addition of -1 must trap first.
-    values.push(i64.MIN);
+    for (const i of 0..191) { values.push(-1); }
+    // The third block ends at i64.MIN. The next -1 must trap before +1.
+    values.push(i64.MIN + 191);
     values.push(-1);
     values.push(1);
-    for (const i of 0..125) { values.push(0); }
+    for (const i of 0..62) { values.push(0); }
     println(values.sum());
 }
