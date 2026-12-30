@@ -30,8 +30,8 @@ def main():
         for args in ((), ("other",), ("list", "extra")):
             run("targets", *args, status=2, error="targets list")
         rows = run("targets", "list").splitlines()[1:]
-        assert len({row.split()[0] for row in rows}) == 18
-        assert {"x86_64", "windows-arm64", "linux-kernel", "uefi-arm64"} <= {
+        assert len({row.split()[0] for row in rows}) == 19
+        assert {"x86_64", "windows-arm64", "linux-kernel", "linux-kernel-c", "uefi-arm64"} <= {
             row.split()[0] for row in rows}
         run("new", "portable")
         root = root / "portable"

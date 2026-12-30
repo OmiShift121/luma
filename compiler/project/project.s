@@ -665,6 +665,8 @@ project_prepare_outpath:
     jnz .Lppo_exe
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lppo_uf2
+    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
+    je .Lppo_c
     cmp qword ptr [rip + g_target], TARGET_KERNEL
     je .Lppo_obj
     cmp qword ptr [rip + g_target], TARGET_OBJ
@@ -684,6 +686,9 @@ project_prepare_outpath:
     jmp .Lppo_append_ext
 .Lppo_so:
     lea rsi, [rip + .Lext_so]
+    jmp .Lppo_append_ext
+.Lppo_c:
+    lea rsi, [rip + .Lext_c]
     jmp .Lppo_append_ext
 .Lppo_obj:
     lea rsi, [rip + .Lext_obj]
@@ -777,6 +782,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lext_exe:      .asciz ".exe"
 .Lext_so:       .asciz ".so"
 .Lext_uf2:      .asciz ".uf2"
+.Lext_c:        .asciz ".c"
 .Lext_obj:      .asciz ".o"
 .Lempty_t:      .asciz ""
 

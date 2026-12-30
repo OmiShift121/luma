@@ -17,6 +17,7 @@ target_parse_slice:
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_uefi];     call slice_eq_cstr; test eax, eax; jnz .Lret_uefi
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_uefi_a64]; call slice_eq_cstr; test eax, eax; jnz .Lret_uefi_a64
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_uefi_aa64];call slice_eq_cstr; test eax, eax; jnz .Lret_uefi_a64
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_kernel_c]; call slice_eq_cstr; test eax, eax; jnz .Lret_kern_c
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_kernel];   call slice_eq_cstr; test eax, eax; jnz .Lret_kern
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_obj];      call slice_eq_cstr; test eax, eax; jnz .Lret_obj
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_mac_x64];  call slice_eq_cstr; test eax, eax; jnz .Lret_mac_x64
@@ -52,6 +53,7 @@ target_parse_slice:
 .Lret_mbr:    mov eax, TARGET_MBR;     jmp .Ltp_done
 .Lret_uefi:    mov eax, TARGET_UEFI;       jmp .Ltp_done
 .Lret_uefi_a64:mov eax, TARGET_UEFI_ARM64; jmp .Ltp_done
+.Lret_kern_c: mov eax, TARGET_KERNEL_C; jmp .Ltp_done
 .Lret_kern:   mov eax, TARGET_KERNEL;  jmp .Ltp_done
 .Lret_arm:    mov eax, TARGET_ARM_CM;  jmp .Ltp_done
 .Lret_rv32:   mov eax, TARGET_RISCV32; jmp .Ltp_done
@@ -105,6 +107,8 @@ backend_emit_for_target:
     je .Lbe_x64
     cmp eax, TARGET_MBR
     je .Lbe_mbr
+    cmp eax, TARGET_KERNEL_C
+    je kernel_c_emit
     cmp eax, TARGET_KERNEL
     je .Lbe_obj
     cmp eax, TARGET_OBJ
@@ -339,6 +343,7 @@ SEC_RODATA
 .Lt_uefi:     .asciz "uefi"
 .Lt_uefi_a64: .asciz "uefi-arm64"
 .Lt_uefi_aa64:.asciz "uefi-aarch64"
+.Lt_kernel_c: .asciz "linux-kernel-c"
 .Lt_kernel: .asciz "linux-kernel"
 .Lt_obj:    .asciz "obj"
 .Lt_mac_x64:.asciz "macos-x86_64"
