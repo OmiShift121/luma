@@ -290,7 +290,9 @@ function main() {
         (slices, (0, b"PASS\n", b"")),
     ):
         exe = build(luma, work, "riscv64", True, program)
-        result = subprocess.run([runner, "-R", "16M", exe], cwd=work,
+        # QEMU inherits the host stack limit, which can exceed the entire
+        # guest budget on CI. Reserve a fixed stack within that budget.
+        result = subprocess.run([runner, "-s", "1M", "-R", "16M", exe], cwd=work,
                                 capture_output=True, timeout=20)
         if (result.returncode, result.stdout, result.stderr) != expected:
             raise AssertionError(("riscv64 storage", result))
