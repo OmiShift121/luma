@@ -137,6 +137,42 @@ def test_packages(compiler, root):
     invoke(app, "install", "--path", "../units")
     assert manifest.read_bytes().count(b"units =") == 1
 
+    # Dependency resolution is local to the importing package. The app
+    # and its library can use the same bare name for different modules.
+    for name, probe in (("json", 'api.validate("[]")'), ("regex", 'api.test("x", "x")')):
+        consumer = root / f"use_{name}"
+        adapter = root / f"read_{name}"
+        package = root / name
+        invoke(root, "new", consumer.name)
+        for folder in (adapter, package):
+            invoke(root, "new", folder.name, "--template", "lib")
+        entry = package / "src/main.lm"
+        entry.write_text("export function answer(): i64 { return 42; }\n")
+        invoke(adapter, "install", "--path", f"../{name}")
+        (adapter / "src/main.lm").write_text(
+            f'import {{ answer }} from "{name}";\n'
+            'export function readAnswer(): i64 { return answer(); }\n')
+        invoke(consumer, "install", "--path", f"../{adapter.name}")
+        main = consumer / "src/main.lm"
+        main.write_text(f'import * as api from "{name}";\n'
+                        f'import {{ readAnswer }} from "{adapter.name}";\n'
+                        f'println({probe});\nprintln(readAnswer());\n')
+        assert invoke(consumer, "run") == "true\n42"
+
+        invoke(consumer, "install", "--path", f"../{name}")
+        for prefix in ("std", "luma"):
+            main.write_text(f'import * as api from "{prefix}/{name}";\n'
+                            f'import {{ answer }} from "{name}";\n'
+                            f'println({probe});\nprintln(answer());\n')
+            assert invoke(consumer, "run") == "true\n42"
+            assert invoke(root, str(main)) == "true\n42"
+
+        # A broken declaration must fail even when the built-in could
+        # satisfy the same call.
+        main.write_text(f'import * as api from "{name}";\nprintln({probe});\n')
+        entry.unlink()
+        invoke(consumer, "check", error="E0305")
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="luma_packages_") as directory:

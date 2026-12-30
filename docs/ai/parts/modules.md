@@ -45,6 +45,18 @@ Each library resolves its own dependencies. Relative imports in its source stay 
 
 Use one declaration per line. The compiler accepts manifests up to 4094 bytes. A compilation can load up to 255 manifests with up to 2048 dependency declarations in total. Only the application’s `[dependencies.native]` supplies native link flags. Builds, checks and editor requests never fetch missing code.
 
+## Packages named json or regex
+
+A bare `"json"` or `"regex"` import uses the dependency in the importing
+package's `luma.toml` when one is declared. Otherwise it uses the built-in
+module. Each package resolves its own imports, so a library can use an
+installed JSON package while its caller uses the built-in parser.
+
+Use `"std/json"` and `"std/regex"` to select the built-ins explicitly.
+The aliases `"luma/json"` and `"luma/regex"` work too. A missing dependency
+produces an import error. Fix its path or restore the locked packages
+with `luma install --locked`.
+
 ## Git dependencies
 
 The full compiler uses Git on `PATH`. Inside a project, run `luma install sqlite` to get the default release or `luma install sqlite@0.2.0` for an exact version. Luma reads `catalog/sqlite.toml` from the main branch of [luma-lang/library](https://github.com/luma-lang/library/tree/main/catalog) and checks the package name and version against the selected library's manifest.
