@@ -109,3 +109,55 @@ Each entry is the fastest verified median in milliseconds for that compiler.
 On the second input, Luma took 16.58% longer than native Clang in paired
 rounds (95% interval +16.27% to +17.61%) and 12.25% longer than Rust
 with native tuning, LTO and PGO (+11.75% to +13.05%).
+
+## Fixed array indexing
+
+On x86-64, some fixed `i64` array accesses copied the index to `rax`
+immediately before using it in a memory operand. The compiler now uses
+the original register when it can drop that copy. The bounds check still
+runs when the compiler cannot prove the index is valid. Checked additions
+and subtractions still trap on overflow.
+
+We compared the same source with `926d1ac` and the updated compiler on
+CPU 9 of a Ryzen 9 5950X running Linux 7.4.0. Both used
+`--release --single-core`. The [paired runner](compare_luma.py) checks
+the output of every process against a Python reference. For each seed it
+randomizes the order within four warmup pairs and 80 measured pairs.
+The [samples](index-paired.csv) include process startup. The final column
+shows the median percentage change within pairs and a 95% bootstrap
+interval from 4,000 resamples. Negative values mean less time.
+
+```sh
+taskset -c 9 python3 -B bench/compare/sort/compare_luma.py \
+  /path/to/926d1ac/build/luma ./build/luma --csv index-paired.csv
+```
+
+| Seed | Before, ms | After, ms | Paired change (95% interval) |
+| ---: | ---: | ---: | ---: |
+| 123456789 | 3.524 | 3.384 | −3.84% (−4.95% to −2.34%) |
+| 422462129 | 3.528 | 3.445 | −2.67% (−3.94% to −1.37%) |
+| 42 | 3.610 | 3.455 | −4.85% (−6.58% to −2.80%) |
+| 0 | 3.481 | 3.450 | −0.69% (−3.79% to +0.66%) |
+| 2147483647 | 3.526 | 3.405 | −3.79% (−5.63% to −1.14%) |
+
+Four seeds showed an improvement. The interval for seed 0 includes zero.
+
+We also reran the [37-build comparison](index-tuned.csv) on CPU 9 with
+the same flags and toolchains as above. Each value is the best median
+time in milliseconds for that compiler over 40 rounds. The first set of
+timings overlapped a test suite on the host. Compare implementations
+within the same run. Use the paired measurements above to isolate the
+compiler change.
+
+| Input seed | Luma | GCC | Clang | Rust |
+| --- | ---: | ---: | ---: | ---: |
+| 123456789 | 3.651 | 3.580 | 3.288 | 3.390 |
+| 422462129 | 3.381 | 3.347 | 3.004 | 3.113 |
+
+The Luma binary shrank from 7,155 to 7,056 bytes in this harness.
+On the first seed, Clang with native tuning and LTO led. Luma took
+11.55% longer (95% interval +10.35% to +14.26%) and 9.94% longer
+than native Rust (+5.48% to +13.34%). On the second seed, the fastest
+Clang and Rust builds also used profile-guided optimization. Luma took
+12.07% longer than Clang (+11.09% to +13.76%) and 8.07% longer than
+Rust (+7.04% to +10.98%).

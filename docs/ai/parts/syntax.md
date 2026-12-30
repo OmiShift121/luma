@@ -76,7 +76,7 @@ for (const v of xs) { println(v); }
 function sum(xs: readonly i64[]): i64 { ... } // read-only slice parameter
 function sort(xs: i64[]) { ... }              // mutable slice parameter; caller passes a `let` array
 ```
-- Every index is bounds checked; a constant out-of-range index is a compile error (`E0403`).
+- A constant out-of-range index is a compile error (`E0403`). Dynamic accesses retain a runtime check unless the compiler proves the index is in range. On x86-64, fixed `i64` arrays can use an index register directly for reads, writes and counter updates.
 - Assigning one array variable to another copies the elements.
 - **Not supported:** returning fixed arrays, slice variables (`const s = xs[1..3]`), nested fixed arrays. For growable dynamic lists that can be returned from functions, use `Vec<T>` (`let v = Vec<i64>.new();`).
 
