@@ -175,6 +175,35 @@ request at a time by default. Run
 GETs per event. Each header is limited to 2048 bytes. This option belongs
 to the example, serves static JSON only and excludes `--state-dir`.
 
+## Files on 32-bit and RISC-V targets
+
+Linux x86, ARM32, RISC-V 32 and RISC-V 64 and Windows x86 and ARM32
+support `fs.exists`, `fs.isFile`, `fs.isDir`, `fs.fileSize`, `fs.writeFile`,
+`fs.rename`, `fs.remove`, `fs.mkdir`, `fs.rmdir`, `os.pid` and `os.chdir`.
+Here is how to report the size of a file in the current directory.
+
+```ts
+import * as fs from "fs";
+
+function main() {
+    switch (fs.fileSize("notes.txt")) {
+        case ok(bytes): { println(bytes); }
+        case err(code): { println(code); }
+    }
+}
+```
+
+The path predicates return false if the lookup fails. Use `fileSize` when
+you need the error code. On 32-bit Linux, a size above 2,147,483,647 bytes
+returns `err(75)` (`EOVERFLOW`). On 32-bit Windows it returns `err(534)`
+(`ERROR_ARITHMETIC_OVERFLOW`). RISC-V 64 returns the full signed 64-bit size.
+The 32-bit Windows targets use the system ANSI code page for paths.
+
+`writeFile` returns the number of bytes written up to the first NUL.
+It can leave a partial file on failure. Use `writeBytes` for binary data.
+The [runtime tests](../../../tests/cli/file_results.py) cover a short write,
+a missing path and a file larger than 4 GiB.
+
 ## File I/O on x86_64
 
 `readFile` accepts regular files up to 65,280 bytes. Text uses Luma's

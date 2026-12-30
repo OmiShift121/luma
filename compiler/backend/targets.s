@@ -2,6 +2,13 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
+# Each host compiles one function for one target at a time. Share the
+# offset table and cover every variable ID the frontend can allocate.
+SEC_BSS
+.p2align 3
+.global backend_var_off
+backend_var_off: .space VMETA_CAP
+
 SEC_TEXT
 
 # target_parse_slice(rdi=ptr, rsi=len) -> rax (TARGET_* or -1)

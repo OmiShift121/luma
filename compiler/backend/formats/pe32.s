@@ -5,7 +5,7 @@
 #   - Fixed ImageBase = 0x00400000 (RELOCS_STRIPPED)
 #   - Section 0 (.text):  RVA 0x1000, RX — machine code (g_code_buf) + rodata (g_rodata_buf)
 #   - Section 1 (.data):  RVA data_rva, RW — zero-initialized runtime/CLI state (.bss)
-#   - Section 2 (.idata): RVA idata_rva, RW — 32-bit IAT + ILT + IDT + 30 kernel32.dll Hint/Names
+#   - Section 2 (.idata): RVA idata_rva, RW — 32-bit IAT + ILT + IDT + 31 kernel32.dll Hint/Names
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
@@ -18,7 +18,7 @@
 .equ PE32_IDATA_RAW_SIZE, 0x600
 
 # .idata internal layout (32-bit thunks: 4 bytes per slot)
-.equ PE32_IAT_OFF,        0x000   # 32 * 4 = 128B (slots 0..29 kernel32, slots 30..31 NULL)
+.equ PE32_IAT_OFF,        0x000   # 32 * 4 = 128B (slots 0..30 kernel32, slot 31 NULL)
 .equ PE32_ILT_OFF,        0x080   # 32 * 4 = 128B (mirrors IAT)
 .equ PE32_IDT_OFF,        0x100   # 2 * 20 = 40B (kernel32.dll + NULL)
 .equ PE32_DLL_OFF,        0x130   # "kernel32.dll\0"
@@ -139,7 +139,7 @@ pe32_win32_emit:
     mov dword ptr [r12 + 0xC4], 40              # 2 descriptors (kernel32 + NULL)
     # DataDirectory[12] (IAT) at 0xB8 + 12*8 = 0x118
     mov dword ptr [r12 + 0x118], eax            # idata_rva + 0
-    mov dword ptr [r12 + 0x11C], 124            # 31 * 4 bytes (30 kernel32 + NULL)
+    mov dword ptr [r12 + 0x11C], (WIN_IAT_PE32_CNT + 1) * 4  # Include the null slot
 
     # --- Section Header 0: .text (at 0x138) ---
     mov byte ptr  [r12 + 0x138 + 0], 46         # '.'
@@ -284,6 +284,7 @@ SEC_RODATA
 .Lp32_fn_27:    .asciz "GetExitCodeProcess"
 .Lp32_fn_28:    .asciz "CreatePipe"
 .Lp32_fn_29:    .asciz "SetHandleInformation"
+.Lp32_fn_30:    .asciz "GetFileAttributesExA"
 
 SEC_RELRO
 .p2align 3
@@ -295,4 +296,4 @@ SEC_RELRO
     .quad .Lp32_fn_16, .Lp32_fn_17, .Lp32_fn_18, .Lp32_fn_19
     .quad .Lp32_fn_20, .Lp32_fn_21, .Lp32_fn_22, .Lp32_fn_23
     .quad .Lp32_fn_24, .Lp32_fn_25, .Lp32_fn_26, .Lp32_fn_27
-    .quad .Lp32_fn_28, .Lp32_fn_29
+    .quad .Lp32_fn_28, .Lp32_fn_29, .Lp32_fn_30

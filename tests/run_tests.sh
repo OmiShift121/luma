@@ -2944,6 +2944,12 @@ else
     fail "Prefix and suffix comparisons"
 fi
 
+if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
+    ok "Filesystem operations and Result handling on Linux and PE32 targets"
+else
+    fail "Filesystem operations and Result handling"
+fi
+
 # v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
 TR32_OK=1
 for tsrc in \

@@ -4,7 +4,6 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ RV_MAX_VARS,   256
 .equ RV_MAX_JUMPS,  256
 .equ RV_MAX_TRAPS,  2048
 
@@ -36,7 +35,6 @@
 
 SEC_BSS
 .p2align 3
-rv_var_off:       .space RV_MAX_VARS * 4        # positive byte offset below s0 (fp)
 rv_frame_sz:      .quad 0
 rv_cur_vmeta:     .quad 0
 rv_cur_fn_idx:    .quad 0
@@ -144,8 +142,15 @@ rv_u:
     or edi, esi
     jmp rv_emit32
 
-# rv_encode_jal(edi=rd, esi=rel_bytes) -> eax (encoded J-type jal)
-rv_encode_jal:
+# Both XLENs encode a signed 21-bit, even byte displacement. Check before
+# splitting it into fields so an oversized jump cannot wrap backwards.
+.global riscv_encode_jal
+riscv_encode_jal:                               # edi = rd, esi = target - pc
+    lea eax, [esi + 0x100000]
+    cmp eax, 0x200000
+    jae .Lrv_bad_jump
+    test esi, 1
+    jnz .Lrv_bad_jump
     mov eax, esi
     shr eax, 20
     and eax, 1
@@ -168,6 +173,16 @@ rv_encode_jal:
     or eax, 0x6F
     ret
 
+.Lrv_bad_jump:
+    cmp qword ptr [rip + g_err_count], 0
+    jne 1f
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lrv_jump_err]
+    call write_cstr
+    inc qword ptr [rip + g_err_count]
+1:  mov eax, 0x0000006F                         # placeholder, build will fail
+    ret
+
 # rv_patch_j(edi=code_off, esi=target_off): patches J-type jal keeping its original rd
 rv_patch_j:
     mov rax, qword ptr [rip + g_code_buf]
@@ -177,11 +192,36 @@ rv_patch_j:
     sub esi, edi                                # rel = target - pc
     push rdi
     mov edi, ecx
-    call rv_encode_jal
+    call riscv_encode_jal
     pop rdi
     mov rcx, qword ptr [rip + g_code_buf]
     mov dword ptr [rcx + rdi], eax
     ret
+
+# Chain switch and try exits in the code buffer. Each pending jal
+# temporarily holds the previous exit's code offset (-1 ends the list).
+# Both RISC-V targets emit the same 32-bit jal x0 instruction.
+.global riscv_link_exit
+riscv_link_exit:                                # rdi = address of list head
+    mov ecx, dword ptr [rdi]
+    mov eax, dword ptr [rip + g_code_len]
+    mov dword ptr [rdi], eax
+    mov edi, ecx
+    jmp rv_emit32
+
+.global riscv_patch_exits
+riscv_patch_exits:                              # edi = head, target = current pc
+    push rbx
+    mov ebx, edi
+1:  cmp ebx, -1; je 2f
+    xor edi, edi
+    mov esi, dword ptr [rip + g_code_len]; sub esi, ebx
+    call riscv_encode_jal
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov edx, dword ptr [rcx + rbx]
+    mov dword ptr [rcx + rbx], eax
+    mov ebx, edx; jmp 1b
+2:  pop rbx; ret
 
 # rv_emit_j_ph() -> rax (code_off of `jal x0, 0`)
 rv_emit_j_ph:
@@ -369,11 +409,11 @@ rv_var_type:
     mov eax, dword ptr [rcx + rdi * 4]
     ret
 
-# rv_lea_var(edi=var_id, esi=rd): x<rd> = s0 - rv_var_off[var_id]
+# rv_lea_var(edi=var_id, esi=rd): x<rd> = s0 - backend_var_off[var_id]
 rv_lea_var:
     push rbx
     push r12
-    lea rax, [rip + rv_var_off]
+    lea rax, [rip + backend_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     neg r12d
     mov ebx, esi                                # rd
@@ -397,7 +437,7 @@ rv_lea_var:
 rv_load_var:
     push rbx
     push r12
-    lea rax, [rip + rv_var_off]
+    lea rax, [rip + backend_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     neg r12d
     mov ebx, esi
@@ -423,7 +463,7 @@ rv_load_var:
 rv_store_var:
     push rbx
     push r12
-    lea rax, [rip + rv_var_off]
+    lea rax, [rip + backend_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     neg r12d
     mov ebx, esi
@@ -470,8 +510,6 @@ rv_set_loc_tok:
 # rv_record_trap(edi=jal_off, esi=trap_kind)
 rv_record_trap:
     mov rax, qword ptr [rip + rv_trap_cnt]
-    cmp rax, RV_MAX_TRAPS
-    jae 9f
     mov r8, rax
     inc rax
     mov qword ptr [rip + rv_trap_cnt], rax
@@ -488,6 +526,13 @@ rv_record_trap:
     jmp 2f
 1:  or eax, dword ptr [rip + rv_trap_loc]
 2:  mov dword ptr [r9 + 4], eax
+    # A full table needs a new batch. Skip over the trap handlers on the
+    # normal path and patch every pending jump before reusing the table.
+    cmp qword ptr [rip + rv_trap_cnt], RV_MAX_TRAPS
+    jb 9f
+    call rv_emit_j_ph; push rax
+    call rv_flush_traps
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; jmp rv_patch_j
 9:  ret
 
 # rv_emit_b_trap(edi=funct3, esi=rs1, edx=rs2, ecx=trap_kind)
@@ -906,6 +951,16 @@ rv_emit_epilogue:
     mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 16; call rv_i  # addi sp, sp, 16
     mov edi, 0x00008067; jmp rv_emit32                                                   # ret
 
+# Set sp to the bottom of the current frame, discarding any expression
+# temporaries left on the stack when a '?' branches to its catch block.
+rv_emit_frame_sp:
+    mov r8d, dword ptr [rip + rv_frame_sz]
+    cmp r8d, 2048; ja 1f
+    neg r8d
+    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_S0; jmp rv_i
+1:  mov edi, RV_T6; mov esi, r8d; call rv_li
+    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_SP; mov r8d, RV_S0; mov r9d, RV_T6; jmp rv_r
+
 rv_emit_fn:
     push rbp
     mov rbp, rsp
@@ -934,11 +989,10 @@ rv_emit_fn:
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     xor r8d, r8d
     xor r9d, r9d
-    lea r10, [rip + rv_var_off]
+    lea r10, [rip + backend_var_off]
     mov rsi, qword ptr [rip + rv_cur_vmeta]
 .Lrvf_layout:
     cmp r8d, r13d; jae .Lrvf_ldone
-    cmp r8d, RV_MAX_VARS; jae .Lrvf_ldone
     mov eax, dword ptr [rsi + r8 * 4]
     movzx edx, al
     cmp edx, TY_SB; jb .Lrvf_lscalar
@@ -976,15 +1030,8 @@ rv_emit_fn:
     mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_RA; mov r8d, 8; call rv_s
     mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S0; xor r8d, r8d; call rv_s
     mov edi, 0x13; xor esi, esi; mov edx, RV_S0; mov ecx, RV_SP; xor r8d, r8d; call rv_i
-    test r9d, r9d
-    jz .Lrvf_params
-    cmp r9d, 2048
-    ja 1f
-    mov r8d, r9d; neg r8d
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; call rv_i
-    jmp .Lrvf_params
-1:  mov edi, RV_T6; mov rsi, r9; call rv_li
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_SP; mov r8d, RV_SP; mov r9d, RV_T6; call rv_r
+    test r9d, r9d; jz .Lrvf_params
+    call rv_emit_frame_sp
 
 .Lrvf_params:
     mov eax, dword ptr [r12 + FN_OFF_NODE]
@@ -1301,7 +1348,7 @@ rv_emit_stmt:
 .Lrvs_break:
     call rv_emit_j_ph
     mov rcx, qword ptr [rip + rv_brk_cnt]
-    cmp rcx, RV_MAX_JUMPS; jae .Lrvs_ret
+    cmp rcx, RV_MAX_JUMPS; jae .Lrvs_too_many_jumps
     lea rdx, [rip + rv_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
     lea rdx, [rip + rv_brk_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + rv_brk_cnt]
@@ -1310,10 +1357,14 @@ rv_emit_stmt:
 .Lrvs_continue:
     call rv_emit_j_ph
     mov rcx, qword ptr [rip + rv_cnt_cnt]
-    cmp rcx, RV_MAX_JUMPS; jae .Lrvs_ret
+    cmp rcx, RV_MAX_JUMPS; jae .Lrvs_too_many_jumps
     lea rdx, [rip + rv_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
     lea rdx, [rip + rv_cnt_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + rv_cnt_cnt]
+    jmp .Lrvs_ret
+
+.Lrvs_too_many_jumps:
+    mov rdi, r12; call backend_unsupported_expr
     jmp .Lrvs_ret
 
 .Lrvs_return:
@@ -1439,10 +1490,10 @@ rv_emit_arr_init:
 # rv_emit_switch(rdi=node_ptr)
 rv_emit_switch:
     push rbp; mov rbp, rsp
-    sub rsp, 528                                # end_jals[64] + cnt
+    sub rsp, 16
     push rbx; push r12; push r13; push r14; push r15
     mov r12, rdi
-    mov qword ptr [rbp - 8], 0                  # end_cnt
+    mov dword ptr [rbp - 8], -1                 # jumps to end of switch
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, RV_A0; call rv_store_var
     mov r13d, dword ptr [r12 + NODE_OFF_AUX]
@@ -1500,12 +1551,8 @@ rv_emit_switch:
     movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
     jmp 4b
 5:  mov rdi, qword ptr [r15 + NODE_OFF_C]; call rv_emit_block
-    call rv_emit_j_ph
-    mov rcx, qword ptr [rbp - 8]
-    cmp rcx, 64; jae 6f
-    lea rdx, [rbp - 520]; mov dword ptr [rdx + rcx * 4], eax
-    inc qword ptr [rbp - 8]
-6:  pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    lea rdi, [rbp - 8]; call riscv_link_exit
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     movsxd rbx, dword ptr [r15 + NODE_OFF_NEXT]
     jmp .Lrvsw_loop
 
@@ -1514,39 +1561,30 @@ rv_emit_switch:
     cmp rdi, -1; je .Lrvsw_end
     call rv_emit_block
 .Lrvsw_end:
-    mov rbx, qword ptr [rip + g_code_len]
-    xor ecx, ecx
-1:  cmp rcx, qword ptr [rbp - 8]; jae 2f
-    push rcx
-    lea rdx, [rbp - 520]; mov edi, dword ptr [rdx + rcx * 4]; mov esi, ebx; call rv_patch_j
-    pop rcx; inc rcx; jmp 1b
-2:  pop r15; pop r14; pop r13; pop r12; pop rbx
+    mov edi, dword ptr [rbp - 8]; call riscv_patch_exits
+    pop r15; pop r14; pop r13; pop r12; pop rbx
     leave; ret
 
 # rv_emit_try(rdi=node_ptr)
 rv_emit_try:
     push rbp; mov rbp, rsp
-    sub rsp, 320
+    sub rsp, 16
     push rbx; push r12
     mov r12, rdi
     mov rax, qword ptr [rip + rv_try_frame]
-    mov qword ptr [rbp - 320], rax
+    mov qword ptr [rbp - 16], rax               # enclosing handler
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
-    mov dword ptr [rbp - 312], eax
-    mov qword ptr [rbp - 296], 0                # jump count
-    lea rax, [rbp - 320]
+    mov dword ptr [rbp - 8], eax                # catch binding
+    mov dword ptr [rbp - 4], -1                 # jumps to catch
+    lea rax, [rbp - 16]
     mov qword ptr [rip + rv_try_frame], rax
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_block
-    mov rax, qword ptr [rbp - 320]
+    mov rax, qword ptr [rbp - 16]
     mov qword ptr [rip + rv_try_frame], rax
-    call rv_emit_j_ph; mov rbx, rax
-    mov rdx, qword ptr [rip + g_code_len]
-    xor ecx, ecx
-1:  cmp rcx, qword ptr [rbp - 296]; jae 2f
-    push rcx; push rdx
-    lea rax, [rbp - 288]; mov edi, dword ptr [rax + rcx * 4]; mov esi, edx; call rv_patch_j
-    pop rdx; pop rcx; inc rcx; jmp 1b
-2:  mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_block
+    call rv_emit_j_ph; mov rbx, rax             # skip handler on success
+    mov edi, dword ptr [rbp - 4]; call riscv_patch_exits
+    call rv_emit_frame_sp
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_block
     mov edi, ebx; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     pop r12; pop rbx
     leave; ret
@@ -1895,7 +1933,7 @@ rv_emit_expr:
     cmp eax, NODE_LEN;        je .Lrve_len
     cmp eax, NODE_METHOD;     je .Lrve_method
     cmp eax, NODE_CALL;       je .Lrve_call
-    jmp .Lrve_ret
+    jmp .Lrve_unsupported
 
 .Lrve_int:
     mov edi, RV_A0; mov rsi, qword ptr [r12 + NODE_OFF_A]; call rv_li
@@ -2074,11 +2112,7 @@ rv_emit_expr:
     mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; mov r8d, 8; call rv_i
     mov edi, ebx; mov esi, RV_A2; call rv_lea_var
     pop rdi; call rv_emit_agg_copy
-4:  call rv_emit_j_ph
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64; jae .Lrve_to_ok
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
+4:  lea rdi, [r15 + 12]; call riscv_link_exit
 .Lrve_to_ok:
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call ty_agg_size; test eax, eax; jnz 5f
@@ -2098,6 +2132,7 @@ rv_emit_expr:
     cmp ecx, TY_F32; je 4f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 5f
     mov rdi, r12; call rv_set_loc
+    mov ecx, dword ptr [r12 + NODE_OFF_TYPE]      # rv_set_loc clobbers ecx
     lea rdx, [rip + g_ty_min]; mov rsi, qword ptr [rdx + rcx * 8]
     mov edi, RV_T0; call rv_li
     mov edi, 0; mov esi, RV_A0; mov edx, RV_T0; mov ecx, TRAP_OVERFLOW; call rv_emit_b_trap
@@ -2315,10 +2350,17 @@ rv_emit_expr:
     cmp ebx, BUILTIN_MEM_WRITE8;  je .Lrvc_mwrite8
     cmp ebx, BUILTIN_MEM_WRITE16; je .Lrvc_mwrite16
     cmp ebx, BUILTIN_MEM_WRITE32; je .Lrvc_mwrite32
+    cmp ebx, BUILTIN_OS_PID;         je .Lrvc_os_pid
+    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lrvc_fs_write_file
     cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lrvc_fs_read_bytes
     cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lrvc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lrvc_fs_write_exec
     cmp ebx, BUILTIN_FS_EXISTS;      je .Lrvc_fs_exists
+    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lrvc_fs_is_dir
+    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lrvc_fs_is_file
+    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lrvc_fs_file_size
+    cmp ebx, BUILTIN_FS_RMDIR;       je .Lrvc_fs_rmdir
+    cmp ebx, BUILTIN_FS_RENAME;      je .Lrvc_fs_rename
     cmp ebx, BUILTIN_FS_REMOVE;      je .Lrvc_fs_remove
     cmp ebx, BUILTIN_FS_MKDIR;       je .Lrvc_fs_mkdir
     cmp ebx, BUILTIN_OS_CHDIR;       je .Lrvc_os_chdir
@@ -2515,27 +2557,63 @@ rv_emit_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, HELPER_FS_EXISTS; call rv_emit_call_helper; jmp .Lrve_ret
 
+.Lrvc_fs_is_dir:
+    mov r14d, 4; jmp .Lrvc_fs_stat               # S_IFDIR >> 12
+.Lrvc_fs_is_file:
+    mov r14d, 8; jmp .Lrvc_fs_stat               # S_IFREG >> 12
+.Lrvc_fs_file_size:
+    xor r14d, r14d
+.Lrvc_fs_stat:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    test r14d, r14d; jnz 1f
+    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_T0; call rv_lea_var
+1:  mov edi, RV_T1; mov esi, r14d; call rv_li
+    mov edi, HELPER_FS_STAT_OP; call rv_emit_call_helper; jmp .Lrve_ret
+
+.Lrvc_fs_rename:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call rv_emit_expr; call rv_push_a0
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call rv_emit_expr
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A3; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A0; call rv_pop
+    mov edi, RV_A4; xor esi, esi; call rv_li
+    mov r14d, 276; mov r15d, -100; jmp .Lrvc_fs_path # renameat2, AT_FDCWD
 .Lrvc_fs_remove:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_A1; call rv_lea_var
-    mov edi, HELPER_FS_REMOVE; call rv_emit_call_helper; jmp .Lrve_ret
-
+    mov r14d, 35; xor r15d, r15d; jmp .Lrvc_fs_one # unlinkat
+.Lrvc_fs_rmdir:
+    mov r14d, 35; mov r15d, 512; jmp .Lrvc_fs_one  # unlinkat, AT_REMOVEDIR
 .Lrvc_fs_mkdir:
+    mov r14d, 34; mov r15d, 0755; jmp .Lrvc_fs_one # mkdirat
+.Lrvc_os_chdir:
+    mov r14d, 49; xor r15d, r15d
+.Lrvc_fs_one:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_A1; call rv_lea_var
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; xor r8d, r8d; call rv_i
+.Lrvc_fs_path:
+    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_T0; call rv_lea_var
+    mov edi, RV_A2; movsxd rsi, r15d; call rv_li
+    mov edi, RV_A7; mov esi, r14d; call rv_li
     mov edi, HELPER_FS_PATH_OP; call rv_emit_call_helper; jmp .Lrve_ret
 
-.Lrvc_os_chdir:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_A1; call rv_lea_var
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; mov r8d, 3; call rv_i
-    mov edi, HELPER_FS_PATH_OP; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvc_os_argc:
     mov edi, HELPER_OS_ARGC; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvc_os_arg_str:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, HELPER_OS_ARG; call rv_emit_call_helper; jmp .Lrve_ret
+.Lrvc_os_pid:
+    mov edi, RV_A7; mov esi, 172; call rv_li    # getpid
+    mov edi, 0x00000073; call rv_emit32; jmp .Lrve_ret
+
+.Lrvc_fs_write_file:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call rv_emit_expr; call rv_push_a0
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call rv_emit_expr
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A0; call rv_pop
+    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_T0; call rv_lea_var
+    mov edi, HELPER_FS_WRITE_FILE; call rv_emit_call_helper; jmp .Lrve_ret
+
 .Lrvc_fs_read_bytes:
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rdi, r13; call rv_emit_expr; call rv_push_a0
@@ -2634,6 +2712,165 @@ rv_emit_expr:
 .Lrve_ret:
     pop r15; pop r14; pop r13; pop r12; pop rbx
     leave; ret
+
+# Binary calls pass path, buffer, byte count and mode in a0..a3. Text
+# writes pass path, text and a Result address in a0, a1 and t0. Both
+# entry points share the transfer loop and always close an opened fd.
+rv_emit_fs_io:
+    bt rbx, HELPER_FS_RAW_IO; jc 1f
+    bt rbx, HELPER_FS_WRITE_FILE; jnc .Lrvio_done
+    jmp .Lrvio_text
+1:  mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_RAW_IO * 8], rax
+    bt rbx, HELPER_FS_WRITE_FILE; jnc .Lrvio_open
+    mov edi, RV_T0; xor esi, esi; call rv_li
+    call rv_emit_j_ph; push rax
+.Lrvio_text:
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_WRITE_FILE * 8], rax
+    mov edi, RV_A3; mov esi, 0644; call rv_li
+    mov edi, RV_A2; xor esi, esi; call rv_li
+    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_T1; mov r8d, RV_A1; mov r9d, RV_A2; call rv_r
+    mov edi, 0x03; mov esi, 4; mov edx, RV_T2; mov ecx, RV_T1; xor r8d, r8d; call rv_i
+    xor edi, edi; mov esi, RV_T2; xor edx, edx; mov ecx, 12; call rv_emit_b_short
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; mov ecx, RV_A2; mov r8d, 1; call rv_i
+    xor edi, edi; xor esi, esi; xor edx, edx; mov ecx, -16; call rv_emit_b_short
+    bt rbx, HELPER_FS_RAW_IO; jnc .Lrvio_open
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+
+.Lrvio_open:
+    # Keep the buffer, length, operation, fd and count in t1..t5 across ecalls.
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T1; mov ecx, RV_A1; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T2; mov ecx, RV_A2; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A2; xor esi, esi; call rv_li
+    mov edi, RV_T3; mov esi, 63; call rv_li      # read
+    xor edi, edi; mov esi, RV_A3; xor edx, edx; mov ecx, 12; call rv_emit_b_short
+    mov edi, RV_T3; mov esi, 64; call rv_li      # write
+    mov edi, RV_A2; mov esi, 0x241; call rv_li   # O_WRONLY | O_CREAT | O_TRUNC
+    mov edi, RV_A7; mov esi, 56; call rv_li      # openat
+    mov edi, RV_T6; mov rsi, -4; call rv_li      # -EINTR
+    mov edi, RV_A0; mov rsi, -100; call rv_li    # AT_FDCWD
+    mov edi, 0x00000073; call rv_emit32
+    xor edi, edi; mov esi, RV_A0; mov edx, RV_T6; mov ecx, -8; call rv_emit_b_short
+    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax # open error
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T4; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_T5; xor esi, esi; call rv_li
+
+    # Advance by the actual transfer size and retry interrupted calls.
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 7; mov esi, RV_T5; mov edx, RV_T2; call rv_emit_b_long; mov r15, rax
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T4; xor r8d, r8d; call rv_i
+    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_A1; mov r8d, RV_T1; mov r9d, RV_T5; call rv_r
+    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A2; mov r8d, RV_T2; mov r9d, RV_T5; call rv_r
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; mov ecx, RV_T3; xor r8d, r8d; call rv_i
+    mov edi, 0x00000073; call rv_emit32
+    xor edi, edi; mov esi, RV_A0; mov edx, RV_T6; mov ecx, -20; call rv_emit_b_short
+    mov edi, 5; xor esi, esi; mov edx, RV_A0; mov ecx, 12; call rv_emit_b_short
+    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_T5; mov r8d, RV_T5; mov r9d, RV_A0; call rv_r
+    call rv_emit_j_ph; mov edi, eax; mov esi, r14d; call rv_patch_j
+
+    # A zero read ends at EOF. A zero write with bytes left is an I/O error.
+    mov edi, 1; mov esi, RV_A0; xor edx, edx; mov ecx, 16; call rv_emit_b_short
+    mov edi, RV_T6; mov esi, 63; call rv_li
+    xor edi, edi; mov esi, RV_T3; mov edx, RV_T6; mov ecx, 12; call rv_emit_b_short
+    mov edi, RV_A0; mov rsi, -5; call rv_li      # -EIO
+    mov edi, 0x13; xor esi, esi; mov edx, RV_T5; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T4; xor r8d, r8d; call rv_i
+    mov edi, RV_A7; mov esi, 57; call rv_li      # close
+    mov edi, 0x00000073; call rv_emit32
+    # Preserve a transfer error, otherwise report a close error.
+    mov edi, 5; mov esi, RV_A0; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, 5; mov esi, RV_T5; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T5; xor r8d, r8d; call rv_i
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    bt rbx, HELPER_FS_RAW_IO; jnc rv_emit_fs_result
+    bt rbx, HELPER_FS_WRITE_FILE; jnc 1f
+    mov edi, 1; mov esi, RV_T0; xor edx, edx; mov ecx, 16; call rv_emit_b_short
+1:  mov edi, 5; mov esi, RV_A0; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, RV_A0; mov rsi, -1; call rv_li
+    mov edi, 0x00008067; call rv_emit32
+    bt rbx, HELPER_FS_WRITE_FILE; jc rv_emit_fs_result
+.Lrvio_done:
+    ret
+
+# RV32 and RV64 share the Linux statx layout and syscall numbers. edi is
+# the load/store funct3 for an XLEN word, r12 points to the helper offsets.
+.global riscv_emit_fs_helpers
+riscv_emit_fs_helpers:
+    push r13; mov r13d, edi
+    push r14; push r15
+    call rv_emit_fs_io
+    pop r15; pop r14
+    bt rbx, HELPER_FS_EXISTS; jnc .Lrvh_fsstat
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_EXISTS * 8], rax
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A3; xor ecx, ecx; xor r8d, r8d; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 48; call rv_i # faccessat
+    mov edi, 0x00000073; call rv_emit32
+    mov edi, 0x13; mov esi, 3; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 1; call rv_i # sltiu a0, a0, 1
+    mov edi, 0x00008067; call rv_emit32
+
+.Lrvh_fsstat:
+    test qword ptr [rip + g_used_helpers2], HBIT2_FS_STAT_OP; jz .Lrvh_fspath
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_STAT_OP * 8], rax
+    # a0 = path, t1 = file type or zero for fileSize, t0 = Result address.
+    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, -256; call rv_i
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A0; mov rsi, -100; call rv_li    # AT_FDCWD
+    mov edi, RV_A2; xor esi, esi; call rv_li     # follow symlinks
+    mov edi, RV_A3; mov esi, 0x201; call rv_li   # STATX_TYPE | STATX_SIZE
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A4; mov ecx, RV_SP; xor r8d, r8d; call rv_i
+    mov edi, RV_A7; mov esi, 291; call rv_li     # statx
+    mov edi, 0x00000073; call rv_emit32
+    xor edi, edi; mov esi, RV_T1; xor edx, edx; call rv_emit_b_long; push rax
+    # Type predicates return false on failure, otherwise compare S_IFMT.
+    mov edi, 4; mov esi, RV_A0; xor edx, edx; mov ecx, 24; call rv_emit_b_short
+    mov edi, 0x03; mov esi, 5; mov edx, RV_A0; mov ecx, RV_SP; mov r8d, 28; call rv_i # stx_mode
+    mov edi, 0x13; mov esi, 5; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 12; call rv_i
+    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, RV_A0; mov r8d, RV_A0; mov r9d, RV_T1; call rv_r
+    mov edi, 0x13; mov esi, 3; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 1; call rv_i
+    xor edi, edi; xor esi, esi; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, RV_A0; xor esi, esi; call rv_li
+    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 256; call rv_i
+    mov edi, 0x00008067; call rv_emit32
+
+    # fileSize preserves a negative syscall result until Result construction.
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax
+    mov edi, 0x03; mov esi, r13d; mov edx, RV_A0; mov ecx, RV_SP; mov r8d, 40; call rv_i # stx_size
+    cmp r13d, 2; jne 1f
+    # RV32's signed scalar cannot represent a nonzero high word or bit 31.
+    mov edi, 0x03; mov esi, 2; mov edx, RV_T2; mov ecx, RV_SP; mov r8d, 44; call rv_i
+    mov edi, 1; mov esi, RV_T2; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, 5; mov esi, RV_A0; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, RV_A0; mov rsi, -75; call rv_li    # -EOVERFLOW
+1:  pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 256; call rv_i
+    call rv_emit_fs_result
+
+.Lrvh_fspath:
+    test qword ptr [rip + g_used_helpers2], HBIT2_FS_PATH_OP; jz 1f
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_PATH_OP * 8], rax
+    # a0 = path, a2..a4 = optional arguments, a7 = syscall, t0 = Result.
+    mov edi, RV_T1; mov esi, 49; call rv_li
+    xor edi, edi; mov esi, RV_A7; mov edx, RV_T1; mov ecx, 12; call rv_emit_b_short # chdir(path)
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
+    mov edi, RV_A0; mov rsi, -100; call rv_li   # *at(AT_FDCWD, path, ...)
+    mov edi, 0x00000073; call rv_emit32
+    call rv_emit_fs_result
+1:  pop r13; ret
+
+# Convert negative syscall errors into err(positive errno), or return ok(a0).
+rv_emit_fs_result:
+    mov edi, 0x13; mov esi, 2; mov edx, RV_T1; mov ecx, RV_A0; xor r8d, r8d; call rv_i # slti t1,a0,0
+    mov edi, 5; mov esi, RV_A0; xor edx, edx; mov ecx, 8; call rv_emit_b_short
+    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A0; xor r8d, r8d; mov r9d, RV_A0; call rv_r
+    mov edi, 0x23; mov esi, r13d; mov edx, RV_T0; mov ecx, RV_T1; xor r8d, r8d; call rv_s
+    mov edi, 0x23; mov esi, r13d; mov edx, RV_T0; mov ecx, RV_A0; mov r8d, 8; call rv_s
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
+    mov edi, 0x00008067; jmp rv_emit32
 
 # Both Linux targets use the same RV32I byte loads, branches and XLEN
 # pointer arithmetic. The runtime emitters pass rbx=helper mask and
@@ -3350,136 +3587,8 @@ rv_emit_runtime_helpers:
     mov edi, RV_A0; mov esi, PATCH_RODATA; mov edx, r14d; call rv_emit_adr
     mov edi, 0x00008067; call rv_emit32
 
-    # HELPER_FS_RAW_IO(a0=path, a1=ptr, a2=len, a3=mode) -> a0 (bytes or -1)
 .Lrvh_fs_raw:
-    bt rbx, HELPER_FS_RAW_IO; jnc .Lrvh_fsex
-    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_RAW_IO * 8], rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, -48; call rv_i
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S1; mov r8d, 0;  call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S2; mov r8d, 8;  call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S3; mov r8d, 16; call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S4; mov r8d, 24; call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S5; mov r8d, 32; call rv_s
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S1; mov ecx, RV_A0; xor r8d, r8d; call rv_i # path
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S2; mov ecx, RV_A1; xor r8d, r8d; call rv_i # ptr
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S3; mov ecx, RV_A2; xor r8d, r8d; call rv_i # len
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S4; mov ecx, RV_A3; xor r8d, r8d; call rv_i # mode
-    mov edi, 1; mov esi, RV_S4; mov edx, RV_ZERO; call rv_emit_b_long; push rax # [1] write
-    # Read: openat(-100, path, 0, 0)
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A3; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 56; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 4; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # [2] err
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S1; mov ecx, RV_A0; xor r8d, r8d; call rv_i # fd
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S5; xor ecx, ecx; xor r8d, r8d; call rv_i  # total
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 7; mov esi, RV_S5; mov edx, RV_S3; call rv_emit_b_long; mov r14, rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_A1; mov r8d, RV_S2; mov r9d, RV_S5; call rv_r
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A2; mov r8d, RV_S3; mov r9d, RV_S5; call rv_r
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 63; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 5; mov esi, RV_ZERO; mov edx, RV_A0; call rv_emit_b_long; mov r15, rax # bge 0, a0 (a0<=0)
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_S5; mov r8d, RV_S5; mov r9d, RV_A0; call rv_r
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 57; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S5; xor r8d, r8d; call rv_i
-    call rv_emit_j_ph; push rax # [3] ret
-    # Write: openat(-100, path, 0x241, mode)
-    mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j # [1]
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; mov r8d, 0x241; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A3; mov ecx, RV_S4; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 56; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 4; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # [4] err
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S5; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 7; mov esi, RV_S5; mov edx, RV_S3; call rv_emit_b_long; mov r14, rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_A1; mov r8d, RV_S2; mov r9d, RV_S5; call rv_r
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A2; mov r8d, RV_S3; mov r9d, RV_S5; call rv_r
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 64; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 4; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; mov r15, rax # wr_err
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_S5; mov r8d, RV_S5; mov r9d, RV_A0; call rv_r
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 57; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S5; xor r8d, r8d; call rv_i
-    call rv_emit_j_ph; mov r14, rax
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_S1; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 57; call rv_i
-    mov edi, 0x00000073; call rv_emit32
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j # [4]
-    pop r15                                                         # [3]
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j # [2]
-    pop rax                                                         # [1]
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -1; call rv_i
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S1; mov ecx, RV_SP; mov r8d, 0;  call rv_i
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S2; mov ecx, RV_SP; mov r8d, 8;  call rv_i
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S3; mov ecx, RV_SP; mov r8d, 16; call rv_i
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S4; mov ecx, RV_SP; mov r8d, 24; call rv_i
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S5; mov ecx, RV_SP; mov r8d, 32; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 48; call rv_i
-    mov edi, 0x00008067; call rv_emit32
-
-.Lrvh_fsex:
-    bt rbx, HELPER_FS_EXISTS; jnc .Lrvh_fsrm
-    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_EXISTS * 8], rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A3; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 48; call rv_i # faccessat
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 0x13; mov esi, 3; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 1; call rv_i # sltiu a0, a0, 1
-    mov edi, 0x00008067; call rv_emit32
-
-.Lrvh_fsrm:
-    bt rbx, HELPER_FS_REMOVE; jnc .Lrvh_fspath
-    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_REMOVE * 8], rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_T0; mov ecx, RV_A1; xor r8d, r8d; call rv_i # out_res
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 35; call rv_i # unlinkat
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 0x13; mov esi, 2; mov edx, RV_A0; mov ecx, RV_A0; xor r8d, r8d; call rv_i # slti a0, a0, 0
-    mov edi, 0x23; mov esi, 3; mov edx, RV_T0; mov ecx, RV_A0; xor r8d, r8d; call rv_s
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
-    mov edi, 0x00008067; call rv_emit32
-
-.Lrvh_fspath:
-    test qword ptr [rip + g_used_helpers2], HBIT2_FS_PATH_OP; jz .Lrvh_osexec
-    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_PATH_OP * 8], rax
-    mov edi, 0x13; xor esi, esi; mov edx, RV_T0; mov ecx, RV_A1; xor r8d, r8d; call rv_i
-    mov edi, 1; mov esi, RV_A2; xor edx, edx; mov ecx, 24; call rv_emit_b_short # bne a2, x0, +24
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -100; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A2; xor ecx, ecx; mov r8d, 0755; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 34; call rv_i # mkdirat
-    xor edi, edi; xor esi, esi; xor edx, edx; mov ecx, 8; call rv_emit_b_short # beq x0, x0, +8
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 49; call rv_i # chdir
-    mov edi, 0x00000073; call rv_emit32
-    mov edi, 0x13; mov esi, 2; mov edx, RV_A0; mov ecx, RV_A0; xor r8d, r8d; call rv_i
-    mov edi, 0x23; mov esi, 3; mov edx, RV_T0; mov ecx, RV_A0; xor r8d, r8d; call rv_s
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
-    mov edi, 0x00008067; call rv_emit32
+    mov edi, 3; call riscv_emit_fs_helpers
 
 .Lrvh_osexec:
     test qword ptr [rip + g_used_helpers2], HBIT2_OS_EXEC; jz .Lrvh_done
@@ -3552,6 +3661,7 @@ SEC_RODATA
 .Lrv_t_div:    .ascii "error: division by zero\n"
 .Lrv_t_shf:    .ascii "error: shift amount out of range\n"
 .Lrv_asm_err:  .asciz "error[E0501]: unknown or unsupported inline asm instruction for RISC-V\n"
+.Lrv_jump_err: .asciz "error[E0501]: RISC-V jump exceeds the signed 21-bit range of jal\n"
 .Lrva_s_nop:   .asciz "nop"
 .Lrva_s_wfi:   .asciz "wfi"
 .Lrva_s_ebrk:  .asciz "ebreak"
