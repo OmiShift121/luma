@@ -19,6 +19,11 @@ and `-1` in that order traps at the second element, even though the final
 mathematical total would fit. The diagnostic points to the `.sum()` call
 in debug builds.
 
+On x86-64, the compiler can sum a block of 64 values together when it
+can prove that every intermediate sum fits. It resumes ordered addition
+at the start of the first block that fails this check. This also applies
+when the CPU lacks AVX2. Applications need no CPU-specific build flags.
+
 Rule of thumb for LLMs: Prefer `const` and `readonly T[]` unless mutation is needed; keep all application logic safe and isolate raw address/MMIO/FFI calls inside minimal `unsafe { ... }` blocks.
 
 The runtime can reuse temporary string storage after each iteration of a single-threaded loop when the compiler can prove that every temporary stays inside the loop. This applies to x86_64 and to eligible `while` loops on Linux and macOS ARM64. Allocated strings that escape the loop stay valid until exit.

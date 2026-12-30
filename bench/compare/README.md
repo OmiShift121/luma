@@ -10,11 +10,13 @@ python3 bench/compare/run_all.py -n 7 --http-reqs 5000
 python3 bench/compare/logs/run.py -n 40
 python3 bench/compare/files/run.py --clang clang --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
+python3 -B bench/compare/sum/run.py --clang clang --rounds 40 --json build/sums.json
 ```
 
 ## Results to reproduce
 
 - [Checked loops](loops/) ran faster on both measured seeds than the 12 tested C and Rust builds.
+- [Checked vector sums](sum/) compare fixed and runtime inputs with ordered and AVX2 implementations in C and Rust. The comparison needs Linux x86-64 with AVX2.
 - [Access logs](logs/) took about 31% less time after the branch optimization. GCC still processed the same logs faster.
 - [Adaptive sorting](sort/) and [matching renderers](render/) still show gaps. Compare the same algorithm in every language.
 - [Dynamic HTTP](service/results.md) checks parsed requests, runtime data and serialized replies over a shared transport. Fixed replies measure a different workload.
