@@ -26,13 +26,23 @@ def event(proc):
     return json.loads(line)
 
 
-def until(proc, field, name=None):
-    # A check may already be running when a new config is installed.
-    for _ in range(10):
+def expect_cycle(proc, name, failed, *, line=None, previous=None):
+    # Reload errors and the report from the last good config form one cycle.
+    # A slow reader can have several complete cycles queued before an update.
+    expected = (name, failed, line)
+    deadline = time.monotonic() + 5
+    while True:
         row = event(proc)
-        if field in row and (name is None or row["checks"][0]["name"] == name):
-            return row
-    raise AssertionError((field, name, row))
+        error_line = None
+        if "error" in row:
+            error_line = row["line"]
+            row = event(proc)
+        assert len(row["checks"]) == 1, row
+        current = (row["checks"][0]["name"], row["failed"], error_line)
+        if current == expected:
+            return current
+        assert current == previous, (current, expected, previous)
+        assert time.monotonic() < deadline, ("no change", previous, expected)
 
 
 def exercise(root, cmd):
@@ -48,17 +58,15 @@ def exercise(root, cmd):
     update(config, "one ready ok state")
     with subprocess.Popen(run, stdout=subprocess.PIPE, bufsize=0) as proc:
         try:
-            assert event(proc)["failed"] == 0
+            ready = expect_cycle(proc, "one", 0)
             update(config, "two ready ok state\ninvalid")
-            assert until(proc, "error")["line"] == 2
-            assert event(proc)["checks"][0]["name"] == "one"
+            invalid = expect_cycle(proc, "one", 0, line=2, previous=ready)
             config.unlink()
-            assert until(proc, "error")["line"] == 0
-            assert event(proc)["checks"][0]["name"] == "one"
+            missing = expect_cycle(proc, "one", 0, line=0, previous=invalid)
             update(config, "new ready changed state")
-            assert until(proc, "checks", "new")["failed"] == 1
-            state.write_text("changed")
-            assert until(proc, "checks", "new")["failed"] == 0
+            changed = expect_cycle(proc, "new", 1, previous=missing)
+            update(state, "changed")
+            expect_cycle(proc, "new", 0, previous=changed)
             stop.touch()
             assert proc.wait(timeout=3) == 0
         finally:
