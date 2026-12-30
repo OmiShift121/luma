@@ -613,6 +613,21 @@ _luma_a64_simd_str_start:
     sub x26, x26, x25               // span = max - min (unsigned exact for ALL i64/u64!)
     cbz x26, .Lvs_f11_post          // all identical -> done!
 
+    clz x8, x26
+    mov x9, #64
+    sub x8, x9, x8                  // bit_len = 64 - clz(span) (1..64)
+
+    // L1D-cache-blocked MSB(7/8) + 2-pass L1D LSD(12, 12) for n >= 65536 && 23 <= bit_len <= 32!
+    // Single alloc (n + max_bucket_cnt), ONLY ONE 8MB scatter, ZERO 8MB copyback!
+    cmp x20, #65536
+    b.lo .Lvs_f11_std
+    cmp x8, #23
+    b.lo .Lvs_f11_std
+    cmp x8, #32
+    b.hi .Lvs_f11_std
+    b .Lvs_msb_l1d
+
+.Lvs_f11_std:
     // Allocate tmp buffer via vgrow_fn(&tmp_vec, n, 8)
     sub sp, sp, #32                 // tmp_vec header at [sp] (24B + 8 pad)
     stp xzr, xzr, [sp]
@@ -1188,6 +1203,379 @@ _luma_a64_simd_str_start:
     cmp x6, x20
     b.lo .Lvs_f11_pof
     b .Lvs_ret
+
+// ---- L1D-Cache-Blocked MSB(7/8) + 2-Pass L1D LSD(12, 12) for 23 <= bit_len <= 32 ----
+// Top shift = 24 -> nb = 128 (<=31b) or 256 (32b).
+// Single vgrow(n + max_bucket_cnt): tmp = buf[0..n), lbuf = buf[n..n+max_cnt).
+// Stack layout (36864 bytes = 9 pages):
+//   sp + 0:     c0[4096] (16384B)
+//   sp + 16384: c1[4096] (16384B)
+//   sp + 32768: cnt[256] (1024B)
+//   sp + 33792: off[256] (1024B)
+//   sp + 34816: cur[256] (1024B)
+//   sp + 35840: tmp_vec header (32B) + saved x27/x28 (16B) + nb (8B)
+.Lvs_msb_l1d:
+    // x8 = bit_len (23..32); compute nb = 128 if <=31 else 256
+    mov x15, #128
+    cmp x8, #31
+    b.ls 1f
+    mov x15, #256
+1:  // Touch & reserve 9 pages = 36864 bytes safely
+    mov x8, #9
+2:  sub sp, sp, #4096
+    str xzr, [sp]
+    subs x8, x8, #1
+    b.ne 2b
+    add x16, sp, #32768
+    add x16, x16, #3072
+    stp x27, x28, [x16, #32]
+    str x15, [x16, #48]             // nb (128 or 256)
+    mov x27, x15                    // x27 = nb
+
+    // Zero cnt[256] (1024B at sp + 32768)
+    movi v0.16b, #0
+    add x3, sp, #32768
+    mov x4, #16
+3:  stp q0, q0, [x3], #32
+    stp q0, q0, [x3], #32
+    subs x4, x4, #1
+    b.ne 3b
+
+    // Pass 0a: 4x unrolled top-bucket histogram (bits 24..31)
+    add x12, sp, #32768             // cnt
+    mov x9, x19
+    mov x4, x20
+.Lml_h0:
+    cmp x4, #4
+    b.lo .Lml_h0s
+    ldp x5, x11, [x9], #16
+    ldp x15, x17, [x9], #16
+    sub x5, x5, x25
+    sub x11, x11, x25
+    sub x15, x15, x25
+    sub x17, x17, x25
+    lsr x6, x5, #24
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    lsr x6, x11, #24
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    lsr x6, x15, #24
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    lsr x6, x17, #24
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    sub x4, x4, #4
+    b .Lml_h0
+.Lml_h0s:
+    cbz x4, .Lml_p0
+    ldr x5, [x9], #8
+    sub x5, x5, x25
+    lsr x6, x5, #24
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    sub x4, x4, #1
+    b .Lml_h0s
+
+.Lml_p0:
+    // Prefix sum cnt -> off & cur, and track max_cnt (x10)
+    add x13, x12, #1024             // off
+    add x14, x12, #2048             // cur
+    mov w4, #0                      // sum
+    mov x10, #0                     // max_cnt
+    mov x7, #0
+.Lml_p0l:
+    ldr w8, [x12, x7, lsl #2]
+    str w4, [x13, x7, lsl #2]
+    str w4, [x14, x7, lsl #2]
+    add w4, w4, w8
+    cmp x8, x10
+    csel x10, x8, x10, hi
+    add x7, x7, #1
+    cmp x7, x27
+    b.lo .Lml_p0l
+
+    // Single allocation: tmp_vec of (n + max_cnt) * 8 bytes!
+    add x16, sp, #32768
+    add x16, x16, #3072
+    stp xzr, xzr, [x16]
+    str xzr, [x16, #16]
+    mov x0, x16
+    add x1, x20, x10
+    mov x2, #8
+    blr x23
+    add x16, sp, #32768
+    add x16, x16, #3072
+    ldr x22, [x16]                  // x22 = tmp ptr
+    add x28, x22, x20, lsl #3       // x28 = lbuf ptr (buf + n*8)!
+
+    // Pass 0b: 4x unrolled single global scatter arr -> tmp (only 128/256 write streams!)
+    add x14, sp, #32768
+    add x14, x14, #2048             // cur
+    mov x9, x19
+    mov x4, x20
+.Lml_s0:
+    cmp x4, #4
+    b.lo .Lml_s0s
+    ldp x5, x11, [x9], #16
+    ldp x15, x17, [x9], #16
+    sub x6, x5, x25
+    lsr x6, x6, #24
+    ldr w7, [x14, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x14, x6, lsl #2]
+    str x5, [x22, x7, lsl #3]
+    sub x6, x11, x25
+    lsr x6, x6, #24
+    ldr w7, [x14, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x14, x6, lsl #2]
+    str x11, [x22, x7, lsl #3]
+    sub x6, x15, x25
+    lsr x6, x6, #24
+    ldr w7, [x14, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x14, x6, lsl #2]
+    str x15, [x22, x7, lsl #3]
+    sub x6, x17, x25
+    lsr x6, x6, #24
+    ldr w7, [x14, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x14, x6, lsl #2]
+    str x17, [x22, x7, lsl #3]
+    sub x4, x4, #4
+    b .Lml_s0
+.Lml_s0s:
+    cbz x4, .Lml_bk_init
+    ldr x5, [x9], #8
+    sub x6, x5, x25
+    lsr x6, x6, #24
+    ldr w7, [x14, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x14, x6, lsl #2]
+    str x5, [x22, x7, lsl #3]
+    sub x4, x4, #1
+    b .Lml_s0s
+
+    // Per-bucket L1D-resident 2-pass LSD(12, 12): tmp[off..off+m) -> lbuf -> arr[off..off+m)
+.Lml_bk_init:
+    mov x12, sp                     // c0[4096]
+    add x13, sp, #16384             // c1[4096]
+    mov x0, #0                      // b = 0..nb-1
+.Lml_bk_loop:
+    cmp x0, x27
+    b.hs .Lml_done
+    add x1, sp, #32768              // cnt
+    ldr w2, [x1, x0, lsl #2]        // m = cnt[b]
+    cbz x2, .Lml_bk_next
+    add x1, x1, #1024               // off
+    ldr w3, [x1, x0, lsl #2]        // base_off
+    add x14, x22, x3, lsl #3        // src = tmp + off[b]
+    add x16, x19, x3, lsl #3        // dst = arr + off[b]
+    cmp x2, #1
+    b.ne .Lml_bk_sort
+    ldr x5, [x14]
+    str x5, [x16]
+    b .Lml_bk_next
+
+.Lml_bk_sort:
+    // Zero c0[4096] + c1[4096] (32KB in L1D!)
+    movi v0.16b, #0
+    mov x3, x12
+    mov x4, #512                    // 512 * 64B = 32768B
+4:  stp q0, q0, [x3], #32
+    stp q0, q0, [x3], #32
+    subs x4, x4, #1
+    b.ne 4b
+
+    // Fused 2x12-bit histogram on src (4x unrolled!)
+    mov x9, x14
+    mov x4, x2
+.Lml_bh:
+    cmp x4, #4
+    b.lo .Lml_bhs
+    ldp x5, x11, [x9], #16
+    ldp x15, x17, [x9], #16
+    sub x5, x5, x25
+    sub x11, x11, x25
+    sub x15, x15, x25
+    sub x17, x17, x25
+    and x6, x5, #4095
+    ubfx x7, x5, #12, #12
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    ldr w8, [x13, x7, lsl #2]
+    add w8, w8, #1
+    str w8, [x13, x7, lsl #2]
+    and x6, x11, #4095
+    ubfx x7, x11, #12, #12
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    ldr w8, [x13, x7, lsl #2]
+    add w8, w8, #1
+    str w8, [x13, x7, lsl #2]
+    and x6, x15, #4095
+    ubfx x7, x15, #12, #12
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    ldr w8, [x13, x7, lsl #2]
+    add w8, w8, #1
+    str w8, [x13, x7, lsl #2]
+    and x6, x17, #4095
+    ubfx x7, x17, #12, #12
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    ldr w8, [x13, x7, lsl #2]
+    add w8, w8, #1
+    str w8, [x13, x7, lsl #2]
+    sub x4, x4, #4
+    b .Lml_bh
+.Lml_bhs:
+    cbz x4, .Lml_bp
+    ldr x5, [x9], #8
+    sub x5, x5, x25
+    and x6, x5, #4095
+    ubfx x7, x5, #12, #12
+    ldr w8, [x12, x6, lsl #2]
+    add w8, w8, #1
+    str w8, [x12, x6, lsl #2]
+    ldr w8, [x13, x7, lsl #2]
+    add w8, w8, #1
+    str w8, [x13, x7, lsl #2]
+    sub x4, x4, #1
+    b .Lml_bhs
+
+.Lml_bp:
+    mov w4, #0
+    mov w5, #0
+    mov x7, #0
+.Lml_bpl:
+    ldr w8, [x12, x7, lsl #2]
+    str w4, [x12, x7, lsl #2]
+    add w4, w4, w8
+    ldr w9, [x13, x7, lsl #2]
+    str w5, [x13, x7, lsl #2]
+    add w5, w5, w9
+    add x7, x7, #1
+    cmp x7, #4096
+    b.lo .Lml_bpl
+
+    // L1D Pass 1: src -> lbuf (bits 0..11, 4x unrolled!)
+    mov x9, x14
+    mov x4, x2
+.Lml_bs1:
+    cmp x4, #4
+    b.lo .Lml_bs1s
+    ldp x5, x11, [x9], #16
+    ldp x15, x17, [x9], #16
+    sub x6, x5, x25
+    and x6, x6, #4095
+    ldr w7, [x12, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x12, x6, lsl #2]
+    str x5, [x28, x7, lsl #3]
+    sub x6, x11, x25
+    and x6, x6, #4095
+    ldr w7, [x12, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x12, x6, lsl #2]
+    str x11, [x28, x7, lsl #3]
+    sub x6, x15, x25
+    and x6, x6, #4095
+    ldr w7, [x12, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x12, x6, lsl #2]
+    str x15, [x28, x7, lsl #3]
+    sub x6, x17, x25
+    and x6, x6, #4095
+    ldr w7, [x12, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x12, x6, lsl #2]
+    str x17, [x28, x7, lsl #3]
+    sub x4, x4, #4
+    b .Lml_bs1
+.Lml_bs1s:
+    cbz x4, .Lml_bs2_init
+    ldr x5, [x9], #8
+    sub x6, x5, x25
+    and x6, x6, #4095
+    ldr w7, [x12, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x12, x6, lsl #2]
+    str x5, [x28, x7, lsl #3]
+    sub x4, x4, #1
+    b .Lml_bs1s
+
+.Lml_bs2_init:
+    // L1D Pass 2: lbuf -> dst (bits 12..23, 4x unrolled! Lands directly in arr!)
+    mov x9, x28
+    mov x4, x2
+.Lml_bs2:
+    cmp x4, #4
+    b.lo .Lml_bs2s
+    ldp x5, x11, [x9], #16
+    ldp x15, x17, [x9], #16
+    sub x6, x5, x25
+    ubfx x6, x6, #12, #12
+    ldr w7, [x13, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x13, x6, lsl #2]
+    str x5, [x16, x7, lsl #3]
+    sub x6, x11, x25
+    ubfx x6, x6, #12, #12
+    ldr w7, [x13, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x13, x6, lsl #2]
+    str x11, [x16, x7, lsl #3]
+    sub x6, x15, x25
+    ubfx x6, x6, #12, #12
+    ldr w7, [x13, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x13, x6, lsl #2]
+    str x15, [x16, x7, lsl #3]
+    sub x6, x17, x25
+    ubfx x6, x6, #12, #12
+    ldr w7, [x13, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x13, x6, lsl #2]
+    str x17, [x16, x7, lsl #3]
+    sub x4, x4, #4
+    b .Lml_bs2
+.Lml_bs2s:
+    cbz x4, .Lml_bk_next
+    ldr x5, [x9], #8
+    sub x6, x5, x25
+    ubfx x6, x6, #12, #12
+    ldr w7, [x13, x6, lsl #2]
+    add w8, w7, #1
+    str w8, [x13, x6, lsl #2]
+    str x5, [x16, x7, lsl #3]
+    sub x4, x4, #1
+    b .Lml_bs2s
+
+.Lml_bk_next:
+    add x0, x0, #1
+    b .Lml_bk_loop
+
+.Lml_done:
+    add x0, sp, #32768
+    add x0, x0, #3072
+    blr x24                         // vfree_fn(&tmp_vec)
+    add x16, sp, #32768
+    add x16, x16, #3072
+    ldp x27, x28, [x16, #32]
+    add sp, sp, #36864
+    b .Lvs_f11_post
 
 .Lvs_inplace_path:
 
@@ -1918,9 +2306,6 @@ _luma_a64_simd_str_start:
     sub x10, x8, x9
     cmp x10, #256
     b.lo .Lvr_8v
-    prfm pldl1keep, [x9, #512]
-    sub x11, x8, #512
-    prfm pldl1keep, [x11]
     ldp q0, q1, [x9]
     ldp q2, q3, [x9, #32]
     ldp q4, q5, [x8, #-32]
@@ -2068,7 +2453,6 @@ _luma_a64_simd_str_start:
 .Lvs_16v:
     cmp x9, #16
     b.lo .Lvs_8v
-    prfm pldl1keep, [x8, #512]
     ldp q16, q17, [x8]
     ldp q18, q19, [x8, #32]
     ldp q20, q21, [x8, #64]

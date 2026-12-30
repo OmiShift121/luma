@@ -19,6 +19,9 @@
 .p2align 2
 .globl _luma_a64_json_start
 _luma_a64_json_start:
+    // Zero-stack leaf fast path for op 0 (validate)! ZERO callee-save pushes/pops!
+    cbz x0, .Lj_op_validate_leaf
+
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     stp x19, x20, [sp, #-16]!
@@ -34,8 +37,6 @@ _luma_a64_json_start:
     mov x23, x4                     // out_opt
     mov x24, x5                     // alloc_fn
 
-    cmp x19, #0
-    b.eq .Lj_op_validate
     cmp x19, #1
     b.eq .Lj_op_has
     cmp x19, #2
@@ -431,31 +432,38 @@ _luma_a64_json_start:
     mov x29, sp
     b .Ljsv_arr
 
-// Flat non-recursive zero-stall ccmp container skip for non-strict mode (x2 == 0).
-// ZERO stack frames, ZERO recursion, ZERO dependent L1D loads!
+// Flat non-recursive container skip for non-strict mode (x2 == 0).
+// Entry .Ljsv_fast_container loads pinned SWAR regs x14..x17; .Ljsv_fc_pinned reuses them!
 .Ljsv_fast_container:
+    mov x14, #0x0101010101010101    // M01
+    mov x15, #0x2222222222222222    // M22 ('"')
+    movz x16, #0x5C5C
+    movk x16, #0x5C5C, lsl #16
+    movk x16, #0x5C5C, lsl #32
+    movk x16, #0x5C5C, lsl #48      // M5C ('\\')
+    mov x17, #0x8080808080808080    // M80
+.Ljsv_fc_pinned:
     mov w9, #1                      // depth = 1
     add x0, x0, #1                  // past opening '{' or '['
-    mov w12, #123
-    mov w13, #125
-    mov w14, #34
-    mov w15, #92
-    mov w16, #91
-    mov w17, #93
+    mov w4, #34
+    mov w5, #91
+    mov w6, #93
+    mov w7, #123
+    mov w12, #125
 .Lfc_sc:
     ldrb w8, [x0], #1
     cbz w8, .Ljsv_err
-    cmp w8, w14
-    ccmp w8, w16, #4, ne
-    ccmp w8, w17, #4, ne
+    cmp w8, w4
+    ccmp w8, w5, #4, ne
+    ccmp w8, w6, #4, ne
+    ccmp w8, w7, #4, ne
     ccmp w8, w12, #4, ne
-    ccmp w8, w13, #4, ne
     b.ne .Lfc_sc
-    cmp w8, w14                     // '"'
+    cmp w8, w4                      // '"'
     b.eq .Lfc_sc_str
-    cmp w8, w12                     // '{'
+    cmp w8, w7                      // '{'
     b.eq .Lfc_sc_inc
-    cmp w8, w16                     // '['
+    cmp w8, w5                      // '['
     b.eq .Lfc_sc_inc
     subs w9, w9, #1                 // '}' or ']'
     b.ne .Lfc_sc
@@ -464,14 +472,50 @@ _luma_a64_json_start:
     add w9, w9, #1
     b .Lfc_sc
 .Lfc_sc_str:
+    // Page-safe 8B GPR SWAR string skip (0x00, '"', '\\') — ZERO reload, ZERO memory re-read!
+    and x10, x0, #4095
+    cmp x10, #4088
+    b.hi .Lfc_sc_str_b
+    ldr x8, [x0]
+    sub x10, x8, x14
+    bic x10, x10, x8                // == 0x00
+    eor x11, x8, x15
+    sub x3, x11, x14
+    bic x3, x3, x11                 // x3 = '"' mask
+    orr x10, x10, x3
+    eor x11, x8, x16
+    sub x13, x11, x14
+    bic x13, x13, x11               // == '\\'
+    orr x10, x10, x13
+    ands x10, x10, x17
+    b.ne .Lfc_sc_str_h
+    add x0, x0, #8
+    b .Lfc_sc_str
+.Lfc_sc_str_h:
+    neg x11, x10
+    and x11, x10, x11               // lowest special byte's 0x80 bit
+    rbit x10, x10
+    clz x10, x10
+    add x0, x0, x10, lsr #3
+    add x0, x0, #1
+    tst x11, x3                     // was it '"'?! ZERO MEMORY LOAD!
+    b.ne .Lfc_sc
+    ldrb w8, [x0, #-1]
+    cbz w8, .Ljsv_err
+    ldrb w8, [x0], #1               // skip escaped char
+    cbz w8, .Ljsv_err
+    b .Lfc_sc_str
+.Lfc_sc_str_b:
+    mov w13, #92
+.Lfc_sc_str_bl:
     ldrb w8, [x0], #1
     cbz w8, .Ljsv_err
-    cmp w8, w14
-    ccmp w8, w15, #4, ne
-    b.ne .Lfc_sc_str
-    cmp w8, w14
+    cmp w8, w4
+    ccmp w8, w13, #4, ne
+    b.ne .Lfc_sc_str_bl
+    cmp w8, w4
     b.eq .Lfc_sc
-    ldrb w8, [x0], #1               // skip escaped char
+    ldrb w8, [x0], #1
     cbz w8, .Ljsv_err
     b .Lfc_sc_str
 
@@ -1102,14 +1146,24 @@ _luma_a64_json_start:
 // Operation Implementations
 // ============================================================================
 
-// op 0: validate(s) -> bool (strlen-free iterative ccmp RFC-8259 validator!)
-// Uses a 64-bit GPR container bitstack in x4 (depth <= 64: ZERO stack frame, ZERO stack loads/stores!)
-.Lj_op_validate:
-    mov x4, #0                      // bitstack: bit 0 = innermost container (1=obj, 0=arr)
-    mov x0, x20
-    mov x3, #0                      // depth = 0
-    mov w14, #34                    // pinned '"' for ccmp
-    mov w15, #92                    // pinned '\\' for ccmp
+// op 0: validate(s) -> bool (ZERO-STACK, ZERO-CALLEE-SAVE LEAF 8B GPR SWAR RFC-8259 validator!)
+// Entry: x1 = s (x0 == 0). ZERO stack traffic, ZERO strlen, ZERO NEON->GP stalls, ZERO memory reload on quote hit!
+// Registers: x0=cur, x1=bitstack(64b), x2=depth, x3=M01, x4=M20, x5=M22, x6=M5C, x7=M80, x16=orig_s, w14='"', w15='\\'
+.Lj_op_validate_leaf:
+    mov x0, x1                      // cur = s
+    mov x16, x1                     // orig_s (for rare depth > 64 fallback)
+    mov x1, #0                      // bitstack (bit 0 = innermost: 1=obj, 0=arr)
+    mov x2, #0                      // depth = 0
+    mov x3, #0x0101010101010101     // M01
+    mov x4, #0x2020202020202020     // M20
+    mov x5, #0x2222222222222222     // M22 ('"')
+    movz x6, #0x5C5C
+    movk x6, #0x5C5C, lsl #16
+    movk x6, #0x5C5C, lsl #32
+    movk x6, #0x5C5C, lsl #48       // M5C ('\\')
+    mov x7, #0x8080808080808080     // M80
+    mov w14, #34
+    mov w15, #92
 
 .Ljv_val:
     ldrb w8, [x0]
@@ -1238,50 +1292,106 @@ _luma_a64_json_start:
     b .Ljv_after
 
 .Ljv_str:
-    // Zero-stall ccmp string skip (1 branch/byte, ZERO dependent L1D load!)
+    // Page-safe 8B GPR SWAR string skip — ZERO memory reload on closing '"' hit!
     add x0, x0, #1
+.Ljv_s_swar:
+    and x9, x0, #4095
+    cmp x9, #4088
+    b.hi .Ljv_ssc
+    ldr x8, [x0]
+    sub x9, x8, x4
+    bic x9, x9, x8                  // < 0x20
+    eor x10, x8, x5
+    sub x11, x10, x3
+    bic x11, x11, x10               // x11 = '"' mask
+    eor x10, x8, x6
+    sub x12, x10, x3
+    bic x12, x12, x10               // == '\\'
+    orr x9, x9, x11
+    orr x9, x9, x12
+    ands x9, x9, x7
+    b.ne .Ljv_s_hit
+    add x0, x0, #8
+    b .Ljv_s_swar
+.Ljv_s_hit:
+    neg x10, x9
+    and x10, x9, x10                // lowest special byte's 0x80 bit
+    rbit x9, x9
+    clz x9, x9
+    add x0, x0, x9, lsr #3
+    add x0, x0, #1
+    tst x10, x11                    // was lowest special byte '"'?! ZERO MEMORY LOAD!
+    b.ne .Ljv_after
+    tst x10, x12                    // was it '\\'?
+    b.eq .Ljv_fail                  // < 0x20 invalid!
+    sub x0, x0, #1
+    stp x29, x30, [sp, #-16]!
+    bl .Lj_skip_str_esc_nul
+    ldp x29, x30, [sp], #16
+    cbz x0, .Ljv_fail
+    b .Ljv_s_swar
 .Ljv_ssc:
     ldrb w8, [x0], #1
     cmp w8, #32
     ccmp w8, w14, #4, hs
     ccmp w8, w15, #4, ne
     b.ne .Ljv_ssc
-    cmp w8, #34                     // '"' -> x0 is ALREADY past closing quote!
+    cmp w8, #34
     b.eq .Ljv_after
-    cmp w8, #92                     // '\\'
-    b.ne .Ljv_fail                  // 0x00..0x1F invalid
+    cmp w8, #92
+    b.ne .Ljv_fail
     sub x0, x0, #1
+    stp x29, x30, [sp, #-16]!
     bl .Lj_skip_str_esc_nul
+    ldp x29, x30, [sp], #16
     cbz x0, .Ljv_fail
-    b .Ljv_ssc
+    b .Ljv_s_swar
 
 .Ljv_obj_open:
     ldrb w8, [x0, #1]!
     cmp w8, #32
     b.hi 4f
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
+.Ljv_ws_oo:
+    cmp w8, #32
+    b.eq 41f
+    cmp w8, #10
+    b.eq 41f
+    cmp w8, #13
+    b.eq 41f
+    cmp w8, #9
+    b.ne 4f
+41: ldrb w8, [x0, #1]!
+    b .Ljv_ws_oo
 4:  cmp w8, #125                    // empty {}
     b.eq .Ljv_empty_close
-    cmp x3, #64
+    cmp x2, #64
     b.hs .Ljv_fail_deep
-    lsl x4, x4, #1
-    orr x4, x4, #1                  // push 1 = object
-    add x3, x3, #1
+    lsl x1, x1, #1
+    orr x1, x1, #1                  // push 1 = object
+    add x2, x2, #1
     b .Ljv_key
 
 .Ljv_arr_open:
     ldrb w8, [x0, #1]!
     cmp w8, #32
     b.hi 5f
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
+.Ljv_ws_ao:
+    cmp w8, #32
+    b.eq 51f
+    cmp w8, #10
+    b.eq 51f
+    cmp w8, #13
+    b.eq 51f
+    cmp w8, #9
+    b.ne 5f
+51: ldrb w8, [x0, #1]!
+    b .Ljv_ws_ao
 5:  cmp w8, #93                     // empty []
     b.eq .Ljv_empty_close
-    cmp x3, #64
+    cmp x2, #64
     b.hs .Ljv_fail_deep
-    lsl x4, x4, #1                  // push 0 = array
-    add x3, x3, #1
+    lsl x1, x1, #1                  // push 0 = array
+    add x2, x2, #1
     b .Ljv_val
 
 .Ljv_empty_close:
@@ -1292,51 +1402,116 @@ _luma_a64_json_start:
     ldrb w8, [x0]
     cmp w8, #32
     b.hi 6f
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
+.Ljv_ws_k:
+    cmp w8, #32
+    b.eq 61f
+    cmp w8, #10
+    b.eq 61f
+    cmp w8, #13
+    b.eq 61f
+    cmp w8, #9
+    b.ne 6f
+61: ldrb w8, [x0, #1]!
+    b .Ljv_ws_k
 6:  cmp w8, #34
     b.ne .Ljv_fail
     add x0, x0, #1
+.Ljv_k_swar:
+    and x9, x0, #4095
+    cmp x9, #4088
+    b.hi .Ljv_kloop
+    ldr x8, [x0]
+    sub x9, x8, x4
+    bic x9, x9, x8                  // < 0x20
+    eor x10, x8, x5
+    sub x11, x10, x3
+    bic x11, x11, x10               // x11 = '"' mask
+    eor x10, x8, x6
+    sub x12, x10, x3
+    bic x12, x12, x10               // == '\\'
+    orr x9, x9, x11
+    orr x9, x9, x12
+    ands x9, x9, x7
+    b.ne .Ljv_k_hit
+    add x0, x0, #8
+    b .Ljv_k_swar
+.Ljv_k_hit:
+    neg x10, x9
+    and x10, x9, x10
+    rbit x9, x9
+    clz x9, x9
+    add x0, x0, x9, lsr #3
+    add x0, x0, #1
+    tst x10, x11                    // was lowest special byte '"'?! ZERO MEMORY LOAD!
+    b.ne .Ljv_kdone
+    tst x10, x12
+    b.eq .Ljv_fail
+    sub x0, x0, #1
+    stp x29, x30, [sp, #-16]!
+    bl .Lj_skip_str_esc_nul
+    ldp x29, x30, [sp], #16
+    cbz x0, .Ljv_fail
+    b .Ljv_k_swar
 .Ljv_kloop:
     ldrb w8, [x0], #1
     cmp w8, #32
     ccmp w8, w14, #4, hs
     ccmp w8, w15, #4, ne
     b.ne .Ljv_kloop
-    cmp w8, #34                     // '"' -> x0 is ALREADY past closing quote!
+    cmp w8, #34
     b.eq .Ljv_kdone
-    cmp w8, #92                     // '\\'
+    cmp w8, #92
     b.ne .Ljv_fail
     sub x0, x0, #1
+    stp x29, x30, [sp, #-16]!
     bl .Lj_skip_str_esc_nul
+    ldp x29, x30, [sp], #16
     cbz x0, .Ljv_fail
-    b .Ljv_kloop
+    b .Ljv_k_swar
 .Ljv_kdone:
     ldrb w8, [x0]
     cmp w8, #32
     b.hi 7f
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
+.Ljv_ws_kd:
+    cmp w8, #32
+    b.eq 71f
+    cmp w8, #10
+    b.eq 71f
+    cmp w8, #13
+    b.eq 71f
+    cmp w8, #9
+    b.ne 7f
+71: ldrb w8, [x0, #1]!
+    b .Ljv_ws_kd
 7:  cmp w8, #58                     // ':'
     b.ne .Ljv_fail
     add x0, x0, #1
     b .Ljv_val
 
 .Ljv_after:
-    cbz x3, .Ljv_root_done
+    cbz x2, .Ljv_root_done
     ldrb w8, [x0]
     cmp w8, #32
     b.hi 8f
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
-8:  tbnz x4, #0, .Ljv_after_obj
+.Ljv_ws_af:
+    cmp w8, #32
+    b.eq 81f
+    cmp w8, #10
+    b.eq 81f
+    cmp w8, #13
+    b.eq 81f
+    cmp w8, #9
+    b.ne 8f
+81: ldrb w8, [x0, #1]!
+    b .Ljv_ws_af
+8:  tbnz x1, #0, .Ljv_after_obj
     // Array
     cmp w8, #44                     // ','
     b.eq .Ljv_arr_next
     cmp w8, #93                     // ']'
     b.ne .Ljv_fail
-    lsr x4, x4, #1
-    sub x3, x3, #1
+    lsr x1, x1, #1
+    sub x2, x2, #1
     add x0, x0, #1
     b .Ljv_after
 .Ljv_arr_next:
@@ -1347,8 +1522,8 @@ _luma_a64_json_start:
     b.eq .Ljv_obj_next
     cmp w8, #125                    // '}'
     b.ne .Ljv_fail
-    lsr x4, x4, #1
-    sub x3, x3, #1
+    lsr x1, x1, #1
+    sub x2, x2, #1
     add x0, x0, #1
     b .Ljv_after
 .Ljv_obj_next:
@@ -1358,29 +1533,46 @@ _luma_a64_json_start:
 .Ljv_root_done:
     ldrb w8, [x0]
     cbz w8, .Ljv_ok
-    bl .Lj_skip_ws_nul
-    ldrb w8, [x0]
-    cbnz w8, .Ljv_fail
+.Ljv_ws_rd:
+    cmp w8, #32
+    b.eq 91f
+    cmp w8, #10
+    b.eq 91f
+    cmp w8, #13
+    b.eq 91f
+    cmp w8, #9
+    b.ne .Ljv_fail
+91: ldrb w8, [x0, #1]!
+    cbnz w8, .Ljv_ws_rd
 .Ljv_ok:
     mov x0, #1
-    b .Lj_exit
+    ret
+.Ljv_fail:
+    mov x0, #0
+    ret
 .Ljv_fail_deep:
     // Depth > 64: delegate safely to stack-based validator (supports up to 128!)
-    mov x0, x20
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    stp x19, x20, [sp, #-16]!
+    mov x19, x16
+    mov x0, x19
     bl .Lj_strlen
-    add x1, x20, x0
-    mov x0, x20
+    add x1, x19, x0
+    mov x0, x19
     mov x2, #1
     mov x3, #0
     bl .Lj_skip_val
-    cbz x0, .Ljv_fail
+    cbz x0, 92f
     bl .Lj_skip_ws_nul
     ldrb w8, [x0]
-    cbnz w8, .Ljv_fail
-    mov x0, #1
-    b .Lj_exit
-.Ljv_fail:
-    b .Lj_ret0
+    cmp w8, #0
+    cset x0, eq
+    b 93f
+92: mov x0, #0
+93: ldp x19, x20, [sp], #16
+    ldp x29, x30, [sp], #16
+    ret
 
 .Lj_skip_ws_nul:
     ldrb w8, [x0]
@@ -1500,12 +1692,24 @@ _luma_a64_json_start:
 // ============================================================================
 
 // .Lj_find_key_nul(x0=obj_p, x2=key_ptr, x3=key_len) -> x0=val_start (or 0)
+// Pins SWAR constants x14..x17 ONCE across all skipped keys, strings, and nested containers!
 .Lj_find_key_nul:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     stp x19, x20, [sp, #-16]!
+    stp x21, x22, [sp, #-16]!
     mov x19, x2                     // key_ptr
     mov x20, x3                     // key_len
+    mov w21, #0
+    cbz x20, 0f
+    ldrb w21, [x19]                 // w21 = key[0] pinned for 1-cycle reject!
+0:  mov x14, #0x0101010101010101    // M01
+    mov x15, #0x2222222222222222    // M22 ('"')
+    movz x16, #0x5C5C
+    movk x16, #0x5C5C, lsl #16
+    movk x16, #0x5C5C, lsl #32
+    movk x16, #0x5C5C, lsl #48      // M5C ('\\')
+    mov x17, #0x8080808080808080    // M80
     bl .Lj_skip_ws_nul
     ldrb w8, [x0]
     cmp w8, #123                    // '{'
@@ -1520,7 +1724,11 @@ _luma_a64_json_start:
 1:  cmp w8, #34                     // '"'
     b.ne .Ljfn_no
     add x4, x0, #1                  // key_start
-    mov x5, #0                      // i = 0
+    cbz x20, .Ljfn_cend
+    ldrb w6, [x4]
+    cmp w6, w21                     // fast byte-0 mismatch!
+    b.ne .Ljfn_skip_k0
+    mov x5, #1                      // i = 1
 .Ljfn_cmp:
     cmp x5, x20
     b.hs .Ljfn_cend
@@ -1549,21 +1757,58 @@ _luma_a64_json_start:
     b.hi .Ljfn_done
     bl .Lj_skip_ws_nul
     b .Ljfn_done
+.Ljfn_skip_k0:
+    mov x0, x4
+    b .Ljfn_sk_swar
 .Ljfn_skip_k:
     add x0, x4, x5                  // skip remaining key bytes
-    mov w14, #34
-    mov w15, #92
+.Ljfn_sk_swar:
+    and x10, x0, #4095
+    cmp x10, #4088
+    b.hi .Ljfn_skl_init
+    ldr x8, [x0]
+    sub x10, x8, x14
+    bic x10, x10, x8                // == 0x00
+    eor x11, x8, x15
+    sub x3, x11, x14
+    bic x3, x3, x11                 // x3 = '"' mask
+    orr x10, x10, x3
+    eor x11, x8, x16
+    sub x13, x11, x14
+    bic x13, x13, x11               // == '\\'
+    orr x10, x10, x13
+    ands x10, x10, x17
+    b.ne .Ljfn_sk_hit
+    add x0, x0, #8
+    b .Ljfn_sk_swar
+.Ljfn_sk_hit:
+    neg x11, x10
+    and x11, x10, x11
+    rbit x10, x10
+    clz x10, x10
+    add x0, x0, x10, lsr #3
+    add x0, x0, #1
+    tst x11, x3                     // was it '"'?! ZERO MEMORY LOAD!
+    b.ne .Ljfn_sk_col
+    ldrb w8, [x0, #-1]
+    cbz w8, .Ljfn_no
+    ldrb w8, [x0], #1
+    cbz w8, .Ljfn_no
+    b .Ljfn_sk_swar
+.Ljfn_skl_init:
+    mov w4, #34
+    mov w5, #92
 .Ljfn_skl:
     ldrb w8, [x0], #1
     cbz w8, .Ljfn_no
-    cmp w8, w14
-    ccmp w8, w15, #4, ne
+    cmp w8, w4
+    ccmp w8, w5, #4, ne
     b.ne .Ljfn_skl
     cmp w8, #34
     b.eq .Ljfn_sk_col
     ldrb w8, [x0], #1
     cbz w8, .Ljfn_no
-    b .Ljfn_skl
+    b .Ljfn_sk_swar
 .Ljfn_sk_col:
     ldrb w8, [x0]
     cmp w8, #32
@@ -1573,7 +1818,7 @@ _luma_a64_json_start:
 3:  cmp w8, #58                     // ':'
     b.ne .Ljfn_no
     add x0, x0, #1
-    bl .Lj_skip_val_nul
+    bl .Lj_skip_val_nul_pinned
     cbz x0, .Ljfn_no
     ldrb w8, [x0]
     cmp w8, #32
@@ -1587,12 +1832,21 @@ _luma_a64_json_start:
 .Ljfn_no:
     mov x0, #0
 .Ljfn_done:
+    ldp x21, x22, [sp], #16
     ldp x19, x20, [sp], #16
     ldp x29, x30, [sp], #16
     ret
 
-// .Lj_skip_val_nul(x0=p) -> x0=after_val (or 0 on EOF) — flat zero-stall ccmp!
+// .Lj_skip_val_nul(x0=p) -> x0=after_val (loads SWAR x14..x17; _pinned reuses them!)
 .Lj_skip_val_nul:
+    mov x14, #0x0101010101010101
+    mov x15, #0x2222222222222222
+    movz x16, #0x5C5C
+    movk x16, #0x5C5C, lsl #16
+    movk x16, #0x5C5C, lsl #32
+    movk x16, #0x5C5C, lsl #48
+    mov x17, #0x8080808080808080
+.Lj_skip_val_nul_pinned:
     ldrb w8, [x0]
     cmp w8, #32
     b.hi .Lsvn_d
@@ -1612,38 +1866,72 @@ _luma_a64_json_start:
     cmp w8, #34                     // '"'
     b.eq .Lsvn_str
     cmp w8, #123                    // '{'
-    b.eq .Ljsv_fast_container
+    b.eq .Ljsv_fc_pinned
     cmp w8, #91                     // '['
-    b.eq .Ljsv_fast_container
+    b.eq .Ljsv_fc_pinned
     // scalar token (number / true / false / null): advance until delimiter (',' '}' ']' ws '\0')
     add x0, x0, #1
-    mov w13, #125
-    mov w17, #93
+    mov w12, #125
+    mov w13, #93
 .Lsvn_tok:
     ldrb w8, [x0]
     cmp w8, #32
     b.ls .Lsvn_ok
     cmp w8, #44
+    ccmp w8, w12, #4, ne
     ccmp w8, w13, #4, ne
-    ccmp w8, w17, #4, ne
     b.eq .Lsvn_ok
     add x0, x0, #1
     b .Lsvn_tok
 .Lsvn_str:
     add x0, x0, #1
-    mov w14, #34
-    mov w15, #92
+.Lsvn_sw:
+    and x10, x0, #4095
+    cmp x10, #4088
+    b.hi .Lsvn_sl_i
+    ldr x8, [x0]
+    sub x10, x8, x14
+    bic x10, x10, x8
+    eor x11, x8, x15
+    sub x3, x11, x14
+    bic x3, x3, x11                 // x3 = '"' mask
+    orr x10, x10, x3
+    eor x11, x8, x16
+    sub x13, x11, x14
+    bic x13, x13, x11
+    orr x10, x10, x13
+    ands x10, x10, x17
+    b.ne .Lsvn_swh
+    add x0, x0, #8
+    b .Lsvn_sw
+.Lsvn_swh:
+    neg x11, x10
+    and x11, x10, x11
+    rbit x10, x10
+    clz x10, x10
+    add x0, x0, x10, lsr #3
+    add x0, x0, #1
+    tst x11, x3                     // was it '"'?! ZERO MEMORY LOAD!
+    b.ne .Lsvn_ok
+    ldrb w8, [x0, #-1]
+    cbz w8, .Lsvn_err
+    ldrb w8, [x0], #1
+    cbz w8, .Lsvn_err
+    b .Lsvn_sw
+.Lsvn_sl_i:
+    mov w4, #34
+    mov w5, #92
 .Lsvn_sl:
     ldrb w8, [x0], #1
     cbz w8, .Lsvn_err
-    cmp w8, w14
-    ccmp w8, w15, #4, ne
+    cmp w8, w4
+    ccmp w8, w5, #4, ne
     b.ne .Lsvn_sl
     cmp w8, #34
     b.eq .Lsvn_ok
     ldrb w8, [x0], #1
     cbz w8, .Lsvn_err
-    b .Lsvn_sl
+    b .Lsvn_sw
 .Lsvn_ok:
     ret
 .Lsvn_err:
@@ -1969,9 +2257,9 @@ _luma_a64_json_start:
 .Ljgp_have:
     sub x5, x4, x19                 // seg_len
     cbz x5, .Lj_ret_opt
-    mov x6, x4
+    mov x25, x4                     // x25 = next_path_cur (callee-saved!)
     cbz w8, 1f
-    add x6, x6, #1
+    add x25, x25, #1
 1:  mov x0, x27
     ldrb w8, [x0]
     cmp w8, #32
@@ -1982,7 +2270,7 @@ _luma_a64_json_start:
     b.eq .Ljgp_obj
     cmp w8, #91                     // '[' -> parse integer index
     b.ne .Lj_ret_opt
-    mov x7, #0
+    mov x26, #0                     // x26 = target idx (callee-saved!)
     mov x9, #0
 .Ljgp_pidx:
     cmp x9, x5
@@ -1992,12 +2280,12 @@ _luma_a64_json_start:
     cmp w10, #9
     b.hi .Lj_ret_opt
     mov x11, #10
-    mul x7, x7, x11
-    add x7, x7, x10
+    mul x26, x26, x11
+    add x26, x26, x10
     add x9, x9, #1
     b .Ljgp_pidx
 .Ljgp_aidx:
-    // Inline NUL-safe array element lookup (idx = x7)
+    // Inline NUL-safe array element lookup (idx = x26, cur = x28)
     add x0, x0, #1
     ldrb w8, [x0]
     cmp w8, #32
@@ -2006,13 +2294,13 @@ _luma_a64_json_start:
     ldrb w8, [x0]
 3:  cmp w8, #93                     // ']'
     b.eq .Lj_ret_opt
-    mov x9, #0
+    mov x28, #0
 .Ljgp_al:
-    cmp x9, x7
+    cmp x28, x26
     b.eq .Ljgp_ah
     bl .Lj_skip_val_nul
     cbz x0, .Lj_ret_opt
-    add x9, x9, #1
+    add x28, x28, #1
     ldrb w8, [x0]
     cmp w8, #32
     b.hi 4f
@@ -2028,12 +2316,12 @@ _luma_a64_json_start:
     b .Ljgp_al
 .Ljgp_ah:
     mov x27, x0
-    mov x19, x6
+    mov x19, x25
     b .Ljgp_seg
 .Ljgp_obj:
     mov x2, x19
     mov x3, x5
-    mov x19, x6
+    mov x19, x25
     bl .Lj_find_key_nul
     cbz x0, .Lj_ret_opt
     mov x27, x0
@@ -2354,7 +2642,8 @@ _luma_a64_json_start:
     b .Lj_exit
 
 // op 12: countMatches(ndjson=x20, key=x21, val=x22) -> i64
-// Ultra-fast NEON 2-byte ("<key>" first+last) scanner across multi-MB NDJSON/JSON!
+// Rare-Value-First 64B/iter NEON addp 64-bit bitmask scanner (1 fmov per 64 bytes!)
+// Scans for val (6x-100x rarer than key in NDJSON!), then verifies `"key" :` backwards!
 .Lj_op_count:
     mov x0, x21
     bl .Lj_strlen
@@ -2378,11 +2667,284 @@ _luma_a64_json_start:
     add x3, x27, #1
     mov w8, #34
     strb w8, [x19, x3]
-    add x4, x27, #2                 // needle_len = key_len + 2
-    sub x5, x4, #1                  // nlen - 1 (last byte is '"', first byte is '"', key[0] is at +1!)
-    // Use first = key[0] at offset +1 AND last = '"' at offset nlen-1 for super-low false positive rate!
+    add x4, x27, #2                 // kq_len = key_len + 2
+
+    // Empty val ("") uses key-first path; non-empty val uses rare-value-first 64B NEON!
+    cbz x28, .Ljc_key_first
+    cmp x25, x28
+    b.lo .Ljc_done_zero
+
+    // Pin 1-bit-per-lane addp mask in v20 = {1,2,4,8,16,32,64,128} x 2
+    movz x8, #0x0201
+    movk x8, #0x0804, lsl #16
+    movk x8, #0x2010, lsl #32
+    movk x8, #0x8040, lsl #48
+    dup v20.2d, x8
+
+    sub x5, x28, #1                 // vlast_off = val_len - 1
+    ldrb w6, [x22, #0]
+    dup v16.16b, w6                 // v16 = splat(val[0])
+    ldrb w6, [x22, x5]
+    dup v17.16b, w6                 // v17 = splat(val[vlen-1])
+
+    mov x0, x20                     // p = ndjson
+    mov x10, #0                     // count = 0
+    sub x11, x26, x28               // last valid start for val
+
+.Ljc_rv64:
+    add x12, x0, #63
+    cmp x12, x11
+    b.hi .Ljc_rv16
+    ldp q0, q1, [x0]                // p[0..31]
+    ldp q2, q3, [x0, #32]           // p[32..63]
+    cmeq v0.16b, v0.16b, v16.16b
+    cmeq v1.16b, v1.16b, v16.16b
+    cmeq v2.16b, v2.16b, v16.16b
+    cmeq v3.16b, v3.16b, v16.16b
+    cbz x5, .Ljc_rv64_m
+    add x14, x0, x5
+    ldp q4, q5, [x14]
+    ldp q6, q7, [x14, #32]
+    cmeq v4.16b, v4.16b, v17.16b
+    cmeq v5.16b, v5.16b, v17.16b
+    cmeq v6.16b, v6.16b, v17.16b
+    cmeq v7.16b, v7.16b, v17.16b
+    and v0.16b, v0.16b, v4.16b
+    and v1.16b, v1.16b, v5.16b
+    and v2.16b, v2.16b, v6.16b
+    and v3.16b, v3.16b, v7.16b
+.Ljc_rv64_m:
+    // Pack ALL 64 lanes into ONE 64-bit bitmask in x7 (single fmov!)
+    and v0.16b, v0.16b, v20.16b
+    and v1.16b, v1.16b, v20.16b
+    and v2.16b, v2.16b, v20.16b
+    and v3.16b, v3.16b, v20.16b
+    addp v0.16b, v0.16b, v1.16b
+    addp v2.16b, v2.16b, v3.16b
+    addp v0.16b, v0.16b, v2.16b
+    addp v0.16b, v0.16b, v0.16b
+    fmov x7, d0
+    cbnz x7, .Ljc_rv_hit
+    add x0, x0, #64
+    b .Ljc_rv64
+
+.Ljc_rv_hit:
+    rbit x8, x7
+    clz x8, x8                      // lane 0..63
+    sub x9, x7, #1
+    and x7, x7, x9                  // clear lowest set bit
+    add x13, x0, x8                 // cand = p + lane (points at val[0])
+    // Verify val[1..vlen-2]
+    mov x14, #1
+.Ljc_rv_vc:
+    cmp x14, x5
+    b.hs .Ljc_rv_vok
+    ldrb w15, [x13, x14]
+    ldrb w16, [x22, x14]
+    cmp w15, w16
+    b.ne .Ljc_rv_nx
+    add x14, x14, #1
+    b .Ljc_rv_vc
+.Ljc_rv_vok:
+    // Check preceding byte: '"' (quoted value) vs ':' / ws (raw value)
+    cmp x13, x20
+    b.ls .Ljc_rv_nx
+    sub x14, x13, #1
+    ldrb w15, [x14]
+    cmp w15, #34                    // preceded by '"'?
+    b.eq .Ljc_rv_q
+    // Raw token: must be followed by delimiter (',' '}' ']' ws or EOF)
+    add x15, x13, x28
+    cmp x15, x26
+    b.hs .Ljc_rv_raw_ok
+    ldrb w16, [x15]
+    cmp w16, #44
+    b.eq .Ljc_rv_raw_ok
+    cmp w16, #125
+    b.eq .Ljc_rv_raw_ok
+    cmp w16, #93
+    b.eq .Ljc_rv_raw_ok
+    cmp w16, #32
+    b.hi .Ljc_rv_nx
+.Ljc_rv_raw_ok:
+    mov x14, x13                    // cursor just past ':'/ws
+    b .Ljc_rv_bw1
+.Ljc_rv_q:
+    // Quoted value: MUST be followed by closing '"'
+    add x15, x13, x28
+    cmp x15, x26
+    b.hs .Ljc_rv_nx
+    ldrb w16, [x15]
+    cmp w16, #34
+    b.ne .Ljc_rv_nx
+    // x14 already points at opening '"'; walk backwards before it!
+.Ljc_rv_bw1:
+    cmp x14, x20
+    b.ls .Ljc_rv_nx
+    sub x14, x14, #1
+    ldrb w15, [x14]
+    cmp w15, #58                    // ':' (fast path: no space after ':'!)
+    b.eq .Ljc_rv_bw2
+    cmp w15, #32
+    b.eq .Ljc_rv_bw1
+    cmp w15, #9
+    b.eq .Ljc_rv_bw1
+    b .Ljc_rv_nx
+.Ljc_rv_bw2:
+    cmp x14, x20
+    b.ls .Ljc_rv_nx
+    sub x14, x14, #1
+    ldrb w15, [x14]
+    cmp w15, #34                    // closing '"' of `"key"`
+    b.eq .Ljc_rv_kchk
+    cmp w15, #32
+    b.eq .Ljc_rv_bw2
+    cmp w15, #9
+    b.eq .Ljc_rv_bw2
+    b .Ljc_rv_nx
+.Ljc_rv_kchk:
+    // Key end quote is at x14 -> key opening quote must be at x14 - (kq_len - 1) = x14 - klen - 1
+    sub x15, x4, #1
+    add x16, x20, x15
+    cmp x14, x16
+    b.lo .Ljc_rv_nx
+    sub x14, x14, x15               // cand_key_start (at opening '"')
+    // Fast 4..8B word compare for `"key"`!
+    cmp x4, #4
+    b.lo .Ljc_rv_kbc
+    cmp x4, #8
+    b.hi .Ljc_rv_kbc
+    ldr w15, [x14]
+    ldr w16, [x19]
+    cmp w15, w16
+    b.ne .Ljc_rv_nx
+    sub x17, x4, #4
+    ldr w15, [x14, x17]
+    ldr w16, [x19, x17]
+    cmp w15, w16
+    b.ne .Ljc_rv_nx
+    add x10, x10, #1
+    b .Ljc_rv_nx
+.Ljc_rv_kbc:
+    mov x17, #0
+.Ljc_rv_kbl:
+    cmp x17, x4
+    b.hs .Ljc_rv_inc
+    ldrb w15, [x14, x17]
+    ldrb w16, [x19, x17]
+    cmp w15, w16
+    b.ne .Ljc_rv_nx
+    add x17, x17, #1
+    b .Ljc_rv_kbl
+.Ljc_rv_inc:
+    add x10, x10, #1
+.Ljc_rv_nx:
+    cbnz x7, .Ljc_rv_hit
+    add x0, x0, #64
+    b .Ljc_rv64
+
+.Ljc_rv16:
+    // Tail scalar check for remaining bytes [x0 .. x11]
+    cmp x0, x11
+    b.hi .Ljc_done
+    ldrb w15, [x0]
+    ldrb w16, [x22]
+    cmp w15, w16
+    b.ne .Ljc_rvt_nx
+    mov x14, #1
+.Ljc_rvt_vc:
+    cmp x14, x28
+    b.hs .Ljc_rvt_vok
+    ldrb w15, [x0, x14]
+    ldrb w16, [x22, x14]
+    cmp w15, w16
+    b.ne .Ljc_rvt_nx
+    add x14, x14, #1
+    b .Ljc_rvt_vc
+.Ljc_rvt_vok:
+    cmp x0, x20
+    b.ls .Ljc_rvt_nx
+    sub x14, x0, #1
+    ldrb w15, [x14]
+    cmp w15, #34
+    b.eq .Ljc_rvt_q
+    add x15, x0, x28
+    cmp x15, x26
+    b.hs .Ljc_rvt_raw
+    ldrb w16, [x15]
+    cmp w16, #44
+    b.eq .Ljc_rvt_raw
+    cmp w16, #125
+    b.eq .Ljc_rvt_raw
+    cmp w16, #93
+    b.eq .Ljc_rvt_raw
+    cmp w16, #32
+    b.hi .Ljc_rvt_nx
+.Ljc_rvt_raw:
+    mov x14, x0
+    b .Ljc_rvt_bw1
+.Ljc_rvt_q:
+    add x15, x0, x28
+    cmp x15, x26
+    b.hs .Ljc_rvt_nx
+    ldrb w16, [x15]
+    cmp w16, #34
+    b.ne .Ljc_rvt_nx
+.Ljc_rvt_bw1:
+    cmp x14, x20
+    b.ls .Ljc_rvt_nx
+    sub x14, x14, #1
+    ldrb w15, [x14]
+    cmp w15, #58
+    b.eq .Ljc_rvt_bw2
+    cmp w15, #32
+    b.eq .Ljc_rvt_bw1
+    cmp w15, #9
+    b.eq .Ljc_rvt_bw1
+    b .Ljc_rvt_nx
+.Ljc_rvt_bw2:
+    cmp x14, x20
+    b.ls .Ljc_rvt_nx
+    sub x14, x14, #1
+    ldrb w15, [x14]
+    cmp w15, #34
+    b.eq .Ljc_rvt_kc
+    cmp w15, #32
+    b.eq .Ljc_rvt_bw2
+    cmp w15, #9
+    b.eq .Ljc_rvt_bw2
+    b .Ljc_rvt_nx
+.Ljc_rvt_kc:
+    sub x15, x4, #1
+    add x16, x20, x15
+    cmp x14, x16
+    b.lo .Ljc_rvt_nx
+    sub x14, x14, x15
+    mov x17, #0
+.Ljc_rvt_kl:
+    cmp x17, x4
+    b.hs .Ljc_rvt_inc
+    ldrb w15, [x14, x17]
+    ldrb w16, [x19, x17]
+    cmp w15, w16
+    b.ne .Ljc_rvt_nx
+    add x17, x17, #1
+    b .Ljc_rvt_kl
+.Ljc_rvt_inc:
+    add x10, x10, #1
+.Ljc_rvt_nx:
+    add x0, x0, #1
+    b .Ljc_rv16
+
+.Ljc_done_zero:
+    mov x10, #0
+    b .Ljc_done
+
+.Ljc_key_first:
+    sub x5, x4, #1                  // nlen - 1
     ldrb w6, [x19, #1]              // key[0]
     dup v1.16b, w6                  // v1 = splat(key[0])
+    mov w8, #34
     dup v2.16b, w8                  // v2 = splat('"')
 
     mov x0, x20                     // p = ndjson

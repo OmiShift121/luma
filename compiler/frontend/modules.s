@@ -341,17 +341,19 @@ mod_import:
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_sync3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_sync
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
-    lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
-    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_json
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
-    lea rdx, [rip + .Lmd_regex1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
-    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_regex2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_regex3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
+    # Bare "json" / "regex": honor explicit [dependencies] in luma.toml before falling back to builtin
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_json
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_regex1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_regex
+.Lmi_pkg_path:
     mov qword ptr [rip + g_pkg_error], 0
     mov rbx, qword ptr [rip + md_path_len]
     mov rdi, qword ptr [rsp + 16]
@@ -414,10 +416,24 @@ mod_import:
     add rsp, 24
     mov eax, MOD_BUILTIN_SYNC
     jmp .Lmi_ret
+.Lmi_chk_json:
+    mov rdi, qword ptr [rsp + 16]
+    mov rsi, qword ptr [rsp + 8]
+    mov rdx, qword ptr [rsp]
+    call pkg_has_dep
+    test eax, eax
+    jnz .Lmi_pkg_path
 .Lmi_is_json:
     add rsp, 24
     mov eax, MOD_BUILTIN_JSON
     jmp .Lmi_ret
+.Lmi_chk_regex:
+    mov rdi, qword ptr [rsp + 16]
+    mov rsi, qword ptr [rsp + 8]
+    mov rdx, qword ptr [rsp]
+    call pkg_has_dep
+    test eax, eax
+    jnz .Lmi_pkg_path
 .Lmi_is_regex:
     add rsp, 24
     mov eax, MOD_BUILTIN_REGEX

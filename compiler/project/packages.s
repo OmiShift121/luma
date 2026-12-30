@@ -601,6 +601,53 @@ pkg_entry_path:
     pop rbx
     jmp mod_resolve
 
+# pkg_has_dep(rdi=importer mod id, rsi=name, rdx=len) -> eax=1 if declared in project [dependencies]
+# Lets projects that explicitly depend on a package named "json" or "regex" in luma.toml
+# resolve bare imports to that dependency instead of the built-in virtual module.
+.global pkg_has_dep
+pkg_has_dep:
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi
+    mov r13, rdx
+    shl rdi, MOD_SHIFT
+    lea rax, [rip + g_mod_tab]
+    mov rbx, qword ptr [rax + rdi + MOD_OFF_PKG]
+    test rbx, rbx
+    jnz .Lphd_lookup
+    mov rbx, qword ptr [rip + pk_root]
+    test rbx, rbx
+    jnz .Lphd_lookup
+    call pkg_discover
+    test rax, rax
+    js .Lphd_err
+    mov rbx, rax
+    jnz 1f
+    mov rbx, -1
+1:  mov qword ptr [rip + pk_root], rbx
+.Lphd_lookup:
+    cmp rbx, -1
+    je .Lphd_no
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call pkg_lookup
+    test rax, rax
+    setne al
+    movzx eax, al
+    jmp .Lphd_ret
+.Lphd_err:
+    mov eax, 1                              # let normal pkg_import report the manifest error
+    jmp .Lphd_ret
+.Lphd_no:
+    xor eax, eax
+.Lphd_ret:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 # pkg_import(rdi=importer record, rsi=name, rdx=len, rcx=local candidate)
 # -> rax=resolved path or 0 on error, rdx=owning manifest (0 for scripts).
 .global pkg_import

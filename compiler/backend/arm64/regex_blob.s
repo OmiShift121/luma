@@ -3478,42 +3478,77 @@ _luma_a64_regex_start:
     mov x0, x26
     b .Lr_exit
 
-// Ultra-hot NEON 2-byte count loop for PF_PURE_ALT_LIT (ERROR|WARN|FATAL pinned in v16..v23!)
-// 2-byte filter eliminates false positives like 'E' in "GET" + word-compare verify!
+// Ultra-hot NEON 2-byte SIMD Teddy (tbl) + 32-bit addp bitmask count loop for PF_PURE_ALT_LIT!
+// Works for ANY k = 2..4 literals (len >= 2) with 1 single fmov per 32 bytes & exact bucket dispatch!
 .Lrc_fast_alt:
     ldr x25, [x19, #3984]
     tbnz x25, #0, .Lrc_gen_entry
     ldr x21, [x19, #3920]           // text
     ldr x22, [x19, #3960]           // text_len
     ldr x23, [x19, #4000]           // k (2..4)
-    cmp x23, #3
-    b.ne .Lrc_fa_1byte
-    // Check all 3 literals have length >= 2 (guaranteed for ERROR|WARN|FATAL!)
-    add x10, x19, #3840
-    ldr x8, [x10, #0]
-    ldr x9, [x10, #8]
-    ldr x11, [x10, #16]
-    cmp x8, #2
+    cmp x23, #2
     b.lo .Lrc_fa_1byte
+    cmp x23, #4
+    b.hi .Lrc_fa_1byte
+    // Check all k literals have len >= 2
+    add x10, x19, #3840
+    mov x8, #0
+.Lrc_ft_cl:
+    cmp x8, x23
+    b.hs .Lrc_ft_build
+    ldr x9, [x10, x8, lsl #3]
     cmp x9, #2
     b.lo .Lrc_fa_1byte
-    cmp x11, #2
-    b.lo .Lrc_fa_1byte
-    // Pin lit0[0..1], lit1[0..1], lit2[0..1] into v16..v21!
-    ldrb w8, [x19, #3584]
-    dup v16.16b, w8
-    ldrb w8, [x19, #3585]
-    dup v17.16b, w8
-    add x10, x19, #3648
-    ldrb w8, [x10, #0]
-    dup v18.16b, w8
-    ldrb w8, [x10, #1]
-    dup v19.16b, w8
-    add x10, x19, #3712
-    ldrb w8, [x10, #0]
-    dup v20.16b, w8
-    ldrb w8, [x10, #1]
-    dup v21.16b, w8
+    add x8, x8, #1
+    b .Lrc_ft_cl
+.Lrc_ft_build:
+    // Build 4 x 16B Teddy nibble tables on stack (64 bytes): lo0[0], hi0[16], lo1[32], hi1[48]
+    sub sp, sp, #64
+    movi v0.16b, #0
+    stp q0, q0, [sp]
+    stp q0, q0, [sp, #32]
+    mov x8, #0                      // lit idx 0..k-1
+.Lrc_ft_bl:
+    cmp x8, x23
+    b.hs .Lrc_ft_load
+    mov w9, #1
+    lsl w9, w9, w8                  // bitmask = 1 << i
+    add x10, x19, #3584
+    add x10, x10, x8, lsl #6        // lit[i] ptr
+    ldrb w11, [x10, #0]             // b0
+    and w12, w11, #15               // lo0
+    ldrb w13, [sp, x12]
+    orr w13, w13, w9
+    strb w13, [sp, x12]
+    lsr w12, w11, #4                // hi0
+    add x12, x12, #16
+    ldrb w13, [sp, x12]
+    orr w13, w13, w9
+    strb w13, [sp, x12]
+    ldrb w11, [x10, #1]             // b1
+    and w12, w11, #15               // lo1
+    add x12, x12, #32
+    ldrb w13, [sp, x12]
+    orr w13, w13, w9
+    strb w13, [sp, x12]
+    lsr w12, w11, #4                // hi1
+    add x12, x12, #48
+    ldrb w13, [sp, x12]
+    orr w13, w13, w9
+    strb w13, [sp, x12]
+    add x8, x8, #1
+    b .Lrc_ft_bl
+.Lrc_ft_load:
+    ldp q16, q17, [sp]              // v16=lo0, v17=hi0
+    ldp q18, q19, [sp, #32]         // v18=lo1, v19=hi1
+    add sp, sp, #64
+    mov w8, #15
+    dup v20.16b, w8                 // v20 = 0x0F
+    movz x8, #0x0201
+    movk x8, #0x0804, lsl #16
+    movk x8, #0x2010, lsl #32
+    movk x8, #0x8040, lsl #48
+    dup v21.2d, x8                  // v21 = {1,2,4,8,16,32,64,128} x 2
     mov x20, #0
     mov x26, #0
 .Lrc_fa2_vl:
@@ -3524,45 +3559,41 @@ _luma_a64_regex_start:
     ldp q0, q1, [x9]                // text[pos .. pos+31]
     add x10, x9, #1
     ldp q2, q3, [x10]               // text[pos+1 .. pos+32]
-    // Low 16B
-    cmeq v4.16b, v0.16b, v16.16b
-    cmeq v5.16b, v2.16b, v17.16b
+    // Low 16B Teddy
+    and v4.16b, v0.16b, v20.16b
+    ushr v5.16b, v0.16b, #4
+    and v6.16b, v2.16b, v20.16b
+    ushr v7.16b, v2.16b, #4
+    tbl v4.16b, {v16.16b}, v4.16b
+    tbl v5.16b, {v17.16b}, v5.16b
+    tbl v6.16b, {v18.16b}, v6.16b
+    tbl v7.16b, {v19.16b}, v7.16b
     and v4.16b, v4.16b, v5.16b
-    cmeq v6.16b, v0.16b, v18.16b
-    cmeq v7.16b, v2.16b, v19.16b
     and v6.16b, v6.16b, v7.16b
-    orr v4.16b, v4.16b, v6.16b
-    cmeq v6.16b, v0.16b, v20.16b
-    cmeq v7.16b, v2.16b, v21.16b
-    and v6.16b, v6.16b, v7.16b
-    orr v4.16b, v4.16b, v6.16b
-    // High 16B
-    cmeq v5.16b, v1.16b, v16.16b
-    cmeq v6.16b, v3.16b, v17.16b
-    and v5.16b, v5.16b, v6.16b
-    cmeq v6.16b, v1.16b, v18.16b
-    cmeq v7.16b, v3.16b, v19.16b
-    and v6.16b, v6.16b, v7.16b
-    orr v5.16b, v5.16b, v6.16b
-    cmeq v6.16b, v1.16b, v20.16b
-    cmeq v7.16b, v3.16b, v21.16b
-    and v6.16b, v6.16b, v7.16b
-    orr v5.16b, v5.16b, v6.16b
-    orr v6.16b, v4.16b, v5.16b
-    shrn v6.8b, v6.8h, #4
-    fmov x11, d6
-    cbnz x11, .Lrc_fa2_v32h
+    and v4.16b, v4.16b, v6.16b
+    // High 16B Teddy
+    and v22.16b, v1.16b, v20.16b
+    ushr v23.16b, v1.16b, #4
+    and v24.16b, v3.16b, v20.16b
+    ushr v25.16b, v3.16b, #4
+    tbl v22.16b, {v16.16b}, v22.16b
+    tbl v23.16b, {v17.16b}, v23.16b
+    tbl v24.16b, {v18.16b}, v24.16b
+    tbl v25.16b, {v19.16b}, v25.16b
+    and v22.16b, v22.16b, v23.16b
+    and v24.16b, v24.16b, v25.16b
+    and v22.16b, v22.16b, v24.16b
+    // Pack ALL 32 lanes (non-zero -> bit 1) into ONE 32-bit mask w11 via addp!
+    cmtst v4.16b, v4.16b, v4.16b
+    cmtst v22.16b, v22.16b, v22.16b
+    and v4.16b, v4.16b, v21.16b
+    and v22.16b, v22.16b, v21.16b
+    addp v4.16b, v4.16b, v22.16b
+    addp v4.16b, v4.16b, v4.16b
+    addp v4.16b, v4.16b, v4.16b
+    fmov w11, s4
+    cbnz w11, .Lrc_fa2_hit
     add x20, x20, #32
-    b .Lrc_fa2_vl
-.Lrc_fa2_v32h:
-    shrn v4.8b, v4.8h, #4
-    fmov x11, d4
-    cbnz x11, .Lrc_fa2_hit
-    add x20, x20, #16
-    shrn v5.8b, v5.8h, #4
-    fmov x11, d5
-    cbnz x11, .Lrc_fa2_hit
-    add x20, x20, #16
     b .Lrc_fa2_vl
 .Lrc_fa2_v16:
     add x8, x20, #17
@@ -3571,33 +3602,36 @@ _luma_a64_regex_start:
     add x9, x21, x20
     ldr q0, [x9]
     ldr q2, [x9, #1]
-    cmeq v4.16b, v0.16b, v16.16b
-    cmeq v5.16b, v2.16b, v17.16b
+    and v4.16b, v0.16b, v20.16b
+    ushr v5.16b, v0.16b, #4
+    and v6.16b, v2.16b, v20.16b
+    ushr v7.16b, v2.16b, #4
+    tbl v4.16b, {v16.16b}, v4.16b
+    tbl v5.16b, {v17.16b}, v5.16b
+    tbl v6.16b, {v18.16b}, v6.16b
+    tbl v7.16b, {v19.16b}, v7.16b
     and v4.16b, v4.16b, v5.16b
-    cmeq v6.16b, v0.16b, v18.16b
-    cmeq v7.16b, v2.16b, v19.16b
     and v6.16b, v6.16b, v7.16b
-    orr v4.16b, v4.16b, v6.16b
-    cmeq v6.16b, v0.16b, v20.16b
-    cmeq v7.16b, v2.16b, v21.16b
-    and v6.16b, v6.16b, v7.16b
-    orr v4.16b, v4.16b, v6.16b
-    shrn v4.8b, v4.8h, #4
-    fmov x11, d4
-    cbnz x11, .Lrc_fa2_hit
+    and v4.16b, v4.16b, v6.16b
+    cmtst v4.16b, v4.16b, v4.16b
+    and v4.16b, v4.16b, v21.16b
+    movi v22.16b, #0
+    addp v4.16b, v4.16b, v22.16b
+    addp v4.16b, v4.16b, v4.16b
+    addp v4.16b, v4.16b, v4.16b
+    fmov w11, s4
+    cbnz w11, .Lrc_fa2_hit16
     add x20, x20, #16
     b .Lrc_fa2_vl
 .Lrc_fa2_hit:
-    rbit x12, x11
-    clz x12, x12
-    lsr x13, x12, #2
-    mov x15, #0xF
-    lsl x15, x15, x12
-    bic x11, x11, x15
-    add x24, x20, x13               // cand
+    rbit w12, w11
+    clz w12, w12                    // lane 0..31
+    sub w13, w11, #1
+    and w11, w11, w13               // clear lowest set bit
+    add x24, x20, x12               // cand
     mov x27, #0
 .Lrc_fa2_bl:
-    cmp x27, #3
+    cmp x27, x23
     b.hs .Lrc_fa2_nx
     add x10, x19, #3840
     ldr x14, [x10, x27, lsl #3]
@@ -3607,7 +3641,6 @@ _luma_a64_regex_start:
     add x9, x19, #3584
     add x9, x9, x27, lsl #6
     add x16, x21, x24
-    // Fast word compare for 4..8B literals!
     cmp x14, #4
     b.lo .Lrc_fa2_bcmp
     cmp x14, #8
@@ -3636,13 +3669,62 @@ _luma_a64_regex_start:
     b 21b
 .Lrc_fa2_m:
     add x26, x26, #1
+    // Zero-reload mask reuse! If next non-overlapping offset is inside [x20..x20+31] and w11 has bits, keep going!
+    add x8, x12, x14
+    cmp x8, #32
+    b.hs .Lrc_fa2_mjmp
+    lsr w9, w11, w8
+    cbz w9, .Lrc_fa2_adv32
+    lsl w11, w9, w8
+    b .Lrc_fa2_hit
+.Lrc_fa2_mjmp:
     add x20, x24, x14
     b .Lrc_fa2_vl
 .Lrc_fa2_bnx:
     add x27, x27, #1
     b .Lrc_fa2_bl
 .Lrc_fa2_nx:
-    cbnz x11, .Lrc_fa2_hit
+    cbnz w11, .Lrc_fa2_hit
+.Lrc_fa2_adv32:
+    add x20, x20, #32
+    b .Lrc_fa2_vl
+
+.Lrc_fa2_hit16:
+    rbit w12, w11
+    clz w12, w12
+    sub w13, w11, #1
+    and w11, w11, w13
+    add x24, x20, x12
+    mov x27, #0
+.Lrc_fa2_bl16:
+    cmp x27, x23
+    b.hs .Lrc_fa2_nx16
+    add x10, x19, #3840
+    ldr x14, [x10, x27, lsl #3]
+    add x15, x24, x14
+    cmp x15, x22
+    b.hi .Lrc_fa2_bnx16
+    add x9, x19, #3584
+    add x9, x9, x27, lsl #6
+    add x16, x21, x24
+    mov x8, #0
+22: cmp x8, x14
+    b.hs .Lrc_fa2_m16
+    ldrb w0, [x16, x8]
+    ldrb w1, [x9, x8]
+    cmp w0, w1
+    b.ne .Lrc_fa2_bnx16
+    add x8, x8, #1
+    b 22b
+.Lrc_fa2_m16:
+    add x26, x26, #1
+    add x20, x24, x14
+    b .Lrc_fa2_vl
+.Lrc_fa2_bnx16:
+    add x27, x27, #1
+    b .Lrc_fa2_bl16
+.Lrc_fa2_nx16:
+    cbnz w11, .Lrc_fa2_hit16
     add x20, x20, #16
     b .Lrc_fa2_vl
 
@@ -3860,39 +3942,136 @@ _luma_a64_regex_start:
     cbnz x9, .Lrc_fp_nd
     mov x17, #1
 .Lrc_fp_nd:
+    movz x8, #0x0201
+    movk x8, #0x0804, lsl #16
+    movk x8, #0x2010, lsl #32
+    movk x8, #0x8040, lsl #48
+    dup v20.2d, x8                  // v20 = 64B addp bitmask
     mov x20, #0                     // pos
     mov x26, #0                     // count
 .Lrc_fp_vl:
-    add x8, x20, #31
+    // 64B/iter NEON with ONE fmov per 64 bytes!
+    add x8, x20, #63
     cmp x8, x27
     b.hi .Lrc_fp_v16
     add x9, x21, x20
-    ldp q0, q4, [x9]
-    cmeq v2.16b, v0.16b, v16.16b
-    cmeq v5.16b, v4.16b, v16.16b
-    cbz x14, .Lrc_fp_c32
+    ldp q0, q1, [x9]
+    ldp q2, q3, [x9, #32]
+    cmeq v0.16b, v0.16b, v16.16b
+    cmeq v1.16b, v1.16b, v16.16b
+    cmeq v2.16b, v2.16b, v16.16b
+    cmeq v3.16b, v3.16b, v16.16b
+    cbz x14, .Lrc_fp_c64
     add x10, x9, x14
-    ldp q1, q6, [x10]
-    cmeq v3.16b, v1.16b, v17.16b
-    cmeq v7.16b, v6.16b, v17.16b
-    and v2.16b, v2.16b, v3.16b
-    and v5.16b, v5.16b, v7.16b
-.Lrc_fp_c32:
-    orr v6.16b, v2.16b, v5.16b
-    shrn v6.8b, v6.8h, #4
-    fmov x11, d6
-    cbnz x11, .Lrc_fp_v32h
-    add x20, x20, #32
+    ldp q4, q5, [x10]
+    ldp q6, q7, [x10, #32]
+    cmeq v4.16b, v4.16b, v17.16b
+    cmeq v5.16b, v5.16b, v17.16b
+    cmeq v6.16b, v6.16b, v17.16b
+    cmeq v7.16b, v7.16b, v17.16b
+    and v0.16b, v0.16b, v4.16b
+    and v1.16b, v1.16b, v5.16b
+    and v2.16b, v2.16b, v6.16b
+    and v3.16b, v3.16b, v7.16b
+.Lrc_fp_c64:
+    and v0.16b, v0.16b, v20.16b
+    and v1.16b, v1.16b, v20.16b
+    and v2.16b, v2.16b, v20.16b
+    and v3.16b, v3.16b, v20.16b
+    addp v0.16b, v0.16b, v1.16b
+    addp v2.16b, v2.16b, v3.16b
+    addp v0.16b, v0.16b, v2.16b
+    addp v0.16b, v0.16b, v0.16b
+    fmov x11, d0
+    cbnz x11, .Lrc_fp_hit64
+    add x20, x20, #64
     b .Lrc_fp_vl
-.Lrc_fp_v32h:
-    shrn v2.8b, v2.8h, #4
-    fmov x11, d2
-    cbnz x11, .Lrc_fp_hit
-    add x20, x20, #16
-    shrn v5.8b, v5.8h, #4
-    fmov x11, d5
-    cbnz x11, .Lrc_fp_hit
-    add x20, x20, #16
+.Lrc_fp_hit64:
+    rbit x12, x11
+    clz x12, x12                    // lane 0..63
+    sub x13, x11, #1
+    and x11, x11, x13
+    add x16, x20, x12               // cand
+    add x9, x21, x16
+    // Fast word compare for 4..8B prefix!
+    cmp x24, #4
+    b.lo .Lrc_fp_m64b
+    cmp x24, #8
+    b.hi .Lrc_fp_m64b
+    ldr w0, [x9]
+    ldr w1, [x23]
+    cmp w0, w1
+    b.ne .Lrc_fp_nx64
+    cmp x24, #4
+    b.eq .Lrc_fp_c64ok
+    sub x8, x24, #4
+    ldr w0, [x9, x8]
+    ldr w1, [x23, x8]
+    cmp w0, w1
+    b.ne .Lrc_fp_nx64
+    b .Lrc_fp_c64ok
+.Lrc_fp_m64b:
+    mov x8, #1
+11: cmp x8, x14
+    b.hs .Lrc_fp_c64ok
+    ldrb w0, [x9, x8]
+    ldrb w1, [x23, x8]
+    cmp w0, w1
+    b.ne .Lrc_fp_nx64
+    add x8, x8, #1
+    b 11b
+.Lrc_fp_c64ok:
+    add x8, x16, x24
+    cbnz x17, .Lrc_fp_d64
+    ldrb w0, [x21, x8]
+    lsr w1, w0, #3
+    and w2, w0, #7
+    ldrb w3, [x25, x1]
+    lsr w3, w3, w2
+    tbz w3, #0, .Lrc_fp_nx64
+    add x26, x26, #1
+    add x8, x8, #1
+12: cmp x8, x22
+    b.hs .Lrc_fp_m64done
+    ldrb w0, [x21, x8]
+    lsr w1, w0, #3
+    and w2, w0, #7
+    ldrb w3, [x25, x1]
+    lsr w3, w3, w2
+    tbz w3, #0, .Lrc_fp_m64done
+    add x8, x8, #1
+    b 12b
+.Lrc_fp_d64:
+    ldrb w0, [x21, x8]
+    sub w1, w0, #48
+    cmp w1, #9
+    b.hi .Lrc_fp_nx64
+    add x26, x26, #1
+    add x8, x8, #1
+13: cmp x8, x22
+    b.hs .Lrc_fp_m64done
+    ldrb w0, [x21, x8]
+    sub w1, w0, #48
+    cmp w1, #9
+    b.hi .Lrc_fp_m64done
+    add x8, x8, #1
+    b 13b
+.Lrc_fp_m64done:
+    // Zero-reload mask reuse inside [x20..x20+63]!
+    sub x9, x8, x20
+    cmp x9, #64
+    b.hs .Lrc_fp_m64jmp
+    lsr x10, x11, x9
+    cbz x10, .Lrc_fp_adv64
+    lsl x11, x10, x9
+    b .Lrc_fp_hit64
+.Lrc_fp_m64jmp:
+    mov x20, x8
+    b .Lrc_fp_vl
+.Lrc_fp_nx64:
+    cbnz x11, .Lrc_fp_hit64
+.Lrc_fp_adv64:
+    add x20, x20, #64
     b .Lrc_fp_vl
 .Lrc_fp_v16:
     add x8, x20, #15
@@ -4086,45 +4265,94 @@ _luma_a64_regex_start:
     ldrb w1, [x19, #72]
     cmp w1, #3
     b.ne .Lrc_fs_go
-    // Shape matched! Preload exact 4-byte ASCII-digit SWAR constants into w14, w15, w16? No, x14, x15 free? Use w4, w5, w6!
+    // Shape matched! Preload 4-byte ASCII-digit SWAR constants (w4..w6) + 64B addp mask (v20)!
     mov w4, #0x3030
     movk w4, #0x3030, lsl #16       // 0x30303030
     mov w5, #0x4646
     movk w5, #0x4646, lsl #16       // 0x46464646
     mov w6, #0x8080
     movk w6, #0x8080, lsl #16       // 0x80808080
+    movz x8, #0x0201
+    movk x8, #0x0804, lsl #16
+    movk x8, #0x2010, lsl #32
+    movk x8, #0x8040, lsl #48
+    dup v20.2d, x8
     mov x20, #0
     mov x26, #0
 .Lrc_fd_vl:
-    add x8, x20, #31
+    // 64B/iter NEON with ONE fmov per 64 bytes + ZERO-RELOAD mask reuse!
+    add x8, x20, #63
     cmp x8, x27
     b.hi .Lrc_fd_v16
     add x9, x21, x20
     add x10, x9, #4
-    ldp q0, q4, [x10]
+    ldp q0, q1, [x10]
+    ldp q2, q3, [x10, #32]
     add x10, x9, #7
-    ldp q1, q5, [x10]
-    cmeq v2.16b, v0.16b, v16.16b
-    cmeq v3.16b, v1.16b, v17.16b
-    cmeq v6.16b, v4.16b, v16.16b
-    cmeq v7.16b, v5.16b, v17.16b
-    and v2.16b, v2.16b, v3.16b
-    and v6.16b, v6.16b, v7.16b
-    orr v0.16b, v2.16b, v6.16b
-    shrn v0.8b, v0.8h, #4
+    ldp q4, q5, [x10]
+    ldp q6, q7, [x10, #32]
+    cmeq v0.16b, v0.16b, v16.16b
+    cmeq v4.16b, v4.16b, v17.16b
+    cmeq v1.16b, v1.16b, v16.16b
+    cmeq v5.16b, v5.16b, v17.16b
+    cmeq v2.16b, v2.16b, v16.16b
+    cmeq v6.16b, v6.16b, v17.16b
+    cmeq v3.16b, v3.16b, v16.16b
+    cmeq v7.16b, v7.16b, v17.16b
+    and v0.16b, v0.16b, v4.16b
+    and v1.16b, v1.16b, v5.16b
+    and v2.16b, v2.16b, v6.16b
+    and v3.16b, v3.16b, v7.16b
+    and v0.16b, v0.16b, v20.16b
+    and v1.16b, v1.16b, v20.16b
+    and v2.16b, v2.16b, v20.16b
+    and v3.16b, v3.16b, v20.16b
+    addp v0.16b, v0.16b, v1.16b
+    addp v2.16b, v2.16b, v3.16b
+    addp v0.16b, v0.16b, v2.16b
+    addp v0.16b, v0.16b, v0.16b
     fmov x11, d0
-    cbnz x11, .Lrc_fd_v32h
-    add x20, x20, #32
+    cbnz x11, .Lrc_fd_vh64
+    add x20, x20, #64
     b .Lrc_fd_vl
-.Lrc_fd_v32h:
-    shrn v2.8b, v2.8h, #4
-    fmov x11, d2
-    cbnz x11, .Lrc_fd_vh
-    add x20, x20, #16
-    shrn v6.8b, v6.8h, #4
-    fmov x11, d6
-    cbnz x11, .Lrc_fd_vh
-    add x20, x20, #16
+.Lrc_fd_vh64:
+    rbit x12, x11
+    clz x12, x12                    // lane 0..63
+    sub x13, x11, #1
+    and x11, x11, x13
+    add x16, x20, x12               // cand
+    add x9, x21, x16
+    // 10-instruction EXACT SWAR check for DDDD[a1]DD[a2]DD (a1 and a2 already matched by NEON!)
+    ldr w0, [x9]                    // bytes 0..3
+    sub w1, w0, w4
+    add w2, w0, w5
+    orr w1, w1, w2
+    tst w1, w6
+    b.ne .Lrc_fd_nx64
+    ldrh w0, [x9, #5]               // bytes 5..6
+    ldrh w3, [x9, #8]               // bytes 8..9
+    orr w0, w0, w3, lsl #16
+    sub w1, w0, w4
+    add w2, w0, w5
+    orr w1, w1, w2
+    tst w1, w6
+    b.ne .Lrc_fd_nx64
+    add x26, x26, #1
+    // Zero-reload mask reuse! Keep scanning remaining non-overlapping bits in x11!
+    add x8, x12, #10
+    cmp x8, #64
+    b.hs .Lrc_fd_mjmp
+    lsr x9, x11, x8
+    cbz x9, .Lrc_fd_adv64
+    lsl x11, x9, x8
+    b .Lrc_fd_vh64
+.Lrc_fd_mjmp:
+    add x20, x16, #10
+    b .Lrc_fd_vl
+.Lrc_fd_nx64:
+    cbnz x11, .Lrc_fd_vh64
+.Lrc_fd_adv64:
+    add x20, x20, #64
     b .Lrc_fd_vl
 .Lrc_fd_v16:
     add x8, x20, #15
