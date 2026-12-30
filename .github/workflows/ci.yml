@@ -167,6 +167,10 @@ jobs:
         shell: pwsh
         run: python -B tests/cli/string_affixes.py ./build/luma.exe
 
+      - name: Test filesystem operations and error handling on Windows x86
+        shell: pwsh
+        run: python -B tests/cli/file_results.py ./build/luma.exe
+
       - name: Verify Windows projects, DLL imports and runtime regressions
         shell: pwsh
         run: python tools/run_regressions.py --luma .\build\luma.exe
