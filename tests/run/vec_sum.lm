@@ -1,4 +1,37 @@
 function main() {
+    let signed = Vec<i64>.new();
+    let unsigned = Vec<u64>.new();
+    assert(signed.sum() == 0 && unsigned.sum() == 0);
+    // Every prefix fits. Summing the even positions first would overflow.
+    for (const i of 0..512) {
+        signed.push(i64.MAX);
+        signed.push(-i64.MAX);
+    }
+    signed.push(i64.MIN);
+    assert(signed.sum() == i64.MIN);
+    unsigned.push(i64.MAX as u64);
+    unsigned.push(1);
+    unsigned.push(i64.MAX as u64);
+    assert(unsigned.sum() == u64.MAX);
+
+    // Signed and unsigned 32-bit limits at both sides of a block boundary.
+    let balances = Vec<i64>.new();
+    let counts = Vec<u64>.new();
+    for (const i of 0..130) {
+        balances.push(-2147483648);
+        balances.push(2147483647);
+        counts.push(4294967295);
+        if (i >= 62) {
+            assert(balances.sum() == -(i + 1));
+            assert(counts.sum() == ((i + 1) as u64) * 4294967295);
+        }
+    }
+    // A wide element makes the second block use ordered addition.
+    balances[65] = 2147483648;
+    counts[64] = 4294967296;
+    assert(balances.sum() == -129);
+    assert(counts.sum() == 558345748351);
+
     let xs = Vec<i64>.new();
     let ys = Vec<i32>.new();
     let sum = 19;

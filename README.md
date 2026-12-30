@@ -187,6 +187,11 @@ The SQLite example requires Linux x86-64 and a system SQLite library. Follow the
 
 ## Current status (v0.10.12 in development)
 
+[Try the built-in JSON, regex and collection methods](docs/human/learn/builtins.md)
+to read a worker event, find job IDs or summarize request times.
+On x86-64 and ARM64, `Vec<i64>.sum()` and `Vec<u64>.sum()` check overflow
+in input order, including in release builds.
+
 The full compiler supports functions, first-class closures `(T) => R` (including generic closure signatures `(T) => U` like `compose<A, B, C>`), arrow lambdas, pipe `|>`, chainable collection/optional combinators (`.map`, `.filter`, `.reduce`/`.fold`, `.forEach`, `.any`, `.all`, `.find`, `T?.map`, `T?.unwrapOr`), `Vec<Struct>`/`Vec<Enum>`/`Vec<Fn>`, `Struct?`/`Enum?`/`((T) => R)?` optionals, structs (with inline & `impl` methods), compile-time monomorphized generics, template strings (`` `...${expr}...` ``), enums, fixed arrays, slices, dynamic collections, OS threads/atomics/mutexes/channels (`"sync"` on Linux x86_64 & ARM64), non-blocking `epoll` networking (`"net"` on Linux x86_64 & ARM64), and a built-in zero-dependency Language Server (`luma lsp`). Use `T?` for an optional value and `Result<T, E>` for an operation that can fail. The [language reference](docs/ai/parts/syntax.md) lists the syntax and built-in types.
 
 <details>

@@ -1482,13 +1482,23 @@ function main() {
     let m: i64 = i64.MAX;
     let n: i64 = m + 1;
     println(n);
+    let xs = Vec<i64>.new();
+    let ys = Vec<u64>.new();
+    xs.push(i64.MAX);
+    ys.push(u64.MAX);
+    for (const i of 0..64) {
+        xs.push(1);
+        ys.push(1);
+    }
+    println(xs.sum());
+    println(ys.sum());
 }
 EOF
 NO_OVF_DEF_RC=0
 "$LUMA" "$TMP/no_ovf_wrap.lm" >/dev/null 2>&1 || NO_OVF_DEF_RC=$?
 "$LUMA" build --release --no-overflow-checks "$TMP/no_ovf_wrap.lm" -o "$TMP/no_ovf_x64" >/dev/null
 NO_OVF_X64_OUT="$("$TMP/no_ovf_x64")"
-NO_OVF_EXP="$(printf '44\n-9223372036854775808')"
+NO_OVF_EXP="$(printf '44\n-9223372036854775808\n-9223372036854775745\n63')"
 # Bounds check in fused do-while MUST still trap even with --release --no-overflow-checks
 "$LUMA" build --release --no-overflow-checks "$ROOT/tests/runtime/index_dowhile.lm" -o "$TMP/dw_no_ovf" >/dev/null
 DW_RC=0
