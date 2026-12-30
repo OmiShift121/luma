@@ -154,15 +154,29 @@ def upgrades(root, runner, before, after):
     print("PASS upgrade, invalid staging, failed health check, rollback")
 
 
-def exercise(luma, target, previous=None, systemd=False):
-    runner = [] if target == "x86_64" else [shutil.which("qemu-aarch64")]
+def available_targets():
+    yield "x86_64", []
+    for target, tool in (("linux-arm64", "qemu-aarch64"), ("riscv64", "qemu-riscv64")):
+        if runner := shutil.which(tool):
+            yield target, [runner]
+
+
+def exercise(luma, target, runner, previous=None, systemd=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         print("Testing", target, "systemd" if systemd else "direct")
         for name, compiler, flags in (("before", previous or luma, ["--release"] if previous else []),
                                       ("after", luma, ["--release"])):
-            subprocess.run([compiler, "build", "--target", target, *flags, PROJECT / "src/main.lm",
-                            "-o", root / name], stdout=subprocess.DEVNULL, timeout=30, check=True)
+            result = subprocess.run(
+                [compiler, "build", "--target", target, *flags, PROJECT / "src/main.lm", "-o", root / name],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30,
+            )
+            if (previous and name == "before" and target == "riscv64"
+                    and result.returncode == 1 and b"E0501" in result.stderr):
+                print("Previous compiler lacks RISC-V 64 operations. Testing debug to release.")
+                return exercise(luma, target, runner, systemd=systemd)
+            if result.returncode:
+                raise RuntimeError(result.stderr.decode(errors="replace"))
         for file_stall in (False, True):
             blocked(root, [*runner, root / "after"], systemd, file_stall)
         upgrades(root, runner, root / "before", root / "after")
@@ -174,6 +188,5 @@ if __name__ == "__main__":
     parser.add_argument("--previous", help="previous full compiler for the old release")
     parser.add_argument("--systemd", action="store_true", help="run temporary units under systemd --user")
     args = parser.parse_args()
-    for arch in ("x86_64", "linux-arm64"):
-        if arch == "x86_64" or shutil.which("qemu-aarch64"):
-            exercise(args.luma, arch, args.previous, args.systemd)
+    for arch, runner in available_targets():
+        exercise(args.luma, arch, runner, args.previous, args.systemd)

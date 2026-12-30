@@ -12,6 +12,7 @@ TARGETS = {
     # Output name, Luma target, object format, machine ID.
     "linux-x86_64": ("x86_64", "ELF", 62),
     "linux-arm64": ("linux-arm64", "ELF", 183),
+    "linux-riscv64": ("riscv64", "ELF", 243),
     "windows-x86_64": ("windows-x86_64", "PE", 0x8664),
     "windows-arm64": ("windows-arm64", "PE", 0xAA64),
     "macos-x86_64": ("macos-x86_64", "Mach-O", 0x01000007),

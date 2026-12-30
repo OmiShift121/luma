@@ -3,13 +3,12 @@
 import json
 from pathlib import Path
 import select
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-from service import exercise as exercise_service
+from service import available_targets, exercise as exercise_service
 
 MAIN = Path(__file__).resolve().parents[1] / "src/main.lm"
 
@@ -121,11 +120,9 @@ def exercise(root, cmd):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    for target in ("x86_64", "linux-arm64"):
-        if target == "linux-arm64" and not shutil.which("qemu-aarch64"):
-            continue
+    for target, runner in available_targets():
         exe = root / target
         subprocess.run([sys.argv[1], "build", "--release", "--target", target, MAIN, "-o", exe],
                        check=True, stdout=subprocess.DEVNULL)
-        exercise(root, [exe] if target == "x86_64" else ["qemu-aarch64", exe])
-        exercise_service(sys.argv[1], target)
+        exercise(root, [*runner, exe])
+        exercise_service(sys.argv[1], target, runner)

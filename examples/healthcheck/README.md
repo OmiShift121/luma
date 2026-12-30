@@ -51,19 +51,20 @@ format and CPU identifier.
 python3 build_targets.py
 ./build/targets/linux-x86_64/healthcheck --check sample.conf
 qemu-aarch64 ./build/targets/linux-arm64/healthcheck --check sample.conf
+qemu-riscv64 ./build/targets/linux-riscv64/healthcheck --check sample.conf
 ```
 
-Each of the six builds has its own directory under `build/targets`. The Linux
-compiler calls its x86-64 target `x86_64`. The other directory names match
-the target flags. Pass `--luma PATH` to choose a compiler or `--output DIR`
+The seven builds go into separate directories under `build/targets`. The Linux
+x86-64 and RISC-V 64 compiler targets are `x86_64` and `riscv64`. The other names
+match the target flags. Pass `--luma PATH` to choose a compiler or `--output DIR`
 to change the destination. Each successful build replaces its previous
 executable after the header check.
 
-| OS | x86-64 directory | ARM64 directory | How to test the one-shot command |
-| --- | --- | --- | --- |
-| Linux | `linux-x86_64` | `linux-arm64` | Linux hosts and QEMU user mode |
-| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 and ARM64 runners. |
-| macOS | `macos-x86_64` | `macos-arm64` | Apple Silicon runner with Rosetta for x86-64 |
+| OS | Output directories | How to test the one-shot command |
+| --- | --- | --- |
+| Linux | `linux-x86_64`, `linux-arm64`, `linux-riscv64` | Linux host or QEMU user mode |
+| Windows | `windows-x86_64`, `windows-arm64` | Windows x64 and ARM64 runners |
+| macOS | `macos-x86_64`, `macos-arm64` | Apple Silicon runner with Rosetta for x86-64 |
 
 The build script checks headers without executing the programs.
 The [ARM64 workflow](../../.github/workflows/arm64.yml) unpacks the
@@ -310,7 +311,7 @@ timeout 45s python3 examples/healthcheck/tests/endpoint.py build/luma
 The one-shot tests build all four combinations of debug, release, default and
 single-core execution inside a temporary directory. Add
 `--target linux-arm64 --runner qemu-aarch64` to exercise the ARM64 build.
-The Linux watch test checks reloads, cancellation, deadlines, resident memory and open file counts. It also runs under QEMU when `qemu-aarch64` is installed.
+The Linux watch test checks reloads, cancellation, deadlines, resident memory and open file counts. It also runs on ARM64 and RISC-V 64 when their QEMU user-mode runners are installed. To check all four RISC-V 64 build modes, use the integration command with `--target riscv64 --runner qemu-riscv64`.
 
 The watch test also runs [service lifecycle tests](tests/service.py).
 They block a write to a full log pipe and use a Linux write lease to

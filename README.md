@@ -296,7 +296,9 @@ The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Si
 
 All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile nine additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Programs built for Windows x64 also accept Unicode paths in `fs`, `os.cwd` and `os.chdir`.
 
-On Linux x86, ARM32 and RISC-V, and on Windows x86 and ARM32, you can now check whether a path is a file or directory, get its size, write text and rename the result. See [file operations and size limits](docs/ai/parts/modules.md#files-on-32-bit-and-risc-v-targets) for an example.
+[Healthcheck](examples/healthcheck/README.md#cross-build-the-command) runs on Linux RISC-V 64 under QEMU. Its watcher can reload checks, update a report and shut down on a deadline. The [cross-build script](examples/healthcheck/build_targets.py) builds seven 64-bit executables.
+
+On Linux x86, ARM32 and RISC-V and Windows x86 and ARM32, you can build strings with `+` or `StringBuilder`, trim and slice text, write files and handle errors with `?`. See [file operations and size limits](docs/ai/parts/modules.md#files-on-32-bit-and-risc-v-targets).
 
 The 32-bit backends use word-sized arithmetic and have limited library coverage. They report `E0501` for unsupported float expressions, values wider than one word and unavailable calls. The RISC-V 64 backend supports hardware floats and a subset of the standard library. The self-hosted compiler currently builds 5 of the 11 runnable examples. Use the full compiler for the complete frontend and optimizer.
 

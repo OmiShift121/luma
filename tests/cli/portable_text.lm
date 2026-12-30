@@ -1,0 +1,54 @@
+// Exercise byte offsets, borrowed builders and snapshots across arena growth.
+function fill(mut buf: StringBuilder) {
+    buf.append("ab");
+    buf.appendByte(99);
+    buf.appendInt(-123);
+}
+
+function build(okay: bool): Result<str, i64> {
+    let text = StringBuilder.new();
+    text.append("retained");
+    if (!okay) { return err(9); }
+    return ok(text.toString());
+}
+
+function part(value: str): str {
+    return value.trim().slice(1, 4);
+}
+
+function combine(a: str, b: str): str {
+    return a + b;
+}
+
+function main() {
+    let buf = StringBuilder.new();
+    println(buf.isEmpty());
+    fill(buf);
+    println(buf.len());
+    const snapshot = buf.toString();
+    buf.clear();
+    buf.appendInt(0);
+    buf.appendInt(-2147483648);
+    buf.appendInt(2147483647);
+    println(buf.toString());
+    buf.clear();
+    for (const i of 0..180000) { buf.appendByte(65); }
+    println(buf.len());
+    println(buf.toString().slice(10000, 10004));
+    println(part(" \taéxZ \n"));
+    println(combine(" a  ".trim(), "\t\n".trim()).len());
+    println(false.toString() + true.toString());
+    let count = 0;
+    let i = 0;
+    while (i < 5000) {
+        const s = combine("  ", i.toString() + " ");
+        count += s.trim().len();
+        i += 1;
+    }
+    println(count);
+    println(snapshot);
+    try {
+        println(build(true)?);
+        println(build(false)?);
+    } catch (e) { println(e); }
+}

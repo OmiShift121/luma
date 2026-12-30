@@ -96,10 +96,11 @@ jobs:
       - name: Run lessons and the service, GTK and QEMU exercises
         run: xvfb-run -a python3 examples/learn/check.py --luma ./build/luma --projects
 
-      - name: Cross-build Healthcheck and run the ARM64 application under QEMU
+      - name: Cross-build Healthcheck and test ARM64 and RISC-V 64 under QEMU
         run: |
           python3 examples/healthcheck/build_targets.py --luma ./build/luma
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target linux-arm64 --runner qemu-aarch64
+          python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target riscv64 --runner qemu-riscv64
 
       - name: Measure the Healthcheck processes and open connections
         run: |
@@ -167,7 +168,7 @@ jobs:
         shell: pwsh
         run: python -B tests/cli/string_affixes.py ./build/luma.exe
 
-      - name: Test filesystem operations and error handling on Windows x86
+      - name: Test text, files and error handling on Windows x86
         shell: pwsh
         run: python -B tests/cli/file_results.py ./build/luma.exe
 
