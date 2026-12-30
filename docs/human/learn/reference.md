@@ -11,6 +11,7 @@ relative file and line number. The search covers this page and the full
 | --- | --- | --- |
 | Read command-line arguments | `os.argc()`, `os.argStr(i)` | Index 0 names the program. [CLI](../../ai/parts/cli.md) |
 | Parse a counter | `i64.parse(text)` | Handle both `ok` and `err`. [Example](../../../examples/learn/report/src/main.lm) |
+| Read JSON, match log lines or sort a vector | `std/json`, `std/regex`, `times.sort()` | [Built-in JSON, regex, string and vector methods](builtins.md) in the 0.10.12 development compiler |
 | Integer division and remainder (modulo) | `17 / 8` gives `2`, `17 % 8` gives `1` | Check for a zero divisor first. [Boxes](../../../examples/learn/boxes/src/packing.lm) |
 | Grow a list | `Vec<i64>.new()`, `.push(n)`, `.len()` | Pass a `readonly i64[]` for inspection. [Types](../../ai/parts/syntax.md) |
 | Read a short text file | `fs.readFile(path)` | Check the result. Use `fs.readBytes` for embedded zero bytes. [Files](../../ai/parts/modules.md#file-io-on-x86_64) |

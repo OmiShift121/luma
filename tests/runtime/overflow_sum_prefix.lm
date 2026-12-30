@@ -1,0 +1,12 @@
+// expect-error: overflow_sum_prefix.lm:11:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let values = Vec<i64>.new();
+    for (const i of 0..128) { values.push(0); }
+    // The final value fits, but the addition of -1 must trap first.
+    values.push(i64.MIN);
+    values.push(-1);
+    values.push(1);
+    for (const i of 0..125) { values.push(0); }
+    println(values.sum());
+}
