@@ -1,4 +1,19 @@
 function main() {
+    let signed = Vec<i64>.new();
+    let unsigned = Vec<u64>.new();
+    assert(signed.sum() == 0 && unsigned.sum() == 0);
+    // Every prefix fits. Summing the even positions first would overflow.
+    for (const i of 0..512) {
+        signed.push(i64.MAX);
+        signed.push(-i64.MAX);
+    }
+    signed.push(i64.MIN);
+    assert(signed.sum() == i64.MIN);
+    unsigned.push(i64.MAX as u64);
+    unsigned.push(1);
+    unsigned.push(i64.MAX as u64);
+    assert(unsigned.sum() == u64.MAX);
+
     let xs = Vec<i64>.new();
     let ys = Vec<i32>.new();
     let sum = 19;

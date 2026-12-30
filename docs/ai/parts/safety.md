@@ -13,6 +13,12 @@
 
 Runtime checks (ON by default in debug and `--release`, exit 101): integer overflow, array/slice bounds, division by zero, and oversized shift. Passing `--no-overflow-checks` opts out of integer overflow traps (arithmetic wraps), while array bounds, division-by-zero and shift checks remain active.
 
+For `Vec<i64>` and `Vec<u64>`, `.sum()` starts at zero and checks additions
+from left to right. An empty vector returns zero. Summing `i64.MAX`, `1`
+and `-1` in that order traps at the second element, even though the final
+mathematical total would fit. The diagnostic points to the `.sum()` call
+in debug builds.
+
 Rule of thumb for LLMs: Prefer `const` and `readonly T[]` unless mutation is needed; keep all application logic safe and isolate raw address/MMIO/FFI calls inside minimal `unsafe { ... }` blocks.
 
 The runtime can reuse temporary string storage after each iteration of a single-threaded loop when the compiler can prove that every temporary stays inside the loop. This applies to x86_64 and to eligible `while` loops on Linux and macOS ARM64. Allocated strings that escape the loop stay valid until exit.

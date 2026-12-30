@@ -3141,6 +3141,49 @@ a64_try_shifted_ireg:
     call a64_patch_loop_jumps
     jmp .Las_end_loop
 
+# Emit x0 += sum(x1[0..x2]) in source order. The four-way unroll still
+# checks each prefix, even if a later element would cancel an overflow.
+# edi = trap condition (VS for i64, CS for u64).
+a64_emit_vec_sum64:
+    push r13
+    push r14
+    mov r13d, edi
+    mov edi, 0xF100105F; call a64_emit32                # cmp x2, #4
+    mov edi, 3; call a64_emit_bcond_ph; push rax        # [2] b.lo tail64
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0xA8C11023; call a64_emit32                # ldp x3, x4, [x1], #16
+    mov edi, 0xA8C11825; call a64_emit32                # ldp x5, x6, [x1], #16
+    mov edi, 0xAB030000; call a64_emit32                # adds x0, x0, x3
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 4f
+    mov edi, r13d; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+4:  mov edi, 0xAB040000; call a64_emit32                # adds x0, x0, x4
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 5f
+    mov edi, r13d; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+5:  mov edi, 0xAB050000; call a64_emit32                # adds x0, x0, x5
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 6f
+    mov edi, r13d; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+6:  mov edi, 0xAB060000; call a64_emit32                # adds x0, x0, x6
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 7f
+    mov edi, r13d; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+7:  mov edi, 0xD1001042; call a64_emit32                # sub x2, x2, #4
+    mov edi, 0xF100105F; call a64_emit32                # cmp x2, #4
+    mov edi, 2; call a64_emit_bcond_ph                  # b.hs loop4
+    mov edi, eax; mov esi, r14d; call a64_patch_b19
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [2] tail64
+    mov edi, 2; call a64_emit_cbz_ph; push rax          # [3] cbz x2, done
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0xF8408423; call a64_emit32                # ldr x3, [x1], #8
+    mov edi, 0xAB030000; call a64_emit32                # adds x0, x0, x3
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 8f
+    mov edi, r13d; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+8:  mov edi, 0xF1000442; call a64_emit32                # subs x2, x2, #1
+    mov edi, 1; call a64_emit_bcond_ph                  # b.ne tail64_loop
+    mov edi, eax; mov esi, r14d; call a64_patch_b19
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [3]
+    pop r14
+    pop r13
+    ret
+
 # a64_try_vec_sum(rdi=r12 range node) -> eax=1 if specialized checked Vec<i64>/Vec<i32> sum emitted
 a64_try_vec_sum:
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lavs_no
@@ -3234,39 +3277,8 @@ a64_try_vec_sum:
     mov edi, 2; call a64_emit_cbz_ph; push rax          # [1] cbz x2, done
     cmp r13d, TY_VEC_BASE + TY_I64; jne .Lavs_i32
 
-    # --- Vec<i64>: 4x unrolled checked ldp + adds + b.vs ---
-    mov edi, 0xF100105F; call a64_emit32                # cmp x2, #4
-    mov edi, 3; call a64_emit_bcond_ph; push rax        # [2] b.lo tail64
-    mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xA8C11023; call a64_emit32                # ldp x3, x4, [x1], #16
-    mov edi, 0xA8C11825; call a64_emit32                # ldp x5, x6, [x1], #16
-    mov edi, 0xAB030000; call a64_emit32                # adds x0, x0, x3
-    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 4f
-    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
-4:  mov edi, 0xAB040000; call a64_emit32                # adds x0, x0, x4
-    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 5f
-    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
-5:  mov edi, 0xAB050000; call a64_emit32                # adds x0, x0, x5
-    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 6f
-    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
-6:  mov edi, 0xAB060000; call a64_emit32                # adds x0, x0, x6
-    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 7f
-    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
-7:  mov edi, 0xD1001042; call a64_emit32                # sub x2, x2, #4
-    mov edi, 0xF100105F; call a64_emit32                # cmp x2, #4
-    mov edi, 2; call a64_emit_bcond_ph                  # b.hs loop4
-    mov edi, eax; mov esi, r14d; call a64_patch_b19
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [2] tail64
-    mov edi, 2; call a64_emit_cbz_ph; push rax          # [3] cbz x2, done
-    mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xF8408423; call a64_emit32                # ldr x3, [x1], #8
-    mov edi, 0xAB030000; call a64_emit32                # adds x0, x0, x3
-    cmp qword ptr [rip + g_no_ovf_checks], 0; jne 8f
-    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
-8:  mov edi, 0xF1000442; call a64_emit32                # subs x2, x2, #1
-    mov edi, 1; call a64_emit_bcond_ph                  # b.ne tail64_loop
-    mov edi, eax; mov esi, r14d; call a64_patch_b19
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [3]
+    mov edi, 6                                          # b.vs for signed sums
+    call a64_emit_vec_sum64
     jmp .Lavs_done
 
 .Lavs_i32:
@@ -5974,8 +5986,20 @@ a64_emit_expr:
     jmp .Lae_ret
 
 .Lam_vec_sum:
-    # (x0=&vec, x1=0, x2=3) -> x0 = sum (i64/u64) via NEON 64B loop
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    cmp qword ptr [rip + g_no_ovf_checks], 0
+    jne .Lam_vec_sum_wrap
+    mov rdi, r12; call a64_set_loc
+    mov edi, 0xA9400801; call a64_emit32    # ldp x1, x2, [x0] (data, len)
+    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (sum)
+    cmp dword ptr [r12 + NODE_OFF_AUX], TY_U64
+    mov edi, 6; jne 1f                      # b.vs for signed overflow
+    mov edi, 2                              # b.cs for unsigned overflow
+1:  call a64_emit_vec_sum64
+    jmp .Lae_ret
+
+.Lam_vec_sum_wrap:
+    # The NEON reduction can reorder additions when overflow wraps.
     mov edi, 0xD2800001; call a64_emit32    # mov x1, #0
     mov edi, 0xD2800062; call a64_emit32    # mov x2, #3 (op=sum)
     mov edi, HELPER_VEC_SORT; mov esi, HBIT2_VEC_SORT; call a64_emit_bl_helper2

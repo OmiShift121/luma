@@ -4985,39 +4985,8 @@ cg_try_vec_sum:
     lea rdi, [rip + .Lvs_init]; mov esi, .Lvs_add64 - .Lvs_init; call emit_bytes
     cmp r13d, TY_VEC_BASE + TY_I64; jne .Lvs_emit32
 
-    # Vec<i64>: 4-way unrolled with exact left-to-right overflow checks
-    lea rdi, [rip + .Lvs64_chk4]; mov esi, .Lvs64_chk4_end - .Lvs64_chk4; call emit_bytes
-    mov r15, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32             # jb .Lvs64_tail
-    call cg_align_loop
-    mov r14, qword ptr [rip + g_code_len]   # .Lvs64_loop4
-    lea rdi, [rip + .Lvs64_u0]; mov esi, .Lvs64_u1 - .Lvs64_u0; call emit_bytes
-    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-    lea rdi, [rip + .Lvs64_u1]; mov esi, .Lvs64_u2 - .Lvs64_u1; call emit_bytes
-    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-    lea rdi, [rip + .Lvs64_u2]; mov esi, .Lvs64_u3 - .Lvs64_u2; call emit_bytes
-    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-    lea rdi, [rip + .Lvs64_u3]; mov esi, .Lvs64_step - .Lvs64_u3; call emit_bytes
-    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-    lea rdi, [rip + .Lvs64_step]; mov esi, .Lvs64_step_end - .Lvs64_step; call emit_bytes
-    mov edi, 3; mov rsi, r14; call cg_emit_jcc_back # jae .Lvs64_loop4
-    # Patch jb -> .Lvs64_tail
-    mov rax, qword ptr [rip + g_code_len]
-    lea rcx, [r15 + 4]; sub rax, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r15], eax
-    lea rdi, [rip + .Lvs_tz]; mov esi, .Lvs_tz_end - .Lvs_tz; call emit_bytes
-    mov r15, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32             # jz .Lvs_done
-    mov r14, qword ptr [rip + g_code_len]
-    lea rdi, [rip + .Lvs_add64]; mov esi, .Lvs_add32 - .Lvs_add64; call emit_bytes
-    mov edi, 0x71; mov esi, TRAP_OVERFLOW; call cg_emit_skip_trap
-    mov edi, 0x48; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8
-    mov edi, 5; mov rsi, r14; call cg_emit_jcc_back
-    mov rax, qword ptr [rip + g_code_len]
-    lea rcx, [r15 + 4]; sub rax, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r15], eax
+    mov edi, TY_I64
+    call cg_emit_vec_sum64
     jmp .Lvs_finish
 
 .Lvs_emit32:
@@ -5069,6 +5038,51 @@ cg_try_vec_sum:
 .Lvs_no:
     xor eax, eax
     ret
+
+# Emit rax += sum(rsi[0..rcx]) for i64 or u64 (edi). Test each addition
+# in source order so cancellation cannot hide a prefix overflow.
+cg_emit_vec_sum64:
+    push r13
+    push r14
+    push r15
+    mov r13d, edi
+    lea rdi, [rip + .Lvs64_chk4]; mov esi, .Lvs64_chk4_end - .Lvs64_chk4; call emit_bytes
+    mov r15, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32             # jb .Lvs64_tail
+    call cg_align_loop
+    mov r14, qword ptr [rip + g_code_len]   # .Lvs64_loop4
+    lea rdi, [rip + .Lvs64_u0]; mov esi, .Lvs64_u1 - .Lvs64_u0; call emit_bytes
+    mov edi, r13d; xor esi, esi; call cg_emit_arith_check
+    lea rdi, [rip + .Lvs64_u1]; mov esi, .Lvs64_u2 - .Lvs64_u1; call emit_bytes
+    mov edi, r13d; xor esi, esi; call cg_emit_arith_check
+    lea rdi, [rip + .Lvs64_u2]; mov esi, .Lvs64_u3 - .Lvs64_u2; call emit_bytes
+    mov edi, r13d; xor esi, esi; call cg_emit_arith_check
+    lea rdi, [rip + .Lvs64_u3]; mov esi, .Lvs64_step - .Lvs64_u3; call emit_bytes
+    mov edi, r13d; xor esi, esi; call cg_emit_arith_check
+    lea rdi, [rip + .Lvs64_step]; mov esi, .Lvs64_step_end - .Lvs64_step; call emit_bytes
+    mov edi, 3; mov rsi, r14; call cg_emit_jcc_back # jae .Lvs64_loop4
+    # Patch jb -> .Lvs64_tail
+    mov rax, qword ptr [rip + g_code_len]
+    lea rcx, [r15 + 4]; sub rax, rcx
+    mov rdx, qword ptr [rip + g_code_buf]
+    mov dword ptr [rdx + r15], eax
+    lea rdi, [rip + .Lvs_tz]; mov esi, .Lvs_tz_end - .Lvs_tz; call emit_bytes
+    mov r15, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32             # jz .Lvs_done
+    mov r14, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lvs_add64]; mov esi, .Lvs_add32 - .Lvs_add64; call emit_bytes
+    mov edi, r13d; xor esi, esi; call cg_emit_arith_check
+    mov edi, 0x48; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xC9; call emit_u8
+    mov edi, 5; mov rsi, r14; call cg_emit_jcc_back
+    mov rax, qword ptr [rip + g_code_len]
+    lea rcx, [r15 + 4]; sub rax, rcx
+    mov rdx, qword ptr [rip + g_code_buf]
+    mov dword ptr [rdx + r15], eax
+    pop r15
+    pop r14
+    pop r13
+    ret
+
 .Lvs_init:
     mov rcx, qword ptr [rsi + 8]
     mov rsi, qword ptr [rsi]
@@ -23517,8 +23531,18 @@ X64_VEC_PUSH 1, byte, sil
     jmp .Lce_ret
 
 .Lcm_vec_sum:
-    # (rdi=&vec, rsi=0, rdx=3) -> rax = sum (i64/u64) via SSE2 64B loop
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    cmp qword ptr [rip + g_no_ovf_checks], 0
+    jne .Lcm_vec_sum_wrap
+    mov rdi, r12; call cg_set_loc
+    mov edi, 0xC68948; call emit_u24        # mov rsi, rax (&vec)
+    mov edi, 0xC031; call emit_u16          # xor eax, eax
+    lea rdi, [rip + .Lvs_init]; mov esi, .Lvs_add64 - .Lvs_init; call emit_bytes
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]
+    call cg_emit_vec_sum64
+    jmp .Lce_ret
+.Lcm_vec_sum_wrap:
+    # SSE2 can reassociate additions when arithmetic wraps.
     mov edi, 0xC78948; call emit_u24        # mov rdi, rax
     mov edi, 0xF631; call emit_u16          # xor esi, esi
     mov edi, 0xBA; call emit_u8; mov edi, 3; call emit_u32 # mov edx, 3
