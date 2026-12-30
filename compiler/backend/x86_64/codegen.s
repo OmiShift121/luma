@@ -5116,64 +5116,14 @@ cg_emit_vec_sum64:
     .byte 0x0F, 0x84                        # jz .Lvs_done (rel32 follows)
 .Lvs_tz_end:
 
-# Only for .sum(), which starts at zero. At most 2^30 inputs of 32 bits
-# bound every signed prefix to [-2^61, 2^61) and unsigned prefix to [0, 2^62).
-# Adding 2^31 maps signed 32-bit values to [0, 2^32). Unsigned uses bias 0.
-# Test the high halves before committing each block of 64. A failed test
-# leaves rax, rsi and rcx at the start of that block for checked addition.
-.Lsum_sse:
-    cmp rcx, 128
-    jb .Lsum_sse_end
-    cmp rcx, 0x40000000
-    ja .Lsum_sse_end
-    .byte 0xbf                                # mov edi, bias
-.Lsum_sse_bias:
-    .long 0
-    movq xmm0, rdi
-    punpcklqdq xmm0, xmm0
-2:  xor edi, edi
-    pxor xmm1, xmm1                         # partial sums
-    pxor xmm2, xmm2                         # OR of the biased inputs
-1:
-    .irp offset, 0, 16, 32, 48
-    movdqu xmm3, xmmword ptr [rsi + rdi * 8 + \offset]
-    paddq xmm1, xmm3
-    paddq xmm3, xmm0
-    por xmm2, xmm3
-    .endr
-    add edi, 8
-    cmp edi, 64
-    jb 1b
-    pshufd xmm3, xmm2, 0xdd                 # high dwords of both lanes
-    movq rdx, xmm3
-    test rdx, rdx
-    jnz .Lsum_sse_end
-    pshufd xmm3, xmm1, 0xee
-    paddq xmm1, xmm3
-    movq rdx, xmm1
-    add rax, rdx
-    add rsi, 512
-    sub rcx, 64
-    cmp rcx, 64
-    jae 2b
-.Lsum_sse_end:
-
-.Lvs32_avx2:
-    cmp rcx, 16
-    jb .Lvs32_avx2_end
-    cmp rcx, 0x40000000
-    ja .Lvs32_avx2_end
-    mov rdx, rax
-    sar rdx, 62
-    inc rdx
-    cmp rdx, 1
-    ja .Lvs32_avx2_end
-.Lvs32_avx2_bss:
+# The i32 loops and checked i64/u64 sums share a cached feature flag.
+# The caller patches the first lea to cg_avx2_bss_off.
+.macro X64_CHECK_AVX2 fallback
     lea rdi, [rip + 0]                      # patched -> cg_avx2_bss_off
     cmp byte ptr [rdi], 2
     je 3f
     cmp byte ptr [rdi], 1
-    je .Lvs32_avx2_end
+    je \fallback
     # One-time CPUID + XGETBV probe (preserves rax, rbx, rcx, rdx, rsi, rdi)
     push rax
     push rbx
@@ -5206,8 +5156,150 @@ cg_emit_vec_sum64:
     pop rbx
     pop rax
     cmp byte ptr [rdi], 2
-    jne .Lvs32_avx2_end
-3:  vpxor ymm0, ymm0, ymm0
+    jne \fallback
+3:
+.endm
+
+.Lsum_header:
+    mov rcx, qword ptr [rax + 8]
+    mov rsi, qword ptr [rax]
+.Lsum_header_end:
+
+# Share one overflow trap at the call site. Each failing add branches
+# directly to the final jo/jc with its flags intact. A zero-length tail
+# exits via test, which clears OF and CF. Otherwise the final add sets them.
+.macro X64_SUM name, trap, bias
+.Lsum_\name:
+    xor eax, eax
+    cmp rcx, 127
+    ja 7f
+4:  cmp rcx, 4
+    jb 2f
+1:
+    .irp offset, 0, 8, 16, 24
+    add rax, qword ptr [rsi + \offset]
+    \trap 9f
+    .endr
+    add rsi, 32
+    sub rcx, 4
+    cmp rcx, 4
+    jae 1b
+2:  test ecx, ecx
+    jz 9f
+    # Enter the last one to three additions at the first remaining element.
+    lea rsi, [rsi + rcx * 8]
+    cmp ecx, 2
+    jb 6f
+    je 5f
+    add rax, qword ptr [rsi - 24]
+    \trap 9f
+5:  add rax, qword ptr [rsi - 16]
+    \trap 9f
+6:  add rax, qword ptr [rsi - 8]
+    jmp 9f
+7:  mov edx, \bias
+    .byte 0xe8
+.Lsum_call_\name:
+    .long 0
+    jmp 4b
+9:
+.endm
+    X64_SUM signed, jo, 0x80000000
+    X64_SUM unsigned, jc, 0
+.Lsum_end:
+
+# This helper requires a zero initial sum and at least 128 elements.
+# At most 2^30 inputs of 32 bits bound
+# every signed prefix to [-2^61, 2^61) and unsigned prefix to [0, 2^62).
+# Adding 2^31 maps signed 32-bit values to [0, 2^32). Unsigned uses 0.
+# On return rax holds the accepted sum and rsi/rcx the untouched suffix,
+# including the first unproven block. The caller checks that suffix in
+# order so overflow still points to the original source location.
+.Lsum_prefix:
+    cmp rcx, 0x40000000
+    jbe 1f
+    ret
+1:
+.Lsum_avx2_bss:
+    X64_CHECK_AVX2 .Lsum_sse
+    vmovd xmm0, edx
+    vpbroadcastq ymm0, xmm0
+    vpcmpeqd ymm5, ymm5, ymm5
+    vpsllq ymm5, ymm5, 32
+    vpxor ymm4, ymm4, ymm4
+2:  xor edi, edi
+    vpxor ymm1, ymm1, ymm1
+    vpxor ymm2, ymm2, ymm2
+1:
+    .irp offset, 0, 32, 64, 96
+    vmovdqu ymm3, ymmword ptr [rsi + rdi * 8 + \offset]
+    vpaddq ymm1, ymm1, ymm3
+    vpaddq ymm3, ymm3, ymm0
+    vpor ymm2, ymm2, ymm3
+    .endr
+    add edi, 16
+    cmp edi, 64
+    jb 1b
+    vptest ymm2, ymm5
+    jnz 3f
+    vpaddq ymm4, ymm4, ymm1
+    add rsi, 512
+    sub rcx, 64
+    cmp rcx, 64
+    jae 2b
+3:  vextracti128 xmm3, ymm4, 1
+    vpaddq xmm4, xmm4, xmm3
+    vpshufd xmm3, xmm4, 0xee
+    vpaddq xmm4, xmm4, xmm3
+    vmovq rax, xmm4
+    vzeroupper
+    ret
+
+.Lsum_sse:
+    movq xmm0, rdx
+    punpcklqdq xmm0, xmm0
+    pxor xmm4, xmm4
+2:  xor edi, edi
+    pxor xmm1, xmm1
+    pxor xmm2, xmm2
+1:
+    .irp offset, 0, 16, 32, 48
+    movdqu xmm3, xmmword ptr [rsi + rdi * 8 + \offset]
+    paddq xmm1, xmm3
+    paddq xmm3, xmm0
+    por xmm2, xmm3
+    .endr
+    add edi, 8
+    cmp edi, 64
+    jb 1b
+    pshufd xmm3, xmm2, 0xdd                 # high dwords of both lanes
+    movq rdx, xmm3
+    test rdx, rdx
+    jnz 3f
+    paddq xmm4, xmm1
+    add rsi, 512
+    sub rcx, 64
+    cmp rcx, 64
+    jae 2b
+3:  pshufd xmm3, xmm4, 0xee
+    paddq xmm4, xmm3
+    movq rax, xmm4
+    ret
+.Lsum_prefix_end:
+
+.Lvs32_avx2:
+    cmp rcx, 16
+    jb .Lvs32_avx2_end
+    cmp rcx, 0x40000000
+    ja .Lvs32_avx2_end
+    mov rdx, rax
+    sar rdx, 62
+    inc rdx
+    cmp rdx, 1
+    ja .Lvs32_avx2_end
+.Lvs32_avx2_bss:
+    X64_CHECK_AVX2 .Lvs32_avx2_end
+    vpxor ymm0, ymm0, ymm0
     vpxor ymm1, ymm1, ymm1
     vpxor ymm2, ymm2, ymm2
     vpxor ymm3, ymm3, ymm3
@@ -12634,6 +12726,27 @@ cg_emit_void_tail_call:
     pop rbp
     ret
 
+# Load a local vector directly into rsi (data) and rcx (length). Leave
+# the generated index in rax intact. Return 0 for a borrowed vector.
+cg_try_load_local_vec:
+    push r13
+    mov r13d, edi
+    call cg_var_type
+    test eax, VMETA_BYREF
+    jnz 8f
+    mov edi, r13d; call cg_get_var_loc
+    test eax, eax
+    jns 8f
+    mov r13d, eax
+    mov edi, 0x8B; mov esi, 1; lea edx, [r13 + 8]; call emit_frame_op
+    mov edi, 0x8B; mov esi, 6; mov edx, r13d; call emit_frame_op
+    mov eax, 1
+    pop r13
+    ret
+8:  xor eax, eax
+    pop r13
+    ret
+
 # cg_emit_vec_ptr_rsi(edi=var_id): emits code setting rsi = &vec (without clobbering rax/rcx/rdx)
 cg_emit_vec_ptr_rsi:
     push rbx
@@ -12865,6 +12978,17 @@ cg_emit_elem_addr:
     call emit_u32
     jmp .Lea_ret
 .Lea_vec:
+    test r13d, r13d
+    jz .Lea_vec_ref
+    mov edi, ebx; call cg_try_load_local_vec
+    test eax, eax
+    jz .Lea_vec_ref
+    mov edi, 0xC83948; call emit_u24        # cmp rax, rcx
+    push qword ptr [rip + g_code_len]
+    mov edi, 0xC28948; call emit_u24        # trap index in rdx, length in rcx
+    mov edi, 0x72; mov esi, TRAP_INDEX; pop rdx; call cg_emit_skip_trap_px
+    jmp .Lea_slice_lea
+.Lea_vec_ref:
     mov edi, ebx
     call cg_emit_vec_ptr_rsi                # rsi = &vec (rax = index preserved)
     test r13d, r13d
@@ -13247,6 +13371,22 @@ x86_64_codegen:
 .Lcg_emit_helpers:
     mov rbx, qword ptr [rip + g_used_helpers]
     lea r12, [rip + g_helper_offs]
+
+    bt qword ptr [rip + g_used_helpers2], SUM_PREFIX_BIT
+    jnc .Lcg_sum_done
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_SUM_PREFIX * 8], r13
+    lea rdi, [rip + .Lsum_prefix]; mov esi, .Lsum_avx2_bss - .Lsum_prefix; call emit_bytes
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne .Lcg_sum_sse
+    lea rdi, [rip + .Lsum_avx2_bss]; mov esi, .Lsum_sse - .Lsum_avx2_bss; call emit_bytes
+    call cg_get_avx2_bss_off
+    mov rdx, rax
+    lea edi, [r13 + .Lsum_avx2_bss - .Lsum_prefix + 3]
+    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+.Lcg_sum_sse:
+    lea rdi, [rip + .Lsum_sse]; mov esi, .Lsum_prefix_end - .Lsum_sse; call emit_bytes
+.Lcg_sum_done:
 
     cmp qword ptr [rip + g_target], TARGET_KERNEL
     je .Lcg_emit_helpers_kernel
@@ -23574,24 +23714,39 @@ X64_VEC_PUSH 1, byte, sil
     jmp .Lce_ret
 
 .Lcm_vec_sum:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     cmp qword ptr [rip + g_no_ovf_checks], 0
     jne .Lcm_vec_sum_wrap
+    # A local vector stores its length and data pointer in the frame.
+    # Other expressions need to evaluate the receiver exactly once.
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
+    jne .Lcm_sum_expr
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_try_load_local_vec
+    test eax, eax
+    jnz .Lcm_sum_loaded
+.Lcm_sum_expr:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    lea rdi, [rip + .Lsum_header]; mov esi, .Lsum_header_end - .Lsum_header; call emit_bytes
+.Lcm_sum_loaded:
     mov rdi, r12; call cg_set_loc
-    mov edi, 0xC68948; call emit_u24        # mov rsi, rax (&vec)
-    mov edi, 0xC031; call emit_u16          # xor eax, eax
-    lea rdi, [rip + .Lvs_init]; mov esi, .Lvs_add64 - .Lvs_init; call emit_bytes
-    lea rdi, [rip + .Lsum_sse]; mov esi, .Lsum_sse_bias - .Lsum_sse; call emit_bytes
-    xor edi, edi
+    mov rbx, qword ptr [rip + g_code_len]
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_U64
     je 1f
-    mov edi, 0x80000000
-1:  call emit_u32
-    lea rdi, [rip + .Lsum_sse_bias + 4]; mov esi, .Lsum_sse_end - .Lsum_sse_bias - 4; call emit_bytes
+    lea rdi, [rip + .Lsum_signed]; mov esi, .Lsum_unsigned - .Lsum_signed; call emit_bytes
+    lea edi, [rbx + .Lsum_call_signed - .Lsum_signed]
+    jmp 2f
+1:  lea rdi, [rip + .Lsum_unsigned]; mov esi, .Lsum_end - .Lsum_unsigned; call emit_bytes
+    lea edi, [rbx + .Lsum_call_unsigned - .Lsum_unsigned]
+2:  bts qword ptr [rip + g_used_helpers2], SUM_PREFIX_BIT
+    mov esi, PATCH_HELPER; mov edx, HELPER_SUM_PREFIX; xor ecx, ecx; call patch_add
     mov edi, dword ptr [r12 + NODE_OFF_AUX]
-    call cg_emit_vec_sum64
+    xor esi, esi
+    call cg_emit_arith_check
     jmp .Lce_ret
 .Lcm_vec_sum_wrap:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     # SSE2 can reassociate additions when arithmetic wraps.
     mov edi, 0xC78948; call emit_u24        # mov rdi, rax
     mov edi, 0xF631; call emit_u16          # xor esi, esi

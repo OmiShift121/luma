@@ -1,3 +1,7 @@
+function borrowedSum(values: Vec<i64>): i64 {
+    return values.sum();
+}
+
 function main() {
     let signed = Vec<i64>.new();
     let unsigned = Vec<u64>.new();
@@ -14,22 +18,29 @@ function main() {
     unsigned.push(i64.MAX as u64);
     assert(unsigned.sum() == u64.MAX);
 
-    // Signed and unsigned 32-bit limits at both sides of a block boundary.
+    // Check every length from a single element through several 64-value blocks.
     let balances = Vec<i64>.new();
     let counts = Vec<u64>.new();
     for (const i of 0..130) {
         balances.push(-2147483648);
+        assert(balances.sum() == -2147483648 - i);
         balances.push(2147483647);
+        assert(balances.sum() == -(i + 1));
         counts.push(4294967295);
-        if (i >= 62) {
-            assert(balances.sum() == -(i + 1));
-            assert(counts.sum() == ((i + 1) as u64) * 4294967295);
-        }
+        assert(counts.sum() == ((i + 1) as u64) * 4294967295);
     }
-    // A wide element makes the second block use ordered addition.
+    assert(borrowedSum(balances) == -130);
+    assert(balances.toReversed().sum() == -130);
+    // Two blocks sum to -64. The wide pair cancels, leaving the rest of the
+    // third block, one full block and four trailing elements to add in order.
+    balances[128] = i64.MAX;
+    balances[129] = -i64.MAX;
+    assert(balances.sum() == -129);
+
+    // These values exceed the signed and unsigned 32-bit limits by one.
     balances[65] = 2147483648;
     counts[64] = 4294967296;
-    assert(balances.sum() == -129);
+    assert(balances.sum() == -128);
     assert(counts.sum() == 558345748351);
 
     let xs = Vec<i64>.new();
@@ -44,6 +55,12 @@ function main() {
         for (const i of 0..ys.len()) { sum += ys[i] as i64; }
     }
     println(sum);
+    // The i32 loop reuses the CPU feature check from the earlier sums.
+    for (const n of 10..33) { ys.push((2 - n) as i32); }
+    let widened = 0;
+    for (const i of 0..ys.len()) { widened += ys[i] as i64; }
+    assert(widened == -462);
+
     let short = Vec<i64>.new();
     short.push(20);
     for (const i of 0..short.len()) { sum += xs[i]; }

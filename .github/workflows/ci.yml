@@ -68,6 +68,9 @@ jobs:
           python3 -B bench/compare/logs/report.py --luma ./build/luma --clang clang --rows 50000 --check
           python3 -B bench/compare/files/run.py --clang clang --sizes 32767 65536 --mib 1 --rounds 1 --json build/comparisons/files.json
           python3 bench/compare/render/run.py --luma ./build/luma -n 3 --json build/comparisons/render.json
+          if grep -qw avx2 /proc/cpuinfo; then
+            python3 -B bench/compare/sum/run.py --clang clang -n 2 --json build/comparisons/sums.json
+          fi
 
       - name: Save comparison samples for review
         uses: actions/upload-artifact@v4

@@ -1,0 +1,10 @@
+// expect-error: overflow_sum_short_u64.lm:9:
+// expect-release: integer overflow in function 'main'
+function main() {
+    let values = Vec<u64>.new();
+    values.push(1);
+    values.push(2);
+    values.push(3);
+    values.push(u64.MAX - 5);
+    println(values.sum());
+}

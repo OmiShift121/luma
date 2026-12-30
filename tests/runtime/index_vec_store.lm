@@ -1,0 +1,8 @@
+// expect-error: index out of bounds (index -1, length 2) at
+// expect-release: index out of bounds (index -1, length 2) in function 'main'
+function main() {
+    let values = Vec<i64>.new();
+    values.push(2);
+    values.push(3);
+    values[-1] = values.sum();
+}
