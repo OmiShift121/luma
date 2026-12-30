@@ -1,0 +1,15 @@
+extern "C" function clobber(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64;
+
+export "C" function pressure(base: i64, scale: i64, offset: i64, out: i64) {
+    unsafe {
+        let sum = 0;
+        for (const i of 0..32) {
+            let x = clobber(i, base, scale, offset, sum, i);
+            let y = clobber(x, offset, scale, base, i, sum);
+            if (y < x) { y += 9; }
+            x += scale;
+            sum += x + y;
+            memWrite(out + i*8, sum);
+        }
+    }
+}

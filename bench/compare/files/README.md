@@ -15,7 +15,7 @@ selects operations.
 
 ## What is timed
 
-Both programs run single-threaded. The harness builds Luma with `--release --single-core`
+Each program runs single-threaded. By default the harness builds Luma with `--release --single-core`
 and Rust with `-C opt-level=3 -C target-cpu=native`. It generates
 the input once, runs one warmup per case, and shuffles the order of the
 programs each round. Each child signals readiness after setup. The clock
@@ -38,7 +38,7 @@ targets 32 MiB, capped at 16,384 reads, 1,024 overwrites or 256 creations.
 | `write-bytes` | `fs.writeBytes` alternating the first byte | The same two Rust write strategies |
 | `create-bytes` | `fs.writeBytes` to distinct, absent paths | `fs::write` to the same absent paths |
 
-The reported ratio uses the **fastest Rust median** for that row. A ratio above
+The ratio divides the fastest competing median by the best Luma median. A ratio above
 1 means Luma took less time. Same-size writes start with an existing file.
 Rust's `fs::write` truncates it on each open; the in-place control and Linux
 x86_64 Luma keep the allocation. The difference can dominate on some filesystems.
@@ -48,6 +48,73 @@ UTF-8; Luma scans for the first NUL. The harness skips text cases beyond
 `fs.readFile`'s 65,280-byte limit. Binary fixtures include arbitrary bytes.
 These tests use the OS page cache and do not call `fsync`. They do not
 measure cold storage latency or crash durability.
+
+## Matched C and Rust builds
+
+On Linux, add `--matched` for a POSIX C build with `$CC` (default GCC).
+Add `--clang clang` to test both C compilers. The comparison uses
+`-O3` and Rust `-C opt-level=3`. The optional `--tuned` flag adds native
+CPU and native LTO builds. With `--pgo` each compiler also trains a
+native LTO build on a different seed using 16,381-byte files. This needs
+a compatible `llvm-profdata` and support for linking with LTO. Luma keeps
+its release checks. The JSON output includes build flags and samples.
+
+```sh
+for seed in 173 5827; do
+  TMPDIR=/tmp python3 bench/compare/files/run.py --cpu 10 --seed "$seed" \
+    --clang clang --pgo --sizes 32768 --mib 2 --rounds 40 --json "files-$seed.json"
+done
+```
+
+The C program uses a reusable buffer aligned to 64 bytes. It tries both
+truncation and in-place updates for existing files. Rust also tries
+aligned reads. For the ASCII tests, all three languages get a byte
+buffer with space for one extra byte. Luma uses `fs.readBytes` for
+this control. The C and Rust controls use a single read when the first
+call returns the expected length. Luma checks for EOF again.
+These byte operations skip the UTF-8 validation in Rust's string APIs.
+They apply to the generated ASCII files. Use the string results when
+the caller needs a string.
+
+### Warm 32 KiB files
+
+These are median µs per operation on an AMD Ryzen 9 5950X, CPU 10,
+Linux 7.4.0, tmpfs. Each of the 40 [recorded rounds](samples.csv)
+contains 64 operations per variant. The CSV stores nanoseconds per batch.
+Luma 0.10.12 at `a23d9f0` ran alongside GCC 16.2.0, Clang 23.1.7 and
+Rust 1.100.1. The table shows the fastest median per toolchain and
+lists Luma's extra byte-buffer variant separately. The two text rows
+repeat the same byte-buffer controls. Only the Luma string code changes.
+
+The last column pairs the best Luma variant with the fastest alternative.
+Both choices use the overall median and stay fixed across rounds.
+It reports the median percentage change in time with a 95% bootstrap
+interval from 10,000 paired resamples. Negative means less time for
+Luma. The intervals describe these runs and exclude uncertainty in
+choosing a build.
+
+| Seed | Operation | Luma | Luma buffer | GCC | Clang | Rust | Fastest alternative | Paired change in Luma time (95% interval) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 173 | read-text | 4.559 | 4.044 | 4.032 | 4.028 | 3.779 | Rust-lto-pgo-aligned | +6.66% (+5.92, +7.94) |
+| 173 | read-helper-text | 4.506 | 3.979 | 3.957 | 3.943 | 3.716 | Rust-lto-pgo-aligned | +7.23% (+6.74, +8.06) |
+| 173 | read-bytes | 3.613 | — | 3.741 | 3.755 | 3.665 | Rust-lto-pgo-aligned | -1.90% (-2.44, -1.30) |
+| 173 | write-text | 4.808 | — | 4.955 | 4.944 | 4.991 | Clang-native-in-place | -3.02% (-3.70, -2.34) |
+| 173 | write-bytes | 4.774 | — | 4.923 | 4.929 | 4.906 | Rust-lto-pgo-in-place | -2.74% (-3.98, -1.32) |
+| 173 | create-bytes | 14.129 | — | 14.087 | 13.980 | 14.291 | Clang-lto-pgo | +1.06% (+0.36, +5.70) |
+| 5827 | read-text | 4.543 | 4.038 | 4.018 | 4.022 | 3.750 | Rust-lto-pgo-aligned | +7.43% (+6.49, +8.11) |
+| 5827 | read-helper-text | 4.513 | 4.024 | 3.964 | 3.966 | 3.738 | Rust-lto-pgo-aligned | +8.09% (+6.74, +8.71) |
+| 5827 | read-bytes | 3.645 | — | 3.781 | 3.786 | 3.691 | Rust-lto-pgo | -1.06% (-1.94, -0.69) |
+| 5827 | write-text | 4.837 | — | 4.973 | 4.979 | 4.972 | Rust-lto-pgo-in-place | -2.97% (-3.66, -2.29) |
+| 5827 | write-bytes | 4.862 | — | 4.964 | 4.970 | 4.975 | C-lto-pgo-in-place | -3.05% (-3.93, -1.83) |
+| 5827 | create-bytes | 14.111 | — | 14.066 | 13.972 | 14.320 | Clang-lto-pgo | +0.44% (+0.01, +3.71) |
+
+Luma took about 1–2% less time on binary reads and 3% less on same-size
+overwrites. Rust led both ASCII read tests. Clang led file creation by a
+small margin. The first C run used an ordinary allocation that landed
+16 bytes into a page. An isolated repeat took about 11 µs per binary
+read at that offset and 3.4 µs with a 64-byte boundary. The table uses
+the aligned implementation throughout. The filesystem, allocator and
+hardware all matter for this comparison.
 
 ## Passing text to a helper
 

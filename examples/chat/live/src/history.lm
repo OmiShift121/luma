@@ -1,0 +1,63 @@
+// A record owns its serialized frame and, for a newly posted message,
+// its ID. The author is a connection number assigned by this server.
+// Restored rows and temporary-room lines have no edit rights.
+extern "C" function g_malloc0(size: i64): ptr;
+extern "C" function g_free(data: ptr);
+extern "C" function g_bytes_new(text: str, size: i64): ptr;
+extern "C" function g_bytes_unref(bytes: ptr);
+extern "C" function g_bytes_get_data(bytes: ptr, size: ptr): str;
+extern "C" function g_queue_free(q: ptr);
+extern "C" function g_queue_push_tail(q: ptr, record: ptr);
+extern "C" function g_queue_get_length(q: ptr): u32;
+extern "C" function g_queue_peek_nth(q: ptr, index: u32): ptr;
+extern "C" function g_queue_pop_head(q: ptr): ptr;
+
+unsafe function drop(record: ptr) {
+    g_bytes_unref(memRead(record));
+    if (memRead(record + 8) != 0) { g_bytes_unref(memRead(record + 8)); }
+    g_free(record);
+}
+
+export unsafe function append(queue: ptr, limit: i64, frame: str, id: str, author: i64, seq: i64) {
+    const record = g_malloc0(32);
+    memWrite(record, g_bytes_new(frame, frame.len() + 1));
+    if (author != 0) {
+        memWrite(record + 8, g_bytes_new(id, id.len() + 1));
+        memWrite(record + 16, author);
+        memWrite(record + 24, seq);
+    }
+    g_queue_push_tail(queue, record);
+    if (g_queue_get_length(queue) > limit) { drop(g_queue_pop_head(queue)); }
+}
+
+export unsafe function frameAt(queue: ptr, i: i64): str {
+    return g_bytes_get_data(memRead(g_queue_peek_nth(queue, i as u32)), 0);
+}
+
+export unsafe function owned(queue: ptr, author: i64, id: str): ptr {
+    if (author == 0) { return 0; }
+    let i = g_queue_get_length(queue) as i64;
+    while (i > 0) {
+        i -= 1;
+        const record = g_queue_peek_nth(queue, i as u32);
+        if (memRead(record + 16) == author && g_bytes_get_data(memRead(record + 8), 0) == id) {
+            return record;
+        }
+    }
+    return 0;
+}
+
+export unsafe function number(record: ptr): i64 {
+    return memRead(record + 24);
+}
+
+export unsafe function replace(record: ptr, frame: str, deleted: bool) {
+    g_bytes_unref(memRead(record));
+    memWrite(record, g_bytes_new(frame, frame.len() + 1));
+    if (deleted) { memWrite(record + 16, 0); }
+}
+
+export unsafe function release(queue: ptr) {
+    while (g_queue_get_length(queue) != 0) { drop(g_queue_pop_head(queue)); }
+    g_queue_free(queue);
+}

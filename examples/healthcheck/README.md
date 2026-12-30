@@ -61,11 +61,15 @@ executable after the header check.
 
 | OS | x86-64 directory | ARM64 directory | How to test the one-shot command |
 | --- | --- | --- | --- |
-| Linux | `linux-x86_64` | `linux-arm64` | Linux host and QEMU user mode |
-| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 runner. ARM64 gets a header check only. |
+| Linux | `linux-x86_64` | `linux-arm64` | Linux hosts and QEMU user mode |
+| Windows | `windows-x86_64` | `windows-arm64` | Windows x64 and ARM64 runners. |
 | macOS | `macos-x86_64` | `macos-arm64` | Apple Silicon runner with Rosetta for x86-64 |
 
-The build script checks headers without executing the programs. Run
+The build script checks headers without executing the programs.
+The [ARM64 workflow](../../.github/workflows/arm64.yml) unpacks the
+two release archives on separate hosts and runs the one-shot checks.
+You can repeat them with `python tests/integration.py --binary PATH`
+from this directory. Run
 `python3 tests/integration.py --luma /path/to/luma` on a target host to
 test one-shot checks in four build modes. The continuous watcher and
 HTTP example are tested on Linux. The optional SQLite sampler has its
@@ -138,7 +142,8 @@ cancel a pending wait and exit with code 0. Remove it before restarting.
   includes config loading and the shared heartbeat window. Late probes get
   `deadline_exceeded`. The stop file is checked at most 50 ms apart during
   sleeps. Both limits are cooperative. A blocked filesystem call or a full
-  stdout pipe can still stall the process.
+  stdout pipe can still stall the process. Use the [systemd user service](#install-as-a-user-service)
+  for a separate shutdown deadline.
 - Write a new config to a sibling file, validate it with `--check`, then
   rename it over the current one. The watcher checks the file at each start.
   A missing or invalid replacement produces an error line followed by the
@@ -220,10 +225,19 @@ journalctl --user -u healthcheck.service -f
 ```
 
 Use `systemctl --user stop healthcheck.service` to request shutdown.
-The unit allows five seconds to stop. The user manager controls when the
-service runs, so logging out can stop it. Keep the previous executable and
-configuration together when upgrading. Stop the service, replace both
-files, validate the config and start it again. Restore the pair to roll back.
+The unit creates the stop file and waits up to ten 50 ms intervals. If a
+file open or log write is still blocked, systemd then sends SIGTERM. The
+unit sets `TimeoutStopSec=5s` as a fallback. A kernel task stuck in
+uninterruptible I/O can still take longer to exit. A forced stop can leave
+a partial log line. Readers see only summaries published by atomic rename.
+The user manager controls when the service runs, so logging out can stop it.
+
+Stage the new executable and config together. Run the new executable with
+`--check` against the staged config before stopping the service. Keep a copy
+of the previous pair. After replacing both files, restart the watcher and
+check for a fresh, healthy report. A valid config can still refer to an
+unhealthy service. If the new release fails, stop it, restore both files
+and start the previous version. Verify a fresh report again.
 
 The watcher publishes to `%t/luma-healthcheck` under the user runtime directory.
 You can add either companion service independently. For the HTTP reader, run
@@ -298,6 +312,23 @@ single-core execution inside a temporary directory. Add
 `--target linux-arm64 --runner qemu-aarch64` to exercise the ARM64 build.
 The Linux watch test checks reloads, cancellation, deadlines, resident memory and open file counts. It also runs under QEMU when `qemu-aarch64` is installed.
 
+The watch test also runs [service lifecycle tests](tests/service.py).
+They block a write to a full log pipe and use a Linux write lease to
+stall a file open. The latter test prints a skip on filesystems without
+leases. The default test runs the unit's stop command and sends SIGTERM
+itself. To test with a real user manager, run the following from the repo
+root. This creates disposable user units without installing the example.
+
+```sh
+python3 examples/healthcheck/tests/service.py build/luma --systemd
+```
+
+The upgrade test stages two executable/config pairs in a temporary
+directory. It rejects malformed config, checks a valid but unhealthy
+deployment and restores the previous release. The default builds use
+debug and release mode. Add `--previous /path/to/older/luma` to test
+release builds from two compiler versions.
+
 The endpoint test covers partial requests, a disconnected client, stale
 data, a stalled worker and log rotation. The following tests require
 [SQLite development files](history/) and Linux x86-64. The first fetches
@@ -309,3 +340,31 @@ timeout 120s python3 examples/healthcheck/tests/history.py build/luma
 (cd examples/healthcheck/history && luma install --locked && luma build --release)
 python3 examples/healthcheck/tests/full_disk.py examples/healthcheck/history/build/release/health-history
 ```
+
+## Run a load test on Linux
+
+The [soak test](tests/soak.py) starts a watcher and an HTTP reader on an
+ephemeral loopback port. Try a short run before leaving it running for
+24 hours. From the repo root, run
+
+```sh
+python3 examples/healthcheck/tests/soak.py build/luma --seconds 10 --restart 5
+python3 examples/healthcheck/tests/soak.py build/luma --seconds 86400 > healthcheck.jsonl
+python3 examples/healthcheck/tests/soak_report.py healthcheck.jsonl --seconds 86400 > report.md
+```
+
+The [reporter](tests/soak_report.py) checks the final record, active
+duration, restart sequence and request counts before printing a report.
+It shows the median and worst window p99. An exact p99 for the whole run
+cannot be reconstructed from per-window percentiles.
+
+Add `--target linux-arm64` to the load command to run both binaries under `qemu-aarch64`.
+The default load is ten requests per second with a fresh connection
+every ten requests. Both services restart hourly. Each one-minute record
+includes throughput, the 99th percentile of request latency (including
+connection setup), and resident memory and file descriptor counts at the
+start and end of the window. Under QEMU the process counts include the
+emulator. The driver retains only one window of samples. A bad response,
+stale report or unexpected exit fails the run. Look for `"complete": true`
+in the final record before reporting a complete run. The 24 hours exclude
+restart time.

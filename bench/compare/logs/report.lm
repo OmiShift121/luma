@@ -1,0 +1,66 @@
+// Summarize rotated status,bytes,elapsed_us access logs.
+import * as fs from "fs";
+import * as os from "os";
+
+function main() {
+    let data: u8[65535] = [0; 65535];
+    let requests = 0;
+    let errors = 0;
+    let bytes = 0;
+    let slow = 0;
+    let peak = 0;
+    let invalid = 0;
+    for (const arg of 1..os.argc()) {
+        const size = fs.readBytes(os.argStr(arg), data);
+        if (size < 0 || size == data.len()) {
+            println("input error");
+            os.exit(2);
+        }
+        let end = size;
+        if (end > 0 && data[end - 1] != 10) {
+            data[end] = 10;
+            end += 1;
+        }
+
+        // Fields 0, 1 and 2 are status, bytes and elapsed time.
+        // Stay in field 3 after a malformed byte until the next newline.
+        let field = 0;
+        let digits = 0;
+        let number = 0;
+        let status = 0;
+        let length = 0;
+        for (const i of 0..end) {
+            const c = data[i] as i64;
+            if (c >= 48 && c <= 57 && digits < 9) {
+                number = number * 10 + c - 48;
+                digits += 1;
+                continue;
+            }
+            if (c == 44 && field == 0 && digits == 3 && number >= 100 && number < 600) {
+                status = number;
+                field = 1;
+            } else if (c == 44 && field == 1 && digits > 0) {
+                length = number;
+                field = 2;
+            } else if (c == 10) {
+                if (field == 2 && digits > 0) {
+                    requests += 1;
+                    if (status >= 500) { errors += 1; }
+                    bytes += length;
+                    if (number > 500000) { slow += 1; }
+                    if (number > peak) { peak = number; }
+                } else {
+                    invalid += 1;
+                }
+                field = 0;
+            } else if (c == 13 && i + 1 < size && data[i + 1] == 10) {
+                continue;
+            } else {
+                field = 3;
+            }
+            number = 0;
+            digits = 0;
+        }
+    }
+    println(`requests=${requests} errors=${errors} bytes=${bytes} slow=${slow} peak_us=${peak} invalid=${invalid}`);
+}

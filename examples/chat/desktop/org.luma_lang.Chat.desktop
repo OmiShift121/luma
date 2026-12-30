@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Luma Chat
+Comment=Join a local chat server on port 9141
+Exec=luma-chat-live client 9141
+TryExec=luma-chat-live
+Icon=internet-chat
+Terminal=false
+Categories=Network;Chat;

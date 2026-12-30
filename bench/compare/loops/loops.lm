@@ -1,0 +1,72 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function nested(seed: i64): i64 {
+    let total = 0;
+    for (const row of 0..1024) {
+        for (const col of 0..1024) {
+            total += ((row ^ col) * (row + seed) + col) & 65535;
+        }
+    }
+    return total;
+}
+
+function math(seed: i64): i64 {
+    let total = 0;
+    for (const i of 1..100001) {
+        let a = i + seed;
+        let b = i * 3 + 7;
+        while (b != 0) {
+            const r = a % b;
+            a = b;
+            b = r;
+        }
+        total += a;
+    }
+    return total;
+}
+
+function forward(text: str, seed: i64): i64 {
+    let value = seed;
+    for (const pass of 0..32) {
+        for (const i of 0..text.len()) {
+            let c = text[i] as i64;
+            if (c >= 65 && c <= 90) { c += 32; }
+            value = (value * 31 + c) & 16777215;
+        }
+    }
+    return value;
+}
+
+function reverse(text: str, seed: i64): i64 {
+    let value = seed;
+    for (const pass of 0..32) {
+        for (const i of 0..text.len()) {
+            let c = text[i] as i64;
+            if (c <= 90 && c >= 65) { c += 32; }
+            value = (value * 31 + c) & 16777215;
+        }
+    }
+    return value;
+}
+
+function readSeed(): i64 {
+    try { return i64.parse(os.argStr(2))?; }
+    catch (e) { panic(e); }
+    return 0;
+}
+
+function main() {
+    const op = os.argStr(1);
+    try {
+        const seed = readSeed();
+        const input = fs.readFile("input")?;
+        println("ready");
+        assert((fs.readLine() ?? "") == "go");
+        if (op == "nested") { println(nested(seed)); }
+        else if (op == "math") { println(math(seed)); }
+        else if (op == "forward") { println(forward(input, seed)); }
+        else if (op == "reverse") { println(reverse(input, seed)); }
+        else { panic("unknown case"); }
+    } catch (e) { panic("cannot read input"); }
+}

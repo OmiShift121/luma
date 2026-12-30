@@ -4,7 +4,28 @@
 
 Luma cannot import a C header. Match each exported symbol’s argument and return types in an external declaration. For a macro or a `static inline` function, include the header in a C file and expose a wrapper with an external symbol. Keep calls inside `unsafe` and check pointer lifetimes and ownership against the native API.
 
+The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations. Review its output before calling native code.
+
 On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma.mindhas403.dev/learn/libraries/).
+
+## Who releases a native buffer?
+
+Agree on the owner before passing an address across the C ABI. The compiler
+does not infer the lifetime of a foreign pointer or the allocator behind it.
+
+| Where the data comes from | What the caller does |
+| --- | --- |
+| A Luma local, array or string | Pass a borrowed address and length only for the duration of the call. The native side must copy data it keeps. |
+| A C function that allocates a buffer | Copy the bytes into owned storage if needed, then call the release function specified by that library exactly once, including on parse errors. |
+| A Rust library returning an owned buffer | Have the library export a C ABI release function. Use that function with the original pointer and metadata. Never guess the capacity or allocator. |
+| A view into a database row or GLib message | Copy needed bytes before advancing, clearing the result or leaving the callback. Release the owner according to the library contract. |
+| Data retained by a worker | Give the worker an owned copy or a documented shared reference. Join it or wait for its completion callback before releasing the last owner. |
+
+Check for failure before reading an out-parameter. Verify lengths before
+indexing and use a byte buffer for data containing NUL. Keep cleanup in a
+wrapper around the fallible operation so an early return cannot skip it.
+The [chat writer](../../../examples/chat/live/src/writer.lm) copies data
+into reference-counted GLib buffers and frees each reference on completion.
 
 ## Windows x64
 

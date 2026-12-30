@@ -8,6 +8,12 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
+# Sema-only fields in the unused tail of each 64-byte variable slot.
+# Immutable aliases point directly to the constructor's slot in g_vars.
+.equ SEM_SYNC_FREED, 44   # u32
+.equ SEM_SYNC_OWNER, 48   # pointer, or 0 for an untracked i64
+.equ SEM_SYNC_NEXT,  56   # next owner freed in this lexical block
+
 SEC_BSS
 .p2align 3
 s_cur_ret_type:  .quad 0
@@ -665,6 +671,8 @@ add_var:
     mov dword ptr [rdx + VAR_OFF_USE_TOK], -1
     pop rcx
     mov dword ptr [rdx + VAR_OFF_ID], ecx
+    mov dword ptr [rdx + SEM_SYNC_FREED], 0
+    mov qword ptr [rdx + SEM_SYNC_OWNER], 0
 
     # Record the type for codegen layout; slices also reserve a hidden length variable
     mov r8, qword ptr [rip + g_var_meta]
@@ -1306,6 +1314,68 @@ sema_check_extern:
     add rsp, 8
     ret
 
+# Resolve an immutable alias by its unique ID, even if the name is shadowed.
+# rdi = expression node, rax = constructor slot or 0.
+sema_sync_owner:
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IDENT
+    jne .Lsync_no_owner
+    mov edx, dword ptr [rdi + NODE_OFF_SYM]
+    mov rcx, qword ptr [rip + g_var_count]
+.Lsync_lookup:
+    dec rcx
+    js .Lsync_no_owner
+    mov rax, rcx
+    shl rax, VAR_SHIFT
+    add rax, qword ptr [rip + g_vars]
+    cmp dword ptr [rax + VAR_OFF_ID], edx
+    jne .Lsync_lookup
+    mov rax, qword ptr [rax + SEM_SYNC_OWNER]
+    ret
+.Lsync_no_owner:
+    xor eax, eax
+    ret
+
+# rax = new variable slot, r12 = declaration. Mutable bindings, computed
+# values and arguments are plain integers with unknown provenance.
+sema_sync_bind:
+    test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT
+    jnz .Lsync_bound
+    cmp dword ptr [rax + VAR_OFF_TYPE], TY_I64
+    jne .Lsync_bound
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lsync_bound
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
+    jne .Lsync_alias
+    mov edx, dword ptr [rdi + NODE_OFF_SYM]
+    cmp edx, BUILTIN_SYNC_ATOMIC_NEW
+    je .Lsync_new
+    cmp edx, BUILTIN_SYNC_MUTEX_NEW
+    je .Lsync_new
+    cmp edx, BUILTIN_SYNC_CHAN_NEW
+    jne .Lsync_bound
+.Lsync_new:
+    mov qword ptr [rax + SEM_SYNC_OWNER], rax
+.Lsync_bound:
+    ret
+.Lsync_alias:
+    push rax
+    call sema_sync_owner
+    pop rcx
+    mov qword ptr [rcx + SEM_SYNC_OWNER], rax
+    ret
+
+# A sync operation consumes its first argument as the handle.
+sema_sync_arg:
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lsync_no_owner
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    jmp sema_sync_owner
+
 # sema_block(rdi=block_node_idx)
 sema_block:
     push rbp
@@ -1325,6 +1395,7 @@ sema_block:
     # Save scope, var_count, and null-narrowing stack depth
     mov r13, qword ptr [rip + g_var_count]
     push qword ptr [rip + s_narrow_cnt]
+    push 0                         # owners freed in this block
     inc qword ptr [rip + g_scope_depth]
 
     # Track unsafe block entry
@@ -1345,9 +1416,48 @@ sema_block:
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
+
+    # Only a standalone free definitely executes on the path to the next
+    # statement. Closing a channel leaves its queued values readable.
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT
+    jne .Lsb_loop
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lsb_loop
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
+    jne .Lsb_loop
+    mov edx, dword ptr [rdi + NODE_OFF_SYM]
+    cmp edx, BUILTIN_SYNC_ATOMIC_FREE
+    je .Lsb_free
+    cmp edx, BUILTIN_SYNC_MUTEX_FREE
+    je .Lsb_free
+    cmp edx, BUILTIN_SYNC_CHAN_FREE
+    jne .Lsb_loop
+.Lsb_free:
+    call sema_sync_arg
+    test rax, rax
+    jz .Lsb_loop
+    cmp dword ptr [rax + SEM_SYNC_FREED], 0
+    jne .Lsb_loop                  # already diagnosed, never link twice
+    mov dword ptr [rax + SEM_SYNC_FREED], 1
+    mov rdx, qword ptr [rsp]
+    mov qword ptr [rax + SEM_SYNC_NEXT], rdx
+    mov qword ptr [rsp], rax
     jmp .Lsb_loop
 
 .Lsb_exit:
+    # A release inside a branch cannot establish the lifetime on another
+    # branch. Preserve any releases inherited from the enclosing scope.
+    pop rcx
+.Lsb_restore:
+    test rcx, rcx
+    jz .Lsb_restore_done
+    mov dword ptr [rcx + SEM_SYNC_FREED], 0
+    mov rcx, qword ptr [rcx + SEM_SYNC_NEXT]
+    jmp .Lsb_restore
+.Lsb_restore_done:
     test r14d, r14d
     jz .Lsb_pop_scope
     dec qword ptr [rip + s_in_unsafe]
@@ -1546,6 +1656,7 @@ sema_stmt:
     mov dword ptr [r12 + NODE_OFF_SYM], ecx # store unique per-function var_id
     mov ecx, dword ptr [rax + VAR_OFF_STACKOFF]
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
+    call sema_sync_bind
     jmp .Lss_ret
 
 .Lss_assign:
@@ -5692,6 +5803,33 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lsbn_i64_3
     cmp ebx, BUILTIN_NET_EPOLL_DEL;    je .Lsbn_i64_2
     cmp ebx, BUILTIN_NET_EPOLL_WAIT;   je .Lsbn_epoll_wait
+    # Only handle operations dereference the first argument. Constructors
+    # take ordinary integers and join takes a worker ID.
+    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD
+    jb .Lsync_dispatch
+    cmp ebx, BUILTIN_SYNC_CHAN_FREE
+    ja .Lsync_dispatch
+    cmp ebx, BUILTIN_SYNC_MUTEX_NEW
+    je .Lsync_dispatch
+    cmp ebx, BUILTIN_SYNC_CHAN_NEW
+    je .Lsync_dispatch
+    mov rdi, r12
+    call sema_sync_arg
+    test rax, rax
+    jz .Lsync_dispatch
+    cmp dword ptr [rax + SEM_SYNC_FREED], 0
+    je .Lsync_dispatch
+    mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]
+    inc r9d
+    mov edi, dword ptr [rdi + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_sync_lifetime_code]
+    lea rdx, [rip + .Le_sync_lifetime_title]
+    lea rcx, [rip + .Le_sync_lifetime_cause]
+    lea r8, [rip + .Le_sync_lifetime_help]
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+.Lsync_dispatch:
     cmp ebx, BUILTIN_SYNC_JOIN;        je .Lsbs_i64_1
     cmp ebx, BUILTIN_SYNC_ATOMIC_NEW;  je .Lsbs_i64_1
     cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD; je .Lsbs_i64_1
@@ -11891,6 +12029,11 @@ SEC_RODATA
 .Le_unsafe_var_help: .asciz "access this binding inside 'unsafe { ... }', or re-declare it as a safe 'const' or 'let' binding"
 .Le_unsafe_fn_title: .asciz "memory safety violation: calling 'unsafe function' outside unsafe block"
 .Le_unsafe_fn_cause: .asciz "functions marked 'unsafe function' uphold manual safety invariants that the compiler cannot verify"
+
+.Le_sync_lifetime_code:  .asciz "E0204"
+.Le_sync_lifetime_title: .asciz "this sync handle was already freed"
+.Le_sync_lifetime_cause: .asciz "freeing a handle invalidates every alias of that handle"
+.Le_sync_lifetime_help:  .asciz "free the handle once, after its last use"
 
 .Le_immut_code:      .asciz "E0201"
 .Le_immut_title:     .asciz "cannot assign to immutable binding"

@@ -2,20 +2,22 @@
 import * as ws from "websocket";
 import * as wire from "./messages";
 import * as store from "./store";
+import * as writer from "./writer";
+import * as outgoing from "./outgoing";
+import * as records from "./history";
 
 extern "C" function g_bytes_new(text: str, size: i64): ptr;
-extern "C" function g_bytes_get_data(bytes: ptr, size: ptr): str;
 extern "C" function g_bytes_unref(bytes: ptr);
-extern "C" function g_strdup(text: str): str;
+extern "C" function g_object_get_data(obj: ptr, key: str): ptr;
+extern "C" function g_object_set_data(obj: ptr, key: str, data: ptr);
 
 extern "C" function g_queue_new(): ptr;
 extern "C" function g_queue_free(q: ptr);
-extern "C" function g_queue_push_tail(q: ptr, text: str);
+extern "C" function g_queue_push_tail(q: ptr, job: ptr);
+extern "C" function g_queue_peek_head(q: ptr): ptr;
+extern "C" function g_queue_pop_head(q: ptr): ptr;
+extern "C" function g_main_context_iteration(context: ptr, block: i32): i32;
 extern "C" function g_queue_get_length(q: ptr): u32;
-extern "C" function g_queue_peek_nth(q: ptr, index: u32): str;
-extern "C" function g_queue_pop_head(q: ptr): str;
-extern "C" function g_strconcat(prefix: str, gap: str, text: str, end: ptr): str;
-extern "C" function g_free(text: str);
 
 function nickname(slot: i64): str {
     const names = ["Fern", "Sky", "Plum", "Reed", "Mint", "Ray", "Oak", "Lily"];
@@ -34,44 +36,154 @@ export "C" function leaveRoom(peer: ptr, room: ptr) {
         const slot = peerSlot(room, peer);
         if (slot >= 0) {
             memWrite(room + 8 * slot, 0);
+            outgoing.detach(peer);
             ws.release(peer);
         }
     }
 }
 
-// The queue owns each GLib string until eviction.
-unsafe function remember(room: ptr, line: str) {
-    const history = memRead(room + 64);
-    g_queue_push_tail(history, line);
-    if (g_queue_get_length(history) > 100) { g_free(g_queue_pop_head(history)); }
+function capacity(path: str, keep: i64): i64 {
+    if (path == "") { return 100; }
+    if (keep > 0 && keep < 1000) { return keep; }
+    return 1000;
 }
 
-unsafe function publish(room: ptr, line: str) {
-    remember(room, line);
+unsafe function publish(room: ptr, line: str, id: str, author: i64, seq: i64) {
+    records.append(memRead(room + 64), memRead(room + 96), line, id, author, seq);
     for (const i of 0..8) {
         const target = memRead(room + 8 * i);
-        if (target != 0) { ws.sendText(target, line); }
+        if (target != 0) {
+            // A browsing peer's cursor is a distance from the tail. Advance
+            // it with every append so the next older page never repeats a row.
+            const cursor = room + 104 + 8 * i;
+            const depth = memRead(cursor);
+            if (depth > 0 && depth < 1000) { memWrite(cursor, depth + 1); }
+            outgoing.send(target, line);
+        }
+    }
+}
+
+// GLib serializes callbacks. These frames stay together even when another
+// peer posts while the requesting window is reading earlier messages.
+unsafe function page(peer: ptr, room: ptr, slot: i64, mode: str) {
+    const history = memRead(room + 64);
+    const count = g_queue_get_length(history) as i64;
+    const cursor = room + 104 + 8 * slot;
+    let end = count;
+    if (mode == "older") {
+        let skip = memRead(cursor);
+        if (skip == 0) { skip = 100; }
+        if (skip >= count) {
+            outgoing.send(peer, "{\"type\":\"oldest\"}");
+            return;
+        }
+        end -= skip;
+        outgoing.send(peer, "{\"type\":\"older\"}");
+    } else {
+        memWrite(cursor, 0);
+        if (mode == "latest") { outgoing.send(peer, "{\"type\":\"latest\"}"); }
+    }
+    let start = end - 100;
+    if (start < 0) { start = 0; }
+    if (mode == "older") { memWrite(cursor, count - start); }
+    for (const i of start..end) {
+        outgoing.send(peer, records.frameAt(history, i));
+    }
+    if (mode != "join") {
+        if (start == 0) { outgoing.send(peer, "{\"type\":\"oldest\"}"); }
+        else { outgoing.send(peer, "{\"type\":\"done\"}"); }
+    }
+}
+
+unsafe function applyWrite(chunk: ptr, room: ptr, job: ptr, seq: i64) {
+    const peer = writer.peer(job);
+    const author = g_object_get_data(peer, "author");
+    const id = writer.id(job);
+    const seat = writer.seat(job);
+    const text = writer.text(job);
+    if (!writer.revision(job)) {
+        if (seq > memRead(room + 80)) {
+            publish(room, wire.message(chunk, seq, id, seat, text), id, author, seq);
+            memWrite(room + 80, seq);
+        }
+        outgoing.send(peer, wire.receipt(chunk, id, seq));
+        return;
+    }
+    const record = records.owned(memRead(room + 64), author, id);
+    const deleting = text == "";
+    let kind = "edited";
+    if (deleting) { kind = "deleted"; }
+    records.replace(record, wire.message(chunk, seq, id, seat, text), deleting);
+    const notice = wire.event(chunk, kind, seq, id, seat, text);
+    for (const i of 0..8) {
+        const target = memRead(room + 8 * i);
+        if (target != 0) { outgoing.send(target, notice); }
+    }
+}
+
+// Only the queue head may write. Check ownership here so a queued edit
+// sees earlier inserts, evictions and deletions from the same burst.
+unsafe function startNext(room: ptr) {
+    const queue = memRead(room + 176);
+    while (g_queue_get_length(queue) != 0) {
+        const job = g_queue_peek_head(queue);
+        const peer = writer.peer(job);
+        if (ws.isOpen(peer)) {
+            let seq = 0;
+            if (writer.revision(job)) {
+                const record = records.owned(memRead(room + 64), g_object_get_data(peer, "author"), writer.id(job));
+                if (record == 0) {
+                    outgoing.send(peer, "{\"type\":\"denied\"}");
+                    writer.release(g_queue_pop_head(queue));
+                    continue;
+                }
+                seq = records.number(record);
+            }
+            writer.run(job, memRead(room + 72), memRead(room + 88), seq, fnPtr(writeDone), room);
+            return;
+        }
+        writer.release(g_queue_pop_head(queue));
+    }
+}
+
+export "C" function writeDone(source: ptr, result: ptr, room: ptr) {
+    unsafe {
+        const job = g_queue_pop_head(memRead(room + 176));
+        const seq = writer.finish(result);
+        if (seq <= 0) { ws.closeSocket(writer.peer(job)); }
+        else {
+            const chunk = wire.scratch();
+            applyWrite(chunk, room, job, seq);
+            wire.release(chunk);
+        }
+        writer.release(job);
+        startNext(room);
     }
 }
 
 unsafe function deliver(chunk: ptr, peer: ptr, room: ptr, slot: i64, doc: str): Result<i64, i64> {
     const kind = wire.field(chunk, doc, "type")?;
-    if (kind != "send") { return err(-1); }
+    if (kind == "older" || kind == "latest") {
+        page(peer, room, slot, kind);
+        return ok(0);
+    }
+    const queue = memRead(room + 176);
+    if (g_queue_get_length(queue) >= 64 || writer.full(peer)) { return err(-1); }
+    if (kind != "send" && kind != "edit" && kind != "delete") { return err(-1); }
     const id = wire.field(chunk, doc, "id")?;
-    const text = wire.field(chunk, doc, "text")?;
-    if (!wire.validId(id) || !wire.validBody(text)) { return err(-1); }
+    if (!wire.validId(id)) { return err(-1); }
+    let text = "";
+    if (kind != "delete") {
+        text = wire.field(chunk, doc, "text")?;
+        if (!wire.validBody(text)) { return err(-1); }
+    }
     const seat = nickname(slot);
-    // Leave space for the server's sequence number even on a later replay.
+    // A replay frame is at least as long as its corresponding edit notice.
     const event = wire.message(chunk, 9223372036854775807, id, seat, text);
     if (event.len() > 4096) { return err(-1); }
-    const path = g_bytes_get_data(memRead(room + 72), 0);
-    const seq = store.save(path, id, seat, text)?;
-    if (seq > memRead(room + 80)) {
-        publish(room, g_strdup(wire.message(chunk, seq, id, seat, text)));
-        memWrite(room + 80, seq);
-    }
-    ws.sendText(peer, wire.receipt(chunk, id, seq));
-    return ok(seq);
+    g_queue_push_tail(queue, writer.create(peer, id, seat, text, kind != "send"));
+    if (g_queue_get_length(queue) == 1) { startNext(room); }
+    return ok(0);
 }
 
 export "C" function broadcast(peer: ptr, kind: i32, bytes: ptr, room: ptr) {
@@ -92,7 +204,9 @@ export "C" function broadcast(peer: ptr, kind: i32, bytes: ptr, room: ptr) {
             ws.closeSocket(peer);
             return;
         }
-        publish(room, g_strconcat(nickname(slot), "    ", text, 0));
+        const plain = wire.scratch();
+        publish(room, wire.line(plain, nickname(slot), text), "", 0, 0);
+        wire.release(plain);
     }
 }
 
@@ -104,25 +218,31 @@ export "C" function joinRoom(server: ptr, request: ptr, path: str, peer: ptr, ro
             return;
         }
         memWrite(room + 8 * slot, ws.retain(peer));
+        // Seat names and message IDs are public. A rejoined client receives
+        // a new identity even if the allocator reuses the connection address.
+        const author = memRead(room + 168) + 1;
+        memWrite(room + 168, author);
+        g_object_set_data(peer, "author", author);
+        outgoing.init(peer);
         ws.watch(peer, fnPtr(broadcast), fnPtr(leaveRoom), room);
         const chunk = wire.scratch();
-        if (memRead(room + 72) == 0) { ws.sendText(peer, wire.line(chunk, nickname(slot), "")); }
-        else { ws.sendText(peer, wire.hello(chunk, nickname(slot))); }
+        if (memRead(room + 72) == 0) { outgoing.send(peer, wire.line(chunk, nickname(slot), "")); }
+        else { outgoing.send(peer, wire.hello(chunk, nickname(slot))); }
         wire.release(chunk);
-        const history = memRead(room + 64);
-        const count = g_queue_get_length(history) as i64;
-        for (const i of 0..count) {
-            ws.sendText(peer, g_queue_peek_nth(history, i as u32));
-        }
+        page(peer, room, slot, "join");
     }
 }
 
-// The main function owns eleven zeroed words for peers, history,
-// the optional database path and the last published sequence number.
-unsafe function start(chunk: ptr, port: i64, room: ptr, path: str): ptr {
+// The caller owns 23 zeroed words. Eight peers, history, database path,
+// last sequence, retention, cache capacity, eight browsing cursors,
+// connection counter and pending writes.
+unsafe function start(chunk: ptr, port: i64, room: ptr, path: str, keep: i64): ptr {
     let history = Vec<str>.new();
+    const limit = capacity(path, keep);
+    memWrite(room + 88, keep);
+    memWrite(room + 96, limit);
     if (path != "") {
-        switch (store.restore(chunk, path, history)) {
+        switch (store.restore(chunk, path, limit, history)) {
             case ok(last): memWrite(room + 80, last);
             case err(code): { println("Cannot open chat history (" + code.toString() + ")"); return 0; }
         }
@@ -132,24 +252,29 @@ unsafe function start(chunk: ptr, port: i64, room: ptr, path: str): ptr {
     memWrite(room + 64, g_queue_new());
     if (path != "") {
         memWrite(room + 72, g_bytes_new(path, path.len() + 1));
-        for (const i of 0..history.len()) { remember(room, g_strdup(history[i])); }
+        memWrite(room + 176, g_queue_new());
+        for (const i of 0..history.len()) {
+            records.append(memRead(room + 64), limit, history[i], "", 0, 0);
+        }
     }
     return server;
 }
 
-export unsafe function listen(port: i64, room: ptr, path: str): ptr {
+export unsafe function listen(port: i64, room: ptr, path: str, keep: i64): ptr {
     const chunk = wire.scratch();
-    const server = start(chunk, port, room, path);
+    const server = start(chunk, port, room, path, keep);
     wire.release(chunk);
     return server;
 }
 
-// Call after the last peer has left and no more callbacks can run.
+// Call after the last peer has left and the event loop has stopped.
 export unsafe function releaseRoom(server: ptr, room: ptr) {
     ws.release(server);
-    const queue = memRead(room + 64);
-    while (g_queue_get_length(queue) > 0) { g_free(g_queue_pop_head(queue)); }
-    g_queue_free(queue);
-    const path = memRead(room + 72);
-    if (path != 0) { g_bytes_unref(path); }
+    const queue = memRead(room + 176);
+    if (queue != 0) {
+        while (g_queue_get_length(queue) != 0) { g_main_context_iteration(0, 1); }
+        g_queue_free(queue);
+        g_bytes_unref(memRead(room + 72));
+    }
+    records.release(memRead(room + 64));
 }

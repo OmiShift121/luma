@@ -2,6 +2,8 @@
 """Comprehensive cross-language benchmark & safety suite: Luma vs C, Rust, Go, Python."""
 
 import argparse
+import json
+import platform
 import os
 import re
 import shutil
@@ -468,10 +470,11 @@ def parse_client_line(line: str) -> dict[str, float]:
     return out
 
 
-def run_http_bench(reqs_seq: int, reqs_conc: int, runs: int) -> dict[str, dict]:
+def run_http_bench(reqs_seq: int, reqs_conc: int, runs: int, *, matched=False,
+                   report=None, directory=TMP) -> dict[str, dict]:
     section(f"4. HTTP/1.1 & TCP/UDP NETWORK BENCHMARK (median of {runs} rounds, {reqs_seq} reqs @ 1 conn, {reqs_conc} reqs @ 8 conns)")
     hdir = ROOT / "http"
-    bdir = TMP / "http"
+    bdir = directory / "http"
     bdir.mkdir(parents=True, exist_ok=True)
 
     # First verify Luma native TCP+UDP loopback correctness
@@ -497,7 +500,11 @@ def run_http_bench(reqs_seq: int, reqs_conc: int, runs: int) -> dict[str, dict]:
     rs_srv = bdir / "srv_rs"
     ct_rs = compile_cmd(["rustc", "-C", "opt-level=3", "-o", str(rs_srv), str(hdir / "server.rs")])
     go_srv = bdir / "srv_go"
-    ct_go = compile_cmd(["go", "build", "-o", str(go_srv), str(hdir / "server.go")])
+    rs_final = bdir / "srv_rs_coalesce"
+    ct_rs_final = compile_cmd(["rustc", "-C", "opt-level=3", "--cfg", "coalesce",
+                               "-o", str(rs_final), str(hdir / "server.rs")])
+    if not matched:
+        ct_go = compile_cmd(["go", "build", "-o", str(go_srv), str(hdir / "server.go")])
 
     workers = min(8, len(os.sched_getaffinity(0)))
     servers = [
@@ -509,10 +516,19 @@ def run_http_bench(reqs_seq: int, reqs_conc: int, runs: int) -> dict[str, dict]:
         ("C (1-worker MSG_MORE)", [str(c_final), "18952"], 18952, ct_final,
          c_final.stat().st_size, "1-worker, coalesce final send with FIN"),
         ("Rust (1-worker)", [str(rs_srv), "18953"], 18953, ct_rs, rs_srv.stat().st_size, "1-worker std::net"),
-        ("Go (1-worker)", [str(go_srv), "18954"], 18954, ct_go, go_srv.stat().st_size, "1-worker net.Listen"),
-        ("Go (goroutines)", [str(go_srv), "18955", "--concurrent"], 18955, ct_go, go_srv.stat().st_size, "goroutine-per-conn"),
-        ("Python 3 (socket)", [sys.executable, str(hdir / "server.py"), "18956"], 18956, None, (hdir / "server.py").stat().st_size, "1-worker socket"),
+        ("Rust (1-worker MSG_MORE)", [str(rs_final), "18953"], 18953, ct_rs_final,
+         rs_final.stat().st_size, "1-worker, coalesce final send with FIN"),
+        (f"C ({workers}W MSG_MORE)", [str(c_final), "18952", str(workers)], 18952,
+         ct_final, c_final.stat().st_size, "shared listener with MSG_MORE"),
+        (f"Rust ({workers}W MSG_MORE)", [str(rs_final), "18953", str(workers)], 18953,
+         ct_rs_final, rs_final.stat().st_size, "shared listener with MSG_MORE"),
     ]
+    if not matched:
+        servers.extend([
+            ("Go (1-worker)", [str(go_srv), "18954"], 18954, ct_go, go_srv.stat().st_size, "1-worker net.Listen"),
+            ("Go (goroutines)", [str(go_srv), "18955", "--concurrent"], 18955, ct_go, go_srv.stat().st_size, "goroutine-per-conn"),
+            ("Python 3 (socket)", [sys.executable, str(hdir / "server.py"), "18956"], 18956, None, (hdir / "server.py").stat().st_size, "1-worker socket"),
+        ])
 
     def measure(port, requests, connections):
         cp = subprocess.run([str(client), str(port), str(requests), str(connections)],
@@ -574,6 +590,11 @@ def run_http_bench(reqs_seq: int, reqs_conc: int, runs: int) -> dict[str, dict]:
             f"{r['rss_kib']:6,d} KB | {r['size']:10,d} | {r['note']}"
         )
 
+    if report:
+        report.write_text(json.dumps(dict(system=platform.platform(), workers=workers,
+                                          cpus=sorted(os.sched_getaffinity(0)),
+                                          requests=[reqs_seq, reqs_conc], samples=samples,
+                                          medians=results), indent=2) + "\n")
     return results
 
 
@@ -634,13 +655,40 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run full Luma cross-language benchmark & safety suite")
     parser.add_argument("-n", "--runs", type=int, default=5, help="Timed runs per benchmark (default: 5)")
     parser.add_argument("--http-reqs", type=int, default=5000, help="HTTP requests per mode (default: 5000)")
-    parser.add_argument("--only", choices=["all", "math", "sort", "algo", "safety", "logs", "files", "processing", "http"], default="all")
+    parser.add_argument("--results", type=Path, help="save raw --only matched samples here")
+    parser.add_argument("--seed", type=int, default=173, help="16-bit seed for --only matched")
+    parser.add_argument("--clang", help="also test Clang for matched loops and radix sort")
+    parser.add_argument("--tuned", action="store_true", help="add native and LTO loops and sort builds")
+    parser.add_argument("--pgo", action="store_true", help="also train profiles for loops and sort")
+    parser.add_argument("--only", choices=["all", "matched", "math", "sort", "algo", "safety", "logs", "files", "processing", "http"], default="all")
     args = parser.parse_args()
     if args.runs < 1 or args.http_reqs < 1:
         parser.error("runs and HTTP request counts must be positive")
 
     if not LUMA.exists():
         sys.exit(f"Luma compiler not found at {LUMA}. Run `make` first.")
+    if args.only == "matched":
+        if not 0 <= args.seed <= 65535:
+            parser.error("use a 16-bit seed")
+        if args.results:
+            args.results.mkdir(parents=True, exist_ok=True)
+        flags = ["-n", str(args.runs), "--seed", str(args.seed), "--luma", str(LUMA)]
+        if args.clang:
+            flags.extend(["--clang", args.clang])
+        if args.tuned:
+            flags.append("--tuned")
+        if args.pgo:
+            flags.append("--pgo")
+        for name, script in (("loops", "loops/run.py"), ("radix", "sort/radix.py")):
+            output = ["--json", args.results / (name + ".json")] if args.results else []
+            subprocess.run([sys.executable, ROOT / script, *flags, *output], check=True)
+        with tempfile.TemporaryDirectory() as temp:
+            run_http_bench(args.http_reqs, args.http_reqs, args.runs, matched=True,
+                           report=args.results / "http.json" if args.results else None,
+                           directory=Path(temp))
+        return
+    if args.results or args.pgo or args.tuned or args.clang or args.seed != 173:
+        parser.error("the additional build, seed and results options require --only matched")
     TMP.mkdir(parents=True, exist_ok=True)
 
     if args.only in ("all", "math"):

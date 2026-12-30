@@ -18,3 +18,21 @@ Rule of thumb for LLMs: Prefer `const` and `readonly T[]` unless mutation is nee
 The runtime can reuse temporary string storage after each iteration of a single-threaded loop when the compiler can prove that every temporary stays inside the loop. This applies to x86_64 and to eligible `while` loops on Linux and macOS ARM64. Allocated strings that escape the loop stay valid until exit.
 
 Owned collection buffers have separate lifetimes. Reuse builders and avoid repeated conversions in long-running loops. Network receive buffers can be overwritten by later calls. Copy their contents before retaining them.
+
+## Sync handles
+
+Give a mutex, atomic or channel one owner. Stop the workers and join
+them before freeing a handle they share. Closing a channel stops new
+sends. Receivers can still drain queued values before the owner frees it.
+
+When a local `const` comes from `sync.atomicNew`, `sync.mutexNew` or
+`sync.chanNew`, a standalone free invalidates its immutable aliases.
+A later sync operation on that path reports `E0204` at the argument and
+points back to the constructor. See the [accepted cases](../../../tests/sync/handle_lifetime.lm)
+and [diagnostic examples](../../../tests/diagnostics/sync_lifetime_fail.lm).
+
+This check follows straight-line statements and nested uses. It cannot
+prove ownership for mutable bindings, computed or stored integers, free
+operations across branch joins or loop iterations, or a handle passed
+to another function or thread. The caller must still coordinate those
+lifetimes. See also [buffer ownership at the C ABI](ffi.md#who-releases-a-native-buffer).

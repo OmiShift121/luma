@@ -17,7 +17,8 @@ g_proj_link_count: .quad 0
 g_proj_link_args:  .space LINK_ARG_CAP * 8
 p_link_pool:    .space 4096
 p_link_pool_len:.quad 0
-p_in_native:    .quad 0
+.global g_proj_desktops
+g_proj_desktops: .quad 0
 p_path_tmp:     .space 512
 .global p_toml_buf
 p_toml_buf:     .space 4096
@@ -267,7 +268,13 @@ project_new:
     jmp .Lpn_return
 
 # project_load_manifest() -> reads ./luma.toml, populates g_proj_name (default "app")
-# and updates g_target if target = "..." is set. Returns 0 if luma.toml exists, -1 otherwise.
+# and updates g_target if target = "..." is set. Returns 0 on success, -1 for
+# an unreadable manifest and -2 after printing a diagnostic.
+.equ PLM_ROOT,    0
+.equ PLM_PACKAGE, 1
+.equ PLM_BUILD,   2
+.equ PLM_NATIVE,  3
+.equ PLM_OTHER,   4
 .global project_load_manifest
 project_load_manifest:
     push rbp
@@ -275,11 +282,13 @@ project_load_manifest:
     push rbx
     push r12
     push r13
+    push r14
 
     # Default name "app"
     mov qword ptr [rip + g_proj_link_count], 0
     mov qword ptr [rip + p_link_pool_len], 0
-    mov qword ptr [rip + p_in_native], 0
+    mov r14d, PLM_ROOT
+    mov qword ptr [rip + g_proj_desktops], 0
     lea rdi, [rip + g_proj_name]
     lea rsi, [rip + .Ltpl_app]
     lea rdx, [rip + .Lempty_t]
@@ -296,65 +305,131 @@ project_load_manifest:
     xor r13d, r13d          # scan offset
 
 .Lplm_scan:
-    cmp r13, r12
-    jae .Lplm_ok
-    # Look for "name = \"" at line start
-    lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_name]
-    mov edx, 8
-    call starts_with_n
-    test eax, eax
-    jnz .Lplm_parse_name
-
-    lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_target]
-    mov edx, 10
-    call starts_with_n
-    test eax, eax
-    jnz .Lplm_parse_target
-
-    lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_luma_ver]
-    mov edx, 16
-    call starts_with_n
-    test eax, eax
-    jnz .Lplm_parse_luma_ver
-
-    # Track [dependencies.native] section for libs = [...] and paths = [...]
-    cmp byte ptr [rbx + r13], 91            # '['
-    jne .Lplm_chk_nat_keys
-    lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_sec_native]
-    mov edx, 21
-    call starts_with_n
-    mov qword ptr [rip + p_in_native], rax
+    call .Lplm_space
+    cmp r13, r12; jae .Lplm_ok
+    cmp al, '['; je .Lplm_section
+    cmp r14d, PLM_OTHER; je .Lplm_skip_line
+    call .Lplm_key
+    jc .Lplm_skip_line
+    cmp r14d, PLM_NATIVE; je .Lplm_native
+    cmp r14d, PLM_BUILD; je .Lplm_build
+    # Accept the original top-level scalars as well as the generated
+    # [package] and [build] tables. Ignore identically named tool settings.
+    lea rdx, [rip + .Lk_name]
+    call slice_eq_cstr
+    test eax, eax; jnz .Lplm_parse_name
+    lea rdx, [rip + .Lk_luma_ver]
+    call slice_eq_cstr
+    test eax, eax; jnz .Lplm_parse_luma_ver
+    cmp r14d, PLM_ROOT; jne .Lplm_skip_line
+.Lplm_build:
+    lea rdx, [rip + .Lk_target]
+    call slice_eq_cstr
+    test eax, eax; jnz .Lplm_parse_target
+    cmp r14d, PLM_BUILD; jne .Lplm_skip_line
+    lea rdx, [rip + .Lk_desktops]
+    call slice_eq_cstr
+    test eax, eax; jnz .Lplm_build_key
     jmp .Lplm_skip_line
 
-.Lplm_chk_nat_keys:
-    cmp qword ptr [rip + p_in_native], 0
-    je .Lplm_skip_line
-    lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_libs]
-    mov edx, 4
-    call starts_with_n
-    test eax, eax
-    jz 1f
-    add r13, 4
+.Lplm_section:
+    mov r14d, PLM_OTHER
+    inc r13
+    call .Lplm_space
+    call .Lplm_key
+    jc .Lplm_skip_line
+    lea rdx, [rip + .Lk_sec_build]
+    call slice_eq_cstr
+    mov r14d, PLM_BUILD
+    test eax, eax; jnz .Lplm_section_end
+    lea rdx, [rip + .Lk_sec_package]
+    call slice_eq_cstr
+    mov r14d, PLM_PACKAGE
+    test eax, eax; jnz .Lplm_section_end
+    lea rdx, [rip + .Lk_sec_native]
+    call slice_eq_cstr
+    mov r14d, PLM_NATIVE
+    test eax, eax; jnz .Lplm_section_end
+    mov r14d, PLM_OTHER
+    jmp .Lplm_skip_line
+.Lplm_section_end:
+    call .Lplm_space
+    cmp al, ']'; jne .Lplm_bad_field
+    inc r13
+    jmp .Lplm_trailing
+
+.Lplm_native:
+    lea rdx, [rip + .Lk_libs]
+    call slice_eq_cstr
+    test eax, eax; jz 1f
     mov edi, 108                            # 'l' -> "-l<name>"
-    call .Lplm_parse_str_list
-    test eax, eax; js .Lplm_link_error
-    jmp .Lplm_skip_line
-1:  lea rdi, [rbx + r13]
-    lea rsi, [rip + .Lk_paths]
-    mov edx, 5
-    call starts_with_n
-    test eax, eax
-    jz .Lplm_skip_line
-    add r13, 5
+    jmp 2f
+1:  lea rdx, [rip + .Lk_paths]
+    call slice_eq_cstr
+    test eax, eax; jz .Lplm_skip_line
     mov edi, 76                             # 'L' -> "-L<dir>"
+2:  call .Lplm_space
+    cmp al, '='; jne .Lplm_bad_field
     call .Lplm_parse_str_list
     test eax, eax; js .Lplm_link_error
     jmp .Lplm_skip_line
+
+# [build] targets = ["x86_64", "linux-arm64", ...]. Parse the full
+# line before any child can start. The single-target default stays intact.
+.Lplm_build_key:
+    call .Lplm_space
+    cmp al, '='; jne .Lplm_bad_targets
+    cmp qword ptr [rip + g_proj_desktops], 0; jne .Lplm_bad_targets
+    inc r13
+    call .Lplm_space
+    cmp al, '['; jne .Lplm_bad_targets
+.Lplm_next_target:
+    inc r13
+    call .Lplm_space
+    cmp al, ']'; je .Lplm_end_targets
+    call .Lplm_string
+    jc .Lplm_bad_targets
+    call target_parse_slice
+    cmp eax, TARGET_X86_64; je 3f
+    cmp eax, TARGET_LINUX_ARM64; je 3f
+    cmp eax, TARGET_WINDOWS_X64; je 3f
+    cmp eax, TARGET_WINDOWS_ARM64; je 3f
+    cmp eax, TARGET_MACOS_X64; je 3f
+    cmp eax, TARGET_MACOS_ARM64; jne .Lplm_bad_targets
+3:  bts qword ptr [rip + g_proj_desktops], rax
+    jc .Lplm_bad_targets
+    call .Lplm_space
+    cmp al, ','; je .Lplm_next_target
+    cmp al, ']'; jne .Lplm_bad_targets
+.Lplm_end_targets:
+    cmp qword ptr [rip + g_proj_desktops], 0; je .Lplm_bad_targets
+    inc r13
+    call .Lplm_space
+    cmp r13, r12; jae .Lplm_ok
+    cmp al, 10; je .Lplm_skip_line
+    cmp al, '#'; je .Lplm_skip_line
+.Lplm_bad_targets:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lbad_desktops]
+    jmp .Lplm_error
+.Lplm_bad_field:
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lbad_field]
+.Lplm_error:
+    call write_cstr
+    mov rax, -2
+    jmp .Lplm_ret
+
+.Lplm_space:
+    xor eax, eax
+1:  cmp r13, r12; jae 3f
+    mov al, byte ptr [rbx + r13]
+    cmp al, ' '; je 2f
+    cmp al, 9; je 2f
+    cmp al, 13; jne 3f
+2:  inc r13
+    jmp 1b
+3:  ret
 
 .Lplm_skip_line:
     cmp r13, r12
@@ -367,75 +442,91 @@ project_load_manifest:
     inc r13
     jmp .Lplm_scan
 
-.Lplm_parse_name:
-    add r13, 8
-    lea rdi, [rip + g_proj_name]
-    xor ecx, ecx
-.Lplm_pn_loop:
-    cmp r13, r12
-    jae .Lplm_pn_end
+# Read a bare or quoted key. Use whole slices so that target, targets
+# and targets_extra remain separate keys. A dot is part of a table path.
+# The string and key readers return (rdi, rsi) and advance r13, or set CF.
+.Lplm_key:
+    cmp r13, r12; jae .Lplm_no_value
     mov al, byte ptr [rbx + r13]
-    cmp al, '"'
-    je .Lplm_pn_end
-    cmp al, 10                          # '\n'
-    je .Lplm_pn_end
-    cmp ecx, 240
-    jae .Lplm_pn_end
-    mov byte ptr [rdi + rcx], al
+    cmp al, '"'; je .Lplm_string
+    cmp al, 39; je .Lplm_string
+    lea rdi, [rbx + r13]
+1:  cmp r13, r12; jae 3f
+    movzx eax, byte ptr [rbx + r13]
+    cmp al, '.'; je 2f
+    cmp al, '_'; je 2f
+    cmp al, '-'; je 2f
+    lea edx, [rax - '0']
+    cmp edx, 9; jbe 2f
+    or al, 32
+    sub al, 'a'
+    cmp al, 25; ja 3f
+2:  inc r13
+    jmp 1b
+3:  lea rsi, [rbx + r13]
+    sub rsi, rdi
+    test rsi, rsi; jz .Lplm_no_value
+    ret
+
+.Lplm_scalar:
+    call .Lplm_space
+    cmp al, '='; jne .Lplm_no_value
     inc r13
-    inc ecx
-    jmp .Lplm_pn_loop
-.Lplm_pn_end:
-    mov byte ptr [rdi + rcx], 0
-    jmp .Lplm_skip_line
+    call .Lplm_space
+.Lplm_string:
+    cmp al, '"'; je 1f
+    cmp al, 39; jne .Lplm_no_value
+1:  mov cl, al
+    inc r13
+    lea rdi, [rbx + r13]
+2:  cmp r13, r12; jae .Lplm_no_value
+    mov al, byte ptr [rbx + r13]
+    cmp al, 32; jb .Lplm_no_value       # includes LF and embedded NULs
+    cmp al, cl; je 3f
+    inc r13
+    jmp 2b
+3:  lea rsi, [rbx + r13]
+    sub rsi, rdi
+    inc r13
+    ret
+.Lplm_no_value:
+    stc
+    ret
+
+.Lplm_parse_name:
+    call .Lplm_scalar
+    jc .Lplm_bad_field
+    cmp rsi, 240; ja .Lplm_bad_field
+    mov rcx, rsi
+    mov rsi, rdi
+    lea rdi, [rip + g_proj_name]
+    rep movsb
+    mov byte ptr [rdi], 0
+    jmp .Lplm_trailing
 
 .Lplm_parse_target:
-    add r13, 10
-    lea rdi, [rbx + r13]
-    xor ecx, ecx
-.Lplm_pt_loop:
-    lea rax, [r13 + rcx]
-    cmp rax, r12
-    jae .Lplm_pt_end
-    mov al, byte ptr [rbx + rax]
-    cmp al, '"'
-    je .Lplm_pt_end
-    cmp al, 10                          # '\n'
-    je .Lplm_pt_end
-    inc ecx
-    jmp .Lplm_pt_loop
-.Lplm_pt_end:
-    mov rsi, rcx
+    call .Lplm_scalar
+    jc .Lplm_bad_field
     call target_parse_slice
-    cmp eax, -1
-    je .Lplm_skip_line
+    cmp eax, -1; je .Lplm_skip_line
     mov qword ptr [rip + g_target], rax
-    jmp .Lplm_skip_line
+.Lplm_trailing:
+    call .Lplm_space
+    cmp r13, r12; jae .Lplm_ok
+    cmp al, 10; je .Lplm_skip_line
+    cmp al, '#'; je .Lplm_skip_line
+    jmp .Lplm_bad_field
 
 .Lplm_parse_luma_ver:
-    add r13, 16
-    lea rdi, [rbx + r13]
-    xor ecx, ecx
-.Lplm_lv_loop:
-    lea rax, [r13 + rcx]
-    cmp rax, r12
-    jae .Lplm_lv_end
-    mov al, byte ptr [rbx + rax]
-    cmp al, '"'
-    je .Lplm_lv_end
-    cmp al, 10                          # '\n'
-    je .Lplm_lv_end
-    inc ecx
-    jmp .Lplm_lv_loop
-.Lplm_lv_end:
-    mov rsi, rcx
+    call .Lplm_scalar
+    jc .Lplm_bad_field
     push rdi
     push rsi
     call version_check_min
     pop rsi
     pop rdi
     test eax, eax
-    jz .Lplm_skip_line
+    jz .Lplm_trailing
     # Compiler too old for luma.toml requirement -> E0502
     push rdi
     push rsi
@@ -462,6 +553,7 @@ project_load_manifest:
 .Lplm_err:
     mov rax, -1
 .Lplm_ret:
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -527,24 +619,6 @@ project_load_manifest:
 9:  xor eax, eax
 10: pop r15
     pop r14
-    ret
-
-# starts_with_n(rdi=buf, rsi=prefix, edx=n) -> eax (1/0)
-starts_with_n:
-    xor ecx, ecx
-.Lswn_loop:
-    cmp ecx, edx
-    jae .Lswn_yes
-    mov al, byte ptr [rdi + rcx]
-    cmp al, byte ptr [rsi + rcx]
-    jne .Lswn_no
-    inc ecx
-    jmp .Lswn_loop
-.Lswn_yes:
-    mov eax, 1
-    ret
-.Lswn_no:
-    xor eax, eax
     ret
 
 # project_prepare_outpath(edi=build shared library) -> ensures build/debug or build/release exists,
@@ -678,10 +752,15 @@ SEC_RODATA
 
 .global g_manifest_path
 g_manifest_path: .asciz "luma.toml"
-.Lk_name:       .asciz "name = \""
-.Lk_target:     .asciz "target = \""
-.Lk_luma_ver:   .asciz "luma_version = \""
-.Lk_sec_native: .asciz "[dependencies.native]"
+.Lk_name:       .asciz "name"
+.Lk_target:     .asciz "target"
+.Lk_luma_ver:   .asciz "luma_version"
+.Lk_sec_package: .asciz "package"
+.Lk_sec_build:  .asciz "build"
+.Lbad_field:    .asciz "error: invalid project field in luma.toml (expected a table or a quoted value, name up to 240 bytes)\n"
+.Lk_desktops: .asciz "targets"
+.Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct 64-bit desktop targets on one line\n"
+.Lk_sec_native: .asciz "dependencies.native"
 .Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
 .Lk_libs:       .asciz "libs"
 .Lk_paths:      .asciz "paths"

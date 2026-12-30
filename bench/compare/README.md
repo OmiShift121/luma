@@ -8,9 +8,56 @@ make test
 make bench
 python3 bench/compare/run_all.py -n 7 --http-reqs 5000
 python3 bench/compare/logs/run.py -n 40
-python3 bench/compare/files/run.py --rounds 11
+python3 bench/compare/files/run.py --clang clang --rounds 11
 python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 ```
+
+## Results to reproduce
+
+- [Checked loops](loops/) ran faster on both measured seeds than the 12 tested C and Rust builds.
+- [Access logs](logs/) took about 31% less time after the branch optimization. GCC still processed the same logs faster.
+- [Adaptive sorting](sort/) and [matching renderers](render/) still show gaps. Compare the same algorithm in every language.
+- [Dynamic HTTP](service/results.md) checks parsed requests, runtime data and serialized replies over a shared transport. Fixed replies measure a different workload.
+
+## Run the matched suite
+
+On Linux x86-64 the following command checks nested loops, integer GCD,
+both orders of an ASCII range test, quicksort, adaptive and fixed radix
+sorts, and HTTP with one and eight connections. It needs GCC, Rust and
+Python 3. The optional `--clang` adds a second C compiler for loops and
+sorting. Save each run in a new directory.
+
+```sh
+python3 bench/compare/run_all.py --only matched -n 40 --http-reqs 5000 --clang clang --results build/comparisons
+python3 bench/compare/render/run.py --luma ./build/luma -n 40 --json build/comparisons/render.json
+```
+
+The [loop runner](loops/run.py) checks each output against Python before
+collecting paired samples. Each child reads the input and waits for a start
+signal. Timing includes the signal and the output line. The ASCII tests
+process the same bytes 32 times and carry the result between passes.
+Use `--seed 5827` for another input. For loops and sorting, `--tuned`
+adds native CPU and LTO builds and `--pgo` also trains separate profiles.
+See the [tool requirements](sort/README.md#comparing-tuned-builds).
+
+HTTP uses GCC and Rust at optimization level 3. Each gets a Linux
+`MSG_MORE` variant as well as the original server, with one worker and a
+shared listener pool. Both use the same byte checks. These fixed replies
+measure socket overhead. They exclude TLS, parsing and application work.
+The [rendering runner](render/) checks every pixel, and includes separate
+arithmetic tests. CI stores a short run of all four reports for inspection.
+CI fails on wrong results. Use a quiet machine and longer runs for timing.
+
+## Rules for fair comparisons
+
+Our [performance goal](../../TODO.md#performance-and-binary-size) applies to each workload. Use these rules for new claims. Existing measurements cover only the programs, flags and machines listed with them.
+
+1. **Define the work first.** Choose the primary metric, inputs, precision, resource limits and timing boundaries before tuning. Match cores, workers, concurrency and warmup. Separate single-core and multicore results. For a service, measure throughput at the same p99 latency and error limits. Report CPU and memory use.
+2. **Give every language the same improvements.** Port source optimizations in all directions, including algorithms, data layout, buffer reuse, batching and SIMD. Tune each port and keep faster alternatives. If a port is missing, flag the comparison as incomplete. Never weaken a competitor or hard-code benchmark answers.
+3. **Isolate compiler changes.** Build unchanged Luma source with the old and new compilers. For cross-language compiler comparisons, match algorithms. Run per-pixel and scanline rendering as separate cases. For applications, let each language use its fastest correct approach with the same user-visible behavior. Measure complete HTTP requests separately from fixed socket replies.
+4. **Tune the builds.** Keep Luma's safety checks on in `--release`. Start with GCC and Clang `-O3` and `rustc -C opt-level=3`. Report portable builds separately from tuned builds. Try native CPU flags, link-time optimization and profile-guided optimization where available. Use separate training and evaluation data. Keep the faster baseline if extra flags hurt. Document unavailable tools and differences in overflow, bounds and floating-point behavior.
+5. **Verify and repeat.** Check results against an independent reference, including edge cases and inputs held back from tuning. Reject incorrect results and undefined behavior. Rotate execution order in paired rounds. Publish sources, commands, versions, hardware, raw samples, medians and uncertainty. The [paired HTTP test](http/paired.py) shows how to estimate a 95% interval for the median difference.
+6. **Count wins per workload.** Compare checked Luma with the fastest valid C build and the fastest valid Rust build for that case. Confirm the lead over both on fresh runs. If either 95% interval for the paired difference includes zero, the lead is unproven. Publish losses, ties and missing results alongside wins. Reopen the comparison when a faster implementation appears.
 
 ## What the measurements cover
 
@@ -18,7 +65,7 @@ python3 bench/compare/processing/run.py --rounds 45 --cc gcc --checked-rust
 - The HTTP benchmark runs fixed-response servers on loopback with one and eight client connections. Luma, C and Rust each have a single-worker configuration and a shared-listener pool capped at eight workers by CPU affinity. The harness verifies the thread count, warms each server with 200 requests, rotates the server order, checks the exact response and reports medians across rounds. The reported p99 is the median of each round's p99. This test excludes TLS, keep-alive and request parsing.
 - The [Elysia comparison](http/elysia/) runs two static JSON routes on persistent sockets. Compare individual requests with batches, then change the Host header or alternate routes.
 - The log benchmark measures a complete CLI invocation including process startup, a warmed file read, integer parsing, aggregation and output. It generates 750, 3,000 and 6,000 records and independently checks all three totals for every run. It shuffles program order with a fixed seed. It accepts `--luma PATH` and the `CC` environment variable. It can run separately on Windows and macOS with the full compiler, Rust and a C compiler installed.
-- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. It compares Luma to Rust's standard file APIs and includes Rust implementations that reuse buffers or overwrite in place. `read-helper-text` moves the length and byte checks into a function.
+- The [file benchmark](files/README.md) times warm reads, same-size replacements and new files separately. Pass `--clang clang --pgo` to test GCC, Clang and Rust with native, LTO and profile-guided builds. The tests include aligned reads and in-place overwrites. `read-helper-text` moves the length and byte checks into a function.
 - The [processing benchmark](processing/README.md) measures growing vectors, scanning signed integers and folding ASCII before hashing. It checks each result independently and can compare two Luma compilers, optimized Rust, checked Rust and C in shuffled order.
 
 ## Checked x86_64 loops and recursion
@@ -65,12 +112,12 @@ HTTP varied between two seven-round runs at 5,000 requests per mode. With eight 
 ## Single-core radix sort
 
 Run `python3 bench/compare/sort/radix.py -n 40` to compare the original
-quicksort with stable integer radix sort. The script shuffles eight
+quicksort with stable integer radix sort. The [sort runner](sort/) shuffles ten
 binaries each round. They share the original quicksort edge cases, input
 generator and output checks. Only the main 40 sorts of 10,000 integers
 switch algorithms. Each radix implementation reuses 80,000 bytes of
-scratch space. The C and Rust rows include both the original 8-bit
-digits and tuned 11-bit digits.
+scratch space. C and Rust include the same adaptive algorithm alongside fixed 8-bit
+and 11-bit digits. The measurements below predate those adaptive ports.
 
 Luma samples the first 128 keys of unsorted arrays with at least 4,096
 elements. For a sampled span of 17 to 21 bits, it tries an aligned

@@ -1,0 +1,46 @@
+// Search the checkout used to build the compiler, with no network requests.
+import * as fs from "fs";
+import * as os from "os";
+
+function search(path: str, term: str): i64 {
+    switch (fs.readFile(path)) {
+        case err(_): {
+            println("Cannot read " + path + ". Run from the Luma repository root.");
+            os.exit(2);
+            return 0;
+        }
+        case ok(text): {
+            const lines = text.split("\n");
+            let matches = 0;
+            for (const i of 0..lines.len()) {
+                const line = lines[i].trim();
+                if (line.toLower().contains(term)) {
+                    print(path);
+                    print(":");
+                    print(i + 1);
+                    print("  ");
+                    println(line);
+                    matches += 1;
+                }
+            }
+            return matches;
+        }
+    }
+}
+
+function main() {
+    const term = os.argStr(1).trim().toLower();
+    if (os.argc() != 2 || term == "") {
+        println("Usage: luma examples/learn/find.lm WORD");
+        os.exit(2);
+    }
+    const topics = ["cli", "errors", "modules", "syntax", "safety", "ffi", "baremetal"];
+    let total = search("docs/human/learn/reference.md", term);
+    for (const topic of topics) {
+        total += search("docs/ai/parts/" + topic + ".md", term);
+    }
+    if (total == 0) {
+        println("No matching reference entries.");
+        os.exit(1);
+    }
+}

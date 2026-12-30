@@ -1,5 +1,28 @@
 // Sixteen 4 KiB frames in the identity mapping. image.ld reserves this range.
 // Only the boot CPU touches the bitmap, with interrupts disabled.
+export unsafe function poolUsable(): bool {
+    const count = memRead(0x5008);
+    if (count < 1 || count > 128) { return false; }
+    let covered = false;
+    for (const i of 0..count) {
+        const entry = 0x5100 + 24*i;
+        const base = memRead(entry);
+        const size = memRead(entry + 8);
+        const kind = memRead32(entry + 16);
+        const flags = memRead32(entry + 20);
+        if (size == 0 || (flags & 1) == 0) { continue; }
+        // A negative signed base represents a high physical address.
+        // Compare lengths to distances so base + size never overflows.
+        if (base < 0 || base >= 0x50000) { continue; }
+        if (size < 0) { return false; }
+        if (size <= 0x40000 - base) { continue; }
+        // Reservations override usable ranges, even when listed later.
+        if (kind != 1 || (flags & 8) != 0) { return false; }
+        if (base <= 0x40000 && size >= 0x50000 - base) { covered = true; }
+    }
+    return covered;
+}
+
 export unsafe function takePage(bitmap: i64[]): i64 {
     for (const i of 0..16) {
         const bit = 1 << i;

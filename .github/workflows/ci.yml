@@ -18,11 +18,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check offline compiler installation
+        run: python3 -B tools/toolchain/test_install.py
+
       - name: Install toolchain and QEMU emulators
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            binutils make gcc python3 pkg-config libsqlite3-dev libgtk-3-dev xvfb xauth \
+            binutils make gcc clang musl-tools python3 pkg-config libsqlite3-dev libgtk-3-dev xvfb xauth \
             libsoup-3.0-dev glib-networking python3-websockets \
             qemu-user qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64
 
@@ -41,6 +44,9 @@ jobs:
           ./build/luma -vV
           readelf -d build/luma | grep -q "There is no dynamic section"
 
+      - name: Generate C declarations and exercise the native ABI
+        run: python3 tools/bindings/test.py
+
       - name: Run full test suite
         run: |
           set -o pipefail
@@ -51,15 +57,47 @@ jobs:
             exit 1
           fi
 
+      - name: Verify Linux native linking and standalone builds
+        run: python3 tests/cli/libc.py ./build/luma
+
+      - name: Check matched C, Rust and Luma workloads
+        run: |
+          mkdir -p build/comparisons
+          python3 bench/compare/run_all.py --only matched -n 2 --http-reqs 500 --clang clang --results build/comparisons
+          python3 bench/compare/service/run.py --smoke
+          python3 -B bench/compare/logs/report.py --luma ./build/luma --clang clang --rows 50000 --check
+          python3 -B bench/compare/files/run.py --clang clang --sizes 32767 65536 --mib 1 --rounds 1 --json build/comparisons/files.json
+          python3 bench/compare/render/run.py --luma ./build/luma -n 3 --json build/comparisons/render.json
+
+      - name: Save comparison samples for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-comparisons
+          path: build/comparisons/*.json
+          if-no-files-found: error
+
       - name: Verify runnable and build-only examples with full Linux compiler
         run: |
           python3 tools/run_examples.py --luma ./build/luma
           python3 tools/run_regressions.py --luma ./build/luma
 
+      - name: Run lessons and the service, GTK and QEMU exercises
+        run: xvfb-run -a python3 examples/learn/check.py --luma ./build/luma --projects
+
       - name: Cross-build Healthcheck and run the ARM64 application under QEMU
         run: |
           python3 examples/healthcheck/build_targets.py --luma ./build/luma
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target linux-arm64 --runner qemu-aarch64
+
+      - name: Measure the Healthcheck processes and open connections
+        run: |
+          python3 -B tools/memory/test.py --luma ./build/luma
+          python3 examples/healthcheck/tests/soak.py ./build/luma --seconds 6 --restart 3 --window 2 > build/soak.jsonl
+          python3 examples/healthcheck/tests/soak_report.py build/soak.jsonl --seconds 6
+          head -n -1 build/soak.jsonl > build/partial.jsonl
+          if python3 examples/healthcheck/tests/soak_report.py build/partial.jsonl; then
+            exit 1
+          fi
 
       - name: Install the HTTP template dependency and test its routes
         run: timeout 120s python3 tests/cli/http_template.py ./build/luma --live
@@ -76,6 +114,9 @@ jobs:
           ../../../build/luma install --locked
           ../../../build/luma build --release
           G_DEBUG=fatal-criticals xvfb-run -a /usr/bin/python3 tests/peers.py build/release/chat-live
+
+      - name: Stage both Linux launchers and exercise the installed apps
+        run: xvfb-run -a make -C examples/chat test-install
 
       - name: Build all 12 standalone native host compilers
         run: make dist-compilers
@@ -94,6 +135,9 @@ jobs:
           update: false
           install: make mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-gcc
 
+      - name: Check offline compiler installation
+        run: python -B tools/toolchain/test_install.py
+
       - name: Build the Windows x64 compiler
         shell: msys2 {0}
         run: |
@@ -106,6 +150,10 @@ jobs:
       - name: Verify runnable and build-only examples on real Windows
         shell: pwsh
         run: python tools/run_examples.py --luma .\build\luma.exe
+
+      - name: Check string prefixes and suffixes in Windows x86 executables
+        shell: pwsh
+        run: python -B tests/cli/string_affixes.py ./build/luma.exe
 
       - name: Verify Windows projects, DLL imports and runtime regressions
         shell: pwsh
@@ -121,6 +169,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check offline compiler installation
+        run: python3 -B tools/toolchain/test_install.py
 
       - name: Ensure Rosetta 2 is available on Apple Silicon runner
         run: |

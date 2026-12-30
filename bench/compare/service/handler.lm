@@ -1,0 +1,77 @@
+// The transport passes three (address, length) pairs. All indexing, including
+// the response writes, uses ordinary checked slices.
+function take(req: readonly u8[], at: i64, token: str): bool {
+    if (at + token.len() > req.len()) { return false; }
+    for (const k of 0..token.len()) {
+        if (req[at + k] != token[k]) { return false; }
+    }
+    return true;
+}
+
+function append(out: u8[], at: i64, token: str): i64 {
+    for (const k of 0..token.len()) { out[at + k] = token[k]; }
+    return at + token.len();
+}
+
+function decimal(out: u8[], at: i64, value: i64): i64 {
+    let n = value;
+    let end = at;
+    while (true) {
+        out[end] = (48 + n % 10) as u8;
+        end += 1;
+        n /= 10;
+        if (n == 0) { break; }
+    }
+    let left = at;
+    let right = end - 1;
+    while (left < right) {
+        const digit = out[left];
+        out[left] = out[right];
+        out[right] = digit;
+        left += 1;
+        right -= 1;
+    }
+    return end;
+}
+
+export "C" function service(req: readonly u8[], catalog: readonly i64[], out: u8[]): i64 {
+    const tokens = ["GET /v1/quote/", "?qty=", " HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\nX-Request-ID: "];
+    let fields: i64[3] = [0; 3];
+    let i = 0;
+    for (const k of 0..3) {
+        const token = tokens[k];
+        if (!take(req, i, token)) { return -400; }
+        i += token.len();
+        const start = i;
+        let value = 0;
+        while (i < req.len() && req[i] >= 48 && req[i] <= 57) {
+            if (i - start >= 9) { return -400; }
+            value = value * 10 + (req[i] as i64) - 48;
+            i += 1;
+        }
+        if (value == 0) { return -400; }
+        fields[k] = value;
+    }
+    if (i + 4 != req.len() || !take(req, i, "\r\n\r\n") || fields[1] > 99) { return -400; }
+    const sku = fields[0];
+    const qty = fields[1];
+    const index = (sku - 1) * 2;
+    if (index + 1 >= catalog.len()) { return -404; }
+    const price = catalog[index];
+    const stock = catalog[index + 1];
+    let p = append(out, 0, "{\"request_id\":");
+    p = decimal(out, p, fields[2]);
+    p = append(out, p, ",\"sku\":");
+    p = decimal(out, p, sku);
+    p = append(out, p, ",\"quantity\":");
+    p = decimal(out, p, qty);
+    p = append(out, p, ",\"unit_cents\":");
+    p = decimal(out, p, price);
+    p = append(out, p, ",\"total_cents\":");
+    p = decimal(out, p, price * qty);
+    p = append(out, p, ",\"stock\":");
+    p = decimal(out, p, stock);
+    p = append(out, p, ",\"available\":");
+    if (qty <= stock) { return append(out, p, "true}\n"); }
+    return append(out, p, "false}\n");
+}

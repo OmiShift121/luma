@@ -1,8 +1,8 @@
 # Luma development checklist
 
-Try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report) and [SQLite history](examples/healthcheck/history/). Next, test [service shutdown](#a-linux-service) during blocked I/O and add history pagination to the [desktop chat](#a-discord-client-in-luma).
+Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The baseline is [Luma 0.10.11](docs/releases/v0.10.11.md). Open boxes describe proposed work. The version numbers below give a suggested order. Each project can ship working examples earlier.
+The latest release is [Luma 0.10.11](docs/releases/v0.10.11.md). Checked items include work tested in this checkout for [0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
@@ -32,20 +32,20 @@ The three tests should pass and the last command should print `valid config, 4 c
 
 - [x] [Compare flat and batched loops in CI](tests/fs/string_arena.py). One million request IDs sum to 13,888,890 bytes. The longer run checks 100 batches, allocation positions and resident memory separately.
 - [x] Reclaim temporary strings in eligible nested loops and helper calls. [Lifetime tests](tests/run/str_reclaim.lm) cover strings returned to the caller, captured by closures or stored in structs and collections. Linux runs the tests on x86-64 and on ARM64 under QEMU.
-- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. Document which side releases each C or Rust buffer.
-- [ ] Test per-thread arenas and per-request cleanup with concurrent clients. Retained responses must survive the next read. Check cancellation, worker shutdown, allocation failure and explicit memory limits.
-- [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks.
+- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. The [sync diagnostic](docs/ai/parts/safety.md#sync-handles) covers local immutable aliases. Follow the [C and Rust buffer ownership guide](docs/ai/parts/ffi.md#who-releases-a-native-buffer) for native calls.
+- [ ] Test per-thread arenas. [Request lifetime tests](tests/sync/request_lifetime.py) already cover retained responses, concurrent clients, cancellation, worker shutdown, allocation failure and process memory limits. The string arena is still shared.
+- [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks. [Sample running Linux processes](tools/memory/) for RSS, peak RSS, file descriptors and threads.
 
 ## A Linux service
 
 Build on [Healthcheck](examples/healthcheck/) and [Logwatch](examples/logwatch/). Keep their one-shot commands usable from scripts. Start on Linux x86-64 and run the same service tests on ARM64.
 
 - [x] Add [watch mode](examples/healthcheck/README.md#watch-a-worker-on-linux) with sequential scheduling, cooperative deadlines, stop-file cancellation and config reload. [Test](examples/healthcheck/tests/watch.py) that a malformed replacement leaves the previous config active.
-- [ ] Handle stalled filesystems and blocked log consumers. Check shutdown while I/O is blocked.
+- [x] Bound shutdown for the Healthcheck systemd user service. [Exercise a blocked file open and a stalled log consumer](examples/healthcheck/tests/service.py) on Linux x86-64 and emulated ARM64. The service manager enforces the deadline.
 - [x] Add a [local health endpoint and structured reports](examples/healthcheck/tests/endpoint.py). Test slow clients, partial reads, disconnections, log rotation and a worker that stops making progress.
 - [x] Sample [history in SQLite](examples/healthcheck/history/). Test [schema initialization, rollback, retention limits and database locks](examples/healthcheck/tests/history.py) and [full disks](examples/healthcheck/tests/full_disk.py). Keep a file-only configuration.
 - [x] Ship a [systemd user service](examples/healthcheck/healthcheck.service), unprivileged installation instructions and a sample configuration.
-- [ ] Automate upgrade and rollback tests. Run a 24-hour load test. Publish throughput, p99 latency, memory and open file counts before and after repeated restarts and reconnects.
+- [ ] Finish a [24-hour load test](examples/healthcheck/tests/soak.py) and publish throughput, p99 latency, memory and open file counts before and after restarts and reconnects. [Upgrade and rollback tests](examples/healthcheck/tests/service.py) are automated.
 
 ## A Discord client in Luma
 
@@ -55,34 +55,34 @@ Use a desktop chat client to find the gaps in Luma's GUI, networking and storage
 - [ ] Test input methods, scaling, keyboard-only operation and screen-reader navigation on a real desktop.
 - [x] Connect [two GTK clients](examples/chat/live/) to a local WebSocket server. Test offline startup, sending, reconnects, draft preservation and bounded replay.
 - [x] [Save chat messages in SQLite](examples/chat/live/#save-messages-across-restarts) and retry unconfirmed sends by ID. [Tests](examples/chat/live/tests/peers.py) cover a lost receipt, a locked database and replay after restart.
-- [ ] Support edits, deletion, history pagination and unread counts. Limit database growth and outgoing queues for slow clients. Move disk I/O off the GTK and server event loops.
-- [ ] Map each Discord feature to a documented API, account type and permission. List gaps in normal user login, history, direct messages, sending messages and voice before promising client compatibility. Keep the [Discord Gateway](https://docs.discord.com/developers/events/gateway) integration separate from the local backend. Follow [Discord's account automation rules](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots).
+- [x] [Edit and delete messages in a saved room](examples/chat/live/), page through history and count unread messages. Cap history and queues for slow clients. Run writes on a [worker](examples/chat/live/src/writer.lm). The server restores its cache before listening.
+- [x] [Map Discord features to API permissions and account types](examples/chat/discord.md). The local room has its own protocol. It never signs in to Discord.
 - [ ] Implement supported Discord flows with revocable authorization, OS credential storage, rate-limit handling, heartbeat and session resume. Test revoked access and keep secrets out of logs. Keep bot credentials on a service controlled by the operator.
-- [ ] Package and test on Linux, Windows and macOS. Add notifications, attachments and search. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Publish a feature matrix showing what works locally and what works with Discord.
+- [ ] Test the [Linux launchers](examples/chat/desktop/) on a real desktop and package for Windows and macOS. Add notifications, attachments and full-history search. Search currently covers the displayed page or channel. Evaluate audio, video and screen sharing separately with permission and device-loss tests. Keep the [feature matrix](examples/chat/discord.md) current.
 
 ## Linux kernel and standalone OS
 
 The current `linux-kernel` target emits an x86-64 relocatable ELF object. A Linux module, a Linux kernel containing Luma code and an independently bootable OS each need their own build and test.
 
-- [ ] Audit generated objects for stack limits, red-zone use, register conventions, relocations, alignment, unwinding and unexpected runtime calls. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
-- [ ] Build a small external Linux module with [Kbuild](https://docs.kernel.org/kbuild/modules.html). Call Luma from a thin C adapter, verify data layouts and callbacks, then load, exercise and unload the module repeatedly in a disposable QEMU guest.
-- [ ] Compile a small Luma component into a pinned Linux kernel source tree. Boot the resulting kernel to userspace under QEMU and run the component's tests. Record the required C glue, compiler flags and kernel versions. Expand to a driver or subsystem after this works.
+- [ ] Extend the [accounting object audit](examples/linux_component/check_object.py) to unwinding, absolute stack alignment and call chains. It checks stack paths, red-zone use, saved registers, relocations and callback alignment for this example. Diagnose unsupported operations at compile time. Test explicit allocator, logging and panic hooks.
+- [x] [Build an external module with Kbuild](examples/linux_component/Kbuild). Check layouts and a callback through a thin C adapter, then load, exercise and unload the module three times in a disposable QEMU guest.
+- [x] [Boot Linux 6.12.80 with a built-in Luma component](examples/linux_component/) and run its checks through userspace under QEMU. The example records the source hash, configuration, compiler flags and C glue.
 - [x] [Boot a standalone Luma kernel](examples/mini_os/README.md) from a BIOS image. Test serial output, VGA text cells and rendered pixels in QEMU. Document the boot stub, linker script and a first exercise.
 - [x] Handle timer interrupts in Luma and [test a fixed page pool](examples/mini_os/src/pages.lm). Check the ticking clock and VGA spinner in QEMU.
-- [ ] Read the physical memory map, add fault diagnostics and save a full task context. Test scheduling, userspace, files and a shell in stages.
+- [ ] Save full task contexts and test scheduling, userspace, files and a shell in stages. The [standalone kernel](examples/mini_os/) now checks its page pool against the BIOS memory map and reports invalid instructions, protection faults and page faults.
 
 ## Compiler and platform support
 
-The command names and flags in these tasks are proposals. Check [the CLI reference](docs/ai/parts/cli.md) for commands available today.
+The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some proposed workflows below still need implementation.
 
-- [ ] Keep standalone Linux builds independent of libc. Add optional glibc and musl selection, static and dynamic linking, target toolchains and sysroots. Test clean glibc and musl environments and report missing or incompatible dependencies.
+- [x] Test [fresh Debian and Alpine images](tests/cli/libc-images/) and diagnose incompatible native dependencies. The [Linux linker tests](tests/cli/libc.py) cover standalone builds, dynamic and static linking with each libc and an explicit sysroot. [CLI tests](tests/cli/targets.py) check missing tools.
 - [x] [Cross-build Healthcheck](examples/healthcheck/README.md#cross-build-the-command) into separate directories for six 64-bit Linux, Windows and macOS targets. Check executable headers separately from runtime tests.
-- [ ] Generalize multi-target builds in the compiler and list target capabilities. Test Windows ARM64 execution. Bring Healthcheck to the six smaller backends, starting with `startsWith` and `fs.isFile`.
-- [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. Provide an optional tool for generating reviewable C header bindings.
-- [ ] Bring threads, synchronization and portable network polling to macOS and Windows. Test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track full compiler support separately from the self-hosted subset.
-- [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers.
+- [ ] [Healthcheck passed on Windows ARM64 and Linux ARM64](https://github.com/luma-lang/luma/actions/runs/52610028834). Bring Healthcheck to the six smaller backends. [String prefixes and suffixes](tests/cli/string_affixes.py) now compile on all six. The next missing operation is `fs.isFile`. [Multi-target builds](docs/ai/parts/cli.md) currently cover six desktop targets from Linux x86-64.
+- [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. The [optional header tool](tools/bindings/) drafts Linux x86-64 declarations.
+- [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
+- [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers. [VS Code 0.8.1](https://github.com/luma-lang/luma-vscode/pull/1) adds starter templates, file icons and completions for namespace aliases.
 - [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
-- [ ] Try `luma targets list`, `luma build --all-targets` and `luma package` on the service and client. Support a project target list, explicit toolchain downloads and `--libc` selection independent of `--static`. Install the resulting packages on clean machines and verify that missing native dependencies produce useful errors.
+- [x] [Download a verified compiler](tools/toolchain/) on request. The [fresh image tests](tests/cli/libc-images/) run the Linux x86-64 release before and after installing a C toolchain. [`luma package`](docs/ai/parts/cli.md#package-a-desktop-executable) can archive Healthcheck and the Linux chat executable. The full Linux compiler has `luma targets list`, `luma build --all-targets` with [project lists](docs/ai/parts/cli.md) and independent `--libc` and `--static` options.
 
 ## Packages and tools
 
@@ -90,23 +90,40 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 - [x] Publish [WebSocket 0.1.0](https://github.com/luma-lang/library/tree/e142f500edae9f49f1f0f0dae68c16903830435d/network/websocket) with a loopback listener and a TLS client. Test certificate trust, fragmented messages, malformed input and text limits.
 - [x] Publish [JSON 0.2.0](https://github.com/luma-lang/library/tree/e4ade825583187cc38477a3aa58921419c2c8893/data/json) with typed lookups, Unicode strings and caller-owned byte buffers.
-- [ ] Publish streaming I/O, HTTP client and server and general TLS packages. Add cancellation, connection deadlines, slow receiver limits and typed networking errors.
+- [ ] Extend the [local HTTP server](std/http/README.md#local-handlers) and publish streaming I/O and TLS packages. Test total deadlines and slow receivers. The [HTTP client](https://github.com/luma-lang/library/tree/dc1fcc475acc95bee0c70a3f472d57a6393a03e0/network/httpclient) supports bounded GET requests, total deadlines, socket timeouts, cancellation, typed errors and certificate trust.
 - [x] Extend [SQLite 0.2.0](https://github.com/luma-lang/library/tree/0d2638d980882664dd64733ca8ceaef738aecb2c/database/sqlite) with bound parameters, writes and transactions.
 - [x] Read bounded [SQLite 0.3.0](https://github.com/luma-lang/library/tree/1b74b58c9c5bbb6df5ba9a41d64af38fa2ff0e65/database/sqlite) results with integer, text and NULL checks.
-- [ ] Add PostgreSQL, migrations and an optional ORM after the drivers pass integration tests.
+- [x] Install [orm 0.1.0](https://github.com/luma-lang/library/tree/52e79ec284ebd7d4d027c00fc1c7e586a06c5601/database/orm) for typed PostgreSQL models. The integration tests create, read, update and delete tasks. [PostgreSQL](https://github.com/luma-lang/library/tree/20b55d41ecf92d57ef26ba5214c722487b773cfd/database/postgresql) includes bound parameters, transactions and a repeatable migration.
 - [ ] Package GUI and accessibility bindings, a Discord API adapter and test helpers. Include a minimal working consumer, native requirements, tested platforms and a versioned release for each package.
 - [ ] Extend the existing [catalog and lockfile workflow](docs/ai/parts/modules.md#git-dependencies) with native dependencies by target, integrity checks, explicit updates, registry publishing and script dependencies. Test fresh, locked and offline builds. Keep builds and editor requests free of implicit downloads.
 
 ## Performance and binary size
 
+**Keep optimizing Luma until it beats the fastest verified C and Rust implementations on every benchmark and real application we test, with safety checks enabled.** Track each workload, platform and core count separately. Keep losses, ties and missing comparisons open. Follow the [rules for fair comparisons](bench/compare/README.md#rules-for-fair-comparisons) before claiming a win.
+
+When a source change speeds up a Luma program, apply the same technique to C and Rust and tune each implementation. Retain faster alternatives in every language. For compiler changes, measure the same Luma source before and after the change.
+
+- [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. The [loop](bench/compare/loops/) and [warm file I/O](bench/compare/files/#matched-c-and-rust-builds) studies each cover two seeds and 13 builds. Extend tuned builds and fresh-input repeats to each remaining workload.
+- [x] Port the [adaptive radix sort](bench/compare/sort/) to C and Rust with the same sampling, combined histograms and fallback. Exercise outliers and different sizes alongside the 8-bit and 11-bit variants. The tuned comparisons still show a Luma deficit.
+- [ ] Track end-to-end performance alongside microbenchmarks. Extend the [log processor](bench/compare/logs/), [file I/O](bench/compare/files/) and [dynamic HTTP](bench/compare/service/) comparisons. Publish all results and a reproducible case for each gap. Profile the bottleneck, improve Luma and rerun all three languages.
 - [x] [Compare static GETs with Elysia on Bun](bench/compare/http/elysia/). Test eight clients without pipelining, change the Host header, alternate routes and vary field lengths. Record single-worker and multiworker results separately.
-- [ ] Reduce the cost of parsing each new header. Use the `fields` workload to check requests whose line endings move. Keep the [malformed and fragmented request tests](tests/net/epoll_http.py) passing on Linux x86-64 and ARM64.
-- [ ] Add a repeatable benchmark command. Compare [matched workloads](bench/compare/) with C and Rust, including nested loops, math, ASCII comparisons in either order, 11-bit radix sort and HTTP with one and eight clients. Verify outputs before timing. Report single-core and multicore runs separately.
+- [x] [Reduce repeated header scans](https://github.com/luma-lang/luma/pull/20) in the epoll example. The `fields` workload varies header lengths on each request. [Tests](tests/net/epoll_http.py) cover malformed and fragmented requests on Linux x86-64 and ARM64.
+- [x] Run [the matched suite](bench/compare/README.md#run-the-matched-suite) with one command. Verify nested loops, integer math, both ASCII orders, fixed and adaptive radix sorts and HTTP with one and eight clients. Keep single-worker and multiworker measurements separate.
 - [ ] Measure TCP write coalescing, keep-alive, request parsing and TLS separately. Track throughput, CPU, p50 and p99 latency, peak and steady-state memory, startup, compile time and stripped binary size. Include hardware, tools, flags and run counts.
 - [ ] Evaluate inlining, SIMD, loop optimization, fewer system calls and profile-guided optimization against checked baselines. Measure dead-code elimination, shared constants and separate debug information before adding speed and size profiles. Keep safety checks and test observable behavior in every mode.
 
+### Single-core compiler work
+
+Keep safety checks enabled. Build the same source with the old and new compilers, then compare generated instructions, median runtime and executable size.
+
+- [x] [Compare per-pixel and scanline renderers](bench/compare/render/) in CI. Verify every framebuffer byte, the final generator value and the prime count. Save timings, flags, versions and overflow settings as CI artifacts.
+- [ ] Track integer ranges through branches and loops. Remove an overflow check only when every possible input is safe. Test values at both limits and paths where only an intermediate result overflows.
+- [x] Combine [linear congruential generator](bench/compare/render/) steps when only the final state escapes. Keep the first checked operation and test runtime counts, including zero and partial groups.
+- [x] Reuse integer division for adjacent quotient and remainder operations and improve trial division. [Exercise signed and unsigned values](tests/run/signed_division.lm), zero divisors and the minimum signed value divided by `-1` on x86-64 and ARM64.
+- [x] Load scalar arguments directly and reuse registers for locals after the final call in a loop. Inspect the scanline and per-pixel renderers and [check live values across calls](tests/ffi/pressure.c). The per-pixel renderer still trails C and Rust.
+
 ## Learning Luma
 
-- [ ] Write a tested path from [a first script](examples/scripts/hello.lm) to a project with modules, tests, error handling, collections, memory lifetimes and an installed package. Give each lesson a small exercise, expected output and a solution.
-- [ ] Add guided changes to the Linux service, desktop client and kernel example. Include a failing test, a debugging walkthrough and a working checkpoint. Explain differences for programmers coming from C, Rust, Python and C#.
-- [ ] Publish searchable API and package references, platform requirements and troubleshooting steps. Run the examples in CI with the documented compiler. Ask a new contributor to build a project, fix a bug and submit a tested change using only the guide.
+- [x] Follow [tested lessons](docs/human/learn/) from a script through modules, tests, error handling, collections, memory lifetimes and an installed package. Each lesson includes an exercise and solution.
+- [x] [Debug a service, GTK client and standalone kernel](docs/human/learn/projects.md). Reproduce each failure and run the working checkpoint. Compare language choices with C, Rust, Python and C#.
+- [ ] Ask a new contributor to build a project, fix a bug and submit a tested change using only the guide. The [searchable reference](docs/human/learn/reference.md) covers local API lookup, packages, platform requirements and troubleshooting. [CI runs the examples](examples/learn/check.py).

@@ -1,0 +1,3 @@
+const before = 7;
+const after = 9;
+println(after - before);

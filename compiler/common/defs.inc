@@ -76,6 +76,7 @@
 .equ SYS_WAIT4,             61
 .equ SYS_RENAME,            82
 .equ SYS_MKDIR,             83
+.equ SYS_RMDIR,             84
 .equ SYS_UNLINK,            87
 .equ SYS_CHMOD,             90
 .equ SYS_FUTEX,             202

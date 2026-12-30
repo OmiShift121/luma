@@ -1336,7 +1336,20 @@ a32_emit_expr:
     mov edi, HELPER_STR_LEN; call a32_emit_bl_helper; jmp .La32e_ret
 2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; xor esi, esi; call a32_load_var; jmp .La32e_ret
 
+.La32e_affix:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    xor edi, edi; call a32_push
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
+    mov edi, 0xE1A01000; call a32_emit32             # mov r1, r0
+    xor edi, edi; call a32_pop
+    mov edi, r14d; call a32_emit_bl_helper
+    jmp .La32e_ret
+
 .La32e_method:
+    mov r14d, HELPER_STR_STARTS
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_STARTS; je .La32e_affix
+    mov r14d, HELPER_STR_ENDS
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_ENDS; je .La32e_affix
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .La32e_unsupported
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
     mov edi, HELPER_STR_LEN; call a32_emit_bl_helper; jmp .La32e_ret
@@ -1791,7 +1804,7 @@ a32_emit_runtime_helpers:
 
     # --- HELPER_STR_EQ (r0 = s1, r1 = s2) -> r0 (0/1) ---
 .La32h_streq:
-    bt rbx, HELPER_STR_EQ; jnc .La32h_slen
+    bt rbx, HELPER_STR_EQ; jnc .La32h_ends
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_EQ * 8], rax
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xE4D02001; call a32_emit32            # ldrb r2, [r0], #1
@@ -1805,6 +1818,45 @@ a32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     mov edi, 0xE3A00000; call a32_emit32
     mov edi, 0xE12FFF1E; call a32_emit32
+
+    # A suffix must fit before we can align it. Check both strings while
+    # counting its bytes, then advance the receiver until the ends match.
+.La32h_ends:
+    bt rbx, HELPER_STR_ENDS; jc .La32h_align
+    bt rbx, HELPER_STR_STARTS; jc .La32h_starts
+    jmp .La32h_slen
+.La32h_align:
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_ENDS * 8], rax
+    mov edi, 0xE3A02000; call a32_emit32            # mov r2, #0
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0xE7D13002; call a32_emit32            # ldrb r3, [r1, r2]
+    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
+    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE7D03002; call a32_emit32            # ldrb r3, [r0, r2]
+    mov edi, 0xE3530000; call a32_emit32
+    mov edi, 0x03A00000; call a32_emit32            # moveq r0, #0
+    mov edi, 0x012FFF1E; call a32_emit32            # bxeq lr
+    mov edi, 0xE2822001; call a32_emit32            # add r2, r2, #1
+    mov edi, CC_AL; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0xE7D03002; call a32_emit32            # ldrb r3, [r0, r2]
+    mov edi, 0xE3530000; call a32_emit32
+    mov edi, 0x12800001; call a32_emit32            # addne r0, r0, #1
+    mov edi, CC_NE; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+
+    # Both paths compare bytes up to the pattern's terminator.
+.La32h_starts:
+    mov r13, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
+    mov edi, 0xE4D13001; call a32_emit32            # ldrb r3, [r1], #1
+    mov edi, 0xE3530000; call a32_emit32
+    mov edi, 0x03A00001; call a32_emit32            # moveq r0, #1
+    mov edi, 0x012FFF1E; call a32_emit32            # bxeq lr
+    mov edi, 0xE4D02001; call a32_emit32            # ldrb r2, [r0], #1
+    mov edi, 0xE1520003; call a32_emit32            # cmp r2, r3
+    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
+    mov edi, 0xE12FFF1E; call a32_emit32            # bx lr
 
     # --- HELPER_STR_LEN (r0 = s) -> r0 ---
 .La32h_slen:

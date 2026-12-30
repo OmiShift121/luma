@@ -8,7 +8,7 @@ luma_version = "0.10.11"
 target = "x86_64"
 
 [dependencies.native]
-libs = ["sqlite3", "gtk-3", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+libs = ["sqlite3", "gtk-3", "atk-1.0", "soup-3.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
 
 [dependencies]
 json = { git = "https://github.com/luma-lang/library.git", rev = "e4ade825583187cc38477a3aa58921419c2c8893", subdir = "data/json" }

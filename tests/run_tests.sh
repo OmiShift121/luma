@@ -384,6 +384,12 @@ if command -v qemu-system-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if LUMA="$LUMA" python3 -B "$ROOT/examples/linux_component/test_check_object.py"; then
+    ok "Linux accounting object satisfies the ABI checks and invalid fixtures fail"
+else
+    fail "Linux accounting component object"
+fi
+
 # 13. Relocatable ELF64 .o (--target linux-kernel & --obj) and C FFI (extern "C" / export "C")
 "$LUMA" build --target linux-kernel "$ROOT/examples/mini_os/src/main.lm" -o "$TMP/mini_os.o" >/dev/null
 if readelf -h "$TMP/mini_os.o" | grep -q "REL (Relocatable file)" \
@@ -2598,6 +2604,25 @@ PY
     fi
 fi
 
+if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
+    if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/str_len.lm" -o "$TMP/str_len.o" >/dev/null &&
+       cc -O3 "$ROOT/tests/ffi/str_len.c" "$TMP/str_len.o" -o "$TMP/str_len" &&
+       timeout 15 "$TMP/str_len"; then
+        ok "str.len() stops at the first NUL before a guard page at every alignment"
+    else
+        fail "str.len() with a guard page"
+    fi
+
+    # Overwrite every caller-saved register used by the x86-64 allocator.
+    if "$LUMA" build --obj --single-core --release "$ROOT/tests/ffi/pressure.lm" -o "$TMP/pressure.o" >/dev/null &&
+       cc -O3 "$ROOT/tests/ffi/pressure.c" "$TMP/pressure.o" -o "$TMP/pressure" &&
+       timeout 15 "$TMP/pressure"; then
+        ok "Register pressure and volatile registers across native calls"
+    else
+        fail "Live values must survive a native call"
+    fi
+fi
+
 # Exercise actual C and Rust callers and keep a returned string across slab refills.
 if command -v cc >/dev/null 2>&1; then
     "$LUMA" build --release --lib "$ROOT/tests/ffi/bridge.lm" -o "$TMP/libbridge.so" >/dev/null
@@ -2882,6 +2907,12 @@ else
     fail "v0.7.0 binary I/O or 32-bit linux-x86/linux-arm32 live verification failed"
 fi
 
+if python3 -B "$ROOT/tests/cli/string_affixes.py" "$LUMA"; then
+    ok "String prefixes and suffixes match Python across Linux targets"
+else
+    fail "Prefix and suffix comparisons"
+fi
+
 # v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
 TR32_OK=1
 for tsrc in \
@@ -2961,6 +2992,10 @@ function main() {
     let a = [40, 10, 30, 20];
     sort4(a);
     const ans = (fib(10) + a[0] + (big[8191] as i64) + (100 / 4)) & 255;
+    const label = "cat-กล่อง";
+    if (!label.startsWith("cat-") || !label.endsWith("กล่อง")) { os.exit(51); }
+    if (label.startsWith("cats") || label.endsWith("cat-กล่องx")) { os.exit(52); }
+    if (!label.startsWith("") || !label.endsWith("")) { os.exit(53); }
     // 55 + 10 + 17 + 25 = 107
     if (os.argc() > 999) {
         fs.mkdir("unused");
@@ -3280,6 +3315,12 @@ if timeout 120s python3 tests/fs/string_arena.py "$LUMA"; then
     ok "Flat, nested and helper loops reclaim request strings"
 else
     fail "Request string lifetimes"
+fi
+
+if timeout 45s python3 -B tests/sync/request_lifetime.py "$LUMA"; then
+    ok "Concurrent workers retain request data and release sockets and stacks"
+else
+    fail "Concurrent request lifetimes"
 fi
 
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)

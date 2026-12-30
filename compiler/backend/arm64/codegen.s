@@ -11173,6 +11173,25 @@ a64_emit_str_helpers:
     mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
     mov edi, r13d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     mov edi, 0x91404108; call a64_emit32    # add x8, x8, #0x10000
+    # Programs with sync.spawn share this arena. cg_check_str_loop already
+    # excludes them from rewinds. Hold the lock at +24 through both claim
+    # and refill so no two workers receive the same bytes. Only x8..x10
+    # are scratch registers in HELPER_STR_ALLOC.
+    test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
+    jz .Lash_claim
+    mov edi, 0x91006108; call a64_emit32    # add x8, x8, #24
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x885FFD09; call a64_emit32    # ldaxr w9, [x8]
+    mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax
+    mov edi, 0x52800029; call a64_emit32    # mov w9, #1
+    mov edi, 0x880A7D09; call a64_emit32    # stxr w10, w9, [x8]
+    mov edi, 10; call a64_emit_cbz_ph; mov r15, rax
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD503203F; call a64_emit32    # yield
+    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD1006108; call a64_emit32    # sub x8, x8, #24
+.Lash_claim:
     mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8] (cursor, remaining)
     mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax
     mov edi, 0x91010109; call a64_emit32    # add x9, x8, #64
@@ -11184,6 +11203,11 @@ a64_emit_str_helpers:
     mov edi, 0xCB00014A; call a64_emit32    # sub x10, x10, x0
     mov edi, 0x8B000120; call a64_emit32    # add x0, x9, x0
     mov edi, 0xA9002900; call a64_emit32    # stp x0, x10, [x8]
+    test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
+    jz .Lash_claimed
+    mov edi, 0x91006108; call a64_emit32    # add x8, x8, #24
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+.Lash_claimed:
     mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
     mov edi, 0xD65F03C0; call a64_emit32
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19

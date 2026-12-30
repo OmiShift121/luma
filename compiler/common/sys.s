@@ -446,7 +446,9 @@ run_elf_in_memory:
     leave
     ret
 
-# Spawn one of the two fixed host tools, cc or git, without a shell.
+# Spawn one of the fixed host tools without a shell.
+.global sys_spawn_tar
+sys_spawn_tar:
 .global sys_spawn_git
 sys_spawn_git:
 .global sys_spawn_cc
@@ -469,6 +471,26 @@ sys_spawn_cc:
     mov r13, qword ptr [rip + g_envp]
     test r13, r13
     jz .Lscc_fallbacks
+    mov rax, qword ptr [r12]
+    cmp byte ptr [rax], 't'             # only tar takes ambient TAR_OPTIONS
+    jne .Lscc_env_loop
+    # A user default such as --exclude can silently remove the entire
+    # executable. Compact the child's environment in place before exec.
+    mov r8, r13
+    mov r9, r13
+1:  mov rsi, qword ptr [r8]
+    add r8, 8
+    test rsi, rsi
+    jz 2f
+    lea rdi, [rip + .Ltar_options]
+    mov ecx, 12
+    repe cmpsb
+    je 1b
+    mov rax, qword ptr [r8 - 8]
+    mov qword ptr [r9], rax
+    add r9, 8
+    jmp 1b
+2:  mov qword ptr [r9], 0
 .Lscc_env_loop:
     mov rbx, qword ptr [r13]
     test rbx, rbx
@@ -515,12 +537,19 @@ sys_spawn_cc:
     test ecx, ecx
     jz .Lscc_dir_loop
     mov byte ptr [rdi + rcx], '/'
+    # argv[0] is the driver's fixed tool name (cc, git, tar or musl-gcc).
+    # At most 500 bytes of directory plus "/" and 9 bytes including NUL.
     mov rax, qword ptr [r12]
-    mov edx, 0x00006363                    # cc
-    cmp byte ptr [rax], 'g'
-    jne 1f
-    mov edx, 0x00746967                    # git
-1:  mov dword ptr [rdi + rcx + 1], edx
+    lea rdx, [rdi + rcx + 1]
+    lea r8, [rbp - 16]
+1:  cmp rdx, r8
+    jae .Lscc_missing
+    mov cl, byte ptr [rax]
+    mov byte ptr [rdx], cl
+    inc rax
+    inc rdx
+    test cl, cl
+    jnz 1b
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]
     mov eax, SYS_EXECVE
@@ -529,8 +558,8 @@ sys_spawn_cc:
 
 .Lscc_fallbacks:
     mov rax, qword ptr [r12]
-    cmp byte ptr [rax], 'g'
-    je .Lscc_missing
+    cmp byte ptr [rax], 'c'
+    jne .Lscc_missing
     lea rdi, [rip + .Lcc_fb1]
     mov rsi, r12
     mov rdx, qword ptr [rip + g_envp]
@@ -629,6 +658,7 @@ sys_spawn_path:
     ret
 
 SEC_RODATA
+.Ltar_options: .asciz "TAR_OPTIONS="
 .Lcc_fb1:
     .asciz "/usr/bin/cc"
 .Lcc_fb2:

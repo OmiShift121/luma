@@ -1,0 +1,53 @@
+function reduce(x: i64, y: i64) {
+    let a = x;
+    let b = y;
+    while (b != 0) {
+        const t = a % b;
+        a = b;
+        b = t;
+    }
+    assert(b == 0);
+    println(a);
+}
+
+function reverse(x: i64, y: i64) {
+    let a = x;
+    let b = y;
+    while (0 != b) {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    assert(b == 0);
+    println(a);
+}
+
+function counted(x: i64, y: i64) {
+    let a = x;
+    let b = y;
+    let count = 0;
+    while (b != 0) {
+        const t = a % b;
+        a = b;
+        b = t;
+        count += 1;
+    }
+    println(count);
+}
+
+function main() {
+    reduce(0, 0);
+    reduce(0, 73);
+    reduce(21, 147);
+    reduce(34, 34);
+    reduce(4294967295, 65535);
+    reduce(4294967296, 4294967295);
+    reduce(i64.MIN, -1);
+    reduce(i64.MIN, 0);
+    reduce(i64.MAX, i64.MIN);
+    reduce(-144, 60);
+    reverse(144, -60);
+    reverse(-144, -60);
+    reverse(105, 999);
+    counted(21, 147);
+}

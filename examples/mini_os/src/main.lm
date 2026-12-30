@@ -1,7 +1,7 @@
 @target("linux-kernel")
 @singleCore
 
-import { takePage, checkPages } from "./pages";
+import { poolUsable, takePage, checkPages } from "./pages";
 
 // The boot stub identity maps the first 2 MiB, including the VGA text buffer.
 unsafe function serial(ch: u8) {
@@ -10,6 +10,35 @@ unsafe function serial(ch: u8) {
             outb(0x3f8, ch);
             return;
         }
+    }
+}
+
+unsafe function writeText(text: str) {
+    for (const i of 0..text.len()) { serial(text[i]); }
+}
+
+unsafe function writeHex(value: i64, width: i64) {
+    const digits = "0123456789abcdef";
+    for (const i of 0..width) {
+        const shift = 4 * (width - 1 - i);
+        serial(digits[(value >> shift) & 15]);
+    }
+}
+
+// The interrupt stub halts when this function returns.
+export "C" function onFault(vector: i64, code: i64, rip: i64, address: i64) {
+    unsafe {
+        writeText("fault vector=0x");
+        writeHex(vector, 2);
+        writeText(" code=0x");
+        writeHex(code, 16);
+        writeText(" rip=0x");
+        writeHex(rip, 16);
+        if (vector == 14) {
+            writeText(" cr2=0x");
+            writeHex(address, 16);
+        }
+        writeText("\r\n");
     }
 }
 
@@ -54,6 +83,10 @@ function main() {
         outb(0x3f9, 0);
         outb(0x3fb, 3);
         outb(0x3fc, 3);
+        if (!poolUsable()) {
+            writeText("page pool unavailable\r\n");
+            return;
+        }
         let pages: i64[1] = [0];
         if (!checkPages(pages)) { return; }
         const clock = takePage(pages);
