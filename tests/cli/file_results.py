@@ -1,4 +1,4 @@
-"""Check files, Result handling and text operations in Linux and PE32 programs."""
+"""Check files, Result handling and text operations in Linux and Windows programs."""
 
 import os
 from pathlib import Path
@@ -166,12 +166,65 @@ def prepare(root, target):
 def build(luma, root, target, release, source):
     src = root / "test.lm"
     src.write_text(source, encoding="utf-8")
-    exe = root / ("test.exe" if target in WINDOWS else "test")
+    exe = root / ("test.exe" if target.startswith("windows-") else "test")
     args = [luma, "build", "--target", target]
     if release:
         args.append("--release")
     subprocess.run([*args, src, "-o", exe], check=True, timeout=15, stdout=subprocess.DEVNULL)
     return exe
+
+
+def check_windows_sharing(luma, root):
+    # Hold the access needed for a rename throughout the read, without relying
+    # on a race between the reader and a publisher replacing the file.
+    source = r"""
+import * as fs from "fs";
+function main() {
+    let buf: u8[8] = [0; 8];
+    const n = fs.readBytes("counter", buf);
+    println(n);
+    if (n == 2) { println(buf[0] as i64); println(buf[1] as i64); }
+    // WIDE
+}
+"""
+    wide = r"""
+    try { println(fs.readFile("counter")?); } catch (e) { println(-e); }
+    try { println(fs.fileSize("counter")?); } catch (e) { println(-e); }
+"""
+    work = root / "sharing"
+    work.mkdir()
+    counter = work / "counter"
+    counter.write_bytes(b"42")
+    for target in (*WINDOWS, "windows-x86_64", "windows-arm64"):
+        full = target.endswith("64")
+        for release in (False, True):
+            exe = build(luma, work, target, release, source.replace("// WIDE", wide if full else ""))
+            if sys.platform == "win32" and target in ("windows-x86", "windows-x86_64"):
+                # A handle requesting DELETE permits reads. An in-place writer
+                # still conflicts with the reader's sharing mode (error 32).
+                check_open_file(exe, counter, 0x10000, "2\n52\n50\n" + ("42\n2\n" if full else ""))
+                check_open_file(exe, counter, 0x40000000, "-1\n" + ("-32\n-32\n" if full else ""))
+
+
+def check_open_file(exe, path, access, expected):
+    import ctypes
+    from ctypes import wintypes as win
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [win.LPCWSTR, win.DWORD, win.DWORD, win.LPVOID, win.DWORD, win.DWORD, win.HANDLE]
+    create.restype = win.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [win.HANDLE]
+    close.restype = win.BOOL
+    handle = create(str(path), access, 7, None, 3, 0x80, None)
+    if handle == win.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        actual = subprocess.check_output([exe], cwd=path.parent, timeout=10, text=True)
+        assert actual == expected, (access, actual, expected)
+    finally:
+        close(handle)
 
 
 def check_short_write(luma, work, target, runner):
@@ -344,6 +397,7 @@ function main() { println(make().toString()); }
 
 
 def exercise(luma, root):
+    check_windows_sharing(luma, root)
     windows = sys.platform == "win32"
     targets = ["windows-x86"] if windows else [*LINUX, *WINDOWS]
     for target in targets:

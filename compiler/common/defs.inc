@@ -503,6 +503,9 @@
 .equ PATCH_BSS,             7    # Writable RW .bss base address (e.g. 64 KiB net recv ring)
 .equ PATCH_IAT,             8    # Windows PE32+ .idata IAT slot (target = WIN_IAT_*)
 
+# Let a publisher rename or replace a file while a reader holds the old snapshot.
+.equ .Lwin_read_share, 5    # FILE_SHARE_READ | FILE_SHARE_DELETE
+
 # --- Windows PE32+ kernel32.dll IAT Slot Indices ---
 .equ WIN_IAT_EXIT_PROCESS,  0
 .equ WIN_IAT_GET_STD_HANDLE,1

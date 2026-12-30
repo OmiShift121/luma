@@ -278,6 +278,7 @@ These changes apply to Linux x86_64 programs built with the full compiler.
 - Set a deadline for a socket read with `net.waitReadable(fd, timeoutMs)`. The [HTTP example](examples/scripts/http_server.lm) uses it to return 408 when a client takes too long to send its headers.
 - [Logwatch](examples/logwatch/) counts failed and slow requests in a stream of Nginx timings. On Linux and macOS ARM64, eligible `while` loops now reuse temporary string storage.
 - Windows x64 programs can open, list and rename files with Unicode paths.
+- Windows readers can keep reading a file while a publisher replaces it. See [file sharing](docs/ai/parts/modules.md#windows-file-sharing) for the limits.
 - After checking a `str?` for null, you can call `.len()` directly. The editor also completes built-in module aliases such as `sockets.` after `import * as sockets from "net";`.
 - On x86_64, the compiler speeds up some remainders by constants. An expression such as `f() % 1` still calls `f()` and checks for overflow.
 

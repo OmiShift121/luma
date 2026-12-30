@@ -29412,7 +29412,7 @@ X64_FS_HELPERS .Lmac, 1
     jz 7f
     lea rcx, [rsp + 64]
     mov edx, 0x80000000                     # GENERIC_READ
-    mov r8d, 1                              # FILE_SHARE_READ
+    mov r8d, .Lwin_read_share
     xor r9d, r9d                            # lpSecurityAttributes = NULL
     mov qword ptr [rsp + 32], 3             # OPEN_EXISTING
     mov qword ptr [rsp + 40], 0x80          # FILE_ATTRIBUTE_NORMAL
@@ -29630,7 +29630,7 @@ X64_FS_HELPERS .Lmac, 1
     lea rcx, [rsp + 64]
     xor r9d, r9d
     test r14, r14; jnz 1f
-    mov edx, 0x80000000; mov r8d, 1
+    mov edx, 0x80000000; mov r8d, .Lwin_read_share
     mov qword ptr [rsp + 32], 3; jmp 2f
 1:  mov edx, 0x40000000; xor r8d, r8d
     mov qword ptr [rsp + 32], 2
@@ -30106,7 +30106,7 @@ win64_split_args:
     movzx eax, al
     jmp 9f
 2:  mov edx, 0x80000000                     # GENERIC_READ
-    mov r8d, 1                              # FILE_SHARE_READ
+    mov r8d, .Lwin_read_share
     xor r9d, r9d
     mov qword ptr [rsp + 32], 3             # OPEN_EXISTING
     mov qword ptr [rsp + 40], 0x80

@@ -69,9 +69,9 @@ a64_win_emit_fs_os_helpers:
     mov qword ptr [r12 + HELPER_FS_READ_FILE * 8], rax
     call a64_emit_net_pro
     mov edi, 0xAA0103F3; call a64_emit32    # x19 = out_res
-    # CreateFileA(path, GENERIC_READ=0x80000000, FILE_SHARE_READ=1, NULL, OPEN_EXISTING=3, 0x80, NULL)
+    # Open the current file for reading and allow the path to be replaced.
     mov edi, 1; mov esi, 0x80000000; call a64_mov_imm64
-    mov edi, 0xD2800022; call a64_emit32    # x2 = 1
+    mov edi, 0xD2800002 | (.Lwin_read_share << 5); call a64_emit32
     mov edi, 0xD2800003; call a64_emit32    # x3 = 0
     mov edi, 0xD2800064; call a64_emit32    # x4 = 3
     mov edi, 0xD2801005; call a64_emit32    # x5 = 0x80
@@ -498,9 +498,9 @@ a64_win_emit_fs_raw_io:
     mov edi, 0xAA0203F5; call a64_emit32    # x21 = len
     mov edi, 0xAA0303F6; call a64_emit32    # x22 = mode
     mov edi, 22; call a64_emit_cbnz_ph; push rax # [1] mode!=0 -> write
-    # Read branch: CreateFileA(path, GENERIC_READ, 1, 0, OPEN_EXISTING=3, 0x80, 0)
+    # Read branch
     mov edi, 1; mov esi, 0x80000000; call a64_mov_imm64
-    mov edi, 0xD2800022; call a64_emit32
+    mov edi, 0xD2800002 | (.Lwin_read_share << 5); call a64_emit32
     mov edi, 0xD2800003; call a64_emit32
     mov edi, 0xD2800064; call a64_emit32
     mov edi, 0xD2801005; call a64_emit32
@@ -659,7 +659,7 @@ a64_win_emit_ext_fs_os:
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA1303E0; call a64_emit32
     mov edi, 1; mov esi, 0x80000000; call a64_mov_imm64
-    mov edi, 0xD2800022; call a64_emit32
+    mov edi, 0xD2800002 | (.Lwin_read_share << 5); call a64_emit32
     mov edi, 0xD2800003; call a64_emit32
     mov edi, 0xD2800064; call a64_emit32
     mov edi, 0xD2801005; call a64_emit32
