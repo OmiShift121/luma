@@ -594,7 +594,13 @@ luma_entry:
     call run_frontend_and_sema
     test eax, eax
     jnz .Lexit_fail
-    mov edi, STDOUT_FD
+    # Validate the portable subset for check without writing any output.
+    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
+    jne 1f
+    call kernel_c_emit
+    test rax, rax
+    jnz .Lexit_fail
+1:  mov edi, STDOUT_FD
     lea rsi, [rip + .Lchk_ok]
     call write_cstr
     xor edi, edi
@@ -1388,6 +1394,9 @@ resolve_output:
     lea rax, [rip + .Ldef_out_uf2]
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lro_set
+    lea rax, [rip + .Ldef_out_c]
+    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
+    je .Lro_set
     lea rax, [rip + .Ldef_out_o]
     cmp qword ptr [rip + g_target], TARGET_OBJ
     je .Lro_set
@@ -1500,6 +1509,9 @@ sema_and_opt_worker:
     lea rsi, [rip + .Lerr_spin_target]
     jmp write_cstr
 1:
+    # The target C compiler optimizes the original checked expressions.
+    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
+    je .Lsow_done
     call opt_run
 .Lsow_done:
     ret
@@ -1812,6 +1824,7 @@ SEC_RODATA
 .Ldef_main_lm:  .asciz "src/main.lm"
 .Ldef_out:      .asciz "a.out"
 .Ldef_out_exe:  .asciz "a.exe"
+.Ldef_out_c:    .asciz "a.c"
 .Ldef_out_o:    .asciz "a.o"
 
 .Lf_vv1:        .asciz "-vV"
@@ -1838,6 +1851,7 @@ SEC_RODATA
     .ascii "macos-x86_64      Mach-O    macOS\n"
     .ascii "macos-arm64       Mach-O    macOS\n"
     .ascii "obj               ELF64     x86-64 object\n"
+    .ascii "linux-kernel-c    GNU C     freestanding component for Kbuild (.c)\n"
     .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
     .ascii "mbr               raw       x86 BIOS boot sector\n"
     .ascii "uefi              PE32+     x86-64 firmware\n"
@@ -1878,7 +1892,7 @@ SEC_RODATA
 .Lerr_noval1:   .asciz "error: '"
 .Lerr_noval2:   .asciz "' needs a value after it\n"
 .Lerr_target1:  .asciz "error: unknown target '"
-.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
+.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
@@ -1981,7 +1995,7 @@ SEC_RODATA
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
     .ascii "    --all-targets        build selected desktop targets (Linux host, all six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, uefi, uefi-arm64, mbr\n"
+    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
     .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"

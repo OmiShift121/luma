@@ -35,6 +35,8 @@ ASM_COMMON_SRCS := \
 	compiler/sema/sema.s \
 	compiler/ir/opt.s \
 	compiler/backend/targets.s \
+	compiler/backend/kernel/codegen.s \
+	compiler/backend/kernel/expr.s \
 	compiler/backend/x86_64/codegen.s \
 	compiler/backend/x86_32/codegen.s \
 	compiler/backend/arm64/codegen.s \

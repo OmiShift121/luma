@@ -78,4 +78,15 @@ Or scaffold a project directly:
 ./build/luma new my_pico --template embedded
 ```
 
-> The `kernel` template builds freestanding ELF64 `.o` objects (`--target linux-kernel`) today. The `embedded` template is a scaffold for planned MCU targets (ARM Cortex-M / RISC-V / Xtensa) and reports `E0501`.
+The kernel template defaults to a native x86-64 object. For a component
+that needs to run on several Linux architectures, export a function with
+`export "C"` and let Kbuild compile it for the selected kernel. From the
+repository root, try the [accounting example](../../../examples/linux_component/).
+
+```sh
+./build/luma build --target linux-kernel-c examples/linux_component/component.lm -o component.c
+```
+
+The [cross-compilation guide](../../../tools/kernel/) covers the supported
+language features, compiler flags and tests. The embedded template builds
+RP2040 firmware.

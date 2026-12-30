@@ -4711,6 +4711,7 @@ sema_expr:
 
 .Lse_bi_x86_check:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_KERNEL_C;      je 1f
     cmp rax, TARGET_LINUX_ARM64;   je 1f
     cmp rax, TARGET_MACOS_ARM64;   je 1f
     cmp rax, TARGET_UEFI_ARM64;    je 1f
@@ -6585,6 +6586,7 @@ sema_cache_loop_len:
 # --- Built-in "fs" and "os" module type checking ---
 .Lsbf_check_hosted:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_KERNEL_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL;     je .Lsbf_freestand
     cmp rax, TARGET_MBR;        je .Lsbf_freestand
     cmp rax, TARGET_UEFI;       je .Lsbf_freestand
@@ -6592,6 +6594,7 @@ sema_cache_loop_len:
     ret
 .Lsbf_check_alloc:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_KERNEL_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL;     je .Lsbf_freestand
     cmp rax, TARGET_MBR;        je .Lsbf_freestand
     ret
@@ -12299,7 +12302,7 @@ SEC_RODATA
 .Le_fork_cause:      .asciz "Luma supports fork only on Linux and macOS for x86_64 and ARM64"
 .Le_fork_help:       .asciz "choose x86_64, linux-arm64, macos-x86_64 or macos-arm64, or start workers separately"
 .Le_fsos_title:      .asciz "'fs' and 'os' modules require a hosted OS target"
-.Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, mbr, uefi) have no hosted filesystem or process environment"
+.Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, linux-kernel-c, mbr, uefi) have no hosted filesystem or process environment"
 .Le_fsos_help:       .asciz "compile for a hosted target (x86_64, linux-arm64, macos-arm64, macos-x86_64, or windows-x86_64)"
 .Lbi_uefi_arch:      .asciz "arch"
 .Lbi_uefi_vendor:    .asciz "vendor"

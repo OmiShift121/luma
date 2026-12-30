@@ -6,7 +6,7 @@ struct counters {
 	s64 read, written;
 };
 
-extern s64 accountBytes(const struct counters *pair, s64 bytes);
+extern s64 accountBytes(s64 address, s64 bytes);
 s64 recordTotal(s64 bytes);
 
 static unsigned int calls;
@@ -22,15 +22,16 @@ s64 recordTotal(s64 bytes)
 static int __init luma_check(void)
 {
 	struct counters pair = { 4096, 512 };
+	s64 address = (s64)(unsigned long)&pair;
 
 	BUILD_BUG_ON(sizeof(pair) != 16 || offsetof(struct counters, written) != 8);
-	if (accountBytes(NULL, 16) != -1 ||
-	    accountBytes(&pair, 8) != -1 ||
-	    accountBytes(&pair, sizeof(pair)) != 4608 ||
+	if (accountBytes(0, 16) != -1 ||
+	    accountBytes(address, 8) != -1 ||
+	    accountBytes(address, sizeof(pair)) != 4608 ||
 	    calls != 1 || total != 4608)
 		return -EINVAL;
 	pair.read = S64_MAX;
-	if (accountBytes(&pair, sizeof(pair)) != -1 || calls != 1)
+	if (accountBytes(address, sizeof(pair)) != -1 || calls != 1)
 		return -EINVAL;
 #ifdef MODULE
 	pr_info("luma: module verified 4608 bytes\n");

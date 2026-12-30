@@ -1,6 +1,6 @@
 # Run Luma inside Linux
 
-This example checks the same x86-64 accounting function twice. First Linux
+This example checks the same Luma accounting function twice. First Linux
 calls it during boot. Then the guest loads a module containing the function
 three times and unloads it after each test. No host module is installed.
 
@@ -20,10 +20,33 @@ before unpacking into a temporary directory. It uses software emulation by
 default. Set `ACCEL=kvm` for hardware virtualization. The guest has no network
 or attached drives. The build directory goes away on exit.
 
+## Cross-build and boot
+
+The default command uses Luma’s native x86-64 object. To compile the same
+code with the kernel toolchain, use the portable target. Cross-builds also
+need `rsync`, the matching GNU cross-compiler and the appropriate QEMU system
+emulator. Set `CROSS_COMPILE` if your toolchain uses a different prefix.
+
+```sh
+archive=linux-6.12.80.tar.xz
+TARGET=linux-kernel-c bash examples/linux_component/test.sh "$archive"
+ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- bash examples/linux_component/test.sh "$archive"
+ARCH=armeb CROSS_COMPILE=arm-linux-gnueabi- bash examples/linux_component/test.sh "$archive"
+ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- bash examples/linux_component/test.sh "$archive"
+ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- bash examples/linux_component/test.sh "$archive"
+```
+
+The `arm` and `armeb` tests run ARMv7-A with little-endian and big-endian
+data respectively. The latter needs a toolchain that supports BE8.
+Kbuild compiles the generated `component.c` for each guest. The adapters
+pass a 64-bit integer address on every architecture. The [cross-compilation
+guide](../../tools/kernel/) explains how to build your own component against
+a prepared Linux kernel and lists the tested architectures.
+
 ## What runs
 
 - [component.lm](component.lm) builds with `--release --target linux-kernel`.
-  [check_object.py](check_object.py) checks the object before Kbuild links
+  For native x86-64, [check_object.py](check_object.py) checks the object before Kbuild links
   it. You can also [run the audit locally](#check-the-object-without-booting-linux).
 - [adapter.c](adapter.c) owns two signed 64-bit byte counters. It checks
   their layout, passes a borrowed pointer and length, and expects Luma

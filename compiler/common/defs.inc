@@ -785,6 +785,8 @@
 .equ TARGET_WINDOWS_ARM64,  17   # Windows ARM64 (AArch64) Console PE32+ (.exe) with kernel32.dll IAT
 .equ TARGET_WINDOWS_ARM32,  18   # Windows ARM32 (ARMNT Thumb-2) Console PE32 (.exe) with kernel32.dll IAT
 
+.equ TARGET_KERNEL_C,       19   # Freestanding GNU C for the target kernel toolchain
+
 # --- Builtin Function IDs (stored as negative or >= 0x10000 in NODE_OFF_SYM) ---
 .equ BUILTIN_PRINT,         0x10001
 .equ BUILTIN_PRINTLN,       0x10002

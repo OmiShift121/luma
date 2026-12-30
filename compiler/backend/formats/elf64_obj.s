@@ -36,6 +36,7 @@ SEC_TEXT
 # close must not interpose on libc. Only explicit C exports cross module
 # boundaries in the ELF namespace. Direct object output also keeps the
 # entry file's plain exports for assembly and freestanding callers.
+.global eo_is_global
 eo_is_global:
     test dword ptr [rdi + FN_OFF_FLAGS], FLAG_EXPORT_C
     jnz 2f

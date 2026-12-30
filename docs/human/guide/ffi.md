@@ -84,7 +84,7 @@ export "C" function lumaAdd(a: i64, b: i64): i64 {
 }
 ```
 
-Compile with `--obj` (hosted Linux) or `--target linux-kernel` (freestanding, zero syscalls, `ud2` traps) and link the `.o` into your C project.
+For a native x86-64 object, compile with `--obj` (hosted Linux) or `--target linux-kernel` (freestanding, zero syscalls, `ud2` traps) and link the `.o` into your C project. For other architectures, [generate freestanding GNU C](../../../tools/kernel/) with `--target linux-kernel-c` and use the target toolchain to compile your scalar functions.
 
 On Linux x86_64, `luma build --lib app.lm -o libapp.so` creates a shared library.
 For a project named `demo`, `luma build --lib` writes `build/debug/demo.so`
