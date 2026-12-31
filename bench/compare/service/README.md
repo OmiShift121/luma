@@ -56,6 +56,30 @@ clients. Warmup counts apply to each connection. The JSON report includes
 compiler versions, flags, run settings, sample order, medians and paired
 intervals. The CSV contains one sample per row in execution order.
 
+## Time just the handler
+
+Use `--handler-only` to measure request parsing, catalog lookups and
+JSON output without a socket, HTTP response headers or client scheduling.
+For example, run the following command on an available Linux CPU.
+
+```sh
+python3 -B bench/compare/service/run.py --handler-only --cpu 5 \
+  --warmup 1024 --rounds 50 --baseline-luma /path/to/older/luma \
+  --seed 712 --csv calls.csv
+```
+
+The [driver](handler_clock.c) reads the same generated requests and
+expected responses as the HTTP client. It times batches of up to 4,096
+calls using the monotonic clock. Loading inputs, starting processes,
+warming up and checking all return values and output buffers happen
+outside the timer. The driver verifies the JSON body for a successful
+quote and the error code for a missing product. The HTTP run separately
+checks response headers and malformed requests.
+
+In this mode, `clients` is zero in the raw data. The table reports
+nanoseconds per call. The paired rate compares calls per second.
+Use a separate socket run to measure throughput and tail latency.
+
 ## What each server does
 
 1. [The transport](transport.c) loads 8,192 pairs of 64-bit price and
@@ -125,7 +149,11 @@ every connection.
 - **Memory** is the server's lifetime peak resident memory from Linux
   `VmHWM`, including startup and the catalog. It excludes client fixtures.
 
-Use a multiple of four rounds. Each block rotates a seeded shuffle so
+To measure a compiler change, pass `--baseline-luma /path/to/older/luma`.
+The extra `before` build uses the same checked handler source and build
+options as `luma`. Both run on the same catalog and requests each round.
+
+Use a multiple of four rounds, or five with `--baseline-luma`. Each block rotates a seeded shuffle so
 each build runs in every position. The table reports minimum elapsed
 time and medians over rounds, including the median of the per-round
 p99 values. The p99 budget applies to each round individually. A build
