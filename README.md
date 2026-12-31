@@ -95,6 +95,21 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 | 19 | Ruby 4.0 (YJIT) | `17.67` | `1192.78` | `7.11` (#15) | `14.90` (#18) | `54.45` (#18) | `5.41` (#18) | `5.09` (#17) | `53.23` (#19) | `826.74` (#20) | `81.77` (#16) | `144.09` (#18) |
 | 20 | Lua 5.4 | `19.33` | `5839.66` | `1033.70` (#20) | `426.30` (#20) | `1111.02` (#20) | `623.96` (#20) | `391.70` (#20) | `1671.23` (#20) | `96.38` (#17) | `428.14` (#20) | `57.23` (#17) |
 
+#### x86_64 Head-to-Head (`--target macos-x86_64` vs `clang -arch x86_64 -O3 -flto -mssse3`)
+
+| Kernel | Luma x86_64 | C x86_64 (`clang -O3 -flto` + SSSE3 + CommonCrypto) | Speedup |
+| --- | ---: | ---: | ---: |
+| `crypto.sha256` (10 MB) | **`24.84 ms`** | `26.07 ms` | **1.05× faster** |
+| `crypto.md5` (10 MB) | **`16.54 ms`** | `18.89 ms` | **1.14× faster** |
+| `crypto.hmacSha256` (20K) | **`25.01 ms`** | `27.46 ms` | **1.10× faster** |
+| `encoding.base64Encode` (10 MB) | **`1.06 ms`** | `1.34 ms` | **1.26× faster** |
+| `encoding.base64Decode` (14 MB) | **`1.72 ms`** | `1.95 ms` | **1.13× faster** |
+| `encoding.hexEncode/Decode` (22.5 MB) | `1.74 ms` | `1.73 ms` | tie (`0.99×`) |
+| `rand.u64` (5M draws) | **`1.17 ms`** | `1.42 ms` | **1.21× faster** |
+| `time.nowNs` (2M calls) | **`14.19 ms`** | `17.56 ms` | **1.24× faster** |
+| `path.*` (800K ops) | `4.33 ms` | `4.18 ms` | tie (`0.97×`) |
+| **Total (All 9 Kernels)** | **`90.61 ms`** | **`100.61 ms`** | **+11.0% faster overall (7/9 wins + 2 ties)** |
+
 ---
 
 ## Self-Hosted Compiler Benchmark
