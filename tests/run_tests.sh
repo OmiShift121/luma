@@ -120,6 +120,12 @@ else
     fail "x86-64 ASCII range checks"
 fi
 
+if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
+    ok "Standard library hashes, HMAC and byte counts"
+else
+    fail "Standard library extensions"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else

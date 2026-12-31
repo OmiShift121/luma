@@ -154,9 +154,9 @@
     mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr # rax = req_len
-    mov edi, 0xC08548; call emit_u24        # test rax, rax
     mov edi, 0xD231; call emit_u16          # xor edx, edx
-    mov edi, 0x0F48; call emit_u16; mov edi, 0xC248; call emit_u16 # cmovs rax, rdx (Wait: 48 0F 48 C2 -> emit cleanly!)
+    mov edi, 0xC08548; call emit_u24        # test rax, rax (after xor, which clears SF)
+    mov edi, 0xC2480F48; call emit_u32      # cmovs rax, rdx
     mov edi, 0x5A; call emit_u8             # pop rdx (cap)
     mov edi, 0xD03948; call emit_u24        # cmp rax, rdx
     mov edi, 0x0F48; call emit_u16; mov edi, 0xD042; call emit_u16 # cmovb rdx, rax

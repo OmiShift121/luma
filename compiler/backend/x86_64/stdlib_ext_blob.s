@@ -440,10 +440,11 @@ Lxsb_blk:
     pshufb xmm1, xmm5
     pshufb xmm2, xmm5
     pshufb xmm3, xmm5
-    movdqa xmmword ptr [rsp], xmm0
-    movdqa xmmword ptr [rsp + 16], xmm1
-    movdqa xmmword ptr [rsp + 32], xmm2
-    movdqa xmmword ptr [rsp + 48], xmm3
+    # The caller may have an odd number of pending expression operands.
+    movdqu xmmword ptr [rsp], xmm0
+    movdqu xmmword ptr [rsp + 16], xmm1
+    movdqu xmmword ptr [rsp + 32], xmm2
+    movdqu xmmword ptr [rsp + 48], xmm3
     mov eax, dword ptr [rsp + 4]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
     mov eax, dword ptr [rsp + 56];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
     add edx, dword ptr [rsp + 0]; add edx, dword ptr [rsp + 36]; add edx, edi; mov dword ptr [rsp + 64], edx

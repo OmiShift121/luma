@@ -30,18 +30,19 @@
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d; jmp .Lse_ret
 
-# crypto.sha256Bytes(buf: readonly u8[], len: i64): str
+# crypto.sha256Bytes / md5Bytes(buf: readonly u8[], len: i64): str
 .Lsbx_str_u8buf_i64:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_expr
-    movzx ecx, al
+    # Both native emitters load the pointer and length from a variable slot.
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsbn_tyerr_str
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
     cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
     cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
     cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
     cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr_str
-1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+1:  movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR; jmp .Lse_ret
@@ -51,13 +52,9 @@
     call .Lsbf_check_hosted
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_expr
-    movzx ecx, al
-    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
-    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
-    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
-1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
-    jmp .Lse_i64
+    mov rdi, r14
+    jmp .Lsbf_check_mut_bytes
