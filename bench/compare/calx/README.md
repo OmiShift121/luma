@@ -1,12 +1,13 @@
 # Luma, Calx and Blood on one CPU
 
 The [Luma](workloads.lm), [Calx](workloads.calx) and [Blood](workloads.blood)
-programs implement the same four workloads. On this machine the paired
-differences for GCD and binary search stayed below 1.5% in magnitude at
-the median. Both log parsers took longer in Luma on both seeds. Using the
-fixed record width cut Luma's median log time from about 9.6 ms to 5.9 ms.
-Calx and Blood took about 4.3 and 4.5 ms with the same optimization.
-These comparisons cover the programs and release settings below.
+programs implement the same four workloads. In the [latest run](50874dc/)
+Luma parsed fixed-width logs fastest on both seeds. Calx led on variable-width
+logs and binary search. All three finished the GCD workload in about 15 ms.
+
+The programs, inputs and flags stayed the same between runs. The original
+measurements below show where Luma spent time before the x86-64 compiler
+changes. Both runs include the raw samples and build timings.
 
 ## Run it
 
@@ -63,7 +64,7 @@ byte for byte against Python's `math.gcd`, `bisect_left` or totals formed
 directly from the generated records. It also checks seeds 0 and 4,294,967,295,
 an empty file and statuses 499 and 500 before timing.
 
-## Runtime results
+## Original runtime results at `92b1d8a`
 
 Each cell gives median / minimum wall time in milliseconds for 48 runs
 after one warmup per executable and case. Timing covers process launch,
@@ -106,7 +107,7 @@ itself and its children to the chosen CPU and shuffles all six permutations
 once per block of six rounds. Medians and intervals describe this run.
 Frequency changes and other work on the host can affect small differences.
 
-## Building the four-case application
+## Original build results at `92b1d8a`
 
 The [build measurements](builds.json) give five fresh builds and five
 unchanged rebuilds per compiler on CPU 5. Each trial starts with a new
