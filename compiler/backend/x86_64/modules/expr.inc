@@ -833,8 +833,9 @@ cg_emit_expr:
     jmp 5b
 6:  # pop r11 (41 5B); call r11 (41 FF D3)
     mov edi, 0x41; call emit_u8; mov edi, 0x5B; call emit_u8
+    call .Lcc_obj_frame
     mov edi, 0x41; call emit_u8; mov edi, 0xFF; call emit_u8; mov edi, 0xD3; call emit_u8
-    jmp .Lce_ret
+    jmp .Lcc_obj_return
 
 .Lce_coalesce:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -3052,6 +3053,7 @@ X64_VEC_PUSH 1, byte, sil
 
 # System V AMD64: independent integer and floating-point register sequences.
 .Lcc_sysv_call:
+    call .Lcc_obj_frame
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]  # N = arg count
     test r14d, r14d
     jz .Lcc_ext_do_call_0
@@ -3084,13 +3086,15 @@ X64_VEC_PUSH 1, byte, sil
     and eax, -2
     shl eax, 3                              # eax = total_bytes (16B aligned)
 
-    # Pass 2: record exact rsp-relative byte offset for each arg i in cg_ext_off[i]
+    # Keep up to 16 argument offsets on the compiler stack. Evaluating an
+    # argument may recursively emit another extern call with a different layout.
+    sub rsp, 64
     push r10                                # [rsp+24] = stk_cnt
     push r9                                 # [rsp+16] = flt_cnt
     push r8                                 # [rsp+8]  = int_cnt
     push rax                                # [rsp+0]  = total_bytes
 
-    lea r11, [rip + cg_ext_off]
+    lea r11, [rsp + 32]
     xor ecx, ecx                            # i
     xor edx, edx                            # cur_int
     xor r10d, r10d                          # cur_flt
@@ -3138,8 +3142,7 @@ X64_VEC_PUSH 1, byte, sil
     mov rdi, r13
     call cg_emit_expr
     pop r14
-    lea rcx, [rip + cg_ext_off]
-    mov eax, dword ptr [rcx + r14 * 4]
+    mov eax, dword ptr [rsp + 32 + r14 * 4]
     cmp eax, 128; jae .Lcc_ext_st32
     push rax
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8
@@ -3162,6 +3165,7 @@ X64_VEC_PUSH 1, byte, sil
     pop r14                                 # int_cnt (0..6)
     pop r8                                  # flt_cnt (0..8)
     pop r9                                  # stk_cnt
+    add rsp, 64
     push r9                                 # [rsp+16] = stk_cnt
     push r8                                 # [rsp+8]  = flt_cnt
     push r13                                # [rsp+0]  = total_bytes
@@ -3252,10 +3256,10 @@ X64_VEC_PUSH 1, byte, sil
     cmp r13d, 128; jae 1f
     mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8
     mov edi, r13d; call emit_u8
-    jmp .Lcc_ext_ret_ext
+    jmp .Lcc_sysv_restore
 1:  mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xC4; call emit_u8
     mov edi, r13d; call emit_u32
-    jmp .Lcc_ext_ret_ext
+    jmp .Lcc_sysv_restore
 
 .Lcc_ext_do_call_0:
     xor r8d, r8d
@@ -3273,6 +3277,10 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; xor ecx, ecx
     call patch_add
 
+.Lcc_sysv_restore:
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    jne .Lcc_ext_ret_ext
+    mov edi, 0x5C; call emit_u8             # pop rsp
 .Lcc_ext_ret_ext:
     # Sign/zero-extend narrow integer returns or move float return from xmm0 -> rax
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
@@ -3772,6 +3780,7 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, HELPER_VEC_FREE; xor esi, esi; call emit_call_helper
 
 .Lcc_ma_sub:
+    call .Lcc_obj_frame
     # sub rsp, frame_bytes (48 81 EC <imm32>)
     mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xEC; call emit_u8
     mov edi, dword ptr [rsp + 8]; call emit_u32
@@ -3893,9 +3902,22 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xC4; call emit_u8
     mov edi, dword ptr [rsp + 8]; call emit_u32
     add rsp, 32
-    jmp .Lce_ret
+    jmp .Lcc_obj_return
+
+# Object files can cross the SysV boundary in either direction. Align before
+# reserving spill slots so argument seven remains immediately above the return
+# address. Standalone executables keep their existing private calling convention.
+.Lcc_obj_frame:
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    je .Lcc_align_stack
+    ret
+.Lcc_align_stack:
+    lea rdi, [rip + .Lsysv_call_frame]
+    mov esi, .Lsysv_call_frame_end - .Lsysv_call_frame
+    jmp emit_bytes
 
 .Lcc_emit_call:
+    call .Lcc_obj_frame
     mov edi, 0xE8; call emit_u8
     # If calling self inside a parallel binary-rec fn, jump straight to fast f_seq
     cmp rbx, qword ptr [rip + cg_cur_fn_idx]
@@ -3908,7 +3930,7 @@ X64_VEC_PUSH 1, byte, sil
     sub rax, rcx
     mov edi, eax
     call emit_u32
-    jmp .Lce_ret
+    jmp .Lcc_obj_return
 .Lcc_call_patch:
     mov r13, qword ptr [rip + g_code_len]
     xor edi, edi;  call emit_u32
@@ -3922,6 +3944,10 @@ X64_VEC_PUSH 1, byte, sil
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
     jnz .Lcc_ext_ret_ext
+.Lcc_obj_return:
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    jne .Lce_ret
+    mov edi, 0x5C; call emit_u8             # pop rsp
     jmp .Lce_ret
 
 .Lcc_print:

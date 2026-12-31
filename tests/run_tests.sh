@@ -515,6 +515,72 @@ else
 fi
 
 if command -v cc >/dev/null 2>&1; then
+    # Issue #42. Observe the incoming stack before a C prologue can change it.
+    cat > "$TMP/ffi_alignment.S" <<'EOF'
+.text
+.globl probe
+.globl probe7
+.globl probe1
+probe1:
+    cmpq $20, %rdi
+    jne 1f
+    jmp probe
+probe7:
+    cmpq $7, 8(%rsp)
+    jne 1f
+probe:
+    leaq 8(%rsp), %rax
+    andl $15, %eax
+    jnz 1f
+    movl $20, %eax
+    ret
+1:  movq $-1, %rax
+    ret
+.section .note.GNU-stack,"",@progbits
+EOF
+    cat > "$TMP/ffi_alignment.lm" <<'EOF'
+extern "C" function probe(): i64;
+extern "C" function probe1(a: i64): i64;
+extern "C" function probe7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64): i64;
+struct Box { value: i64 }
+function nested(): i64 { unsafe { return probe(); } }
+function two(a: i64, b: i64): i64 { return a + b; }
+function seven(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64): i64 {
+    return nested() + g - 7;
+}
+function main() {
+    let box = Box { value: 0 };
+    let boxes = Vec<Box>.new();
+    boxes.push(Box { value: 0 });
+    const v = nested();
+    println(two(1, v) - 1);
+    println(two(nested(), 0));
+    println(two(0, nested()));
+    println(1 < nested());
+    box.value = nested();
+    println(box.value);
+    boxes[0].value = nested();
+    println(boxes[0].value);
+    boxes[0].value += nested();
+    println(boxes[0].value);
+    println(two(1, seven(1,2,3,4,5,6,7)));
+    unsafe {
+        println(two(2, probe()));
+        println(two(3, probe7(1,2,3,4,5,6,7)));
+        println(probe1(probe7(1,2,3,4,5,6,7)));
+    }
+}
+EOF
+    for opt in "" "--release"; do
+        "$LUMA" build --obj $opt "$TMP/ffi_alignment.lm" -o "$TMP/ffi_alignment.o" >/dev/null
+        cc "$TMP/ffi_alignment.o" "$TMP/ffi_alignment.S" -o "$TMP/ffi_alignment"
+        if [ "$("$TMP/ffi_alignment")" = "$(printf '20\n20\n20\ntrue\n20\n20\n40\n21\n22\n23\n20')" ]; then
+            ok "SysV nested calls and stack arguments $opt"
+        else
+            fail "SysV nested call stack alignment $opt"
+        fi
+    done
+
     cat > "$TMP/ffi_roundtrip.lm" <<'EOF'
 extern "C" function sum9(
     a1: i64, a2: i64, a3: i64, a4: i64, a5: i64, a6: i64,

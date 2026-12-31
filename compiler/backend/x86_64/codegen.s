@@ -145,7 +145,6 @@ cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s
 cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
 cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
 cg_var_is_param:     .space CG_MAX_VARS
-cg_ext_off:          .space 16 * 4       # temp byte offsets for extern "C" call args
 cg_var_weight:       .space CG_MAX_VARS * 4
 cg_var_order:        .space CG_MAX_VARS * 2
 cg_bchk_base:        .space CG_MAX_VARS * 4
