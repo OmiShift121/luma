@@ -38,15 +38,15 @@ def check(dist, work):
                            check=True, timeout=15, stdout=subprocess.DEVNULL)
             data = binary.read_bytes()
             if target == "linux-arm64":
-                assert data[:4] == b"\x7fELF" and struct.unpack_from("<H", data, 18)[0] == 183
+                assert data[:4] == b"\x7fELF" and struct.unpack_from("<H", data, 18)[0] == 183, (arch, target, data[:20])
                 if shutil.which("qemu-aarch64"):
                     output = subprocess.check_output(["qemu-aarch64", binary], timeout=10)
                     assert output == EXPECTED, (arch, output)
             elif target == "macos-arm64":
-                assert struct.unpack_from("<II", data) == (0xFEEDFACF, 0x0100000C)
+                assert struct.unpack_from("<II", data) == (0xFEEDFACF, 0x0100000C), (arch, target, data[:8])
             else:
                 offset, = struct.unpack_from("<I", data, 60)
-                assert data[:2] == b"MZ" and data[offset:offset + 6] == b"PE\0\0\x64\xaa"
+                assert data[:2] == b"MZ" and data[offset:offset + 6] == b"PE\0\0\x64\xaa", (arch, target, data[:2], data[offset:offset + 6])
         print(f"PASS linux-{arch} bootstrap built all three ARM64 targets")
 
 

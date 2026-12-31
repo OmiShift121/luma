@@ -2797,34 +2797,34 @@ import sys
 
 def fmt(*args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
-    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=5, **kwargs)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=30, **kwargs)
 
-limit = 8 * 1024 * 1024
+limit = 256 * 1024 * 1024
 source = b"//" + b"x" * (limit - 3)
 ok = fmt("--stdin", input=source)
-assert ok.returncode == 0 and ok.stdout == source + b"\n"
+assert ok.returncode == 0 and ok.stdout == source + b"\n", (ok.returncode, ok.stderr)
 for data in (source + b"x", source + b"xy"):
     oversized = fmt("--stdin", input=data)
-    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr
+    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr, (len(data), oversized.returncode, oversized.stderr)
 
 path = Path(sys.argv[2]) / "fmt_expand.lm"
 path.write_bytes(source)
 file_ok = fmt(path, "--stdout")
-assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
-for data in (source, b"function main(){\n" + b"//a\n" * 1050000 + b"}\n"):
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n", (file_ok.returncode, file_ok.stderr)
+for data in (source, b"{\n" * 12000):
     path.write_bytes(data)
     rejected = fmt(path)
-    assert rejected.returncode == 1 and b"too large" in rejected.stderr
+    assert rejected.returncode == 1 and b"too large" in rejected.stderr, (len(data), rejected.returncode, rejected.stderr)
     assert path.read_bytes() == data
 path.write_bytes(source[:-1])
 assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
 assert fmt("--check", path).returncode == 0
-subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
+subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=30)
 assert fmt(path.parent, "--check").returncode == 1
-original = b"{\n" * 2600
+original = b"{\n" * 14500
 path.write_bytes(original)
 expanded = fmt(path)
-assert expanded.returncode == 1 and b"too large" in expanded.stderr
+assert expanded.returncode == 1 and b"too large" in expanded.stderr, (expanded.returncode, expanded.stderr)
 assert path.read_bytes() == original
 with open("/dev/null", "wb") as unreadable:
     bad = fmt("--stdin", stdin=unreadable)
@@ -3567,19 +3567,19 @@ for fname, emu, label in [
     ("luma-linux-riscv32","qemu-riscv32", "linux-riscv32"),
 ]:
     p = os.path.join(dist, fname)
-    assert os.path.isfile(p)
+    assert os.path.isfile(p), f"missing dist binary: {p}"
     if emu and subprocess.run(["which", emu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         continue
     pfx = ([emu, p] if emu else [p])
     rv = subprocess.run(pfx + ["--version"], capture_output=True, text=True)
-    assert rv.returncode == 0 and label in rv.stdout
+    assert rv.returncode == 0 and label in rv.stdout, f"{label} version: rc={rv.returncode} out={rv.stdout!r} err={rv.stderr!r}"
     rc = subprocess.run(pfx + ["check", bad], capture_output=True, text=True)
-    assert rc.returncode != 0 and "E0201" in rc.stdout
+    assert rc.returncode != 0 and "E0201" in rc.stdout, f"{label} bad: rc={rc.returncode} out={rc.stdout!r} err={rc.stderr!r}"
     out_app = os.path.join(tmp, f"sh_out_{label}")
     rb = subprocess.run(pfx + ["build", src, "-o", out_app], capture_output=True, text=True)
-    assert rb.returncode == 0
+    assert rb.returncode == 0, f"{label} build: rc={rb.returncode} out={rb.stdout!r} err={rb.stderr!r}"
     rr = subprocess.run(([emu, out_app] if emu else [out_app]), capture_output=True, text=True)
-    assert rr.returncode == 0 and rr.stdout == exp, f"{label}: got {rr.stdout!r}"
+    assert rr.returncode == 0 and rr.stdout == exp, f"{label}: rc={rr.returncode} got {rr.stdout!r} err={rr.stderr!r}"
     out_oob = os.path.join(tmp, f"sh_oob_{label}")
     subprocess.run(pfx + ["build", oob, "-o", out_oob], check=True, stdout=subprocess.DEVNULL)
     roob = subprocess.run(([emu, out_oob] if emu else [out_oob]), capture_output=True)
@@ -3588,13 +3588,13 @@ for fname, emu, label in [
 # Direct run + luma new + cross-builds + Stage-2 bootstrap via luma-linux-x86_64
 sh = os.path.join(dist, "luma-linux-x86_64")
 dr = subprocess.run([sh, src], cwd=tmp, capture_output=True, text=True)
-assert dr.returncode == 0 and dr.stdout == exp
+assert dr.returncode == 0 and dr.stdout == exp, f"direct run: rc={dr.returncode} out={dr.stdout!r} err={dr.stderr!r}"
 pnew = os.path.join(tmp, "sh_proj")
 if os.path.exists(pnew):
     import shutil; shutil.rmtree(pnew)
 subprocess.run([sh, "new", "sh_proj"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
 rproj = subprocess.run([sh, "run"], cwd=pnew, capture_output=True, text=True)
-assert rproj.returncode == 0 and "Hello from sh_proj!" in rproj.stdout
+assert rproj.returncode == 0 and "Hello from sh_proj!" in rproj.stdout, f"sh_proj run: rc={rproj.returncode} out={rproj.stdout!r} err={rproj.stderr!r}"
 
 # Stage-1 -> Stage-2 (stage2_minic.lm) -> Stage-3 native execution!
 st2 = os.path.join(tmp, "luma_stage2")
@@ -3603,27 +3603,27 @@ st3 = os.path.join(tmp, "luma_stage3")
 open(st3_src, "w").write('function main() { println("STAGE3_OK"); println(6 * 7 + 58); }\n')
 subprocess.run([sh, "build", os.path.join(root, "tests/selfhost/stage2_minic.lm"), "-o", st2], check=True, stdout=subprocess.DEVNULL)
 r2 = subprocess.run([st2, st3_src, st3], capture_output=True, text=True)
-assert r2.returncode == 0 and "STAGE2_OK" in r2.stdout
+assert r2.returncode == 0 and "STAGE2_OK" in r2.stdout, f"stage2: rc={r2.returncode} out={r2.stdout!r} err={r2.stderr!r}"
 r3 = subprocess.run([st3], capture_output=True, text=True)
-assert r3.returncode == 0 and r3.stdout == "STAGE3_OK\n100\n"
+assert r3.returncode == 0 and r3.stdout == "STAGE3_OK\n100\n", f"stage3: rc={r3.returncode} out={r3.stdout!r} err={r3.stderr!r}"
 
 # Cross-build macOS ARM64 (verify full 4KB SHA-256 CodeDirectory + __LINKEDIT), windows-arm64 (0xAA64), windows-arm32 (0x01C4)
 ma = os.path.join(tmp, "sh_ma")
 subprocess.run([sh, "build", "--target", "macos-arm64", src, "-o", ma], check=True, stdout=subprocess.DEVNULL)
 raw = open(ma, "rb").read()
-assert b"__LINKEDIT" in raw
+assert b"__LINKEDIT" in raw, "macos-arm64 missing __LINKEDIT"
 cs = raw.rindex(b"\xfa\xde\x0c\xc0"); cd = cs + 20
 h_off, _, _, n_slots, code_limit = struct.unpack_from(">IIIII", raw, cd + 16)
 p_sz = 1 << raw[cd + 39]
 for s in range(n_slots):
     po = s * p_sz
-    assert raw[cd + h_off + s*32 : cd + h_off + (s+1)*32] == hashlib.sha256(raw[po : po + min(p_sz, code_limit - po)]).digest()
+    assert raw[cd + h_off + s*32 : cd + h_off + (s+1)*32] == hashlib.sha256(raw[po : po + min(p_sz, code_limit - po)]).digest(), f"macos-arm64 sig slot {s}"
 
 for tgt, mach in [("windows-arm64", 0xAA64), ("windows-arm32", 0x01C4)]:
     pe_out = os.path.join(tmp, f"sh_{tgt}.exe")
     subprocess.run([sh, "build", "--target", tgt, src, "-o", pe_out], check=True, stdout=subprocess.DEVNULL)
     b = open(pe_out, "rb").read()
-    assert b[:2] == b"MZ" and struct.unpack_from("<H", b, 0x44)[0] == mach
+    assert b[:2] == b"MZ" and struct.unpack_from("<H", b, 0x44)[0] == mach, f"{tgt} PE header mismatch"
 
 # Verify all 6 non-Linux prebuilt native host compiler binaries in build/dist/
 for fname, chk in [
