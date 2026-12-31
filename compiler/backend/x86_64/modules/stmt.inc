@@ -1782,8 +1782,19 @@ cg_case_var:
 11: push qword ptr [rip + cg_fact_n]
     mov rdi, r12
     call cg_range_loop_facts
+    # A short continue can jump directly to this body. Save the outer
+    # frame across nested ranges. The depth excludes other inner loops.
+    push qword ptr [rip + cg_range_head]
+    push r12                                # +24 range node
+    push r13                                # +16 body offset
+    push qword ptr [rip + cg_loop_depth]     # +8 loop depth
+    push 0                                  # +0 optional exit jump
+    mov qword ptr [rip + cg_range_head], rsp
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     call cg_emit_block
+    pop qword ptr [rbp - 48]                # the guard fixup is already in r14
+    add rsp, 24
+    pop qword ptr [rip + cg_range_head]
     pop rdi
     call cg_fact_undo
 
@@ -1794,6 +1805,9 @@ cg_case_var:
     call cg_patch_loop_jumps
 
     call .Lfr_step
+    mov rdi, qword ptr [rbp - 48]
+    test rdi, rdi; jz .Lcs_loop_exit
+    call cg_patch_guard
     jmp .Lcs_loop_exit
 .Lfr_step:
     # Increment `i` by 1 (in-register `add r_i, 1` or `[rbp+off] += 1`)
@@ -2871,7 +2885,26 @@ cg_case_var:
     jmp .Lcs_ret
 
 .Lcs_continue:
+    # Duplicate the normal increment and test once near the top of a
+    # range. This avoids a forward jump on each pass through a common
+    # early continue. Only exhaustion jumps forward to the shared exit.
+    mov rbx, qword ptr [rip + cg_range_head]
+    test rbx, rbx; jz 1f
+    mov rax, qword ptr [rip + cg_loop_depth]
+    cmp qword ptr [rbx + 8], rax; jne 1f
+    cmp qword ptr [rbx], 0; jne 1f
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, qword ptr [rbx + 16]
+    cmp rax, 96; ja 1f                      # leave room for a short backedge
+    mov r12, qword ptr [rbx + 24]
+    mov r13, qword ptr [rbx + 16]
+    call .Lfr_step
     mov edi, 0xE9; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rbx], rax
+    xor edi, edi; call emit_u32
+    jmp .Lcs_ret
+1:  mov edi, 0xE9; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_cnt_cnt]

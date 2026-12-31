@@ -1795,7 +1795,7 @@ cg_try_ifconv:
     mov edi, ebx
     call cg_get_var_loc
     test eax, eax
-    js .Lic_no
+    js .Lic_spilled
     lea rcx, [rip + .Lreg_hw]
     movzx r15d, byte ptr [rcx + rax]        # v's hardware register
     mov qword ptr [rip + cg_ic_inv], 0
@@ -1861,6 +1861,16 @@ cg_try_ifconv:
     mov qword ptr [rsp + 24], rax
     jmp .Lic_facts
 
+.Lic_spilled:
+    # A conditional increment can write the same value on the false
+    # path only for a private slot. Exclude dead and address-taken locals.
+    cmp eax, -0x1000000; je .Lic_no
+    cmp r14, -1; jne .Lic_no
+    mov r15d, eax                           # negative frame offset
+    mov edi, ebx; call cg_fact_ok
+    test eax, eax; jz .Lic_no
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lic_no
 .Lic_counter:
     # `if (cond) { v += 1; }` adds the condition as 0 or 1. Adding zero
     # cannot overflow, so a failed check belongs to the taken arm.
@@ -1907,17 +1917,23 @@ cg_try_ifconv:
     mov edi, 0xC0B60FC0; call emit_u32      # setcc al; movzx eax, al
     mov edi, ebx
     call cg_get_var_loc
-    mov esi, eax
     mov edi, 0x01                           # add v, rax
+    test eax, eax; js 2f
+    mov esi, eax
     xor edx, edx
     call emit_rex_op_rm
-    mov rdi, r14
+    jmp 3f
+2:  mov edx, eax
+    xor esi, esi
+    call emit_frame_op
+3:  mov rdi, r14
     xor esi, esi                            # add/sub
     mov edx, TY_I64
     call cg_bin_check
     jmp .Lic_union
 
 .Lic_general:
+    test r15d, r15d; js .Lic_no             # cmov requires a register destination
     # When c is one compare of variable registers, the guards and the final move test it again;
     # otherwise c goes to sil (setcc on the negation of the jcc that skips a true branch)
     push qword ptr [rip + g_code_len]

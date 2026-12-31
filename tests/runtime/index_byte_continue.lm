@@ -1,0 +1,17 @@
+// expect-error: index out of bounds (index 3, length 3) at index_byte_continue.lm:7:
+// expect-release: index out of bounds (index 3, length 3) in function 'scan'
+function scan(n: i64): i64 {
+    let data: u8[3] = [48, 49, 50];
+    let total = 0;
+    for (const i of 0..n) {
+        const c = data[i] as i64;
+        if (c <= 57) {
+            total += c;
+            continue;
+        }
+        break;
+    }
+    return total;
+}
+
+function main() { println(scan(4)); }

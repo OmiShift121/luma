@@ -136,7 +136,16 @@ cg_emit_expr:
     call cg_emit_expr
     mov rdi, r12
     call cg_set_loc
-    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
+    # A fixed byte array already has a frame-relative base. Keep the
+    # normal bounds check and fold the address into the load.
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_U8; jne 4f
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_U8; jne 1f
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]; call cg_array_check
+    mov edi, 0x0584B60F; call emit_u32      # movzx eax, byte ptr [rbp + rax + disp32]
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
+    mov edi, eax; call emit_u32
+    jmp .Lce_ret
+4:  cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
     cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne 1f
     mov rdi, r12; call cg_check_fixed_index
     mov edi, 0xC5848B48; call cg_emit_fixed_i64
