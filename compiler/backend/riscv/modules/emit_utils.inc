@@ -637,7 +637,7 @@ rv_emit_elem_addr:
 1:  RV64_LD RV_T2, RV_A0, 0
     RV64_ADDI RV_A0, RV_A1, 0
     cmp r12b, TY_VEC_AGG; jne .Lrvea_scale
-    mov edi, r12d; and edi, 0x7fffffff; call ty_vec_elem
+    mov edi, r12d; and edi, ~VMETA_BYREF; call ty_vec_elem
     mov edi, eax; call ty_agg_size; test eax, eax; jnz 2f
     mov eax, 8
 2:  mov edi, RV_T0; mov esi, eax; call rv_li

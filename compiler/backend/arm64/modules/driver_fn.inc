@@ -967,7 +967,7 @@ a64_safe_str_set:
     cmp r13d, A64_MAX_VARS; jae .Lasss_no
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     mov eax, dword ptr [rcx + r13 * 4]
-    and eax, 0x7FFFFFFF
+    and eax, ~VMETA_BYREF
     cmp eax, TY_STR; jne .Lasss_no
     # immutability byte: g_var_meta + VMETA_IMM_OFF + FN_OFF_VMETA + var_id
     mov rbx, qword ptr [rip + a64_cur_fn_idx]

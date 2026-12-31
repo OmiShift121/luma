@@ -1,0 +1,19 @@
+// The high bit of the element count is set for 32768 through 65535.
+function main() {
+    let small: u8[32767] = [11; 32767];
+    let edge: u8[32768] = [17; 32768];
+    let large: u8[65535] = [23; 65535];
+    assert(small[32766] == 11);
+    assert(edge[0] == 17 && edge[32767] == 17);
+    assert(large[0] == 23 && large[65534] == 23);
+    unsafe {
+        assert(addrOf(small) == addrOf(small[0]));
+        assert(addrOf(edge) == addrOf(edge[0]));
+        assert(addrOf(large) == addrOf(large[0]));
+        memWrite8(addrOf(large) + 65534, 73);
+    }
+    assert(large[65534] == 73);
+    large = [0; 65535];
+    assert(large[0] == 0 && large[65534] == 0);
+    println("large fixed arrays ok");
+}
