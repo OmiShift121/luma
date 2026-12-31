@@ -160,3 +160,78 @@ p99 target. Values are median requests per second.
 With eight clients, Luma trailed GCC by 3.82% in paired throughput
 (95% interval 3.46% to 4.37%). The handlers use a common C socket loop.
 The tests cover plain HTTP with one request in flight per connection.
+
+## Copying strings into response buffers
+
+The x86-64 backend can copy several bytes at a time when the complete
+string fits in the destination slice and the buffers are disjoint.
+Short buffers and overlapping copies use the original checked loop.
+This added 112 bytes to the handler object.
+
+We ran `b7e8e97` and `f23019e` together on the same Ryzen 9 5950X with
+the native C and Rust flags above. The server ran on CPU 14 and the
+clients used CPUs 0–3 and 6–9. Other cores were running compiler tests.
+Each of the [40 rounds](range-copy.csv) used a fresh catalog and 16,384
+timed requests per build. All replies matched and every round met the
+250 µs p99 budget. The table shows median requests per second.
+
+| Clients | Luma before | Luma after | GCC | Clang | Rust |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 53,971 | 54,167 | 54,687 | 54,633 | 54,723 |
+| 8 | 138,195 | 138,747 | 140,593 | 141,320 | 141,020 |
+
+The paired rate change for Luma was −0.27% with one client and +0.45%
+with eight. The 95% intervals were −1.14% to +0.82% and −0.45% to
++3.08%. Neither run established an end-to-end improvement.
+
+## Comparing strings while parsing a request
+
+We also measured the copy change together with a faster test for equal
+byte ranges. Both versions still parse the complete request and build
+the response. They run the original byte loop on a mismatch so a
+difference in the first byte can still return before a later index
+would fail.
+
+### Direct handler calls
+
+Use [the direct driver](README.md#time-just-the-handler) with `b7e8e97`
+as the baseline and `0945537` as the current compiler. We ran on CPU 5
+with 1,024 warmup calls and 16,384 timed calls per build per round.
+Each row links to all 50 rounds. Values are median nanoseconds per call.
+
+| Seed | Luma before | Luma after | GCC | Clang | Rust |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| [712](handler-712.csv) | 242.91 | 160.62 | 57.39 | 61.86 | 65.03 |
+| [1861](handler-1861.csv) | 244.13 | 159.83 | 57.17 | 61.42 | 64.62 |
+
+Luma processed about 52% more calls per second on both seeds. GCC
+still finished each call in about a third of the time Luma needed.
+
+### HTTP over loopback
+
+We ran the same two compiler builds over the shared C transport. The
+table shows median requests per second over 40 rounds with 16,384
+timed requests and 128 warmups per client per round. The first run
+overlapped compiler tests on other cores. The repeat used a fresh
+seed after the tests finished. All replies matched. Each Luma round
+met the 250 µs p99 budget.
+
+| Seed | Clients | Luma before | Luma after | GCC | Clang | Rust |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [712](range-both.csv) | 1 | 52,250 | 52,487 | 52,442 | 52,938 | 53,250 |
+| 712 | 8 | 136,672 | 136,714 | 138,950 | 138,721 | 139,585 |
+| [1861](range-repeat.csv) | 1 | 53,440 | 53,753 | 53,895 | 54,031 | 54,110 |
+| 1861 | 8 | 136,990 | 137,948 | 140,391 | 140,885 | 140,285 |
+
+With eight clients the paired change from the earlier Luma build was
+−0.39% on seed 712 and +1.09% on seed 1861. The 95% intervals were
+−1.57% to +1.05% and −1.31% to +3.45%. We could measure a gain in the
+handler alone. The HTTP timings leave the effect on throughput uncertain.
+
+To repeat either HTTP run, substitute the two compiler paths and seed.
+
+```sh
+python3 -B bench/compare/service/run.py --luma /path/to/current/luma \
+  --baseline-luma /path/to/older/luma --seed 1861 --rounds 40 \
+  --cpu 14 --client-cpus 0 1 2 3 6 7 8 9 --csv quotes.csv
+```
