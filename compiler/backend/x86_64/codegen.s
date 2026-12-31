@@ -11192,7 +11192,7 @@ cg_emit_slice_bchk_reg:
     pop rbx
     ret
 
-# cg_node_has_call(rdi=node_idx) -> eax (1 if subtree contains any NODE_CALL or FLAG_PAR_LOOP)
+# cg_node_has_call(rdi=node_idx) -> eax (1 if the subtree can clobber caller registers)
 cg_node_has_call:
     cmp rdi, -1
     jne 1f
@@ -11270,9 +11270,9 @@ cg_node_has_call:
     xor eax, eax
     jmp .Lnhc_ret
 23: cmp eax, NODE_LET
-    je .Lnhc_a
+    je .Lnhc_binding
     cmp eax, NODE_ASSIGN
-    je .Lnhc_a
+    je .Lnhc_binding
     cmp eax, NODE_RETURN
     je .Lnhc_a
     cmp eax, NODE_EXPR_STMT
@@ -11297,6 +11297,13 @@ cg_node_has_call:
     je .Lnhc_a
     xor eax, eax
     jmp .Lnhc_ret
+.Lnhc_binding:
+    # The RHS may be a plain identifier, but the transfer calls free/clone.
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jb .Lnhc_yes
+    jmp .Lnhc_a
 .Lnhc_list_a:
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 .Lnhc_ll:

@@ -192,10 +192,15 @@ opt_run:
     mov rdi, qword ptr [rax + NODE_OFF_B]
     call opt_analyze_fn
 
-    # Leaf flag
+    # A container result can free/clone through the hidden return pointer
+    # even for a body consisting solely of `return parameter;`.
     xor eax, eax
     cmp qword ptr [rip + opt_call_cnt], 0
     jne .Lo3_set_leaf
+    movzx ecx, byte ptr [r13 + FN_OFF_RET_TYPE]
+    sub ecx, TY_SB
+    cmp ecx, TY_SLICE_BASE - TY_SB
+    jb .Lo3_set_leaf
     mov eax, 1
 .Lo3_set_leaf:
     mov byte ptr [r13 + FN_OFF_IS_LEAF], al
@@ -830,8 +835,8 @@ opt_analyze_fn:
     cmp eax, NODE_CALL;      je .Loaf_call
     cmp eax, NODE_RETURN;    je .Loaf_return
     cmp eax, NODE_BLOCK;     je .Loaf_list_a
-    cmp eax, NODE_LET;       je .Loaf_a
-    cmp eax, NODE_ASSIGN;    je .Loaf_a
+    cmp eax, NODE_LET;       je .Loaf_binding
+    cmp eax, NODE_ASSIGN;    je .Loaf_binding
     cmp eax, NODE_EXPR_STMT; je .Loaf_a
     cmp eax, NODE_UNARY;     je .Loaf_a
     cmp eax, NODE_CAST;      je .Loaf_a
@@ -862,6 +867,15 @@ opt_analyze_fn:
     cmp eax, NODE_CASE;      je .Loaf_case
     cmp eax, NODE_ENUM_VAL;  je .Loaf_list_a
     jmp .Loaf_ret
+
+.Loaf_binding:
+    # Assigning through a mutable parameter can call helpers without an owned local.
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jae .Loaf_a
+    inc qword ptr [rip + opt_call_cnt]
+    jmp .Loaf_a
 
 .Loaf_call:
     # The x86-64 register allocator treats inline memory accesses as leaf

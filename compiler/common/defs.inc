@@ -406,7 +406,7 @@
 .equ NODE_INT,              20
 .equ NODE_STR,              21
 .equ NODE_BOOL,             22
-.equ NODE_IDENT,            23
+.equ NODE_IDENT,            23   # D (low 32): mutable borrow count when a Vec is evaluated
 .equ NODE_UNARY,            24
 .equ NODE_BINARY,           25
 .equ NODE_CALL,             26
@@ -481,7 +481,7 @@
 .equ VAR_OFF_SCOPE,         24
 .equ VAR_OFF_STACKOFF,      28
 .equ VAR_OFF_OWNER_FN,      32
-.equ VAR_OFF_USE_TOK,       36
+.equ VAR_OFF_VEC_BORROWS,   36   # u32: mutable Vec arguments checked for this binding
 .equ VAR_OFF_ID,            40   # u32: unique monotonic per-function var_id (0..nvars-1)
 .equ VAR_SIZE,              64
 .equ VAR_SHIFT,             6

@@ -235,6 +235,15 @@ else
     fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
 fi
 
+RC=0
+ERR_BORROW="$("$LUMA" check "$ROOT/tests/diagnostics/vec_borrow_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0205]:' <<< "$ERR_BORROW")" -eq 4 ] &&
+        grep -Fq "defined at: $ROOT/tests/diagnostics/vec_borrow_fail.lm:11:22" <<< "$ERR_BORROW"; then
+    ok "A mutable Vec and a slice of the same binding cannot overlap in a call"
+else
+    fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
+fi
+
 if python3 -B "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
     ok "Nested catch handlers discard unfinished expressions on a bounded stack"
 else

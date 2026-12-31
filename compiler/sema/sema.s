@@ -668,7 +668,7 @@ add_var:
     mov dword ptr [rdx + VAR_OFF_STACKOFF], r8d
     mov rcx, qword ptr [rip + g_cur_fn_tok]
     mov dword ptr [rdx + VAR_OFF_OWNER_FN], ecx
-    mov dword ptr [rdx + VAR_OFF_USE_TOK], -1
+    mov dword ptr [rdx + VAR_OFF_VEC_BORROWS], 0
     pop rcx
     mov dword ptr [rdx + VAR_OFF_ID], ecx
     mov dword ptr [rdx + SEM_SYNC_FREED], 0
@@ -3872,6 +3872,13 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
     mov eax, dword ptr [rbx + VAR_OFF_TYPE]
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    # Arguments are evaluated left to right, before the parameter checks.
+    # Remember which mutable borrows preceded this possible slice.
+    cmp al, TY_VEC_BASE; jbe 3f
+    cmp al, TY_MAP; jae 3f
+    mov ecx, dword ptr [rbx + VAR_OFF_VEC_BORROWS]
+    mov dword ptr [r12 + NODE_OFF_D], ecx
+3:
     # Check active TypeScript-style null narrowing (e.g. inside `if (p != null)`)
     mov edi, dword ptr [rbx + VAR_OFF_ID]
     call sema_narrow_lookup
@@ -8415,7 +8422,7 @@ sema_find_struct_method:
     mov r15, qword ptr [rax + NODE_OFF_A]   # current NODE_PARAM idx
 .Lse_pt_loop:
     cmp r13, -1
-    je .Lse_cu_ret
+    je .Lse_check_borrows
     cmp r15, -1
     je .Lse_cu_ret
     mov rax, r15
@@ -8470,7 +8477,11 @@ sema_find_struct_method:
     add rax, qword ptr [rip + g_vars]
     test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT
     jz .Lse_pt_mut_err_pop
-    pop rax
+    movzx ecx, byte ptr [rax + VAR_OFF_TYPE]
+    cmp ecx, TY_VEC_BASE; jbe 2f
+    cmp ecx, TY_MAP; jae 2f
+    inc dword ptr [rax + VAR_OFF_VEC_BORROWS]
+2:  pop rax
     jmp .Lse_pt_next
 .Lse_pt_mut_err_pop:
     pop rax
@@ -8505,6 +8516,47 @@ sema_find_struct_method:
 .Lse_pt_next:
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lse_pt_loop
+
+.Lse_check_borrows:
+    # A slice captures the data pointer and length. A mut Vec argument in
+    # this call or a later argument expression could invalidate that pair.
+    test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
+    jz .Lse_cu_ret
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov r15d, dword ptr [rbx + FN_OFF_NODE]
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    mov r15, qword ptr [r15 + NODE_OFF_A]
+.Lse_borrow_pair:
+    cmp r13, -1; je .Lse_cu_ret
+    cmp r15, -1; je .Lse_cu_ret
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [r15 + NODE_OFF_TYPE]
+    cmp ecx, TY_SLICE_BASE; jb .Lse_borrow_next
+    cmp ecx, TY_ARRAY_BASE; jae .Lse_borrow_next
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lse_borrow_next
+    movzx ecx, byte ptr [r13 + NODE_OFF_TYPE]
+    cmp ecx, TY_VEC_BASE; jbe .Lse_borrow_next
+    cmp ecx, TY_MAP; jae .Lse_borrow_next
+    mov rdi, r13
+    call sema_var_ref
+    test rax, rax; jz .Lse_borrow_next
+    mov ecx, dword ptr [rax + VAR_OFF_VEC_BORROWS]
+    cmp ecx, dword ptr [r13 + NODE_OFF_D]; je .Lse_borrow_next
+    mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]
+    inc r9
+    mov edi, dword ptr [r13 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_borrow_code]
+    lea rdx, [rip + .Le_borrow_title]
+    lea rcx, [rip + .Le_borrow_cause]
+    lea r8, [rip + .Le_borrow_help]
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+.Lse_borrow_next:
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    jmp .Lse_borrow_pair
 
 .Lse_cu_ret:
     mov eax, dword ptr [rbx + FN_OFF_RET_TYPE]
@@ -12114,6 +12166,11 @@ SEC_RODATA
 .Le_sync_lifetime_title: .asciz "this sync handle was already freed"
 .Le_sync_lifetime_cause: .asciz "freeing a handle invalidates every alias of that handle"
 .Le_sync_lifetime_help:  .asciz "free the handle once, after its last use"
+
+.Le_borrow_code:     .asciz "E0205"
+.Le_borrow_title:    .asciz "cannot borrow a slice and pass the same vector as a mutable parameter"
+.Le_borrow_cause:    .asciz "growing or replacing the vector can invalidate the slice"
+.Le_borrow_help:     .asciz "pass a separate buffer, or remove mut from the vector parameter"
 
 .Le_immut_code:      .asciz "E0201"
 .Le_immut_title:     .asciz "cannot assign to immutable binding"

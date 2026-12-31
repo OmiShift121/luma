@@ -1,0 +1,75 @@
+// These functions contain no explicit calls, but the result needs an owned copy.
+function copied(v: Vec<i64>): Vec<i64> { return v; }
+function copiedBuilder(s: StringBuilder): StringBuilder { return s; }
+function copiedMap(m: Map<i64, i64>): Map<i64, i64> { return m; }
+function copiedSet(s: Set<i64>): Set<i64> { return s; }
+
+function replace(mut dst: Vec<i64>, src: Vec<i64>, seed: i64): i64 {
+    let saved = seed + 1;
+    dst = src;
+    return saved + dst.len();
+}
+
+function localCopy(src: Vec<i64>, seed: i64): i64 {
+    let saved = seed + 1;
+    let tmp = src;
+    return saved + tmp.len();
+}
+
+function shared(v: Vec<i64>, a: readonly i64[], b: readonly i64[]): i64 {
+    return v.len() + a[0] + b[0];
+}
+
+function grow(mut dst: Vec<i64>, source: readonly i64[]) {
+    dst.push(source[0]);
+}
+
+function append(mut xs: Vec<i64>): i64 {
+    xs.push(9);
+    return xs.len();
+}
+
+function after(n: i64, view: readonly i64[]): i64 {
+    return n + view.len();
+}
+
+function main() {
+    let v = Vec<i64>.new();
+    let empty = copied(v);
+    empty.push(9);
+    assert(v.len() == 0);
+    v.push(34);
+    let other = copied(v);
+    other[0] = 12;
+    other.push(100);
+    assert(v.len() == 1 && v[0] == 34);
+    assert(other.len() == 2 && other[0] == 12);
+    assert(replace(other, v, 17) == 19);
+    other[0] = 7;
+    assert(v[0] == 34);
+    assert(localCopy(v, 19) == 21);
+    assert(shared(v, v, v) == 69);
+    grow(other, v);
+    assert(other[1] == 34);
+    // Mutating the vector before taking its slice is valid.
+    assert(after(append(v), v) == 4);
+
+    let text = StringBuilder.new();
+    text.append("a");
+    let next = copiedBuilder(text);
+    next.append("b");
+    assert(text.toString() == "a" && next.toString() == "ab");
+
+    let map = Map<i64, i64>.new();
+    map.set(3, 42);
+    let values = copiedMap(map);
+    values.set(3, 11);
+    assert((map.get(3) ?? 0) == 42 && (values.get(3) ?? 0) == 11);
+
+    let keys = Set<i64>.new();
+    keys.add(3);
+    let more = copiedSet(keys);
+    more.add(4);
+    assert(keys.has(3) && !keys.has(4) && more.has(4));
+    println("independent copies");
+}

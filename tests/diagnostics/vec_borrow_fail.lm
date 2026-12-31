@@ -1,0 +1,29 @@
+function grow(mut xs: Vec<i64>, view: readonly i64[]) {
+    xs.push(42);
+    println(view.len());
+}
+
+function replace(view: i64[], n: i64, mut xs: Vec<i64>) {
+    xs = Vec<i64>.new();
+    println(n + view.len());
+}
+
+function forward(mut xs: Vec<i64>) {
+    grow(xs, xs);
+}
+
+function append(mut xs: Vec<i64>): i64 {
+    xs.push(9);
+    return xs.len();
+}
+
+function consume(view: readonly i64[], n: i64) {
+    println(view.len() + n);
+}
+
+function main() {
+    let v = Vec<i64>.new();
+    grow(v, v);
+    replace(v, 1, v);
+    consume(v, 2 * append(v));
+}

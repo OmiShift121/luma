@@ -30,6 +30,18 @@ The runtime can reuse temporary string storage after each iteration of a single-
 
 Owned collection buffers have separate lifetimes. Reuse builders and avoid repeated conversions in long-running loops. Network receive buffers can be overwritten by later calls. Copy their contents before retaining them.
 
+Passing a vector to a slice parameter borrows its current storage. The
+full compiler rejects `grow(v, v)` with `E0205` when `grow` takes both
+`mut dst: Vec<i64>` and `src: readonly i64[]`. A push or reassignment
+through `dst` could invalidate `src`. This check covers either argument
+order and both slice types. `consume(v, append(v))` also fails if the
+second argument borrows `v` mutably after the first has taken a slice.
+Evaluating `append(v)` first lets the next argument take a fresh slice.
+Repeated read-only arguments are allowed. The check tracks direct uses
+of one binding and conservatively checks both sides of `&&` and `||`,
+including branches that can be skipped. It does not infer aliases across
+function boundaries.
+
 ## Sync handles
 
 Give a mutex, atomic or channel one owner. Stop the workers and join
