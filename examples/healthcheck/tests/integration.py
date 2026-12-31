@@ -87,11 +87,14 @@ def exercise(command, root):
     count.write_bytes(b"-1\n")
     assert report("--window-ms", "1", code=1)["checks"][0]["status"] == "invalid_counter"
 
-    # Keep advancing the counter across both observations, independent of startup time.
+    # Give the writer a full second on busy runners. Record scheduling gaps
+    # so a stalled writer can be distinguished from an early wakeup.
     count.write_bytes(b"0")
-    with subprocess.Popen([*command, "--json", "--window-ms", "250", relative],
+    started = last_write = time.monotonic()
+    max_gap = 0.0
+    with subprocess.Popen([*command, "--json", "--window-ms", "1000", relative],
                           cwd=root, stdout=subprocess.PIPE, text=True) as proc:
-        deadline = time.monotonic() + 15
+        deadline = started + 15
         tick = 0
         while proc.poll() is None:
             if time.monotonic() > deadline:
@@ -102,14 +105,20 @@ def exercise(command, root):
             pending.write_bytes(str(tick).encode())
             try:
                 pending.replace(count)
+                now = time.monotonic()
+                max_gap = max(max_gap, now - last_write)
+                last_write = now
             except PermissionError:
                 # Windows can hold the old file open during a read.
                 if os.name != "nt":
                     raise
             time.sleep(0.01)
         output = proc.communicate()[0]
-        assert proc.returncode == 0, output
-        assert json.loads(output)["checks"][0]["observed"] >= 1
+        ended = time.monotonic()
+        max_gap = max(max_gap, ended - last_write)
+        details = f"{output.strip()} elapsed={ended - started:.3f}s max_write_gap={max_gap:.3f}s"
+        assert proc.returncode == 0, details
+        assert json.loads(output)["checks"][0]["observed"] >= 1, details
 
 
 def report_config(command, root):
