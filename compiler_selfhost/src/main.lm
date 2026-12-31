@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // compiler_selfhost/src/main.lm - Native Self-Hosted Luma Compiler Entry Point
 import { hostRun } from "./host_target.lm";
 

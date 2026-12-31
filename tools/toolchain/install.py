@@ -17,7 +17,7 @@ MAX_BYTES = 32 * 1024 * 1024
 
 def assets(version):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("expected a release number such as 0.10.11")
+        raise ValueError("expected a release number such as 0.10.12")
     path = HERE / f"{version}.sha256"
     if not path.is_file():
         raise ValueError(f"no checksums for Luma {version} in this checkout")
@@ -68,7 +68,7 @@ def install(version, target, directory, offline=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="release number, for example 0.10.11")
+    parser.add_argument("version", help="release number, for example 0.10.12")
     parser.add_argument("target", nargs="?", help="compiler host, for example linux-x86_64")
     parser.add_argument("--list", action="store_true", help="list available hosts offline")
     parser.add_argument("--into", type=Path, help="directory to receive luma or luma.exe")
