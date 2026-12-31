@@ -2,7 +2,7 @@
 // Pure-Assembly ARM64 Hardware-Accelerated Stdlib Engine (0 relocations, 0 libc)
 //
 // Entry: _luma_a64_stdlib_ext(x0=op, x1=a1, x2=a2, x3=a3, x4=out_opt, x5=alloc_fn, x6=bss_ptr, x7=os_flag)
-//   os_flag: 0 = Linux ARM64, 1 = macOS ARM64 (Apple Silicon FEAT_SHA256 + Darwin syscalls)
+//   os_flag: 0 = Linux ARM64, 1 = macOS ARM64 (Apple Silicon FEAT_SHA256 + Darwin syscalls), 2 = FreeBSD ARM64
 //   bss_ptr: 64-byte aligned BSS block: [0..31] = xoshiro256** state (4 x u64), [32] = init_flag
 //
 // Ops:
@@ -134,7 +134,8 @@ _luma_a64_stdlib_ext_start:
 // ============================================================================
 
 .Lse_time_now_ns_leaf:
-    cbz x7, .Lse_now_ns_linux
+    cmp x7, #1
+    b.ne .Lse_now_ns_linux
     mrs x0, cntvct_el0
     mrs x9, cntfrq_el0
     movz x10, #0xca00
@@ -171,9 +172,12 @@ _luma_a64_stdlib_ext_start:
     ret
 .Lse_now_ns_linux:
     sub sp, sp, #32
-    mov x0, #1                      // CLOCK_MONOTONIC
-    mov x1, sp
-    mov x8, #113                    // SYS_clock_gettime
+    mov x0, #1                      // Linux CLOCK_MONOTONIC
+    mov x8, #113                    // Linux SYS_clock_gettime
+    cbz x7, 1f
+    mov x0, #4                      // FreeBSD CLOCK_MONOTONIC
+    mov x8, #232                    // FreeBSD SYS_clock_gettime
+1:  mov x1, sp
     svc #0
     ldr x9, [sp, #0]
     ldr x10, [sp, #8]
@@ -844,7 +848,8 @@ _luma_a64_stdlib_ext_start:
 
 // Fast direct entry for op 1: crypto.sha256Bytes(x1=ptr, x2=len, x5=alloc, x6=bss, x7=os, x16=sync)
 .Lse_sha256_bytes_fast:
-    cbz x7, .Lse_slow
+    cmp x7, #1
+    b.ne .Lse_slow
     stp x29, x30, [sp, #-16]!
     stp d8, d9, [sp, #-16]!
     stp d10, d11, [sp, #-16]!
@@ -977,7 +982,8 @@ _luma_a64_stdlib_ext_start:
     mov x0, x20
     mov x1, x21
     mov x2, sp
-    mov x3, x26                     // use_hw = os_flag (1 on macOS Apple Silicon)
+    cmp x26, #1
+    cset x3, eq                     // use_hw = 1 only on macOS Apple Silicon
     bl .Lsha256_raw
     mov x0, sp
     mov x1, x24
@@ -1820,10 +1826,12 @@ _luma_a64_stdlib_ext_start:
     mov x0, x20
     mov x1, x27
     mov x2, sp
-    mov x3, x26
+    cmp x26, #1
+    cset x3, eq
     bl .Lsha256_raw
 .Lhmac_key_ok:
-    cbnz x26, .Lhmac_hw_fast
+    cmp x26, #1
+    b.eq .Lhmac_hw_fast
 
     // --- Scalar Linux ARM64 fallback ---
     movi v4.16b, #0x36
@@ -2067,7 +2075,8 @@ _luma_a64_stdlib_ext_start:
     mov x28, x21                    // remaining
 .Lse_rb_loop:
     cbz x28, .Lse_rb_done
-    cbz x26, .Lse_rb_linux
+    cmp x26, #1
+    b.ne .Lse_rb_unix
     // macOS getentropy(buf, min(rem, 256)) -> syscall 500
     // NOTE: Darwin svc #0x80 clobbers x0 AND x1 on return, so save chunk_len in x22!
     mov x22, #256
@@ -2081,15 +2090,32 @@ _luma_a64_stdlib_ext_start:
     add x27, x27, x22
     sub x28, x28, x22
     b .Lse_rb_loop
-.Lse_rb_linux:
+.Lse_rb_unix:
+    cmp x26, #2
+    b.eq .Lse_rb_fbsd
     mov x0, x27
     mov x1, x28
     mov x2, #0
-    mov x8, #278                    // SYS_getrandom
+    mov x8, #278                    // Linux SYS_getrandom
     svc #0
     cmp x0, #-4
     b.eq .Lse_rb_loop
     cmp x0, #0
+    b.le .Lse_rb_err
+    add x27, x27, x0
+    sub x28, x28, x0
+    b .Lse_rb_loop
+.Lse_rb_fbsd:
+    mov x0, x27
+    mov x1, x28
+    mov x2, #0
+    mov x8, #563                    // FreeBSD SYS_getrandom
+    svc #0
+    b.cc 1f
+    cmp x0, #4
+    b.eq .Lse_rb_loop
+    b .Lse_rb_err
+1:  cmp x0, #0
     b.le .Lse_rb_err
     add x27, x27, x0
     sub x28, x28, x0
@@ -2106,7 +2132,8 @@ _luma_a64_stdlib_ext_start:
 
 .Lse_rand_secure_u64:
     sub sp, sp, #16
-    cbz x26, .Lse_rsu_lin
+    cmp x26, #1
+    b.ne .Lse_rsu_lin
     mov x0, sp
     mov x1, #8
     mov x16, #500
@@ -2117,7 +2144,9 @@ _luma_a64_stdlib_ext_start:
     mov x1, #8
     mov x2, #0
     mov x8, #278
-    svc #0
+    cbz x26, 1f
+    mov x8, #563                    // FreeBSD SYS_getrandom
+1:  svc #0
 .Lse_rsu_out:
     ldr x0, [sp]
     add sp, sp, #16
@@ -2639,7 +2668,8 @@ _luma_a64_stdlib_ext_start:
 // ============================================================================
 .Lse_time_unix_ms:
     sub sp, sp, #32
-    cbz x26, .Ltu_ms_lin
+    cmp x26, #1
+    b.ne .Ltu_ms_lin
     mov x0, sp
     mov x1, #0
     mov x2, #0
@@ -2653,10 +2683,12 @@ _luma_a64_stdlib_ext_start:
     madd x0, x8, x10, x9
     b .Lse_ret
 .Ltu_ms_lin:
-    mov x0, #0                      // CLOCK_REALTIME
+    mov x0, #0                      // CLOCK_REALTIME (0 on Linux & FreeBSD)
     mov x1, sp
     mov x8, #113
-    svc #0
+    cbz x26, 1f
+    mov x8, #232                    // FreeBSD SYS_clock_gettime
+1:  svc #0
     ldr x8, [sp, #0]
     ldr x9, [sp, #8]
     add sp, sp, #32
@@ -2669,7 +2701,8 @@ _luma_a64_stdlib_ext_start:
 
 .Lse_time_unix_sec:
     sub sp, sp, #32
-    cbz x26, .Ltu_s_lin
+    cmp x26, #1
+    b.ne .Ltu_s_lin
     mov x0, sp
     mov x1, #0
     mov x2, #0
@@ -2682,7 +2715,9 @@ _luma_a64_stdlib_ext_start:
     mov x0, #0
     mov x1, sp
     mov x8, #113
-    svc #0
+    cbz x26, 1f
+    mov x8, #232                    // FreeBSD SYS_clock_gettime
+1:  svc #0
     ldr x0, [sp, #0]
     add sp, sp, #32
     b .Lse_ret
@@ -2695,7 +2730,8 @@ _luma_a64_stdlib_ext_start:
     movk x10, #0x000f, lsl #16      // 1,000,000
     udiv x8, x20, x10               // sec
     msub x9, x8, x10, x20           // rem us
-    cbz x26, .Lse_slp_lin
+    cmp x26, #1
+    b.ne .Lse_slp_lin
     str x8, [sp, #0]
     str w9, [sp, #8]
     mov x0, #0
@@ -2714,7 +2750,9 @@ _luma_a64_stdlib_ext_start:
     mov x0, sp
     mov x1, #0
     mov x8, #101                    // Linux nanosleep
-    svc #0
+    cbz x26, 1f
+    mov x8, #240                    // FreeBSD SYS_nanosleep
+1:  svc #0
     add sp, sp, #32
 .Lse_sleep_done:
     mov x0, #0
@@ -3566,8 +3604,15 @@ _luma_a64_stdlib_ext_start:
     add x3, sp, #16                 // oldlenp
     mov x4, #0                      // newp
     mov x5, #0                      // newlen
-    mov x16, #202                   // SYS___sysctl
+    cmp x26, #2
+    b.eq .Lcpu_fbsd
+    mov x16, #202                   // Darwin SYS___sysctl
     svc #0x80
+    b .Lcpu_bsd_done
+.Lcpu_fbsd:
+    mov x8, #202                    // FreeBSD SYS___sysctl
+    svc #0
+.Lcpu_bsd_done:
     ldr w0, [sp, #8]
     add sp, sp, #144
     cmp x0, #1

@@ -35,9 +35,12 @@
     je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 4f
     lea rdi, [rip + .La64_s_linux]; mov esi, 5; jmp 3f
 1:  lea rdi, [rip + .La64_s_darwin]; mov esi, 6; jmp 3f
-2:  lea rdi, [rip + .La64_s_windows]; mov esi, 7
+2:  lea rdi, [rip + .La64_s_windows]; mov esi, 7; jmp 3f
+4:  lea rdi, [rip + .La64_s_freebsd]; mov esi, 7
 3:  call a64_add_rodata
     mov esi, eax; xor edi, edi; call a64_emit_adr_rodata
     jmp .Lae_ret

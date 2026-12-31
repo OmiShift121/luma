@@ -269,13 +269,26 @@ a64_mov_imm64:
     pop rbx
     ret
 
-# a64_emit_syscall(edi=linux_num, esi=macos_num): load syscall reg and emit svc
+# a64_emit_syscall(edi=linux_num, esi=bsd_num): load syscall reg and emit svc
 a64_emit_syscall:
     push rbx
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .Laes_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je .Laes_fbsd
     # Linux ARM64: movz x8, #linux_num; svc #0
     mov ebx, edi
+    shl ebx, 5
+    or ebx, 0xD2800008
+    mov edi, ebx
+    call a64_emit32
+    mov edi, 0xD4000001                     # svc #0
+    call a64_emit32
+    pop rbx
+    ret
+.Laes_fbsd:
+    # FreeBSD ARM64: movz x8, #bsd_num; svc #0
+    mov ebx, esi
     shl ebx, 5
     or ebx, 0xD2800008
     mov edi, ebx
@@ -304,12 +317,14 @@ a64_emit_syscall:
     pop rbx
     ret
 
-# a64_emit_syscall_checked(edi=linux_num, esi=macos_num): syscall returning -errno on error
+# a64_emit_syscall_checked(edi=linux_num, esi=bsd_num): syscall returning -errno on error
 a64_emit_syscall_checked:
     call a64_emit_syscall
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 0x54000043                     # b.cc +8 (CF=0 => ok)
+2:  mov edi, 0x54000043                     # b.cc +8 (CF=0 => ok)
     call a64_emit32
     mov edi, 0xCB0003E0                     # neg x0, x0
     call a64_emit32
@@ -319,9 +334,11 @@ a64_emit_syscall_checked:
 a64_emit_pack_sa:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xD2800049                     # movz x9, #2 (Linux AF_INET)
     jmp 2f
-1:  mov edi, 0xD2804209                     # movz x9, #0x0210 (macOS sin_len=16, AF_INET=2)
+1:  mov edi, 0xD2804209                     # movz x9, #0x0210 (BSD sin_len=16, AF_INET=2)
 2:  call a64_emit32
     mov edi, 0x790003E9; call a64_emit32    # strh w9, [sp, #0]
     mov edi, 0x5AC00689; call a64_emit32    # rev16 w9, w20 (htons(port))

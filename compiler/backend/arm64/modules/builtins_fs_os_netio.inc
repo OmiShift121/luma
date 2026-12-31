@@ -43,15 +43,17 @@
     je .Lac_net_recv_bytes
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .Lac_fs_read_win
-    # Direct inline open+read+close fast path on macOS/Linux ARM64 (0 bl, 0 stp/ldp, 0 mode branch!)
+    # Direct inline open+read+close fast path on macOS/FreeBSD/Linux ARM64
     mov edi, 0xAA0103EB; call a64_emit32    # mov x11, x1 (buf)
     mov edi, 0xAA0203EC; call a64_emit32    # mov x12, x2 (cap)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 100f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 10f
+100:
     mov edi, 0xD2800001; call a64_emit32    # mov x1, #0 (O_RDONLY)
     mov edi, 0xD2800002; call a64_emit32    # mov x2, #0
-    mov edi, 0xD28031D0; call a64_emit32    # movz x16, #398 (open_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
+    mov edi, 56; mov esi, 5; call a64_emit_syscall # BSD open / Darwin open_nocancel
     mov edi, 2; call a64_emit_bcond_ph; push rax # [1] b.cs err
     jmp 11f
 10: mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (path)
@@ -70,9 +72,11 @@
     mov edi, 0x8B0E0161; call a64_emit32    # add x1, x11, x14
     mov edi, 0xCB0E0182; call a64_emit32    # sub x2, x12, x14
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 120f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 12f
-    mov edi, 0xD2803190; call a64_emit32    # movz x16, #396 (read_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
+120:
+    mov edi, 63; mov esi, 3; call a64_emit_syscall # BSD read / Darwin read_nocancel
     mov edi, 2; call a64_emit_bcond_ph; push rax # [2] b.cs close
     jmp 13f
 12: mov edi, 0xD28007E8; call a64_emit32    # mov x8, #63 (read)
@@ -90,13 +94,7 @@
 14: mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0D03E0; call a64_emit32    # mov x0, x13 (fd)
-    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
-    jne 15f
-    mov edi, 0xD28031F0; call a64_emit32    # movz x16, #399 (close_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
-    jmp 16f
-15: mov edi, 0xD2800728; call a64_emit32    # mov x8, #57 (close)
-    mov edi, 0xD4000001; call a64_emit32    # svc #0
+    mov edi, 57; mov esi, 6; call a64_emit_syscall # close / close_nocancel
 16: mov edi, 0xAA0E03E0; call a64_emit32    # mov x0, x14 (return total)
     mov edi, 0x14000002; call a64_emit32    # b +8 (skip mov x0, #-1)
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1]
@@ -115,7 +113,7 @@
     mov edi, 0xB4000069; call a64_emit32    # cbz x9, receive
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1 for invalid descriptors
     call a64_emit_b_ph; mov r14, rax
-    mov edi, 63; mov esi, 396; call a64_emit_syscall_checked  # Linux read / macOS read_nocancel(fd, buf, cap)
+    mov edi, 63; mov esi, 3; call a64_emit_syscall_checked  # Linux read / BSD read (macOS upgrades to 396)
     mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     jmp .Lae_ret
@@ -161,15 +159,17 @@
     je .Lac_net_send_bytes
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .Lac_fs_write_win
-    # Direct inline open+write+close fast path on macOS/Linux ARM64 (0 bl, 0 stp/ldp, 0 mode branch!)
+    # Direct inline open+write+close fast path on macOS/FreeBSD/Linux ARM64
     mov edi, 0xAA0103EB; call a64_emit32    # mov x11, x1 (buf)
     mov edi, 0xAA0203EC; call a64_emit32    # mov x12, x2 (len)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 200f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 20f
+200:
     mov edi, 1; mov esi, 0x601; call a64_mov_imm64 # O_WRONLY|O_CREAT|O_TRUNC
     mov edi, 2; mov esi, r15d; call a64_mov_imm64  # mode (0644 or 0755)
-    mov edi, 0xD28031D0; call a64_emit32    # movz x16, #398 (open_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
+    mov edi, 56; mov esi, 5; call a64_emit_syscall # BSD open / Darwin open_nocancel
     mov edi, 2; call a64_emit_bcond_ph; push rax # [1] b.cs err
     jmp 21f
 20: mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (path)
@@ -188,9 +188,11 @@
     mov edi, 0x8B0E0161; call a64_emit32    # add x1, x11, x14
     mov edi, 0xCB0E0182; call a64_emit32    # sub x2, x12, x14
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 220f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 22f
-    mov edi, 0xD28031B0; call a64_emit32    # movz x16, #397 (write_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
+220:
+    mov edi, 64; mov esi, 4; call a64_emit_syscall # BSD write / Darwin write_nocancel
     mov edi, 2; call a64_emit_bcond_ph; mov r15, rax # b.cs wr_err
     jmp 23f
 22: mov edi, 0xD2800808; call a64_emit32    # mov x8, #64 (write)
@@ -203,25 +205,13 @@
     mov edi, eax; mov esi, r13d; call a64_patch_b19
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0D03E0; call a64_emit32    # mov x0, x13 (fd)
-    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
-    jne 24f
-    mov edi, 0xD28031F0; call a64_emit32    # movz x16, #399 (close_nocancel)
-    mov edi, 0xD4001001; call a64_emit32    # svc #0x80
-    jmp 25f
-24: mov edi, 0xD2800728; call a64_emit32    # mov x8, #57 (close)
-    mov edi, 0xD4000001; call a64_emit32    # svc #0
+    mov edi, 57; mov esi, 6; call a64_emit_syscall # close / close_nocancel
 25: mov edi, 0xAA0E03E0; call a64_emit32    # mov x0, x14
     call a64_emit_b_ph; push rax            # [2] b done
     # wr_err: close fd then return -1
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0D03E0; call a64_emit32
-    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
-    jne 26f
-    mov edi, 0xD28031F0; call a64_emit32
-    mov edi, 0xD4001001; call a64_emit32
-    jmp 27f
-26: mov edi, 0xD2800728; call a64_emit32
-    mov edi, 0xD4000001; call a64_emit32
+    mov edi, 57; mov esi, 6; call a64_emit_syscall
 27: pop r14                                 # [2] done b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1] open err
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
@@ -241,12 +231,19 @@
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1 for invalid fd
     call a64_emit_b_ph; mov r14, rax
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # MSG_NOSIGNAL
+    mov edi, 3; mov esi, 0x20000; call a64_mov_imm64 # FreeBSD MSG_NOSIGNAL
     mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
     mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
-1:  mov edi, 206; mov esi, 397; call a64_emit_syscall_checked # Linux sendto / macOS write_nocancel
-    mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, 206; mov esi, 133; call a64_emit_syscall_checked # FreeBSD sendto
+    jmp 2f
+10: mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # Linux MSG_NOSIGNAL
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
+1:  mov edi, 206; mov esi, 4; call a64_emit_syscall_checked # Linux sendto / macOS write_nocancel
+2:  mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     jmp .Lae_ret
 
@@ -344,8 +341,12 @@
     mov edi, 0xEB02007F; call a64_emit32    # cmp x3, x2
     mov edi, 0x9A823062; call a64_emit32    # csel x2, x3, x2, lo (clamped len)
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # MSG_NOSIGNAL
+    mov edi, 3; mov esi, 0x20000; call a64_mov_imm64 # FreeBSD MSG_NOSIGNAL
+    jmp 2f
+10: mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # Linux MSG_NOSIGNAL
     jmp 2f
 1:  mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
 2:  mov edi, 0xD2800205; call a64_emit32    # mov x5, #16 (addrlen)
