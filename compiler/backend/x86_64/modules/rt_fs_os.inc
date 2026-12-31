@@ -1572,10 +1572,14 @@ win64_split_args:
     imul rdx, rdx, 1000000
     mov qword ptr [rsp], rax
     mov qword ptr [rsp + 8], rdx
+    # Reuse the timespec for the remaining interval after an interruption.
+.Llom_sleep_retry:
     mov rdi, rsp
-    xor esi, esi
+    mov rsi, rsp
     mov eax, 35                             # SYS_nanosleep
     syscall
+    cmp rax, -4                             # -EINTR
+    je .Llom_sleep_retry
     add rsp, 24
 19: ret
 .Llin_os_misc_end:
