@@ -123,3 +123,10 @@ This audit covers the current acyclic function. It rejects loops, computed
 branches and dynamic frames. The adapter still owns pointer validity. Inspect
 absolute stack alignment, unwind metadata and stack use across nested calls
 separately for the actual kernel configuration.
+
+## License
+
+The [adapter](adapter.c) and [init program](init.c) retain their
+[GPL version 2](../../LICENSES/GPL-2.0-only.txt) notices. They build
+separately from the Luma compiler. See [NOTICE](../../NOTICE) for
+the license of Luma's runtime and generated code.

@@ -138,6 +138,8 @@ from a project directory. This builds a release executable, then creates
 archive per selected standalone desktop target. Windows archives end
 in `.exe.tar`. Each contains one executable with normalized owner and
 timestamp. A failed archive step leaves the previous tar file intact.
+On Linux ARM64, use `luma build --release` to produce the executable.
+The compiler rejects `luma package` on that host before starting a build.
 
 Install native dependencies on the destination separately. The archive
 omits configuration, credentials, database files and other project files.
@@ -224,6 +226,23 @@ luma help [COMMAND]                  # short help, or help for one command (same
 - `--release` keeps every overflow, bounds and division check but makes smaller binaries: runtime errors name the function (`in function 'f' (defined at file.lm:3)`) instead of the exact `file:line:col`.
 - `--no-overflow-checks` explicitly opts out of integer overflow traps (arithmetic wraps on overflow). Array/`Vec` bounds checks, division-by-zero checks and shift-range checks remain enabled.
 - `luma.toml` keys include `target`, `luma_version`, `[lib] entry` and `[dependencies]`, plus `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
+
+## Project editions
+
+`luma new` writes the default edition and the compiler version to
+`luma.toml`. The self-hosted compiler also uses these defaults for
+`luma init`. The release determines the edition, so rebuilding an older
+compiler in a new calendar year keeps the same project defaults.
+
+| Compiler | Default `edition` for new projects |
+| --- | --- |
+| 0.10.x | `"2026"` |
+| 0.11.0 | `"2027"` |
+
+Use `luma -vV` on the full compiler to see its default. Building or
+checking an existing project leaves its manifest unchanged. Both
+editions currently use the same language rules. The full compiler checks
+`luma_version` separately as the minimum compiler version.
 
 ## Host differences
 

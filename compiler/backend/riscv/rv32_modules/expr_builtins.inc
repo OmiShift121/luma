@@ -77,8 +77,7 @@ r32_emit_expr:
     mov edi, r13d; mov esi, R32_T2; call r32_lea_var
     mov edi, R32_T0; mov esi, dword ptr [r15 + NODE_OFF_EXTRA]; call r32_li
     mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T2; mov r9d, R32_T0; call r32_r
-    mov edi, dword ptr [r15 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 10f; mov edi, TY_I32
-10: call r32_store_t2
+    mov edi, dword ptr [r15 + NODE_OFF_TYPE]; call r32_store_field
     movsxd r14, dword ptr [r15 + NODE_OFF_NEXT]; jmp 1b
 2:  mov edi, r13d; mov esi, R32_A0; call r32_lea_var; jmp .Lr32e_ret
 
@@ -86,8 +85,12 @@ r32_emit_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov edi, R32_T0; mov esi, dword ptr [r12 + NODE_OFF_EXTRA]; call r32_li
     mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_T0; call r32_r
-    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 1f; mov edi, TY_I32
-1:  call r32_load_t2; jmp .Lr32e_ret
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call ty_agg_size
+    test eax, eax; jz 1f
+    RV32_ADDI R32_A0, R32_T2, 0                # nested aggregate lives in its parent
+    jmp .Lr32e_ret
+1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_load_t2
+    jmp .Lr32e_ret
 
 .Lr32e_res_ctor:
     xor r14d, r14d
@@ -96,7 +99,7 @@ r32_emit_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov rcx, qword ptr [r12 + NODE_OFF_A]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_TYPE], TY_SB; je .Lr32e_unsupported
-    mov edi, dword ptr [rcx + NODE_OFF_TYPE]; call ty_agg_size
+    mov edi, dword ptr [rcx + NODE_OFF_TYPE]; call r32_copy_size
     test eax, eax; jnz 1f
     mov edi, r13d; mov esi, R32_T2; call r32_lea_var
     mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A0; mov r8d, 8; call r32_s
@@ -629,8 +632,41 @@ r32_emit_expr:
     mov edi, HELPER_FS_PATH_OP; call r32_emit_call_helper; jmp .Lr32e_ret
 
 .Lr32c_addr_of:
-    mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov edi, dword ptr [r13 + NODE_OFF_SYM]; mov esi, R32_A0; call r32_lea_var; jmp .Lr32e_ret
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je .Lr32c_ao_index
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_FIELD; je .Lr32c_ao_field
+    # A borrowed aggregate or slice already holds the caller's pointer.
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    call r32_var_type
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, R32_A0
+    test eax, VMETA_BYREF; jnz 2f
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE; jb 2f
+1:  call r32_lea_var
+    jmp .Lr32e_ret
+2:  call r32_load_var
+    jmp .Lr32e_ret
+.Lr32c_ao_field:
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call r32_emit_expr
+    mov edi, R32_T0; mov esi, dword ptr [r13 + NODE_OFF_EXTRA]; call r32_li
+    RV32_ADD R32_A0, R32_A0, R32_T0
+    jmp .Lr32e_ret
+.Lr32c_ao_index:
+    # Evaluate the index once. Like x86-64, addrOf forms a raw pointer
+    # without loading the element, so a one-past address is valid.
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call r32_emit_expr
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, dword ptr [r13 + NODE_OFF_AUX]
+    cmp esi, TY_STR; je 1f
+    xor edx, edx
+    call r32_emit_elem_addr
+    RV32_ADDI R32_A0, R32_T2, 0
+    jmp .Lr32e_ret
+1:  mov esi, R32_T2; call r32_load_var
+    RV32_ADD R32_A0, R32_T2, R32_A0
+    jmp .Lr32e_ret
 .Lr32c_fn_ptr:
     mov edi, R32_A0; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; call r32_emit_adr; jmp .Lr32e_ret
 

@@ -17,12 +17,11 @@ cg_emit_epilogue:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     movzx r12d, word ptr [rax + FN_OFF_NVARS]
-    cmp r12d, CG_MAX_VARS
-    jbe 1f
-    mov r12d, CG_MAX_VARS
-1:  xor r13d, r13d
+    xor r13d, r13d
 2:  cmp r13d, r12d
     jae 4f
+    cmp r13d, CG_MAX_VARS
+    jae .Lepi_check_owned
     lea rcx, [rip + cg_wrap_buf]
     mov esi, dword ptr [rcx + r13 * 4]
     test esi, esi; jns 20f
@@ -42,6 +41,7 @@ cg_emit_epilogue:
 21: lea rcx, [rip + cg_read_buf]
     mov esi, dword ptr [rcx + r13 * 4]
     test esi, esi; js .Lepi_free_slot
+.Lepi_check_owned:
     mov rcx, qword ptr [rip + cg_cur_vmeta]
     mov eax, dword ptr [rcx + r13 * 4]
     test eax, VMETA_BYREF
@@ -94,6 +94,8 @@ cg_emit_epilogue:
     ret
 
 cg_emit_fn:
+    mov qword ptr [rip + cg_loop_bool_ret], 0
+    mov qword ptr [rip + cg_loop_bool_ret + 8], 0
     mov qword ptr [rip + cg_str_cache_off], 0
     push rbp
     mov rbp, rsp
@@ -216,8 +218,6 @@ cg_emit_fn:
 .Lcf_drop_scan:
     cmp eax, r13d
     jae .Lcf_drop_done
-    cmp eax, CG_MAX_VARS
-    jae .Lcf_drop_done
     mov ecx, dword ptr [r8 + rax * 4]
     test ecx, VMETA_BYREF
     jnz .Lcf_drop_next
@@ -329,7 +329,7 @@ cg_emit_fn:
     call mem_zero
     mov qword ptr [rip + cg_body_calls], 0
     lea rdi, [rip + cg_str_range]
-    mov esi, CG_MAX_VARS * 4
+    mov esi, CG_MAX_VARS * 8                # cg_str_range and cg_str_stride
     call mem_zero
     lea rdi, [rip + cg_var_read]
     mov esi, CG_MAX_VARS
@@ -391,7 +391,7 @@ cg_emit_fn:
     mov qword ptr [rip + cg_cur_vmeta], rsi
 .Lcf_av_scan:
     cmp r8d, r13d; jae .Lcf_av_sort
-    cmp r8d, CG_MAX_VARS; jae .Lcf_av_sort
+    cmp r8d, CG_MAX_VARS; jae .Lcf_av_type
     # Give each proven local read its own Vec<u8> header. Its temporary
     # result ID is distinct from the binding, even inside nested loops.
     lea rdi, [rip + cg_read_buf]
@@ -433,6 +433,7 @@ cg_emit_fn:
     neg edx
     mov dword ptr [rdi + r8 * 4], edx
 2:
+.Lcf_av_type:
     mov eax, dword ptr [rsi + r8 * 4]
     movzx edx, al
     cmp edx, TY_SB; jb .Lcf_av_sc_chk
@@ -464,9 +465,13 @@ cg_emit_fn:
     mov dword ptr [r10 + r8 * 4], eax
     jmp .Lcf_av_sc_next
 .Lcf_av_sc_chk:
+    # Variables outside the optimizer's tables always get a stack slot.
+    cmp r8d, CG_MAX_VARS
+    jae .Lcf_av_stack
     lea rdi, [rip + cg_var_addr]
     cmp byte ptr [rdi + r8], 0
     je 3f
+.Lcf_av_stack:
     add r9d, 8
     mov eax, r9d
     neg eax
@@ -654,7 +659,7 @@ cg_emit_fn:
 .Lcf_after_pushes:
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_STR_INDEX
     jz .Lcf_frame
-    cmp qword ptr [rip + g_recv_used], 0
+    cmp qword ptr [rip + cg_str_may_change], 0
     jne .Lcf_frame
     add r9d, 16
     mov eax, r9d
@@ -669,9 +674,12 @@ cg_emit_fn:
     imul eax, dword ptr [rip + cg_str_mark_slots], 24
     add r9d, eax
 1:
-    # Emit stack frame only if spill_bytes (r9d) > 0
+    # Catch handlers also need a fixed base when all locals fit in registers.
     test r9d, r9d
+    jnz .Lcf_need_frame
+    cmp qword ptr [rip + cg_has_frame], 0
     jz .Lcf_no_frame
+.Lcf_need_frame:
     mov qword ptr [rip + cg_has_frame], 1
     # push rbp (55); mov rbp, rsp (48 89 E5)
     push r9
@@ -796,12 +804,11 @@ cg_emit_fn:
     mov edi, 0x31; call emit_u8             # xor eax, eax
     mov edi, 0xC0; call emit_u8
     movzx r14d, word ptr [r12 + FN_OFF_NVARS]
-    cmp r14d, CG_MAX_VARS
-    jbe 1f
-    mov r14d, CG_MAX_VARS
-1:  xor ebx, ebx
+    xor ebx, ebx
 2:  cmp ebx, r14d
     jae .Lcf_zvec_done
+    cmp ebx, CG_MAX_VARS
+    jae .Lcf_check_owned
     lea rcx, [rip + cg_wrap_buf]
     mov r15d, dword ptr [rcx + rbx * 4]
     test r15d, r15d; jns 20f
@@ -823,6 +830,7 @@ cg_emit_fn:
 21: lea rcx, [rip + cg_read_buf]
     mov r15d, dword ptr [rcx + rbx * 4]
     test r15d, r15d; js .Lcf_zero_slot
+.Lcf_check_owned:
     mov rcx, qword ptr [rip + cg_cur_vmeta]
     mov eax, dword ptr [rcx + rbx * 4]
     test eax, VMETA_BYREF
@@ -982,6 +990,17 @@ cg_emit_fn:
 .Lcf_fall_epi:
     call cg_emit_epilogue
 .Lcf_no_fall:
+    # Share simple boolean returns outside the hot path of a loop.
+    xor ebx, ebx
+1:  lea rcx, [rip + cg_loop_bool_ret]
+    mov rdi, qword ptr [rcx + rbx * 8]
+    test rdi, rdi; jz 2f
+    call cg_patch_guard
+    mov edi, ebx
+    call emit_load_imm_rax
+    call cg_emit_epilogue
+2:  inc ebx
+    cmp ebx, 2; jb 1b
     call cg_flush_traps
 
     pop r15

@@ -516,6 +516,25 @@ SEC_RELRO
     .quad .Lbi_uefi_th;      .long BUILTIN_UEFI_TIME_H,    0
     .quad .Lbi_uefi_tmi;     .long BUILTIN_UEFI_TIME_MI,   0
     .quad .Lbi_uefi_ts;      .long BUILTIN_UEFI_TIME_S,    0
+    .quad .Lbi_uefi_wf;      .long BUILTIN_UEFI_WRITEFILE,  0
+    .quad .Lbi_uefi_rmf;     .long BUILTIN_UEFI_REMOVEFILE, 0
+    .quad .Lbi_uefi_mkd;     .long BUILTIN_UEFI_MKDIR,      0
+    .quad .Lbi_uefi_ld;      .long BUILTIN_UEFI_LISTDIR,    0
+    .quad .Lbi_uefi_rfb;     .long BUILTIN_UEFI_READ_BYTES, 0
+    .quad .Lbi_uefi_wfb;     .long BUILTIN_UEFI_WRITE_BYTES,0
+    .quad .Lbi_uefi_ccols;   .long BUILTIN_UEFI_CON_COLS,   0
+    .quad .Lbi_uefi_crows;   .long BUILTIN_UEFI_CON_ROWS,   0
+    .quad .Lbi_uefi_gmcnt;   .long BUILTIN_UEFI_GOP_MCNT,   0
+    .quad .Lbi_uefi_gmode;   .long BUILTIN_UEFI_GOP_MODE,   0
+    .quad .Lbi_uefi_gmw;     .long BUILTIN_UEFI_GOP_MW,     0
+    .quad .Lbi_uefi_gmh;     .long BUILTIN_UEFI_GOP_MH,     0
+    .quad .Lbi_uefi_gsetm;   .long BUILTIN_UEFI_GOP_SETM,   0
+    .quad .Lbi_uefi_gvar;    .long BUILTIN_UEFI_GETVAR,     0
+    .quad .Lbi_uefi_svar;    .long BUILTIN_UEFI_SETVAR,     0
+    .quad .Lbi_uefi_dvar;    .long BUILTIN_UEFI_DELVAR,     0
+    .quad .Lbi_uefi_sboot;   .long BUILTIN_UEFI_SECBOOT,    0
+    .quad .Lbi_uefi_cfgt;    .long BUILTIN_UEFI_CFGTAB,     0
+    .quad .Lbi_uefi_wdog;    .long BUILTIN_UEFI_WATCHDOG,   0
     .quad 0, 0
 
 SEC_RODATA
@@ -534,6 +553,11 @@ SEC_RODATA
 .Le_sync_lifetime_title: .asciz "this sync handle was already freed"
 .Le_sync_lifetime_cause: .asciz "freeing a handle invalidates every alias of that handle"
 .Le_sync_lifetime_help:  .asciz "free the handle once, after its last use"
+
+.Le_borrow_code:     .asciz "E0205"
+.Le_borrow_title:    .asciz "cannot borrow a slice and pass the same vector as a mutable parameter"
+.Le_borrow_cause:    .asciz "growing or replacing the vector can invalidate the slice"
+.Le_borrow_help:     .asciz "finish the mutation first, pass a separate buffer, or remove mut from the vector parameter"
 
 .Le_immut_code:      .asciz "E0201"
 .Le_immut_title:     .asciz "cannot assign to immutable binding"
@@ -856,6 +880,25 @@ SEC_RODATA
 .Lbi_uefi_th:        .asciz "timeHour"
 .Lbi_uefi_tmi:       .asciz "timeMinute"
 .Lbi_uefi_ts:        .asciz "timeSecond"
+.Lbi_uefi_wf:        .asciz "writeFile"
+.Lbi_uefi_rmf:       .asciz "removeFile"
+.Lbi_uefi_mkd:       .asciz "mkdir"
+.Lbi_uefi_ld:        .asciz "listDir"
+.Lbi_uefi_rfb:       .asciz "readFileBytes"
+.Lbi_uefi_wfb:       .asciz "writeFileBytes"
+.Lbi_uefi_ccols:     .asciz "consoleCols"
+.Lbi_uefi_crows:     .asciz "consoleRows"
+.Lbi_uefi_gmcnt:     .asciz "gopModeCount"
+.Lbi_uefi_gmode:     .asciz "gopMode"
+.Lbi_uefi_gmw:       .asciz "gopModeWidth"
+.Lbi_uefi_gmh:       .asciz "gopModeHeight"
+.Lbi_uefi_gsetm:     .asciz "gopSetMode"
+.Lbi_uefi_gvar:      .asciz "getVar"
+.Lbi_uefi_svar:      .asciz "setVar"
+.Lbi_uefi_dvar:      .asciz "deleteVar"
+.Lbi_uefi_sboot:     .asciz "secureBoot"
+.Lbi_uefi_cfgt:      .asciz "configTable"
+.Lbi_uefi_wdog:      .asciz "setWatchdog"
 .Le_uefi_title:      .asciz "'uefi' module requires a UEFI target"
 .Le_uefi_cause:      .asciz "UEFI firmware queries (SystemTable, BootServices, ConOut) only exist on UEFI PE32+ targets"
 .Le_uefi_help:       .asciz "compile with '--target uefi' (x86_64) or '--target uefi-arm64' (AArch64)"

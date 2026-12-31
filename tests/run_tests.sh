@@ -120,6 +120,35 @@ else
     fail "x86-64 ASCII range checks"
 fi
 
+RC=0
+ERR_BORROW="$("$LUMA" check "$ROOT/tests/diagnostics/vec_borrow_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0205]:' <<< "$ERR_BORROW")" -eq 4 ] &&
+        grep -Fq "defined at: $ROOT/tests/diagnostics/vec_borrow_fail.lm:11:22" <<< "$ERR_BORROW"; then
+    ok "A mutable Vec and a slice of the same binding cannot overlap in a call"
+else
+    fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
+fi
+
+if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
+    ok "Nested catches discard pending operands and handle more than 64 error sites"
+else
+    fail "Catch stack or error branch targets"
+fi
+
+if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
+    ok "Standard library hashes, HMAC and byte counts"
+else
+    fail "Standard library extensions"
+fi
+
+if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&
+   ld -nostdlib -static -z noexecstack -o "$TMP/rand_initial" "$TMP/rand_initial.o" &&
+   "$TMP/rand_initial"; then
+    ok "Auto-seeded x86-64 random reductions preserve their initial accumulator"
+else
+    fail "Auto-seeded x86-64 random reduction"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else
@@ -233,6 +262,12 @@ if [ "$RC" -eq 1 ] && echo "$ERR_LEN" | grep -Fq "error[E0401]: cannot call .len
     ok "Reassigning an optional string invalidates the earlier null check"
 else
     fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
+fi
+
+if python3 "$ROOT/tests/cli/editions.py"; then
+    ok "Project editions follow compiler releases and preserve 2026 manifests"
+else
+    fail "Project edition defaults and compatibility"
 fi
 
 # 11d. Output must be identical with default multi-core and --single-core
@@ -820,10 +855,14 @@ run_uefi_arm64_qemu() {
     local efi="$1"
     local log="$2"
     local wait_pat="$3"
+    shift 3
     local esp="$TMP/uefi_arm64_esp"
     rm -rf "$esp" "$log"
     mkdir -p "$esp/EFI/BOOT"
     cp "$efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
+    if [ "$#" -gt 0 ]; then
+        cp "$@" "$esp/EFI/BOOT/"
+    fi
     local pflash=()
     if [ "$(stat -c%s "$AAVMF_CODE")" -eq 67108864 ]; then
         pflash=(-drive "if=pflash,format=raw,readonly=on,file=$AAVMF_CODE")
@@ -833,26 +872,41 @@ run_uefi_arm64_qemu() {
     else
         pflash=(-bios "$AAVMF_CODE")
     fi
-    qemu-system-aarch64 \
-        -machine virt \
-        -cpu cortex-a57 \
-        -m 256M \
-        -nographic \
-        -monitor none \
-        -serial "file:$log" \
-        "${pflash[@]}" \
-        -drive "format=raw,file=fat:rw:$esp" \
-        -net none >/dev/null 2>&1 &
-    local qpid=$!
-    for _ in $(seq 1 300); do
-        if [ -f "$log" ] && grep -aqE "$wait_pat" "$log" 2>/dev/null; then
-            break
+    # EDK2 can stall during console setup, before loading a boot image.
+    # Match only its banner and terminal escapes, never guest output.
+    local preboot=$'^UEFI firmware \\(version [^\r\n]+\\)\r?\n(\x1b\\[[0-9;=]*[[:alpha:]])+$'
+    local attempt qpid timed_out
+    for attempt in 1 2; do
+        : > "$log"
+        qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 256M \
+            -nographic \
+            -monitor none \
+            -serial "file:$log" \
+            "${pflash[@]}" \
+            -drive "format=raw,file=fat:rw:$esp" \
+            -net none >/dev/null 2>"$log.stderr" &
+        qpid=$!
+        timed_out=1
+        for _ in $(seq 1 300); do
+            if grep -aqE "$wait_pat" "$log" || ! kill -0 "$qpid" 2>/dev/null; then
+                timed_out=0
+                break
+            fi
+            sleep 0.1
+        done
+        kill "$qpid" 2>/dev/null || true
+        wait "$qpid" 2>/dev/null || true
+        if [[ $attempt == 1 && $timed_out == 1 && $(<"$log") =~ $preboot ]]; then
+            echo "EDK2 stalled before booting ${efi##*/}; retrying once" >&2
+            mv "$log" "$log.first"
+            mv "$log.stderr" "$log.first.stderr"
+        else
+            return 0
         fi
-        kill -0 "$qpid" 2>/dev/null || break
-        sleep 0.1
     done
-    kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
 }
 
 if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -n "$AAVMF_CODE" ]; then
@@ -952,25 +1006,45 @@ function main() {
 }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_trap.lm" -o "$TMP/uefi_a64_trap.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_trap.log" "Aborted"
-    if grep -aqF "error: integer overflow at" "$TMP/uefi_a64_trap.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_trap.log"; then
-        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
-    else
-        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed"
-    fi
 
     cat > "$TMP/uefi_a64_panic.lm" <<'EOF'
 function failNow() { panic("uefi arm64 boom"); }
 function main() { failNow(); }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_panic.lm" -o "$TMP/uefi_a64_panic.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_panic.efi" "$TMP/uefi_a64_panic.log" "Aborted"
-    if grep -aqF "error: panic: uefi arm64 boom" "$TMP/uefi_a64_panic.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_panic.log"; then
+
+    # Inspect each StartImage result directly. The boot manager's diagnostic
+    # text depends on the firmware build and can describe a different image.
+    cat > "$TMP/uefi_a64_abort.lm" <<'EOF'
+import * as uefi from "uefi";
+function main() {
+    println("ABORT_TEST_START");
+    const trap = uefi.bootImage("/EFI/BOOT/uefi_a64_trap.efi", "");
+    print("TRAP_STATUS="); println(trap as u64);
+    const status = uefi.bootImage("/EFI/BOOT/uefi_a64_panic.efi", "");
+    print("PANIC_STATUS="); println(status as u64);
+    uefi.shutdown();
+}
+EOF
+    "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_abort.lm" -o "$TMP/uefi_a64_abort.efi" >/dev/null
+    ABORT_LOG="$TMP/uefi_a64_abort.log"
+    run_uefi_arm64_qemu "$TMP/uefi_a64_abort.efi" "$ABORT_LOG" "PANIC_STATUS=[0-9]+[[:space:]]" \
+        "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_panic.efi"
+    EFI_ABORTED=9223372036854775829  # EFIERR(21) = 0x8000000000000015
+    ABORT_OUT="$(tr -d '\r' < "$ABORT_LOG")"
+    # CI extracts one line per failure. Include the actual status or boot error.
+    ABORT_DIAG="$(cat "$ABORT_LOG" "$ABORT_LOG.stderr" | LC_ALL=C tr -cs '[:print:]' ' ' | tail -c 500)"
+    if grep -aqF "error: integer overflow at" <<< "$ABORT_OUT" &&
+       grep -axqF "TRAP_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
+        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
+    else
+        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed: $ABORT_DIAG"
+    fi
+    if grep -axqF "error: panic: uefi arm64 boom" <<< "$ABORT_OUT" &&
+       grep -axqF "PANIC_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
         ok "QEMU AArch64 + EDK2 UEFI panic(\"msg\") prints error and returns EFI_ABORTED cleanly"
     else
-        fail "QEMU AArch64 + EDK2 UEFI panic failed"
+        fail "QEMU AArch64 + EDK2 UEFI panic failed: $ABORT_DIAG"
     fi
 fi
 
@@ -1284,6 +1358,295 @@ PYEOF
         ok "QEMU x86_64 + AArch64 UEFI GOP (ramfb + gopFillRect pixel check), pages, locateProtocol, RTC, and ExitBootServices"
     else
         fail "QEMU UEFI Tier 4 GOP/pages/RTC/ExitBootServices test failed"
+    fi
+fi
+
+# 14f. UEFI Tier 5 ESP write/dir/binary, GOP modes, console geometry, watchdog, NVRAM vars, configTable, freestanding guards, and pure stdlib (x86_64 + AArch64)
+T5_GUARD_OK=1
+for tgt in uefi uefi-arm64; do
+    printf 'import * as uefi from "uefi";\nfunction main() { const _ = uefi.configTable(0, 0); }\n' > "$TMP/uefi_t5_unsafe.lm"
+    ERR_T5="$("$LUMA" check --target "$tgt" "$TMP/uefi_t5_unsafe.lm" 2>&1 || true)"
+    if ! echo "$ERR_T5" | grep -q "error\[E0101\]"; then
+        T5_GUARD_OK=0
+    fi
+    for snippet in \
+        'import net from "net"; function main() { const _ = net.tcpListen(8080); }' \
+        'import net from "net"; function main() { const _ = net.epollCreate(); }' \
+        'import net from "net"; function main() { const _ = net.shutdown(0, 2); }' \
+        'import os from "os"; function main() { const _ = os.kill(1, 9); }' \
+        'import os from "os"; function main() { const _ = os.platform(); }' \
+        'import os from "os"; function main() { const _ = os.arch(); }' \
+        'import os from "os"; function main() { const _ = os.tempDir(); }' \
+        'import rand from "rand"; function main() { const _ = rand.secureU64(); }'; do
+        printf '%s\n' "$snippet" > "$TMP/uefi_t5_hosted.lm"
+        ERR_H="$("$LUMA" check --target "$tgt" "$TMP/uefi_t5_hosted.lm" 2>&1 || true)"
+        if ! echo "$ERR_H" | grep -q "error\[E0501\]"; then
+            T5_GUARD_OK=0
+        fi
+    done
+done
+for expr in \
+    'const _ = uefi.writeFile("/a", "b");' \
+    'const _ = uefi.listDir("/");' \
+    'const _ = uefi.getVar("k");' \
+    'const _ = uefi.setWatchdog(0);' \
+    'const _ = uefi.gopSetMode(0);' \
+    'const _ = uefi.consoleCols();'; do
+    printf 'import * as uefi from "uefi";\nfunction main() { %s }\n' "$expr" > "$TMP/uefi_t5_nonuefi.lm"
+    ERR_NU="$("$LUMA" check --target x86_64 "$TMP/uefi_t5_nonuefi.lm" 2>&1 || true)"
+    if ! echo "$ERR_NU" | grep -q "error\[E0501\]"; then
+        T5_GUARD_OK=0
+    fi
+done
+if [ "$T5_GUARD_OK" -eq 1 ]; then
+    ok "UEFI Tier 5 freestanding E0501/E0101 guards enforce across uefi, uefi-arm64, and hosted x86_64"
+else
+    fail "UEFI Tier 5 freestanding E0501/E0101 guard check failed"
+fi
+
+# Native x86_64 SHA-256 / HMAC-SHA256 / MD5 stack alignment regression check
+cat > "$TMP/sha_align.lm" <<'EOF'
+import crypto from "crypto";
+function main() {
+    println(crypto.sha256("luma-uefi"));
+    println(crypto.hmacSha256("key", "luma-uefi"));
+    println(crypto.md5("luma-uefi"));
+}
+EOF
+"$LUMA" build "$TMP/sha_align.lm" -o "$TMP/sha_align" >/dev/null
+SHA_OUT="$("$TMP/sha_align")"
+if echo "$SHA_OUT" | grep -qF "6908ea464973b93d4f1923ff16be9949cbebdf25933a3b2915a38f7019005a43" \
+   && echo "$SHA_OUT" | grep -qF "af19d491f20bd548a627d1a5e18f20bb839ae6fd2501261f624841821e477019" \
+   && echo "$SHA_OUT" | grep -qF "fb55f526fc98542c9445890635190044"; then
+    ok "Native x86_64 crypto.sha256 / hmacSha256 / md5 stack alignment & digests verified"
+else
+    fail "Native x86_64 crypto.sha256 / hmacSha256 / md5 regression check failed"
+fi
+
+if command -v python3 >/dev/null 2>&1 \
+   && command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -n "$OVMF_CODE" ] \
+   && command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -n "$AAVMF_CODE" ] \
+   && command -v mkfs.vfat >/dev/null 2>&1 && command -v mcopy >/dev/null 2>&1 && command -v mmd >/dev/null 2>&1 && command -v mtype >/dev/null 2>&1; then
+    cat > "$TMP/uefi_t5.lm" <<'EOF'
+import * as uefi from "uefi";
+import rand from "rand";
+import crypto from "crypto";
+import encoding from "encoding";
+import json from "json";
+import regex from "regex";
+import path from "path";
+import math from "math";
+import os from "os";
+
+function failUefi(msg: str) {
+    println("T5_FAIL:" + msg);
+    uefi.shutdown();
+}
+
+function chk(cond: bool, msg: str) {
+    if (!cond) { failUefi(msg); }
+}
+
+function main() {
+    // Console geometry & watchdog
+    const cols = uefi.consoleCols();
+    const rows = uefi.consoleRows();
+    chk(cols >= 40 && rows >= 15, "con_geom");
+    chk(uefi.setWatchdog(0), "wdog_0");
+    chk(!uefi.setWatchdog(-1), "wdog_neg");
+    println("T5_CON_WDOG=OK");
+
+    // GOP mode enumeration & switching
+    const gmc = uefi.gopModeCount();
+    const cur = uefi.gopMode();
+    chk(gmc >= 1 && cur >= 0 && cur < gmc, "gop_cnt");
+    chk(uefi.gopModeWidth(cur) == uefi.gopWidth() && uefi.gopModeHeight(cur) == uefi.gopHeight(), "gop_cur_dims");
+    chk(uefi.gopModeWidth(-1) == 0 && uefi.gopModeHeight(gmc + 5) == 0 && !uefi.gopSetMode(-1), "gop_oob");
+    if (gmc > 1) {
+        let nextM: i64 = 0;
+        if (cur == 0) { nextM = 1; }
+        const ew = uefi.gopModeWidth(nextM);
+        const eh = uefi.gopModeHeight(nextM);
+        chk(uefi.gopSetMode(nextM), "gop_set");
+        chk(uefi.gopMode() == nextM && uefi.gopWidth() == ew && uefi.gopHeight() == eh, "gop_switched");
+    }
+    uefi.gopFillRect(0, 0, 8, 8, 0x00224466);
+    println("T5_GOP_MODES=OK");
+
+    // ESP mkdir, writeFile, truncate overwrite, empty write, binary bytes, listDir, removeFile
+    chk(uefi.mkdir("/t5dir"), "mkdir");
+    chk(uefi.writeFile("/t5dir/a.txt", "longer-initial-content"), "write_long");
+    chk(uefi.fileSize("/t5dir/a.txt") == 22, "size_long");
+    chk(uefi.writeFile("/t5dir/a.txt", "short"), "write_short");
+    chk(uefi.fileSize("/t5dir/a.txt") == 5, "size_short");
+    const aTxt = uefi.readFile("/t5dir/a.txt");
+    chk(aTxt != null && aTxt == "short", "read_short");
+    chk(uefi.writeFile("/t5dir/e.txt", ""), "write_empty");
+    chk(uefi.fileSize("/t5dir/e.txt") == 0, "size_empty");
+    const wbuf: u8[6] = [0xDE, 0x00, 0xAD, 0xFF, 0x00, 0x42];
+    chk(uefi.writeFileBytes("/t5dir/b.bin", wbuf, 6) == 6, "write_bytes");
+    let rbuf: u8[8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    chk(uefi.readFileBytes("/t5dir/b.bin", rbuf) == 6, "read_bytes");
+    chk(rbuf[0] == 0xDE && rbuf[1] == 0x00 && rbuf[3] == 0xFF && rbuf[5] == 0x42, "bytes_match");
+    chk(uefi.readFileBytes("/t5dir/nope.bin", rbuf) == -1, "read_bytes_miss");
+    const entries = uefi.listDir("/t5dir");
+    let foundA = false;
+    let foundB = false;
+    let foundDot = false;
+    for (let i: i64 = 0; i < entries.len(); i++) {
+        const name = entries[i];
+        if (name == "a.txt") { foundA = true; }
+        if (name == "b.bin") { foundB = true; }
+        if (name == "." || name == "..") { foundDot = true; }
+    }
+    chk(foundA && foundB && !foundDot, "list_dir");
+    chk(uefi.removeFile("/t5dir/e.txt") && !uefi.fileExists("/t5dir/e.txt"), "remove_file");
+    println("T5_ESP_RW=OK");
+
+    // NVRAM variables & Secure Boot
+    chk(!uefi.secureBoot(), "secboot_false");
+    chk(uefi.getVar("LumaT5") == null, "var_init_null");
+    chk(uefi.setVar("LumaT5", "val-1"), "var_set");
+    const v1 = uefi.getVar("LumaT5");
+    chk(v1 != null && v1 == "val-1", "var_get");
+    chk(uefi.setVar("LumaT5", ""), "var_set_empty");
+    const v2 = uefi.getVar("LumaT5");
+    chk(v2 != null && v2 == "", "var_get_empty");
+    chk(uefi.deleteVar("LumaT5") && uefi.getVar("LumaT5") == null, "var_del");
+    chk(uefi.setVar("LumaT5Persist", "REBOOT_OK"), "var_persist_set");
+    println("T5_NVRAM=OK");
+
+    // Configuration table (ACPI 2.0 RSDP / SMBIOS)
+    let acpi: i64 = 0;
+    let smbios: i64 = 0;
+    let z: i64 = 1;
+    unsafe {
+        acpi = uefi.configTable(0x11D3E4F18868E871, -0x7E77C3387FFFDD44);
+        smbios = uefi.configTable(0x11D32D88EB9D2D31, 0x4DC13F279000169A);
+        z = uefi.configTable(0, 0);
+    }
+    chk(z == 0 && (acpi != 0 || smbios != 0), "cfg_table");
+    if (acpi != 0) {
+        let m0: u8 = 0; let m1: u8 = 0; let m2: u8 = 0;
+        unsafe {
+            m0 = memRead8(acpi + 0);
+            m1 = memRead8(acpi + 1);
+            m2 = memRead8(acpi + 2);
+        }
+        chk(m0 == 82 && m1 == 83 && m2 == 68, "acpi_rsdp_magic");
+    }
+    println("T5_CFGTAB=OK");
+
+    // Pure stdlib on UEFI (rand.seed/i64, Vec.sum, crypto.sha256, encoding, json, regex, path, math, strMark)
+    rand.seed(77);
+    const r1 = rand.u64();
+    const r2 = rand.i64();
+    rand.seed(77);
+    chk(rand.u64() == r1 && rand.i64() == r2, "rand_det");
+    let nums = Vec<i64>.new();
+    for (let i: i64 = 1; i <= 50; i++) { nums.push(i); }
+    chk(nums.sum() == 1275, "vec_sum");
+    chk(crypto.sha256("luma-uefi") == "6908ea464973b93d4f1923ff16be9949cbebdf25933a3b2915a38f7019005a43", "sha256");
+    chk(encoding.base64Encode("Luma") == "THVtYQ==", "b64");
+    const jv = json.getInt("{\"k\":99}", "k");
+    chk(jv != null && jv == 99, "json");
+    chk(regex.test("^[a-z]+$", "uefi") && path.join("/a", "b") == "/a/b" && math.sqrt(81.0) == 9.0, "re_path_math");
+    let mark: i64[2] = [0, 0];
+    os.strMark(mark);
+    const tmpStr = "a" + "b";
+    chk(tmpStr == "ab", "str_mark");
+    os.strRewind(mark);
+    println("T5_STDLIB=OK");
+    uefi.shutdown();
+}
+EOF
+    cat > "$TMP/uefi_t5_boot2.lm" <<'EOF'
+import * as uefi from "uefi";
+function main() {
+    const v = uefi.getVar("LumaT5Persist");
+    if (v != null && v == "REBOOT_OK") {
+        println("T5_BOOT2_NVRAM=OK");
+        const _ = uefi.deleteVar("LumaT5Persist");
+    } else {
+        println("T5_BOOT2_NVRAM=FAIL");
+    }
+    uefi.shutdown();
+}
+EOF
+    "$LUMA" build --target uefi --release "$TMP/uefi_t5.lm" -o "$TMP/uefi_t5_x64.efi" >/dev/null
+    "$LUMA" build --target uefi-arm64 --release "$TMP/uefi_t5.lm" -o "$TMP/uefi_t5_a64.efi" >/dev/null
+    "$LUMA" build --target uefi "$TMP/uefi_t5_boot2.lm" -o "$TMP/uefi_t5_b2_x64.efi" >/dev/null
+    "$LUMA" build --target uefi-arm64 "$TMP/uefi_t5_boot2.lm" -o "$TMP/uefi_t5_b2_a64.efi" >/dev/null
+    if python3 - "$TMP/uefi_t5_x64.efi" "$TMP/uefi_t5_a64.efi" "$TMP/uefi_t5_b2_x64.efi" "$TMP/uefi_t5_b2_a64.efi" "$OVMF_CODE" "$OVMF_VARS" "$AAVMF_CODE" "$AAVMF_VARS" <<'PYEOF'
+import os, shutil, subprocess, sys, tempfile
+
+x64_efi, a64_efi, x64_b2, a64_b2, ovmf_c, ovmf_v, aavmf_c, aavmf_v = sys.argv[1:9]
+
+def run_qemu(arch, img, vars_fd):
+    if arch == "x64":
+        cmd = ["qemu-system-x86_64", "-machine", "q35", "-m", "256M",
+               "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_c}",
+               "-drive", f"if=pflash,format=raw,file={vars_fd}",
+               "-drive", f"file={img},format=raw,if=virtio", "-net", "none"]
+        if os.access("/dev/kvm", os.R_OK | os.W_OK):
+            cmd.insert(1, "-enable-kvm")
+        else:
+            cmd[1:1] = ["-cpu", "max"]
+    else:
+        cmd = ["qemu-system-aarch64", "-machine", "virt", "-cpu", "cortex-a72", "-m", "256M",
+               "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
+               "-device", "ramfb",
+               "-drive", f"if=pflash,format=raw,readonly=on,file={aavmf_c}"]
+        if vars_fd:
+            cmd += ["-drive", f"if=pflash,format=raw,file={vars_fd}"]
+        cmd += ["-drive", f"file={img},format=raw,if=virtio", "-net", "none"]
+    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45)
+    return res.returncode, res.stdout.decode("latin1").replace("\r", "")
+
+def test_arch(arch, efi1, efi2):
+    d = tempfile.mkdtemp()
+    try:
+        img = f"{d}/esp.img"
+        boot_rel = "EFI/BOOT/BOOTX64.EFI" if arch == "x64" else "EFI/BOOT/BOOTAA64.EFI"
+        subprocess.run(["dd", "if=/dev/zero", f"of={img}", "bs=1M", "count=16"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["mkfs.vfat", "-F", "16", "-n", "LUMAT5", img], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["mmd", "-i", img, "::/EFI", "::/EFI/BOOT"], check=True)
+        subprocess.run(["mcopy", "-i", img, efi1, f"::/{boot_rel}"], check=True)
+        vars_src = ovmf_v if arch == "x64" else aavmf_v
+        vars_fd = ""
+        if vars_src and os.path.exists(vars_src):
+            vars_fd = f"{d}/vars.fd"
+            shutil.copy2(vars_src, vars_fd)
+
+        rc1, out1 = run_qemu(arch, img, vars_fd)
+        assert rc1 == 0, f"{arch} boot1 rc={rc1}\n{out1}"
+        assert "T5_FAIL:" not in out1, f"{arch} failed:\n{out1}"
+        for pat in ("T5_CON_WDOG=OK", "T5_GOP_MODES=OK", "T5_ESP_RW=OK", "T5_NVRAM=OK", "T5_CFGTAB=OK", "T5_STDLIB=OK"):
+            assert pat in out1, f"{arch} missing {pat} in:\n{out1}"
+
+        # Host-side FAT verification
+        a_out = subprocess.run(["mtype", "-i", img, "::/t5dir/a.txt"], capture_output=True, text=True, check=True).stdout
+        assert a_out == "short", f"{arch} FAT a.txt={a_out!r}"
+        b_out = subprocess.run(["mtype", "-i", img, "::/t5dir/b.bin"], capture_output=True, check=True).stdout
+        assert b_out == bytes([0xDE, 0x00, 0xAD, 0xFF, 0x00, 0x42]), f"{arch} FAT b.bin={b_out!r}"
+        assert subprocess.run(["mtype", "-i", img, "::/t5dir/e.txt"], capture_output=True).returncode != 0
+
+        # Boot #2 NVRAM cold-reboot persistence check
+        if vars_fd:
+            subprocess.run(["mcopy", "-o", "-i", img, efi2, f"::/{boot_rel}"], check=True)
+            rc2, out2 = run_qemu(arch, img, vars_fd)
+            assert rc2 == 0 and "T5_BOOT2_NVRAM=OK" in out2, f"{arch} boot2 NVRAM persist failed:\n{out2}"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+test_arch("x64", x64_efi, x64_b2)
+test_arch("a64", a64_efi, a64_b2)
+PYEOF
+    then
+        ok "QEMU x86_64 + AArch64 UEFI Tier 5 ESP R/W/dir/binary, GOP modes, console geom, watchdog, NVRAM persistence, configTable & stdlib"
+    else
+        fail "QEMU UEFI Tier 5 comprehensive test failed"
     fi
 fi
 
@@ -2210,16 +2573,24 @@ fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null
 "$LUMA" build --target windows-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_win.exe" >/dev/null
-python3 - "$TMP/readline_mac_a64" <<'PYEOF' || RL_OK=0
+if [ "$RL_OK" -eq 1 ]; then
+    ok "Linux fs.readLine() handles CRLF, long lines and EOF; macOS and Windows builds succeeded"
+else
+    fail "Linux fs.readLine() mismatch: x64=[$RL_X64] arm64=[${RL_A64:-not run}]"
+fi
+
+if python3 - "$TMP/readline_mac_a64" <<'PYEOF'
 # Both Darwin read error (carry set) and EOF (zero bytes) must
 # reach the same pending-line check, even when cross-compiling.
 from pathlib import Path
 import struct, sys
 
 data = Path(sys.argv[1]).read_bytes()
-sig_nc = struct.pack("<II", 0xd2803190, 0xd4001001)  # read_nocancel, svc #0x80
-sig_rd = struct.pack("<II", 0xd2800070, 0xd4001001)  # read, svc #0x80
-read = data.index(sig_nc) if sig_nc in data else data.index(sig_rd)
+# XNU read (3) and read_nocancel (396) have the same carry/EOF contract.
+calls = {struct.pack("<II", 0xd2800010 | (n << 5), 0xd4001001) for n in (3, 396)}
+matches = [i for i in range(0, len(data) - 7, 4) if data[i:i + 8] in calls]
+assert len(matches) == 1, f"expected one Darwin ARM64 stdin read, found {matches}"
+read = matches[0]
 def target(offset, condition):
     word, = struct.unpack_from("<I", data, offset)
     assert word & 0xff00001f == 0x54000000 | condition
@@ -2227,13 +2598,15 @@ def target(offset, condition):
     return offset + 4 * ((imm ^ 0x40000) - 0x40000)
 
 error = target(read + 8, 2)   # b.hs
+assert struct.unpack_from("<I", data, read + 12)[0] == 0xf100041f  # cmp x0, #1
 eof = target(read + 16, 1)    # b.ne
-assert error == eof and eof > read, (read, error, eof)
+assert error == eof and read + 16 < eof < len(data), (read, error, eof)
+assert struct.unpack_from("<I", data, eof)[0] & 0xff00001f == 0xb5000014  # cbnz x20, finish
 PYEOF
-if [ "$RL_OK" -eq 1 ]; then
-    ok "fs.readLine() strips CRLF/LF and returns null at EOF on x86_64, qemu-aarch64, macOS, and Windows"
+then
+    ok "macOS ARM64 fs.readLine() branches to the pending-line check on error and EOF"
 else
-    fail "fs.readLine() mismatch: x64=[$RL_X64]"
+    fail "macOS ARM64 fs.readLine() error/EOF code generation"
 fi
 
 cat > "$TMP/vec_oob.lm" <<'EOF'
@@ -2496,6 +2869,23 @@ EOF
     fi
 fi
 
+# Both RISC-V targets must evaluate an addrOf index once and retain
+# the bounds check on an indexed expression used to compute it.
+for target in riscv32 riscv64; do
+    runner="qemu-$target"
+    if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
+    "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target" >/dev/null
+    "$LUMA" build --target "$target" tests/runtime/index_address.lm -o "$TMP/addr_trap_$target" >/dev/null
+    rc=0
+    msg="$("$runner" "$TMP/addr_trap_$target" 2>&1)" || rc=$?
+    if "$runner" "$TMP/addr_$target" | cmp - tests/run/addr_of.out \
+       && [[ "$rc" == 101 && "$msg" == *"index out of bounds"* ]]; then
+        ok "$target addrOf on elements, slices, strings and fields"
+    else
+        fail "$target addrOf (index trap rc=$rc, message=$msg)"
+    fi
+done
+
 # Native RISC-V 64 (RV64IMFD) Linux ELF64 backend
 "$LUMA" build examples/scripts/hello.lm --target riscv64 -o "$TMP/rv_hello" >/dev/null
 RV_HDR="$(readelf -h "$TMP/rv_hello" 2>&1 || true)"
@@ -2508,7 +2898,7 @@ fi
 if command -v qemu-riscv64 >/dev/null 2>&1; then
     RV_PARITY_OK=1
     for f in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm examples/scripts/sort.lm \
-             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm \
+             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm tests/run/mut_struct_fields.lm \
              tests/run/enums_switch.lm tests/run/optionals_result.lm tests/run/floats.lm \
              tests/run/imports.lm tests/run/tail_calls.lm tests/run/short_circuit.lm tests/run/math.lm; do
         base="$(basename "$f" .lm)"
@@ -2521,7 +2911,7 @@ if command -v qemu-riscv64 >/dev/null 2>&1; then
         fi
     done
     if [ "$RV_PARITY_OK" -eq 1 ]; then
-        ok "riscv64 matches x86_64 output across 15 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
+        ok "riscv64 matches x86_64 output across 16 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
     else
         fail "riscv64 parity failed on one or more programs"
     fi
@@ -2758,7 +3148,7 @@ fi
 # RISC-V 32 (RV32IM static Linux ELF32) verified live on qemu-riscv32
 if command -v qemu-riscv32 >/dev/null 2>&1; then
     RV32_OK=1
-    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm; do
+    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm tests/run/nested_structs.lm; do
         eb="$(basename "$ex" .lm)"
         "$LUMA" build --target riscv32 "$ex" -o "$TMP/rv32_${eb}" >/dev/null
         readelf -h "$TMP/rv32_${eb}" | grep -q "ELF32" || RV32_OK=0
@@ -2945,6 +3335,18 @@ if python3 -B "$ROOT/tests/cli/string_affixes.py" "$LUMA"; then
     ok "String prefixes and suffixes match Python across Linux targets"
 else
     fail "Prefix and suffix comparisons"
+fi
+
+if python3 -B "$ROOT/tests/cli/large_frames.py" "$LUMA"; then
+    ok "x86-64 and ARM64 frame layout handles more than 256 locals"
+else
+    fail "x86-64 and ARM64 frame layout for large functions"
+fi
+
+if python3 -B "$ROOT/tests/cli/arm64_conditions.py"; then
+    ok "ARM64 compiler selects the correct x86 runtime and Linux packaging code"
+else
+    fail "ARM64 assembly conditions"
 fi
 
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
@@ -3234,10 +3636,34 @@ for fname, chk in [
 ]:
     assert chk(open(os.path.join(dist, fname), "rb").read()), f"host binary check failed: {fname}"
 PY
-if [ "$SH_OK" -eq 1 ]; then
+if [ "$SH_OK" -eq 1 ] && python3 -B tests/cli/selfhost_test.py --luma "$LUMA" --dist "$TMP/dist" &&
+        python3 -B tests/cli/selfhost_arm64.py "$TMP/dist"; then
     ok "The self-hosted compiler builds for 12 platforms and reproduces itself on Linux"
 else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
+fi
+
+BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+for suite in selfhost_builtins selfhost_limits; do
+    if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
+        ok "Bootstrap compiler: $suite"
+    else
+        fail "Bootstrap compiler: $suite"
+    fi
+done
+SH_SLICE_ARGS=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$BOOTSTRAP"; then
+        ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
+    else
+        fail "Bootstrap ARM64 listener creation or error handling"
+    fi
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Array lengths and forwarded slice arguments agree across compilers"
+else
+    fail "Bootstrap slice parameters and array lengths"
 fi
 
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
@@ -3314,10 +3740,11 @@ fi
 
 # v0.9 Concurrency ("sync": OS threads, Atomics, futex Mutex, bounded MPMC Channel)
 SYNC_OK=1
+SYNC_OUT="build failed"
+SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
 "$LUMA" build --release tests/sync/sync_conc.lm -o "$TMP/sync_conc" >/dev/null 2>&1 || SYNC_OK=0
 if [ "$SYNC_OK" -eq 1 ]; then
-    SYNC_OUT="$("$TMP/sync_conc" 2>&1)" || SYNC_OK=0
-    SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
+    SYNC_OUT="$(timeout -k 2s 30s "$TMP/sync_conc" 2>&1 | head -c 1024)" || SYNC_OK=0
     [ "$SYNC_OUT" = "$SYNC_EXP" ] || SYNC_OK=0
 fi
 # Freestanding linux-kernel must reject "sync" with E0501
@@ -3371,9 +3798,10 @@ fi
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     A64_SYNC_OK=1
+    A64_SYNC_OUT="build failed"
     "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
     if [ "$A64_SYNC_OK" -eq 1 ]; then
-        A64_SYNC_OUT="$(qemu-aarch64 "$TMP/sync_a64" 2>&1)" || A64_SYNC_OK=0
+        A64_SYNC_OUT="$(timeout -k 2s 30s qemu-aarch64 "$TMP/sync_a64" 2>&1 | head -c 1024)" || A64_SYNC_OK=0
         [ "$A64_SYNC_OUT" = "$SYNC_EXP" ] || A64_SYNC_OK=0
     fi
     if [ "$A64_SYNC_OK" -eq 1 ]; then

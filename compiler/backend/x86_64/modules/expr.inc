@@ -101,7 +101,27 @@ cg_emit_expr:
     call cg_emit_expr                       # index -> rax
     mov rdi, r12
     call cg_set_loc
-    mov edi, 0x3B
+    # The index has already run, including its arithmetic checks.
+    # For xs[i - k], the active range may also prove the index valid.
+    mov r8, qword ptr [r12 + NODE_OFF_A]
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_AUX], TY_I64; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_MINUS; jne 1f
+    mov r9, qword ptr [r8 + NODE_OFF_B]
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_INT; jne 1f
+    test dword ptr [r9 + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 1f
+    mov r11, qword ptr [r9 + NODE_OFF_A]
+    mov r8, qword ptr [r8 + NODE_OFF_A]
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_TYPE], TY_I64; jne 1f
+    mov edx, dword ptr [r8 + NODE_OFF_SYM]
+    mov ecx, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_slice_counter_safe
+    test eax, eax; jnz 2f
+1:  mov edi, 0x3B
     mov esi, r14d
     xor edx, edx
     call emit_rex_op_rm                     # cmp rax, len_reg
@@ -109,7 +129,7 @@ cg_emit_expr:
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8
     mov edi, 0x8B; mov esi, r14d; mov edx, 1; call emit_rex_op_rm
     mov edi, 0x72; mov esi, TRAP_INDEX; pop rdx; call cg_emit_skip_trap_px
-    lea r8, [rip + .Lreg_hw]
+2:  lea r8, [rip + .Lreg_hw]
     xor esi, esi                            # rax
     movzx edx, byte ptr [r8 + r13]          # ptr_hw
     xor ecx, ecx                            # idx = rax (hw 0)
@@ -153,7 +173,16 @@ cg_emit_expr:
     call cg_emit_expr
     mov rdi, r12
     call cg_set_loc
-    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
+    # A fixed byte array already has a frame-relative base. Keep the
+    # normal bounds check and fold the address into the load.
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_U8; jne 4f
+    cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_U8; jne 1f
+    mov edi, dword ptr [r12 + NODE_OFF_AUX]; call cg_array_check
+    mov edi, 0x0584B60F; call emit_u32      # movzx eax, byte ptr [rbp + rax + disp32]
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call cg_get_var_loc
+    mov edi, eax; call emit_u32
+    jmp .Lce_ret
+4:  cmp dword ptr [r12 + NODE_OFF_TYPE], TY_I64; jne 1f
     cmp byte ptr [r12 + NODE_OFF_AUX], TY_ARRAY_BASE + TY_I64; jne 1f
     mov rdi, r12; call cg_check_fixed_index
     mov edi, 0xC5848B48; call cg_emit_fixed_i64
@@ -184,6 +213,26 @@ cg_emit_expr:
     cmp edi, CG_MAX_VARS; jae .Lce_str_general
     call cg_get_var_loc
     mov r14d, eax
+    mov rdi, r12
+    call cg_str_record_index
+    test eax, eax; js .Lce_str_plain
+    mov ebx, eax                            # byte displacement
+    test edi, edi; js .Lce_str_expr
+    call cg_get_var_loc
+    test eax, eax; js .Lce_str_expr
+    mov r15d, eax
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    jmp .Lce_str_proven
+.Lce_str_expr:
+    test r14d, r14d; js .Lce_str_general
+    mov rdi, rsi
+    call cg_emit_expr                       # inline product or spilled base -> rax
+    lea r8, [rip + .Lreg_hw]
+    movzx edx, byte ptr [r8 + r14]
+    xor ecx, ecx                            # index = rax
+    jmp .Lce_str_emit
+.Lce_str_plain:
+    xor ebx, ebx
     mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lce_str_general
@@ -205,6 +254,7 @@ cg_emit_expr:
     cmp byte ptr [rcx + rdx], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_guard], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_inl_active], 0; jne .Lce_str_cached
+.Lce_str_proven:
     test r14d, r14d; jns .Lce_str_load
     mov edi, edx; call cg_load_var_rax
     lea r8, [rip + .Lreg_hw]
@@ -255,7 +305,8 @@ cg_emit_expr:
     movzx edx, byte ptr [r8 + r14]
 .Lce_str_load_idx:
     movzx ecx, byte ptr [r8 + r15]
-    mov edi, 2; xor esi, esi; call emit_sib1_op
+.Lce_str_emit:
+    mov edi, 2; mov esi, ebx; call emit_sib1_op
     jmp .Lce_ret
 .Lce_str_general:
     # Bounds-checked UTF-8 byte indexing `s[i] -> u8`: TRAP_INDEX expects rdx=idx, rcx=len
@@ -925,15 +976,12 @@ cg_emit_expr:
     mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
     pop rdi; call cg_emit_rep_movsq
 .Lce_to_jmp:
-    # jmp catch_handler (E9 <rel32>)
+    # Chain unresolved jumps through their rel32 fields until catch is emitted.
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae 4f
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
-4:  xor edi, edi; call emit_u32
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call emit_u32
 
 .Lce_to_ok:
     # Patch je -> .ok (rax still holds res_ptr)
@@ -1752,12 +1800,13 @@ cg_emit_expr:
     mov edi, 0xD60C8B48; call emit_u32      # mov rcx, [rsi + rdx*8]
     jmp .Lb_gen_ready
 .Lb_gen_pair:
-    # Form a full-width, nontrapping RHS in rcx without spilling the LHS.
+    # Form a full-width RHS in rcx without spilling the LHS.
     cmp r15d, TY_I64; jne .Lb_gen_push
     cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lb_gen_push
     mov edx, dword ptr [rax + NODE_OFF_EXTRA]
-    cmp edx, TOK_PLUS; je .Lb_gen_disp
-    cmp edx, TOK_MINUS; je .Lb_gen_disp
+    cmp edx, TOK_PLUS; je .Lb_gen_const
+    cmp edx, TOK_MINUS; je .Lb_gen_const
+    cmp edx, TOK_STAR; je .Lb_gen_const
     mov r8d, 0x33
     cmp edx, TOK_CARET; je 1f
     mov r8d, 0x23
@@ -1788,12 +1837,13 @@ cg_emit_expr:
     pop rdi
     mov edx, 1; call emit_rex_op_rm
     jmp .Lb_gen_ready
-.Lb_gen_disp:
+.Lb_gen_const:
     mov rcx, qword ptr [rax + NODE_OFF_B]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lb_gen_push
     test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lb_gen_push
     mov rsi, qword ptr [rcx + NODE_OFF_A]
+    cmp edx, TOK_STAR; je .Lb_gen_scale
     cmp edx, TOK_MINUS; jne 1f
     neg rsi
 1:  push r12
@@ -1806,6 +1856,43 @@ cg_emit_expr:
     mov edi, 1
     call emit_lea_hw
     jmp .Lb_gen_ready
+.Lb_gen_scale:
+    # Read x after lhs in lhs +/- x * c. Check each operator at its own site.
+    cmp ebx, TOK_PLUS; je 1f
+    cmp ebx, TOK_MINUS; jne .Lb_gen_push
+1:  movsxd r13, esi
+    cmp r13, rsi; jne .Lb_gen_push
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
+    mov r14, rax
+    mov edi, dword ptr [rcx + NODE_OFF_SYM]
+    call cg_get_var_loc
+    mov edi, 0x69                           # imul rcx, r/m64, imm32
+    movsx ecx, r13b
+    cmp ecx, r13d; jne 2f
+    mov edi, 0x6B                           # imul rcx, r/m64, imm8
+2:  test eax, eax; js 3f
+    mov esi, eax; mov edx, 1; call emit_rex_op_rm
+    jmp 4f
+3:  mov edx, eax; mov esi, 1; call emit_frame_op
+4:  mov edi, r13d
+    movsx ecx, r13b
+    cmp ecx, r13d; jne 5f
+    call emit_u8
+    jmp 6f
+5:  call emit_u32
+6:  mov rdi, r14
+    mov esi, 1
+    mov edx, TY_I64
+    call cg_bin_check
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x01                           # add rax, rcx
+    cmp ebx, TOK_PLUS; je 7f
+    mov edi, 0x29                           # sub rax, rcx
+7:  call emit_u8
+    mov edi, 0xC8; call emit_u8
+    jmp .Lbc_addsub_chk
 .Lb_gen_push:
     mov edi, 0x50; call emit_u8
     mov rdi, r14; call cg_emit_expr
@@ -2682,6 +2769,25 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_UEFI_TIME_H;     je .Lcc_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_MI;    je .Lcc_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_S;     je .Lcc_uefi_time_q
+    cmp ebx, BUILTIN_UEFI_WRITEFILE;  je .Lcc_uefi_writefile
+    cmp ebx, BUILTIN_UEFI_REMOVEFILE; je .Lcc_uefi_removefile
+    cmp ebx, BUILTIN_UEFI_MKDIR;      je .Lcc_uefi_mkdir
+    cmp ebx, BUILTIN_UEFI_LISTDIR;    je .Lcc_uefi_listdir
+    cmp ebx, BUILTIN_UEFI_READ_BYTES; je .Lcc_uefi_read_bytes
+    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lcc_uefi_write_bytes
+    cmp ebx, BUILTIN_UEFI_CON_COLS;   je .Lcc_uefi_con_cols
+    cmp ebx, BUILTIN_UEFI_CON_ROWS;   je .Lcc_uefi_con_rows
+    cmp ebx, BUILTIN_UEFI_GOP_MCNT;   je .Lcc_uefi_gop_mcnt
+    cmp ebx, BUILTIN_UEFI_GOP_MODE;   je .Lcc_uefi_gop_mode
+    cmp ebx, BUILTIN_UEFI_GOP_MW;     je .Lcc_uefi_gop_mw
+    cmp ebx, BUILTIN_UEFI_GOP_MH;     je .Lcc_uefi_gop_mh
+    cmp ebx, BUILTIN_UEFI_GOP_SETM;   je .Lcc_uefi_gop_setm
+    cmp ebx, BUILTIN_UEFI_GETVAR;     je .Lcc_uefi_getvar
+    cmp ebx, BUILTIN_UEFI_SETVAR;     je .Lcc_uefi_setvar
+    cmp ebx, BUILTIN_UEFI_DELVAR;     je .Lcc_uefi_delvar
+    cmp ebx, BUILTIN_UEFI_SECBOOT;    je .Lcc_uefi_secboot
+    cmp ebx, BUILTIN_UEFI_CFGTAB;     je .Lcc_uefi_cfgtab
+    cmp ebx, BUILTIN_UEFI_WATCHDOG;   je .Lcc_uefi_watchdog
     cmp ebx, BUILTIN_FS_MKDIR;        je .Lcc_fs_mkdir
     cmp ebx, BUILTIN_FS_RMDIR;        je .Lcc_fs_rmdir
     cmp ebx, BUILTIN_FS_IS_DIR;       je .Lcc_fs_is_dir

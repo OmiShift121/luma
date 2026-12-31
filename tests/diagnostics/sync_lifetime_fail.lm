@@ -24,8 +24,54 @@ function readAgain(ready: bool) {
     }
 }
 
+function nested() {
+    const counter = sync.atomicNew(7);
+    {
+        const alias = counter;
+        {
+            sync.atomicFree(alias);
+        }
+    }
+    assert(sync.atomicLoad(counter) == 7);
+}
+
+function allArms(first: bool, second: bool) {
+    const lock = sync.mutexNew();
+    const alias = lock;
+    if (first) {
+        sync.mutexFree(alias);
+    } else if (second) {
+        sync.mutexFree(lock);
+    } else {
+        const other = alias;
+        sync.mutexFree(other);
+    }
+    sync.mutexLock(alias);
+}
+
+function overlap(first: bool) {
+    const queue = sync.chanNew(2);
+    const counter = sync.atomicNew(1);
+    const left = sync.atomicNew(2);
+    const right = sync.atomicNew(3);
+    if (first) {
+        sync.atomicFree(counter);
+        sync.atomicFree(left);
+        sync.chanFree(queue);
+    } else {
+        sync.chanFree(queue);
+        sync.atomicFree(right);
+        sync.atomicFree(counter);
+    }
+    sync.chanClose(queue);
+    sync.atomicFree(counter);
+}
+
 function main() {
     twice();
     lockAgain();
     readAgain(true);
+    nested();
+    allArms(false, true);
+    overlap(true);
 }

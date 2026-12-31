@@ -1,5 +1,7 @@
 # Build artifacts
 build/
+/compiler_selfhost/src/build_info.lm
+/compiler_selfhost/src/build_info.lm.tmp
 *.o
 *.elf
 *.bin

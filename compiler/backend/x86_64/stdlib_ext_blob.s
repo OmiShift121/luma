@@ -238,6 +238,7 @@ Lxe_rand_f64_leaf:
 .p2align 4
 Lxe_rand_reduce_xor_leaf:
     push rbx; push r12; push r13; push r14; push r15
+    mov r9, rdx                     # save acc before auto-seeding clobbers edx
     mov r8, qword ptr [r10]
     test r8, r8
     jnz Lxrrx_go
@@ -245,7 +246,6 @@ Lxe_rand_reduce_xor_leaf:
     mov r8, 0xcafedeadbeeffeed; xor r8, rax; or r8, 1
 Lxrrx_go:
     mov rcx, rsi                    # rem
-    mov r9, rdx                     # acc
     mov r11, 0xa0761d6478bd642f     # C
     mov r12, 0xe7037ed1a0b428db     # C2
     lea r13, [r11 + r11]            # 2C
@@ -285,6 +285,7 @@ Lxrrx_done:
 .p2align 4
 Lxe_rand_reduce_add_leaf:
     push rbx; push r12; push r13; push r14; push r15
+    mov r9, rdx                     # save acc before auto-seeding clobbers edx
     mov r8, qword ptr [r10]
     test r8, r8
     jnz Lxrra_go
@@ -292,7 +293,6 @@ Lxe_rand_reduce_add_leaf:
     mov r8, 0xcafedeadbeeffeed; xor r8, rax; or r8, 1
 Lxrra_go:
     mov rcx, rsi
-    mov r9, rdx
     mov r11, 0xa0761d6478bd642f
     mov r12, 0xe7037ed1a0b428db
     lea r13, [r11 + r11]
@@ -422,7 +422,7 @@ Lxsha_blocks:
     jz Lxsb_done
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
-    sub rsp, 288
+    sub rsp, 296
     mov qword ptr [rsp + 256], rdi
     mov qword ptr [rsp + 264], rsi
     mov qword ptr [rsp + 272], rdx
@@ -440,10 +440,10 @@ Lxsb_blk:
     pshufb xmm1, xmm5
     pshufb xmm2, xmm5
     pshufb xmm3, xmm5
-    movdqa xmmword ptr [rsp], xmm0
-    movdqa xmmword ptr [rsp + 16], xmm1
-    movdqa xmmword ptr [rsp + 32], xmm2
-    movdqa xmmword ptr [rsp + 48], xmm3
+    movdqu xmmword ptr [rsp], xmm0
+    movdqu xmmword ptr [rsp + 16], xmm1
+    movdqu xmmword ptr [rsp + 32], xmm2
+    movdqu xmmword ptr [rsp + 48], xmm3
     mov eax, dword ptr [rsp + 4]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
     mov eax, dword ptr [rsp + 56];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
     add edx, dword ptr [rsp + 0]; add edx, dword ptr [rsp + 36]; add edx, edi; mov dword ptr [rsp + 64], edx
@@ -1123,7 +1123,7 @@ Lxsb_blk:
     add qword ptr [rsp + 264], 64
     dec qword ptr [rsp + 272]
     jnz Lxsb_blk
-    add rsp, 288
+    add rsp, 296
     pop r15; pop r14; pop r13; pop r12; pop rbx
     pop rbp
 Lxsb_done:
@@ -2000,16 +2000,20 @@ Lxe_time_sleep_us:
     mov rax, qword ptr [rbp - 56]
     test rax, rax; jle Lxsu_d
     sub rsp, 32
-    xor edx, edx; mov rcx, 1000000; div rcx
+    xor edx, edx; mov ecx, 1000000; div rcx
     cmp qword ptr [rbp - 96], 0; jne Lxsu_m
     imul rdx, rdx, 1000
     mov qword ptr [rsp], rax; mov qword ptr [rsp + 8], rdx
-    mov rdi, rsp; xor esi, esi; mov eax, 35; syscall
-    add rsp, 32; jmp Lxsu_d
+    mov rdi, rsp; mov rsi, rsp      # nanosleep writes the remainder over the request
+Lxsu_retry:
+    mov eax, 35; syscall
+    cmp eax, -4; je Lxsu_retry      # -EINTR
+    jmp Lxsu_release
 Lxsu_m:
     mov qword ptr [rsp], rax; mov dword ptr [rsp + 8], edx
     xor edi, edi; xor esi, esi; xor edx, edx; xor r10d, r10d; mov r8, rsp
     mov eax, 0x200005d; syscall
+Lxsu_release:
     add rsp, 32
 Lxsu_d:
     xor eax, eax; jmp Lxe_ret

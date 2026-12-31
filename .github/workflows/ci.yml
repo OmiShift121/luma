@@ -4,19 +4,48 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  arm64:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/arm64.yml
+
+  distribution:
+    name: License notices and source archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check notices and build from the source archive
+        run: |
+          python3 tools/distribution.py "$RUNNER_TEMP/assets"
+          mkdir "$RUNNER_TEMP/source"
+          tar -xzf "$RUNNER_TEMP"/assets/source-*.tar.gz -C "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source/luma"
+          make -j2 LUMA_COMMIT="${GITHUB_SHA:0:7}" LUMA_COMMIT_FULL="$GITHUB_SHA"
+          ./build/luma examples/scripts/hello.lm
+          python3 tests/cli/readme.py
+          (cd compiler_selfhost && ../build/luma check)
+
   linux-x86_64:
     name: Linux x86_64 (Full Compiler, Tests & Examples)
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check offline compiler installation
         run: python3 -B tools/toolchain/test_install.py
@@ -27,7 +56,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             binutils make gcc clang lld musl-tools python3 pkg-config libsqlite3-dev libgtk-3-dev xvfb xauth \
             libsoup-3.0-dev glib-networking python3-websockets \
-            qemu-user qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64
+            qemu-user qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 strace
 
       - name: Verify zero C/H sources in compiler/
         run: |
@@ -43,6 +72,12 @@ jobs:
           make clean && make
           ./build/luma -vV
           readelf -d build/luma | grep -q "There is no dynamic section"
+
+      - name: Verify x86 file operations built by the Linux ARM64 compiler
+        run: bash tests/cli/arm64_host.sh
+
+      - name: Check interrupted Linux sleeps on x86-64 and ARM64
+        run: python3 tests/cli/interrupted_sleep.py ./build/luma
 
       - name: Check portable kernel objects and call them under QEMU
         run: |
@@ -69,11 +104,15 @@ jobs:
       - name: Verify Linux native linking and standalone builds
         run: python3 tests/cli/libc.py ./build/luma
 
+      - name: Check Luma results against the Calx and Blood benchmark inputs
+        run: python3 -B bench/compare/calx/check.py
+
       - name: Check matched C, Rust and Luma workloads
         run: |
           mkdir -p build/comparisons
           python3 bench/compare/run_all.py --only matched -n 2 --http-reqs 500 --clang clang --results build/comparisons
           python3 bench/compare/service/run.py --smoke
+          python3 bench/compare/service/run.py --handler-only --smoke
           python3 -B bench/compare/logs/report.py --luma ./build/luma --clang clang --rows 50000 --check
           python3 -B bench/compare/files/run.py --clang clang --sizes 32767 65536 --mib 1 --rounds 1 --json build/comparisons/files.json
           python3 bench/compare/render/run.py --luma ./build/luma -n 3 --json build/comparisons/render.json
@@ -82,7 +121,7 @@ jobs:
           fi
 
       - name: Save comparison samples for review
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-comparisons
           path: build/comparisons/*.json
@@ -137,12 +176,15 @@ jobs:
   windows-x86_64:
     name: Windows x86_64 (Full Compiler & Live Examples)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup MSYS2 UCRT64 (binutils + make + gcc for -nostdlib linking)
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
           update: false
@@ -183,9 +225,12 @@ jobs:
   macos-x86_64:
     name: macOS (Full Compiler & Live Apple Silicon / x86_64 Examples)
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check offline compiler installation
         run: python3 -B tools/toolchain/test_install.py
@@ -215,3 +260,31 @@ jobs:
         run: |
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target macos-arm64
           python3 examples/healthcheck/tests/integration.py --luma ./build/luma --target macos-x86_64
+
+  review:
+    name: PR preview and Copilot review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: luma-lang/.github/pr-review@0d3897c465dc7f14b2f5923a3707c800a33a44b8
+
+  ready:
+    name: Ready for human review
+    if: always() && github.event_name == 'pull_request'
+    needs: [review, linux-x86_64, windows-x86_64, macos-x86_64, arm64, distribution]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require all checks for this revision
+        env:
+          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+        run: |
+          if [[ "$PASSED" != true ]]; then
+            echo "Review or tests incomplete. Inspect the failed jobs before requesting approval." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Checks passed. Read the Copilot findings and review the diff before approving." >> "$GITHUB_STEP_SUMMARY"

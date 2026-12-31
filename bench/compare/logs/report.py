@@ -113,7 +113,15 @@ def run(args, root):
             invoke(binary, training, answer)
             return seed
 
-    for ext, label, cmd in profiles(args):
+    builds = list(profiles(args))
+    baseline = None
+    if args.baseline_luma:
+        # Use the same source and options and include the old compiler in
+        # the same randomized rounds, even if it turns out to be faster.
+        current = next(cmd for ext, label, cmd in builds if label == "lm")
+        builds.append(("lm", "lm_before", [str(args.baseline_luma.resolve()), *current[1:]]))
+        baseline = root / ("lm_before" + EXT)
+    for ext, label, cmd in builds:
         tool = cmd[0]
         if tool not in versions:
             flag = "-V" if ext == "lm" else "--version"
@@ -151,7 +159,7 @@ def run(args, root):
         ms = statistics.median(row["samples_ms"])
         print(f"{binary.stem:18} median {ms:8.3f} ms   {size / ms / 1000:7.1f} MB/s   "
               f"{row['bytes']:8} B")
-    pairs = compare(programs) if args.n >= 5 else []
+    pairs = compare(programs, baseline=baseline) if args.n >= 5 else []
     if args.json:
         report = {"platform": platform.platform(), "tools": versions, "seed": args.seed,
                   "rows": args.rows, "input_bytes": size, "files": len(files),
@@ -165,6 +173,7 @@ def run(args, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=HERE.parents[2] / "build" / ("luma" + EXT))
+    parser.add_argument("--baseline-luma", type=Path, help="also run a previous Luma compiler in each round")
     parser.add_argument("-n", type=int, default=20, help="timed rounds after verifying each build")
     parser.add_argument("--rows", type=int, default=200000)
     parser.add_argument("--seed", type=int, default=123456789)

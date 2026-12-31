@@ -817,16 +817,17 @@
     ret
 .Lrt_uefi_mem_end:
 
-# __rt_uefi_conctl(edi=op, rsi=a1, rdx=a2): 0=ClearScreen, 1=SetAttribute, 2=SetCursorPosition, 3=EnableCursor
+# __rt_uefi_conctl(edi=op, rsi=a1, rdx=a2):
+#   0=ClearScreen, 1=SetAttribute, 2=SetCursorPosition, 3=EnableCursor, 4=consoleCols, 5=consoleRows
 .Lrt_uefi_conctl_start:
     push rbp
     mov rbp, rsp
     and rsp, -16
-    sub rsp, 32
+    sub rsp, 64                             # [rsp+0..31] shadow, [32]=cols, [40]=rows, [48]=op
     mov rcx, qword ptr [rip + .Lucc_p_conout]
 .Lucc_p_conout:
     test rcx, rcx
-    jz .Lucc_done
+    jz .Lucc_zero
     test edi, edi
     jnz 1f
     call qword ptr [rcx + 0x30]             # ConOut->ClearScreen(ConOut)
@@ -845,10 +846,33 @@
     mov rdx, rsi                            # col
     call qword ptr [rcx + 0x38]             # ConOut->SetCursorPosition(ConOut, col, row)
     jmp .Lucc_done
-3:  xor edx, edx
+3:  cmp edi, 3
+    jne 4f
+    xor edx, edx
     test rsi, rsi
     setnz dl
     call qword ptr [rcx + 0x40]             # ConOut->EnableCursor(ConOut, visible)
+    jmp .Lucc_done
+4:  # op 4 = consoleCols, op 5 = consoleRows via ConOut->QueryMode(ConOut, ConOut->Mode->Mode, &cols, &rows)
+    mov dword ptr [rsp + 48], edi
+    mov rax, qword ptr [rcx + 0x48]         # ConOut->Mode
+    test rax, rax
+    jz .Lucc_zero
+    movsxd rdx, dword ptr [rax + 4]         # Mode->Mode
+    mov qword ptr [rsp + 32], 0
+    mov qword ptr [rsp + 40], 0
+    lea r8, [rsp + 32]                      # &cols
+    lea r9, [rsp + 40]                      # &rows
+    call qword ptr [rcx + 0x18]             # ConOut->QueryMode
+    test rax, rax
+    jnz .Lucc_zero
+    mov rax, qword ptr [rsp + 32]           # cols
+    cmp dword ptr [rsp + 48], 5
+    jne .Lucc_done
+    mov rax, qword ptr [rsp + 40]           # rows
+    jmp .Lucc_done
+.Lucc_zero:
+    xor eax, eax
 .Lucc_done:
     mov rsp, rbp
     pop rbp
@@ -1405,14 +1429,18 @@
     .long 0x09576E91; .word 0x6D3F, 0x11D2; .byte 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
 .Lrt_uefi_boot_end:
 
-# __rt_uefi_gop(edi=op: 0=w, 1=h, 2=stride, 3=fmt, 4=fb, 5=size) -> rax
+# __rt_uefi_gop(edi=op, rsi=mode_arg) -> rax
+#   0=w, 1=h, 2=stride, 3=fmt, 4=fb, 5=size, 6=modeCount, 7=mode, 8=modeWidth, 9=modeHeight, 10=setMode
 .Lrt_uefi_gop_start:
     push rbp
     mov rbp, rsp
     push rbx
     push r12
-    sub rsp, 48                             # 16B locals ([rbp-24]=gop) + 32B MS shadow; rsp%16==0
+    push r13
+    and rsp, -16
+    sub rsp, 64                             # [rsp+0..31] shadow, [32]=gop, [40]=infoSize, [48]=qInfo
     mov r12d, edi                           # op
+    mov r13, rsi                            # mode_arg
     .byte 0x48, 0x8B, 0x05
     .long 0                                 # mov rax, [rip + UEFI_DATA_SYSTAB]
 .Lug_p_systab:
@@ -1421,19 +1449,24 @@
     mov rbx, qword ptr [rax + 0x60]         # BootServices
     test rbx, rbx
     jz .Lug_fail
-    mov qword ptr [rbp - 24], 0             # gop = NULL
+    mov qword ptr [rsp + 32], 0             # gop = NULL
     lea rcx, [rip + .Lug_guid]
     xor edx, edx
-    lea r8, [rbp - 24]
+    lea r8, [rsp + 32]
     call qword ptr [rbx + 0x140]            # BootServices->LocateProtocol
     test rax, rax
     jnz .Lug_fail
-    mov rax, qword ptr [rbp - 24]           # gop
+    mov rax, qword ptr [rsp + 32]           # gop
     test rax, rax
     jz .Lug_fail
     mov rcx, qword ptr [rax + 0x18]         # mode = gop->Mode
     test rcx, rcx
     jz .Lug_fail
+    cmp r12d, 6; je 6f
+    cmp r12d, 7; je 7f
+    cmp r12d, 8; je 8f
+    cmp r12d, 9; je 8f
+    cmp r12d, 10; je 10f
     mov rdx, qword ptr [rcx + 0x08]         # info = mode->Info
     test rdx, rdx
     jz .Lug_fail
@@ -1454,13 +1487,59 @@
     jmp .Lug_done
 4:  mov rax, qword ptr [rcx + 0x18]         # FrameBufferBase
     jmp .Lug_done
+6:  mov eax, dword ptr [rcx + 0x00]         # MaxMode
+    jmp .Lug_done
+7:  mov eax, dword ptr [rcx + 0x04]         # Mode
+    jmp .Lug_done
+8:  # QueryMode(gop, mode_arg, &infoSize, &qInfo) -> width(8) / height(9)
+    test r13, r13
+    js .Lug_fail
+    mov edx, dword ptr [rcx + 0x00]         # MaxMode
+    cmp r13, rdx
+    jae .Lug_fail
+    mov qword ptr [rsp + 40], 0
+    mov qword ptr [rsp + 48], 0
+    mov rcx, rax                            # gop
+    mov edx, r13d                           # mode
+    lea r8, [rsp + 40]                      # &infoSize
+    lea r9, [rsp + 48]                      # &qInfo
+    call qword ptr [rcx + 0x00]             # gop->QueryMode
+    test rax, rax
+    jnz .Lug_fail
+    mov rdx, qword ptr [rsp + 48]           # qInfo
+    test rdx, rdx
+    jz .Lug_fail
+    mov r13d, dword ptr [rdx + 0x04]        # HorizontalResolution
+    cmp r12d, 9
+    jne 9f
+    mov r13d, dword ptr [rdx + 0x08]        # VerticalResolution
+9:  mov rcx, rdx
+    call qword ptr [rbx + 0x48]             # BootServices->FreePool(qInfo)
+    mov eax, r13d
+    jmp .Lug_done
+10: # SetMode(gop, mode_arg) -> bool
+    test r13, r13
+    js .Lug_fail
+    mov edx, dword ptr [rcx + 0x00]         # MaxMode
+    cmp r13, rdx
+    jae .Lug_fail
+    mov rcx, rax                            # gop
+    mov edx, r13d                           # mode
+    call qword ptr [rcx + 0x08]             # gop->SetMode
+    test rax, rax
+    sete al
+    movzx eax, al
+    jmp .Lug_done
 .Lug_fail:
     xor eax, eax
     cmp r12d, 3
+    je 11f
+    cmp r12d, 7
     jne .Lug_done
-    mov rax, -1                             # -1 when no GOP for gopPixelFormat()
+11: mov rax, -1                             # -1 when no GOP for gopPixelFormat() / gopMode()
 .Lug_done:
-    lea rsp, [rbp - 16]
+    lea rsp, [rbp - 24]
+    pop r13
     pop r12
     pop rbx
     pop rbp
@@ -1535,6 +1614,8 @@
 #   1: freePages(addr, pages) -> 0
 #   2: exitBootServices() -> EFI_STATUS (0 = OK)
 #   3: locateProtocol(guidLo, guidHi) -> ptr|0
+#   4: configTable(guidLo, guidHi) -> ptr|0
+#   5: setWatchdog(seconds) -> bool
 .Lrt_uefi_sys_start:
     push rbp
     mov rbp, rsp
@@ -1556,6 +1637,8 @@
 .Lusy_p_systab:
     test rax, rax
     jz .Lusy_zero
+    cmp r14d, 4
+    je .Lusy_cfgtab
     mov rbx, qword ptr [rax + 0x60]         # BootServices
     test rbx, rbx
     jz .Lusy_zero
@@ -1563,6 +1646,7 @@
     cmp r14d, 0; je .Lusy_alloc
     cmp r14d, 1; je .Lusy_free
     cmp r14d, 2; je .Lusy_ebs
+    cmp r14d, 5; je .Lusy_wdog
 
     # op == 3: locateProtocol(guidLo=r12, guidHi=r13)
     mov qword ptr [rbp - 72], r12
@@ -1575,6 +1659,41 @@
     test rax, rax
     jnz .Lusy_zero
     mov rax, qword ptr [rbp - 48]
+    jmp .Lusy_done
+
+.Lusy_cfgtab:
+    # op == 4: walk SystemTable->ConfigurationTable[0..NumberOfTableEntries-1] (24B each)
+    mov rcx, qword ptr [rax + 0x68]         # NumberOfTableEntries
+    mov rdx, qword ptr [rax + 0x70]         # ConfigurationTable
+    test rdx, rdx
+    jz .Lusy_zero
+    test rcx, rcx
+    jz .Lusy_zero
+.Lusy_cfg_lp:
+    cmp qword ptr [rdx], r12
+    jne .Lusy_cfg_nx
+    cmp qword ptr [rdx + 8], r13
+    jne .Lusy_cfg_nx
+    mov rax, qword ptr [rdx + 16]           # VendorTable
+    jmp .Lusy_done
+.Lusy_cfg_nx:
+    add rdx, 24
+    dec rcx
+    jnz .Lusy_cfg_lp
+    jmp .Lusy_zero
+
+.Lusy_wdog:
+    # op == 5: BootServices->SetWatchdogTimer(seconds, 0x10000, 0, NULL) == 0
+    test r12, r12
+    js .Lusy_zero
+    mov rcx, r12
+    mov edx, 0x10000
+    xor r8d, r8d
+    xor r9d, r9d
+    call qword ptr [rbx + 0x100]            # SetWatchdogTimer
+    test rax, rax
+    sete al
+    movzx eax, al
     jmp .Lusy_done
 
 .Lusy_alloc:
@@ -1703,6 +1822,546 @@
     pop rbp
     ret
 .Lrt_uefi_time_end:
+
+# __rt_uefi_fs_rw(rdi=path, rsi=arg1, rdx=arg2, ecx=op):
+#   0: writeFile(path, data_cstr) -> bool
+#   1: removeFile(path) -> bool
+#   2: mkdir(path) -> bool
+#   3: listDir(path, &out_vec) -> &out_vec
+#   4: readFileBytes(path, buf_ptr, cap) -> bytes_read | -1
+#   5: writeFileBytes(path, buf_ptr, len) -> bytes_written | -1
+.Lrt_uefi_fs_rw_start:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    and rsp, -16
+    sub rsp, 2176                           # [0..31] shadow, [32] arg5, [48..119] locals, [128..639] path16, [640..1663] infoBuf, [1664..2175] utf8Buf
+    mov qword ptr [rsp + 48], rcx           # op
+    mov qword ptr [rsp + 56], rdi           # path
+    mov qword ptr [rsp + 64], rsi           # arg1
+    mov qword ptr [rsp + 72], rdx           # arg2
+
+    # For op == 3 (listDir), clear/free out_vec upfront so error paths still return valid empty Vec
+    cmp rcx, 3
+    jne .Lufsrw_init
+    mov rdi, rsi
+    .byte 0xE8; .long 0                     # call HELPER_VEC_FREE
+.Lufsrw_p_vfree:
+
+.Lufsrw_init:
+    mov r12, qword ptr [rip + .Lufsrw_p_imgh]
+.Lufsrw_p_imgh:
+    mov rax, qword ptr [rip + .Lufsrw_p_systab]
+.Lufsrw_p_systab:
+    test r12, r12
+    jz .Lufsrw_fail
+    test rax, rax
+    jz .Lufsrw_fail
+    mov rbx, qword ptr [rax + 0x60]         # BootServices
+    test rbx, rbx
+    jz .Lufsrw_fail
+    # HandleProtocol(ImageHandle, LOADED_IMAGE_GUID, &li)
+    mov qword ptr [rsp + 80], 0
+    mov rcx, r12
+    lea rdx, [rip + .Lufsrw_g_li]
+    lea r8, [rsp + 80]
+    call qword ptr [rbx + 0x98]
+    test rax, rax
+    jnz .Lufsrw_fail
+    mov rax, qword ptr [rsp + 80]
+    test rax, rax
+    jz .Lufsrw_fail
+    mov rcx, qword ptr [rax + 0x18]         # DeviceHandle
+    test rcx, rcx
+    jz .Lufsrw_fail
+    # HandleProtocol(DeviceHandle, SFS_GUID, &sfs)
+    mov qword ptr [rsp + 88], 0
+    lea rdx, [rip + .Lufsrw_g_sfs]
+    lea r8, [rsp + 88]
+    call qword ptr [rbx + 0x98]
+    test rax, rax
+    jnz .Lufsrw_fail
+    mov rcx, qword ptr [rsp + 88]
+    test rcx, rcx
+    jz .Lufsrw_fail
+    # sfs->OpenVolume(sfs, &root)
+    mov qword ptr [rsp + 96], 0
+    lea rdx, [rsp + 96]
+    call qword ptr [rcx + 8]
+    test rax, rax
+    jnz .Lufsrw_fail
+    mov r13, qword ptr [rsp + 96]           # r13 = root
+    test r13, r13
+    jz .Lufsrw_fail
+
+    # Convert path to UTF-16LE at [rsp + 128], replacing '/' with '\'
+    mov rsi, qword ptr [rsp + 56]
+    lea rdi, [rsp + 128]
+    lea rdx, [rsp + 638]
+.Lufsrw_p16:
+    movzx eax, byte ptr [rsi]
+    test al, al
+    jz .Lufsrw_p16_done
+    cmp rdi, rdx
+    jae .Lufsrw_p16_done
+    inc rsi
+    cmp al, 47                              # '/'
+    jne 1f
+    mov al, 92                              # '\'
+1:  mov word ptr [rdi], ax
+    add rdi, 2
+    jmp .Lufsrw_p16
+.Lufsrw_p16_done:
+    mov word ptr [rdi], 0
+
+    mov rax, qword ptr [rsp + 48]           # op
+    cmp rax, 0; je .Lufsrw_write
+    cmp rax, 1; je .Lufsrw_remove
+    cmp rax, 2; je .Lufsrw_mkdir
+    cmp rax, 3; je .Lufsrw_listdir
+    cmp rax, 4; je .Lufsrw_readb
+
+.Lufsrw_write:
+    # op 0 (writeFile): measure cstr_len(arg1) -> [rsp+72]; op 5 (writeFileBytes): [rsp+72] already set
+    cmp qword ptr [rsp + 48], 0
+    jne .Lufsrw_wr_del
+    mov rsi, qword ptr [rsp + 64]
+    xor ecx, ecx
+2:  cmp byte ptr [rsi + rcx], 0
+    je 3f
+    inc rcx
+    jmp 2b
+3:  mov qword ptr [rsp + 72], rcx
+.Lufsrw_wr_del:
+    # Delete existing file first so overwrite always truncates cleanly on every UEFI FAT driver
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov r9d, 3                              # READ | WRITE
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r13 + 8]                # root->Open
+    test rax, rax
+    jnz .Lufsrw_wr_create
+    mov rcx, qword ptr [rsp + 104]
+    test rcx, rcx
+    jz .Lufsrw_wr_create
+    call qword ptr [rcx + 0x18]             # file->Delete (also closes handle)
+.Lufsrw_wr_create:
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov rax, 0x8000000000000003             # CREATE | WRITE | READ
+    mov r9, rax
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r13 + 8]                # root->Open
+    test rax, rax
+    jnz .Lufsrw_close_root_fail
+    mov r14, qword ptr [rsp + 104]          # r14 = file
+    test r14, r14
+    jz .Lufsrw_close_root_fail
+    mov rax, qword ptr [rsp + 72]           # len
+    mov qword ptr [rsp + 112], rax          # ioSize = len
+    test rax, rax
+    jz .Lufsrw_wr_flush
+    mov rcx, r14
+    lea rdx, [rsp + 112]                    # &ioSize
+    mov r8, qword ptr [rsp + 64]            # data ptr
+    call qword ptr [r14 + 0x28]             # file->Write
+    test rax, rax
+    jnz .Lufsrw_close_both_fail
+.Lufsrw_wr_flush:
+    mov rcx, r14; call qword ptr [r14 + 0x50] # file->Flush
+    mov rcx, r14; call qword ptr [r14 + 0x10] # file->Close
+    mov rcx, r13; call qword ptr [r13 + 0x10] # root->Close
+    cmp qword ptr [rsp + 48], 0
+    jne 4f
+    mov eax, 1                              # writeFile -> true
+    jmp .Lufsrw_ret
+4:  mov rax, qword ptr [rsp + 112]          # writeFileBytes -> bytes written
+    jmp .Lufsrw_ret
+
+.Lufsrw_remove:
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov r9d, 3                              # READ | WRITE
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r13 + 8]                # root->Open
+    test rax, rax
+    jnz .Lufsrw_close_root_fail
+    mov r14, qword ptr [rsp + 104]
+    test r14, r14
+    jz .Lufsrw_close_root_fail
+    mov rcx, r14
+    call qword ptr [r14 + 0x18]             # file->Delete (always closes file!)
+    mov r15, rax                            # save delete status
+    mov rcx, r13; call qword ptr [r13 + 0x10] # root->Close
+    test r15, r15
+    sete al
+    movzx eax, al
+    jmp .Lufsrw_ret
+
+.Lufsrw_mkdir:
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov rax, 0x8000000000000003             # CREATE | WRITE | READ
+    mov r9, rax
+    mov qword ptr [rsp + 32], 0x10          # EFI_FILE_DIRECTORY
+    call qword ptr [r13 + 8]                # root->Open
+    test rax, rax
+    jnz .Lufsrw_close_root_fail
+    mov r14, qword ptr [rsp + 104]
+    test r14, r14
+    jz .Lufsrw_close_root_fail
+    mov rcx, r14; call qword ptr [r14 + 0x10]
+    mov rcx, r13; call qword ptr [r13 + 0x10]
+    mov eax, 1
+    jmp .Lufsrw_ret
+
+.Lufsrw_readb:
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov r9d, 1                              # READ
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r13 + 8]                # root->Open
+    test rax, rax
+    jnz .Lufsrw_close_root_fail
+    mov r14, qword ptr [rsp + 104]
+    test r14, r14
+    jz .Lufsrw_close_root_fail
+    mov rax, qword ptr [rsp + 72]           # cap
+    mov qword ptr [rsp + 112], rax
+    test rax, rax
+    jz 5f
+    mov rcx, r14
+    lea rdx, [rsp + 112]
+    mov r8, qword ptr [rsp + 64]            # buf ptr
+    call qword ptr [r14 + 0x20]             # file->Read
+    test rax, rax
+    jnz .Lufsrw_close_both_fail
+5:  mov rcx, r14; call qword ptr [r14 + 0x10]
+    mov rcx, r13; call qword ptr [r13 + 0x10]
+    mov rax, qword ptr [rsp + 112]          # bytes read
+    jmp .Lufsrw_ret
+
+.Lufsrw_listdir:
+    # If path16 is "" or "\", iterate root directly; else Open dir
+    mov r14, r13                            # dir = root
+    movzx eax, word ptr [rsp + 128]
+    test eax, eax
+    jz .Lufsrw_ld_rewind
+    cmp eax, 92                             # '\'
+    jne .Lufsrw_ld_open
+    cmp word ptr [rsp + 130], 0
+    je .Lufsrw_ld_rewind
+.Lufsrw_ld_open:
+    mov qword ptr [rsp + 104], 0
+    mov rcx, r13
+    lea rdx, [rsp + 104]
+    lea r8, [rsp + 128]
+    mov r9d, 1                              # READ
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r13 + 8]
+    test rax, rax
+    jnz .Lufsrw_close_root_fail
+    mov r14, qword ptr [rsp + 104]
+    test r14, r14
+    jz .Lufsrw_close_root_fail
+.Lufsrw_ld_rewind:
+    mov rcx, r14
+    xor edx, edx
+    call qword ptr [r14 + 0x38]             # dir->SetPosition(dir, 0)
+.Lufsrw_ld_loop:
+    mov qword ptr [rsp + 112], 1024
+    mov rcx, r14
+    lea rdx, [rsp + 112]
+    lea r8, [rsp + 640]                     # infoBuf
+    call qword ptr [r14 + 0x20]             # dir->Read
+    test rax, rax
+    jnz .Lufsrw_ld_done
+    cmp qword ptr [rsp + 112], 0
+    je .Lufsrw_ld_done
+    # EFI_FILE_INFO.FileName starts at +0x50 (rsp + 640 + 80 = rsp + 720)
+    lea rsi, [rsp + 720]
+    movzx eax, word ptr [rsi]
+    test eax, eax
+    jz .Lufsrw_ld_loop
+    cmp eax, '.'
+    jne .Lufsrw_ld_dec
+    movzx ecx, word ptr [rsi + 2]
+    test ecx, ecx
+    jz .Lufsrw_ld_loop                      # skip "."
+    cmp ecx, '.'
+    jne .Lufsrw_ld_dec
+    cmp word ptr [rsi + 4], 0
+    je .Lufsrw_ld_loop                      # skip ".."
+.Lufsrw_ld_dec:
+    # UTF-16LE -> UTF-8 into [rsp + 1664..2171]
+    lea rdi, [rsp + 1664]
+    lea rdx, [rsp + 2170]
+.Lufsrw_u8_lp:
+    movzx ecx, word ptr [rsi]
+    test ecx, ecx
+    jz .Lufsrw_u8_end
+    cmp rdi, rdx
+    jae .Lufsrw_u8_end
+    add rsi, 2
+    cmp ecx, 0x80
+    jae .Lufsrw_u8_2
+    mov byte ptr [rdi], cl
+    inc rdi
+    jmp .Lufsrw_u8_lp
+.Lufsrw_u8_2:
+    cmp ecx, 0x800
+    jae .Lufsrw_u8_3
+    mov r8d, ecx; shr r8d, 6; or r8d, 0xC0; mov byte ptr [rdi], r8b
+    and ecx, 0x3F; or ecx, 0x80; mov byte ptr [rdi + 1], cl
+    add rdi, 2
+    jmp .Lufsrw_u8_lp
+.Lufsrw_u8_3:
+    mov r8d, ecx; shr r8d, 12; or r8d, 0xE0; mov byte ptr [rdi], r8b
+    mov r8d, ecx; shr r8d, 6; and r8d, 0x3F; or r8d, 0x80; mov byte ptr [rdi + 1], r8b
+    and ecx, 0x3F; or ecx, 0x80; mov byte ptr [rdi + 2], cl
+    add rdi, 3
+    jmp .Lufsrw_u8_lp
+.Lufsrw_u8_end:
+    mov byte ptr [rdi], 0
+    lea rax, [rsp + 1664]
+    sub rdi, rax                            # utf8_len
+    lea r15, [rdi + 1]                      # alloc_len (with NUL)
+    mov rdi, r15
+    .byte 0xE8; .long 0                     # call HELPER_STR_ALLOC
+.Lufsrw_p_salloc:
+    mov r12, rax                            # new str ptr
+    cld
+    mov rdi, r12
+    lea rsi, [rsp + 1664]
+    mov rcx, r15
+    rep movsb
+    mov rdi, qword ptr [rsp + 64]           # &out_vec
+    mov rsi, r12                            # str ptr
+    mov edx, 8                              # elem_size = 8
+    .byte 0xE8; .long 0                     # call HELPER_VEC_PUSH
+.Lufsrw_p_vpush:
+    jmp .Lufsrw_ld_loop
+.Lufsrw_ld_done:
+    cmp r14, r13
+    je 6f
+    mov rcx, r14; call qword ptr [r14 + 0x10]
+6:  mov rcx, r13; call qword ptr [r13 + 0x10]
+    mov rax, qword ptr [rsp + 64]           # return &out_vec
+    jmp .Lufsrw_ret
+
+.Lufsrw_close_both_fail:
+    mov rcx, r14; call qword ptr [r14 + 0x10]
+.Lufsrw_close_root_fail:
+    mov rcx, r13; call qword ptr [r13 + 0x10]
+.Lufsrw_fail:
+    mov rcx, qword ptr [rsp + 48]
+    cmp rcx, 3
+    je 7f
+    cmp rcx, 4
+    jae 8f
+    xor eax, eax                            # false for writeFile/removeFile/mkdir
+    jmp .Lufsrw_ret
+7:  mov rax, qword ptr [rsp + 64]           # &out_vec for listDir
+    jmp .Lufsrw_ret
+8:  mov rax, -1                             # -1 for readFileBytes/writeFileBytes
+.Lufsrw_ret:
+    lea rsp, [rbp - 40]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.Lufsrw_g_li:
+    .long 0x5B1B31A1; .word 0x9562, 0x11D2; .byte 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+.Lufsrw_g_sfs:
+    .long 0x964E5B22; .word 0x6459, 0x11D2; .byte 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B
+.Lrt_uefi_fs_rw_end:
+
+# __rt_uefi_var(rdi=name, rsi=arg1, edx=op):
+#   0: getVar(name, &out_opt) -> &out_opt
+#   1: setVar(name, val) -> bool
+#   2: deleteVar(name) -> bool
+#   3: secureBoot() -> bool
+.Lrt_uefi_var_start:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    and rsp, -16
+    sub rsp, 640                            # [0..31] shadow, [32] arg5, [48]=op, [56]=arg1, [64]=sz, [72]=buf/byte, [128..639]=name16
+    mov qword ptr [rsp + 48], rdx           # op
+    mov qword ptr [rsp + 56], rsi           # arg1
+    .byte 0x48, 0x8B, 0x05
+    .long 0                                 # mov rax, [rip + UEFI_DATA_SYSTAB]
+.Luvr_p_systab:
+    test rax, rax
+    jz .Luvr_fail
+    mov r12, qword ptr [rax + 0x58]         # RuntimeServices
+    mov rbx, qword ptr [rax + 0x60]         # BootServices
+    test r12, r12
+    jz .Luvr_fail
+
+    cmp qword ptr [rsp + 48], 3
+    jne .Luvr_conv_name
+    # op 3: secureBoot() -> GetVariable(L"SecureBoot", EFI_GLOBAL_VARIABLE_GUID, NULL, &sz(1), &val)
+    mov qword ptr [rsp + 64], 1
+    mov qword ptr [rsp + 72], 0
+    lea rcx, [rip + .Luvr_s_sb]
+    lea rdx, [rip + .Luvr_g_global]
+    xor r8d, r8d
+    lea r9, [rsp + 64]
+    lea rax, [rsp + 72]
+    mov qword ptr [rsp + 32], rax
+    call qword ptr [r12 + 0x48]             # RuntimeServices->GetVariable
+    test rax, rax
+    jnz .Luvr_fail
+    xor eax, eax
+    cmp byte ptr [rsp + 72], 1
+    sete al
+    jmp .Luvr_ret
+
+.Luvr_conv_name:
+    mov rsi, rdi
+    lea rdi, [rsp + 128]
+    lea rdx, [rsp + 638]
+1:  movzx eax, byte ptr [rsi]
+    test al, al
+    jz 2f
+    cmp rdi, rdx
+    jae 2f
+    inc rsi
+    mov word ptr [rdi], ax
+    add rdi, 2
+    jmp 1b
+2:  mov word ptr [rdi], 0
+
+    mov rax, qword ptr [rsp + 48]
+    cmp rax, 0; je .Luvr_get
+    cmp rax, 1; je .Luvr_set
+
+    # op 2: deleteVar(name) -> SetVariable(name16, LUMA_GUID, 0, 0, NULL)
+    lea rcx, [rsp + 128]
+    lea rdx, [rip + .Luvr_g_luma]
+    xor r8d, r8d
+    xor r9d, r9d
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r12 + 0x58]             # RuntimeServices->SetVariable
+    test rax, rax
+    sete al
+    movzx eax, al
+    jmp .Luvr_ret
+
+.Luvr_set:
+    # op 1: setVar(name, val) -> SetVariable(name16, LUMA_GUID, 7, max(1, len), data)
+    mov rsi, qword ptr [rsp + 56]           # val
+    xor ecx, ecx
+3:  cmp byte ptr [rsi + rcx], 0
+    je 4f
+    inc rcx
+    jmp 3b
+4:  mov qword ptr [rsp + 72], 0             # 1-byte NUL fallback when val is ""
+    test rcx, rcx
+    jnz 5f
+    mov ecx, 1
+    lea rsi, [rsp + 72]
+5:  mov r9, rcx                             # DataSize
+    mov qword ptr [rsp + 32], rsi           # Data
+    lea rcx, [rsp + 128]
+    lea rdx, [rip + .Luvr_g_luma]
+    mov r8d, 7                              # NV | BS | RT
+    call qword ptr [r12 + 0x58]             # RuntimeServices->SetVariable
+    test rax, rax
+    sete al
+    movzx eax, al
+    jmp .Luvr_ret
+
+.Luvr_get:
+    # op 0: getVar(name, &out_opt)
+    test rbx, rbx
+    jz .Luvr_fail
+    mov qword ptr [rsp + 64], 0
+    lea rcx, [rsp + 128]
+    lea rdx, [rip + .Luvr_g_luma]
+    xor r8d, r8d
+    lea r9, [rsp + 64]
+    mov qword ptr [rsp + 32], 0
+    call qword ptr [r12 + 0x48]             # GetVariable probe size
+    test rax, rax
+    jz 6f
+    mov rcx, 0x8000000000000005             # EFI_BUFFER_TOO_SMALL
+    cmp rax, rcx
+    jne .Luvr_fail
+6:  mov r13, qword ptr [rsp + 64]           # dataSize
+    mov qword ptr [rsp + 72], 0
+    mov ecx, 2                              # EfiLoaderData
+    lea rdx, [r13 + 1]
+    lea r8, [rsp + 72]
+    call qword ptr [rbx + 0x40]             # AllocatePool
+    test rax, rax
+    jnz .Luvr_fail
+    mov r14, qword ptr [rsp + 72]
+    test r14, r14
+    jz .Luvr_fail
+    test r13, r13
+    jz 7f
+    lea rcx, [rsp + 128]
+    lea rdx, [rip + .Luvr_g_luma]
+    xor r8d, r8d
+    lea r9, [rsp + 64]
+    mov qword ptr [rsp + 32], r14
+    call qword ptr [r12 + 0x48]             # GetVariable read data
+    test rax, rax
+    jz 7f
+    mov rcx, r14; call qword ptr [rbx + 0x48] # FreePool
+    jmp .Luvr_fail
+7:  mov rax, qword ptr [rsp + 64]
+    mov byte ptr [r14 + rax], 0
+    mov rax, qword ptr [rsp + 56]           # out_opt
+    mov qword ptr [rax], 1
+    mov qword ptr [rax + 8], r14
+    jmp .Luvr_ret
+
+.Luvr_fail:
+    cmp qword ptr [rsp + 48], 0
+    jne 8f
+    mov rax, qword ptr [rsp + 56]
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    jmp .Luvr_ret
+8:  xor eax, eax
+.Luvr_ret:
+    lea rsp, [rbp - 32]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.Luvr_g_luma:
+    .long 0x4C756D61; .word 0x5545, 0x4649; .byte 0x8A, 0x10, 0x4C, 0x55, 0x4D, 0x41, 0x56, 0x31
+.Luvr_g_global:
+    .long 0x8BE4DF61; .word 0x93CA, 0x11D2; .byte 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C
+.Luvr_s_sb:
+    .word 'S','e','c','u','r','e','B','o','o','t',0
+.Lrt_uefi_var_end:
 
 .Lrt_uefi_print_cstr_start:
     mov rsi, rdi

@@ -4,13 +4,19 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
+Luma 0.11.0 will default to [Edition 2027](../ai/parts/cli.md#project-editions)
+for new projects. The [compatibility test](../../tests/cli/editions.py)
+builds an Edition 2026 project before and after the upgrade with both
+compilers. The change leaves existing source and manifest files alone.
+
 The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops and vector sums, multi-target builds and native linking. [Built-in JSON and regex examples](../human/learn/builtins.md) show how to use the new modules alongside installed packages. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
 
 The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and SQLite packages. A saved room retries unconfirmed sends, pages through cached history and writes through a bounded worker queue. The [Discord feature map](../../examples/chat/discord.md) describes the separate requirements for a Discord integration.
 
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
-- The [HTTP package](../../std/http/README.md#local-handlers) handles local GET, HEAD and POST requests. Install it with `luma install http` and write the routes in a single handler.
+- The [HTTP package](../../std/http/README.md#local-handlers) supports GET, HEAD, POST and OPTIONS requests in version 0.2.0. Install it with `luma install http` and write the routes in a single handler.
+- The x86-64 and ARM64 backends [test functions with more than 256 locals](../../tests/cli/large_frames.py). Later variables have stack slots and participate in cleanup when the function returns.
 - The Linux x86-64 driver can [build and package](../ai/parts/cli.md) standalone projects for 12 Linux, Windows and macOS targets. Six require an explicit entry in `[build] targets`.
 - The x86_64 backend can use a register directly to index a fixed `i64` array. [Sorting measurements](../../bench/compare/sort/#fixed-array-indexing) cover five seeds, including a case with no clear speedup. Shift assignments such as `x = x >> 64` retain the shift count check.
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.

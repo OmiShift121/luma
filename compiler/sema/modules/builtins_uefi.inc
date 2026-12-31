@@ -197,6 +197,7 @@
     jmp .Lse_ret
 
 # unsafe { uefi.locateProtocol(guidLo: i64, guidHi: i64): i64 }
+# unsafe { uefi.configTable(guidLo: i64, guidHi: i64): i64 }
 .Lsbu_unsafe_i64_2i64:
     call .Lsbu_check_uefi
     call .Lsbu_req_unsafe
@@ -205,6 +206,92 @@
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# uefi.secureBoot(): bool
+.Lsbu_bool_0:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 0; jne .Lse_arity_err_bi
+    mov eax, TY_BOOL
+    jmp .Lse_ret
+
+# uefi.gopSetMode(mode: i64): bool / uefi.setWatchdog(seconds: i64): bool
+.Lsbu_bool_i64:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL
+    jmp .Lse_ret
+
+# uefi.gopModeWidth(mode: i64): i64 / uefi.gopModeHeight(mode: i64): i64
+.Lsbu_i64_i64:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
+    jmp .Lse_ret
+
+# uefi.writeFile(path: str, data: str): bool / uefi.setVar(name: str, val: str): bool
+.Lsbu_bool_2str:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_BOOL
+    jmp .Lse_ret
+
+# uefi.listDir(path: str): Vec<str>
+.Lsbu_list_dir:
+    call .Lsbu_check_uefi
+    mov r15d, TY_VEC_BASE + TY_STR
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbf_tyerr_r15
+    mov eax, r15d
+    jmp .Lse_ret
+
+# uefi.readFileBytes(path: str, buf: u8[]): i64
+.Lsbu_read_bytes:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 2; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    jmp .Lsbf_mut_bytes
+
+# uefi.writeFileBytes(path: str, buf: readonly u8[], len: i64): i64
+.Lsbu_write_bytes:
+    call .Lsbu_check_uefi
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 3; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_SLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_U8; je 1f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     mov esi, TY_I64; call sema_coerce
     cmp eax, -1; je .Lsbn_tyerr

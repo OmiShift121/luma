@@ -51,3 +51,11 @@ the GitHub release asset digests and save the reviewed list here as
 `VERSION.sha256`. Run the tests and verify the actual downloads before
 updating the examples. The pinned hashes detect mismatched downloads.
 They depend on the integrity of this checkout.
+
+## Redistributing a compiler
+
+Use the license and notices from the exact release you downloaded.
+[Version 0.10.11](https://github.com/luma-lang/luma/blob/v0.10.11/LICENSE)
+was published under MIT. To redistribute a GPL build, keep its license,
+notices and [matching source](../../docs/licensing.md#shipping-a-compiler)
+available alongside the binary.

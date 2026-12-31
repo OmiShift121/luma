@@ -104,6 +104,9 @@ Commit `luma.toml` and `luma.lock`. Ignore the `.luma/` directory, which holds a
 
 Run `luma install http` in a project and [write a handler](../../../std/http/README.md#local-handlers).
 The `http` package exports `serve`, `text`, `json`, `notFound` and `withStatus`.
+Version 0.2.0 adds `header(req, name)` for request headers and
+`withHeader(response, name, value)` for response headers. It passes OPTIONS
+requests to the handler, so check the method before changing state.
 Pass the handler directly to `serve(port, (req) => { ... })` for parameter
 type inference. Route on `req.method` and `req.path`. Read the raw query without
 the leading `?` from `req.query` and UTF-8 POST text from `req.body`.

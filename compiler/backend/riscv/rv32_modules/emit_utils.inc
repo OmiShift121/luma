@@ -372,6 +372,26 @@ r32_store_t2:
 8:  mov edi, 0x23; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d
     jmp r32_s
 
+# r32_copy_size(edi=type) -> eax=bytes in the value, zero for scalars.
+# A nested struct can end immediately before another field. Its stack
+# slot is rounded to eight bytes, but its inline representation is not.
+r32_copy_size:
+    cmp dil, TY_STRUCT_BASE; jb ty_agg_size
+    jmp ty_exact_size
+
+# r32_store_field(edi=type): store a0 into the field at t2.
+# Aggregate expressions return an address. Copy the value it points to.
+r32_store_field:
+    push rdi
+    call r32_copy_size
+    pop rdi
+    test eax, eax; jz r32_store_t2
+    push rax
+    RV32_ADDI R32_A1, R32_A0, 0
+    RV32_ADDI R32_A2, R32_T2, 0
+    pop rdi
+    jmp r32_emit_copy_bytes
+
 r32_emit_copy_bytes:
     push rbx
     mov ebx, edi

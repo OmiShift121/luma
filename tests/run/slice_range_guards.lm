@@ -1,0 +1,32 @@
+// Both outcomes can be reached by more than one early exit.
+function accepts(xs: readonly i64[]): bool {
+    for (const i of 2..xs.len()) {
+        if (xs[i] < xs[i - 2]) { return false; }
+        if (xs[i] == 7 || xs[i] == 8) { return true; }
+        if (xs[i] > 9 && xs[i - 1] == 0) { return false; }
+        if (xs[i] == 11) { return true; }
+    }
+    return false;
+}
+
+function fill(xs: i64[]) {
+    for (const i of 1..xs.len()) {
+        xs[i] = xs[i - 1] + 1;
+    }
+}
+
+function main() {
+    let values = [5, 0, 0, 0];
+    fill(values);
+    println(accepts(values));
+    const decrease = [5, 6, 4, 7];
+    println(accepts(decrease));
+    const zero = [1, 0, 10, 11];
+    println(accepts(zero));
+    const eleven = [1, 2, 11];
+    println(accepts(eleven));
+    const eight = [1, 2, 8];
+    println(accepts(eight));
+    const short = [1, 2];
+    println(accepts(short));
+}

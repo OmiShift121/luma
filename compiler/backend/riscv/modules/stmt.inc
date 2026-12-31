@@ -74,10 +74,18 @@ rv_emit_stmt:
     call rv_emit_arr_init
     jmp .Lrvs_ret
 .Lrvs_byref_assign:
-    mov edi, r14d; and edi, 0x7FFFFFFF; call ty_agg_size; mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, 0x13; xor esi, esi; mov edx, RV_A1; mov ecx, RV_A0; xor r8d, r8d; call rv_i
     mov edi, ebx; mov esi, RV_A2; call rv_load_var
+    # A mutable parameter can refer to a field with no slot padding.
+    mov edi, r14d; and edi, ~VMETA_BYREF
+    cmp r14b, TY_STRUCT_BASE; jb 1f
+    call ty_exact_size
+    test eax, 7; jz 2f
+    mov edi, eax; call rv_emit_agg_copy_bytes
+    jmp .Lrvs_ret
+1:  call ty_agg_size
+2:  mov r13d, eax
     call rv_emit_assign_copy
     jmp .Lrvs_ret
 .Lrvs_agg_assign:
@@ -281,7 +289,7 @@ rv_emit_stmt:
     mov r14, rax
     mov edi, ebx; mov rsi, qword ptr [rsp]; xor edx, edx; call rv_emit_elem_addr
     cmp byte ptr [rsp], TY_VEC_AGG; jne 4f
-    mov edi, dword ptr [rsp]; and edi, 0x7fffffff; call ty_vec_elem
+    mov edi, dword ptr [rsp]; and edi, ~VMETA_BYREF; call ty_vec_elem
     mov edi, eax; call ty_agg_size; test eax, eax; jz 4f
     push rax
     RV64_ADDI RV_A1, RV_T2, 0

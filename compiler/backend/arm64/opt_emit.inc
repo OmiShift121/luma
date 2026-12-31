@@ -332,7 +332,7 @@ a64_extend_loop_live:
     lea r8, [rip + a64_var_first]
     lea r9, [rip + a64_var_last]
     xor ecx, ecx
-1:  cmp ecx, A64_MAX_VARS
+1:  cmp ecx, A64_REG_VARS
     jae 2f
     mov eax, dword ptr [r8 + rcx * 4]
     cmp eax, -1; je 3f
@@ -471,7 +471,12 @@ a64_scan_node:
 .Lasn_la_slice:
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
-    cmp eax, TY_SLICE_BASE; jb .Lasn_a
+    cmp eax, TY_SB; jb .Lasn_a
+    cmp eax, TY_SLICE_BASE; jae 1f
+    # Assigning through a borrowed parameter can call free/clone.
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+    jmp .Lasn_a
+1:
     cmp eax, TY_ARRAY_BASE; jae .Lasn_a
     inc edi; mov esi, r13d; call a64_add_weight # slice len var (sym + 1)!
 .Lasn_await:
@@ -686,6 +691,8 @@ a64_scan_node:
     jmp .Lasn_ret
 
 .Lasn_try:
+    # A leaf can unwrap a Result parameter without local spills.
+    mov qword ptr [rip + a64_has_frame], 1
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, -1
     je 1f
@@ -875,11 +882,7 @@ a64_analyze_fn:
 
     mov r12, rdi
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
-    cmp r13d, A64_MAX_VARS
-    jbe 1f
-    mov r13d, A64_MAX_VARS
-1:
-    # Reset per-function tables (only 0..nvars instead of full A64_MAX_VARS!)
+    # Initialize just the slots used by this function.
     test r13d, r13d
     jz .Laaf_tables_done
     lea rdi, [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
@@ -904,6 +907,7 @@ a64_analyze_fn:
     mov qword ptr [rip + a64_div2_num], -1
     mov qword ptr [rip + a64_div2_den], -1
     mov qword ptr [rip + a64_fn_is_leaf], 1
+    mov qword ptr [rip + a64_has_frame], 0
     mov qword ptr [rip + a64_fn_has_ext], 0
     mov qword ptr [rip + a64_used_int_mask], 0
     mov qword ptr [rip + a64_used_fp_mask], 0
@@ -919,6 +923,13 @@ a64_analyze_fn:
 .Laaf_ext:
     mov qword ptr [rip + a64_fn_has_ext], 1
 .Laaf_chk_drop:
+    # A generated clone on return also needs a saved link register.
+    movzx eax, byte ptr [r12 + FN_OFF_RET_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jae 1f
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+1:
     # Detect owned Vec/SB/Map/Set locals requiring drop in epilogue
     xor ebx, ebx
 .Laaf_dloop:
@@ -995,6 +1006,10 @@ a64_analyze_fn:
     # --- Interval-Coloring Register Allocation: FP (f64) pool ---
     # Picks highest-weight unallocated f64 var and assigns the first pool dReg with no live-interval overlap!
 .Laaf_fp_alloc:
+    # Later variables keep their stack locations. Bound the conflict scans.
+    mov eax, A64_REG_VARS
+    cmp r13d, eax
+    cmova r13d, eax
     cmp qword ptr [rip + a64_fn_is_leaf], 0
     jne .Laaf_fp_leaf
     cmp qword ptr [rip + a64_fn_has_ext], 0
@@ -1135,6 +1150,7 @@ a64_analyze_fn:
 
     # --- Compute save_bytes = (used int pairs + used fp pairs) * 16 ---
 .Laaf_save_calc:
+    movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     xor r14d, r14d                          # pair count
     mov rax, qword ptr [rip + a64_used_int_mask]
     xor ecx, ecx
@@ -1165,13 +1181,15 @@ a64_analyze_fn:
     mov qword ptr [rip + a64_str_cache_off], 0
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_STR_INDEX
     jz 1f
-    cmp qword ptr [rip + g_recv_used], 0
+    cmp qword ptr [rip + cg_str_may_change], 0
     jne 1f
     mov r9d, 16
     lea rax, [r14 + 16]
     mov qword ptr [rip + a64_str_cache_off], rax
 1:
-    # Reserve 8-byte shadow length slots (within 1-insn [-255..-1] ldur/stur range) for single-assignment stdlib str locals!
+    # A single assignment does not guarantee that the bytes stay unchanged.
+    cmp qword ptr [rip + cg_str_may_change], 0
+    jne .Laaf_klen_done
     xor r8d, r8d
 .Laaf_klen_loop:
     cmp r8d, r13d; jae .Laaf_klen_done
@@ -1277,7 +1295,9 @@ a64_analyze_fn:
     and r9d, -16
     mov qword ptr [rip + a64_frame_sz], r9
 
-    # Zero-frame leaf if leaf && frame_sz == 0 && save_bytes == 0
+    # Only leaves without handlers, locals or saved registers can omit x29.
+    cmp qword ptr [rip + a64_has_frame], 0
+    jne 9f
     mov qword ptr [rip + a64_has_frame], 1
     cmp qword ptr [rip + a64_fn_is_leaf], 0
     je 9f

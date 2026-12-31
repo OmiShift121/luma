@@ -410,3 +410,4 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 - 📖 **Website**: [luma.mindhas403.dev](https://luma.mindhas403.dev) ([source](https://github.com/luma-lang/website))
 - 📚 **Language Reference**: [`docs/ai/`](docs/ai/) · [Getting Started](docs/human/guide/getting-started.md) · [Memory Safety](docs/human/guide/memory-safety.md) · [FFI Guide](docs/human/guide/ffi.md) · [Roadmap](docs/architecture/roadmap.md)
 - 📦 **Official Libraries**: [luma-lang/library](https://github.com/luma-lang/library) · [Lumora Web Framework](https://github.com/luma-lang/lumora) · [VS Code Extension](https://github.com/luma-lang/luma-vscode)
+- ⚖️ **License & Attribution**: [AUTHORS.md](AUTHORS.md) · [NOTICE](NOTICE) · [ADDITIONAL_TERMS.md](ADDITIONAL_TERMS.md) · [TRADEMARK.md](TRADEMARK.md)

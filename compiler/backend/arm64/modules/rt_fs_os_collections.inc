@@ -2458,9 +2458,14 @@ a64_emit_os_misc:
     mov edi, 0x9B0C7D6B; call a64_emit32    # mul x11, x11, x12 (nsec)
     mov edi, 0xF90003E9; call a64_emit32    # str x9, [sp, #0]
     mov edi, 0xF90007EB; call a64_emit32    # str x11, [sp, #8]
+    # Linux writes the remaining interval back to the same timespec on EINTR.
+    mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
-    mov edi, 0xD2800001; call a64_emit32    # mov x1, #0
+    mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
     mov edi, 101; mov esi, 93; call a64_emit_syscall
+    mov edi, 0xB100101F; call a64_emit32    # cmn x0, #4 (-EINTR)
+    xor edi, edi; call a64_emit_bcond_ph    # b.eq retry
+    mov edi, eax; mov esi, ebx; call a64_patch_b19
     jmp 2f
 1:  mov edi, 12; mov esi, 1000; call a64_mov_imm64
     mov edi, 0x9B0C7D6B; call a64_emit32    # mul x11, x11, x12 (usec)

@@ -30,6 +30,17 @@ The runtime can reuse temporary string storage after each iteration of a single-
 
 Owned collection buffers have separate lifetimes. Reuse builders and avoid repeated conversions in long-running loops. Network receive buffers can be overwritten by later calls. Copy their contents before retaining them.
 
+Passing a vector to a slice parameter borrows its current storage. The full
+compiler reports `E0205` for `grow(v, v)` when `grow` takes `mut dst: Vec<i64>`
+and `src: readonly i64[]`. Replacing or growing `dst` could invalidate `src`.
+This check covers either argument order and both slice types. It also catches
+`consume(v, append(v))` when `append` takes a mutable vector. Compute `append(v)`
+in a separate statement first so `consume` receives the updated slice.
+
+Repeated read-only arguments are allowed. The check tracks direct uses of one
+binding, checks both sides of `&&` and `||` conservatively, and does not infer
+aliases across function boundaries.
+
 ## Sync handles
 
 Give a mutex, atomic or channel one owner. Stop the workers and join
@@ -42,8 +53,13 @@ A later sync operation on that path reports `E0204` at the argument and
 points back to the constructor. See the [accepted cases](../../../tests/sync/handle_lifetime.lm)
 and [diagnostic examples](../../../tests/diagnostics/sync_lifetime_fail.lm).
 
-This check follows straight-line statements and nested uses. It cannot
-prove ownership for mutable bindings, computed or stored integers, free
-operations across branch joins or loop iterations, or a handle passed
-to another function or thread. The caller must still coordinate those
-lifetimes. See also [buffer ownership at the C ABI](ffi.md#who-releases-a-native-buffer).
+The check follows releases out of nested blocks. After an `if` chain,
+it treats a handle as freed only when every arm, including a final
+`else`, frees the same handle. Each arm can use a different alias.
+A release on only some paths or inside a loop does not establish that
+the handle is freed afterward.
+
+The caller must still coordinate lifetimes across loop iterations,
+function calls and threads. The check cannot prove ownership for mutable
+bindings or computed or stored integers. See also
+[buffer ownership at the C ABI](ffi.md#who-releases-a-native-buffer).

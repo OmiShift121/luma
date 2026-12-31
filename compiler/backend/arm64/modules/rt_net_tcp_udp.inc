@@ -518,8 +518,13 @@ a64_emit_str_helpers:
     bts rbx, HELPER_VEC_GROW
     bts rbx, HELPER_VEC_FREE
 861: bt r13, STDLIB_EXT_BIT
+    jnc 862f
+    bts rbx, HELPER_STR_ALLOC
+862: bt r13, UEFI_FS_RW_BIT
     jnc 87f
     bts rbx, HELPER_STR_ALLOC
+    bts rbx, HELPER_VEC_PUSH
+    bts rbx, HELPER_VEC_FREE
 87:
     # Transitive deps for Map/Set, Vec<T>, StringBuilder, str.split/trim/replace/case, fs.readLine, and strings
     bt rbx, HELPER_MAP_SET; jnc 9f

@@ -33,7 +33,9 @@
 
 SEC_BSS
 .p2align 3
+cg_loop_bool_ret:    .quad 0, 0     # shared return guards for false and true
 cg_loop_depth:       .quad 0
+cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0
 cg_cnt_cnt:          .quad 0
 cg_brk_offs:         .space 1024    # 256 x u32
@@ -42,9 +44,10 @@ cg_cnt_offs:         .space 1024
 cg_cnt_depths:       .space 1024
 
 # Current function register allocation & frame state
-cg_var_loc:          .space CG_MAX_VARS * 4  # i32: >=0 reg_id (0..8), <0 [rbp + off]
+# All variable IDs need a location. CG_MAX_VARS only bounds optimization tables.
+cg_var_loc:          .space VMETA_CAP        # i32: >=0 reg_id (0..8), <0 [rbp + off]
 cg_used_callee_mask: .quad 0        # bits 0..4 => rbx(4), r12(5), r13(6), r14(7), r15(8)
-cg_has_frame:        .quad 0        # 1 if any variable spilled to [rbp - off]
+cg_has_frame:        .quad 0        # fixed frame for spills or catch handlers
 cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<T>/StringBuilder
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
@@ -58,6 +61,10 @@ cg_avx2_bss_off:     .quad 0        # BSS offset of cached runtime CPUID AVX2 fl
 cg_se_bss_off:       .quad 0        # BSS offset of 256B stdlib_ext state + O(1) str-len/path cache, or -1
 cg_prog_is_mt:       .quad 0        # 1 if any parallel loop/accept/slice-dc/export-C exists in program
 cg_prog_has_unsafe:  .quad 0        # 1 if any unsafe block exists in program
+.global cg_str_may_change
+cg_str_may_change:   .quad 0        # same pointer can have a different length
+.global cg_str_reset_shared
+cg_str_reset_shared: .quad 0        # pointer keys can expire between calls
 cg_str_arena_bss_off:.quad 0        # BSS offset of HELPER_STR_ALLOC arena (shared with HELPER_STR_SCOPE)
 cg_str_mark_slots:   .quad 0        # max simultaneously active marks in this function
 cg_str_mark_off:     .quad 0        # negative rbp offset of 24B arena mark slot, or 0
@@ -133,6 +140,7 @@ cg_range_depth:      .quad 0
 cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
 cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
 cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
+cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s.len()/w bound
 cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
 cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
 cg_var_is_param:     .space CG_MAX_VARS

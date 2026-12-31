@@ -36,7 +36,13 @@ def build(args, directory):
         "clang.o": [args.clang, *c, "-Wno-unused-command-line-argument", "-c", "handler.c"],
         "rust.a": [*rust, "-C", "panic=abort", "--crate-type=staticlib", "handler.rs"],
     }
+    if args.handler_only:
+        commands["transport.o"][-1] = "handler_clock.c"
+        del commands["client"]
     handlers = ["luma.o", "gcc.o", "clang.o", "rust.a"]
+    if args.baseline_luma:
+        commands["before.o"] = [str(args.baseline_luma.resolve()), *commands["luma.o"][1:]]
+        handlers.append("before.o")
     if args.smoke:
         for name, options in [("release.o", ["--release"]), ("debug.o", []),
                               ("debug_sc.o", ["--single-core"])]:
@@ -167,6 +173,11 @@ def verify(exe, cpu, catalog):
 
 
 def measure(exe, args, clients):
+    if args.handler_only:
+        command = pinned([args.cpu], exe, args.warmup, args.requests)
+        elapsed = int(subprocess.check_output(command, cwd=exe.parent, timeout=30))
+        return dict(requests=args.requests, elapsed_ns=elapsed,
+                    rps=args.requests * 1e9 / elapsed, ns_per_call=elapsed / args.requests)
     each = args.requests // clients
     with server(exe, args.cpu, clients, args.warmup, each) as (proc, port):
         cmd = pinned(args.client_cpus, exe.parent / "client", port, clients,
@@ -192,7 +203,10 @@ def paired(luma, other):
 def options():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke", action="store_true", help="verify every compiler at 1 and 8 clients")
+    parser.add_argument("--handler-only", action="store_true",
+                        help="time verified handler calls without sockets or client processes")
     parser.add_argument("--luma", type=Path, default=HERE.parents[2] / "build/luma")
+    parser.add_argument("--baseline-luma", type=Path, help="also run a previous Luma compiler in each round")
     parser.add_argument("--gcc", default=os.environ.get("GCC", "gcc"))
     parser.add_argument("--clang", default=os.environ.get("CLANG", "clang"))
     parser.add_argument("--rustc", default=os.environ.get("RUSTC", "rustc"))
@@ -223,7 +237,8 @@ def options():
         parser.error("p99 budget must be positive and finite")
     if len(args.clients) != len(set(args.clients)):
         parser.error("provide each client count once")
-    if not 1 <= args.requests <= 1000000 or any(args.requests % n for n in args.clients):
+    if not 1 <= args.requests <= 1000000 or (
+            not args.handler_only and any(args.requests % n for n in args.clients)):
         parser.error("requests must be in 1..1000000 and divisible by every client count")
     if not 1 <= args.warmup <= 10000 or args.rounds < 1:
         parser.error("use 1..10000 warmups per client and at least one round")
@@ -232,29 +247,35 @@ def options():
 
 def main():
     args = options()
-    print(f"Quote service over {TRANSPORT}")
-    print(f"Server CPU {args.cpu}, client CPUs {args.client_cpus}")
+    transport = "direct calls without sockets" if args.handler_only else TRANSPORT
+    print(f"Quote service over {transport}")
+    print(f"Handler CPU {args.cpu}" if args.handler_only else
+          f"Server CPU {args.cpu}, client CPUs {args.client_cpus}")
     print("Portable builds" if args.portable else "Native CPU flags for C and Rust")
-    if not args.smoke:
+    if not args.smoke and not args.handler_only:
         print(f"Budget per round: p99 <= {args.budget_us:g} us, zero errors")
-    if args.cpu in args.client_cpus:
+    if not args.handler_only and args.cpu in args.client_cpus:
         print("Warning: client and server share a logical CPU")
+    tools = ["luma", "gcc", "clang", "rustc"]
+    if args.baseline_luma:
+        tools.append("baseline_luma")
     versions = {name: subprocess.check_output([str(getattr(args, name)), "--version"],
                                               text=True).splitlines()[0]
-                for name in ("luma", "gcc", "clang", "rustc")}
+                for name in tools}
     print(*versions.values(), sep="\n")
     with tempfile.TemporaryDirectory(prefix="luma-quote-") as tmp:
         directory = Path(tmp)
         programs, flags = build(args, directory)
         if args.smoke:
             print("Smoke builds include checked Luma debug and release, with and without --single-core")
-        catalog = catalog_file(directory, random.Random(args.seed))
-        for exe in programs.values():
-            verify(exe, args.cpu, catalog)
-        print("PASS fragmented requests, concurrent clients, invalid fields and exact 200/400/404 replies")
-        report = dict(transport=TRANSPORT, options=vars(args), versions=versions, flags=flags,
+        if not args.handler_only:
+            catalog = catalog_file(directory, random.Random(args.seed))
+            for exe in programs.values():
+                verify(exe, args.cpu, catalog)
+            print("PASS fragmented requests, concurrent clients, invalid fields and exact 200/400/404 replies")
+        report = dict(transport=transport, options=vars(args), versions=versions, flags=flags,
                       platform=platform.platform(), samples=[], medians={}, min_elapsed_ns={}, paired={})
-        for clients in args.clients:
+        for clients in ([0] if args.handler_only else args.clients):
             rng = random.Random(args.seed + clients)
             order = list(programs)
             samples = {name: [] for name in order}
@@ -264,22 +285,31 @@ def main():
                 seed = rng.getrandbits(32)
                 data = random.Random(seed)
                 catalog = catalog_file(directory, data)
-                workload(directory, catalog, data, args.requests + clients * args.warmup)
+                workload(directory, catalog, data, args.requests + max(1, clients) * args.warmup)
                 for name in order:
                     sample = measure(programs[name], args, clients)
                     samples[name].append(sample)
                     report["samples"].append(dict(clients=clients, round=index, seed=seed,
                                                   build=name, **sample))
                 order = order[1:] + order[:1]
-            print(f"PASS verified {args.requests} timed replies per build per round at concurrency {clients}")
+            if args.handler_only:
+                print(f"PASS verified {args.requests} timed calls per build per round")
+            else:
+                print(f"PASS verified {args.requests} timed replies per build per round at concurrency {clients}")
             if args.smoke:
                 continue
-            print("Build     requests/s    min ms    med ms   p50 us   p95 us   p99 us    CPU ns/req    peak KiB   over budget")
+            if args.handler_only:
+                print("Build      min ns/call   median ns/call")
+            else:
+                print("Build     requests/s    min ms    med ms   p50 us   p95 us   p99 us    CPU ns/req    peak KiB   over budget")
             summary = report["medians"][clients] = {}
             fastest = report["min_elapsed_ns"][clients] = {}
             for name, rows in samples.items():
                 m = summary[name] = {key: statistics.median(row[key] for row in rows) for key in rows[0]}
                 fastest[name] = min(row["elapsed_ns"] for row in rows)
+                if args.handler_only:
+                    print(f"{name:8} {fastest[name]/args.requests:13.2f} {m['ns_per_call']:16.2f}")
+                    continue
                 misses = sum(row["p99_us"] > args.budget_us for row in rows)
                 print(f"{name:8} {m['rps']:11,.0f} {fastest[name]/1e6:9.2f} {m['elapsed_ns']/1e6:9.2f} "
                       f"{m['p50_us']:8.2f} {m['p95_us']:8.2f} "
@@ -287,7 +317,9 @@ def main():
                       f"{misses}/{args.rounds}")
             if args.rounds >= 4:
                 report["paired"][clients] = {}
-                for name in ("gcc", "clang", "rust"):
+                for name in samples:
+                    if name == "luma":
+                        continue
                     delta = paired(samples["luma"], samples[name])
                     report["paired"][clients][name] = delta
                     lo, hi = delta["interval95_pct"]

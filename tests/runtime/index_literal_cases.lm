@@ -1,0 +1,19 @@
+// expect-error: index out of bounds (index 2, length 2)
+// expect-release: index out of bounds (index 2, length 2)
+function sum(text: str): i64 {
+    const weights = [3, 4];
+    let total = 0;
+    for (const i of 0..text.len()) {
+        const ch = text[i] as i64;
+        let index = 0;
+        if (ch == 65) { index = 0; }
+        else if (ch == 66) { index = 2; }
+        else { index = 1; }
+        total += weights[index];
+    }
+    return total;
+}
+
+function main() {
+    println(sum("ACB"));
+}

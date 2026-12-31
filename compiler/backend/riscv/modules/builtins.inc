@@ -381,8 +381,40 @@
     mov edi, HELPER_OS_NOW_MS; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvc_addr_of:
-    mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov edi, dword ptr [r13 + NODE_OFF_SYM]; mov esi, RV_A0; call rv_lea_var
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je .Lrvc_ao_index
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_FIELD; je .Lrvc_ao_field
+    # A borrowed aggregate or slice already holds the caller's pointer.
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    call rv_var_type
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, RV_A0
+    test eax, VMETA_BYREF; jnz 2f
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE; jb 2f
+1:  call rv_lea_var
+    jmp .Lrve_ret
+2:  call rv_load_var
+    jmp .Lrve_ret
+.Lrvc_ao_field:
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call rv_emit_expr
+    mov edi, RV_T0; mov esi, dword ptr [r13 + NODE_OFF_EXTRA]; call rv_li
+    RV64_ADD RV_A0, RV_A0, RV_T0
+    jmp .Lrve_ret
+.Lrvc_ao_index:
+    # Evaluate the index once. Like x86-64, addrOf forms a raw pointer
+    # without loading the element, so a one-past address is valid.
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call rv_emit_expr
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, dword ptr [r13 + NODE_OFF_AUX]
+    cmp esi, TY_STR; je 1f
+    xor edx, edx
+    call rv_emit_elem_addr
+    RV64_ADDI RV_A0, RV_T2, 0
+    jmp .Lrve_ret
+1:  mov esi, RV_T2; call rv_load_var
+    RV64_ADD RV_A0, RV_T2, RV_A0
     jmp .Lrve_ret
 .Lrvc_fn_ptr:
     mov edi, RV_A0; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; call rv_emit_adr

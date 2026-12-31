@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 1, length 1) at index_slice_other.lm:5:
+// expect-release: index out of bounds (index 1, length 1) in function 'equal'
+function equal(xs: readonly i64[], ys: readonly i64[]): bool {
+    for (const i of 0..xs.len()) {
+        if (xs[i] != ys[i]) { return false; }
+    }
+    return true;
+}
+
+function main() {
+    const left = [1, 2, 3];
+    const right = [1];
+    println(equal(left, right));
+}

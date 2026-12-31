@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 1, length 0) at index_string_saved_len.lm:9:
+// expect-release: index out of bounds (index 1, length 0) in function 'scan'
+function scan(s: str): i64 {
+    const rows = s.len() / 2;
+    unsafe { memWrite8(addrOf(s[0]), 0); }
+    let sum = 0;
+    for (const i of 0..rows) {
+        const base = i * 2;
+        sum += s[base + 1] as i64;
+    }
+    return sum;
+}
+
+function main() { println(scan("ab".toUpper())); }

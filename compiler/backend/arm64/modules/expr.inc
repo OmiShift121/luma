@@ -563,12 +563,11 @@ a64_emit_expr:
     pop rdi
     call a64_emit_agg_copy
 .Lae_to_jmp:
-    call a64_emit_b_ph                      # b catch_handler
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae .Lae_to_ok
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
+    # Link pending error branches through the word reserved for each B.
+    mov eax, dword ptr [rip + g_code_len]
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call a64_emit32
 
 .Lae_to_ok:
     mov edi, r13d
@@ -2050,6 +2049,25 @@ a64_try_klen_off:
     cmp ebx, BUILTIN_UEFI_TIME_H;     je .Lac_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_MI;    je .Lac_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_S;     je .Lac_uefi_time_q
+    cmp ebx, BUILTIN_UEFI_WRITEFILE;  je .Lac_uefi_writefile
+    cmp ebx, BUILTIN_UEFI_REMOVEFILE; je .Lac_uefi_removefile
+    cmp ebx, BUILTIN_UEFI_MKDIR;      je .Lac_uefi_mkdir
+    cmp ebx, BUILTIN_UEFI_LISTDIR;    je .Lac_uefi_listdir
+    cmp ebx, BUILTIN_UEFI_READ_BYTES; je .Lac_uefi_read_bytes
+    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lac_uefi_write_bytes
+    cmp ebx, BUILTIN_UEFI_CON_COLS;   je .Lac_uefi_con_cols
+    cmp ebx, BUILTIN_UEFI_CON_ROWS;   je .Lac_uefi_con_rows
+    cmp ebx, BUILTIN_UEFI_GOP_MCNT;   je .Lac_uefi_gop_mcnt
+    cmp ebx, BUILTIN_UEFI_GOP_MODE;   je .Lac_uefi_gop_mode
+    cmp ebx, BUILTIN_UEFI_GOP_MW;     je .Lac_uefi_gop_mw
+    cmp ebx, BUILTIN_UEFI_GOP_MH;     je .Lac_uefi_gop_mh
+    cmp ebx, BUILTIN_UEFI_GOP_SETM;   je .Lac_uefi_gop_setm
+    cmp ebx, BUILTIN_UEFI_GETVAR;     je .Lac_uefi_getvar
+    cmp ebx, BUILTIN_UEFI_SETVAR;     je .Lac_uefi_setvar
+    cmp ebx, BUILTIN_UEFI_DELVAR;     je .Lac_uefi_delvar
+    cmp ebx, BUILTIN_UEFI_SECBOOT;    je .Lac_uefi_secboot
+    cmp ebx, BUILTIN_UEFI_CFGTAB;     je .Lac_uefi_cfgtab
+    cmp ebx, BUILTIN_UEFI_WATCHDOG;   je .Lac_uefi_watchdog
     cmp ebx, BUILTIN_FS_MKDIR;        je .Lac_fs_mkdir
     cmp ebx, BUILTIN_FS_RMDIR;        je .Lac_fs_rmdir
     cmp ebx, BUILTIN_FS_IS_DIR;       je .Lac_fs_is_dir

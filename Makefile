@@ -15,11 +15,12 @@ HOST_ARCH    := $(shell uname -m)
 
 # VERSION is the single source of truth for the compiler version.
 LUMA_VERSION := $(strip $(shell cat VERSION))
-LUMA_EDITION := 2026
 VER_PARTS    := $(subst ., ,$(LUMA_VERSION))
 VER_MAJOR    := $(word 1,$(VER_PARTS))
 VER_MINOR    := $(word 2,$(VER_PARTS))
 VER_PATCH    := $(word 3,$(VER_PARTS))
+# The default for new projects changes with compiler releases, never the clock.
+LUMA_EDITION := $(shell if [ "$(VER_MAJOR)" -eq 0 ] && [ "$(VER_MINOR)" -lt 11 ]; then echo 2026; else echo 2027; fi)
 LUMA_COMMIT      := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 LUMA_COMMIT_FULL := $(shell git rev-parse HEAD 2>/dev/null)
 LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -d @$(SOURCE_DATE_EPOCH)) +%F)
@@ -107,7 +108,7 @@ else
 OBJS := $(patsubst %.s,$(OBJ_DIR)/%.o,$(ASM_SRCS)) $(OBJ_DIR)/gen/version.o
 endif
 
-.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo dist-compilers site site-deploy help FORCE
+.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo uefi-selftest uefi-arm64-selftest dist-compilers site site-deploy help FORCE
 
 ifeq ($(HOST_OS),Darwin)
 
@@ -149,19 +150,6 @@ $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin
 	clang -arch x86_64 -x assembler -c -I . -o "$@" "$@.s"
 endif
 
-$(GEN_DIR)/version.inc: VERSION Makefile
-	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
-
-$(GEN_DIR)/version.s: FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
-		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
-	@if [ -f $@ ] && [ "$$(cat $@.tmp)" = "$$(cat $@)" ]; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
-
-FORCE:
-
 mbr-demo: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
 	$(TARGET) build --target mbr examples/mbr_boot/src/main.lm -o $(BUILD_DIR)/mbr_boot.bin
@@ -177,6 +165,16 @@ uefi-arm64-demo: $(TARGET)
 	$(TARGET) build --target uefi-arm64 examples/uefi_hello/src/main.lm -o $(BUILD_DIR)/uefi_hello_arm64.efi
 	@printf "UEFI ARM64 image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_hello_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_hello_arm64.efi)"
 
+uefi-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest.efi
+	@printf "UEFI selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest.efi)"
+
+uefi-arm64-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
+	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest_arm64.efi)"
+
 else ifeq ($(HOST_WIN64),1)
 
 all: $(TARGET)
@@ -185,19 +183,6 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) -nostdlib -Wl,-e,mainCRTStartup -Wl,--gc-sections -o $@ $(OBJS) -lkernel32
 	@printf "Built %s (%s bytes, luma %s, Windows x64)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
-
-$(GEN_DIR)/version.inc: VERSION Makefile
-	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
-
-$(GEN_DIR)/version.s: FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
-		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
-	@if [ -f $@ ] && [ "$$(cat $@.tmp)" = "$$(cat $@)" ]; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
-
-FORCE:
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
@@ -215,19 +200,6 @@ $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s, native Linux ARM64)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
-
-$(GEN_DIR)/version.inc: VERSION Makefile
-	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
-
-$(GEN_DIR)/version.s: FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
-		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
-	@if [ -f $@ ] && [ "$$(cat $@.tmp)" = "$$(cat $@)" ]; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
-
-FORCE:
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
@@ -267,20 +239,6 @@ $(TARGET): $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
-$(GEN_DIR)/version.inc: VERSION Makefile
-	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
-
-# Regenerated on every build but only rewritten when the version, commit or date changes.
-$(GEN_DIR)/version.s: FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
-		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
-	@if [ -f $@ ] && [ "$$(cat $@.tmp)" = "$$(cat $@)" ]; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
-
-FORCE:
-
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
@@ -310,6 +268,16 @@ uefi-arm64-demo: $(TARGET)
 	$(TARGET) build --target uefi-arm64 examples/uefi_hello/src/main.lm -o $(BUILD_DIR)/uefi_hello_arm64.efi
 	@printf "UEFI ARM64 image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_hello_arm64.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_hello_arm64.efi)"
 
+uefi-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest.efi
+	@printf "UEFI selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_selftest.efi)"
+
+uefi-arm64-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
+	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_selftest_arm64.efi)"
+
 endif
 
 # Rebuild the affected emitters when their assembly includes change.
@@ -330,6 +298,33 @@ $(OBJ_DIR)/arm64/compiler/backend/riscv/rv32_codegen.o: $(wildcard compiler/back
 $(OBJ_DIR)/arm64/compiler/backend/x86_32/codegen.o: $(wildcard compiler/backend/x86_32/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/backend/arm32/codegen.o: $(wildcard compiler/backend/arm32/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/project/packages.o: compiler/project/git.inc compiler/project/selectors.inc
+
+# Share release metadata across all compiler hosts. Only replace changed files.
+$(GEN_DIR)/version.s: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
+		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+FORCE:
+
+$(GEN_DIR)/version.inc: FORCE
+	@mkdir -p $(dir $@)
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+# The bootstrap sources are also compiled directly and copied to isolated
+# directories for cross-builds. Keep their metadata in one generated module.
+SELFHOST_INFO := compiler_selfhost/src/build_info.lm
+ifneq ($(wildcard compiler_selfhost/src/main.lm),)
+$(TARGET): | $(SELFHOST_INFO)
+$(SELFHOST_INFO): FORCE
+	@printf '%s\n' '// Generated by Make from VERSION.' \
+		'export function compilerVersion(): str { return "$(LUMA_VERSION)"; }' \
+		'export function projectEdition(): str { return "$(LUMA_EDITION)"; }' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+endif
 
 PYTHON ?= python3
 ifeq ($(HOST_WIN64),1)
@@ -361,6 +356,7 @@ $(OBJ_DIR)/compiler/project/packages.o: compiler/project/git.inc compiler/projec
 
 clean:
 	rm -rf $(BUILD_DIR) tests/.tmp
+	rm -f $(SELFHOST_INFO)
 
 help:
 	@echo "Luma build targets:"
@@ -370,6 +366,8 @@ help:
 	@echo "  make mbr-demo  Compile the 512-byte bootable MBR example"
 	@echo "  make uefi-demo Compile the PE32+ UEFI x86_64 (.efi) example"
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
+	@echo "  make uefi-selftest Compile the full UEFI x86_64 self-test (.efi) example"
+	@echo "  make uefi-arm64-selftest Compile the full UEFI AArch64 self-test (.efi) example"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"

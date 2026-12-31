@@ -904,7 +904,12 @@ cg_get_avx2_bss_off:
     test rax, rax
     jns 1f
     mov rax, qword ptr [rip + g_bss_size]
-    add rax, 7
+    cmp qword ptr [rip + g_target], TARGET_UEFI
+    jne 2f
+    cmp rax, UEFI_DATA_SIZE
+    jae 2f
+    mov eax, UEFI_DATA_SIZE
+2:  add rax, 7
     and rax, -8
     mov qword ptr [rip + cg_avx2_bss_off], rax
     add rax, 8
@@ -918,7 +923,12 @@ cg_get_se_bss_off:
     test rax, rax
     jns 1f
     mov rax, qword ptr [rip + g_bss_size]
-    add rax, 63
+    cmp qword ptr [rip + g_target], TARGET_UEFI
+    jne 2f
+    cmp rax, UEFI_DATA_SIZE
+    jae 2f
+    mov eax, UEFI_DATA_SIZE
+2:  add rax, 63
     and rax, -64
     mov qword ptr [rip + cg_se_bss_off], rax
     add rax, 256
@@ -1502,6 +1512,237 @@ cg_try_vec_append:
 .Lva_restart:
     .long 0
 .Lva_done:
+
+# r12 = range after the empty-loop guard, rdi = exit patch chain. Return
+# the updated chain in rax. Leave the ordinary loop as a checked fallback.
+# Match `dst[off + i] = s[i]` or `if (src[off + i] != s[i]) { return false; }`
+# as the entire body of a range over 0..s.len().
+cg_guard_str_bytes:
+    push rbx
+    mov rbx, rdi
+    mov r9d, dword ptr [r12 + NODE_OFF_SYM]
+    cmp r9d, CG_MAX_VARS; jae .Lscpy_no
+    lea rcx, [rip + cg_str_range]
+    mov r8d, dword ptr [rcx + r9 * 4]
+    dec r8d
+    cmp r8d, CG_MAX_VARS; jae .Lscpy_no
+    # Use the same stable string and private counter proof as s[i].
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lscpy_no
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lscpy_no
+    cmp qword ptr [rip + cg_guard], 0; jne .Lscpy_no
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lscpy_no
+    cmp dword ptr [rip + cg_str_cache_off], 0; je .Lscpy_no
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + r9], 0; jne .Lscpy_no
+    mov r10, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp qword ptr [rax + NODE_OFF_A], 0; jne .Lscpy_no
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Lscpy_no
+    mov rax, qword ptr [r12 + NODE_OFF_C]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lscpy_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    cmp rax, -1; je .Lscpy_no
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IF; je .Lscpy_if
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX_ASSIGN; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_ASSIGN; jne .Lscpy_no
+    cmp byte ptr [rax + NODE_OFF_AUX], TY_MSLICE_BASE + TY_U8; jne .Lscpy_no
+    xor edi, edi
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    jmp .Lscpy_operands
+.Lscpy_if:
+    cmp qword ptr [rax + NODE_OFF_C], -1; jne .Lscpy_no
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BLOCK; jne .Lscpy_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rdx, -1; je .Lscpy_no
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_NEXT], -1; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_RETURN; jne .Lscpy_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rdx, -1; je .Lscpy_no
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BOOL; jne .Lscpy_no
+    cmp qword ptr [rdx + NODE_OFF_A], 0; jne .Lscpy_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_NEQ; jne .Lscpy_no
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; jne .Lscpy_no
+    cmp byte ptr [rax + NODE_OFF_AUX], TY_SLICE_BASE + TY_U8; jne .Lscpy_no
+    mov edi, 1
+.Lscpy_operands:
+    mov r11d, dword ptr [rax + NODE_OFF_SYM]
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INDEX; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_AUX], TY_STR; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_SYM], r8d; jne .Lscpy_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_SYM], r9d; jne .Lscpy_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lscpy_no
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_SYM], r9d; jne .Lscpy_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Lscpy_no
+    mov eax, dword ptr [rax + NODE_OFF_SYM]
+    cmp eax, r9d; je .Lscpy_no
+
+    # Require five stable register operands. Scratch registers are outside
+    # the allocation pool, so the scalar fallback retains its initial state.
+    sub rsp, 32
+    mov dword ptr [rsp], eax                # offset
+    mov eax, dword ptr [r12 + NODE_OFF_D + 4]
+    mov dword ptr [rsp + 4], eax            # evaluated end
+    lea eax, [r11 + 1]
+    mov dword ptr [rsp + 8], eax            # capacity
+    mov dword ptr [rsp + 12], r8d           # source
+    mov dword ptr [rsp + 16], r11d          # slice base
+    mov dword ptr [rsp + 20], edi           # 0 copy, 1 compare
+    lea rdx, [rip + cg_var_loc]
+    xor edi, edi
+.Lscpy_loc:
+    mov eax, dword ptr [rsp + rdi * 4]
+    cmp eax, CG_MAX_VARS; jae .Lscpy_skip
+    cmp byte ptr [rcx + rax], 0; jne .Lscpy_skip
+    mov eax, dword ptr [rdx + rax * 4]
+    test eax, eax; js .Lscpy_skip
+    mov dword ptr [rsp + rdi * 4], eax
+    inc edi
+    cmp edi, 5; jb .Lscpy_loc
+    mov qword ptr [rsp + 24], rbx
+    xor ebx, ebx
+.Lscpy_mov:
+    mov edi, 0x8B
+    mov esi, dword ptr [rsp + rbx * 4]
+    lea rdx, [rip + .Lscpy_regs]
+    movzx edx, byte ptr [rdx + rbx]
+    call emit_rex_op_rm
+    inc ebx
+    cmp ebx, 5; jb .Lscpy_mov
+    cmp dword ptr [rsp + 20], 0
+    jne .Lscpy_compare
+    lea rdi, [rip + .Lscpy_code]
+    mov esi, .Lscpy_exit - .Lscpy_code
+    jmp .Lscpy_emit
+.Lscpy_compare:
+    lea rdi, [rip + .Lseq_code]
+    mov esi, .Lseq_exit - .Lseq_code
+.Lscpy_emit:
+    call emit_bytes
+    mov rbx, qword ptr [rip + g_code_len]
+    mov edi, dword ptr [rsp + 24]
+    call emit_u32                          # chain jump with the empty-loop exit
+.Lscpy_skip:
+    add rsp, 32
+.Lscpy_no:
+    mov rax, rbx
+    pop rbx
+    ret
+
+.Lscpy_regs: .byte 0, 1, 2, 6, 7
+.Lscpy_code:
+    # Do not pre-trap. A short slice still receives every valid prefix byte.
+    test rax, rax
+    js .Lscpy_scalar
+    add rdi, rax
+    add rax, rcx
+    jo .Lscpy_scalar
+    cmp rax, rdx
+    jg .Lscpy_scalar
+    # Preserve forward byte order on overlap, including the source NUL.
+    lea rdx, [rsi + rcx]
+    cmp rdi, rdx
+    ja .Lscpy_copy
+    lea rdx, [rdi + rcx]
+    cmp rsi, rdx
+    jb .Lscpy_scalar
+.Lscpy_copy:
+    # Two bounded loads cover short strings even on an unaligned page end.
+    cmp rcx, 16
+    ja .Lscpy_rep
+    cmp rcx, 8
+    jb .Lscpy_small
+    mov rax, qword ptr [rsi]
+    mov rdx, qword ptr [rsi + rcx - 8]
+    mov qword ptr [rdi], rax
+    mov qword ptr [rdi + rcx - 8], rdx
+    jmp .Lscpy_done
+.Lscpy_small:
+    cmp ecx, 4
+    jb .Lscpy_rep
+    mov eax, dword ptr [rsi]
+    mov edx, dword ptr [rsi + rcx - 4]
+    mov dword ptr [rdi], eax
+    mov dword ptr [rdi + rcx - 4], edx
+    jmp .Lscpy_done
+.Lscpy_rep:
+    rep movsb
+.Lscpy_done:
+    .byte 0xE9
+.Lscpy_exit:
+    .long 0
+.Lscpy_scalar:
+
+.Lseq_code:
+    # Skip the loop only for complete equality. On any failed guard or
+    # mismatch the scalar loop handles early returns and the first trap.
+    test rax, rax
+    js .Lseq_scalar
+    add rdi, rax
+    add rax, rcx
+    jo .Lseq_scalar
+    cmp rax, rdx
+    jg .Lseq_scalar
+    cmp rcx, 8
+    jb .Lseq_small
+    # Read complete words, then a possibly overlapping word ending
+    # exactly at the boundary. Neither input needs readable padding.
+    sub rcx, 8
+    xor edx, edx
+.Lseq_loop:
+    mov rax, qword ptr [rsi + rdx]
+    cmp rax, qword ptr [rdi + rdx]
+    jne .Lseq_scalar
+    add rdx, 8
+    cmp rdx, rcx
+    jb .Lseq_loop
+    mov rax, qword ptr [rsi + rcx]
+    cmp rax, qword ptr [rdi + rcx]
+    jne .Lseq_scalar
+    jmp .Lseq_done
+.Lseq_small:
+    cmp ecx, 4
+    jb .Lseq_scalar
+    mov eax, dword ptr [rsi]
+    cmp eax, dword ptr [rdi]
+    jne .Lseq_scalar
+    mov eax, dword ptr [rsi + rcx - 4]
+    cmp eax, dword ptr [rdi + rcx - 4]
+    jne .Lseq_scalar
+.Lseq_done:
+    .byte 0xE9
+.Lseq_exit:
+    .long 0
+.Lseq_scalar:
 
 # r12 = range node, BEFORE .Lfr_end_done, for `for (const i of 0..s.len())`.
 # Matches wrapping multiplicative byte hash loops (e.g. FNV-1a), with optional
@@ -5112,7 +5353,7 @@ cg_try_for_zero_fill:
     pop rbx
     ret
 
-# cg_emit_range_cmp(rdi=range-for node): emit `cmp i, end` (direct imm8/imm32 or reg-reg)
+# cg_emit_range_cmp(rdi=range-for node): emit `cmp i, end` using at most one memory operand
 cg_emit_range_cmp:
     push rbx
     push r12
@@ -5130,20 +5371,31 @@ cg_emit_range_cmp:
     mov edi, eax
     call cg_get_var_loc                     # eax = loc_end
     mov r13d, eax
-    cmp ebx, 0; jl 1f
-    cmp eax, 0; jl 1f
+    lea rcx, [rip + .Lreg_hw]
+    test ebx, ebx; js .Lrc_spilled_i
+    test eax, eax; js .Lrc_spilled_end
     mov edi, ebx
     mov esi, eax
     call emit_cmp_rr
     jmp 9f
-1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    call cg_load_var_rax
-    cmp r13d, 0
-    jl 2f
-    mov edi, 0x3B; mov esi, r13d; xor edx, edx; call emit_rex_op_rm
+.Lrc_spilled_i:
+    test eax, eax; js .Lrc_spilled_both
+    movzx esi, byte ptr [rcx + rax]
+    mov edi, 0x39                           # cmp [rbp+i], end
+    mov edx, ebx
+    call emit_frame_op
     jmp 9f
-2:  mov edi, 0x48; call emit_u8; mov edi, 0x3B; call emit_u8; mov edi, 0x85; call emit_u8
-    mov edi, r13d; call emit_u32
+.Lrc_spilled_both:
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_load_var_rax
+    xor esi, esi
+    jmp .Lrc_cmp_frame
+.Lrc_spilled_end:
+    movzx esi, byte ptr [rcx + rbx]
+.Lrc_cmp_frame:
+    mov edi, 0x3B                           # cmp i, [rbp+end]
+    mov edx, r13d
+    call emit_frame_op
     jmp 9f
 .Lrc_imm:
     mov r13d, edx                           # imm32

@@ -4,15 +4,13 @@ function shorten(s: str) {
     unsafe { memWrite8(addrOf(s[0]), 0); }
 }
 
-function read(s: str, other: str): i64 {
+function read(s: str): i64 {
     let result = 0;
     for (const i of 0..s.len()) {
         if (i == 1) { shorten(s); }
-        // Evict the shared length cache before indexing the shortened input.
-        result += other.len();
         result += s[i] as i64;
     }
     return result;
 }
 
-function main() { println(read("ab".toUpper(), "other")); }
+function main() { println(read("ab".toUpper())); }

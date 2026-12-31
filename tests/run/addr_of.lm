@@ -1,0 +1,41 @@
+struct Pair {
+    first: i32,
+    second: i32,
+}
+
+function pick(calls: i32[]): i64 {
+    calls[0] += 1;
+    return 3;
+}
+
+function checkSlice(words: i32[]) {
+    unsafe {
+        assert(addrOf(words) == addrOf(words[0]));
+        assert(addrOf(words[words.len()]) - addrOf(words) == 16);
+        memWrite32(addrOf(words[2]), 37);
+    }
+}
+
+function checkField(pair: Pair) {
+    unsafe {
+        assert(addrOf(pair.second) - addrOf(pair) == 4);
+        assert(memRead32(addrOf(pair.second)) == 42);
+    }
+}
+
+function main() {
+    let words: i32[4] = [10, 20, 30, 40];
+    let calls: i32[1] = [0];
+    const text = "abc";
+    unsafe {
+        memWrite32(addrOf(words[pick(calls)]), 45);
+        assert(addrOf(words[3]) - addrOf(words) == 12);
+        assert(memRead8(addrOf(text[2])) == 99);
+    }
+    checkSlice(words);
+    assert(calls[0] == 1);
+    assert(words[0] == 10 && words[2] == 37 && words[3] == 45);
+    const pair = Pair { first: 12, second: 42 };
+    checkField(pair);
+    println("ok");
+}

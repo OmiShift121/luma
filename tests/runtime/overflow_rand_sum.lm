@@ -1,0 +1,14 @@
+// expect-error: integer overflow at
+// expect-release: integer overflow in function 'main'
+import * as rand from "rand";
+
+function main() {
+    rand.seed(42);
+    let sum: u64 = u64.MAX;
+    let i = 0;
+    while (i < 1) {
+        sum = sum + rand.u64();
+        i = i + 1;
+    }
+    println(sum);
+}

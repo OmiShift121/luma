@@ -1,0 +1,12 @@
+// expect-error: overflow_scaled_sum.lm:6:21
+// expect-release: integer overflow in function 'scale'
+function scale(x: i64): i64 {
+    let y = 0;
+    unsafe { memWrite(addrOf(y), 1); }
+    return (x - 10) + y * 1000;
+}
+
+function main() {
+    println(scale(0));
+    println(scale(i64.MAX));
+}

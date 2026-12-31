@@ -1046,10 +1046,6 @@ cg_try_construct:
 .Lcs_byref_assign:
     # Reassigning a `mut p: Struct/Vec/StringBuilder` parameter copies or transfers into *p
     mov r14d, ecx
-    mov edi, ecx
-    and edi, 0x7FFFFFFF
-    call ty_agg_size
-    mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr                       # rax = src aggregate ptr
     mov edi, 0x50; call emit_u8             # push rax
@@ -1065,8 +1061,15 @@ cg_try_construct:
     mov rsi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_vec_assign_body
     jmp .Lcs_ret
-1:  mov edi, r13d
-    call cg_emit_rep_movsq
+1:  # A mutable parameter can refer to a field with no slot padding.
+    mov edi, r14d
+    and edi, ~VMETA_BYREF
+    call ty_exact_size
+    mov edi, eax
+    test edi, 7; jz 2f
+    call cg_emit_rep_movsb
+    jmp .Lcs_ret
+2:  call cg_emit_rep_movsq
     jmp .Lcs_ret
 
 .Lcs_ret_sret:
@@ -1114,6 +1117,7 @@ cg_try_construct:
     cmp dword ptr [rcx + NODE_OFF_NEXT], -1
     jne .Lcs_if_normal
     mov edx, dword ptr [rcx + NODE_OFF_KIND]
+    cmp edx, NODE_RETURN; je .Lcs_if_return
     cmp edx, NODE_BREAK; je .Lcs_if_bc
     cmp edx, NODE_CONTINUE; jne .Lcs_if_normal
 .Lcs_if_bc:
@@ -1139,6 +1143,40 @@ cg_try_construct:
     call cg_fact_cond
     jmp .Lcs_ret
 
+.Lcs_if_return:
+    # Let the usual case fall through. Only a literal boolean with no
+    # cleanup at this site can use the shared epilogue after the body.
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_sdc_stop_stmt], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_try_frame], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_loop_depth], 0; je .Lcs_if_normal
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_tre_kind], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_fn_has_drop], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_str_active], 0; jne .Lcs_if_normal
+    mov rax, qword ptr [rip + cg_cur_fn_idx]
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_BOOL; jne .Lcs_if_normal
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    cmp rcx, -1; je .Lcs_if_normal
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BOOL; jne .Lcs_if_normal
+    mov rbx, qword ptr [rcx + NODE_OFF_A]
+    cmp rbx, 1; ja .Lcs_if_normal
+    lea rcx, [rip + cg_loop_bool_ret]
+    lea rbx, [rcx + rbx * 8]
+    mov rsi, qword ptr [rbx]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov edx, 1
+    call cg_emit_guard_part
+    mov qword ptr [rbx], rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, 1
+    call cg_fact_cond
+    call cg_bchk_clear
+    jmp .Lcs_ret
+
 .Lcs_if_normal:
     # Preserve the reduction checks on both arms of speculative worker code.
     cmp qword ptr [rip + cg_par_acc_id], -1
@@ -1161,6 +1199,29 @@ cg_try_construct:
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     mov rsi, qword ptr [rsp]
     call cg_collect_asg
+    # Keep consecutive comparisons of the same value together inside a loop.
+    # A nonmatching value falls through every test to the final else.
+    cmp qword ptr [rip + cg_loop_depth], 0
+    je .Lcs_if_pair
+    mov rdi, r12
+    call cg_case_var
+    test eax, eax
+    js .Lcs_if_pair
+    mov r13d, eax
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    call cg_case_var
+    cmp eax, r13d
+    jne .Lcs_if_pair
+    mov rbx, qword ptr [rsp]
+    mov qword ptr [rbp - 48], 0            # head of jumps to a shared join
+    call .Lcs_cases
+    mov rdi, qword ptr [rbp - 48]
+    call cg_patch_guard
+    jmp .Lcs_if_join
+
+.Lcs_if_pair:
     mov rbx, qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_guard
@@ -1235,6 +1296,102 @@ cg_try_construct:
     pop rdi
     call cg_js_apply
     jmp .Lcs_ret
+
+# cg_case_var(rdi=node ptr) -> eax=variable in `if (x == integer) ... else ...`, or -1.
+cg_case_var:
+    mov eax, -1
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IF
+    jne 9f
+    cmp qword ptr [rdi + NODE_OFF_C], -1
+    je 9f
+    mov rcx, qword ptr [rdi + NODE_OFF_A]
+    cmp rcx, -1
+    je 9f
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BINARY
+    jne 9f
+    cmp dword ptr [rcx + NODE_OFF_EXTRA], TOK_EQ
+    jne 9f
+    mov rdx, qword ptr [rcx + NODE_OFF_B]
+    cmp rdx, -1
+    je 9f
+    shl rdx, NODE_SHIFT
+    add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT
+    jne 9f
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    cmp rcx, -1
+    je 9f
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT
+    jne 9f
+    mov eax, dword ptr [rcx + NODE_OFF_SYM]
+9:  ret
+
+# r12 = current if, r13d = compared variable, rbx = assigned-variable frame.
+# Emit matching arms in reverse order. Each contributes to the same range
+# union and jumps directly to the join, even for a long chain of tests.
+.Lcs_cases:
+    push r12
+    push r14
+    push qword ptr [rip + cg_fact_n]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_emit_true_guard
+    mov r14, rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, 1
+    call cg_fact_cond
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    call cg_case_var
+    cmp eax, r13d
+    jne .Lcs_case_default
+    mov r12, rdi
+    call .Lcs_cases
+    mov r12, qword ptr [rsp + 16]
+    jmp .Lcs_case_match
+
+.Lcs_case_default:
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    call .Lcs_case_arm
+.Lcs_case_match:
+    mov rdi, qword ptr [rsp]
+    call cg_fact_undo
+    call cg_bchk_clear
+    mov edi, 0xE9; call emit_u8             # jmp join
+    mov edi, dword ptr [rbp - 48]
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rbp - 48], rax
+    call emit_u32
+    mov rdi, r14
+    call cg_patch_guard
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    xor esi, esi
+    call cg_fact_cond
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call .Lcs_case_arm
+    mov rdi, qword ptr [rsp]
+    call cg_fact_undo
+    add rsp, 8
+    pop r14
+    pop r12
+    ret
+
+.Lcs_case_arm:
+    push rdi
+    mov qword ptr [rip + cg_rax_end], -1
+    call cg_emit_if_block
+    mov rdi, qword ptr [rsp]
+    call cg_block_exits
+    test eax, eax
+    jnz 1f
+    mov rdi, rbx
+    call cg_js_union
+1:  pop rdi
+    ret
 
 # --- While (rotated: guard once, then the condition sits at the bottom) ---
 .Lcs_while:
@@ -1652,6 +1809,9 @@ cg_try_construct:
     test eax, eax; jnz .Lcs_loop_exit
     call cg_try_vec_append
     test eax, eax; jnz .Lcs_loop_exit
+    mov rdi, r14
+    call cg_guard_str_bytes
+    mov r14, rax
 .Lfr_body:
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
@@ -1660,8 +1820,19 @@ cg_try_construct:
 11: push qword ptr [rip + cg_fact_n]
     mov rdi, r12
     call cg_range_loop_facts
+    # A short continue can jump directly to this body. Save the outer
+    # frame across nested ranges. The depth excludes other inner loops.
+    push qword ptr [rip + cg_range_head]
+    push r12                                # +24 range node
+    push r13                                # +16 body offset
+    push qword ptr [rip + cg_loop_depth]     # +8 loop depth
+    push 0                                  # +0 optional exit jump
+    mov qword ptr [rip + cg_range_head], rsp
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     call cg_emit_block
+    pop qword ptr [rbp - 48]                # the guard fixup is already in r14
+    add rsp, 24
+    pop qword ptr [rip + cg_range_head]
     pop rdi
     call cg_fact_undo
 
@@ -1672,6 +1843,9 @@ cg_try_construct:
     call cg_patch_loop_jumps
 
     call .Lfr_step
+    mov rdi, qword ptr [rbp - 48]
+    test rdi, rdi; jz .Lcs_loop_exit
+    call cg_patch_guard
     jmp .Lcs_loop_exit
 .Lfr_step:
     # Increment `i` by 1 (in-register `add r_i, 1` or `[rbp+off] += 1`)
@@ -2749,7 +2923,26 @@ cg_try_construct:
     jmp .Lcs_ret
 
 .Lcs_continue:
+    # Duplicate the normal increment and test once near the top of a
+    # range. This avoids a forward jump on each pass through a common
+    # early continue. Only exhaustion jumps forward to the shared exit.
+    mov rbx, qword ptr [rip + cg_range_head]
+    test rbx, rbx; jz 1f
+    mov rax, qword ptr [rip + cg_loop_depth]
+    cmp qword ptr [rbx + 8], rax; jne 1f
+    cmp qword ptr [rbx], 0; jne 1f
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, qword ptr [rbx + 16]
+    cmp rax, 96; ja 1f                      # leave room for a short backedge
+    mov r12, qword ptr [rbx + 24]
+    mov r13, qword ptr [rbx + 16]
+    call .Lfr_step
     mov edi, 0xE9; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rbx], rax
+    xor edi, edi; call emit_u32
+    jmp .Lcs_ret
+1:  mov edi, 0xE9; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_cnt_cnt]

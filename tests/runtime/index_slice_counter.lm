@@ -1,0 +1,13 @@
+// expect-error: index out of bounds (index 3, length 3) at index_slice_counter.lm:6:
+// expect-release: index out of bounds (index 3, length 3) in function 'fill'
+function fill(xs: i64[]) {
+    for (let i of 0..xs.len()) {
+        i = xs.len();
+        xs[i] = 1;
+    }
+}
+
+function main() {
+    let values = [0, 0, 0];
+    fill(values);
+}

@@ -124,7 +124,7 @@
     jmp .Lsbj_i64_1str
 .Lsbf_stream_close:
     call .Lsbf_stream_target
-    jmp .Lsbn_i64_1
+    jmp .Lsbn_i64_1_unchecked
 
 # fs.read/write(fd, buf, offset, count): i64. Reject non-identifier buffers
 # because the backend reads their pointer and length from variable slots.
@@ -181,6 +181,7 @@
 .Lsbf_mut_bytes:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+.Lsbf_check_mut_bytes:                       # rdi = destination buffer node index
     push rdi
     call sema_expr
     pop rdi
@@ -662,6 +663,8 @@
     cmp rax, TARGET_MACOS_X64; je 2f
     cmp rax, TARGET_X86_64; je 2f
     cmp rax, TARGET_WINDOWS_X64; je 2f
+    cmp rax, TARGET_UEFI; je 2f
+    cmp rax, TARGET_UEFI_ARM64; je 2f
     jmp .Lse_mv_sum_fb
 2:  mov dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_SUM
     mov dword ptr [r12 + NODE_OFF_TYPE], r14d
@@ -813,11 +816,11 @@
 
 .Lsbo_fork:
     mov rax, qword ptr [rip + g_target]
-    cmp rax, TARGET_X86_64;      je .Lsbn_i64_0
-    cmp rax, TARGET_OBJ;         je .Lsbn_i64_0
-    cmp rax, TARGET_LINUX_ARM64; je .Lsbn_i64_0
-    cmp rax, TARGET_MACOS_X64;   je .Lsbn_i64_0
-    cmp rax, TARGET_MACOS_ARM64; je .Lsbn_i64_0
+    cmp rax, TARGET_X86_64;      je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_OBJ;         je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_LINUX_ARM64; je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_MACOS_X64;   je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_MACOS_ARM64; je .Lsbn_i64_0_unchecked
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_fsos_code]
     lea rdx, [rip + .Le_fork_title]
@@ -827,7 +830,7 @@
     push qword ptr [rip + g_cur_fn_tok]
     call diag_report_tok
     add rsp, 8
-    jmp .Lsbn_i64_0
+    jmp .Lsbn_i64_0_unchecked
 
 # os.nowMs(): i64
 .Lsbo_now_ms:

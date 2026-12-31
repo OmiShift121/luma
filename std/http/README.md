@@ -27,9 +27,18 @@ os.exit(serve(8080, (req) => {
 
 Try `curl --data 'Hello' http://127.0.0.1:8080/echo` from another shell.
 The server binds to loopback, handles one client at a time and closes
-each connection after the response. It accepts GET, HEAD and UTF-8 POST
-bodies up to 64 KiB. Use the examples below to explore persistent connections
-and multiple workers on Linux.
+each connection after the response. POST accepts UTF-8 bodies up to 64 KiB.
+GET, HEAD and OPTIONS take no body.
+
+From [http 0.2.0](https://github.com/luma-lang/library/tree/cff73056cc31e60ccb99e900d81484305c3407d6/network/http),
+OPTIONS reaches the handler. A browser can send this method before a
+cross-origin request. Check `req.method` before changing state. The example
+above only echoes POST requests.
+
+To read a request header, import `header` and call `header(req, "X-Request-Id")`.
+To set a response header, import `withHeader` and return
+`withHeader(text(req.body), "Cache-Control", "no-store")` from the POST branch.
+Use the examples below to explore persistent connections and multiple workers on Linux.
 
 ## Linux workers
 

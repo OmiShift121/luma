@@ -375,10 +375,7 @@ a64_emit_epilogue:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     movzx r12d, word ptr [rax + FN_OFF_NVARS]
-    cmp r12d, A64_MAX_VARS
-    jbe 1f
-    mov r12d, A64_MAX_VARS
-1:  xor r13d, r13d
+    xor r13d, r13d
 2:  cmp r13d, r12d
     jae 4f
     mov rcx, qword ptr [rip + a64_cur_vmeta]
@@ -863,10 +860,7 @@ a64_emit_fn:
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
     je .Laf_zvec_done
     movzx r14d, word ptr [r12 + FN_OFF_NVARS]
-    cmp r14d, A64_MAX_VARS
-    jbe 1f
-    mov r14d, A64_MAX_VARS
-1:  xor ebx, ebx
+    xor ebx, ebx
 2:  cmp ebx, r14d
     jae .Laf_zvec_done
     mov rcx, qword ptr [rip + a64_cur_vmeta]
@@ -961,6 +955,7 @@ a64_safe_str_set:
     push r13
     mov qword ptr [rip + a64_safe_str_var], 0
     mov qword ptr [rip + a64_safe_idx_var], 0
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lasss_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lasss_no      # inclusive: i+1 can reach len
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz .Lasss_no # `let i` may be reassigned
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -975,7 +970,7 @@ a64_safe_str_set:
     cmp r13d, A64_MAX_VARS; jae .Lasss_no
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     mov eax, dword ptr [rcx + r13 * 4]
-    and eax, 0x7FFFFFFF
+    and eax, ~VMETA_BYREF
     cmp eax, TY_STR; jne .Lasss_no
     # immutability byte: g_var_meta + VMETA_IMM_OFF + FN_OFF_VMETA + var_id
     mov rbx, qword ptr [rip + a64_cur_fn_idx]

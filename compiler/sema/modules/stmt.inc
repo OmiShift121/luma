@@ -1,5 +1,6 @@
 # compiler/sema/modules/stmt.inc — Statement & switch type checking
-# sema_block(rdi=block_node_idx)
+# sema_block(rdi=block_node_idx) -> rax = outer owners definitely freed here.
+# Returned lists are inactive until the caller takes the corresponding path.
 sema_block:
     push rbp
     mov rbp, rsp
@@ -8,6 +9,7 @@ sema_block:
     push r13
     push r14
 
+    xor eax, eax
     cmp rdi, -1
     je .Lsb_ret
 
@@ -35,51 +37,45 @@ sema_block:
     je .Lsb_exit
     mov rdi, rbx
     call sema_stmt
-    mov rax, rbx
-    shl rax, NODE_SHIFT
-    add rax, qword ptr [rip + g_nodes]
-    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
-
-    # Only a standalone free definitely executes on the path to the next
-    # statement. Closing a channel leaves its queued values readable.
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_EXPR_STMT
-    jne .Lsb_loop
-    mov rdi, qword ptr [rax + NODE_OFF_A]
-    cmp rdi, -1
-    je .Lsb_loop
-    shl rdi, NODE_SHIFT
-    add rdi, qword ptr [rip + g_nodes]
-    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
-    jne .Lsb_loop
-    mov edx, dword ptr [rdi + NODE_OFF_SYM]
-    cmp edx, BUILTIN_SYNC_ATOMIC_FREE
-    je .Lsb_free
-    cmp edx, BUILTIN_SYNC_MUTEX_FREE
-    je .Lsb_free
-    cmp edx, BUILTIN_SYNC_CHAN_FREE
-    jne .Lsb_loop
-.Lsb_free:
-    call sema_sync_arg
+    # Activate releases for subsequent statements, including nested uses.
+.Lsb_activate:
     test rax, rax
-    jz .Lsb_loop
-    cmp dword ptr [rax + SEM_SYNC_FREED], 0
-    jne .Lsb_loop                  # already diagnosed, never link twice
+    jz .Lsb_next
+    mov rcx, qword ptr [rax + SEM_SYNC_NEXT]
     mov dword ptr [rax + SEM_SYNC_FREED], 1
     mov rdx, qword ptr [rsp]
     mov qword ptr [rax + SEM_SYNC_NEXT], rdx
     mov qword ptr [rsp], rax
+    mov rax, rcx
+    jmp .Lsb_activate
+.Lsb_next:
+    mov rax, rbx
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lsb_loop
 
 .Lsb_exit:
-    # A release inside a branch cannot establish the lifetime on another
-    # branch. Preserve any releases inherited from the enclosing scope.
+    # Undo this block's releases. Drop local constructors before their
+    # slots can be reused, but retain releases through local aliases.
     pop rcx
-.Lsb_restore:
+    xor eax, eax
     test rcx, rcx
     jz .Lsb_restore_done
+    mov r8, r13
+    shl r8, VAR_SHIFT
+    add r8, qword ptr [rip + g_vars]
+.Lsb_restore:
+    mov rdx, qword ptr [rcx + SEM_SYNC_NEXT]
     mov dword ptr [rcx + SEM_SYNC_FREED], 0
-    mov rcx, qword ptr [rcx + SEM_SYNC_NEXT]
-    jmp .Lsb_restore
+    cmp rcx, r8
+    jae .Lsb_local
+    mov qword ptr [rcx + SEM_SYNC_NEXT], rax
+    mov rax, rcx
+.Lsb_local:
+    mov rcx, rdx
+    test rcx, rcx
+    jnz .Lsb_restore
 .Lsb_restore_done:
     test r14d, r14d
     jz .Lsb_pop_scope
@@ -96,7 +92,7 @@ sema_block:
     leave
     ret
 
-# sema_stmt(rdi=stmt_node_idx)
+# sema_stmt(rdi=stmt_node_idx) -> rax = definitely freed owners, as above
 sema_stmt:
     push rbp
     mov rbp, rsp
@@ -149,7 +145,7 @@ sema_stmt:
 
 .Lss_block:
     call sema_block
-    jmp .Lss_ret
+    jmp .Lss_freed
 
 .Lss_let:
     mov rax, qword ptr [r12 + NODE_OFF_A]
@@ -453,24 +449,65 @@ sema_stmt:
 .Lss_if:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    # Then block: push all `v != null` narrowings implied when condition is true
-    push qword ptr [rip + s_narrow_cnt]
+    mov r13, qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_true_cond
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_block
-    pop qword ptr [rip + s_narrow_cnt]
-    # Else branch: push all `v == null` narrowings implied when condition is false
-    mov rdi, qword ptr [r12 + NODE_OFF_C]
-    cmp rdi, -1
+    mov qword ptr [rip + s_narrow_cnt], r13
+    cmp qword ptr [r12 + NODE_OFF_C], -1
     je .Lss_if_guard
-    push qword ptr [rip + s_narrow_cnt]
+
+    # Both arms may release the same owners and overwrite their NEXT links.
+    # Save the first list on the stack while checking the independent else.
+    mov r14, rsp
+.Lss_if_save:
+    test rax, rax
+    jz .Lss_if_else
+    sub rsp, 16
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rax + SEM_SYNC_NEXT]
+    jmp .Lss_if_save
+.Lss_if_else:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_false_cond
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     call sema_stmt
-    pop qword ptr [rip + s_narrow_cnt]
-    jmp .Lss_ret
+    mov qword ptr [rip + s_narrow_cnt], r13
+
+    cmp rsp, r14
+    je .Lss_ret                   # no releases in the first arm
+    # Mark first-arm owners only after checking the else (possibly else if).
+    # Intersect with the second list, then remove all temporary marks.
+    mov rcx, rsp
+.Lss_if_mark:
+    cmp rcx, r14
+    je .Lss_if_filter
+    mov rdx, qword ptr [rcx]
+    mov dword ptr [rdx + SEM_SYNC_FREED], 1
+    add rcx, 16
+    jmp .Lss_if_mark
+.Lss_if_filter:
+    mov rcx, rax
+    xor eax, eax
+.Lss_if_intersect:
+    test rcx, rcx
+    jz .Lss_if_unmark
+    mov rdx, qword ptr [rcx + SEM_SYNC_NEXT]
+    cmp dword ptr [rcx + SEM_SYNC_FREED], 0
+    je .Lss_if_skip
+    mov qword ptr [rcx + SEM_SYNC_NEXT], rax
+    mov rax, rcx
+.Lss_if_skip:
+    mov rcx, rdx
+    jmp .Lss_if_intersect
+.Lss_if_unmark:
+    cmp rsp, r14
+    je .Lss_freed
+    mov rcx, qword ptr [rsp]
+    add rsp, 16
+    mov dword ptr [rcx + SEM_SYNC_FREED], 0
+    jmp .Lss_if_unmark
 .Lss_if_guard:
     # Early-exit guard: `if (p == null || q == null) { return ...; }` narrows for rest of block
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -797,7 +834,31 @@ sema_stmt:
 .Lss_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
-    jmp .Lss_ret
+
+    # Only a standalone free definitely executes. Closing a channel
+    # leaves its queued values readable.
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lss_ret
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
+    jne .Lss_ret
+    mov edx, dword ptr [rdi + NODE_OFF_SYM]
+    cmp edx, BUILTIN_SYNC_ATOMIC_FREE
+    je .Lss_free
+    cmp edx, BUILTIN_SYNC_MUTEX_FREE
+    je .Lss_free
+    cmp edx, BUILTIN_SYNC_CHAN_FREE
+    jne .Lss_ret
+.Lss_free:
+    call sema_sync_arg
+    test rax, rax
+    jz .Lss_ret
+    cmp dword ptr [rax + SEM_SYNC_FREED], 0
+    jne .Lss_ret                  # already diagnosed, never link twice
+    mov qword ptr [rax + SEM_SYNC_NEXT], 0
+    jmp .Lss_freed
 
 .Lss_switch:
     mov rdi, r12
@@ -995,6 +1056,8 @@ sema_stmt:
     add rsp, 8
 
 .Lss_ret:
+    xor eax, eax                  # loops and other statements propagate no releases
+.Lss_freed:
     pop r14
     pop r13
     pop r12

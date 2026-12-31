@@ -301,7 +301,8 @@
 .equ TY_STRUCT_BASE,        128  # struct types (128..191, up to 64 structs)
 .equ TY_ENUM_BASE,          192  # enum types   (192..223, up to 32 enums)
 .equ TY_FN_BASE,            224  # closure/fn types (224..253, up to 30 distinct signatures; 16B: fn_ptr+env_ptr)
-.equ VMETA_BYREF,           0x80000000 # g_var_meta bit 31: aggregate param passed as pointer
+# Keep the reference flag between the low-byte type and the 16-bit array length.
+.equ VMETA_BYREF,           0x00008000 # g_var_meta for an aggregate parameter
 .equ TY_TPARAM_FLAG,        0x40000000 # generic type parameter placeholder: bit30 | (wrap<<8) | idx(0..3)
 .equ TY_FUTURE_FLAG,        0x20000000 # Future<T> = bit29 | T (async task handle returning T)
 
@@ -421,7 +422,7 @@
 .equ NODE_INT,              20
 .equ NODE_STR,              21
 .equ NODE_BOOL,             22
-.equ NODE_IDENT,            23
+.equ NODE_IDENT,            23   # D (low 32): mutable borrow count at Vec evaluation
 .equ NODE_UNARY,            24
 .equ NODE_BINARY,           25
 .equ NODE_CALL,             26
@@ -498,7 +499,7 @@
 .equ VAR_OFF_SCOPE,         24
 .equ VAR_OFF_STACKOFF,      28
 .equ VAR_OFF_OWNER_FN,      32
-.equ VAR_OFF_USE_TOK,       36
+.equ VAR_OFF_VEC_BORROWS,   36   # u32: mutable Vec arguments checked for this binding
 .equ VAR_OFF_ID,            40   # u32: unique monotonic per-function var_id (0..nvars-1)
 .equ VAR_SIZE,              64
 .equ VAR_SHIFT,             6
@@ -703,7 +704,9 @@
 .equ HELPER_VEC_SORT,       94
 .equ HELPER_SUM_PREFIX,     95
 .equ HELPER_STDLIB_EXT,     96
-.equ HELPER_PROD_EXT,       97
+.equ HELPER_UEFI_FS_RW,     97
+.equ HELPER_UEFI_VAR,       98
+.equ HELPER_PROD_EXT,       99
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -738,7 +741,9 @@
 .equ HBIT2_VEC_SORT,        2147483648
 .equ SUM_PREFIX_BIT,        32             # bit index in g_used_helpers2 for bt/bts
 .equ STDLIB_EXT_BIT,        33             # bit index in g_used_helpers2 for bt/bts
-.equ PROD_EXT_BIT,          34             # bit index in g_used_helpers2 for HELPER_PROD_EXT
+.equ UEFI_FS_RW_BIT,        34             # bit index in g_used_helpers2 for bt/bts
+.equ UEFI_VAR_BIT,          35             # bit index in g_used_helpers2 for bt/bts
+.equ PROD_EXT_BIT,          36             # bit index in g_used_helpers2 for HELPER_PROD_EXT
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -1076,54 +1081,73 @@
 .equ BUILTIN_PATH_EXT,         0x10105
 .equ BUILTIN_CRYPTO_MD5,       0x10106
 .equ BUILTIN_CRYPTO_MD5_B,     0x10107
-.equ BUILTIN_VEC_ZEROED,       0x10108
+.equ BUILTIN_UEFI_WRITEFILE,   0x10108
+.equ BUILTIN_UEFI_REMOVEFILE,  0x10109
+.equ BUILTIN_UEFI_MKDIR,       0x1010A
+.equ BUILTIN_UEFI_LISTDIR,     0x1010B
+.equ BUILTIN_UEFI_READ_BYTES,  0x1010C
+.equ BUILTIN_UEFI_WRITE_BYTES, 0x1010D
+.equ BUILTIN_UEFI_CON_COLS,    0x1010E
+.equ BUILTIN_UEFI_CON_ROWS,    0x1010F
+.equ BUILTIN_UEFI_GOP_MCNT,    0x10110
+.equ BUILTIN_UEFI_GOP_MODE,    0x10111
+.equ BUILTIN_UEFI_GOP_MW,      0x10112
+.equ BUILTIN_UEFI_GOP_MH,      0x10113
+.equ BUILTIN_UEFI_GOP_SETM,    0x10114
+.equ BUILTIN_UEFI_GETVAR,      0x10115
+.equ BUILTIN_UEFI_SETVAR,      0x10116
+.equ BUILTIN_UEFI_DELVAR,      0x10117
+.equ BUILTIN_UEFI_SECBOOT,     0x10118
+.equ BUILTIN_UEFI_CFGTAB,      0x10119
+.equ BUILTIN_UEFI_WATCHDOG,    0x1011A
+.equ BUILTIN_VEC_ZEROED,       0x1011B
 # Phase 3 & Phase 4 Production Builtins (contiguous op = id - BUILTIN_PROD_BASE, 0..46)
-.equ BUILTIN_PROD_BASE,            0x10110
-.equ BUILTIN_CRYPTO_SHA1,          0x10110
-.equ BUILTIN_CRYPTO_SHA384,        0x10111
-.equ BUILTIN_CRYPTO_SHA512,        0x10112
-.equ BUILTIN_CRYPTO_HMAC384,       0x10113
-.equ BUILTIN_CRYPTO_HMAC512,       0x10114
-.equ BUILTIN_CRYPTO_HKDF_EXT,      0x10115
-.equ BUILTIN_CRYPTO_HKDF_EXP,      0x10116
-.equ BUILTIN_CRYPTO_AES128_GCM_ENC,0x10117
-.equ BUILTIN_CRYPTO_AES128_GCM_DEC,0x10118
-.equ BUILTIN_CRYPTO_AES256_GCM_ENC,0x10119
-.equ BUILTIN_CRYPTO_AES256_GCM_DEC,0x1011A
-.equ BUILTIN_CRYPTO_CHACHA_ENC,    0x1011B
-.equ BUILTIN_CRYPTO_CHACHA_DEC,    0x1011C
-.equ BUILTIN_CRYPTO_X25519_PUB,    0x1011D
-.equ BUILTIN_CRYPTO_X25519_SHARED, 0x1011E
-.equ BUILTIN_CRYPTO_ED25519_PUB,   0x1011F
-.equ BUILTIN_CRYPTO_ED25519_SIGN,  0x10120
-.equ BUILTIN_CRYPTO_ED25519_VERIFY,0x10121
-.equ BUILTIN_CRYPTO_P256_PUB,      0x10122
-.equ BUILTIN_CRYPTO_P256_SHARED,   0x10123
-.equ BUILTIN_GZIP_COMPRESS,        0x10124
-.equ BUILTIN_GZIP_DECOMPRESS,      0x10125
-.equ BUILTIN_GZIP_DEFLATE,         0x10126
-.equ BUILTIN_GZIP_INFLATE,         0x10127
-.equ BUILTIN_GZIP_CRC32,           0x10128
-.equ BUILTIN_NET_RESOLVE,          0x10129
-.equ BUILTIN_NET_RESOLVE6,         0x1012A
-.equ BUILTIN_NET_TCP_LISTEN6,      0x1012B
-.equ BUILTIN_NET_TCP_CONNECT6,     0x1012C
-.equ BUILTIN_NET_UDP_BIND6,        0x1012D
-.equ BUILTIN_NET_UDP_SENDTO6,      0x1012E
-.equ BUILTIN_NET_UDP_RECV6,        0x1012F
-.equ BUILTIN_TLS_CONNECT,          0x10130
-.equ BUILTIN_TLS_CONNECT_VER,      0x10131
-.equ BUILTIN_TLS_LISTEN,           0x10132
-.equ BUILTIN_TLS_LISTEN_VER,       0x10133
-.equ BUILTIN_TLS_ACCEPT,           0x10134
-.equ BUILTIN_TLS_SEND,             0x10135
-.equ BUILTIN_TLS_SEND_BYTES,       0x10136
-.equ BUILTIN_TLS_RECV,             0x10137
-.equ BUILTIN_TLS_RECV_BYTES,       0x10138
-.equ BUILTIN_TLS_VERSION,          0x10139
-.equ BUILTIN_TLS_CLOSE,            0x1013A
-.equ BUILTIN_TLS_DTLS_CONNECT,     0x1013B
-.equ BUILTIN_TLS_DTLS_LISTEN,      0x1013C
-.equ BUILTIN_TLS_DTLS_ACCEPT,      0x1013D
-.equ BUILTIN_TLS_WRAP_FD,          0x1013E
-.equ BUILTIN_PROD_LAST,            0x1013E
+.equ BUILTIN_PROD_BASE,            0x10120
+.equ BUILTIN_CRYPTO_SHA1,          0x10120
+.equ BUILTIN_CRYPTO_SHA384,        0x10121
+.equ BUILTIN_CRYPTO_SHA512,        0x10122
+.equ BUILTIN_CRYPTO_HMAC384,       0x10123
+.equ BUILTIN_CRYPTO_HMAC512,       0x10124
+.equ BUILTIN_CRYPTO_HKDF_EXT,      0x10125
+.equ BUILTIN_CRYPTO_HKDF_EXP,      0x10126
+.equ BUILTIN_CRYPTO_AES128_GCM_ENC,0x10127
+.equ BUILTIN_CRYPTO_AES128_GCM_DEC,0x10128
+.equ BUILTIN_CRYPTO_AES256_GCM_ENC,0x10129
+.equ BUILTIN_CRYPTO_AES256_GCM_DEC,0x1012A
+.equ BUILTIN_CRYPTO_CHACHA_ENC,    0x1012B
+.equ BUILTIN_CRYPTO_CHACHA_DEC,    0x1012C
+.equ BUILTIN_CRYPTO_X25519_PUB,    0x1012D
+.equ BUILTIN_CRYPTO_X25519_SHARED, 0x1012E
+.equ BUILTIN_CRYPTO_ED25519_PUB,   0x1012F
+.equ BUILTIN_CRYPTO_ED25519_SIGN,  0x10130
+.equ BUILTIN_CRYPTO_ED25519_VERIFY,0x10131
+.equ BUILTIN_CRYPTO_P256_PUB,      0x10132
+.equ BUILTIN_CRYPTO_P256_SHARED,   0x10133
+.equ BUILTIN_GZIP_COMPRESS,        0x10134
+.equ BUILTIN_GZIP_DECOMPRESS,      0x10135
+.equ BUILTIN_GZIP_DEFLATE,         0x10136
+.equ BUILTIN_GZIP_INFLATE,         0x10137
+.equ BUILTIN_GZIP_CRC32,           0x10138
+.equ BUILTIN_NET_RESOLVE,          0x10139
+.equ BUILTIN_NET_RESOLVE6,         0x1013A
+.equ BUILTIN_NET_TCP_LISTEN6,      0x1013B
+.equ BUILTIN_NET_TCP_CONNECT6,     0x1013C
+.equ BUILTIN_NET_UDP_BIND6,        0x1013D
+.equ BUILTIN_NET_UDP_SENDTO6,      0x1013E
+.equ BUILTIN_NET_UDP_RECV6,        0x1013F
+.equ BUILTIN_TLS_CONNECT,          0x10140
+.equ BUILTIN_TLS_CONNECT_VER,      0x10141
+.equ BUILTIN_TLS_LISTEN,           0x10142
+.equ BUILTIN_TLS_LISTEN_VER,       0x10143
+.equ BUILTIN_TLS_ACCEPT,           0x10144
+.equ BUILTIN_TLS_SEND,             0x10145
+.equ BUILTIN_TLS_SEND_BYTES,       0x10146
+.equ BUILTIN_TLS_RECV,             0x10147
+.equ BUILTIN_TLS_RECV_BYTES,       0x10148
+.equ BUILTIN_TLS_VERSION,          0x10149
+.equ BUILTIN_TLS_CLOSE,            0x1014A
+.equ BUILTIN_TLS_DTLS_CONNECT,     0x1014B
+.equ BUILTIN_TLS_DTLS_LISTEN,      0x1014C
+.equ BUILTIN_TLS_DTLS_ACCEPT,      0x1014D
+.equ BUILTIN_TLS_WRAP_FD,          0x1014E
+.equ BUILTIN_PROD_LAST,            0x1014E

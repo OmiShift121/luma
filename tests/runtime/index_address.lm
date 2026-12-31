@@ -1,0 +1,11 @@
+// expect-error: index out of bounds (index 2, length 2)
+// expect-release: index out of bounds (index 2, length 2)
+function address(i: i64): i64 {
+    let indices: i32[2] = [1, 0];
+    let data: u8[4] = [0; 4];
+    unsafe { return addrOf(data[indices[i]]) - addrOf(data); }
+}
+
+function main() {
+    println(address(2));
+}

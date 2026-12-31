@@ -205,7 +205,7 @@ def split_args(s):
     return args
 
 
-def eval_const_expr(expr, consts):
+def eval_const_expr(expr, consts, *, condition=False):
     """Evaluate an integer assembly constant expression using known .equ values.
     Returns int or None if it contains unknown/label symbols."""
     s = expr.strip()
@@ -242,6 +242,12 @@ def eval_const_expr(expr, consts):
     # Disallow dots (labels)
     if "." in s2:
         return None
+    if condition:
+        # Macro flags and host constants are integers by this point. Bind !
+        # to the flag before comparisons and leave != untouched.
+        s2 = re.sub(r"!\s*(-?(?:0[xX][0-9a-fA-F]+|0o[0-7]+|0b[01]+|[0-9]+))\b",
+                    r"(\1 == 0)", s2)
+        s2 = s2.replace("&&", " and ").replace("||", " or ")
     try:
         val = eval(s2, {"__builtins__": None}, {})
         if isinstance(val, int):
@@ -297,6 +303,12 @@ class Preprocessor:
         def is_active():
             return all(c[0] for c in cond_stack)
 
+        def condition_holds(expr):
+            val = eval_const_expr(expr, self.consts, condition=True)
+            if val is None:
+                raise ValueError(f"{cur_file}:{i}: cannot evaluate assembly condition: {expr}")
+            return bool(val)
+
         while i < n:
             raw = lines[i]
             i += 1
@@ -313,8 +325,7 @@ class Preprocessor:
             m_elseif = re.match(r"^\.elseif\s+(.+)$", stripped)
             if m_if:
                 parent = is_active()
-                val = eval_const_expr(m_if.group(1), self.consts) if parent else 0
-                take = bool(parent and val)
+                take = parent and condition_holds(m_if.group(1))
                 cond_stack.append([take, take, parent])
                 continue
             if m_ifndef:
@@ -327,8 +338,7 @@ class Preprocessor:
                 if not top[2] or top[1]:
                     top[0] = False
                 else:
-                    val = eval_const_expr(m_elseif.group(1), self.consts)
-                    take = bool(val)
+                    take = condition_holds(m_elseif.group(1))
                     top[0] = take
                     if take:
                         top[1] = True
@@ -1361,8 +1371,10 @@ class Translator:
             if it[0] == "dir":
                 dl = it[1].split()[0].lower()
                 if dl in (".section", ".text"):
+                    # An extracted x86 template can switch to rodata between
+                    # inline bytes and the next host instruction. Returning
+                    # to text resumes at the old, possibly unaligned offset.
                     in_text = ("__text" in it[1]) or dl == ".text" or it[1].split()[1].startswith(".text")
-                    data_run = False
                 elif dl in (".byte", ".word", ".long", ".quad", ".ascii", ".asciz", ".space", ".fill", ".zero", ".double") and in_text:
                     data_run = True
             elif in_text and data_run and (it[0] == "insn" or (it[0] == "label" and not re.match(r"^\d+$", it[1]))):

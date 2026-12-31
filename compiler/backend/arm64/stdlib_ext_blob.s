@@ -2696,8 +2696,7 @@ _luma_a64_stdlib_ext_start:
     udiv x8, x20, x10               // sec
     msub x9, x8, x10, x20           // rem us
     cbz x26, .Lse_slp_lin
-    str x8, [sp, #0]
-    str w9, [sp, #8]
+    stp x8, x9, [sp]                // timeval: seconds, microseconds and zero padding
     mov x0, #0
     mov x1, #0
     mov x2, #0
@@ -2705,16 +2704,19 @@ _luma_a64_stdlib_ext_start:
     mov x4, sp
     mov x16, #93                    // Darwin select
     svc #0x80
-    add sp, sp, #32
-    b .Lse_sleep_done
+    b .Lse_slp_release
 .Lse_slp_lin:
     mov x10, #1000
     mul x9, x9, x10                 // ns
     stp x8, x9, [sp, #0]
+.Lse_slp_retry:
     mov x0, sp
-    mov x1, #0
+    mov x1, sp                      // replace the request with the remaining time
     mov x8, #101                    // Linux nanosleep
     svc #0
+    cmn x0, #4
+    b.eq .Lse_slp_retry             // -EINTR
+.Lse_slp_release:
     add sp, sp, #32
 .Lse_sleep_done:
     mov x0, #0

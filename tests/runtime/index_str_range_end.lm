@@ -1,0 +1,11 @@
+// expect-error: index out of bounds (index 9223372036854775807, length 8) at index_str_range_end.lm:4:
+// expect-release: index out of bounds (index 9223372036854775807, length 8) in function 'write'
+function write(out: u8[], off: i64, s: str) {
+    for (const i of 0..s.len()) { out[off + i] = s[i]; }
+}
+
+function main() {
+    // Computing the end first could report overflow before the first bad index.
+    let out: u8[8] = [0; 8];
+    write(out, i64.MAX, "12345678");
+}

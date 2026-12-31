@@ -2286,7 +2286,6 @@ cg_emit_par_slice_dc_wrapper:
     lea r10, [rip + cg_var_loc]
 .Lpfs_av:
     cmp r8d, r14d; jae .Lpfs_av_done
-    cmp r8d, CG_MAX_VARS; jae .Lpfs_av_done
     cmp r11d, 9; jae .Lpfs_spill
     movzx eax, byte ptr [rbx + r11]
     inc r11d
