@@ -8,6 +8,9 @@
 .ifndef HOST_WIN64
 .equ HOST_WIN64, 0
 .endif
+.ifndef HOST_ARM64
+.equ HOST_ARM64, 0
+.endif
 .if HOST_DARWIN
 .macro SEC_TEXT
     .section __TEXT,__text,regular,pure_instructions

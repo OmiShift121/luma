@@ -2217,7 +2217,9 @@ from pathlib import Path
 import struct, sys
 
 data = Path(sys.argv[1]).read_bytes()
-read = data.index(struct.pack("<II", 0xd2800070, 0xd4001001))  # read, svc #0x80
+sig_nc = struct.pack("<II", 0xd2803190, 0xd4001001)  # read_nocancel, svc #0x80
+sig_rd = struct.pack("<II", 0xd2800070, 0xd4001001)  # read, svc #0x80
+read = data.index(sig_nc) if sig_nc in data else data.index(sig_rd)
 def target(offset, condition):
     word, = struct.unpack_from("<I", data, offset)
     assert word & 0xff00001f == 0x54000000 | condition

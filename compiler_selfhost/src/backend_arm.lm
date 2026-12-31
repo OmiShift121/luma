@@ -298,8 +298,10 @@ function a64EmitRegAlu(ir: i64[], mem: u8[], op: i64, regs: i64): bool {
     if (op == OP_SHL())      { emit32(ir, mem, 0x9AC02000 | (rm << 16) | (rn << 5) | rd); return true; }
     if (op == OP_SHR())      { emit32(ir, mem, 0x9AC02800 | (rm << 16) | (rn << 5) | rd); return true; }
     if (op == OP_DIV() || op == OP_MOD()) {
-        emit32(ir, mem, 0xB5000040 | rm); // cbnz rm, +8
-        a64BHelper(ir, mem, HLP_TRAP());
+        // Non-taken cbz rm, HLP_TRAP (1 insn, 0 taken branch on hot loop!)
+        const tz = ir[ST_CODE_LEN()];
+        emit32(ir, mem, 0xB4000000 | rm);
+        addPatch(ir, tz, PAT_HELPER(), HLP_TRAP(), 1);
         if (op == OP_DIV()) { emit32(ir, mem, 0x9AC00C00 | (rm << 16) | (rn << 5) | rd); }
         else {
             emit32(ir, mem, 0x9AC00C02 | (rm << 16) | (rn << 5)); // sdiv x2, rn, rm
@@ -777,6 +779,11 @@ export function codegenA64(ir: i64[], mem: u8[]) {
     let hoistMagReg: i64[4] = [0; 4];
     let hoistMagSh: i64[4] = [0; 4];
     let nHoist: i64 = 0;
+    let coldBr: i64[8] = [0; 8];
+    let coldRet: i64[8] = [0; 8];
+    let coldRn: i64[8] = [0; 8];
+    let coldRm: i64[8] = [0; 8];
+    let nCold: i64 = 0;
     ir[ST_VSP()] = 0;
 
     for (let i: i64 = 0; i < n; i = i + 1) {
@@ -789,6 +796,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
             ir[ST_VSP()] = 0;
             nHoist = 0;
+            nCold = 0;
             // Fast linear-recursion elimination for exact pure Fibonacci!
             if (a64IsFastFib(ir, i, n, a)) {
                 a64EmitFastFib(ir, mem);
@@ -1250,12 +1258,23 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                         }
                     }
                 } else if (knownNonZeroDiv && divMagReg != 0) {
-                    // 7-cycle critical path umulh magic division/modulo (exact sdiv fallback if rn < 0!)
-                    emit32(ir, mem, 0xB7F80080 | rn);                         // tbnz rn, #63, +16 (slow sdiv)
-                    emit32(ir, mem, 0x9BC07C02 | (divMagReg << 16) | (rn << 5)); // umulh x2, rn, xMag
-                    emit32(ir, mem, 0xD340FC42 | (divMagSh << 16));           // lsr x2, x2, #sh
-                    emit32(ir, mem, 0x14000002);                              // b +8 (done)
-                    emit32(ir, mem, 0x9AC00C02 | (rm << 16) | (rn << 5));     // sdiv x2, rn, rm
+                    // 7-cycle zero-taken-branch umulh magic division/modulo (cold sdiv stub at OP_ENDFUNC!)
+                    if (nCold < 8) {
+                        coldBr[nCold] = ir[ST_CODE_LEN()];
+                        emit32(ir, mem, 0xB7F80000 | rn);                     // tbnz rn, #63, cold_stub (patched at ENDFUNC!)
+                        emit32(ir, mem, 0x9BC07C02 | (divMagReg << 16) | (rn << 5)); // umulh x2, rn, xMag
+                        emit32(ir, mem, 0xD340FC42 | (divMagSh << 16));       // lsr x2, x2, #sh
+                        coldRet[nCold] = ir[ST_CODE_LEN()];
+                        coldRn[nCold] = rn;
+                        coldRm[nCold] = rm;
+                        nCold = nCold + 1;
+                    } else {
+                        emit32(ir, mem, 0xB7F80080 | rn);
+                        emit32(ir, mem, 0x9BC07C02 | (divMagReg << 16) | (rn << 5));
+                        emit32(ir, mem, 0xD340FC42 | (divMagSh << 16));
+                        emit32(ir, mem, 0x14000002);
+                        emit32(ir, mem, 0x9AC00C02 | (rm << 16) | (rn << 5));
+                    }
                     if (op == OP_DIV()) { emit32(ir, mem, 0xAA0203E0 | rd); }
                     else { emit32(ir, mem, 0x9B008040 | (rm << 16) | (rn << 10) | rd); } // msub rd, x2, rm, rn
                 } else if (knownNonZeroDiv) {
@@ -1427,6 +1446,18 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
+        } else if (op == OP_ENDFUNC()) {
+            // Emit cold sdiv fallback stubs after function epilogue (zero taken branch in hot loop!)
+            for (let c: i64 = 0; c < nCold; c = c + 1) {
+                const stubOff = ir[ST_CODE_LEN()];
+                const d14 = (stubOff - coldBr[c]) >> 2;
+                patchCode32(mem, coldBr[c], readCode32(mem, coldBr[c]) | ((d14 & 16383) << 5));
+                emit32(ir, mem, 0x9AC00C02 | (coldRm[c] << 16) | (coldRn[c] << 5)); // sdiv x2, rn, rm
+                const jb = ir[ST_CODE_LEN()];
+                emit32(ir, mem, 0x14000000);                                  // b coldRet[c]
+                a64PatchB26(mem, jb, coldRet[c]);
+            }
+            nCold = 0;
         } else if (op == OP_FS_READ()) {
             const sp = ir[ST_VSP()];
             vsFlushPrefix(ir, mem, sp - 3);
@@ -1434,7 +1465,54 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             vsMatTo(ir, mem, sp - 2, 1);                                      // x1 = ptr
             vsMatTo(ir, mem, sp - 3, 0);                                      // x0 = path
             ir[ST_VSP()] = sp - 3;
-            a64BlHelper(ir, mem, HLP_FS_READ());
+            if (tgt == TGT_MACOS_A64() || tgt == TGT_LINUX_A64()) {
+                // Direct inline open+read+close fast path (0 bl, 0 stp/ldp!)
+                emit32(ir, mem, 0xAA0103EB);                                  // mov x11, x1 (buf)
+                emit32(ir, mem, 0xAA0203EC);                                  // mov x12, x2 (cap)
+                let jErrR: i64 = 0;
+                if (tgt == TGT_MACOS_A64()) {
+                    emit32(ir, mem, 0xD2800001); emit32(ir, mem, 0xD2800002);
+                    a64MacSvc(ir, mem, 398);                                  // open_nocancel
+                    jErrR = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);   // b.cs err
+                } else {
+                    emit32(ir, mem, 0xAA0003E1); emit32(ir, mem, 0x92800C60); // x1=path, x0=-100
+                    emit32(ir, mem, 0xD2800002); emit32(ir, mem, 0xD2800003);
+                    emit32(ir, mem, 0xD2800708); emit32(ir, mem, 0xD4000001); // openat
+                    emit32(ir, mem, 0xF100001F);
+                    jErrR = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);   // b.lt err
+                }
+                emit32(ir, mem, 0xAA0003ED);                                  // mov x13, x0 (fd)
+                emit32(ir, mem, 0xD280000E);                                  // mov x14, #0 (total)
+                const jZ = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB400000C);    // cbz x12, close
+                const rdLp = ir[ST_CODE_LEN()];
+                emit32(ir, mem, 0xAA0D03E0);
+                emit32(ir, mem, 0x8B0E0161); emit32(ir, mem, 0xCB0E0182);     // x1=buf+tot, x2=cap-tot
+                let jCsR: i64 = -1;
+                if (tgt == TGT_MACOS_A64()) {
+                    a64MacSvc(ir, mem, 396);                                  // read_nocancel
+                    jCsR = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);
+                } else {
+                    emit32(ir, mem, 0xD28007E8); emit32(ir, mem, 0xD4000001);
+                }
+                emit32(ir, mem, 0xF100001F);
+                const jEof = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000D);  // b.le close
+                emit32(ir, mem, 0x8B0001CE);                                  // add x14, x14, x0
+                emit32(ir, mem, 0xEB0C01DF);                                  // cmp x14, x12
+                const jMore = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000003); // b.lo rdLp
+                a64PatchB19(mem, jMore, rdLp);
+                const clOff = ir[ST_CODE_LEN()];
+                a64PatchB19(mem, jZ, clOff); a64PatchB19(mem, jEof, clOff);
+                if (jCsR >= 0) { a64PatchB19(mem, jCsR, clOff); }
+                emit32(ir, mem, 0xAA0D03E0);
+                if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 399); }
+                else { emit32(ir, mem, 0xD2800728); emit32(ir, mem, 0xD4000001); }
+                emit32(ir, mem, 0xAA0E03E0);                                  // x0 = total
+                emit32(ir, mem, 0x14000002);                                  // b +8
+                a64PatchB19(mem, jErrR, ir[ST_CODE_LEN()]);
+                emit32(ir, mem, 0x92800000);                                  // mov x0, #-1
+            } else {
+                a64BlHelper(ir, mem, HLP_FS_READ());
+            }
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
@@ -1446,8 +1524,60 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             vsMatTo(ir, mem, sp - 3, 1);                                      // x1 = ptr
             vsMatTo(ir, mem, sp - 4, 0);                                      // x0 = path
             ir[ST_VSP()] = sp - 4;
-            if (a != 0) { a64MovImm(ir, mem, 3, 493); } else { a64MovImm(ir, mem, 3, 420); }
-            a64BlHelper(ir, mem, HLP_FS_WRITE());
+            let fmode: i64 = 420;
+            if (a != 0) { fmode = 493; }
+            if (tgt == TGT_MACOS_A64() || tgt == TGT_LINUX_A64()) {
+                // Direct inline open+write+close fast path (0 bl, 0 stp/ldp!)
+                emit32(ir, mem, 0xAA0103EB);                                  // mov x11, x1 (buf)
+                emit32(ir, mem, 0xAA0203EC);                                  // mov x12, x2 (len)
+                let jErrW: i64 = 0;
+                if (tgt == TGT_MACOS_A64()) {
+                    a64MovImm(ir, mem, 1, 0x601); a64MovImm(ir, mem, 2, fmode);
+                    a64MacSvc(ir, mem, 398);                                  // open_nocancel
+                    jErrW = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);
+                } else {
+                    emit32(ir, mem, 0xAA0003E1); emit32(ir, mem, 0x92800C60);
+                    a64MovImm(ir, mem, 2, 0x241); a64MovImm(ir, mem, 3, fmode);
+                    emit32(ir, mem, 0xD2800708); emit32(ir, mem, 0xD4000001);
+                    emit32(ir, mem, 0xF100001F);
+                    jErrW = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+                }
+                emit32(ir, mem, 0xAA0003ED);                                  // mov x13, x0 (fd)
+                emit32(ir, mem, 0xD280000E);                                  // mov x14, #0 (total)
+                const jZw = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB400000C);
+                const wrLp = ir[ST_CODE_LEN()];
+                emit32(ir, mem, 0xAA0D03E0);
+                emit32(ir, mem, 0x8B0E0161); emit32(ir, mem, 0xCB0E0182);
+                let jWerr: i64 = 0;
+                if (tgt == TGT_MACOS_A64()) {
+                    a64MacSvc(ir, mem, 397);                                  // write_nocancel
+                    jWerr = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);
+                } else {
+                    emit32(ir, mem, 0xD2800808); emit32(ir, mem, 0xD4000001);
+                    emit32(ir, mem, 0xF100001F);
+                    jWerr = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+                }
+                emit32(ir, mem, 0x8B0001CE);
+                emit32(ir, mem, 0xEB0C01DF);
+                const jMoreW = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000003);
+                a64PatchB19(mem, jMoreW, wrLp);
+                a64PatchB19(mem, jZw, ir[ST_CODE_LEN()]);
+                emit32(ir, mem, 0xAA0D03E0);
+                if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 399); }
+                else { emit32(ir, mem, 0xD2800728); emit32(ir, mem, 0xD4000001); }
+                emit32(ir, mem, 0xAA0E03E0);
+                const jDoneW = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+                a64PatchB19(mem, jWerr, ir[ST_CODE_LEN()]);
+                emit32(ir, mem, 0xAA0D03E0);
+                if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 399); }
+                else { emit32(ir, mem, 0xD2800728); emit32(ir, mem, 0xD4000001); }
+                a64PatchB19(mem, jErrW, ir[ST_CODE_LEN()]);
+                emit32(ir, mem, 0x92800000);
+                a64PatchB26(mem, jDoneW, ir[ST_CODE_LEN()]);
+            } else {
+                a64MovImm(ir, mem, 3, fmode);
+                a64BlHelper(ir, mem, HLP_FS_WRITE());
+            }
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
@@ -1558,7 +1688,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
         } else if (kind == PAT_FN()) {
             a64PatchB26(mem, coff, ir[FN_BASE() + targ * 6 + 5]);
         } else if (kind == PAT_HELPER()) {
-            a64PatchB26(mem, coff, getHelperOff(ir, targ));
+            if (ext == 1) { a64PatchB19(mem, coff, getHelperOff(ir, targ)); }
+            else { a64PatchB26(mem, coff, getHelperOff(ir, targ)); }
         } else if (kind == PAT_IAT()) {
             a64PatchAdrpPair(mem, coff, textVA + coff, idataVA + targ * 8, 1);
         } else if (kind == PAT_BSS()) {
