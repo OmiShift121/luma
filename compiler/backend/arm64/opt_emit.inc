@@ -469,7 +469,12 @@ a64_scan_node:
 .Lasn_la_slice:
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
-    cmp eax, TY_SLICE_BASE; jb .Lasn_a
+    cmp eax, TY_SB; jb .Lasn_a
+    cmp eax, TY_SLICE_BASE; jae 1f
+    # Assigning through a borrowed parameter can call free/clone.
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+    jmp .Lasn_a
+1:
     cmp eax, TY_ARRAY_BASE; jae .Lasn_a
     inc edi; mov esi, r13d; call a64_add_weight # slice len var (sym + 1)!
 .Lasn_a:
@@ -914,6 +919,13 @@ a64_analyze_fn:
 .Laaf_ext:
     mov qword ptr [rip + a64_fn_has_ext], 1
 .Laaf_chk_drop:
+    # A generated clone on return also needs a saved link register.
+    movzx eax, byte ptr [r12 + FN_OFF_RET_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jae 1f
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+1:
     # Detect owned Vec/SB/Map/Set locals requiring drop in epilogue
     xor ebx, ebx
 .Laaf_dloop:
