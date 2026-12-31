@@ -1,6 +1,8 @@
 import * as fs from "fs";
 import { runDriverWithArenas } from "./entry/driver.lm";
 
+// The source bootstrap runs on Linux x86-64. make dist-compilers generates
+// a separate copy of this file for each host.
 export function hostDefaultTarget(): i64 {
     return 0;
 }

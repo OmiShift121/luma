@@ -4,10 +4,14 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.11.0 will default to [Edition 2027](../ai/parts/cli.md#project-editions)
+The 0.11.0 development compiler defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both
 compilers. The change leaves existing source and manifest files alone.
+
+On Linux x86-64 and ARM64 the full compiler now [retries a busy
+output](../../tests/cli/busy_output.py) when a previous process is
+still exiting. The compiler checks the output path again after each wait.
 
 The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops and vector sums, multi-target builds and native linking. [Built-in JSON and regex examples](../human/learn/builtins.md) show how to use the new modules alongside installed packages. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
 
@@ -136,7 +140,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.12)
+## 2. Status (v0.11.0 development)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -204,7 +208,7 @@ flowchart LR
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
-    U --> V["v0.11.0 Linux service"]
+    U --> V["v0.11.0 Edition 2027 and Linux services (in progress)"]
     V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 

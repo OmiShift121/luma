@@ -1,0 +1,145 @@
+# Building Luma with Luma
+
+Run these commands from the repository root on Linux x86-64.
+
+```sh
+make bootstrap
+./build/luma-selfhost -V
+./build/luma-selfhost build --release examples/scripts/hello.lm -o build/hello
+./build/hello
+```
+
+The first build uses the full compiler from `make` and needs Make, GNU
+binutils and Python 3. Later builds use `build/luma-selfhost` as their
+starting compiler. After editing the compiler sources, run `make bootstrap`
+again. The previous executable stays in place if verification fails.
+
+To start from an existing Luma executable, supply its path. This path also
+works in a clean checkout without building the assembly compiler.
+
+```sh
+make bootstrap BOOTSTRAP_SEED=/path/to/luma
+```
+
+The Linux x86-64 release of 0.10.12 predates `Vec.zeroed` and has a smaller
+parser arena. For that release, the bootstrap tool builds a temporary
+Linux x86-64 first stage using explicit vector initialization. That stage
+omits unused emitters and rejects several extensions the compiler sources
+do not need, including lambdas and generic specialization. Stages 2 and 3
+use the complete, unmodified sources. All temporary sources live
+in an isolated directory. To start over with the current full compiler,
+run `make bootstrap BOOTSTRAP_SEED=build/luma`.
+
+## What bootstrap checks
+
+1. The starting compiler builds stage 1 from the checkout.
+2. Stage 1 builds stage 2 with `--release`. Stage 2 builds stage 3 from
+   the same sources with the same flags.
+3. The tool compares stages 2 and 3 byte for byte, verifies the compiler
+   version and host, then builds and runs the hello example with stage 3.
+4. It installs stage 3 as `build/luma-selfhost` with an atomic rename.
+
+This checks that the compiler can reproduce itself. Language support and
+program behavior need separate tests. The full compiler in `build/luma`
+remains the default for ordinary projects, the formatter and the language
+server.
+
+## Current language coverage
+
+The Linux x86-64 bootstrap passes all 93 paired programs in `tests/run`
+in both debug and release. The default suite discovers every `.out`
+fixture. Use `make selfhost-parity` to run those checks separately.
+
+These tests cover generic records and functions, captured callbacks,
+vectors of records, optional values, results, maps, sets, JSON, regular
+expressions and socket operations. They exercise a subset of the language.
+For example, generic declarations and closures support at most three
+type parameters and three arguments respectively. Generic callback
+inference currently handles unary signatures of the form `(T) => U`.
+Passing the output checks does not establish equivalent diagnostics,
+memory usage or support on other targets.
+
+Relative imports accept paths with or without the `.lm` suffix. The loader
+keeps track of module boundaries so different files can use a private
+helper with the same name. Named function imports can use `as`.
+
+On Linux x86-64, the bootstrap handles high-bit `u64` literals, logical
+right shifts, unsigned comparisons and printing, integer saturation,
+decimal exponents and the math functions exercised by `math_full`.
+The bootstrap represents `f32` values as doubles internally. Code that
+depends on single-precision rounding or raw layout still needs the full
+compiler.
+
+The x86-64 backend implements ordered `f64` comparisons and handles NaN
+and signed zero. Explicit `unsafe` code can use `addrOf` on locals and
+supported indexed values and can read or write 8, 16, 32 or 64 bits.
+An address may point one element past a slice. Accessing the element
+itself still requires an in-range index. Narrow arrays with a different
+stride in the bootstrap and full compiler cannot expose raw addresses.
+
+On Linux and macOS x86-64, `StringBuilder` supports `append`, `appendInt`,
+`appendByte` and independent `toString()` snapshots. Template strings can
+include expressions and nested templates. ASCII case
+conversion preserves non-ASCII bytes. The runtime retains allocated
+snapshots, boxed values and converted strings for the process lifetime.
+
+Integer vectors support mutable parameters, including nested pushes that
+grow the backing buffer. Word-vector sums check each addition in source
+order. A reversed sum walks the buffer backward without a temporary copy.
+
+The standalone x86-64 compiler embeds selected runtime routines from
+`compiler/backend/x86_64` and the map and socket routines in
+`compiler_selfhost/src/backend/x86_64`. After changing those routines, regenerate
+`src/backend/x86_64/numeric_blob.lm` from the repository root with
+`python3 tools/selfhost_numeric.py` and Clang. The generator checks that
+the assembled code has no relocations. Normal bootstrap builds use the
+checked-in source and need no runtime code generator.
+
+## Testing and benchmarks
+
+- `make test` compares Linux x86-64 bootstraps from two starting compilers,
+  runs every paired example in debug and release modes, and checks
+  Linux ARM64 self-compilation when `qemu-aarch64` is installed.
+- `make selfhost-parity` runs every paired source and expected-output
+  fixture in `tests/run` on Linux x86-64. A failure lists the affected
+  programs and profiles.
+- `make dist-compilers` cross-compiles 12 host images using the full
+  compiler. A cross-build alone does not verify native self-compilation.
+- `make && make bootstrap && python3 bench/selfhost.py --rounds 40`
+  compares compiler check time, compiler build time and the execution
+  time of [the math benchmark](../bench/compare/math/math.lm).
+  Add `--sort` to also measure [sorting](../bench/compare/sort/sort.lm).
+  The sort program must pass its edge cases and verify the sorted output
+  and checksum before its timings count.
+  Add `--previous /path/to/older-selfhost` to measure a third compiler
+  that can build these sources. The runner checks the output of each
+  program, randomizes the order within each round and reports medians
+  after two warmups.
+
+On x86-64, `--release` keeps up to eight locals in registers in functions
+without calls and in functions that call others only at the end. The
+compiler saves live values before a call and can reuse the current frame
+for direct tail recursion. Small recursive procedures can pass locals
+directly in registers when argument moves preserve every input. Slice
+reads and writes still check bounds. Consecutive stores to a slice can
+share a single range check, and a later access can reuse a previous
+check until the index or length changes or control flow joins.
+
+The compiler can substitute a constant final argument when every caller
+agrees, the function leaves that argument unchanged and no code takes
+the function as a value. Division by a
+positive constant can use shifts or multiplication. Signed division rounds
+toward zero, including on negative inputs. The regression tests compare
+both build profiles with integer results computed independently in Python.
+
+In counted loops that halve positive even integers, the compiler can
+count trailing zero bits and perform several exact divisions with one
+shift. This requires a pure update of the same local on both paths and a
+separate counter. The signed loop guard runs before each bit scan.
+
+Release builds can reduce a word slice with SSE2 for an explicit wrapping
+sum or a bitwise XOR. The reduction reads two elements per iteration
+and handles an odd final element separately. Checked vector sums retain
+their original order. Comparisons of indexed words can use a memory
+operand after a bounds check. Recursive procedures with an immediate
+return guard can test that guard before saving registers for the call.

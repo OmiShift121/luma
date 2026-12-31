@@ -68,6 +68,16 @@ def test(compiler, runner, work):
     for call in CALLS:
         source.write_text(program(f"println({call});"))
         for target in ("linux-x86_64", "windows-arm64", "linux-arm32", "riscv64"):
+            if target == "linux-x86_64" and call.startswith(("net.tcpListen(", "net.tcpAccept(", "net.send(", "net.close(")):
+                compile_case(target, "check")
+                compile_case(target, "build")
+                continue
+            if target == "linux-x86_64" and call == "fs.readLine()":
+                compile_case(target, "build")
+                if host.startswith("linux-") and (host == target or shutil.which("qemu-x86_64")):
+                    prefix = [] if host == target else ["qemu-x86_64"]
+                    assert subprocess.check_output([*prefix, binary], input=b"hello\n", timeout=5) == b"hello\n"
+                continue
             for mode in ("check", "build"):
                 compile_case(target, mode, ("E0501", call.split("(")[0]))
 
@@ -229,19 +239,19 @@ function main() {
         assert (work / "stalled").read_bytes() == b""
 
     # A write-only stdin returns an error. Do not count errno as bytes read.
-    source.write_text(program("println(fs.readLine()); println(net.close(-1));"))
+    source.write_text(program('println(fs.readLine() ?? ""); println(net.close(-1));'))
     compile_case(native, "build")
     with (work / "write-only").open("wb") as sink:
         output = subprocess.check_output([*runner, binary], stdin=sink, timeout=5)
-    assert output.splitlines() == [b"0", b"-9"], output
+    assert output.splitlines() == [b"", b"-9"], output
 
-    # Selfhost counts bytes through LF. Exercise real I/O without opening a port.
+    # readLine returns the text without the line terminator. Exercise real I/O without opening a port.
     peer, child = socket.socketpair()
     with peer, child:
         fd = child.fileno()
-        source.write_text(program(f'''println(fs.readLine());
-    println(fs.readLine());
-    println(fs.readLine());
+        source.write_text(program(f'''println(fs.readLine() ?? "");
+    println(fs.readLine() ?? "");
+    println(fs.readLine() ?? "");
     const n = net.recvBytes({fd}, buf);
     println(net.sendBytes({fd}, buf, -1));
     println(net.sendBytes({fd}, buf, n));
@@ -256,7 +266,7 @@ function main() {
         peer.settimeout(3)
         with peer.makefile("rb") as stream:
             reply = stream.read()
-        if result.stdout != b"4\n2\n0\n0\n3\n2\n0\n" or reply != b"A\0Bok":
+        if result.stdout != b"abc\nxy\n\n0\n3\n2\n0\n" or reply != b"A\0Bok":
             raise AssertionError((result, reply))
 
 

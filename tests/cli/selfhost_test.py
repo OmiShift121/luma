@@ -40,6 +40,25 @@ def main():
         assert v == f"luma {version} ({host}, native self-hosted)", v
         print(f"[PASS] selfhost --version: {v}")
 
+        if host == "linux-x86_64":
+            import resource
+
+            # The three zero-filled arenas reserve 832 MiB. Catch a wrong
+            # Vec element stride even on hosts allowing huge overcommit.
+            def limit_address_space():
+                _, hard = resource.getrlimit(resource.RLIMIT_AS)
+                limit = 1536 * 1024 * 1024
+                if hard != resource.RLIM_INFINITY:
+                    limit = min(limit, hard)
+                resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+
+            sample = tdp / "arena.lm"
+            sample.write_text("function main() { println(42); }")
+            result = subprocess.run([selfhost, sample], cwd=tdp, capture_output=True,
+                                    timeout=15, preexec_fn=limit_address_space)
+            assert (result.returncode, result.stdout) == (0, b"42\n"), result
+            print("[PASS] direct execution within 1.5 GiB of virtual address space")
+
         # 2. Compute program: recursion (fib), nested loops (nest), primes, arithmetic, arrays, structs, bitwise
         prog_ok = r"""
 struct Pair {

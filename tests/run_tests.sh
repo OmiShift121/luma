@@ -59,6 +59,12 @@ else
     fail "CLI flag validation:$CLI_BAD"
 fi
 
+if python3 "$ROOT/tests/cli/busy_output.py" "$LUMA"; then
+    ok "A rebuild retries a briefly busy executable and preserves a running program"
+else
+    fail "Rebuilding a busy executable"
+fi
+
 # 3. Direct script mode (Python/Node style) — hello.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/hello.lm")"
 if echo "$OUT" | grep -q "Hello from Luma" && echo "$OUT" | grep -q "Answer = 42"; then
@@ -2797,35 +2803,40 @@ import sys
 
 def fmt(*args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
-    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=30, **kwargs)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=kwargs.pop("timeout", 5), **kwargs)
 
+# Exercise the real stdin boundary with sparse files. Avoid materializing
+# hundreds of MiB in Python or piping a full-size output back into the test.
 limit = 256 * 1024 * 1024
-source = b"//" + b"x" * (limit - 3)
-ok = fmt("--stdin", input=source)
-assert ok.returncode == 0 and ok.stdout == source + b"\n", (ok.returncode, ok.stderr)
-for data in (source + b"x", source + b"xy"):
-    oversized = fmt("--stdin", input=data)
-    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr, (len(data), oversized.returncode, oversized.stderr)
-
 path = Path(sys.argv[2]) / "fmt_expand.lm"
+for size in (limit - 1, limit, limit + 1):
+    with path.open("w+b") as stream:
+        stream.write(b"//")
+        stream.truncate(size)
+        stream.seek(0)
+        result = fmt("--stdin", stdin=stream, stdout=subprocess.DEVNULL, timeout=20)
+        if size < limit:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 1 and b"too large" in result.stderr
+
+source = b"//" + b"x" * (8 * 1024 * 1024)
 path.write_bytes(source)
+assert fmt("--stdin", input=source).stdout == source + b"\n"
 file_ok = fmt(path, "--stdout")
-assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n", (file_ok.returncode, file_ok.stderr)
-for data in (source, b"{\n" * 12000):
-    path.write_bytes(data)
-    rejected = fmt(path)
-    assert rejected.returncode == 1 and b"too large" in rejected.stderr, (len(data), rejected.returncode, rejected.stderr)
-    assert path.read_bytes() == data
-path.write_bytes(source[:-1])
-assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
+assert fmt(path).returncode == 0 and path.read_bytes() == source + b"\n"
 assert fmt("--check", path).returncode == 0
-subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=30)
+subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
 assert fmt(path.parent, "--check").returncode == 1
-original = b"{\n" * 14500
-path.write_bytes(original)
-expanded = fmt(path)
-assert expanded.returncode == 1 and b"too large" in expanded.stderr, (expanded.returncode, expanded.stderr)
-assert path.read_bytes() == original
+# Four spaces per nesting level. The first exceeds the 256 MiB
+# write-back limit and the second also exceeds the 384 MiB output buffer.
+for depth, error in ((12000, b"source too large"), (15000, b"output too large")):
+    original = b"{\n" * depth
+    path.write_bytes(original)
+    expanded = fmt(path, timeout=20)
+    assert expanded.returncode == 1 and error in expanded.stderr, expanded.stderr
+    assert path.read_bytes() == original
 with open("/dev/null", "wb") as unreadable:
     bad = fmt("--stdin", stdin=unreadable)
     assert bad.returncode == 1 and not bad.stdout and b"stdin" in bad.stderr
@@ -3644,6 +3655,21 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+if python3 tools/bootstrap.py --seed "$LUMA" --output "$TMP/verified" &&
+        python3 tools/bootstrap.py --seed "$BOOTSTRAP" --output "$TMP/rebuilt" &&
+        cmp "$TMP/verified" "$TMP/rebuilt" &&
+        python3 tests/cli/selfhost_release.py "$TMP/rebuilt"; then
+    ok "Linux x86-64 bootstrap converges from both seeds and passes debug and release tests"
+else
+    fail "Linux x86-64 compiler bootstrap or generated program mismatch"
+fi
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    if python3 tools/bootstrap.py --seed "$TMP/verified" --host linux-arm64 --output "$TMP/verified-arm64"; then
+        ok "Linux ARM64 compiler reproduces itself under QEMU"
+    else
+        fail "Linux ARM64 compiler bootstrap"
+    fi
+fi
 for suite in selfhost_builtins selfhost_limits; do
     if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
         ok "Bootstrap compiler: $suite"

@@ -1,6 +1,6 @@
 # Luma language reference
 
-This reference covers Luma 0.10.12.
+This reference covers the Luma 0.11.0 development compiler.
 
 ## Language basics
 - The full compiler accepts `luma file.lm 8080` or `luma run -- 8080`. The source path is `os.argStr(0)` and the first program argument is `os.argStr(1)`.
@@ -23,7 +23,7 @@ This reference covers Luma 0.10.12.
 - Linux (x86_64, ARM64), macOS (ARM64, x86_64) and Windows (x86_64, ARM64) support threads, channels, atomics and mutexes in `"sync"`; Linux x86_64 and ARM64 support nonblocking sockets with `epoll` in `"net"`.
 - `luma lsp` starts the editor language server over standard input and output.
 - Import local `.lm` files by path. In the full compiler, use `luma install --path DIR` to add an editable local dependency to a project. Use `luma install sqlite` or `luma install sqlite@0.1.0` for a catalog release. For another repository, use `luma install --git URL` with `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Restore pins with `luma install --locked`. Luma cannot read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
-- Unsupported in 0.10.12 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, public registry publishing and Xtensa targets.
+- Unsupported in 0.11.0 are `char`, binary literals, nested fixed arrays, returning fixed arrays, trait bounds, public registry publishing and Xtensa targets.
 
 ## Reference Parts
 - [skills.md](skills.md): rules for writing and debugging Luma.

@@ -377,6 +377,12 @@ luma_entry:
     jmp .Lcb_done
 
 .Lcb_direct:
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    .equ BUILD_ETXTBSY, 26
+    .equ BUILD_RETRY_NS, 10000000
+    mov ebx, 20
+.Lcb_attempt:
+.endif
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -410,6 +416,24 @@ luma_entry:
     mov rsi, qword ptr [rip + g_out_buf]
     mov rdx, qword ptr [rip + g_out_len]
     call write_entire_file
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    # Linux can keep the old executable busy briefly after a multicore run.
+    # Recheck the destination after each wait. Never unlink a running binary.
+    cmp rax, -BUILD_ETXTBSY
+    jne .Lcb_result
+    dec ebx
+    js .Lerr_write_out
+    push BUILD_RETRY_NS
+    push 0
+    mov rdi, rsp
+    xor esi, esi
+    mov eax, SYS_NANOSLEEP
+    syscall
+    add rsp, 16
+    call check_build_output
+    jmp .Lcb_attempt
+.Lcb_result:
+.endif
     test rax, rax
     js .Lerr_write_out
 
@@ -1805,9 +1829,9 @@ SEC_RODATA
 .Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
 .Lfmt_read_err: .asciz "error: could not read source file: "
 .Lfmt_write_err: .asciz "error: could not write formatted source: "
-.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 2 MiB): "
+.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 256 MiB): "
 .Lfmt_output_large: .asciz "error: formatted output too large for: "
-.Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 2 MiB)\n"
+.Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 256 MiB)\n"
 .Lfmt_stdin_err: .asciz "error: could not read stdin\n"
 .Lfmt_stdout_err: .asciz "error: could not write stdout\n"
 .Lcc_arg0:      .asciz "cc"
