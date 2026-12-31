@@ -3198,6 +3198,9 @@ for fname, emu, label in [
     if emu and subprocess.run(["which", emu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         continue
     pfx = ([emu, p] if emu else [p])
+    subprocess.run([sys.executable, "-B", os.path.join(root, "tests/cli/host_targets.py"),
+                    p, label, "--bootstrap", *(["--runner", emu] if emu else [])],
+                   check=True, timeout=90)
     rv = subprocess.run(pfx + ["--version"], capture_output=True, text=True)
     assert rv.returncode == 0 and label in rv.stdout
     rc = subprocess.run(pfx + ["check", bad], capture_output=True, text=True)
@@ -3269,11 +3272,26 @@ else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
 fi
 
+if python3 -B "$ROOT/tests/cli/selfhost_builtins.py" "$TMP/dist/luma-linux-x86_64"; then
+    ok "Bootstrap compiler rejects unimplemented I/O on the selected target"
+else
+    fail "Self-hosted target-specific I/O"
+fi
 if python3 -B "$ROOT/tests/cli/selfhost_limits.py" "$TMP/dist/luma-linux-x86_64"; then
     ok "Bootstrap compiler reports capacity errors without replacing output"
 else
     fail "Self-hosted compiler limits or batch recovery"
 fi
+SH_SLICE_ARGS=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    SH_SLICE_ARGS=(--qemu qemu-aarch64)
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$TMP/dist/luma-linux-x86_64" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Array lengths and forwarded slice arguments agree across compilers"
+else
+    fail "Bootstrap array length or slice argument checks"
+fi
+
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
 if python3 tools/run_examples.py --luma "$LUMA" >/dev/null 2>&1; then
     ok "All examples build and the runnable examples produce the expected output"

@@ -690,12 +690,76 @@ function pushSlicePair(ir: i64[], sb: i64) {
     }
 }
 
+// Windows ARM64 shares the emitter but lacks the POSIX I/O helpers and syscalls.
+function emitPosixA64Call(ir: i64[], op: i64, message: str, line: i64) {
+    const tgt = ir[ST_TARGET()];
+    if (tgt != TGT_LINUX_A64() && tgt != TGT_MACOS_A64()) {
+        reportErr(ir, "E0501", message, "target linux-arm64 or macos-arm64 with the self-hosted compiler", line);
+        return;
+    }
+    emitIR(ir, op, 0, 0);
+}
+
+// File and socket operations both pass a pointer and a byte count to the OS.
+// Only arrays and slice parameters have a length slot or a known capacity.
+function parseByteCall(ir: i64[], mem: u8[], op: i64, mode: i64) {
+    const line = peekLine(ir);
+    const errors = ir[ST_ERR_CNT()];
+    const file = op == OP_FS_READ() || op == OP_FS_WRITE();
+    const input = op == OP_FS_READ() || op == OP_NET_RECV_B();
+    const first = parseExpr(ir, mem);
+    if (file && first != TY_STR()) {
+        reportErr(ir, "E0401", "expected a file path", "pass a string as the first argument", line);
+    } else if (!file && !isIntTy(first)) {
+        reportErr(ir, "E0401", "expected a socket descriptor", "pass an integer as the first argument", line);
+    }
+    if (peekK(ir) != TK_COMMA() || peekNextK(ir) == TK_RPAREN()) {
+        reportErr(ir, "E0401", "expected a u8[] buffer", "pass a byte array or slice as the second argument", line);
+    } else {
+        adv(ir);
+        let spec = TY_U8() | 256;
+        if (!input) { spec = spec | 512; } // writing accepts readonly u8[]
+        parseSliceArg(ir, mem, spec);
+        if (!input) {
+            let valid = false;
+            if (peekK(ir) == TK_COMMA() && peekNextK(ir) != TK_RPAREN()) {
+                adv(ir);
+                valid = isIntTy(parseExpr(ir, mem));
+            }
+            if (!valid) {
+                reportErr(ir, "E0401", "expected an integer length", "pass the number of bytes to write", line);
+            }
+        }
+    }
+    if (peekK(ir) != TK_RPAREN()) {
+        if (ir[ST_ERR_CNT()] == errors) {
+            reportErr(ir, "E0401", "unexpected byte I/O argument", "check the number of arguments", line);
+        }
+        while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF()) { adv(ir); }
+    }
+    if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+    if (ir[ST_ERR_CNT()] != errors) { return; }
+    if (file) {
+        const tgt = ir[ST_TARGET()];
+        if (tgt == TGT_MBR() || (isTargetWin(tgt) && tgt != TGT_WIN_X64())) {
+            reportErr(ir, "E0501", "file I/O is unavailable on this target", "use the full compiler or target Linux, macOS or Windows x64", line);
+            return;
+        }
+        emitIR(ir, op, mode, 0);
+    } else if (input) {
+        emitPosixA64Call(ir, op, "net.recvBytes is unavailable on this target", line);
+    } else {
+        emitPosixA64Call(ir, op, "net.sendBytes is unavailable on this target", line);
+    }
+}
+
 function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
     const ln = peekLine(ir);
     const fnPos = peekPos(ir);
     const fnLen = peekLen(ir);
     adv(ir);
     if (peekK(ir) == TK_LPAREN()) { adv(ir); }
+    else { reportErr(ir, "E0002", "expected '('", "put the function arguments in parentheses", ln); }
 
     if (srcEqStr(mem, mp, ml, "os")) {
         if (srcEqStr(mem, fnPos, fnLen, "exit")) {
@@ -704,14 +768,17 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
             emitIR(ir, OP_OS_EXIT(), 0, 0);
             return TY_VOID();
         }
-        if (srcEqStr(mem, fnPos, fnLen, "argc")) {
+        const argc = srcEqStr(mem, fnPos, fnLen, "argc");
+        if (argc || srcEqStr(mem, fnPos, fnLen, "argStr")) {
+            if (!argc) { parseExpr(ir, mem); }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_OS_ARGC(), 0, 0);
-            return TY_INT();
-        }
-        if (srcEqStr(mem, fnPos, fnLen, "argStr")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            if (isTargetWin(ir[ST_TARGET()]) || ir[ST_TARGET()] == TGT_MBR()) {
+                reportErr(ir, "E0501", "command-line arguments are unavailable on this target", "use the full compiler or target Linux or macOS", ln);
+            }
+            if (argc) {
+                emitIR(ir, OP_OS_ARGC(), 0, 0);
+                return TY_INT();
+            }
             emitIR(ir, OP_OS_ARG_STR(), 0, 0);
             return TY_STR();
         }
@@ -719,34 +786,18 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
 
     if (srcEqStr(mem, mp, ml, "fs")) {
         if (srcEqStr(mem, fnPos, fnLen, "readBytes")) {
-            parseExpr(ir, mem); // path
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
-            const bsid = findSym(ir, mem, bp, bl);
-            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
-            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_FS_READ(), 0, 0);
+            parseByteCall(ir, mem, OP_FS_READ(), 0);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "writeBytes") || srcEqStr(mem, fnPos, fnLen, "writeExec")) {
             let mode: i64 = 0;
             if (srcEqStr(mem, fnPos, fnLen, "writeExec")) { mode = 1; }
-            parseExpr(ir, mem); // path
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
-            const bsid = findSym(ir, mem, bp, bl);
-            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
-            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            parseExpr(ir, mem); // writeLen
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_FS_WRITE(), mode, 0);
+            parseByteCall(ir, mem, OP_FS_WRITE(), mode);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "readLine")) {
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_FS_READ_LINE(), 0, 0);
+            emitPosixA64Call(ir, OP_FS_READ_LINE(), "fs.readLine is unavailable on this target", ln);
             return TY_INT();
         }
     }
@@ -757,37 +808,21 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
             if (peekK(ir) == TK_COMMA()) { adv(ir); }
             parseExpr(ir, mem); // port
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_LISTEN(), 0, 0);
+            emitPosixA64Call(ir, OP_NET_LISTEN(), "net.tcpListen is unavailable on this target", ln);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "tcpAccept")) {
             parseExpr(ir, mem); // srv_fd
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_ACCEPT(), 0, 0);
+            emitPosixA64Call(ir, OP_NET_ACCEPT(), "net.tcpAccept is unavailable on this target", ln);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "recvBytes")) {
-            parseExpr(ir, mem); // fd
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
-            const bsid = findSym(ir, mem, bp, bl);
-            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
-            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_RECV_B(), 0, 0);
+            parseByteCall(ir, mem, OP_NET_RECV_B(), 0);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "sendBytes")) {
-            parseExpr(ir, mem); // fd
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
-            const bsid = findSym(ir, mem, bp, bl);
-            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
-            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            parseExpr(ir, mem); // wlen
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_SEND_B(), 0, 0);
+            parseByteCall(ir, mem, OP_NET_SEND_B(), 0);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "send")) {
@@ -795,13 +830,13 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
             if (peekK(ir) == TK_COMMA()) { adv(ir); }
             parseExpr(ir, mem); // cstr
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_SEND(), 0, 0);
+            emitPosixA64Call(ir, OP_NET_SEND(), "net.send is unavailable on this target", ln);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "close")) {
             parseExpr(ir, mem); // fd
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_NET_CLOSE(), 0, 0);
+            emitPosixA64Call(ir, OP_NET_CLOSE(), "net.close is unavailable on this target", ln);
             return TY_INT();
         }
     }
