@@ -23850,6 +23850,12 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lcc_net_write_u64be
     cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lcc_net_eq_bytes
     cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lcc_fs_read_bytes
+    cmp ebx, BUILTIN_FS_OPEN_READ;    je .Lcc_stream_open
+    cmp ebx, BUILTIN_FS_OPEN_WRITE;   je .Lcc_stream_open
+    cmp ebx, BUILTIN_FS_OPEN_APPEND;  je .Lcc_stream_open
+    cmp ebx, BUILTIN_FS_READ;         je .Lcc_stream_io
+    cmp ebx, BUILTIN_FS_WRITE;        je .Lcc_stream_io
+    cmp ebx, BUILTIN_FS_CLOSE;        je .Lcc_stream_close
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lcc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lcc_fs_write_exec
     cmp ebx, BUILTIN_VEC_NEW;         je .Lcc_vec_new
@@ -25299,6 +25305,52 @@ cg_known_binding_len:
     mov rdi, qword ptr [rip + g_code_len]; sub rdi, 4
     mov esi, PATCH_RODATA; mov edx, r13d; xor ecx, ecx; call patch_add
     mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8; mov edi, 16; call emit_u8
+    jmp .Lce_ret
+
+# Persistent Linux file descriptors. Templates have only local branches;
+# copying them inline needs no relocation or runtime allocation.
+.Lcc_stream_open:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
+    mov r14d, 0x80000                       # O_RDONLY | O_CLOEXEC
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_READ; je 1f
+    mov r14d, 0x80241                       # O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_WRITE; je 1f
+    mov r14d, 0x80441                       # O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC
+1:  mov edi, 0xBE; call emit_u8; mov edi, r14d; call emit_u32 # mov esi, flags
+    lea rdi, [rip + .Lstream_open]; mov esi, .Lstream_open_end - .Lstream_open
+    call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_stream_close:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    lea rdi, [rip + .Lstream_close]; mov esi, .Lstream_close_end - .Lstream_close
+    call emit_bytes
+    jmp .Lce_ret
+
+.Lcc_stream_io:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push fd
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT] # named buffer
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x50; call emit_u8             # push offset
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr # count
+    mov edi, 0x50; call emit_u8             # push count
+    # Scalar argument calls can resize a Vec. Load its current storage only
+    # after those calls, so bounds and pointer describe the same live buffer.
+    mov rdi, r14; call .Lcc_push_u8buf      # push ptr, capacity
+    mov edi, 0x41; call emit_u8; mov edi, 0xB8; call emit_u8 # mov r8d, syscall (read=0/write=1)
+    xor edi, edi
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_READ; je 1f
+    mov edi, 1
+1:  call emit_u32
+    lea rdi, [rip + .Lstream_io]; mov esi, .Lstream_io_end - .Lstream_io
+    call emit_bytes
     jmp .Lce_ret
 
 .Lcc_fs_read_bytes:
@@ -34378,6 +34430,58 @@ win64_split_args:
     pop rbp
     ret
 .Lrt_str_split_end:
+
+# Inline stream templates (Linux x86_64). r8/r9/r10 are caller-saved;
+# syscall clobbers rcx/r11. Never retry close: Linux already releases the fd.
+.Lstream_open:
+    mov edx, 0644
+1:  mov eax, 2
+    syscall
+    cmp rax, -4                            # EINTR before opening
+    je 1b
+.Lstream_open_end:
+
+.Lstream_close:
+    mov rdi, rax
+    cmp rdi, 0x7fffffff
+    ja 1f
+    mov eax, 3
+    syscall
+    jmp 2f
+1:  mov rax, -9                            # EBADF
+2:
+.Lstream_close_end:
+
+# Stack: capacity, pointer, count, offset, fd. r8d=syscall number.
+.Lstream_io:
+    pop rdx
+    pop rsi
+    pop rax
+    pop r9
+    pop rdi
+    test rax, rax
+    js 3f
+    cmp r9, rdx                           # unsigned check also rejects negative offset
+    ja 3f
+    sub rdx, r9                           # avoid overflow in offset + count
+    cmp rax, rdx
+    ja 3f
+    test rax, rax
+    jz 4f                                 # empty range does no I/O
+    cmp rdi, 0x7fffffff
+    ja 5f
+    add rsi, r9
+    mov rdx, rax
+1:  mov eax, r8d
+    syscall
+    cmp rax, -4                            # EINTR: no bytes transferred
+    je 1b
+    jmp 4f
+3:  mov rax, -22                           # EINVAL, before touching buffer or fd
+    jmp 4f
+5:  mov rax, -9                            # EBADF
+4:
+.Lstream_io_end:
 
 # __rt_fs_read_line(rdi=&out_opt) -> rax=&out_opt (str?) on Linux x86_64
 # Uses a 4 KiB BSS stdin buffer (single read syscall per 4 KiB) + 255B fast stack buffer.

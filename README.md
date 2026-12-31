@@ -86,6 +86,16 @@ The [health checker](examples/healthcheck/) is a complete project. It checks rea
 `./build/luma run examples/healthcheck/src/main.lm -- --check --json examples/healthcheck/sample.conf`.
 Use `--` to pass an option that Luma also recognizes, such as `--release`.
 
+### Stream a large file
+
+For large binary files on Linux x86_64, use [streaming I/O](std/io/).
+Persistent file handles and buffered readers/writers reuse caller-provided
+storage. This example copies a file with a 16 KiB buffer:
+
+```sh
+./build/luma examples/scripts/stream_copy.lm input.bin output.bin
+```
+
 ## Reading Luma code
 
 This example sorts an array in place. The function takes a mutable slice, so the caller sees the changes. The loop starts at index 1 because the first element is already sorted.

@@ -3344,6 +3344,11 @@ else
     fail "Non-blocking epoll networking test failed"
 fi
 
+if timeout 120s python3 -B tests/fs/streams.py "$LUMA"; then
+    ok "Persistent streams, buffered I/O, partial writes and bounded file copies"
+else
+    fail "Persistent byte streams"
+fi
 if timeout 45s python3 tests/fs/stream_scope.py "$LUMA"; then
     ok "Stream loops reuse temporary strings and preserve earlier allocations"
 else

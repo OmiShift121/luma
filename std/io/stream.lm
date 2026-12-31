@@ -1,0 +1,120 @@
+// Bounded byte streams for Linux x86_64. Handles are borrowed: the caller
+// closes them. Keep one scratch buffer per Reader/Writer for its lifetime.
+import * as fs from "fs";
+
+export function writeAll(fd: i64, data: readonly u8[], count: i64): Result<i64, i64> {
+    if (count < 0 || count > data.len()) { return err(22); }
+    let done = 0;
+    while (done < count) {
+        const n = fs.write(fd, data, done, count - done);
+        if (n < 0) { return err(-n); }
+        if (n == 0) { return err(5); }
+        done += n;
+    }
+    return ok(done);
+}
+
+// ENODATA (61) means EOF arrived before count bytes. An error can leave
+// a prefix in data; neither this operation nor writeAll is transactional.
+export function readExact(fd: i64, data: u8[], count: i64): Result<i64, i64> {
+    if (count < 0 || count > data.len()) { return err(22); }
+    let done = 0;
+    while (done < count) {
+        const n = fs.read(fd, data, done, count - done);
+        if (n < 0) { return err(-n); }
+        if (n == 0) { return err(61); }
+        done += n;
+    }
+    return ok(done);
+}
+
+export function copy(input: i64, output: i64, buffer: u8[]): Result<i64, i64> {
+    if (buffer.len() == 0) { return err(22); }
+    let total = 0;
+    while (true) {
+        const n = fs.read(input, buffer, 0, buffer.len());
+        if (n < 0) { return err(-n); }
+        if (n == 0) { return ok(total); }
+        writeAll(output, buffer, n)?;
+        total += n;
+    }
+}
+
+export struct Reader {
+    fd: i64,
+    pos: i64,
+    end: i64,
+
+    // Returns one buffered chunk. A short read is not EOF; only ok(0),
+    // with a nonempty destination, indicates EOF.
+    function read(mut self, buffer: u8[], output: u8[]): Result<i64, i64> {
+        if (buffer.len() == 0 || self.pos < 0 || self.end < self.pos || self.end > buffer.len()) {
+            return err(22);
+        }
+        if (output.len() == 0) { return ok(0); }
+        if (self.pos == self.end) {
+            const n = fs.read(self.fd, buffer, 0, buffer.len());
+            if (n < 0) { return err(-n); }
+            self.pos = 0;
+            self.end = n;
+            if (n == 0) { return ok(0); }
+        }
+        let count = self.end - self.pos;
+        if (count > output.len()) { count = output.len(); }
+        for (const i of 0..count) { output[i] = buffer[self.pos + i]; }
+        self.pos += count;
+        return ok(count);
+    }
+}
+
+export function reader(fd: i64): Reader {
+    return Reader { fd: fd, pos: 0, end: 0 };
+}
+
+export struct Writer {
+    fd: i64,
+    used: i64,
+
+    // Drains the buffer, retaining only the unwritten suffix on failure.
+    // Call flush again after resolving a recoverable error such as EAGAIN.
+    function flush(mut self, buffer: u8[]): Result<i64, i64> {
+        if (buffer.len() == 0 || self.used < 0 || self.used > buffer.len()) { return err(22); }
+        let done = 0;
+        while (done < self.used) {
+            const n = fs.write(self.fd, buffer, done, self.used - done);
+            if (n <= 0) {
+                const left = self.used - done;
+                for (const i of 0..left) { buffer[i] = buffer[done + i]; }
+                self.used = left;
+                if (n == 0) { return err(5); }
+                return err(-n);
+            }
+            done += n;
+        }
+        self.used = 0;
+        return ok(done);
+    }
+
+    // Success means accepted into the buffer, not durable on disk. On
+    // failure a prefix may already be accepted: do not retry the whole input.
+    function write(mut self, buffer: u8[], data: readonly u8[]): Result<i64, i64> {
+        if (buffer.len() == 0 || self.used < 0 || self.used > buffer.len()) {
+            return err(22);
+        }
+        const count = data.len();
+        let done = 0;
+        while (done < count) {
+            if (self.used == buffer.len()) { self.flush(buffer)?; }
+            let n = buffer.len() - self.used;
+            if (n > count - done) { n = count - done; }
+            for (const i of 0..n) { buffer[self.used + i] = data[done + i]; }
+            self.used += n;
+            done += n;
+        }
+        return ok(done);
+    }
+}
+
+export function writer(fd: i64): Writer {
+    return Writer { fd: fd, used: 0 };
+}

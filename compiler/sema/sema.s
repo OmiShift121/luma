@@ -5682,6 +5682,12 @@ sema_cache_loop_len:
     mov ebx, eax                            # builtin id
     mov r13d, dword ptr [r12 + NODE_OFF_EXTRA] # argc
     mov r14, qword ptr [r12 + NODE_OFF_A]   # arg0
+    cmp ebx, BUILTIN_FS_OPEN_READ;  je .Lsbf_stream_open
+    cmp ebx, BUILTIN_FS_OPEN_WRITE; je .Lsbf_stream_open
+    cmp ebx, BUILTIN_FS_OPEN_APPEND;je .Lsbf_stream_open
+    cmp ebx, BUILTIN_FS_READ;       je .Lsbf_stream_io
+    cmp ebx, BUILTIN_FS_WRITE;      je .Lsbf_stream_io
+    cmp ebx, BUILTIN_FS_CLOSE;      je .Lsbf_stream_close
     cmp ebx, BUILTIN_MATH_SQRT;      je .Lsbm_unary
     cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
     cmp ebx, BUILTIN_MATH_FLOOR;     je .Lsbm_unary
@@ -6688,6 +6694,71 @@ sema_cache_loop_len:
     mov rdi, r14; mov esi, TY_STR; call sema_coerce
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d
+    jmp .Lse_ret
+
+# Persistent byte streams currently use Linux x86_64 syscalls.
+.Lsbf_stream_target:
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    je 1f
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_stream_title]
+    lea rcx, [rip + .Le_stream_cause]
+    lea r8, [rip + .Le_stream_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  ret
+
+.Lsbf_stream_open:
+    call .Lsbf_stream_target
+    jmp .Lsbj_i64_1str
+.Lsbf_stream_close:
+    call .Lsbf_stream_target
+    jmp .Lsbn_i64_1
+
+# fs.read/write(fd, buf, offset, count): i64. Reject non-identifier buffers
+# because the backend reads their pointer and length from variable slots.
+.Lsbf_stream_io:
+    call .Lsbf_stream_target
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
+    cmp r13d, 4; jne .Lse_arity_err_bi
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsbn_tyerr
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je .Lsbf_stream_bounds
+    cmp ecx, TY_SLICE_BASE + TY_U8; jne 1f
+    cmp ebx, BUILTIN_FS_WRITE; je .Lsbf_stream_bounds
+    jmp .Lsbn_tyerr
+1:  cmp ecx, TY_ARRAY_BASE + TY_U8; je 2f
+    cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
+2:  cmp ebx, BUILTIN_FS_WRITE; je .Lsbf_stream_bounds
+    mov eax, dword ptr [rax + NODE_OFF_TOK]
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]; mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call find_var
+    cmp rax, -1; je .Lsbn_tyerr
+    shl rax, VAR_SHIFT; add rax, qword ptr [rip + g_vars]
+    test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT; jnz .Lsbf_stream_bounds
+    mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]; inc r9
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_immut_code]; lea rdx, [rip + .Le_immut_title]
+    lea rcx, [rip + .Le_immut_cause]; lea r8, [rip + .Le_immut_help]
+    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+.Lsbf_stream_bounds:
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    mov esi, TY_I64; call sema_coerce
+    cmp eax, -1; je .Lsbn_tyerr
+    mov eax, TY_I64
     jmp .Lse_ret
 
 # fs.readBytes(path: str, buf: u8[]): i64
@@ -11825,6 +11896,12 @@ SEC_RELRO
     .quad .Lbi_sync_cf;      .long BUILTIN_SYNC_CHAN_FREE,   0
     .quad 0, 0
 .Lbi_fs_tab:
+    .quad .Lbi_fs_open_read;   .long BUILTIN_FS_OPEN_READ,   0
+    .quad .Lbi_fs_open_write;  .long BUILTIN_FS_OPEN_WRITE,  0
+    .quad .Lbi_fs_open_append; .long BUILTIN_FS_OPEN_APPEND, 0
+    .quad .Lbi_fs_read;        .long BUILTIN_FS_READ,        0
+    .quad .Lbi_fs_write;       .long BUILTIN_FS_WRITE,       0
+    .quad .Lbi_net_cl;         .long BUILTIN_FS_CLOSE,       0
     .quad .Lbi_fs_rf;        .long BUILTIN_FS_READ_FILE,   0
     .quad .Lbi_fs_wf;        .long BUILTIN_FS_WRITE_FILE,  0
     .quad .Lbi_fs_rb;        .long BUILTIN_FS_READ_BYTES,  0
@@ -12248,6 +12325,14 @@ SEC_RODATA
 .Le_try_mix_cause:   .asciz "all '?' expressions inside a single 'try' block must have the same error type E"
 .Lbi_fs_rf:          .asciz "readFile"
 .Lbi_fs_rb:          .asciz "readBytes"
+.Lbi_fs_open_read:   .asciz "openRead"
+.Lbi_fs_open_write:  .asciz "openWrite"
+.Lbi_fs_open_append: .asciz "openAppend"
+.Lbi_fs_read:        .asciz "read"
+.Lbi_fs_write:       .asciz "write"
+.Le_stream_title:   .asciz "persistent file streams are unavailable on this target"
+.Le_stream_cause:   .asciz "fs.openRead/openWrite/openAppend/read/write/close currently require Linux x86_64"
+.Le_stream_help:    .asciz "build with --target x86_64"
 .Lbi_fs_wb:          .asciz "writeBytes"
 .Lbi_fs_we:          .asciz "writeExec"
 .Lbi_fs_wf:          .asciz "writeFile"

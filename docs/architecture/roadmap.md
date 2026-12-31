@@ -26,6 +26,11 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 
 ### Remaining work
 
+Linux x86_64 now has [persistent file streams and buffered byte I/O](../../std/io/).
+Tests cover short reads, partial writes, flush retries and bounded-memory
+file copies. Porting the stream primitives to other desktop targets and
+publishing the source helpers as an installable package remain future work.
+
 Use the [development checklist](../../TODO.md) for project tasks, dependencies and acceptance tests. It separates the Linux service, Discord client, Linux kernel integration and standalone OS work.
 
 | Area | Next acceptance check |

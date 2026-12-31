@@ -1,0 +1,155 @@
+import * as fs from "fs";
+import { reader, writer, readExact, writeAll, copy } from "../../std/io/stream.lm";
+
+function value(result: Result<i64, i64>): i64 {
+    switch (result) {
+        case ok(n): { return n; }
+        case err(code): { println(code); panic("unexpected stream error"); }
+    }
+}
+
+function error(result: Result<i64, i64>, expected: i64) {
+    switch (result) {
+        case ok(n): { panic("expected stream error"); }
+        case err(code): { assert(code == expected); }
+    }
+}
+
+function readSlice(fd: i64, data: u8[]): i64 {
+    return fs.read(fd, data, 1, 3);
+}
+
+function writeSlice(fd: i64, data: readonly u8[]): i64 {
+    return fs.write(fd, data, 1, 3);
+}
+
+function grow(mut data: Vec<u8>): i64 {
+    for (const i of 0..8192) { data.push(42); }
+    return 1;
+}
+
+function main() {
+    const data: u8[5] = [255, 65, 0, 66, 10];
+    const out = fs.openWrite("raw");
+    assert(out >= 0);
+    assert(writeSlice(out, data) == 3);
+    assert(fs.write(out, data, 4, 1) == 1);
+    assert(fs.close(out) == 0);
+    assert(fs.close(out) == -9);
+    assert(fs.close(4294967296) == -9);
+    assert(fs.openRead("missing") == -2);
+
+    const input = fs.openRead("raw");
+    let bytes: u8[6] = [99; 6];
+    assert(readSlice(input, bytes) == 3);
+    assert(bytes[0] == 99 && bytes[1] == 65 && bytes[2] == 0 && bytes[3] == 66 && bytes[4] == 99);
+    assert(fs.read(input, bytes, 4, 2) == 1);
+    assert(bytes[4] == 10 && bytes[5] == 99);
+    assert(fs.read(input, bytes, 0, 6) == 0);
+    assert(fs.read(input, bytes, 0, 6) == 0);
+    assert(fs.write(input, data, 0, 1) == -9);
+    assert(fs.read(input, bytes, -1, 1) == -22);
+    assert(fs.read(input, bytes, 0, -1) == -22);
+    assert(fs.read(input, bytes, 5, 2) == -22);
+    assert(fs.write(input, data, 4, 2) == -22);
+    assert(fs.read(input, bytes, i64.MAX, 1) == -22);
+    assert(fs.read(input, bytes, 1, i64.MAX) == -22);
+    assert(fs.read(input, bytes, 6, 0) == 0);
+    assert(fs.write(-1, data, 5, 0) == 0);
+    assert(fs.read(4294967296, bytes, 0, 1) == -9);
+    assert(fs.close(input) == 0);
+    assert(fs.read(input, bytes, 0, 1) == -9);
+    const dir = fs.openRead(".");
+    assert(dir >= 0);
+    assert(fs.read(dir, bytes, 0, bytes.len()) == -21);
+    assert(fs.close(dir) == 0);
+
+    const appended = fs.openAppend("raw");
+    assert(appended >= 0);
+    assert(fs.write(appended, data, 0, 1) == 1);
+    assert(fs.close(appended) == 0);
+    const newAppend = fs.openAppend("append");
+    assert(newAppend >= 0);
+    assert(fs.write(newAppend, data, 0, 5) == 5);
+    assert(fs.close(newAppend) == 0);
+
+    const truncated = fs.openWrite("truncate");
+    assert(truncated >= 0);
+    assert(fs.write(truncated, data, 0, 5) == 5);
+    assert(fs.close(truncated) == 0);
+    const empty = fs.openWrite("truncate");
+    assert(empty >= 0);
+    assert(fs.close(empty) == 0);
+
+    const fd = fs.openRead("raw");
+    let r = reader(fd);
+    let scratch: u8[3] = [0; 3];
+    let chunk: u8[2] = [0; 2];
+    assert(value(r.read(scratch, chunk)) == 2);
+    assert(chunk[0] == 65 && chunk[1] == 0);
+    assert(value(r.read(scratch, chunk)) == 1 && chunk[0] == 66);
+    assert(value(r.read(scratch, chunk)) == 2 && chunk[0] == 10 && chunk[1] == 255);
+    assert(value(r.read(scratch, chunk)) == 0);
+    assert(value(r.read(scratch, chunk)) == 0);
+    assert(fs.close(fd) == 0);
+    error(r.read(scratch, chunk), 9);
+
+    const dest = fs.openWrite("buffered");
+    let w = writer(dest);
+    assert(value(w.write(scratch, data)) == 5);
+    assert(w.used == 2);
+    assert(value(w.write(scratch, data)) == 5);
+    assert(w.used == 1);
+    assert(value(w.flush(scratch)) == 1);
+    assert(w.used == 0 && value(w.flush(scratch)) == 0);
+    assert(fs.close(dest) == 0);
+
+    const exact = fs.openRead("buffered");
+    assert(value(readExact(exact, bytes, 6)) == 6);
+    assert(bytes[0] == 255 && bytes[2] == 0 && bytes[5] == 255);
+    error(readExact(exact, bytes, 6), 61);
+    error(readExact(exact, bytes, -1), 22);
+    error(writeAll(-1, data, 6), 22);
+    assert(value(writeAll(-1, data, 0)) == 0);
+    assert(fs.close(exact) == 0);
+
+    let vector = Vec<u8>.new();
+    let noBuffer = Vec<u8>.new();
+    error(copy(-1, -1, noBuffer), 22);
+    error(r.read(noBuffer, chunk), 22);
+    error(w.flush(noBuffer), 22);
+    error(w.write(noBuffer, data), 22);
+    assert(fs.read(-1, noBuffer, 0, 0) == 0);
+    for (const i of 0..5) { vector.push(0); }
+    const vectorFd = fs.openRead("raw");
+    assert(fs.read(vectorFd, vector, 0, 5) == 5);
+    assert(vector[0] == 65 && vector[1] == 0 && vector[4] == 255);
+    assert(fs.close(vectorFd) == 0);
+    const vectorOut = fs.openWrite("vector");
+    assert(fs.write(vectorOut, vector, 0, 5) == 5);
+    assert(fs.close(vectorOut) == 0);
+
+    // Evaluate scalar arguments before borrowing the vector's storage:
+    // grow can reallocate it while evaluating the requested byte count.
+    let growing = Vec<u8>.new();
+    growing.push(99);
+    const growingFd = fs.openRead("raw");
+    assert(fs.read(growingFd, growing, 0, grow(growing)) == 1);
+    assert(growing[0] == 65);
+    assert(fs.close(growingFd) == 0);
+    const growingOut = fs.openWrite("grown");
+    assert(fs.write(growingOut, growing, 0, grow(growing)) == 1);
+    assert(fs.close(growingOut) == 0);
+
+    const full = fs.openWrite("/dev/full");
+    assert(full >= 0);
+    let fullWriter = writer(full);
+    assert(value(fullWriter.write(bytes, data)) == 5);
+    error(fullWriter.flush(bytes), 28);
+    assert(fullWriter.used == 5 && bytes[0] == 255 && bytes[2] == 0 && bytes[4] == 10);
+    error(fullWriter.flush(bytes), 28);
+    assert(fullWriter.used == 5);
+    error(writeAll(full, data, 5), 28);
+    assert(fs.close(full) == 0);
+    println("streams ok");
+}

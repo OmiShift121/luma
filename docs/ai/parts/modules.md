@@ -248,6 +248,22 @@ updates. Always check the read result. Separate calls to `fs.fileSize` and
 
 ## File I/O on x86_64
 
+For incremental binary I/O on Linux x86_64, use persistent handles:
+`fs.openRead(path)`, `fs.openWrite(path)` (create/truncate),
+`fs.openAppend(path)`, `fs.read(fd, buf, offset, count)`,
+`fs.write(fd, buf, offset, count)` and `fs.close(fd)`. These return a
+nonnegative handle/count or negative errno. Read/write advance the file
+position; `offset` indexes the byte buffer. Reads need mutable storage.
+Invalid ranges return `-22`, and valid empty ranges perform no I/O.
+Close each handle once, including on error paths.
+
+The [streaming module](../../../std/io/README.md) supplies buffered
+`Reader`/`Writer` helpers, `readExact`, `writeAll` and `copy`, using
+caller-owned buffers and `Result` errors. Import its source by relative
+path. The [copy example](../../../examples/scripts/stream_copy.lm) moves
+large files with 16 KiB of reusable storage. This first implementation
+requires the full compiler and the Linux x86_64 target.
+
 `readFile` accepts regular files up to 65,280 bytes. Text uses Luma's
 NUL-terminated string representation. For larger files or embedded zero bytes,
 pass a pre-sized `Vec<u8>` or mutable byte array to `readBytes` and check

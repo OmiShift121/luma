@@ -1,0 +1,32 @@
+// Copy a file with 16 KiB of reusable storage. Source and destination must
+// refer to different files: openWrite truncates an existing destination.
+import * as fs from "fs";
+import * as os from "os";
+import { copy } from "../../std/io/stream.lm";
+
+function main() {
+    if (os.argc() != 3) {
+        println("usage: luma stream_copy.lm SOURCE DESTINATION");
+        os.exit(2);
+    }
+    const input = fs.openRead(os.argStr(1));
+    if (input < 0) { println(`open source failed: ${-input}`); os.exit(1); }
+    const output = fs.openWrite(os.argStr(2));
+    if (output < 0) {
+        fs.close(input);
+        println(`open destination failed: ${-output}`);
+        os.exit(1);
+    }
+    let buffer: u8[16384] = [0; 16384];
+    const result = copy(input, output, buffer);
+    // Close both handles on success and failure, before reporting results.
+    const outClosed = fs.close(output);
+    const inClosed = fs.close(input);
+    switch (result) {
+        case err(code): { println(`copy failed: ${code}`); os.exit(1); }
+        case ok(bytes): {
+            if (outClosed < 0 || inClosed < 0) { println("close failed"); os.exit(1); }
+            println(`copied ${bytes} bytes`);
+        }
+    }
+}
