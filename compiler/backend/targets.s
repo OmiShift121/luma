@@ -224,7 +224,6 @@ backend_emit_for_target:
     call x86_64_codegen
     test rax, rax
     jnz .Lbe_err
-    call arena_release_after_codegen
     call pe32plus_win64_emit
     ret
 
@@ -232,7 +231,6 @@ backend_emit_for_target:
     call arm64_codegen
     test rax, rax
     jnz .Lbe_err
-    call arena_release_after_codegen
     call pe32plus_win64_emit
     ret
 

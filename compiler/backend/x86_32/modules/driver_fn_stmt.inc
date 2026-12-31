@@ -344,14 +344,16 @@ x32_mark_strings:
     mov rsi, qword ptr [rip + x32_cur_fn_idx]
     mov rdx, qword ptr [rip + x32_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, 2; mov esi, PATCH_BSS; xor edx, edx; call x32_emit_mov_abs
     mov edi, 0x72FF; call x32_u16; mov edi, 8; call x32_u8
     mov edi, 0x72FF; call x32_u16; mov edi, 4; call x32_u8
     mov edi, 0x32FF; call x32_u16
     add qword ptr [rip + x32_marks], 12
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 x32_end_strings:
     test edi, edi; jz 1f

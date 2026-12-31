@@ -213,7 +213,7 @@ rv_mark_loop:
     mov rsi, qword ptr [rip + rv_cur_fn_idx]
     mov rdx, qword ptr [rip + rv_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call rv_emit_adr
     RV64_ADDI RV_SP, RV_SP, -32
     RV64_LD RV_T1, RV_T0, 0
@@ -228,7 +228,9 @@ rv_mark_loop:
     lea rdi, [rip + rv_scope_locals]; mov esi, RV_SCOPE_VARS; call mem_zero
     mov qword ptr [rip + rv_scope_active], 1
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # Pass the address of an owning descriptor in a3, or zero if its storage
 # belongs to this iteration. Calls into other frames use the address check

@@ -60,6 +60,7 @@ opt_inl_bad:     .quad 0
 opt_inl_nparams: .quad 0
 opt_inl_fn:      .quad 0
 opt_inl_changed: .quad 0
+opt_inl_loop_depth: .quad 0
 
 SEC_TEXT
 
@@ -2615,15 +2616,15 @@ opt_inline_walk:
     cmp eax, NODE_UNARY;        je .Liw_a
     cmp eax, NODE_CAST;         je .Liw_a
     cmp eax, NODE_BINARY;       je .Liw_ab
-    cmp eax, NODE_WHILE;        je .Liw_ab
+    cmp eax, NODE_WHILE;        je .Liw_while
     cmp eax, NODE_INDEX_ASSIGN; je .Liw_ab
     cmp eax, NODE_COALESCE;     je .Liw_ab
     cmp eax, NODE_TRY;          je .Liw_ab
     cmp eax, NODE_FIELD_ASSIGN; je .Liw_ab
     cmp eax, NODE_IF;           je .Liw_abc
-    cmp eax, NODE_FOR_RANGE;    je .Liw_abc
-    cmp eax, NODE_FOR;          je .Liw_abcd
-    cmp eax, NODE_FOR_EACH;     je .Liw_c
+    cmp eax, NODE_FOR_RANGE;    je .Liw_for_range
+    cmp eax, NODE_FOR;          je .Liw_for
+    cmp eax, NODE_FOR_EACH;     je .Liw_for_each
     cmp eax, NODE_METHOD;       je .Liw_method
     cmp eax, NODE_CALL_IND;     je .Liw_method
     cmp eax, NODE_SWITCH;       je .Liw_switch
@@ -2651,6 +2652,32 @@ opt_inline_walk:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call opt_inline_walk
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call opt_inline_walk
+    jmp .Liw_ret
+.Liw_while:
+    inc qword ptr [rip + opt_inl_loop_depth]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call opt_inline_walk
+    dec qword ptr [rip + opt_inl_loop_depth]
+    jmp .Liw_ret
+.Liw_for_range:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call opt_inline_walk
+    inc qword ptr [rip + opt_inl_loop_depth]
+    mov rdi, qword ptr [r12 + NODE_OFF_C]; call opt_inline_walk
+    dec qword ptr [rip + opt_inl_loop_depth]
+    jmp .Liw_ret
+.Liw_for:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
+    inc qword ptr [rip + opt_inl_loop_depth]
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call opt_inline_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_C]; call opt_inline_walk
+    mov rdi, qword ptr [r12 + NODE_OFF_D]; call opt_inline_walk
+    dec qword ptr [rip + opt_inl_loop_depth]
+    jmp .Liw_ret
+.Liw_for_each:
+    inc qword ptr [rip + opt_inl_loop_depth]
+    mov rdi, qword ptr [r12 + NODE_OFF_C]; call opt_inline_walk
+    dec qword ptr [rip + opt_inl_loop_depth]
     jmp .Liw_ret
 .Liw_abcd:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
@@ -2687,7 +2714,10 @@ opt_inline_walk:
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 1b
-2:  # Check if callee is an eligible single-expression leaf function
+2:  # Only inline inside loops (preserves exact callee names in top-level traps & keeps hot loops fast)
+    cmp qword ptr [rip + opt_inl_loop_depth], 0
+    je .Liw_ret
+    # Check if callee is an eligible single-expression leaf function
     movsxd r13, dword ptr [r12 + NODE_OFF_SYM]
     cmp r13, 0; jl .Liw_ret
     cmp r13, OPT_MAX_FNS; jae .Liw_ret
@@ -2885,6 +2915,7 @@ opt_inline_leaf_calls:
     jnz .Loil_fn_next
     mov qword ptr [rip + opt_cur_fn], r12
     mov qword ptr [rip + opt_inl_changed], 0
+    mov qword ptr [rip + opt_inl_loop_depth], 0
     mov eax, dword ptr [r13 + FN_OFF_NODE]
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]

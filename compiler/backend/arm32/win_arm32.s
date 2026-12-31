@@ -800,7 +800,7 @@ wa32_mark_strings:
     mov rsi, qword ptr [rip + wa32_cur_fn_idx]
     mov rdx, qword ptr [rip + wa32_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     # Reserve a zero-initialized first block in .data. Even a zero-trip
     # loop needs no VirtualAlloc call. Existing allocations remain intact.
     mov edi, 3; mov esi, PATCH_BSS; xor edx, edx; call wa32_mov_abs
@@ -814,7 +814,9 @@ wa32_mark_strings:
     mov edi, 0xE92D; mov esi, 0x000F; call wa32_t2  # push.w {r0-r3}
     add qword ptr [rip + wa32_mark_bytes], 16
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # Continue and normal fall-through share cleanup before the next iteration.
 wa32_next_iteration:
