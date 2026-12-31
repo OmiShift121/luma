@@ -103,27 +103,27 @@ export function ST_VEC_SLOT0(): i64  { return 82; } // 82..95 (up to 14 Vecs per
 export function initArenaLayout(ir: i64[], isLarge: i64) {
     ir[60] = isLarge;
     if (isLarge != 0) {
-        ir[61] = 8388608;  // MEM_RO (8 MB code/src, 2 MB rodata -> 10 MB mem)
-        ir[62] = 8388500;  // SRC_MAX
-        ir[63] = 8388500;  // CODE_MAX
-        ir[64] = 2097100;  // RO_MAX
-        ir[65] = 2000128;  // FN_BASE (TOK 96..2000096 = 500K tokens)
-        ir[66] = 2024704;  // SYM_BASE (4096 fns * 6 = 24576)
-        ir[67] = 2090240;  // STRUCT_BASE (8192 syms * 8 = 65536)
-        ir[68] = 2092288;  // FIELD_BASE (512 structs * 4 = 2048)
-        ir[69] = 2100480;  // PAT_BASE (2048 fields * 4 = 8192)
-        ir[70] = 2700480;  // LBL_BASE (150000 patches * 4 = 600000)
-        ir[71] = 2831552;  // IR_BASE (65536 labels + 65536 lblVsp = 131072)
-        ir[72] = 4182000;  // VS_BASE (450000 IR * 3 = 1350000 -> 4181552)
-        ir[73] = 4190208;  // HS_BASE (4096 VS slots * 2 = 8192)
-        ir[74] = 500000;   // TOK_MAX
-        ir[75] = 4096;     // FN_MAX
-        ir[76] = 8188;     // SYM_MAX (4 spare slots before STRUCT_BASE)
-        ir[77] = 512;      // STRUCT_MAX
-        ir[78] = 2048;     // FIELD_MAX
-        ir[79] = 150000;   // PAT_MAX
-        ir[80] = 65536;    // LBL_MAX
-        ir[81] = 450000;   // IR_MAX
+        ir[61] = 134217728; // MEM_RO (128 MiB code/src, 32 MiB rodata -> 160 MiB mem)
+        ir[62] = 134217000; // SRC_MAX
+        ir[63] = 134217000; // CODE_MAX
+        ir[64] = 33554000;  // RO_MAX
+        ir[65] = 32000128;  // FN_BASE (TOK 96..32000096 = 8M tokens)
+        ir[66] = 32393472;  // SYM_BASE (65536 fns * 6 = 393216)
+        ir[67] = 33442176;  // STRUCT_BASE (131072 syms * 8 = 1048576)
+        ir[68] = 33475072;  // FIELD_BASE (8192 structs * 4 = 32768)
+        ir[69] = 33606272;  // PAT_BASE (32768 fields * 4 = 131072)
+        ir[70] = 41606400;  // LBL_BASE (2000000 patches * 4 = 8000000)
+        ir[71] = 42655104;  // IR_BASE (524288 labels + 524288 lblVsp = 1048576)
+        ir[72] = 66656000;  // VS_BASE (8000000 IR * 3 = 24000000 -> 66655104)
+        ir[73] = 66787328;  // HS_BASE (65536 VS slots * 2 = 131072)
+        ir[74] = 8000000;   // TOK_MAX
+        ir[75] = 65536;     // FN_MAX
+        ir[76] = 131068;    // SYM_MAX (4 spare slots before STRUCT_BASE)
+        ir[77] = 8192;      // STRUCT_MAX
+        ir[78] = 32768;     // FIELD_MAX
+        ir[79] = 2000000;   // PAT_MAX
+        ir[80] = 524288;    // LBL_MAX
+        ir[81] = 8000000;   // IR_MAX
     } else {
         ir[61] = 57344;    // MEM_RO
         ir[62] = 57340;    // SRC_MAX

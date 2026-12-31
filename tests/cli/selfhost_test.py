@@ -164,9 +164,9 @@ function main() {
                 '    return sb.toString();\n'
                 '}\n'
                 'export function hostRun() {\n'
-                '    let ir = Vec<i64>.zeroed(4194304);\n'
-                '    let mem = Vec<u8>.zeroed(10485760);\n'
-                '    let out = Vec<u8>.zeroed(12582912);\n'
+                '    let ir = Vec<i64>.zeroed(67108864);\n'
+                '    let mem = Vec<u8>.zeroed(167772160);\n'
+                '    let out = Vec<u8>.zeroed(167772160);\n'
                 '    runDriverWithArenas(ir, mem, out);\n'
                 '}\n'
             )

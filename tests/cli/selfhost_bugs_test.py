@@ -59,23 +59,24 @@ def compile_and_run(src: str, setup_fn=None, timeout=15):
 
 
 def main():
-    # 1. >TOK_MAX (500K tokens -> 85000 stmts * 6 = 510K tokens) must fail fast, NOT hang!
+    # 1. >500K tokens (85000 stmts * 6 = 510K tokens) now compiles & runs cleanly under 8M TOK_MAX!
     many_toks = "function main() {\n    let s: i64 = 0;\n" + ("    s = s + 1;\n" * 85000) + "    println(s);\n}\n"
-    rc, msg, _, dt = compile_only(many_toks, timeout=8)
-    assert rc != 0 and "tokens" in msg, f"1. TOK_MAX expected limit error, got rc={rc} msg={msg}"
-    print(f"[PASS] 1. >500K tokens rejected fast ({dt:.2f}s): {msg.splitlines()[0]}")
+    out, sz = compile_and_run(many_toks, timeout=30)
+    assert out == "85000", f"1. >500K tokens expected 85000, got {out!r}"
+    print(f"[PASS] 1. >500K tokens compiled & executed ({sz} bytes, out=85000)")
 
-    # 2. >FN_MAX (4100 fns > 4096) must fail with functions limit error
-    many_fns = "\n".join(f"function f{i}(): i64 {{ return {i}; }}" for i in range(4100)) + "\nfunction main() { println(f0()); }\n"
-    rc, msg, _, _ = compile_only(many_fns)
-    assert rc != 0 and "functions" in msg, f"2. FN_MAX expected limit error, got rc={rc} msg={msg}"
-    print(f"[PASS] 2. >4096 functions rejected cleanly: {msg.splitlines()[0]}")
+    # 2. 5000 functions (> old 4096 limit) now compiles & runs cleanly under 65K FN_MAX!
+    many_fns = "\n".join(f"function f{i}(): i64 {{ return {i}; }}" for i in range(5000)) + "\nfunction main() { println(f4999()); }\n"
+    out, _ = compile_and_run(many_fns, timeout=30)
+    assert out == "4999", f"2. 5000 fns expected 4999, got {out!r}"
+    print("[PASS] 2. 5,000 functions compiled & executed (out=4999)")
 
-    # 3. >8 MB source must fail cleanly
-    big_src = "function main() {\n" + ("    let x: i64 = 1; // pad pad pad\n" * 260000) + "    println(1);\n}\n"
-    rc, msg, _, _ = compile_only(big_src)
-    assert rc != 0 and "exceeds" in msg, f"3. >8MB src expected error, got rc={rc} msg={msg}"
-    print(f"[PASS] 3. >8 MB source rejected cleanly: {msg.splitlines()[0]}")
+    # 3. >10 MB source (> old 8 MB limit) now compiles & runs cleanly under 128 MiB SRC_MAX!
+    pad = "// " + ("LumaSelfHostUnlockedSource0123456789" * 3) + "\n"
+    big_src = (pad * ((10 * 1024 * 1024) // len(pad) + 100)) + "function main() { println(777); }\n"
+    out, _ = compile_and_run(big_src, timeout=30)
+    assert out == "777", f"3. >10MB src expected 777, got {out!r}"
+    print(f"[PASS] 3. >10 MiB source ({len(big_src):,} bytes) compiled & executed (out=777)")
 
     # 4. >6 MiB stack array must fail at compile time (never runtime SIGSEGV!)
     huge_stk = "function main() { let a: i64[1100000] = [0; 1100000]; println(a[0]); }\n"

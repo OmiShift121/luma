@@ -193,7 +193,15 @@ def test_large_arm64_binary_rodata_gt_1mb(tmp: Path):
     lines = out.strip().splitlines()
     assert size > 1_100_000, f"Expected binary >1.1 MiB to test >1 MiB adrp+add, got {size} bytes"
     assert lines == ["START_RODATA_OK", "END_RODATA_PAST_1MB_OK"], f"rodata mismatch: {lines}"
-    print(f"[PASS] >1 MiB ARM64 binary ({size:,} bytes) adrp+add rodata verified!")
+    # Also verify Linux ARM64 (ARM Native) ELF64 cross-compile of >1 MiB adrp+add rodata binary!
+    la64_bin = tmp / "big_rodata_linux_arm64"
+    r = subprocess.run([str(LUMA), "build", str(tmp / "big_rodata_arm64.lm"),
+                        "--target", "linux-arm64", "-o", str(la64_bin)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, f"linux-arm64 >1 MiB compile failed:\n{r.stdout}\n{r.stderr}"
+    la64_bytes = la64_bin.read_bytes()
+    assert la64_bytes[:4] == b"\x7fELF" and la64_bytes[18] == 183 and len(la64_bytes) > 1_100_000
+    print(f"[PASS] >1 MiB ARM64 binaries verified — macOS ARM64 ({size:,}B run) + Linux ARM64 ELF64 ({len(la64_bytes):,}B)!")
 
 
 def test_large_source_gt_10mb(tmp: Path):

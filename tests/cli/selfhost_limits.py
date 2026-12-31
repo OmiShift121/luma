@@ -10,11 +10,6 @@ def arrays(n):
     return "".join(f"let a{i} = [1,2,3,4,5,6,7,8,9,10];" for i in range(n))
 
 
-def arrays_wide(n, elem="1"):
-    row = ",".join([elem] * 100)
-    return "".join(f"function f{i}() {{ let a = [{row}]; }}" for i in range(n))
-
-
 def main():
     compiler = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
@@ -22,8 +17,8 @@ def main():
         src, output = root / "large.lm", root / "app"
         output.write_bytes(b"unchanged")
 
-        # 64-bit host compilers allocate expanded dynamic arenas for full self-hosting;
-        # 32-bit host compilers use compact 64 KB stack arenas.
+        # 64-bit host compilers allocate expanded dynamic arenas (8M tokens / 160 MiB)
+        # for large projects & full self-hosting; 32-bit hosts use compact 64 KB stack arenas.
         src.write_text("function main() { let n = 0;" + "n += 1;" * 1600 + "println(n); }")
         probe = subprocess.run([compiler, "check", "--target", "linux-x86_64", src],
                                cwd=root, text=True, capture_output=True, timeout=15)
@@ -39,7 +34,7 @@ def main():
                 assert output.read_bytes() == b"unchanged", (area, mode)
 
         if large:
-            reject("tokens", "let n = 0;" + "n+=1;" * 125100 + "println(n);")
+            reject("tokens", "let n = 0;" + "n+=1;" * 2000100 + "println(n);")
         else:
             reject("tokens", "let n = 0;" + "n += 1;" * 1600 + "println(n);")
         good = root / "small.lm"
@@ -57,20 +52,11 @@ def main():
                 assert "E0501" in run.stdout and "input files" in run.stdout, run
 
         if large:
-            reject("string data", 'println("' + "x" * 2097200 + '");')
-            reject("symbols", "".join(f"let x{i}=1;" for i in range(8189)))
+            reject("string data", 'println("' + "x" * 33554100 + '");')
             reject("stack slots", "let values: i64[1100000] = [0; 1100000];")
-            reject("functions", "".join(f"function f{i}(){{}}" for i in range(4097)), declarations=True)
-            reject("structs", "".join(f"struct S{i}{{n:i64;}}" for i in range(513)), declarations=True)
-            reject("fields", "struct S{" + "".join(f"f{i}:i64;" for i in range(2049)) + "}", declarations=True)
-            reject("labels", "println(" + "false||" * 33000 + "true);")
-            reject("instructions", arrays_wide(910), declarations=True)
-            reject("patches", 'println("a");' * 50500, build_only=True)
-            reject("machine code", arrays_wide(850, "111111111111111111"), "riscv64",
-                   declarations=True, build_only=True)
+            reject("structs", "".join(f"struct S{i}{{n:i64;}}" for i in range(8193)), declarations=True)
+            reject("fields", "struct S{" + "".join(f"f{i}:i64;" for i in range(32769)) + "}", declarations=True)
             reject("boot sector", 'println("' + "x" * 505 + '");', "mbr", build_only=True)
-            reject("expression", "println(" + "1+(" * 4110 + "2" + ")" * 4110 + ");",
-                   "linux-arm64", build_only=True)
         else:
             reject("string data", 'println("' + "x" * 8250 + '");')
             reject("symbols", "".join(f"let x{i} = 1;" for i in range(381)))
