@@ -354,6 +354,13 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
     mov eax, dword ptr [rbx + VAR_OFF_TYPE]
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    # Arguments are evaluated left to right before parameter checks. Record
+    # the current count in case this identifier becomes a slice argument.
+    cmp al, TY_VEC_BASE; jbe .Lse_id_narrow
+    cmp al, TY_MAP; jae .Lse_id_narrow
+    mov ecx, dword ptr [rbx + VAR_OFF_VEC_BORROWS]
+    mov dword ptr [r12 + NODE_OFF_D], ecx
+.Lse_id_narrow:
     # Check active TypeScript-style null narrowing (e.g. inside `if (p != null)`)
     mov edi, dword ptr [rbx + VAR_OFF_ID]
     call sema_narrow_lookup
