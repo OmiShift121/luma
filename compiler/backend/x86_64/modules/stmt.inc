@@ -1046,10 +1046,6 @@ cg_try_construct:
 .Lcs_byref_assign:
     # Reassigning a `mut p: Struct/Vec/StringBuilder` parameter copies or transfers into *p
     mov r14d, ecx
-    mov edi, ecx
-    and edi, ~VMETA_BYREF
-    call ty_agg_size
-    mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr                       # rax = src aggregate ptr
     mov edi, 0x50; call emit_u8             # push rax
@@ -1065,8 +1061,15 @@ cg_try_construct:
     mov rsi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_vec_assign_body
     jmp .Lcs_ret
-1:  mov edi, r13d
-    call cg_emit_rep_movsq
+1:  # A mutable parameter can refer to a field with no slot padding.
+    mov edi, r14d
+    and edi, ~VMETA_BYREF
+    call ty_exact_size
+    mov edi, eax
+    test edi, 7; jz 2f
+    call cg_emit_rep_movsb
+    jmp .Lcs_ret
+2:  call cg_emit_rep_movsq
     jmp .Lcs_ret
 
 .Lcs_ret_sret:

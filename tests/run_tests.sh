@@ -2814,7 +2814,7 @@ fi
 if command -v qemu-riscv64 >/dev/null 2>&1; then
     RV_PARITY_OK=1
     for f in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm examples/scripts/sort.lm \
-             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm \
+             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm tests/run/mut_struct_fields.lm \
              tests/run/enums_switch.lm tests/run/optionals_result.lm tests/run/floats.lm \
              tests/run/imports.lm tests/run/tail_calls.lm tests/run/short_circuit.lm tests/run/math.lm; do
         base="$(basename "$f" .lm)"
@@ -2827,7 +2827,7 @@ if command -v qemu-riscv64 >/dev/null 2>&1; then
         fi
     done
     if [ "$RV_PARITY_OK" -eq 1 ]; then
-        ok "riscv64 matches x86_64 output across 15 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
+        ok "riscv64 matches x86_64 output across 16 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
     else
         fail "riscv64 parity failed on one or more programs"
     fi

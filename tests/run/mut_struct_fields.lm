@@ -1,0 +1,30 @@
+@packed
+struct Code { kind: u8, value: u16 }
+
+@packed
+struct Record { prefix: u8, code: Code, suffix: i32 }
+
+struct Triple { x: i32, y: i32, z: i32 }
+struct Box { point: Triple, tag: i32 }
+
+function replace(mut c: Code, src: Code) {
+    c = src;
+}
+
+function reset(mut t: Triple) {
+    t = Triple { x: 9, y: 8, z: 7 };
+}
+
+function main() {
+    let a = Record { prefix: 3, code: Code { kind: 5, value: 402 }, suffix: 100 };
+    const b = Record { prefix: 7, code: Code { kind: 9, value: 513 }, suffix: 205 };
+    replace(a.code, b.code);
+    assert(a.code.kind == 9 && a.code.value == 513);
+    assert(a.prefix == 3 && a.suffix == 100);
+
+    let item = Box { point: Triple { x: 1, y: 2, z: 3 }, tag: 123456 };
+    reset(item.point);
+    assert(item.point.x == 9 && item.point.y == 8 && item.point.z == 7);
+    assert(item.tag == 123456);
+    println("mutable fields ok");
+}

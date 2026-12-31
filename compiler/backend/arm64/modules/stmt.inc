@@ -383,10 +383,6 @@ a64_emit_vec_assign_body:
     ret
 
 .Las_byref_assign:
-    mov edi, r14d
-    and edi, ~VMETA_BYREF
-    call ty_agg_size
-    mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_expr                      # x0 = src aggregate ptr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
@@ -399,8 +395,12 @@ a64_emit_vec_assign_body:
     mov edi, r14d; mov rsi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_vec_assign_body
     jmp .Las_ret
-1:  mov edi, r13d
-    call a64_emit_agg_copy
+1:  # A mutable parameter can refer to a field with no slot padding.
+    mov edi, r14d
+    and edi, ~VMETA_BYREF
+    call ty_exact_size
+    mov edi, eax
+    call a64_emit_agg_copy_bytes
     jmp .Las_ret
 .Las_agg_assign:
     mov r13d, eax                           # byte size (multiple of 8)
