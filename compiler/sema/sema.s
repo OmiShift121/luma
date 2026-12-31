@@ -821,20 +821,42 @@ process_directive:
 
     mov rax, qword ptr [rbx + NODE_OFF_A]
     cmp rax, -1
-    je .Lpd_done
+    je .Lpd_target_syntax
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
-    # Strip quotes if string token
+    # Overrides replace a target name, but the directive must still parse.
+    cmp dword ptr [rax + TOK_OFF_KIND], TOK_IDENT
+    je .Lpd_tcmp
     cmp dword ptr [rax + TOK_OFF_KIND], TOK_STRING
-    jne .Lpd_tcmp
+    jne .Lpd_target_syntax
     inc rdi
     sub esi, 2
 .Lpd_tcmp:
+    cmp qword ptr [rip + m_cli_target], -1
+    jne .Lpd_done
     call target_parse_slice
     cmp eax, -1
-    je .Lpd_done
+    jne 1f
+    mov edi, dword ptr [rbx + NODE_OFF_A]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_target_title]
+    lea rcx, [rip + .Le_target_cause]
+    jmp .Lpd_target_error
+.Lpd_target_syntax:
+    mov edi, dword ptr [rbx + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_target_syntax_code]
+    lea rdx, [rip + .Le_target_syntax_title]
+    lea rcx, [rip + .Le_target_syntax_cause]
+.Lpd_target_error:
+    lea r8, [rip + .Le_target_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    jmp .Lpd_done
+1:
     mov qword ptr [rip + g_target], rax
 .Lpd_done:
     pop r12
@@ -12440,6 +12462,12 @@ SEC_RODATA
 .Le_wait_cause:      .asciz "this backend has no socket polling implementation"
 .Le_wait_help:       .asciz "target Linux or macOS on x86_64 or ARM64, or Windows x64"
 .Le_fsos_code:       .asciz "E0501"
+.Le_target_syntax_code:  .asciz "E0002"
+.Le_target_syntax_title: .asciz "expected a target name"
+.Le_target_syntax_cause: .asciz "@target requires a string or identifier in parentheses"
+.Le_target_title:    .asciz "unknown source target"
+.Le_target_cause:    .asciz "the @target name does not identify a supported output target"
+.Le_target_help:     .asciz "use @target(\"native\") or a name from 'luma targets list'"
 .Le_fork_title:      .asciz "os.fork() is unavailable on this target"
 .Le_fork_cause:      .asciz "Luma supports fork only on Linux and macOS for x86_64 and ARM64"
 .Le_fork_help:       .asciz "choose x86_64, linux-arm64, macos-x86_64 or macos-arm64, or start workers separately"

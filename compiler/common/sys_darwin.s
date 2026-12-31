@@ -31,24 +31,32 @@ sys_default_target:
     mov rbp, rsp
     sub rsp, 32
     and rsp, -16
+    # Rosetta can present x86 capabilities to this process. Check the
+    # translation flag as well if the hardware key is absent or zero.
+    lea rdi, [rip + .Lsc_arm64]
+    lea rax, [rip + .Lsc_translated]
+    mov qword ptr [rbp - 24], rax
+.Lsdt_probe:
     mov dword ptr [rbp - 8], 0
     mov qword ptr [rbp - 16], 4
-    lea rdi, [rip + .Lsc_arm64]
     lea rsi, [rbp - 8]
     lea rdx, [rbp - 16]
     xor ecx, ecx
     xor r8d, r8d
     call _sysctlbyname
     test eax, eax
-    jnz .Lsdt_x64
-    cmp dword ptr [rbp - 8], 0
-    je .Lsdt_x64
+    jnz .Lsdt_next
+    cmp dword ptr [rbp - 8], 1
+    jne .Lsdt_next
     mov eax, TARGET_MACOS_ARM64
-    mov qword ptr [rip + s_darwin_def_tgt], rax
-    leave
-    ret
-.Lsdt_x64:
+    jmp .Lsdt_store
+.Lsdt_next:
+    mov rdi, qword ptr [rbp - 24]
+    mov qword ptr [rbp - 24], 0
+    test rdi, rdi
+    jnz .Lsdt_probe
     mov eax, TARGET_MACOS_X64
+.Lsdt_store:
     mov qword ptr [rip + s_darwin_def_tgt], rax
     leave
 .Lsdt_cached:
@@ -653,6 +661,7 @@ sys_spawn_path:
 SEC_RODATA
 .Lsc_ncpu:      .asciz "hw.logicalcpu"
 .Lsc_arm64:     .asciz "hw.optional.arm64"
+.Lsc_translated:.asciz "sysctl.proc_translated"
 .Ldtmp_pref:    .asciz "/tmp/luma_run_"
 .Ldsig_msg:     .asciz "error: program terminated by signal "
 .Ldsig_ill:     .asciz " (SIGILL: illegal instruction)\n"

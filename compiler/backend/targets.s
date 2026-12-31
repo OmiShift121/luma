@@ -20,6 +20,8 @@ target_parse_slice:
     mov r12, rsi
 
     lea rdx, [rip + .Lt_x86_64]; call slice_eq_cstr; test eax, eax; jnz .Lret_x64
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_native];   call slice_eq_cstr; test eax, eax; jnz .Lret_native
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_lin_x64];  call slice_eq_cstr; test eax, eax; jnz .Lret_x64
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_mbr];      call slice_eq_cstr; test eax, eax; jnz .Lret_mbr
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_uefi];     call slice_eq_cstr; test eax, eax; jnz .Lret_uefi
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_uefi_a64]; call slice_eq_cstr; test eax, eax; jnz .Lret_uefi_a64
@@ -51,11 +53,17 @@ target_parse_slice:
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_pico];     call slice_eq_cstr; test eax, eax; jnz .Lret_arm
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_rv32];     call slice_eq_cstr; test eax, eax; jnz .Lret_rv32
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_rv64];     call slice_eq_cstr; test eax, eax; jnz .Lret_rv64
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_lin_rv32]; call slice_eq_cstr; test eax, eax; jnz .Lret_rv32
+    mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_lin_rv64]; call slice_eq_cstr; test eax, eax; jnz .Lret_rv64
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_xtensa];   call slice_eq_cstr; test eax, eax; jnz .Lret_xtensa
     mov rdi, rbx; mov rsi, r12; lea rdx, [rip + .Lt_esp32];    call slice_eq_cstr; test eax, eax; jnz .Lret_xtensa
 
     mov rax, -1
     jmp .Ltp_done
+.Lret_native:
+    pop r12
+    pop rbx
+    jmp sys_default_target
 .Lret_x64:    mov eax, TARGET_X86_64;  jmp .Ltp_done
 .Lret_mbr:    mov eax, TARGET_MBR;     jmp .Ltp_done
 .Lret_uefi:    mov eax, TARGET_UEFI;       jmp .Ltp_done
@@ -346,6 +354,10 @@ SEC_RODATA
 .Lbad_call_title: .asciz "expression is unavailable on the selected target"
 .Lbad_call_help:  .asciz "use a supported operation or value width, or build for x86_64 or linux-arm64"
 .Lt_x86_64: .asciz "x86_64"
+.Lt_native: .asciz "native"
+.Lt_lin_x64:.asciz "linux-x86_64"
+.Lt_lin_rv32:.asciz "linux-riscv32"
+.Lt_lin_rv64:.asciz "linux-riscv64"
 .Lt_mbr:    .asciz "mbr"
 .Lt_uefi:     .asciz "uefi"
 .Lt_uefi_a64: .asciz "uefi-arm64"

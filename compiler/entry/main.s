@@ -7,6 +7,7 @@
 
 SEC_DATA
 .p2align 3
+.global m_cli_target
 m_cli_target:   .quad -1        # -1 = not overridden on CLI
 
 SEC_BSS
@@ -169,9 +170,27 @@ luma_entry:
     lea rsi, [rip + .Lc_list]
     call cstr_eq
     test eax, eax
+    jnz .Ltargets_list
+    mov rdi, qword ptr [r13 + 16]
+    lea rsi, [rip + .Lc_native]
+    call cstr_eq
+    test eax, eax
     jz .Ltargets_usage
-    mov edi, STDOUT_FD
+    mov rax, qword ptr [rip + g_target]
+    lea rcx, [rip + project_targets]
+1:  mov rsi, qword ptr [rcx + 8]
+    test rsi, rsi; jz .Ltargets_usage
+    cmp rax, qword ptr [rcx]; je 2f
+    add rcx, 16
+    jmp 1b
+2:  inc rsi                                 # skip the filename suffix's leading '-'
+    mov edi, STDOUT_FD; call write_cstr
+    lea rsi, [rip + .Ls_nl]
+    jmp .Ltargets_print
+.Ltargets_list:
     lea rsi, [rip + .Ltarget_list]
+.Ltargets_print:
+    mov edi, STDOUT_FD
     call write_cstr
     xor edi, edi
     call sys_exit
@@ -1843,7 +1862,8 @@ SEC_RODATA
 .Lc_version:    .asciz "version"
 .Lc_targets:    .asciz "targets"
 .Lc_list:       .asciz "list"
-.Lhelp_targets: .asciz "Usage: luma targets list\n\nList build targets, output formats and uses.\n"
+.Lc_native:     .asciz "native"
+.Lhelp_targets: .asciz "Usage: luma targets list | native\n\nList build targets or print the native output target for this host.\n"
 .Ltarget_list:
     .ascii "Target            Format    Use\n"
     .ascii "x86_64            ELF64     Linux\n"
@@ -1900,7 +1920,7 @@ SEC_RODATA
 .Lerr_noval1:   .asciz "error: '"
 .Lerr_noval2:   .asciz "' needs a value after it\n"
 .Lerr_target1:  .asciz "error: unknown target '"
-.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+.Lerr_target2:  .asciz "'\n  help / what you can do: use --target native or choose a target from 'luma targets list'\n"
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
@@ -1919,7 +1939,7 @@ SEC_RODATA
     .ascii "    test       discover and run @test / test_* functions\n"
     .ascii "    fmt        format Luma source files\n"
     .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
-    .ascii "    targets    list supported build targets with 'luma targets list'\n"
+    .ascii "    targets    list supported targets or print the host default with 'luma targets native'\n"
     .ascii "    version    print the Luma version\n"
     .ascii "    help       show help for a command\n\n"
     .ascii "Options:\n"
@@ -2009,7 +2029,7 @@ SEC_RODATA
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
     .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+    .ascii "    --target <target>    native (host default), x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
     .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"

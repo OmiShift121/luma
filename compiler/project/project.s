@@ -123,8 +123,8 @@ project_new:
 .Lpn_t_lib:
     lea r14, [rip + .Lsrc_lib]
 .Lpn_host:
-    call project_host_target_str
-    mov rbx, rax
+    # Resolve the desktop target on the machine building the project.
+    lea rbx, [rip + .Ltn_native]
 
 .Lpn_write_files:
     # Use only the final directory component in the manifest and output name.
@@ -506,8 +506,14 @@ project_load_manifest:
 .Lplm_parse_target:
     call .Lplm_scalar
     jc .Lplm_bad_field
+    cmp qword ptr [rip + m_cli_target], -1
+    jne .Lplm_trailing
     call target_parse_slice
-    cmp eax, -1; je .Lplm_skip_line
+    cmp eax, -1; jne 1f
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lbad_target]
+    jmp .Lplm_error
+1:
     mov qword ptr [rip + g_target], rax
 .Lplm_trailing:
     call .Lplm_space
@@ -705,24 +711,6 @@ project_prepare_outpath:
     lea rax, [rip + g_proj_outpath]
     ret
 
-# project_host_target_str() -> rax (cstr target name for current host)
-project_host_target_str:
-    call sys_default_target
-    cmp eax, TARGET_MACOS_ARM64
-    je 1f
-    cmp eax, TARGET_MACOS_X64
-    je 2f
-    cmp eax, TARGET_WINDOWS_X64
-    je 3f
-    lea rax, [rip + .Ltn_x64]
-    ret
-1:  lea rax, [rip + .Ltn_mac_arm]
-    ret
-2:  lea rax, [rip + .Ltn_mac_x64]
-    ret
-3:  lea rax, [rip + .Ltn_win_x64]
-    ret
-
 SEC_RODATA
 .Ltpl_app:      .asciz "app"
 .Ltpl_http:     .asciz "http"
@@ -732,10 +720,7 @@ SEC_RODATA
 .Ltpl_kernel:   .asciz "kernel"
 .Ltpl_embedded: .asciz "embedded"
 
-.Ltn_x64:       .asciz "x86_64"
-.Ltn_win_x64:   .asciz "windows-x86_64"
-.Ltn_mac_x64:   .asciz "macos-x86_64"
-.Ltn_mac_arm:   .asciz "macos-arm64"
+.Ltn_native:    .asciz "native"
 .Ltn_mbr:       .asciz "mbr"
 .Ltn_uefi:      .asciz "uefi"
 .Ltn_kernel:    .asciz "linux-kernel"
@@ -762,6 +747,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_sec_package: .asciz "package"
 .Lk_sec_build:  .asciz "build"
 .Lbad_field:    .asciz "error: invalid project field in luma.toml (expected a table or a quoted value, name up to 240 bytes)\n"
+.Lbad_target:   .asciz "error[E0501]: unknown target in luma.toml; use native or a name from 'luma targets list'\n"
 .Lk_desktops: .asciz "targets"
 .Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct Linux, Windows or macOS targets on one line\n"
 .Lk_sec_native: .asciz "dependencies.native"

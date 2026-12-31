@@ -147,6 +147,11 @@ if python3 "$ROOT/tests/cli/http_template.py" "$LUMA"; then
 else
     fail "HTTP project template"
 fi
+if python3 -B "$ROOT/tests/cli/host_targets.py" "$LUMA" linux-x86_64; then
+    ok "Native target selection and explicit cross-builds"
+else
+    fail "Native target or manifest precedence"
+fi
 if python3 "$ROOT/tests/cli/targets.py" "$LUMA"; then
     ok "native linking, library output and test targets"
 else
