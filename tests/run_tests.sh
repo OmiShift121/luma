@@ -3282,6 +3282,11 @@ if python3 -B "$ROOT/tests/cli/selfhost_limits.py" "$TMP/dist/luma-linux-x86_64"
 else
     fail "Self-hosted compiler limits or batch recovery"
 fi
+if python3 -B "$ROOT/tests/cli/selfhost_comparisons.py" "$TMP/dist/luma-linux-x86_64"; then
+    ok "Bootstrap x86 comparisons preserve boolean values and branch directly"
+else
+    fail "Bootstrap x86 comparisons"
+fi
 SH_SLICE_ARGS=()
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     SH_SLICE_ARGS=(--qemu qemu-aarch64)

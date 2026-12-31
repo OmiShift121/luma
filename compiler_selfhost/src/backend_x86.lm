@@ -33,6 +33,70 @@ function x64PushInt(ir: i64[], mem: u8[], value: i64) {
     emit8(ir, mem, 0x50);
 }
 
+// Consume a positive power-of-two divisor and its DIV/MOD together.
+// For negative dividends add d-1 before shifting, so division truncates
+// toward zero. Subtract the same bias from the masked remainder.
+function x86Pow2DivMod(ir: i64[], mem: u8[], p: i64, wide: bool): bool {
+    if (p + 3 >= IR_BASE() + ir[ST_IR_CNT()] * 3) { return false; }
+    const op = ir[p + 3];
+    if (op != OP_DIV() && op != OP_MOD()) { return false; }
+    const d = ir[p + 1];
+    if (d <= 0 || d > 1073741824 || (d & (d - 1)) != 0) { return false; }
+    if (d == 1) {
+        if (op == OP_MOD()) {
+            emit8(ir, mem, 0x58); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0x50);
+        }
+        return true;
+    }
+    let shift = 1;
+    while ((1 << shift) != d) { shift += 1; }
+    let width = 32;
+    if (wide) { width = 64; }
+    emit8(ir, mem, 0x58);
+    if (wide) { emit8(ir, mem, 0x48); }
+    emit8(ir, mem, 0x89); emit8(ir, mem, 0xC2);                               // mov edx, eax (or rdx, rax)
+    if (shift > 1) {
+        if (wide) { emit8(ir, mem, 0x48); }
+        emit8(ir, mem, 0xC1); emit8(ir, mem, 0xFA); emit8(ir, mem, width - 1); // replicate sign bit
+    }
+    if (wide) { emit8(ir, mem, 0x48); }
+    emit8(ir, mem, 0xC1); emit8(ir, mem, 0xEA); emit8(ir, mem, width - shift); // keep the low shift bits
+    if (wide) { emit8(ir, mem, 0x48); }
+    emit8(ir, mem, 0x01); emit8(ir, mem, 0xD0);                               // add bias
+    if (op == OP_DIV()) {
+        if (wide) { emit8(ir, mem, 0x48); }
+        emit8(ir, mem, 0xC1); emit8(ir, mem, 0xF8); emit8(ir, mem, shift);
+    } else {
+        emit8(ir, mem, 0x25); emit32(ir, mem, d - 1);                         // and eax, mask
+        if (wide) { emit8(ir, mem, 0x48); }
+        emit8(ir, mem, 0x29); emit8(ir, mem, 0xD0);                           // subtract bias
+    }
+    emit8(ir, mem, 0x50);
+    return true;
+}
+
+// Return true if the following JZ was consumed. A branch can use the
+// comparison flags directly; a boolean used as a value still needs SETcc.
+function x86CompareResult(ir: i64[], mem: u8[], p: i64, op: i64): bool {
+    let cc = 4; // equal
+    if (op == OP_NEQ()) { cc = 5; }
+    else if (op == OP_LT()) { cc = 12; }
+    else if (op == OP_LE()) { cc = 14; }
+    else if (op == OP_GT()) { cc = 15; }
+    else if (op == OP_GE()) { cc = 13; }
+    emit8(ir, mem, 0x0F);
+    if (p + 3 < IR_BASE() + ir[ST_IR_CNT()] * 3 && ir[p + 3] == OP_JZ()) {
+        emit8(ir, mem, 0x80 | (cc ^ 1));                                      // Jcc inverse
+        const off = ir[ST_CODE_LEN()];
+        emit32(ir, mem, 0);
+        addPatch(ir, off, PAT_LBL(), ir[p + 4], 0);
+        return true;
+    }
+    emit8(ir, mem, 0x90 | cc); emit8(ir, mem, 0xC0);                          // setcc al
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);          // movzx eax, al
+    return false;
+}
+
 // Clamp the requested byte count in (e)dx to [0, (e)ax] before the OS call.
 function x86WriteLength(ir: i64[], mem: u8[], wide: bool) {
     if (wide) { emit8(ir, mem, 0x48); }
@@ -461,6 +525,7 @@ export function codegenX64(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x85); emit32(ir, mem, dstOff);
             }
         } else if (op == OP_PUSH_INT()) {
+            if (x86Pow2DivMod(ir, mem, p, true)) { i += 1; continue; }
             x64PushInt(ir, mem, a);
         } else if (op == OP_PUSH_STR()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05);
@@ -542,14 +607,7 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             else if (op == OP_SHR()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0xD3); emit8(ir, mem, 0xF8); }
             else {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
-                let cc: i64 = 0x94;
-                if (op == OP_NEQ()) { cc = 0x95; }
-                else if (op == OP_LT()) { cc = 0x9C; }
-                else if (op == OP_LE()) { cc = 0x9E; }
-                else if (op == OP_GT()) { cc = 0x9F; }
-                else if (op == OP_GE()) { cc = 0x9D; }
-                emit8(ir, mem, 0x0F); emit8(ir, mem, cc); emit8(ir, mem, 0xC0);
-                emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
+                if (x86CompareResult(ir, mem, p, op)) { i += 1; continue; }
             }
             emit8(ir, mem, 0x50);
         } else if (op == OP_LABEL()) {
@@ -926,6 +984,7 @@ export function codegenX32(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x89); emit8(ir, mem, 0x85); emit32(ir, mem, dstOff);
             }
         } else if (op == OP_PUSH_INT()) {
+            if (x86Pow2DivMod(ir, mem, p, false)) { i += 1; continue; }
             emit8(ir, mem, 0xB8); emit32(ir, mem, a); emit8(ir, mem, 0x50);
         } else if (op == OP_PUSH_STR()) {
             emit8(ir, mem, 0xB8);
@@ -987,14 +1046,7 @@ export function codegenX32(ir: i64[], mem: u8[]) {
             else if (op == OP_SHR()) { emit8(ir, mem, 0xD3); emit8(ir, mem, 0xF8); }
             else {
                 emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
-                let cc: i64 = 0x94;
-                if (op == OP_NEQ()) { cc = 0x95; }
-                else if (op == OP_LT()) { cc = 0x9C; }
-                else if (op == OP_LE()) { cc = 0x9E; }
-                else if (op == OP_GT()) { cc = 0x9F; }
-                else if (op == OP_GE()) { cc = 0x9D; }
-                emit8(ir, mem, 0x0F); emit8(ir, mem, cc); emit8(ir, mem, 0xC0);
-                emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
+                if (x86CompareResult(ir, mem, p, op)) { i += 1; continue; }
             }
             emit8(ir, mem, 0x50);
         } else if (op == OP_LABEL()) {
