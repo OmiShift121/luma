@@ -3285,6 +3285,11 @@ fi
 SH_SLICE_ARGS=()
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$TMP/dist/luma-linux-x86_64"; then
+        ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
+    else
+        fail "Bootstrap ARM64 listener creation or error handling"
+    fi
 fi
 if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$TMP/dist/luma-linux-x86_64" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
     ok "Array lengths and forwarded slice arguments agree across compilers"

@@ -804,11 +804,26 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
 
     if (srcEqStr(mem, mp, ml, "net")) {
         if (srcEqStr(mem, fnPos, fnLen, "tcpListen")) {
-            parseExpr(ir, mem); // ip
-            if (peekK(ir) == TK_COMMA()) { adv(ir); }
-            parseExpr(ir, mem); // port
+            let argc = 1;
+            let valid = false;
+            if (peekK(ir) != TK_RPAREN()) {
+                const first = parseExpr(ir, mem);
+                valid = isIntTy(first);
+                if (peekK(ir) == TK_COMMA()) {
+                    adv(ir);
+                    argc = 2;
+                    valid = first == TY_STR() && peekK(ir) != TK_RPAREN() && isIntTy(parseExpr(ir, mem));
+                }
+            }
+            if (!valid || peekK(ir) != TK_RPAREN()) {
+                reportErr(ir, "E0401", "invalid net.tcpListen arguments", "pass a port or an IPv4 string and a port", ln);
+                while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF()) { adv(ir); }
+            } else if (ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
+                reportErr(ir, "E0501", "net.tcpListen is unavailable on this target", "target linux-arm64 or macos-arm64 with the self-hosted compiler", ln);
+            } else {
+                emitIR(ir, OP_NET_LISTEN(), argc, 0);
+            }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitPosixA64Call(ir, OP_NET_LISTEN(), "net.tcpListen is unavailable on this target", ln);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "tcpAccept")) {

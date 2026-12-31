@@ -457,6 +457,50 @@ function a64PatchAdrpPair(mem: u8[], insnOff: i64, insnVA: i64, destVA: i64, isL
     }
 }
 
+// Inline before the listener prologue: x0 is a dotted IPv4 string or null
+// for the port-only form. Leave network-order bytes in w9, or return -EINVAL.
+function emitA64ListenAddress(ir: i64[], mem: u8[]) {
+    emit32(ir, mem, 0x2A1F03E9); // mov w9, wzr (INADDR_ANY)
+    const any = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000000); // cbz x0, done
+    emit32(ir, mem, 0x5280008A); // mov w10, #4
+    const octet = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x2A1F03EB); // mov w11, wzr (value)
+    emit32(ir, mem, 0x2A1F03EC); // mov w12, wzr (digits)
+    const digit = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x3840140D); // ldrb w13, [x0], #1
+    emit32(ir, mem, 0x5100C1AE); // sub w14, w13, #'0'
+    emit32(ir, mem, 0x710025DF); // cmp w14, #9
+    const delim = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008); // b.hi
+    emit32(ir, mem, 0x0B0B096B); // add w11, w11, w11, lsl #2
+    emit32(ir, mem, 0x0B0B05CB); // add w11, w14, w11, lsl #1
+    emit32(ir, mem, 0x7103FD7F); // cmp w11, #255
+    const large = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008); // b.hi invalid
+    emit32(ir, mem, 0x1100058C); // add w12, w12, #1
+    emit32(ir, mem, 0x71000D9F); // cmp w12, #3
+    const longPart = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);
+    const nextDigit = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+    a64PatchB26(mem, nextDigit, digit);
+    a64PatchB19(mem, delim, ir[ST_CODE_LEN()]);
+    const empty = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x3400000C); // cbz w12, invalid
+    emit32(ir, mem, 0x53087D29); // lsr w9, w9, #8
+    emit32(ir, mem, 0x2A0B6129); // orr w9, w9, w11, lsl #24
+    emit32(ir, mem, 0x7100054A); // subs w10, w10, #1
+    const last = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000000); // b.eq last
+    emit32(ir, mem, 0x7100B9BF); // cmp w13, #'.'
+    const dot = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000000);
+    a64PatchB19(mem, dot, octet);
+    const invalid = ir[ST_CODE_LEN()];
+    a64PatchB19(mem, large, invalid);
+    a64PatchB19(mem, longPart, invalid);
+    a64PatchB19(mem, empty, invalid);
+    emit32(ir, mem, 0x928002A0); // mov x0, #-22
+    emit32(ir, mem, 0xD65F03C0); // ret
+    a64PatchB19(mem, last, ir[ST_CODE_LEN()]);
+    const tail = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x3500000D); // cbnz w13, invalid
+    a64PatchB19(mem, tail, invalid);
+    a64PatchB19(mem, any, ir[ST_CODE_LEN()]);
+}
+
 function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
@@ -684,17 +728,21 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD65F03C0);
     }
 
-    // HLP_NET_LSTN(x0 = ip_cstr, x1 = port) -> x0 = srv_fd (127.0.0.1:port, SO_REUSEADDR + TCP_NODELAY)
+    // HLP_NET_LSTN(x0 = ip_cstr or null, x1 = port) -> fd or negative errno
     if (usesHelper(ir, HLP_NET_LSTN())) {
         ir[ST_H_NET_LSTN()] = ir[ST_CODE_LEN()];
+        emitA64ListenAddress(ir, mem);
         emit32(ir, mem, 0xA9BD7BFD);                                          // stp x29, x30, [sp, #-48]!
         emit32(ir, mem, 0xA90153F3);                                          // stp x19, x20, [sp, #16]
+        emit32(ir, mem, 0xB90027E9);                                          // str w9, [sp, #36] (sin_addr)
         emit32(ir, mem, 0xAA0103F4);                                          // mov x20, x1 (port)
         emit32(ir, mem, 0xD2800040);                                          // x0 = AF_INET (2)
         emit32(ir, mem, 0xD2800021);                                          // x1 = SOCK_STREAM (1)
         emit32(ir, mem, 0xD2800002);                                          // x2 = 0
-        if (tgt == TGT_MACOS_A64()) { a64MovImm(ir, mem, 16, 97); emit32(ir, mem, 0xD4001001); }
+        if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 97); }
         else { a64MovImm(ir, mem, 8, 198); emit32(ir, mem, 0xD4000001); }
+        emit32(ir, mem, 0xF100001F); // cmp x0, #0
+        const socketErr = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B); // b.lt return
         emit32(ir, mem, 0xAA0003F3);                                          // x19 = fd
         emit32(ir, mem, 0xD2800029); emit32(ir, mem, 0xB90023E9);             // one=1 at [sp, #32]
         // setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, 4)
@@ -710,23 +758,35 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0x910083E3); emit32(ir, mem, 0xD2800084);
         if (tgt == TGT_MACOS_A64()) { a64MovImm(ir, mem, 16, 105); emit32(ir, mem, 0xD4001001); }
         else { a64MovImm(ir, mem, 8, 208); emit32(ir, mem, 0xD4000001); }
-        // sockaddr_in at [sp, #32]: 127.0.0.1:port
+        // sockaddr_in at [sp, #32]; the options used only its first word.
         if (tgt == TGT_MACOS_A64()) { a64MovImm(ir, mem, 9, 0x0210); } else { a64MovImm(ir, mem, 9, 2); }
         emit32(ir, mem, 0x790043E9);                                          // strh w9, [sp, #32]
         emit32(ir, mem, 0x5AC00689);                                          // rev16 w9, w20
         emit32(ir, mem, 0x790047E9);                                          // strh w9, [sp, #34]
-        a64MovImm(ir, mem, 9, 0x0100007F);                                    // 127.0.0.1
-        emit32(ir, mem, 0xB90027E9);                                          // str w9, [sp, #36]
         emit32(ir, mem, 0xF90017FF);                                          // str xzr, [sp, #40]
         // bind(fd, sp+32, 16)
         emit32(ir, mem, 0xAA1303E0); emit32(ir, mem, 0x910083E1); emit32(ir, mem, 0xD2800202);
-        if (tgt == TGT_MACOS_A64()) { a64MovImm(ir, mem, 16, 104); emit32(ir, mem, 0xD4001001); }
+        if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 104); }
         else { a64MovImm(ir, mem, 8, 200); emit32(ir, mem, 0xD4000001); }
+        emit32(ir, mem, 0xF100001F); // cmp x0, #0
+        const bindErr = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B); // b.lt close
         // listen(fd, 128)
         emit32(ir, mem, 0xAA1303E0); emit32(ir, mem, 0xD2801001);
-        if (tgt == TGT_MACOS_A64()) { a64MovImm(ir, mem, 16, 106); emit32(ir, mem, 0xD4001001); }
+        if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 106); }
         else { a64MovImm(ir, mem, 8, 201); emit32(ir, mem, 0xD4000001); }
+        emit32(ir, mem, 0xF100001F); // cmp x0, #0
+        const listenErr = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B); // b.lt close
         emit32(ir, mem, 0xAA1303E0);                                          // return fd
+        const success = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+        a64PatchB19(mem, bindErr, ir[ST_CODE_LEN()]);
+        a64PatchB19(mem, listenErr, ir[ST_CODE_LEN()]);
+        emit32(ir, mem, 0xAA0003F4); // mov x20, x0 (preserve negative errno)
+        emit32(ir, mem, 0xAA1303E0); // mov x0, x19
+        if (tgt == TGT_MACOS_A64()) { a64MacSvc(ir, mem, 399); }
+        else { a64MovImm(ir, mem, 8, 57); emit32(ir, mem, 0xD4000001); }
+        emit32(ir, mem, 0xAA1403E0); // mov x0, x20
+        a64PatchB26(mem, success, ir[ST_CODE_LEN()]);
+        a64PatchB19(mem, socketErr, ir[ST_CODE_LEN()]);
         emit32(ir, mem, 0xA94153F3);                                          // ldp x19, x20, [sp, #16]
         emit32(ir, mem, 0xA8C37BFD);                                          // ldp x29, x30, [sp], #48
         emit32(ir, mem, 0xD65F03C0);
@@ -1471,10 +1531,11 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             vsPush(ir, VK_TMP(), t);
         } else if (op == OP_NET_LISTEN()) {
             const sp = ir[ST_VSP()];
-            vsFlushPrefix(ir, mem, sp - 2);
+            vsFlushPrefix(ir, mem, sp - a);
             vsMatTo(ir, mem, sp - 1, 1);                                      // x1 = port
-            vsMatTo(ir, mem, sp - 2, 0);                                      // x0 = ip
-            ir[ST_VSP()] = sp - 2;
+            if (a == 1) { a64MovImm(ir, mem, 0, 0); }
+            else { vsMatTo(ir, mem, sp - 2, 0); }                             // x0 = ip
+            ir[ST_VSP()] = sp - a;
             a64BlHelper(ir, mem, HLP_NET_LSTN());
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);

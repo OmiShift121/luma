@@ -187,7 +187,7 @@ export function OP_FS_READ(): i64    { return 46; }  // pops bufLen, bufPtr, pat
 export function OP_FS_WRITE(): i64     { return 47; }  // a=0 0644, a=1 0755; pops wlen, bufLen, bufPtr, path -> pushes nwritten
 export function OP_TRAP(): i64         { return 48; }
 export function OP_FS_READ_LINE(): i64 { return 49; }  // reads 1 line from stdin -> pushes len
-export function OP_NET_LISTEN(): i64   { return 50; }  // pops port, ip -> pushes srv_fd
+export function OP_NET_LISTEN(): i64   { return 50; }  // a=argc, pops port and optional ip -> fd or error
 export function OP_NET_ACCEPT(): i64   { return 51; }  // pops srv_fd -> pushes cli_fd
 export function OP_NET_RECV_B(): i64   { return 52; }  // pops bufLen, bufPtr, fd -> pushes nread
 export function OP_NET_SEND_B(): i64   { return 53; }  // pops wlen, bufLen, bufPtr, fd -> pushes nwritten
