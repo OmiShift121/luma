@@ -101,6 +101,8 @@ BUILD_ONLY_EXAMPLES = [
     ("examples/mbr_boot/src/main.lm", "mbr"),
     ("examples/uefi_hello/src/main.lm", "uefi"),
     ("examples/uefi_hello/src/main.lm", "uefi-arm64"),
+    ("examples/uefi_selftest/src/main.lm", "uefi"),
+    ("examples/uefi_selftest/src/main.lm", "uefi-arm64"),
 ]
 
 
