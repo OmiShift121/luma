@@ -324,6 +324,7 @@
     mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
     mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
     mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
+    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96] (clear last-slash cache!)
     mov edi, 0xF940218D; call a64_emit32    # ldr x13, [x12, #64]
     mov edi, 0xCB0901AE; call a64_emit32    # sub x14, x13, x9
     mov edi, 0xEB0A01DF; call a64_emit32    # cmp x14, x10
@@ -351,7 +352,9 @@
     mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
     mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
     mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
+    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96] (clear last-slash cache!)
     mov edi, 0xAD020180; call a64_emit32    # stp q0, q0, [x12, #64]
+    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96]
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi

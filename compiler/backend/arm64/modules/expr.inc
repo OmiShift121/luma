@@ -919,13 +919,25 @@ a64_emit_expr:
     mov rax, qword ptr [r12 + NODE_OFF_B]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT
-    jne .Lae_bin_chk_lhs_reg
+    jne .Lae_bin_chk_klen
     push qword ptr [rax + NODE_OFF_A]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_expr
     pop rsi
     mov edi, 1
     call a64_mov_imm64                      # x1 = rhs imm
+    jmp .Lae_bin_have_ops
+.Lae_bin_chk_klen:
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call a64_try_klen_off
+    test eax, eax; jz .Lae_bin_chk_lhs_reg
+    push rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call a64_emit_expr
+    pop rax
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF84003A1; or edi, eax        # ldur x1, [x29, #-klen_off] (0 calls, 0 spills!)
+    call a64_emit32
     jmp .Lae_bin_have_ops
 .Lae_bin_chk_lhs_reg:
     # Zero-stack fast path: `reg_lhs <op> complex_rhs`!
@@ -1491,7 +1503,54 @@ a64_emit_expr:
     mov edi, HELPER_STR_SPLIT; xor esi, esi; call a64_emit_bl_helper
     jmp .Lae_ret
 
+# a64_try_klen_off(rdi=node_idx) -> eax = stack offset (>0) if node is `v.len()` or `(v.len() as i64/u64)` for known-len str var v
+a64_try_klen_off:
+    cmp rdi, -1; je .Latko_no
+    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CAST
+    jne 1f
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_I64; je 2f
+    cmp ecx, TY_U64; jne .Latko_no
+2:  mov rdi, qword ptr [rax + NODE_OFF_A]
+    cmp rdi, -1; je .Latko_no
+    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+1:  cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN
+    jne 3f
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Latko_no
+    mov ecx, dword ptr [rax + NODE_OFF_SYM]
+    jmp 4f
+3:  cmp dword ptr [rax + NODE_OFF_KIND], NODE_METHOD; jne .Latko_no
+    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .Latko_no
+    mov rdx, qword ptr [rax + NODE_OFF_A]
+    cmp rdx, -1; je .Latko_no
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Latko_no
+    cmp byte ptr [rdx + NODE_OFF_TYPE], TY_STR; jne .Latko_no
+    mov ecx, dword ptr [rdx + NODE_OFF_SYM]
+4:  cmp ecx, A64_MAX_VARS; jae .Latko_no
+    lea r8, [rip + a64_var_klen_off]
+    mov eax, dword ptr [r8 + rcx * 4]
+    ret
+.Latko_no:
+    xor eax, eax
+    ret
+
 .Lam_str_len:
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, -1; je .Lam_str_len_slow
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lam_str_len_slow
+    mov ecx, dword ptr [rax + NODE_OFF_SYM]
+    cmp ecx, A64_MAX_VARS; jae .Lam_str_len_slow
+    lea r8, [rip + a64_var_klen_off]
+    mov eax, dword ptr [r8 + rcx * 4]
+    test eax, eax; jz .Lam_str_len_slow
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF84003A0; or edi, eax        # ldur x0, [x29, #-klen_off]
+    call a64_emit32
+    jmp .Lae_ret
+.Lam_str_len_slow:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     call a64_emit_str_length
     jmp .Lae_ret
@@ -1857,7 +1916,16 @@ a64_emit_expr:
     mov edi, 0xF9400400; call a64_emit32    # ldr x0, [x0, #8]
     jmp .Lae_ret
 .Lae_len_str:
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    mov ecx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp ecx, A64_MAX_VARS; jae 10f
+    lea r8, [rip + a64_var_klen_off]
+    mov eax, dword ptr [r8 + rcx * 4]
+    test eax, eax; jz 10f
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF84003A0; or edi, eax        # ldur x0, [x29, #-klen_off] (0 calls!)
+    call a64_emit32
+    jmp .Lae_ret
+10: mov edi, dword ptr [r12 + NODE_OFF_SYM]
     xor esi, esi
     call a64_load_var
     call a64_emit_str_length
@@ -2050,6 +2118,8 @@ a64_emit_expr:
     cmp ebx, BUILTIN_OS_TEMP_DIR;     je .Lac_os_temp_dir
     cmp ebx, BUILTIN_CRYPTO_SHA256;   je .Lac_se_1arg
     cmp ebx, BUILTIN_CRYPTO_SHA256_B; je .Lac_se_buf_len
+    cmp ebx, BUILTIN_CRYPTO_MD5;      je .Lac_se_1arg
+    cmp ebx, BUILTIN_CRYPTO_MD5_B;    je .Lac_se_buf_len
     cmp ebx, BUILTIN_CRYPTO_HMAC256;  je .Lac_se_2arg
     cmp ebx, BUILTIN_CRYPTO_RAND_B;   je .Lac_se_buf_len
     cmp ebx, BUILTIN_ENC_B64_ENC;     je .Lac_se_1arg

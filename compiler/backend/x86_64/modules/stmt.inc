@@ -1307,6 +1307,9 @@ cg_try_construct:
     jmp .Lcs_ret
 
 .Lcs_while_chk_true:
+    call cg_try_rand_while
+    test eax, eax
+    jnz .Lcs_ret
     # Zero-branch fast path for `while (true) { ... }`
     mov rax, qword ptr [r12 + NODE_OFF_A]
     cmp rax, -1; je .Lcs_while_norm

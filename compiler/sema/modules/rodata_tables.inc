@@ -297,6 +297,8 @@ SEC_RELRO
     .quad .Lbi_c_shab;  .long BUILTIN_CRYPTO_SHA256_B,    0
     .quad .Lbi_c_hmac;  .long BUILTIN_CRYPTO_HMAC256,     0
     .quad .Lbi_c_randb; .long BUILTIN_CRYPTO_RAND_B,      0
+    .quad .Lbi_c_md5;   .long BUILTIN_CRYPTO_MD5,         0
+    .quad .Lbi_c_md5b;  .long BUILTIN_CRYPTO_MD5_B,       0
     .quad 0, 0
 .Lbi_encoding_tab:
     .quad .Lbi_e_b64e;  .long BUILTIN_ENC_B64_ENC,        0
@@ -334,6 +336,8 @@ SEC_RELRO
 .Lbi_c_shab:   .asciz "sha256Bytes"
 .Lbi_c_hmac:   .asciz "hmacSha256"
 .Lbi_c_randb:  .asciz "randomBytes"
+.Lbi_c_md5:    .asciz "md5"
+.Lbi_c_md5b:   .asciz "md5Bytes"
 .Lbi_e_b64e:   .asciz "base64Encode"
 .Lbi_e_b64d:   .asciz "base64Decode"
 .Lbi_e_hexe:   .asciz "hexEncode"

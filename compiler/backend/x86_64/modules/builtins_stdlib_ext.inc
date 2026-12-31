@@ -99,6 +99,7 @@
 # 1-arg stdlib_ext ops: sha256(0), b64Enc(4), hexEnc(6), sleepUs(11), rand.seed(12), basename(18), dirname(19), ext(20)
 .Lcc_se_1arg:
     mov r14d, 0;  cmp ebx, BUILTIN_CRYPTO_SHA256; je 1f
+    mov r14d, 24; cmp ebx, BUILTIN_CRYPTO_MD5;    je 1f
     mov r14d, 4;  cmp ebx, BUILTIN_ENC_B64_ENC;   je 1f
     mov r14d, 6;  cmp ebx, BUILTIN_ENC_HEX_ENC;   je 1f
     mov r14d, 11; cmp ebx, BUILTIN_TIME_SLEEP_US; je 1f
@@ -112,6 +113,7 @@
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
+
 # 1-arg Optional<str> ops: b64Dec(5), hexDec(7)
 .Lcc_se_1arg_opt:
     mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;   je 1f
@@ -124,6 +126,7 @@
     mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
+
 
 # 2-arg stdlib_ext ops: hmacSha256(2), rand.range(14), path.join(17)
 .Lcc_se_2arg:
@@ -141,9 +144,11 @@
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
-# (buf: u8[], len: i64) ops: sha256Bytes(1), randomBytes(3)
+
+# (buf: u8[], len: i64) ops: sha256Bytes(1), randomBytes(3), md5Bytes(25)
 .Lcc_se_buf_len:
     mov r14d, 1;  cmp ebx, BUILTIN_CRYPTO_SHA256_B; je 1f
+    mov r14d, 25; cmp ebx, BUILTIN_CRYPTO_MD5_B;    je 1f
     mov r14d, 3
 1:  mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then cap
@@ -159,3 +164,110 @@
     mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
+
+# ============================================================================
+# x86_64 4x Parallel WyRand Reduction Loop Optimizer (cg_try_rand_while)
+# Matches `while (i < limit) { acc = acc (^ | +) rand.u64(); i = i + 1; }`
+# ============================================================================
+cg_try_rand_while:
+    push rbp; mov rbp, rsp
+    push rbx; push r13; push r14; push r15
+    sub rsp, 48
+    # [0]=i_var, [4]=acc_var, [8]=is_add(0=xor,1=add), [16]=limit_node
+
+    mov r15, qword ptr [r12 + NODE_OFF_A]; cmp r15, -1; je .Lcrw_no
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_KIND], NODE_BINARY; jne .Lcrw_no
+    cmp dword ptr [r15 + NODE_OFF_EXTRA], TOK_LT; jne .Lcrw_no
+    mov ecx, dword ptr [r15 + NODE_OFF_AUX]
+    cmp ecx, TY_I64; je 1f
+    cmp ecx, TY_U64; jne .Lcrw_no
+1:  mov r8, qword ptr [r15 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Lcrw_no
+    mov edi, dword ptr [r8 + NODE_OFF_SYM]; mov dword ptr [rsp + 0], edi
+    mov r9, qword ptr [r15 + NODE_OFF_B]; mov qword ptr [rsp + 16], r9
+    mov r10, r9; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [r10 + NODE_OFF_KIND]
+    cmp ecx, NODE_INT; je 2f
+    cmp ecx, NODE_IDENT; jne .Lcrw_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], edi; je .Lcrw_no
+2:
+    mov rax, qword ptr [r12 + NODE_OFF_B]; cmp rax, -1; je .Lcrw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lcrw_no
+    mov r13, qword ptr [rax + NODE_OFF_A]; cmp r13, -1; je .Lcrw_no
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    movsxd r14, dword ptr [r13 + NODE_OFF_NEXT]; cmp r14, -1; je .Lcrw_no
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_NEXT], -1; jne .Lcrw_no
+
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_ASSIGN; jne .Lcrw_no
+    mov ebx, dword ptr [r13 + NODE_OFF_SYM]
+    cmp ebx, dword ptr [rsp + 0]; je .Lcrw_no
+    mov dword ptr [rsp + 4], ebx
+    mov rax, qword ptr [r13 + NODE_OFF_A]; cmp rax, -1; je .Lcrw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lcrw_no
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    mov dword ptr [rsp + 8], 0
+    cmp ecx, TOK_CARET; je 3f
+    cmp ecx, TOK_PLUS; jne .Lcrw_no
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_U64; jne .Lcrw_no
+    mov dword ptr [rsp + 8], 1
+3:  mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Lcrw_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], ebx; jne .Lcrw_no
+    mov r11, qword ptr [rax + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
+    cmp dword ptr [r11 + NODE_OFF_KIND], NODE_CALL; jne .Lcrw_no
+    mov ecx, dword ptr [r11 + NODE_OFF_SYM]
+    cmp ecx, BUILTIN_RAND_U64; je 4f
+    cmp ecx, BUILTIN_RAND_I64; jne .Lcrw_no
+4:
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_ASSIGN; jne .Lcrw_no
+    mov ecx, dword ptr [rsp + 0]
+    cmp dword ptr [r14 + NODE_OFF_SYM], ecx; jne .Lcrw_no
+    mov rax, qword ptr [r14 + NODE_OFF_A]; cmp rax, -1; je .Lcrw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lcrw_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Lcrw_no
+    mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov r11, qword ptr [rax + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Lcrw_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], ecx; jne .Lcrw_no
+    cmp dword ptr [r11 + NODE_OFF_KIND], NODE_INT; jne .Lcrw_no
+    cmp qword ptr [r11 + NODE_OFF_A], 1; jne .Lcrw_no
+
+    # === MATCHED! Emit call to x86_64 4x WyRand Reduction (op 22/23)! ===
+    mov rdi, qword ptr [rsp + 16]; call cg_emit_expr # rax = limit
+    mov edi, 0x50; call emit_u8                      # push rax (limit)
+    mov edi, dword ptr [rsp + 0]; call cg_load_var_rax # rax = i
+    mov edi, 0x5E; call emit_u8                      # pop rsi (limit)
+    mov edi, 0x56; call emit_u8                      # push rsi (limit)
+    mov edi, 0xC62948; call emit_u24                 # sub rsi, rax (rem = limit - i)
+    mov edi, 0x8E0F; call emit_u16                   # jle .done
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    # Store i = limit, load acc -> rdx, call HELPER_STDLIB_EXT(op=22|23)
+    mov edi, 0x58; call emit_u8                      # pop rax (limit)
+    mov edi, 0x56; call emit_u8                      # push rsi (rem)
+    mov edi, dword ptr [rsp + 0]; call cg_store_var_rax # i = limit
+    mov edi, dword ptr [rsp + 4]; call cg_load_var_rax  # rax = acc
+    mov edi, 0xC28948; call emit_u24                 # mov rdx, rax
+    mov edi, 0x5E; call emit_u8                      # pop rsi (rem)
+    mov edi, 0xBF; call emit_u8
+    mov edi, 22
+    cmp dword ptr [rsp + 8], 0; je 5f
+    mov edi, 23
+5:  call emit_u32
+    call .Lcc_call_stdlib_ext
+    mov edi, dword ptr [rsp + 4]; call cg_store_var_rax # acc = rax
+    mov edi, 0xEB; call emit_u8; mov edi, 1; call emit_u8 # jmp +1 (skip pop on jle)
+    # .done: pop unused limit
+    mov rax, qword ptr [rip + g_code_len]
+    lea rcx, [r13 + 4]; sub rax, rcx
+    mov r8, qword ptr [rip + g_code_buf]
+    mov dword ptr [r8 + r13], eax
+    mov edi, 0x58; call emit_u8                      # pop rax
+    mov eax, 1; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; pop rbp; ret
+.Lcrw_no:
+    xor eax, eax; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; pop rbp; ret

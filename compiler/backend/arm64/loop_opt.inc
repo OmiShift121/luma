@@ -1869,7 +1869,232 @@ a64_try_while_opt:
     call a64_try_strided_u8_fill_while
     test eax, eax; jnz 1f
     call a64_try_rand_while
+    test eax, eax; jnz 1f
+    call a64_try_time_mono_while
 1:  ret
+
+# --- Opt W9: 2x Ping-Pong Hoisted-Clock Monotonic `time.nowNs()` Loop (macOS ARM64) ---
+# Matches:
+#   while (i < limit) {
+#       let cur = time.nowNs();
+#       if (cur >= prev) { ok = ok + 1; }
+#       prev = cur;
+#       i = i + 1;
+#   }
+# Hoists {mul_k, mul_hi} out of the loop + single upfront overflow guard + 2x ping-pong
+# (6 insns/iter: mrs cntvct_el0; mul; umulh; cmp; cinc; subs/b.ne)! 100% sound on 24MHz & 1GHz!
+a64_try_time_mono_while:
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 1f
+    xor eax, eax; ret
+1:  push rbp; mov rbp, rsp
+    push rbx; push r13; push r14; push r15
+    sub rsp, 48
+    # [0]=i_var, [4]=cur_var, [8]=prev_var, [12]=ok_var, [16]=limit_node
+
+    # 1. Cond: `i < limit` (i64)
+    mov r15, qword ptr [r12 + NODE_OFF_A]; cmp r15, -1; je .Latm_no
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_KIND], NODE_BINARY; jne .Latm_no
+    cmp dword ptr [r15 + NODE_OFF_EXTRA], TOK_LT; jne .Latm_no
+    cmp dword ptr [r15 + NODE_OFF_AUX], TY_I64; jne .Latm_no
+    mov r8, qword ptr [r15 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    mov eax, dword ptr [r8 + NODE_OFF_SYM]; mov dword ptr [rsp + 0], eax # i_var
+    mov r9, qword ptr [r15 + NODE_OFF_B]; mov qword ptr [rsp + 16], r9
+    mov r10, r9; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [r10 + NODE_OFF_KIND]
+    cmp ecx, NODE_INT; je 2f
+    cmp ecx, NODE_IDENT; jne .Latm_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], eax; je .Latm_no
+2:
+    # 2. Body must be 4 stmts: s1=let/assign cur=time.nowNs(), s2=if(cur>=prev){ok=ok+1}, s3=prev=cur, s4=i=i+1
+    mov rax, qword ptr [r12 + NODE_OFF_B]; cmp rax, -1; je .Latm_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Latm_no
+    # s1
+    mov r13, qword ptr [rax + NODE_OFF_A]; cmp r13, -1; je .Latm_no
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [r13 + NODE_OFF_KIND]
+    cmp ecx, NODE_LET; je 3f
+    cmp ecx, NODE_ASSIGN; jne .Latm_no
+3:  mov eax, dword ptr [r13 + NODE_OFF_SYM]; mov dword ptr [rsp + 4], eax # cur_var
+    mov r8, qword ptr [r13 + NODE_OFF_A]; cmp r8, -1; je .Latm_no
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_CALL; jne .Latm_no
+    cmp dword ptr [r8 + NODE_OFF_SYM], BUILTIN_TIME_NOW_NS; jne .Latm_no
+    # s2: if (cur >= prev) { ok = ok + 1; }
+    movsxd r14, dword ptr [r13 + NODE_OFF_NEXT]; cmp r14, -1; je .Latm_no
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_IF; jne .Latm_no
+    cmp qword ptr [r14 + NODE_OFF_C], -1; jne .Latm_no
+    mov r8, qword ptr [r14 + NODE_OFF_A]; cmp r8, -1; je .Latm_no
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Latm_no
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_GE; jne .Latm_no
+    mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    mov r10, qword ptr [r8 + NODE_OFF_B]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    mov eax, dword ptr [rsp + 4]; cmp dword ptr [r9 + NODE_OFF_SYM], eax; jne .Latm_no
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    mov eax, dword ptr [r10 + NODE_OFF_SYM]; mov dword ptr [rsp + 8], eax # prev_var
+    # then block: single `ok = ok + 1`
+    mov r8, qword ptr [r14 + NODE_OFF_B]; cmp r8, -1; je .Latm_no
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    mov r8, qword ptr [r8 + NODE_OFF_A]; cmp r8, -1; je .Latm_no
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_ASSIGN; jne .Latm_no
+    cmp dword ptr [r8 + NODE_OFF_NEXT], -1; jne .Latm_no
+    mov eax, dword ptr [r8 + NODE_OFF_SYM]; mov dword ptr [rsp + 12], eax # ok_var
+    mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Latm_no
+    cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_PLUS; jne .Latm_no
+    mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov r11, qword ptr [r9 + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], eax; jne .Latm_no
+    cmp dword ptr [r11 + NODE_OFF_KIND], NODE_INT; jne .Latm_no
+    cmp qword ptr [r11 + NODE_OFF_A], 1; jne .Latm_no
+    # s3: prev = cur
+    movsxd r15, dword ptr [r14 + NODE_OFF_NEXT]; cmp r15, -1; je .Latm_no
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_KIND], NODE_ASSIGN; jne .Latm_no
+    mov eax, dword ptr [rsp + 8]; cmp dword ptr [r15 + NODE_OFF_SYM], eax; jne .Latm_no
+    mov r8, qword ptr [r15 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    mov eax, dword ptr [rsp + 4]; cmp dword ptr [r8 + NODE_OFF_SYM], eax; jne .Latm_no
+    # s4 (last): i = i + 1
+    movsxd rbx, dword ptr [r15 + NODE_OFF_NEXT]; cmp rbx, -1; je .Latm_no
+    shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rbx + NODE_OFF_KIND], NODE_ASSIGN; jne .Latm_no
+    cmp dword ptr [rbx + NODE_OFF_NEXT], -1; jne .Latm_no
+    mov eax, dword ptr [rsp + 0]; cmp dword ptr [rbx + NODE_OFF_SYM], eax; jne .Latm_no
+    mov r8, qword ptr [rbx + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Latm_no
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_PLUS; jne .Latm_no
+    mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    mov r10, qword ptr [r8 + NODE_OFF_B]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Latm_no
+    cmp dword ptr [r9 + NODE_OFF_SYM], eax; jne .Latm_no
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_INT; jne .Latm_no
+    cmp qword ptr [r10 + NODE_OFF_A], 1; jne .Latm_no
+    # Distinctness check: i, prev, ok all distinct
+    mov ecx, dword ptr [rsp + 8]; cmp eax, ecx; je .Latm_no
+    mov edx, dword ptr [rsp + 12]; cmp eax, edx; je .Latm_no
+    cmp ecx, edx; je .Latm_no
+
+    # === MATCHED! Emit 2x Ping-Pong Hoisted cntvct_el0 Loop! ===
+    cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 4f
+    mov qword ptr [rip + g_bss_size], 0x61000
+4:  mov rdi, qword ptr [rsp + 16]; call a64_emit_expr # x0 = limit
+    mov edi, 6; xor esi, esi; call a64_mov_rr         # x6 = limit
+    mov edi, dword ptr [rsp + 0]; mov esi, 1; call a64_load_var # x1 = i
+    mov edi, 0xEB010003; call a64_emit32              # subs x3, x0, x1 (rem = limit - i)
+    mov edi, 13; call a64_emit_bcond_ph; push rax     # [DONE] b.le .done (stack +8)
+
+    mov edi, dword ptr [rsp + 8 + 8];  mov esi, 4; call a64_load_var # x4 = prev
+    mov edi, dword ptr [rsp + 8 + 12]; mov esi, 5; call a64_load_var # x5 = ok
+
+    # Single upfront overflow check: if ok + rem overflows -> .slow
+    mov edi, 0xAB0300A1; call a64_emit32              # adds x1, x5, x3
+    mov edi, 6; call a64_emit_bcond_ph; push rax      # [SLOW1] b.vs .slow (stack +16)
+
+    # Load {mul_k, mul_hi} from [bss + 0x60108]; if 0, init once via HELPER_STDLIB_EXT(op=8)
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32              # adrp x9, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32              # add x9, x9, #0x60, lsl #12
+    mov edi, 0xA950AD2A; call a64_emit32              # ldp x10, x11, [x9, #0x108]
+    mov edi, 10; call a64_emit_cbnz_ph; push rax      # [HOT] cbnz x10, .hot (stack +24)
+    # Cold 1-time init
+    mov edi, 0xA9BF0FE6; call a64_emit32              # stp x6, x3, [sp, #-16]!
+    mov edi, 0xA9BF17E4; call a64_emit32              # stp x4, x5, [sp, #-16]!
+    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    mov edi, 0xA8C117E4; call a64_emit32              # ldp x4, x5, [sp], #16
+    mov edi, 0xA8C10FE6; call a64_emit32              # ldp x6, x3, [sp], #16
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32
+    mov edi, 0xA950AD2A; call a64_emit32              # ldp x10, x11, [x9, #0x108]
+    mov edi, 10; call a64_emit_cbz_ph; push rax       # [SLOW2] cbz x10, .slow (stack +32)
+
+    # .hot:
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [HOT]
+    # Handle odd rem with 1-iter prologue
+    mov edi, 0xF240007F; call a64_emit32              # tst x3, #1
+    xor edi, edi; call a64_emit_bcond_ph; push rax    # [EVEN] b.eq .even (stack +40)
+    mov edi, 0xD53BE040; call a64_emit32              # mrs x0, cntvct_el0
+    mov edi, 0x9B0A7C00; call a64_emit32              # mul x0, x0, x10
+    mov edi, 0x9BCB7C00; call a64_emit32              # umulh x0, x0, x11
+    mov edi, 0xEB04001F; call a64_emit32              # cmp x0, x4
+    mov edi, 0x9A85B4A5; call a64_emit32              # cinc x5, x5, ge
+    mov edi, 4; xor esi, esi; call a64_mov_rr         # mov x4, x0
+    mov edi, 0xF1000463; call a64_emit32              # subs x3, x3, #1
+    xor edi, edi; call a64_emit_bcond_ph; push rax    # [STORE] b.eq .store (stack +48)
+
+    # .even: 2x ping-pong loop (6 insns/iter, 16B aligned!)
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [EVEN]
+5:  test qword ptr [rip + g_code_len], 15; jz 6f
+    mov edi, 0xD503201F; call a64_emit32; jmp 5b
+6:  mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0xD53BE040; call a64_emit32              # mrs x0, cntvct_el0
+    mov edi, 0x9B0A7C00; call a64_emit32              # mul x0, x0, x10
+    mov edi, 0x9BCB7C00; call a64_emit32              # umulh x0, x0, x11
+    mov edi, 0xEB04001F; call a64_emit32              # cmp x0, x4
+    mov edi, 0x9A85B4A5; call a64_emit32              # cinc x5, x5, ge
+    mov edi, 0xD53BE044; call a64_emit32              # mrs x4, cntvct_el0
+    mov edi, 0x9B0A7C84; call a64_emit32              # mul x4, x4, x10
+    mov edi, 0x9BCB7C84; call a64_emit32              # umulh x4, x4, x11
+    mov edi, 0xEB00009F; call a64_emit32              # cmp x4, x0
+    mov edi, 0x9A85B4A5; call a64_emit32              # cinc x5, x5, ge
+    mov edi, 0xF1000863; call a64_emit32              # subs x3, x3, #2
+    mov edi, 1; call a64_emit_bcond_ph                # b.ne .even
+    mov edi, eax; mov esi, r13d; call a64_patch_b19
+
+    # .store: write back i=limit (x6), prev=x4, ok=x5!
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [STORE] (stack +40)
+    add rsp, 8                                        # pop [EVEN] (stack +32)
+    mov edi, dword ptr [rsp + 32 + 0];  mov esi, 6; call a64_store_var
+    mov edi, dword ptr [rsp + 32 + 8];  mov esi, 4; call a64_store_var
+    mov edi, dword ptr [rsp + 32 + 12]; mov esi, 5; call a64_store_var
+    call a64_emit_b_ph; push rax                      # [EXIT] (stack +40)
+
+    # .slow: exact safe scalar fallback for non-24MHz/1GHz clocks or near-INT64_MAX ok
+    mov r13, qword ptr [rip + g_code_len]
+    mov rdi, qword ptr [rsp + 8];  mov rsi, r13; call a64_patch_b19 # [SLOW2]
+    mov rdi, qword ptr [rsp + 24]; mov rsi, r13; call a64_patch_b19 # [SLOW1]
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0xA9BF0FE6; call a64_emit32
+    mov edi, 0xA9BF17E4; call a64_emit32
+    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    mov edi, 0xA8C117E4; call a64_emit32
+    mov edi, 0xA8C10FE6; call a64_emit32
+    mov edi, 0xEB04001F; call a64_emit32              # cmp x0, x4
+    mov edi, 11; call a64_emit_bcond_ph; push rax     # [NOINC] b.lt
+    mov edi, 0xB10004A5; call a64_emit32              # adds x5, x5, #1
+    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 4; xor esi, esi; call a64_mov_rr
+    mov edi, 0xF1000463; call a64_emit32              # subs x3, x3, #1
+    mov edi, 1; call a64_emit_bcond_ph
+    mov edi, eax; mov esi, r14d; call a64_patch_b19
+    mov edi, dword ptr [rsp + 40 + 0];  mov esi, 6; call a64_store_var
+    mov edi, dword ptr [rsp + 40 + 8];  mov esi, 4; call a64_store_var
+    mov edi, dword ptr [rsp + 40 + 12]; mov esi, 5; call a64_store_var
+
+    mov r13, qword ptr [rip + g_code_len]
+    pop rdi; mov rsi, r13; call a64_patch_b26         # [EXIT] (stack +32)
+    add rsp, 24                                       # discard [SLOW2],[HOT],[SLOW1] (stack +8)
+    pop rdi; mov rsi, r13; call a64_patch_b19         # [DONE] (stack 0)
+    mov eax, 1; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; leave; ret
+.Latm_no:
+    xor eax, eax; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; leave; ret
 
 # --- Opt W8: 4x Unrolled Register-Resident WyRand Reduction Loop ---
 # Matches counted loops (for BOTH register and stack variables!):

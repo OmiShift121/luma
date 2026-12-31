@@ -24,6 +24,7 @@ arm64_codegen:
     mov qword ptr [rip + a64_cnt_cnt], 0
     mov qword ptr [rip + a64_try_frame], 0
     mov qword ptr [rip + a64_trap_cnt], 0
+    mov qword ptr [rip + a64_time_cold_cnt], 0
     mov qword ptr [rip + a64_f64_cnt], 0
     lea rdi, [rip + a64_mod_trap]
     mov esi, MOD_MAX * 4
@@ -895,6 +896,7 @@ a64_emit_fn:
 1:  mov edi, 0xD2800000; call a64_emit32    # movz x0, #0
 2:  call a64_emit_epilogue
     call a64_flush_traps
+    call a64_flush_time_cold
 
     pop r15
     pop r14

@@ -2199,6 +2199,16 @@ x86_64_codegen:
     mov r14, rax
     add rax, 64
     mov qword ptr [rip + g_bss_size], rax
+    # Pad BEFORE trampoline so trampoline (5B) + wrapper (20B) = 25B lands
+    # _luma_x64_stdlib_ext_start on an EXACT 16-byte boundary (required for movdqa, 0 runtime NOPs!)
+22040:
+    mov rax, qword ptr [rip + g_code_len]
+    add rax, 25
+    test rax, 15
+    jz 22042f
+    mov edi, 0x90; call emit_u8
+    jmp 22040b
+22042:
     mov edi, 0xE9; call emit_u8
     mov r13, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32

@@ -850,7 +850,15 @@ a64_emit_stdlib_ext:
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x61000
-1:  mov r8, qword ptr [rip + g_code_len]
+1:  # Align BEFORE trampoline so trampoline (4B) + 7 wrapper insns (28B) = 32B lands
+    # _luma_a64_stdlib_ext_start on an EXACT 64-byte boundary with ZERO runtime NOPs!
+8:  mov rax, qword ptr [rip + g_code_len]
+    add rax, 32
+    test rax, 63
+    jz 9f
+    mov edi, 0xD503201F; call a64_emit32    # nop (cold padding before entry!)
+    jmp 8b
+9:  mov r8, qword ptr [rip + g_code_len]
     mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC (+0)
     mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
@@ -871,13 +879,7 @@ a64_emit_stdlib_ext:
     mov edi, 0xD2800010; jmp 7f             # mov x16, #0 (single-threaded: direct bump alloc safe!)
 6:  mov edi, 0xD2800030                     # mov x16, #1 (multi-threaded: use locked HELPER_STR_ALLOC)
 7:  call a64_emit32
-    # Pad with NOPs to 64-byte cache-line boundary so .p2align 4/.p2align 6 inside stdlib_ext_blob
-    # (SHA-256 K-table & loop, NEON Base64/Hex LUTs, Hybrid WyRand) are 100% hardware-aligned!
-8:  test qword ptr [rip + g_code_len], 63
-    jz 9f
-    mov edi, 0xD503201F; call a64_emit32    # nop
-    jmp 8b
-9:  lea rbx, [rip + .La64_stdlib_ext_blob]
+    lea rbx, [rip + .La64_stdlib_ext_blob]
     lea r12, [rip + .La64_stdlib_ext_blob_end]
 2:  cmp rbx, r12; jae 3f
     mov edi, dword ptr [rbx]; call a64_emit32

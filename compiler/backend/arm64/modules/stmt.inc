@@ -128,11 +128,24 @@ a64_emit_stmt:
     mov esi, r15d
     mov edx, r14d
     call a64_emit_expr_into_xreg
+    lea rcx, [rip + a64_var_klen_off]
+    mov eax, dword ptr [rcx + rbx * 4]
+    test eax, eax; jz .Las_ret
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF80003A1; or edi, eax        # stur x1, [x29, #-klen_off]
+    call a64_emit32
     jmp .Las_ret
 .Las_let_int_std:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_expr
-    mov edi, ebx
+    cmp ebx, A64_MAX_VARS; jae 1f
+    lea rcx, [rip + a64_var_klen_off]
+    mov eax, dword ptr [rcx + rbx * 4]
+    test eax, eax; jz 1f
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF80003A1; or edi, eax        # stur x1, [x29, #-klen_off]
+    call a64_emit32
+1:  mov edi, ebx
     xor esi, esi
     call a64_store_var
     jmp .Las_ret

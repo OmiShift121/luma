@@ -62,38 +62,67 @@
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
-# time.nowNs(): i64 — INLINE 1-cycle cntvct_el0 on macOS ARM64 (~1 ns/call!), op 8 on Linux ARM64
+# time.nowNs(): i64 — ZERO-TAKEN-BRANCH 7-insn cntvct_el0 fast path on macOS ARM64 (M1/M2/M3 24MHz & M4 1GHz!)
+# Cold fallback (first-call init or non-24MHz/1GHz clock) lives out-of-line after function epilogue!
 .Lac_time_now_ns:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     jne .Lac_tnn_call
+    cmp qword ptr [rip + a64_time_cold_cnt], 256
+    jae .Lac_tnn_call
+    cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 1f
+    mov qword ptr [rip + g_bss_size], 0x61000
+1:  mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32    # adrp x9, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32    # add x9, x9, #0x60, lsl #12
+    mov edi, 0xA950AD2A; call a64_emit32    # ldp x10, x11, [x9, #0x108] ({mul_k, mul_hi})
     mov edi, 0xD53BE040; call a64_emit32    # mrs x0, cntvct_el0
-    mov edi, 0xD53BE009; call a64_emit32    # mrs x9, cntfrq_el0
-    mov edi, 10; mov esi, 1000000000; call a64_mov_imm64
-    mov edi, 0xEB0A013F; call a64_emit32    # cmp x9, x10 (1 GHz -> 1 tick = 1 ns!)
-    xor edi, edi; call a64_emit_bcond_ph; mov r13, rax # b.eq done
-    mov edi, 11; mov esi, 24000000; call a64_mov_imm64
-    mov edi, 0xEB0B013F; call a64_emit32    # cmp x9, x11 (24 MHz M1/M2/M3)
-    mov edi, 1; call a64_emit_bcond_ph; mov r14, rax # b.ne gen
-    mov edi, 0xD2800FA9; call a64_emit32    # mov x9, #125
-    mov edi, 0x9B097C00; call a64_emit32    # mul x0, x0, x9
-    mov edi, 9; mov rsi, 0x5555555555555556; call a64_mov_imm64
-    mov edi, 0x9BC97C00; call a64_emit32    # umulh x0, x0, x9
-    call a64_emit_b_ph; mov r15, rax
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x9AC9080B; call a64_emit32    # udiv x11, x0, x9
-    mov edi, 0x9B09816C; call a64_emit32    # msub x12, x11, x9, x0
-    mov edi, 0x9B0A7D6B; call a64_emit32    # mul x11, x11, x10
-    mov edi, 0x9B0A7D8C; call a64_emit32    # mul x12, x12, x10
-    mov edi, 0x9AC9098C; call a64_emit32    # udiv x12, x12, x9
-    mov edi, 0x8B0C0160; call a64_emit32    # add x0, x11, x12
-    mov rsi, qword ptr [rip + g_code_len]
-    mov edi, r13d; call a64_patch_b19
-    mov edi, r15d; call a64_patch_b26
+    mov edi, 10; call a64_emit_cbz_ph       # cbz x10, .Lcold_time_i (NOT TAKEN after 1st call!)
+    push rax                                # save cbz_off across a64_emit32
+    mov edi, 0x9B0A7C00; call a64_emit32    # mul x0, x0, x10
+    mov edi, 0x9BCB7C00; call a64_emit32    # umulh x0, x0, x11
+    pop r9
+    mov rcx, qword ptr [rip + a64_time_cold_cnt]
+    lea rdx, [rip + a64_time_cold_tab]
+    mov dword ptr [rdx + rcx * 8 + 0], r9d  # cbz_off
+    mov r8, qword ptr [rip + g_code_len]
+    mov dword ptr [rdx + rcx * 8 + 4], r8d  # resume_off
+    inc rcx
+    mov qword ptr [rip + a64_time_cold_cnt], rcx
     jmp .Lae_ret
 .Lac_tnn_call:
     xor edi, edi; mov esi, 8; call a64_mov_imm64
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
+
+# Emit out-of-line cold stubs for time.nowNs() after function epilogue (keeps hot loops 1-taken-branch!)
+a64_flush_time_cold:
+    mov rcx, qword ptr [rip + a64_time_cold_cnt]
+    test rcx, rcx
+    jz .Laftc_ret
+    push rbx; push r12; push r13
+    xor ebx, ebx
+    mov r12, rcx
+    lea r13, [rip + a64_time_cold_tab]
+.Laftc_loop:
+    cmp rbx, r12; jae .Laftc_done
+    mov edi, dword ptr [r13 + rbx * 8 + 0]  # bne_off
+    mov rsi, qword ptr [rip + g_code_len]
+    call a64_patch_b19
+    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    call .Lac_bl_stdlib_ext
+    call a64_emit_b_ph
+    mov edi, eax
+    mov esi, dword ptr [r13 + rbx * 8 + 4]  # resume_off
+    call a64_patch_b26
+    inc rbx
+    jmp .Laftc_loop
+.Laftc_done:
+    mov qword ptr [rip + a64_time_cold_cnt], 0
+    pop r13; pop r12; pop rbx
+.Laftc_ret:
+    ret
 
 # Generic 0-arg stdlib_ext ops: unixMs(9), unixSec(10), rand.u64/i64(inline!), rand.f64(15), rand.secureU64(16)
 .Lac_se_0arg:
@@ -263,6 +292,7 @@ a64_hoist_rand_exit:
 # 1-arg stdlib_ext ops: sha256(0), b64Enc(4), hexEnc(6), sleepUs(11), rand.seed(12), basename(18), dirname(19), ext(20)
 .Lac_se_1arg:
     mov r14d, 0;  cmp ebx, BUILTIN_CRYPTO_SHA256; je 1f
+    mov r14d, 24; cmp ebx, BUILTIN_CRYPTO_MD5;    je 1f
     mov r14d, 4;  cmp ebx, BUILTIN_ENC_B64_ENC;   je 1f
     mov r14d, 6;  cmp ebx, BUILTIN_ENC_HEX_ENC;   je 1f
     mov r14d, 11; cmp ebx, BUILTIN_TIME_SLEEP_US; je 1f
@@ -315,9 +345,10 @@ a64_hoist_rand_exit:
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
-# (buf: u8[], len: i64) ops: sha256Bytes(1), randomBytes(3) — clamps 0 <= len <= cap
+# (buf: u8[], len: i64) ops: sha256Bytes(1), randomBytes(3), md5Bytes(25) — clamps 0 <= len <= cap
 .Lac_se_buf_len:
     mov r14d, 1;  cmp ebx, BUILTIN_CRYPTO_SHA256_B; je 1f
+    mov r14d, 25; cmp ebx, BUILTIN_CRYPTO_MD5_B;    je 1f
     mov r14d, 3
 1:  mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rdi, r13; call .Lac_push_u8buf      # pushes ptr, then cap

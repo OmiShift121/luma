@@ -2419,6 +2419,8 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_OS_TEMP_DIR;      je .Lsbx_str_0
     cmp ebx, BUILTIN_CRYPTO_SHA256;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_CRYPTO_SHA256_B;  je .Lsbx_str_u8buf_i64
+    cmp ebx, BUILTIN_CRYPTO_MD5;       je .Lsbj_str_1str
+    cmp ebx, BUILTIN_CRYPTO_MD5_B;     je .Lsbx_str_u8buf_i64
     cmp ebx, BUILTIN_CRYPTO_HMAC256;   je .Lsbx_str_2str
     cmp ebx, BUILTIN_CRYPTO_RAND_B;    je .Lsbx_i64_mu8buf_i64
     cmp ebx, BUILTIN_ENC_B64_ENC;      je .Lsbj_str_1str

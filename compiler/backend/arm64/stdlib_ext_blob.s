@@ -56,6 +56,12 @@ _luma_a64_stdlib_ext_start:
     b.eq .Lse_rand_reduce_xor_leaf
     cmp x0, #23
     b.eq .Lse_rand_reduce_add_leaf
+    cmp x0, #1
+    b.eq .Lse_sha256_bytes_fast
+    cmp x0, #25
+    b.eq .Lse_md5_bytes_fast
+    cmp x0, #24
+    b.eq .Lse_md5_str_fast
     b .Lse_slow
 .Lse_slow:
     // Full frame for remaining ops
@@ -132,18 +138,25 @@ _luma_a64_stdlib_ext_start:
     movz x10, #0xca00
     movk x10, #0x3b9a, lsl #16      // 1,000,000,000
     cmp x9, x10
-    b.eq .Lse_now_ns_done           // M4 / 1GHz: 1 tick = 1 ns directly!
+    b.ne .Lse_now_ns_not1g
+    // Cache {mul_k=2, mul_hi=2^63} in [x6+0x08..0x17] for 1GHz branchless inline calls!
+    mov x12, #2
+    mov x13, #0x8000000000000000
+    stp x12, x13, [x6, #0x08]
+    ret
+.Lse_now_ns_not1g:
     movz x11, #0x3600
     movk x11, #0x016e, lsl #16      // 24,000,000 (M1/M2/M3)
     cmp x9, x11
     b.ne .Lse_now_ns_gen
     mov x12, #125
+    movz x13, #0x5556
+    movk x13, #0x5555, lsl #16
+    movk x13, #0x5555, lsl #32
+    movk x13, #0x5555, lsl #48
+    stp x12, x13, [x6, #0x08]       // Cache {mul_k=125, mul_hi=ceil(2^64/3)} for 24MHz branchless inline calls!
     mul x0, x0, x12
-    movz x12, #0x5556
-    movk x12, #0x5555, lsl #16
-    movk x12, #0x5555, lsl #32
-    movk x12, #0x5555, lsl #48
-    umulh x0, x0, x12               // exact floor((ticks * 125) / 3)
+    umulh x0, x0, x13               // exact floor((ticks * 125) / 3)
 .Lse_now_ns_done:
     ret
 .Lse_now_ns_gen:
@@ -827,6 +840,132 @@ _luma_a64_stdlib_ext_start:
     ldp x29, x30, [sp], #16
     ret
 
+// Fast direct entry for op 1: crypto.sha256Bytes(x1=ptr, x2=len, x5=alloc, x6=bss, x7=os, x16=sync)
+.Lse_sha256_bytes_fast:
+    cbz x7, .Lse_slow
+    stp x29, x30, [sp, #-16]!
+    stp d8, d9, [sp, #-16]!
+    stp d10, d11, [sp, #-16]!
+    stp x19, x20, [sp, #-16]!
+    stp x21, x22, [sp, #-16]!
+    sub sp, sp, #128
+    mov x19, x5                     // alloc_fn
+    mov x20, x6                     // bss_ptr
+    mov x21, x2                     // total_len
+    mov x22, x16                    // sync_flag
+    mov x3, x1                      // data_ptr
+    adr x8, .Lsha256_iv
+    ldp q0, q1, [x8]
+    adr x8, .Lsha256_k
+    ld1 {v16.4s, v17.4s, v18.4s, v19.4s}, [x8], #64
+    ld1 {v20.4s, v21.4s, v22.4s, v23.4s}, [x8], #64
+    ld1 {v24.4s, v25.4s, v26.4s, v27.4s}, [x8], #64
+    ld1 {v28.4s, v29.4s, v30.4s, v31.4s}, [x8]
+    lsr x2, x21, #6
+    cbz x2, .Lsbf_pad
+    mov x1, x3
+    bl .Lsb_hw_kloaded
+    mov x3, x1
+.Lsbf_pad:
+    movi v4.16b, #0
+    stp q4, q4, [sp, #0]
+    stp q4, q4, [sp, #32]
+    stp q4, q4, [sp, #64]
+    stp q4, q4, [sp, #96]
+    and x8, x21, #63
+    cbz x8, .Lsbf_cpd
+    cmp x8, #16
+    b.lo .Lsbf_cp8
+    mov x9, #0
+    sub x10, x8, #16
+.Lsbf_cp16:
+    ldr q5, [x3, x9]
+    str q5, [sp, x9]
+    add x9, x9, #16
+    cmp x9, x10
+    b.lo .Lsbf_cp16
+    ldr q5, [x3, x10]
+    str q5, [sp, x10]
+    b .Lsbf_cpd
+.Lsbf_cp8:
+    cmp x8, #8
+    b.lo .Lsbf_cp1
+    sub x10, x8, #8
+    ldr x9, [x3]
+    str x9, [sp]
+    ldr x9, [x3, x10]
+    str x9, [sp, x10]
+    b .Lsbf_cpd
+.Lsbf_cp1:
+    mov x9, #0
+.Lsbf_cp1l:
+    ldrb w10, [x3, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cmp x9, x8
+    b.lo .Lsbf_cp1l
+.Lsbf_cpd:
+    mov w10, #0x80
+    strb w10, [sp, x8]
+    lsl x12, x21, #3
+    rev x12, x12
+    cmp x8, #56
+    b.hs .Lsbf_two
+    str x12, [sp, #56]
+    mov x2, #1
+    b .Lsbf_fin
+.Lsbf_two:
+    str x12, [sp, #120]
+    mov x2, #2
+.Lsbf_fin:
+    mov x1, sp
+    bl .Lsb_hw_kloaded
+    rev32 v0.16b, v0.16b
+    rev32 v1.16b, v1.16b
+    // Inline NEON digest32 -> 64-char hex directly from q0/q1
+    adr x8, .Lhex_lut
+    ldr q4, [x8]
+    movi v5.16b, #0x0f
+    ushr v2.16b, v0.16b, #4
+    and v3.16b, v0.16b, v5.16b
+    ushr v16.16b, v1.16b, #4
+    and v17.16b, v1.16b, v5.16b
+    tbl v2.16b, {v4.16b}, v2.16b
+    tbl v3.16b, {v4.16b}, v3.16b
+    tbl v16.16b, {v4.16b}, v16.16b
+    tbl v17.16b, {v4.16b}, v17.16b
+    zip1 v6.16b, v2.16b, v3.16b
+    zip2 v7.16b, v2.16b, v3.16b
+    zip1 v18.16b, v16.16b, v17.16b
+    zip2 v19.16b, v16.16b, v17.16b
+    // Direct inline bump-alloc 72 bytes (65 aligned to 8)
+    cbnz x22, .Lsbf_alloc_slow
+    sub x14, x20, #0x50, lsl #12
+    sub x14, x14, #0x100
+    ldp x0, x9, [x14]
+    cbz x0, .Lsbf_alloc_slow
+    cmp x9, #72
+    b.lo .Lsbf_alloc_slow
+    sub x9, x9, #72
+    add x10, x0, #72
+    stp x10, x9, [x14]
+    b .Lsbf_store
+.Lsbf_alloc_slow:
+    mov x0, #65
+    blr x19
+.Lsbf_store:
+    stp q6, q7, [x0, #0]
+    stp q18, q19, [x0, #32]
+    strb wzr, [x0, #64]
+    mov x1, #64
+    add sp, sp, #128
+    ldp x21, x22, [sp], #16
+    ldp x19, x20, [sp], #16
+    ldp d10, d11, [sp], #16
+    ldp d8, d9, [sp], #16
+    ldp x29, x30, [sp], #16
+    ret
+
 .Lse_sha256_str:
     mov x0, x20
     bl .Lse_strlen
@@ -841,8 +980,683 @@ _luma_a64_stdlib_ext_start:
     mov x0, sp
     mov x1, x24
     bl .Ldigest32_to_hex
+    mov x1, #64
     add sp, sp, #32
     b .Lse_ret
+
+// ============================================================================
+// CRYPTO: Fully-Unrolled 64-Round Register-Resident ARM64 MD5 (op 24 & op 25)
+// W[0..15] in w8..w15, w19..w26 (ZERO memory loads in rounds, ZERO x18 usage!)
+// ============================================================================
+// .Lmd5_blocks(x0=data_ptr, x1=num_blocks>=1, x2=&.Lmd5_k, w4..w7=a..d) -> x0=end_ptr, w4..w7=new state
+.p2align 6
+.Lmd5_blocks:
+    sub sp, sp, #16
+.Lmd5_blk_loop:
+    stp w4, w5, [sp, #0]
+    stp w6, w7, [sp, #8]
+    ldp w8,  w9,  [x0, #0]
+    ldp w10, w11, [x0, #8]
+    ldp w12, w13, [x0, #16]
+    ldp w14, w15, [x0, #24]
+    ldp w19, w20, [x0, #32]
+    ldp w21, w22, [x0, #40]
+    ldp w23, w24, [x0, #48]
+    ldp w25, w26, [x0, #56]
+    add x0, x0, #64
+    ldp w27, w28, [x2, #0]
+    eor w16, w6, w7
+    add w4, w4, w8
+    add w4, w4, w27
+    and w16, w16, w5
+    eor w16, w16, w7
+    add w4, w4, w16
+    ror w4, w4, #25
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w9
+    add w7, w7, w28
+    and w16, w16, w4
+    eor w16, w16, w6
+    add w7, w7, w16
+    ror w7, w7, #20
+    add w7, w7, w4
+    ldp w27, w28, [x2, #8]
+    eor w16, w4, w5
+    add w6, w6, w10
+    add w6, w6, w27
+    and w16, w16, w7
+    eor w16, w16, w5
+    add w6, w6, w16
+    ror w6, w6, #15
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w11
+    add w5, w5, w28
+    and w16, w16, w6
+    eor w16, w16, w4
+    add w5, w5, w16
+    ror w5, w5, #10
+    add w5, w5, w6
+    ldp w27, w28, [x2, #16]
+    eor w16, w6, w7
+    add w4, w4, w12
+    add w4, w4, w27
+    and w16, w16, w5
+    eor w16, w16, w7
+    add w4, w4, w16
+    ror w4, w4, #25
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w13
+    add w7, w7, w28
+    and w16, w16, w4
+    eor w16, w16, w6
+    add w7, w7, w16
+    ror w7, w7, #20
+    add w7, w7, w4
+    ldp w27, w28, [x2, #24]
+    eor w16, w4, w5
+    add w6, w6, w14
+    add w6, w6, w27
+    and w16, w16, w7
+    eor w16, w16, w5
+    add w6, w6, w16
+    ror w6, w6, #15
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w15
+    add w5, w5, w28
+    and w16, w16, w6
+    eor w16, w16, w4
+    add w5, w5, w16
+    ror w5, w5, #10
+    add w5, w5, w6
+    ldp w27, w28, [x2, #32]
+    eor w16, w6, w7
+    add w4, w4, w19
+    add w4, w4, w27
+    and w16, w16, w5
+    eor w16, w16, w7
+    add w4, w4, w16
+    ror w4, w4, #25
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w20
+    add w7, w7, w28
+    and w16, w16, w4
+    eor w16, w16, w6
+    add w7, w7, w16
+    ror w7, w7, #20
+    add w7, w7, w4
+    ldp w27, w28, [x2, #40]
+    eor w16, w4, w5
+    add w6, w6, w21
+    add w6, w6, w27
+    and w16, w16, w7
+    eor w16, w16, w5
+    add w6, w6, w16
+    ror w6, w6, #15
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w22
+    add w5, w5, w28
+    and w16, w16, w6
+    eor w16, w16, w4
+    add w5, w5, w16
+    ror w5, w5, #10
+    add w5, w5, w6
+    ldp w27, w28, [x2, #48]
+    eor w16, w6, w7
+    add w4, w4, w23
+    add w4, w4, w27
+    and w16, w16, w5
+    eor w16, w16, w7
+    add w4, w4, w16
+    ror w4, w4, #25
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w24
+    add w7, w7, w28
+    and w16, w16, w4
+    eor w16, w16, w6
+    add w7, w7, w16
+    ror w7, w7, #20
+    add w7, w7, w4
+    ldp w27, w28, [x2, #56]
+    eor w16, w4, w5
+    add w6, w6, w25
+    add w6, w6, w27
+    and w16, w16, w7
+    eor w16, w16, w5
+    add w6, w6, w16
+    ror w6, w6, #15
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w26
+    add w5, w5, w28
+    and w16, w16, w6
+    eor w16, w16, w4
+    add w5, w5, w16
+    ror w5, w5, #10
+    add w5, w5, w6
+    ldp w27, w28, [x2, #64]
+    bic w16, w6, w7
+    add w4, w4, w9
+    add w4, w4, w27
+    and w17, w5, w7
+    orr w16, w16, w17
+    add w4, w4, w16
+    ror w4, w4, #27
+    add w4, w4, w5
+    bic w16, w5, w6
+    add w7, w7, w14
+    add w7, w7, w28
+    and w17, w4, w6
+    orr w16, w16, w17
+    add w7, w7, w16
+    ror w7, w7, #23
+    add w7, w7, w4
+    ldp w27, w28, [x2, #72]
+    bic w16, w4, w5
+    add w6, w6, w22
+    add w6, w6, w27
+    and w17, w7, w5
+    orr w16, w16, w17
+    add w6, w6, w16
+    ror w6, w6, #18
+    add w6, w6, w7
+    bic w16, w7, w4
+    add w5, w5, w8
+    add w5, w5, w28
+    and w17, w6, w4
+    orr w16, w16, w17
+    add w5, w5, w16
+    ror w5, w5, #12
+    add w5, w5, w6
+    ldp w27, w28, [x2, #80]
+    bic w16, w6, w7
+    add w4, w4, w13
+    add w4, w4, w27
+    and w17, w5, w7
+    orr w16, w16, w17
+    add w4, w4, w16
+    ror w4, w4, #27
+    add w4, w4, w5
+    bic w16, w5, w6
+    add w7, w7, w21
+    add w7, w7, w28
+    and w17, w4, w6
+    orr w16, w16, w17
+    add w7, w7, w16
+    ror w7, w7, #23
+    add w7, w7, w4
+    ldp w27, w28, [x2, #88]
+    bic w16, w4, w5
+    add w6, w6, w26
+    add w6, w6, w27
+    and w17, w7, w5
+    orr w16, w16, w17
+    add w6, w6, w16
+    ror w6, w6, #18
+    add w6, w6, w7
+    bic w16, w7, w4
+    add w5, w5, w12
+    add w5, w5, w28
+    and w17, w6, w4
+    orr w16, w16, w17
+    add w5, w5, w16
+    ror w5, w5, #12
+    add w5, w5, w6
+    ldp w27, w28, [x2, #96]
+    bic w16, w6, w7
+    add w4, w4, w20
+    add w4, w4, w27
+    and w17, w5, w7
+    orr w16, w16, w17
+    add w4, w4, w16
+    ror w4, w4, #27
+    add w4, w4, w5
+    bic w16, w5, w6
+    add w7, w7, w25
+    add w7, w7, w28
+    and w17, w4, w6
+    orr w16, w16, w17
+    add w7, w7, w16
+    ror w7, w7, #23
+    add w7, w7, w4
+    ldp w27, w28, [x2, #104]
+    bic w16, w4, w5
+    add w6, w6, w11
+    add w6, w6, w27
+    and w17, w7, w5
+    orr w16, w16, w17
+    add w6, w6, w16
+    ror w6, w6, #18
+    add w6, w6, w7
+    bic w16, w7, w4
+    add w5, w5, w19
+    add w5, w5, w28
+    and w17, w6, w4
+    orr w16, w16, w17
+    add w5, w5, w16
+    ror w5, w5, #12
+    add w5, w5, w6
+    ldp w27, w28, [x2, #112]
+    bic w16, w6, w7
+    add w4, w4, w24
+    add w4, w4, w27
+    and w17, w5, w7
+    orr w16, w16, w17
+    add w4, w4, w16
+    ror w4, w4, #27
+    add w4, w4, w5
+    bic w16, w5, w6
+    add w7, w7, w10
+    add w7, w7, w28
+    and w17, w4, w6
+    orr w16, w16, w17
+    add w7, w7, w16
+    ror w7, w7, #23
+    add w7, w7, w4
+    ldp w27, w28, [x2, #120]
+    bic w16, w4, w5
+    add w6, w6, w15
+    add w6, w6, w27
+    and w17, w7, w5
+    orr w16, w16, w17
+    add w6, w6, w16
+    ror w6, w6, #18
+    add w6, w6, w7
+    bic w16, w7, w4
+    add w5, w5, w23
+    add w5, w5, w28
+    and w17, w6, w4
+    orr w16, w16, w17
+    add w5, w5, w16
+    ror w5, w5, #12
+    add w5, w5, w6
+    ldp w27, w28, [x2, #128]
+    eor w16, w6, w7
+    add w4, w4, w13
+    add w4, w4, w27
+    eor w16, w16, w5
+    add w4, w4, w16
+    ror w4, w4, #28
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w19
+    add w7, w7, w28
+    eor w16, w16, w4
+    add w7, w7, w16
+    ror w7, w7, #21
+    add w7, w7, w4
+    ldp w27, w28, [x2, #136]
+    eor w16, w4, w5
+    add w6, w6, w22
+    add w6, w6, w27
+    eor w16, w16, w7
+    add w6, w6, w16
+    ror w6, w6, #16
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w25
+    add w5, w5, w28
+    eor w16, w16, w6
+    add w5, w5, w16
+    ror w5, w5, #9
+    add w5, w5, w6
+    ldp w27, w28, [x2, #144]
+    eor w16, w6, w7
+    add w4, w4, w9
+    add w4, w4, w27
+    eor w16, w16, w5
+    add w4, w4, w16
+    ror w4, w4, #28
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w12
+    add w7, w7, w28
+    eor w16, w16, w4
+    add w7, w7, w16
+    ror w7, w7, #21
+    add w7, w7, w4
+    ldp w27, w28, [x2, #152]
+    eor w16, w4, w5
+    add w6, w6, w15
+    add w6, w6, w27
+    eor w16, w16, w7
+    add w6, w6, w16
+    ror w6, w6, #16
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w21
+    add w5, w5, w28
+    eor w16, w16, w6
+    add w5, w5, w16
+    ror w5, w5, #9
+    add w5, w5, w6
+    ldp w27, w28, [x2, #160]
+    eor w16, w6, w7
+    add w4, w4, w24
+    add w4, w4, w27
+    eor w16, w16, w5
+    add w4, w4, w16
+    ror w4, w4, #28
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w8
+    add w7, w7, w28
+    eor w16, w16, w4
+    add w7, w7, w16
+    ror w7, w7, #21
+    add w7, w7, w4
+    ldp w27, w28, [x2, #168]
+    eor w16, w4, w5
+    add w6, w6, w11
+    add w6, w6, w27
+    eor w16, w16, w7
+    add w6, w6, w16
+    ror w6, w6, #16
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w14
+    add w5, w5, w28
+    eor w16, w16, w6
+    add w5, w5, w16
+    ror w5, w5, #9
+    add w5, w5, w6
+    ldp w27, w28, [x2, #176]
+    eor w16, w6, w7
+    add w4, w4, w20
+    add w4, w4, w27
+    eor w16, w16, w5
+    add w4, w4, w16
+    ror w4, w4, #28
+    add w4, w4, w5
+    eor w16, w5, w6
+    add w7, w7, w23
+    add w7, w7, w28
+    eor w16, w16, w4
+    add w7, w7, w16
+    ror w7, w7, #21
+    add w7, w7, w4
+    ldp w27, w28, [x2, #184]
+    eor w16, w4, w5
+    add w6, w6, w26
+    add w6, w6, w27
+    eor w16, w16, w7
+    add w6, w6, w16
+    ror w6, w6, #16
+    add w6, w6, w7
+    eor w16, w7, w4
+    add w5, w5, w10
+    add w5, w5, w28
+    eor w16, w16, w6
+    add w5, w5, w16
+    ror w5, w5, #9
+    add w5, w5, w6
+    ldp w27, w28, [x2, #192]
+    add w4, w4, w8
+    add w4, w4, w27
+    orn w16, w5, w7
+    eor w16, w16, w6
+    add w4, w4, w16
+    ror w4, w4, #26
+    add w4, w4, w5
+    add w7, w7, w15
+    add w7, w7, w28
+    orn w16, w4, w6
+    eor w16, w16, w5
+    add w7, w7, w16
+    ror w7, w7, #22
+    add w7, w7, w4
+    ldp w27, w28, [x2, #200]
+    add w6, w6, w25
+    add w6, w6, w27
+    orn w16, w7, w5
+    eor w16, w16, w4
+    add w6, w6, w16
+    ror w6, w6, #17
+    add w6, w6, w7
+    add w5, w5, w13
+    add w5, w5, w28
+    orn w16, w6, w4
+    eor w16, w16, w7
+    add w5, w5, w16
+    ror w5, w5, #11
+    add w5, w5, w6
+    ldp w27, w28, [x2, #208]
+    add w4, w4, w23
+    add w4, w4, w27
+    orn w16, w5, w7
+    eor w16, w16, w6
+    add w4, w4, w16
+    ror w4, w4, #26
+    add w4, w4, w5
+    add w7, w7, w11
+    add w7, w7, w28
+    orn w16, w4, w6
+    eor w16, w16, w5
+    add w7, w7, w16
+    ror w7, w7, #22
+    add w7, w7, w4
+    ldp w27, w28, [x2, #216]
+    add w6, w6, w21
+    add w6, w6, w27
+    orn w16, w7, w5
+    eor w16, w16, w4
+    add w6, w6, w16
+    ror w6, w6, #17
+    add w6, w6, w7
+    add w5, w5, w9
+    add w5, w5, w28
+    orn w16, w6, w4
+    eor w16, w16, w7
+    add w5, w5, w16
+    ror w5, w5, #11
+    add w5, w5, w6
+    ldp w27, w28, [x2, #224]
+    add w4, w4, w19
+    add w4, w4, w27
+    orn w16, w5, w7
+    eor w16, w16, w6
+    add w4, w4, w16
+    ror w4, w4, #26
+    add w4, w4, w5
+    add w7, w7, w26
+    add w7, w7, w28
+    orn w16, w4, w6
+    eor w16, w16, w5
+    add w7, w7, w16
+    ror w7, w7, #22
+    add w7, w7, w4
+    ldp w27, w28, [x2, #232]
+    add w6, w6, w14
+    add w6, w6, w27
+    orn w16, w7, w5
+    eor w16, w16, w4
+    add w6, w6, w16
+    ror w6, w6, #17
+    add w6, w6, w7
+    add w5, w5, w24
+    add w5, w5, w28
+    orn w16, w6, w4
+    eor w16, w16, w7
+    add w5, w5, w16
+    ror w5, w5, #11
+    add w5, w5, w6
+    ldp w8, w9, [sp, #0]
+    ldp w13, w14, [sp, #8]
+    ldp w27, w28, [x2, #240]
+    add w4, w4, w12
+    add w4, w4, w27
+    orn w16, w5, w7
+    eor w16, w16, w6
+    add w4, w4, w16
+    ror w4, w4, #26
+    add w4, w4, w5
+    add w7, w7, w22
+    add w7, w7, w28
+    orn w16, w4, w6
+    eor w16, w16, w5
+    add w7, w7, w16
+    ror w7, w7, #22
+    add w7, w7, w4
+    ldp w27, w28, [x2, #248]
+    add w6, w6, w10
+    add w6, w6, w27
+    orn w16, w7, w5
+    eor w16, w16, w4
+    add w6, w6, w16
+    ror w6, w6, #17
+    add w6, w6, w7
+    add w5, w5, w20
+    add w5, w5, w28
+    orn w16, w6, w4
+    eor w16, w16, w7
+    add w5, w5, w16
+    ror w5, w5, #11
+    add w5, w5, w6
+    add w4, w4, w8
+    add w5, w5, w9
+    add w6, w6, w13
+    add w7, w7, w14
+    subs x1, x1, #1
+    b.ne .Lmd5_blk_loop
+    add sp, sp, #16
+    ret
+
+// op 24: crypto.md5(x1=s) -> 32-char hex str (returns x0=ptr, x1=32)
+.Lse_md5_str_fast:
+    mov x17, x30
+    mov x0, x1
+    bl .Lse_strlen
+    mov x30, x17
+    mov x2, x0
+// op 25: crypto.md5Bytes(x1=ptr, x2=len, x5=alloc, x6=bss, x16=sync) -> 32-char hex str (x0=ptr, x1=32)
+.Lse_md5_bytes_fast:
+    stp x29, x30, [sp, #-16]!
+    stp x19, x20, [sp, #-16]!
+    stp x21, x22, [sp, #-16]!
+    stp x23, x24, [sp, #-16]!
+    stp x25, x26, [sp, #-16]!
+    stp x27, x28, [sp, #-16]!
+    sub sp, sp, #160                // [0..127]=pad buf, [128]=alloc, [136]=bss, [144]=sync, [152]=len
+    stp x5, x6, [sp, #128]
+    stp x16, x2, [sp, #144]
+    mov x0, x1                      // data_ptr
+    // Init MD5 IV in w4..w7
+    movz w4, #0x2301
+    movk w4, #0x6745, lsl #16
+    movz w5, #0xab89
+    movk w5, #0xefcd, lsl #16
+    movz w6, #0xdcfe
+    movk w6, #0x98ba, lsl #16
+    movz w7, #0x5476
+    movk w7, #0x1032, lsl #16
+    adr x2, .Lmd5_k
+    ldr x1, [sp, #152]
+    lsr x1, x1, #6
+    cbz x1, .Lmd5_pad
+    bl .Lmd5_blocks
+.Lmd5_pad:
+    movi v0.16b, #0
+    stp q0, q0, [sp, #0]
+    stp q0, q0, [sp, #32]
+    stp q0, q0, [sp, #64]
+    stp q0, q0, [sp, #96]
+    ldr x12, [sp, #152]             // total_len
+    and x8, x12, #63                // rem
+    cbz x8, .Lmd5_cpd
+    cmp x8, #16
+    b.lo .Lmd5_cp8
+    mov x9, #0
+    sub x10, x8, #16
+.Lmd5_cp16:
+    ldr q1, [x0, x9]
+    str q1, [sp, x9]
+    add x9, x9, #16
+    cmp x9, x10
+    b.lo .Lmd5_cp16
+    ldr q1, [x0, x10]
+    str q1, [sp, x10]
+    b .Lmd5_cpd
+.Lmd5_cp8:
+    cmp x8, #8
+    b.lo .Lmd5_cp1
+    sub x10, x8, #8
+    ldr x9, [x0]
+    str x9, [sp]
+    ldr x9, [x0, x10]
+    str x9, [sp, x10]
+    b .Lmd5_cpd
+.Lmd5_cp1:
+    mov x9, #0
+.Lmd5_cp1l:
+    ldrb w10, [x0, x9]
+    strb w10, [sp, x9]
+    add x9, x9, #1
+    cmp x9, x8
+    b.lo .Lmd5_cp1l
+.Lmd5_cpd:
+    mov w10, #0x80
+    strb w10, [sp, x8]
+    lsl x12, x12, #3                // little-endian bit length!
+    cmp x8, #56
+    b.hs .Lmd5_two
+    str x12, [sp, #56]
+    mov x1, #1
+    b .Lmd5_fin
+.Lmd5_two:
+    str x12, [sp, #120]
+    mov x1, #2
+.Lmd5_fin:
+    mov x0, sp
+    bl .Lmd5_blocks
+    // Inline NEON 16-byte LE digest (w4..w7) -> 32-char lowercase hex
+    fmov s0, w4
+    ins v0.s[1], w5
+    ins v0.s[2], w6
+    ins v0.s[3], w7
+    adr x8, .Lhex_lut
+    ldr q4, [x8]
+    movi v5.16b, #0x0f
+    ushr v2.16b, v0.16b, #4
+    and v3.16b, v0.16b, v5.16b
+    tbl v2.16b, {v4.16b}, v2.16b
+    tbl v3.16b, {v4.16b}, v3.16b
+    zip1 v6.16b, v2.16b, v3.16b
+    zip2 v7.16b, v2.16b, v3.16b
+    // Direct inline bump-alloc 40 bytes (33 aligned to 8)
+    ldp x5, x6, [sp, #128]
+    ldr x16, [sp, #144]
+    cbnz x16, .Lmd5_alloc_slow
+    sub x14, x6, #0x50, lsl #12
+    sub x14, x14, #0x100
+    ldp x0, x9, [x14]
+    cbz x0, .Lmd5_alloc_slow
+    cmp x9, #40
+    b.lo .Lmd5_alloc_slow
+    sub x9, x9, #40
+    add x10, x0, #40
+    stp x10, x9, [x14]
+    b .Lmd5_store
+.Lmd5_alloc_slow:
+    mov x0, #33
+    blr x5
+.Lmd5_store:
+    stp q6, q7, [x0, #0]
+    strb wzr, [x0, #32]
+    mov x1, #32
+    add sp, sp, #160
+    ldp x27, x28, [sp], #16
+    ldp x25, x26, [sp], #16
+    ldp x23, x24, [sp], #16
+    ldp x21, x22, [sp], #16
+    ldp x19, x20, [sp], #16
+    ldp x29, x30, [sp], #16
+    ret
 
 // op 2: crypto.hmacSha256(x20=key, x21=data) -> 64-char hex str
 .Lse_hmac_sha256:
@@ -860,7 +1674,29 @@ _luma_a64_stdlib_ext_start:
     stp q0, q0, [sp, #32]
     cmp x27, #64
     b.hi .Lhmac_hash_key
+    // Fast 16B/8B/1B key copy (eliminates 32-iter byte loop!)
     mov x8, #0
+    cmp x27, #16
+    b.lo .Lhmac_ck8
+    sub x9, x27, #16
+.Lhmac_ck16:
+    ldr q1, [x20, x8]
+    str q1, [sp, x8]
+    add x8, x8, #16
+    cmp x8, x9
+    b.lo .Lhmac_ck16
+    ldr q1, [x20, x9]
+    str q1, [sp, x9]
+    b .Lhmac_key_ok
+.Lhmac_ck8:
+    cmp x27, #8
+    b.lo .Lhmac_ck
+    sub x9, x27, #8
+    ldr x10, [x20]
+    str x10, [sp]
+    ldr x10, [x20, x9]
+    str x10, [sp, x9]
+    b .Lhmac_key_ok
 .Lhmac_ck:
     cmp x8, x27
     b.hs .Lhmac_key_ok
@@ -960,6 +1796,7 @@ _luma_a64_stdlib_ext_start:
     add x0, sp, #64
     mov x1, x24
     bl .Ldigest32_to_hex
+    mov x1, #64
     add sp, sp, #288
     b .Lse_ret
 
@@ -1004,6 +1841,30 @@ _luma_a64_stdlib_ext_start:
     and x8, x28, #63
     add x11, sp, #96
     cbz x8, .Lhmac_hw_icpd
+    // Fast 16B/8B/1B copy for rem (0..63 bytes, uses v5 so q0/q1 stay untouched!)
+    cmp x8, #16
+    b.lo .Lhmac_hw_icp8
+    mov x9, #0
+    sub x10, x8, #16
+.Lhmac_hw_icp16:
+    ldr q5, [x21, x9]
+    str q5, [x11, x9]
+    add x9, x9, #16
+    cmp x9, x10
+    b.lo .Lhmac_hw_icp16
+    ldr q5, [x21, x10]
+    str q5, [x11, x10]
+    b .Lhmac_hw_icpd
+.Lhmac_hw_icp8:
+    cmp x8, #8
+    b.lo .Lhmac_hw_icp1
+    sub x10, x8, #8
+    ldr x9, [x21]
+    str x9, [x11]
+    ldr x9, [x21, x10]
+    str x9, [x11, x10]
+    b .Lhmac_hw_icpd
+.Lhmac_hw_icp1:
     mov x9, #0
 .Lhmac_hw_icp:
     ldrb w10, [x21, x9]
@@ -1057,12 +1918,30 @@ _luma_a64_stdlib_ext_start:
     bl .Lsb_hw_kloaded
     rev32 v0.16b, v0.16b
     rev32 v1.16b, v1.16b
-    stp q0, q1, [sp, #64]
     ldp d8, d9, [sp, #224]
     ldp d10, d11, [sp, #240]
-    add x0, sp, #64
-    mov x1, x24
-    bl .Ldigest32_to_hex
+    // Inline NEON digest32 -> 64-char hex directly from q0/q1 (ZERO stack roundtrip, 0 bl!)
+    adr x8, .Lhex_lut
+    ldr q4, [x8]
+    movi v5.16b, #0x0f
+    ushr v2.16b, v0.16b, #4
+    and v3.16b, v0.16b, v5.16b
+    ushr v16.16b, v1.16b, #4
+    and v17.16b, v1.16b, v5.16b
+    tbl v2.16b, {v4.16b}, v2.16b
+    tbl v3.16b, {v4.16b}, v3.16b
+    tbl v16.16b, {v4.16b}, v16.16b
+    tbl v17.16b, {v4.16b}, v17.16b
+    zip1 v6.16b, v2.16b, v3.16b
+    zip2 v7.16b, v2.16b, v3.16b
+    zip1 v18.16b, v16.16b, v17.16b
+    zip2 v19.16b, v16.16b, v17.16b
+    mov x0, #65
+    blr x24
+    stp q6, q7, [x0, #0]
+    stp q18, q19, [x0, #32]
+    strb wzr, [x0, #64]
+    mov x1, #64
     add sp, sp, #288
     b .Lse_ret
 
@@ -1158,10 +2037,12 @@ _luma_a64_stdlib_ext_start:
     ld1 {v28.16b, v29.16b, v30.16b, v31.16b}, [x8]
     movi v25.16b, #0x3f
 
-    // 2x Unrolled ARM64 NEON 4-reg-TBL + ld3/st4 Base64 Encode (96B -> 128B per iter!)
-.Lb64e_ld3_2x:
+    // 2x Unrolled ARM64 NEON 4-reg-TBL + ld3/st4 Base64 Encode (96B -> 128B per iter, 64B-aligned!)
     cmp x23, #96
     b.lo .Lb64e_ld3
+    sub x23, x23, #96
+    .p2align 6
+.Lb64e_ld3_2x:
     ld3 {v0.16b, v1.16b, v2.16b}, [x27], #48
     ld3 {v16.16b, v17.16b, v18.16b}, [x27], #48
     ushr v3.16b, v0.16b, #2
@@ -1190,8 +2071,9 @@ _luma_a64_stdlib_ext_start:
     tbl v22.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v22.16b
     st4 {v3.16b, v4.16b, v5.16b, v6.16b}, [x28], #64
     st4 {v19.16b, v20.16b, v21.16b, v22.16b}, [x28], #64
-    sub x23, x23, #96
-    b .Lb64e_ld3_2x
+    subs x23, x23, #96
+    b.hs .Lb64e_ld3_2x
+    add x23, x23, #96
 
 .Lb64e_ld3:
     cmp x23, #48
@@ -1311,12 +2193,14 @@ _luma_a64_stdlib_ext_start:
     sub x8, x28, x22
     stp x22, x8, [x25, #0x40]       // cache (out_ptr, out_len) in Slot 0!
     mov x0, x22
+    mov x1, x8
     b .Lse_ret
 .Lb64e_empty:
     mov x0, #1
     blr x24
     strb wzr, [x0]
     stp x0, xzr, [x25, #0x40]
+    mov x1, #0
     b .Lse_ret
 
 // op 5: encoding.base64Decode(x20=s, x23=out_opt) -> out_opt (str?)
@@ -1364,6 +2248,7 @@ _luma_a64_stdlib_ext_start:
     movi v27.16b, #1                // error accumulator (min across all decoded bytes; 0 => invalid!)
     movi v28.16b, #1
     sub x11, x14, #64               // loop while x13 <= x14 - 64 (exact 64B read -> 48B write!)
+    .p2align 6
 .Lb64d_ld4:
     cmp x13, x11
     b.hi .Lb64d_ld4_chk
@@ -1501,9 +2386,11 @@ _luma_a64_stdlib_ext_start:
     adr x8, .Lhex_lut
     ldr q4, [x8]
     movi v5.16b, #0x0f
-.Lhexe_vec2:
     cmp x23, #32
     b.lo .Lhexe_vec
+    sub x23, x23, #32
+    .p2align 6
+.Lhexe_vec2:
     ldp q0, q1, [x27], #32
     ushr v2.16b, v0.16b, #4
     and v3.16b, v0.16b, v5.16b
@@ -1513,15 +2400,11 @@ _luma_a64_stdlib_ext_start:
     tbl v3.16b, {v4.16b}, v3.16b
     tbl v16.16b, {v4.16b}, v16.16b
     tbl v17.16b, {v4.16b}, v17.16b
-    zip1 v6.16b, v2.16b, v3.16b
-    zip2 v7.16b, v2.16b, v3.16b
-    zip1 v18.16b, v16.16b, v17.16b
-    zip2 v19.16b, v16.16b, v17.16b
-    stp q6, q7, [x28, #0]
-    stp q18, q19, [x28, #32]
-    add x28, x28, #64
-    sub x23, x23, #32
-    b .Lhexe_vec2
+    st2 {v2.16b, v3.16b}, [x28], #32
+    st2 {v16.16b, v17.16b}, [x28], #32
+    subs x23, x23, #32
+    b.hs .Lhexe_vec2
+    add x23, x23, #32
 .Lhexe_vec:
     cmp x23, #16
     b.lo .Lhexe_sc
@@ -1551,6 +2434,7 @@ _luma_a64_stdlib_ext_start:
     sub x8, x28, x22
     stp x22, x8, [x25, #0x50]       // cache hexEncode output in Slot 1!
     mov x0, x22
+    mov x1, x8
     b .Lse_ret
 
 // op 7: encoding.hexDecode(x20=s, x23=out_opt) -> out_opt (str?)
@@ -1568,7 +2452,7 @@ _luma_a64_stdlib_ext_start:
     adr x15, .Lhex_dec_lut
     mov x8, x20
     mov x13, x27
-    // ARM64 NEON SIMD Hex Decode (32 hex chars -> 16 output bytes per iter!)
+    // 2x Unrolled 4-reg-TBL NEON Hex Decode with 1-cycle tree-reduced umin + 64B alignment (64B -> 32B/iter!)
     cmp x13, #16
     b.lo .Lhexd_loop
     adr x9, .Lhex_dec_lut64
@@ -1576,9 +2460,11 @@ _luma_a64_stdlib_ext_start:
     movi v24.16b, #48
     movi v25.16b, #1
     movi v26.16b, #1                // error accumulator (min across all nibbles; 0 => invalid!)
-.Lhexd_vec2:
     cmp x13, #32
     b.lo .Lhexd_vec
+    sub x13, x13, #32
+    .p2align 6
+.Lhexd_vec2:
     ld2 {v0.16b, v1.16b}, [x8], #32
     ld2 {v6.16b, v7.16b}, [x8], #32
     sub v2.16b, v0.16b, v24.16b
@@ -1589,10 +2475,10 @@ _luma_a64_stdlib_ext_start:
     tbl v3.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v3.16b
     tbl v16.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v16.16b
     tbl v17.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v17.16b
-    umin v26.16b, v26.16b, v2.16b
-    umin v26.16b, v26.16b, v3.16b
-    umin v26.16b, v26.16b, v16.16b
-    umin v26.16b, v26.16b, v17.16b
+    umin v0.16b, v2.16b, v3.16b
+    umin v1.16b, v16.16b, v17.16b
+    umin v0.16b, v0.16b, v1.16b
+    umin v26.16b, v26.16b, v0.16b
     sub v2.16b, v2.16b, v25.16b
     sub v3.16b, v3.16b, v25.16b
     sub v16.16b, v16.16b, v25.16b
@@ -1600,8 +2486,9 @@ _luma_a64_stdlib_ext_start:
     sli v3.16b, v2.16b, #4
     sli v17.16b, v16.16b, #4
     stp q3, q17, [x28], #32
-    sub x13, x13, #32
-    b .Lhexd_vec2
+    subs x13, x13, #32
+    b.hs .Lhexd_vec2
+    add x13, x13, #32
 .Lhexd_vec:
     cmp x13, #16
     b.lo .Lhexd_vec_chk
@@ -1610,8 +2497,8 @@ _luma_a64_stdlib_ext_start:
     sub v3.16b, v1.16b, v24.16b
     tbl v2.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v2.16b
     tbl v3.16b, {v28.16b, v29.16b, v30.16b, v31.16b}, v3.16b
-    umin v26.16b, v26.16b, v2.16b
-    umin v26.16b, v26.16b, v3.16b
+    umin v0.16b, v2.16b, v3.16b
+    umin v26.16b, v26.16b, v0.16b
     sub v2.16b, v2.16b, v25.16b
     sub v3.16b, v3.16b, v25.16b
     sli v3.16b, v2.16b, #4
@@ -1742,29 +2629,36 @@ _luma_a64_stdlib_ext_start:
     ldrb w10, [x1, x13]
     cmp w10, #'/'
     b.eq .Lpbl_tr_start
-    // Common case (no trailing '/'): NEON 16-byte reverse '/' search!
+    // Common case (no trailing '/'): 64-bit integer SWAR reverse '/' search (0 NEON fmov stalls!)
     mov x11, x12
-    cmp x11, #16
+    cmp x11, #8
     b.lo .Lpbl_back
-    movi v1.16b, #'/'
-.Lpbl_simd:
-    sub x11, x11, #16
-    ldr q0, [x1, x11]
-    cmeq v0.16b, v0.16b, v1.16b
-    shrn v0.8b, v0.8h, #4
-    fmov x10, d0
-    cbnz x10, .Lpbl_simd_hit
-    cmp x11, #16
-    b.hs .Lpbl_simd
+    mov x14, #0x7f7f7f7f7f7f7f7f
+    mov x15, #0x8080808080808080
+    ldr x8, .Lswar_slash
+.Lpbl_swar:
+    sub x11, x11, #8
+    ldr x10, [x1, x11]
+    eor x10, x10, x8
+    and x9, x10, x14
+    add x9, x9, x14
+    orr x9, x9, x10
+    bics x9, x15, x9
+    b.ne .Lpbl_swar_hit
+    cmp x11, #8
+    b.hs .Lpbl_swar
     mov x13, x11
     b .Lpbl_back
-.Lpbl_simd_hit:
-    clz x10, x10
-    add x13, x11, #16
-    sub x13, x13, x10, lsr #2       // slash_pos + 1!
+.Lpbl_swar_hit:
+    clz x9, x9
+    add x13, x11, #7
+    sub x13, x13, x9, lsr #3        // slash_pos!
+    stp x1, x13, [x6, #0xA0]        // cache (p, last_slash) for dirname/ext!
+    add x13, x13, #1
     add x0, x1, x13
     sub x14, x12, x13
     stp x0, x14, [x6, #0x50]        // cache basename in Slot 1!
+    mov x1, x14
     ret
 .Lpbl_back:
     cbz x13, .Lpbl_ret_all
@@ -1772,18 +2666,24 @@ _luma_a64_stdlib_ext_start:
     ldrb w10, [x1, x13]
     cmp w10, #'/'
     b.ne .Lpbl_back
+    stp x1, x13, [x6, #0xA0]
     add x13, x13, #1
     add x0, x1, x13
     sub x14, x12, x13
     stp x0, x14, [x6, #0x50]        // cache basename in Slot 1!
+    mov x1, x14
     ret
 .Lpbl_ret_all:
+    mov x13, #-1
+    stp x1, x13, [x6, #0xA0]
     mov x0, x1
     stp x0, x12, [x6, #0x50]
+    mov x1, x12
     ret
 .Lpbl_empty:
     adr x0, .Lstr_empty
     stp x0, xzr, [x6, #0x50]
+    mov x1, #0
     ret
 .Lpbl_tr_start:
 .Lpbl_tr:
@@ -1824,6 +2724,7 @@ _luma_a64_stdlib_ext_start:
 .Lpbl_tf:
     strb wzr, [x0, x9]
     stp x0, x12, [x6, #0x50]
+    mov x1, x12
     ret
 
 // op 20: path.ext(x1=p) -> str (Slot 0 hit + NEON SIMD memrchr + ZERO-COPY + Slot 3 cache!)
@@ -1839,45 +2740,6 @@ _luma_a64_stdlib_ext_start:
     cbz x0, .Lpel_empty
     mov x11, x0                     // total len
     mov x12, x0
-    cmp x12, #16
-    b.lo .Lpel_back
-    // 1-shot 16B NEON dual search for '.' and '/' in the tail of p!
-    sub x13, x12, #16
-    ldr q0, [x1, x13]
-    movi v1.16b, #'.'
-    movi v2.16b, #'/'
-    cmeq v1.16b, v0.16b, v1.16b
-    cmeq v2.16b, v0.16b, v2.16b
-    shrn v1.8b, v1.8h, #4
-    shrn v2.8b, v2.8h, #4
-    fmov x14, d1                    // dot mask
-    fmov x10, d2                    // slash mask
-    cbz x14, .Lpel_no_dot_in16
-    clz x15, x14                    // last dot dist*4
-    clz x9, x10                     // last slash dist*4 (64 if x10==0)
-    cmp x15, x9
-    b.hs .Lpel_empty                // dot is before or at last '/'
-    add x8, x15, #4
-    cmp x8, x9
-    b.eq .Lpel_empty                // dotfile right after '/' inside window
-    sub x12, x12, #1
-    sub x12, x12, x15, lsr #2       // exact dot index!
-    cbz x12, .Lpel_empty
-    // If dot is at window start (x12 == x13), verify p[x12-1] != '/'
-    cmp x12, x13
-    b.ne .Lpel_ret_dot
-    sub x13, x12, #1
-    ldrb w10, [x1, x13]
-    cmp w10, #'/'
-    b.eq .Lpel_empty
-.Lpel_ret_dot:
-    add x0, x1, x12
-    sub x14, x11, x12
-    stp x0, x14, [x6, #0x70]        // cache ext in Slot 3!
-    ret
-.Lpel_no_dot_in16:
-    cbnz x10, .Lpel_empty           // saw '/' in last 16B with no '.' after it!
-    mov x12, x13
 .Lpel_back:
     cbz x12, .Lpel_empty
     sub x12, x12, #1
@@ -1895,14 +2757,23 @@ _luma_a64_stdlib_ext_start:
     add x0, x1, x12
     sub x14, x11, x12
     stp x0, x14, [x6, #0x70]        // cache ext in Slot 3!
+    mov x1, x14
     ret
 .Lpel_empty:
     adr x0, .Lstr_empty
     stp x0, xzr, [x6, #0x70]
+    mov x1, #0
     ret
 
 // op 19: path.dirname(x1=p, x5=alloc_fn) -> str (ZERO STACK FRAME + Slot 0 hit + Slot 2 cache!)
 .Lse_path_dirname_fast:
+    // O(1) last-slash cache hit (populated by path.basename on same path — ZERO scan!)
+    ldp x8, x12, [x6, #0xA0]
+    cmp x1, x8
+    b.ne .Lpdl_miss
+    tbnz x12, #63, .Lpdl_dot
+    b .Lpdl_found
+.Lpdl_miss:
     ldp x8, x0, [x6, #0x40]
     cmp x1, x8
     b.eq .Lpdl_have_len
@@ -1923,19 +2794,23 @@ _luma_a64_stdlib_ext_start:
     mov x12, x13
     b .Lpdl_strip
 .Lpdl_find:
-    // NEON 16-byte reverse '/' search!
-    cmp x12, #16
+    // 64-bit integer SWAR reverse '/' search (0 NEON fmov stalls!)
+    cmp x12, #8
     b.lo .Lpdl_find_s
-    movi v1.16b, #'/'
-.Lpdl_simd:
-    sub x12, x12, #16
-    ldr q0, [x1, x12]
-    cmeq v0.16b, v0.16b, v1.16b
-    shrn v0.8b, v0.8h, #4
-    fmov x10, d0
-    cbnz x10, .Lpdl_simd_hit
-    cmp x12, #16
-    b.hs .Lpdl_simd
+    mov x14, #0x7f7f7f7f7f7f7f7f
+    mov x15, #0x8080808080808080
+    ldr x8, .Lswar_slash
+.Lpdl_swar:
+    sub x12, x12, #8
+    ldr x10, [x1, x12]
+    eor x10, x10, x8
+    and x9, x10, x14
+    add x9, x9, x14
+    orr x9, x9, x10
+    bics x9, x15, x9
+    b.ne .Lpdl_swar_hit
+    cmp x12, #8
+    b.hs .Lpdl_swar
 .Lpdl_find_s:
     cbz x12, .Lpdl_dot
     sub x12, x12, #1
@@ -1943,10 +2818,10 @@ _luma_a64_stdlib_ext_start:
     cmp w10, #'/'
     b.ne .Lpdl_find_s
     b .Lpdl_found
-.Lpdl_simd_hit:
-    clz x10, x10
-    add x12, x12, #15
-    sub x12, x12, x10, lsr #2
+.Lpdl_swar_hit:
+    clz x9, x9
+    add x12, x12, #7
+    sub x12, x12, x9, lsr #3
 .Lpdl_found:
     cbz x12, .Lpdl_root
     // Direct inline bump-alloc fast path (0 blr, 0 stack frame!) when single-threaded (x16 == 0)
@@ -2015,16 +2890,17 @@ _luma_a64_stdlib_ext_start:
     strb wzr, [x8, x12]
     stp x8, x12, [x6, #0x60]        // cache dirname in Slot 2!
     mov x0, x8
+    mov x1, x12
     ret
 .Lpdl_dot:
     adr x0, .Lstr_dot
-    mov x8, #1
-    stp x0, x8, [x6, #0x60]
+    mov x1, #1
+    stp x0, x1, [x6, #0x60]
     ret
 .Lpdl_root:
     adr x0, .Lstr_slash
-    mov x8, #1
-    stp x0, x8, [x6, #0x60]
+    mov x1, #1
+    stp x0, x1, [x6, #0x60]
     ret
 
 // op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc!)
@@ -2195,12 +3071,21 @@ _luma_a64_stdlib_ext_start:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
     mov x0, x8
+    mov x1, x15
     ret
 .Lpjl_ret_a:
+    mov x17, x30
+    mov x15, x1
     mov x0, x1
+    bl .Lse_strlen
+    mov x30, x17
+    mov x1, x0
+    mov x0, x15
+    stp x0, x1, [x6, #0x40]
     ret
 .Lpjl_ret_b:
     mov x0, x2
+    mov x1, x13
     stp x2, x13, [x6, #0x40]
     ret
 
@@ -2776,8 +3661,29 @@ _luma_a64_stdlib_ext_start:
     .word 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3
     .word 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208
     .word 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+.p2align 6
+.Lmd5_k:
+    .word 0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee
+    .word 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501
+    .word 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be
+    .word 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821
+    .word 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa
+    .word 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8
+    .word 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed
+    .word 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a
+    .word 0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c
+    .word 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70
+    .word 0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05
+    .word 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665
+    .word 0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039
+    .word 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1
+    .word 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1
+    .word 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
 .Lhex_lut:
     .ascii "0123456789abcdef"
+.p2align 3
+.Lswar_slash:
+    .quad 0x2f2f2f2f2f2f2f2f
 .Lstr_empty:
     .byte 0
 .Lstr_dot:

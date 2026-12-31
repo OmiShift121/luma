@@ -2752,6 +2752,8 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_OS_TEMP_DIR;     je .Lcc_os_temp_dir
     cmp ebx, BUILTIN_CRYPTO_SHA256;   je .Lcc_se_1arg
     cmp ebx, BUILTIN_CRYPTO_SHA256_B; je .Lcc_se_buf_len
+    cmp ebx, BUILTIN_CRYPTO_MD5;      je .Lcc_se_1arg
+    cmp ebx, BUILTIN_CRYPTO_MD5_B;    je .Lcc_se_buf_len
     cmp ebx, BUILTIN_CRYPTO_HMAC256;  je .Lcc_se_2arg
     cmp ebx, BUILTIN_CRYPTO_RAND_B;   je .Lcc_se_buf_len
     cmp ebx, BUILTIN_ENC_B64_ENC;     je .Lcc_se_1arg

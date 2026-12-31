@@ -41,6 +41,8 @@ a64_safe_idx_var:   .quad 0                     # loop variable id + 1 matching 
 # Per-function cold trap stubs: { branch_off(4), code(4), is_idx(4), stub_off(4) } = 16B
 a64_trap_cnt:       .quad 0
 a64_trap_tab:       .space A64_MAX_TRAPS * 16
+a64_time_cold_cnt:  .quad 0
+a64_time_cold_tab:  .space 256 * 8              # { bne_off(4), resume_off(4) }
 a64_fn_reach:       .space 2048             # 1 byte per function: reachable from main/@test
 a64_dce_stack:      .space 2048 * 4         # worklist for transitive DCE
 

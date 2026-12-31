@@ -7,7 +7,8 @@ a64_var_loc:        .space A64_MAX_VARS * 4     # i32: 0..31=xReg, 32..63=dReg, 
 a64_var_weight:     .space A64_MAX_VARS * 4     # u32 loop-weighted reference count
 a64_var_first:      .space A64_MAX_VARS * 4     # i32 first AST preorder timestamp (-1=unused)
 a64_var_last:       .space A64_MAX_VARS * 4     # i32 last AST preorder timestamp (-1=unused)
-a64_var_flags:      .space A64_MAX_VARS         # u8 bit 0: addrOf taken (must stay on stack)
+a64_var_flags:      .space A64_MAX_VARS         # u8 bit0: addrOf, bit1: reassigned, bit2: klen stdlib init
+a64_var_klen_off:   .space A64_MAX_VARS * 4     # i32 stack offset below x29 for shadow str len (0=none)
 a64_var_tried:      .space A64_MAX_VARS         # u8 scratch flag during interval regalloc
 .p2align 3
 a64_scan_pos:       .quad 0                     # monotonic AST timestamp during a64_scan_node
@@ -438,6 +439,32 @@ a64_scan_node:
     call a64_add_weight
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lasn_a
+    # Track known-length single-assignment strings (bit 1 = reassigned, bit 2 = known-len stdlib init)
+    lea rdx, [rip + a64_var_flags]
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_ASSIGN
+    jne .Lasn_chk_klen_let
+    or byte ptr [rdx + rdi], 2
+    jmp .Lasn_la_slice
+.Lasn_chk_klen_let:
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, -1; je .Lasn_la_slice
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lasn_la_slice
+    mov ecx, dword ptr [rax + NODE_OFF_SYM]
+    cmp ecx, BUILTIN_PATH_JOIN;     je .Lasn_mark_klen
+    cmp ecx, BUILTIN_PATH_BASENAME; je .Lasn_mark_klen
+    cmp ecx, BUILTIN_PATH_DIRNAME;  je .Lasn_mark_klen
+    cmp ecx, BUILTIN_PATH_EXT;      je .Lasn_mark_klen
+    cmp ecx, BUILTIN_ENC_B64_ENC;   je .Lasn_mark_klen
+    cmp ecx, BUILTIN_ENC_HEX_ENC;   je .Lasn_mark_klen
+    cmp ecx, BUILTIN_CRYPTO_SHA256; je .Lasn_mark_klen
+    cmp ecx, BUILTIN_CRYPTO_SHA256_B; je .Lasn_mark_klen
+    cmp ecx, BUILTIN_CRYPTO_HMAC256; je .Lasn_mark_klen
+    cmp ecx, BUILTIN_CRYPTO_MD5;    je .Lasn_mark_klen
+    cmp ecx, BUILTIN_CRYPTO_MD5_B;  jne .Lasn_la_slice
+.Lasn_mark_klen:
+    or byte ptr [rdx + rdi], 4
+.Lasn_la_slice:
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
     cmp eax, TY_SLICE_BASE; jb .Lasn_a
@@ -843,6 +870,7 @@ a64_analyze_fn:
     lea rdi, [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
     lea rdi, [rip + a64_var_flags];  mov esi, r13d;             call mem_zero
     lea rdi, [rip + a64_var_tried];  mov esi, r13d;             call mem_zero
+    lea rdi, [rip + a64_var_klen_off]; mov esi, r13d; shl esi, 2; call mem_zero
     lea rcx, [rip + a64_var_loc]
     lea r8,  [rip + a64_var_first]
     lea r9,  [rip + a64_var_last]
@@ -1128,6 +1156,26 @@ a64_analyze_fn:
     lea rax, [r14 + 16]
     mov qword ptr [rip + a64_str_cache_off], rax
 1:
+    # Reserve 8-byte shadow length slots (within 1-insn [-255..-1] ldur/stur range) for single-assignment stdlib str locals!
+    xor r8d, r8d
+.Laaf_klen_loop:
+    cmp r8d, r13d; jae .Laaf_klen_done
+    lea rcx, [rip + a64_var_flags]
+    movzx eax, byte ptr [rcx + r8]
+    and eax, 7
+    cmp eax, 4; jne .Laaf_klen_next
+    mov rsi, qword ptr [rip + a64_cur_vmeta]
+    mov eax, dword ptr [rsi + r8 * 4]
+    test eax, VMETA_BYREF; jnz .Laaf_klen_next
+    cmp al, TY_STR; jne .Laaf_klen_next
+    lea rax, [r14 + r9 + 8]
+    cmp rax, 255; ja .Laaf_klen_done
+    add r9d, 8
+    lea rdx, [rip + a64_var_klen_off]
+    mov dword ptr [rdx + r8 * 4], eax
+.Laaf_klen_next:
+    inc r8d; jmp .Laaf_klen_loop
+.Laaf_klen_done:
     xor r15d, r15d                          # pass 0, 1, 2, 3
 .Laaf_pass:
     cmp r15d, 4

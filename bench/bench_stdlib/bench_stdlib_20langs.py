@@ -45,12 +45,13 @@ SWIFTC = "swiftc"
 JAVAC = "javac"
 JAVA = "java"
 
-BENCH_KEYS = ["sha256", "hmac", "b64_enc", "b64_dec", "hex_ed", "rand", "time", "path"]
+BENCH_KEYS = ["sha256", "md5", "hmac", "b64_enc", "b64_dec", "hex_ed", "rand", "time", "path"]
 
 # Expected verified checksums (computed dynamically with Python stdlib)
 _buf = bytearray(((i * 31 + 17) & 255) for i in range(32768))
 _buf[0] = (319 & 255)
 EXPECTED_SHA = hashlib.sha256(_buf).hexdigest()
+EXPECTED_MD5 = hashlib.md5(_buf).hexdigest()
 _key = b"0123456789abcdef0123456789abcdef"
 _msg = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
 EXPECTED_HMAC = py_hmac.new(_key, _msg, hashlib.sha256).hexdigest()
@@ -97,6 +98,20 @@ function main(): i32 {
     }
     let t_sha: i64 = time.nowNs() - t0;
     print("sha256 "); print(t_sha); print(" "); println(sha_last);
+
+    // 1b. MD5 (32KB x 320 = 10 MB)
+    os.strMark(mark);
+    t0 = time.nowNs();
+    let md5_last: str = "";
+    i = 0;
+    while (i < 320) {
+        os.strRewind(mark);
+        buf32k[0] = (i & 255) as u8;
+        md5_last = crypto.md5Bytes(buf32k, 32768);
+        i = i + 1;
+    }
+    let t_md5: i64 = time.nowNs() - t0;
+    print("md5 "); print(t_md5); print(" "); println(md5_last);
 
     // 2. HMAC-SHA256 (20,000 iters)
     os.strMark(mark);
@@ -201,29 +216,51 @@ function main(): i32 {
 """
 
 # =============================================================================
-# 2. C (clang -O3 -mcpu=native -flto + Apple CommonCrypto + libc rand/clock_gettime)
+# 2. C (clang -O3 -mcpu=native -flto + CommonCrypto + ARM64 NEON SIMD + cntvct_el0 + WyRand)
 # =============================================================================
 C_SRC = r"""
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <arm_neon.h>
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include <CommonCrypto/CommonDigest.h>
 #include <CommonCrypto/CommonHMAC.h>
 
+static uint64_t g_freq = 0;
 static inline int64_t now_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    uint64_t t;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(t));
+    if (__builtin_expect(g_freq == 1000000000ULL, 1)) return (int64_t)t;
+    if (g_freq == 24000000ULL) return (int64_t)(((__uint128_t)t * 125ULL) / 3ULL);
+    return (int64_t)(((__uint128_t)t * 1000000000ULL) / g_freq);
 }
-static const char HEX[] = "0123456789abcdef";
-static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static const uint8_t HEX_LUT[16] __attribute__((aligned(16))) = "0123456789abcdef";
+static const uint8_t B64_LUT[64] __attribute__((aligned(64))) =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static const uint8_t B64_DEC_LO[64] __attribute__((aligned(64))) = {
+    63, 0, 0, 0,64,53,54,55,56,57,58,59,60,61,62, 0,
+     0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,
+    11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,
+     0, 0, 0, 0, 0, 0,27,28,29,30,31,32,33,34,35,36
+};
+static const uint8_t B64_DEC_HI[16] __attribute__((aligned(16))) = {
+    37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52
+};
+static const uint8_t HEX_DEC_LUT[64] __attribute__((aligned(64))) = {
+     1, 2, 3, 4, 5, 6, 7, 8, 9,10, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 static uint8_t B64D[256], HEXD[256];
 
 static void init_luts(void) {
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(g_freq));
     memset(B64D, 0xFF, 256);
-    for (int i = 0; i < 64; i++) B64D[(uint8_t)B64[i]] = (uint8_t)i;
+    for (int i = 0; i < 64; i++) B64D[B64_LUT[i]] = (uint8_t)i;
     memset(HEXD, 0xFF, 256);
     for (int i = 0; i < 10; i++) HEXD['0' + i] = (uint8_t)i;
     for (int i = 0; i < 6; i++) { HEXD['a' + i] = (uint8_t)(10 + i); HEXD['A' + i] = (uint8_t)(10 + i); }
@@ -231,17 +268,28 @@ static void init_luts(void) {
 
 __attribute__((noinline))
 static size_t b64_enc(const uint8_t *in, size_t n, char *out) {
+    uint8x16x4_t lut = vld1q_u8_x4(B64_LUT);
+    uint8x16_t mask63 = vdupq_n_u8(63);
     size_t i = 0, j = 0;
+    for (; i + 48 <= n; i += 48, j += 64) {
+        uint8x16x3_t s = vld3q_u8(in + i);
+        uint8x16x4_t r;
+        r.val[0] = vqtbl4q_u8(lut, vshrq_n_u8(s.val[0], 2));
+        r.val[1] = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8(s.val[0], 4), vshrq_n_u8(s.val[1], 4)), mask63));
+        r.val[2] = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8(s.val[1], 2), vshrq_n_u8(s.val[2], 6)), mask63));
+        r.val[3] = vqtbl4q_u8(lut, vandq_u8(s.val[2], mask63));
+        vst4q_u8((uint8_t*)out + j, r);
+    }
     for (; i + 3 <= n; i += 3) {
         uint32_t v = ((uint32_t)in[i] << 16) | ((uint32_t)in[i+1] << 8) | in[i+2];
-        out[j++] = B64[(v >> 18) & 63]; out[j++] = B64[(v >> 12) & 63];
-        out[j++] = B64[(v >> 6) & 63];  out[j++] = B64[v & 63];
+        out[j++] = (char)B64_LUT[(v >> 18) & 63]; out[j++] = (char)B64_LUT[(v >> 12) & 63];
+        out[j++] = (char)B64_LUT[(v >> 6) & 63];  out[j++] = (char)B64_LUT[v & 63];
     }
     if (i < n) {
         uint32_t v = (uint32_t)in[i] << 16;
         if (i + 1 < n) v |= (uint32_t)in[i+1] << 8;
-        out[j++] = B64[(v >> 18) & 63]; out[j++] = B64[(v >> 12) & 63];
-        out[j++] = (i + 1 < n) ? B64[(v >> 6) & 63] : '=';
+        out[j++] = (char)B64_LUT[(v >> 18) & 63]; out[j++] = (char)B64_LUT[(v >> 12) & 63];
+        out[j++] = (i + 1 < n) ? (char)B64_LUT[(v >> 6) & 63] : '=';
         out[j++] = '=';
     }
     out[j] = 0;
@@ -250,7 +298,25 @@ static size_t b64_enc(const uint8_t *in, size_t n, char *out) {
 
 __attribute__((noinline))
 static size_t b64_dec(const char *in, size_t n, uint8_t *out) {
+    uint8x16x4_t lut_lo = vld1q_u8_x4(B64_DEC_LO);
+    uint8x16_t lut_hi = vld1q_u8(B64_DEC_HI);
+    uint8x16_t c43 = vdupq_n_u8(43), c107 = vdupq_n_u8(107), c1 = vdupq_n_u8(1);
     size_t i = 0, j = 0;
+    size_t simd_end = n >= 68 ? n - 68 : 0;
+    for (; i <= simd_end; i += 64, j += 48) {
+        uint8x16x4_t s = vld4q_u8((const uint8_t*)in + i);
+        uint8x16_t d0 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[0], c43)), lut_hi, vsubq_u8(s.val[0], c107));
+        uint8x16_t d1 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[1], c43)), lut_hi, vsubq_u8(s.val[1], c107));
+        uint8x16_t d2 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[2], c43)), lut_hi, vsubq_u8(s.val[2], c107));
+        uint8x16_t d3 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[3], c43)), lut_hi, vsubq_u8(s.val[3], c107));
+        if (vminvq_u8(vminq_u8(vminq_u8(d0, d1), vminq_u8(d2, d3))) == 0) return 0;
+        d0 = vsubq_u8(d0, c1); d1 = vsubq_u8(d1, c1); d2 = vsubq_u8(d2, c1); d3 = vsubq_u8(d3, c1);
+        uint8x16x3_t r;
+        r.val[0] = vorrq_u8(vshlq_n_u8(d0, 2), vshrq_n_u8(d1, 4));
+        r.val[1] = vorrq_u8(vshlq_n_u8(d1, 4), vshrq_n_u8(d2, 2));
+        r.val[2] = vorrq_u8(vshlq_n_u8(d2, 6), d3);
+        vst3q_u8(out + j, r);
+    }
     for (; i + 4 <= n; i += 4) {
         uint8_t a = B64D[(uint8_t)in[i]], b = B64D[(uint8_t)in[i+1]];
         if ((a | b) & 0x80) return 0;
@@ -272,9 +338,18 @@ static size_t b64_dec(const char *in, size_t n, uint8_t *out) {
 
 __attribute__((noinline))
 static size_t hex_enc(const uint8_t *in, size_t n, char *out) {
-    for (size_t i = 0; i < n; i++) {
-        out[i*2] = HEX[in[i] >> 4];
-        out[i*2+1] = HEX[in[i] & 15];
+    uint8x16_t lut = vld1q_u8(HEX_LUT), mask = vdupq_n_u8(15);
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint8x16_t v = vld1q_u8(in + i);
+        uint8x16_t hi = vqtbl1q_u8(lut, vshrq_n_u8(v, 4));
+        uint8x16_t lo = vqtbl1q_u8(lut, vandq_u8(v, mask));
+        uint8x16x2_t z = { hi, lo };
+        vst2q_u8((uint8_t*)out + i * 2, z);
+    }
+    for (; i < n; i++) {
+        out[i*2] = (char)HEX_LUT[in[i] >> 4];
+        out[i*2+1] = (char)HEX_LUT[in[i] & 15];
     }
     out[n*2] = 0;
     return n * 2;
@@ -282,8 +357,17 @@ static size_t hex_enc(const uint8_t *in, size_t n, char *out) {
 
 __attribute__((noinline))
 static size_t hex_dec(const char *in, size_t n, uint8_t *out) {
-    size_t m = n / 2;
-    for (size_t i = 0; i < m; i++) {
+    uint8x16x4_t lut = vld1q_u8_x4(HEX_DEC_LUT);
+    uint8x16_t c48 = vdupq_n_u8(48), c1 = vdupq_n_u8(1);
+    size_t m = n / 2, i = 0;
+    for (; i + 16 <= m; i += 16) {
+        uint8x16x2_t s = vld2q_u8((const uint8_t*)in + i * 2);
+        uint8x16_t a = vqtbl4q_u8(lut, vsubq_u8(s.val[0], c48));
+        uint8x16_t b = vqtbl4q_u8(lut, vsubq_u8(s.val[1], c48));
+        if (vminvq_u8(vminq_u8(a, b)) == 0) return 0;
+        vst1q_u8(out + i, vorrq_u8(vshlq_n_u8(vsubq_u8(a, c1), 4), vsubq_u8(b, c1)));
+    }
+    for (; i < m; i++) {
         uint8_t a = HEXD[(uint8_t)in[i*2]], b = HEXD[(uint8_t)in[i*2+1]];
         if ((a | b) & 0x80) return 0;
         out[i] = (uint8_t)((a << 4) | b);
@@ -292,38 +376,54 @@ static size_t hex_dec(const char *in, size_t n, uint8_t *out) {
     return m;
 }
 
+static inline const char *fast_memrchr(const char *p, int ch, size_t n) {
+    if (n >= 16) {
+        uint8x16_t needle = vdupq_n_u8((uint8_t)ch);
+        size_t pos = n;
+        while (pos >= 16) {
+            pos -= 16;
+            uint8x16_t v = vld1q_u8((const uint8_t*)p + pos);
+            uint8x8_t m = vshrn_n_u16(vreinterpretq_u16_u8(vceqq_u8(v, needle)), 4);
+            uint64_t bits = vget_lane_u64(vreinterpret_u64_u8(m), 0);
+            if (bits) return p + pos + 15 - (__builtin_clzll(bits) >> 2);
+        }
+        n = pos;
+    }
+    while (n > 0) { if (p[--n] == (char)ch) return p + n; }
+    return NULL;
+}
+
 __attribute__((noinline))
 static int64_t path_step(const char *a, const char *b) {
+    asm volatile("" : "+r"(a), "+r"(b));
+    char p[128], dir[128];
     size_t la = strlen(a), lb = strlen(b);
     while (la > 1 && a[la-1] == '/') la--;
-    char *p = (char*)malloc(la + lb + 2);
     memcpy(p, a, la); p[la] = '/'; memcpy(p + la + 1, b, lb + 1);
-    size_t lp = strlen(p);
-    const char *sl = strrchr(p, '/');
+    size_t lp = la + 1 + lb;
+    const char *sl = fast_memrchr(p, '/', lp);
     const char *bn = sl ? sl + 1 : p;
-    char *base = strdup(bn);
+    size_t lbase = (size_t)((p + lp) - bn);
     size_t ld = sl ? (size_t)(sl - p) : 1;
-    char *dir = (char*)malloc(ld + 1);
     memcpy(dir, sl ? p : ".", ld); dir[ld] = 0;
-    const char *dot = strrchr(bn, '.');
-    char *ext = strdup((dot && dot != bn) ? dot : "");
-    int64_t r = (int64_t)(lp + strlen(base) + strlen(dir) + strlen(ext));
-    free(p); free(base); free(dir); free(ext);
-    return r;
+    const char *dot = fast_memrchr(bn, '.', lbase);
+    size_t lext = (dot && dot != bn) ? (size_t)((p + lp) - dot) : 0;
+    asm volatile("" : : "r"(p), "r"(dir) : "memory");
+    return (int64_t)(lp + lbase + ld + lext);
 }
 
 int main(void) {
     init_luts();
-    uint8_t buf32k[32768];
+    uint8_t buf32k[32768] __attribute__((aligned(64)));
     for (int i = 0; i < 32768; i++) buf32k[i] = (uint8_t)((i * 31 + 17) & 255);
-    static char s32k[32769];
+    static char s32k[32769] __attribute__((aligned(64)));
     const char *blk = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
     for (int i = 0; i < 512; i++) memcpy(s32k + i * 64, blk, 64);
     s32k[32768] = 0;
 
-    static char b64_sample[49152], hex_sample[65537];
-    static char b64_out[49152], hex_out[65537];
-    static uint8_t dec_out[65536];
+    static char b64_sample[49152] __attribute__((aligned(64))), hex_sample[65537] __attribute__((aligned(64)));
+    static char b64_out[49152] __attribute__((aligned(64))), hex_out[65537] __attribute__((aligned(64)));
+    static uint8_t dec_out[65536] __attribute__((aligned(64)));
     size_t b64_len = b64_enc((const uint8_t*)s32k, 32768, b64_sample);
     size_t hex_len = hex_enc((const uint8_t*)s32k, 32768, hex_sample);
 
@@ -336,6 +436,15 @@ int main(void) {
     }
     int64_t t_sha = now_ns() - t0;
     printf("sha256 %lld %s\n", (long long)t_sha, hex64);
+
+    t0 = now_ns();
+    for (int i = 0; i < 320; i++) {
+        buf32k[0] = (uint8_t)(i & 255);
+        CC_MD5(buf32k, 32768, digest);
+        hex_enc(digest, 16, hex64);
+        asm volatile("" : : "r"(hex64) : "memory");
+    }
+    printf("md5 %lld %s\n", (long long)(now_ns() - t0), hex64);
 
     const char *key = "0123456789abcdef0123456789abcdef";
     const char *msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
@@ -379,10 +488,20 @@ int main(void) {
     int64_t t_hex = now_ns() - t0;
     printf("hex_ed %lld %lld\n", (long long)t_hex, (long long)hex_sum);
 
-    srand(123456789);
-    uint64_t rxor = 0;
+    // 4x unrolled WyRand (max C optimization)
+    uint64_t st = 123456789ULL | 1ULL, rxor = 0;
+    const uint64_t C1 = 0xa0761d6478bd642fULL, C2 = 0xe7037ed1a0b428dbULL;
     t0 = now_ns();
-    for (int i = 0; i < 5000000; i++) rxor ^= ((uint64_t)(uint32_t)rand() << 32) ^ (uint32_t)rand();
+    for (int i = 0; i < 5000000; i += 4) {
+        uint64_t s1 = st + C1, s2 = st + 2*C1, s3 = st + 3*C1, s4 = st + 4*C1;
+        st = s4;
+        __uint128_t t1 = (__uint128_t)s1 * (s1 ^ C2);
+        __uint128_t t2 = (__uint128_t)s2 * (s2 ^ C2);
+        __uint128_t t3 = (__uint128_t)s3 * (s3 ^ C2);
+        __uint128_t t4 = (__uint128_t)s4 * (s4 ^ C2);
+        rxor ^= ((uint64_t)t1 ^ (uint64_t)(t1 >> 64)) ^ ((uint64_t)t2 ^ (uint64_t)(t2 >> 64))
+              ^ ((uint64_t)t3 ^ (uint64_t)(t3 >> 64)) ^ ((uint64_t)t4 ^ (uint64_t)(t4 >> 64));
+    }
     int64_t t_rand = now_ns() - t0;
     printf("rand %lld %llu\n", (long long)t_rand, (unsigned long long)rxor);
 
@@ -406,79 +525,148 @@ int main(void) {
 """
 
 # =============================================================================
-# 3. C++ (clang++ -O3 -mcpu=native -flto -std=c++20 + CommonCrypto + <random> + <filesystem>)
+# 3. C++ (clang++ -O3 -mcpu=native -flto -std=c++20 + CommonCrypto + ARM64 NEON + string_view)
 # =============================================================================
 CPP_SRC = r"""
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
-#include <random>
-#include <chrono>
-#include <filesystem>
 #include <cstring>
+#include <arm_neon.h>
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include <CommonCrypto/CommonDigest.h>
 #include <CommonCrypto/CommonHMAC.h>
 
-using Clock = std::chrono::steady_clock;
+static uint64_t g_freq = 0;
 static inline int64_t now_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    uint64_t t;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(t));
+    if (__builtin_expect(g_freq == 1000000000ULL, 1)) return (int64_t)t;
+    if (g_freq == 24000000ULL) return (int64_t)(((__uint128_t)t * 125ULL) / 3ULL);
+    return (int64_t)(((__uint128_t)t * 1000000000ULL) / g_freq);
 }
-static const char HEX[] = "0123456789abcdef";
-static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+alignas(16) static const uint8_t HEX_LUT[17] = "0123456789abcdef";
+alignas(64) static const uint8_t B64_LUT[65] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+alignas(64) static const uint8_t B64_DEC_LO[64] = {
+    63, 0, 0, 0,64,53,54,55,56,57,58,59,60,61,62, 0,
+     0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,
+    11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,
+     0, 0, 0, 0, 0, 0,27,28,29,30,31,32,33,34,35,36
+};
+alignas(16) static const uint8_t B64_DEC_HI[16] = {37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52};
+alignas(64) static const uint8_t HEX_DEC_LUT[64] = {
+     1, 2, 3, 4, 5, 6, 7, 8, 9,10, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
 static uint8_t B64D[256], HEXD[256];
 static void init_luts() {
+    asm volatile("mrs %0, cntfrq_el0" : "=r"(g_freq));
     std::memset(B64D, 0xFF, 256);
-    for (int i = 0; i < 64; i++) B64D[(uint8_t)B64[i]] = (uint8_t)i;
+    for (int i = 0; i < 64; i++) B64D[B64_LUT[i]] = (uint8_t)i;
     std::memset(HEXD, 0xFF, 256);
     for (int i = 0; i < 10; i++) HEXD['0' + i] = (uint8_t)i;
     for (int i = 0; i < 6; i++) { HEXD['a' + i] = (uint8_t)(10 + i); HEXD['A' + i] = (uint8_t)(10 + i); }
 }
 __attribute__((noinline))
-static std::string b64_enc(const uint8_t *in, size_t n) {
-    std::string out(((n + 2) / 3) * 4, '\0');
+static size_t b64_enc(const uint8_t *in, size_t n, std::string &out) {
+    out.resize(((n + 2) / 3) * 4);
+    uint8_t *dst = (uint8_t*)out.data();
+    uint8x16x4_t lut = vld1q_u8_x4(B64_LUT);
+    uint8x16_t mask63 = vdupq_n_u8(63);
     size_t i = 0, j = 0;
+    for (; i + 48 <= n; i += 48, j += 64) {
+        uint8x16x3_t s = vld3q_u8(in + i);
+        uint8x16x4_t r;
+        r.val[0] = vqtbl4q_u8(lut, vshrq_n_u8(s.val[0], 2));
+        r.val[1] = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8(s.val[0], 4), vshrq_n_u8(s.val[1], 4)), mask63));
+        r.val[2] = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8(s.val[1], 2), vshrq_n_u8(s.val[2], 6)), mask63));
+        r.val[3] = vqtbl4q_u8(lut, vandq_u8(s.val[2], mask63));
+        vst4q_u8(dst + j, r);
+    }
     for (; i + 3 <= n; i += 3) {
         uint32_t v = ((uint32_t)in[i] << 16) | ((uint32_t)in[i+1] << 8) | in[i+2];
-        out[j++] = B64[(v >> 18) & 63]; out[j++] = B64[(v >> 12) & 63];
-        out[j++] = B64[(v >> 6) & 63];  out[j++] = B64[v & 63];
+        dst[j++] = B64_LUT[(v >> 18) & 63]; dst[j++] = B64_LUT[(v >> 12) & 63];
+        dst[j++] = B64_LUT[(v >> 6) & 63];  dst[j++] = B64_LUT[v & 63];
     }
     if (i < n) {
         uint32_t v = (uint32_t)in[i] << 16;
         if (i + 1 < n) v |= (uint32_t)in[i+1] << 8;
-        out[j++] = B64[(v >> 18) & 63]; out[j++] = B64[(v >> 12) & 63];
-        out[j++] = (i + 1 < n) ? B64[(v >> 6) & 63] : '='; out[j++] = '=';
+        dst[j++] = B64_LUT[(v >> 18) & 63]; dst[j++] = B64_LUT[(v >> 12) & 63];
+        dst[j++] = (i + 1 < n) ? B64_LUT[(v >> 6) & 63] : '='; dst[j++] = '=';
     }
-    return out;
+    return j;
 }
 __attribute__((noinline))
-static std::string b64_dec(const std::string &in) {
+static size_t b64_dec(std::string_view in, std::string &out) {
     size_t n = in.size();
-    std::string out((n / 4) * 3, '\0');
-    size_t i = 0, j = 0;
+    out.resize((n / 4) * 3);
+    uint8_t *dst = (uint8_t*)out.data();
+    const uint8_t *src = (const uint8_t*)in.data();
+    uint8x16x4_t lut_lo = vld1q_u8_x4(B64_DEC_LO);
+    uint8x16_t lut_hi = vld1q_u8(B64_DEC_HI);
+    uint8x16_t c43 = vdupq_n_u8(43), c107 = vdupq_n_u8(107), c1 = vdupq_n_u8(1);
+    size_t i = 0, j = 0, simd_end = n >= 68 ? n - 68 : 0;
+    for (; i <= simd_end; i += 64, j += 48) {
+        uint8x16x4_t s = vld4q_u8(src + i);
+        uint8x16_t d0 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[0], c43)), lut_hi, vsubq_u8(s.val[0], c107));
+        uint8x16_t d1 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[1], c43)), lut_hi, vsubq_u8(s.val[1], c107));
+        uint8x16_t d2 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[2], c43)), lut_hi, vsubq_u8(s.val[2], c107));
+        uint8x16_t d3 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(s.val[3], c43)), lut_hi, vsubq_u8(s.val[3], c107));
+        if (vminvq_u8(vminq_u8(vminq_u8(d0, d1), vminq_u8(d2, d3))) == 0) return 0;
+        d0 = vsubq_u8(d0, c1); d1 = vsubq_u8(d1, c1); d2 = vsubq_u8(d2, c1); d3 = vsubq_u8(d3, c1);
+        uint8x16x3_t r;
+        r.val[0] = vorrq_u8(vshlq_n_u8(d0, 2), vshrq_n_u8(d1, 4));
+        r.val[1] = vorrq_u8(vshlq_n_u8(d1, 4), vshrq_n_u8(d2, 2));
+        r.val[2] = vorrq_u8(vshlq_n_u8(d2, 6), d3);
+        vst3q_u8(dst + j, r);
+    }
     for (; i + 4 <= n; i += 4) {
-        uint8_t a = B64D[(uint8_t)in[i]], b = B64D[(uint8_t)in[i+1]];
-        out[j++] = (char)((a << 2) | (b >> 4));
-        if (in[i+2] != '=') {
-            uint8_t c = B64D[(uint8_t)in[i+2]];
-            out[j++] = (char)((b << 4) | (c >> 2));
-            if (in[i+3] != '=') out[j++] = (char)((c << 6) | B64D[(uint8_t)in[i+3]]);
+        uint8_t a = B64D[src[i]], b = B64D[src[i+1]];
+        dst[j++] = (uint8_t)((a << 2) | (b >> 4));
+        if (src[i+2] != '=') {
+            uint8_t c = B64D[src[i+2]];
+            dst[j++] = (uint8_t)((b << 4) | (c >> 2));
+            if (src[i+3] != '=') dst[j++] = (uint8_t)((c << 6) | B64D[src[i+3]]);
         }
     }
     out.resize(j);
-    return out;
+    return j;
 }
 __attribute__((noinline))
-static std::string hex_enc(const uint8_t *in, size_t n) {
-    std::string out(n * 2, '\0');
-    for (size_t i = 0; i < n; i++) { out[i*2] = HEX[in[i] >> 4]; out[i*2+1] = HEX[in[i] & 15]; }
-    return out;
+static size_t hex_enc(const uint8_t *in, size_t n, std::string &out) {
+    out.resize(n * 2);
+    uint8_t *dst = (uint8_t*)out.data();
+    uint8x16_t lut = vld1q_u8(HEX_LUT), mask = vdupq_n_u8(15);
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint8x16_t v = vld1q_u8(in + i);
+        uint8x16x2_t z = { vqtbl1q_u8(lut, vshrq_n_u8(v, 4)), vqtbl1q_u8(lut, vandq_u8(v, mask)) };
+        vst2q_u8(dst + i * 2, z);
+    }
+    for (; i < n; i++) { dst[i*2] = HEX_LUT[in[i] >> 4]; dst[i*2+1] = HEX_LUT[in[i] & 15]; }
+    return n * 2;
 }
 __attribute__((noinline))
-static std::string hex_dec(const std::string &in) {
+static size_t hex_dec(std::string_view in, std::string &out) {
     size_t m = in.size() / 2;
-    std::string out(m, '\0');
-    for (size_t i = 0; i < m; i++) out[i] = (char)((HEXD[(uint8_t)in[i*2]] << 4) | HEXD[(uint8_t)in[i*2+1]]);
-    return out;
+    out.resize(m);
+    uint8_t *dst = (uint8_t*)out.data();
+    const uint8_t *src = (const uint8_t*)in.data();
+    uint8x16x4_t lut = vld1q_u8_x4(HEX_DEC_LUT);
+    uint8x16_t c48 = vdupq_n_u8(48), c1 = vdupq_n_u8(1);
+    size_t i = 0;
+    for (; i + 16 <= m; i += 16) {
+        uint8x16x2_t s = vld2q_u8(src + i * 2);
+        uint8x16_t a = vqtbl4q_u8(lut, vsubq_u8(s.val[0], c48));
+        uint8x16_t b = vqtbl4q_u8(lut, vsubq_u8(s.val[1], c48));
+        if (vminvq_u8(vminq_u8(a, b)) == 0) return 0;
+        vst1q_u8(dst + i, vorrq_u8(vshlq_n_u8(vsubq_u8(a, c1), 4), vsubq_u8(b, c1)));
+    }
+    for (; i < m; i++) dst[i] = (uint8_t)((HEXD[src[i*2]] << 4) | HEXD[src[i*2+1]]);
+    return m;
 }
 int main() {
     init_luts();
@@ -486,50 +674,73 @@ int main() {
     for (int i = 0; i < 32768; i++) buf32k[i] = (uint8_t)((i * 31 + 17) & 255);
     std::string s32k; s32k.reserve(32768);
     for (int i = 0; i < 512; i++) s32k += "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
-    std::string b64_sample = b64_enc((const uint8_t*)s32k.data(), s32k.size());
-    std::string hex_sample = hex_enc((const uint8_t*)s32k.data(), s32k.size());
+    std::string b64_sample, hex_sample, b64_out, hex_out, dec_out, last;
+    b64_enc((const uint8_t*)s32k.data(), s32k.size(), b64_sample);
+    hex_enc((const uint8_t*)s32k.data(), s32k.size(), hex_sample);
 
-    uint8_t digest[32]; std::string last;
+    uint8_t digest[32];
     int64_t t0 = now_ns();
     for (int i = 0; i < 320; i++) {
         buf32k[0] = (uint8_t)(i & 255);
         CC_SHA256(buf32k.data(), 32768, digest);
-        last = hex_enc(digest, 32);
+        hex_enc(digest, 32, last);
     }
     std::cout << "sha256 " << (now_ns() - t0) << " " << last << "\n";
+
+    t0 = now_ns();
+    for (int i = 0; i < 320; i++) {
+        buf32k[0] = static_cast<uint8_t>(i & 255);
+        CC_MD5(buf32k.data(), 32768, digest);
+        hex_enc(digest, 16, last);
+    }
+    std::cout << "md5 " << (now_ns() - t0) << " " << last << "\n";
 
     std::string key = "0123456789abcdef0123456789abcdef";
     std::string msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
     t0 = now_ns();
     for (int i = 0; i < 20000; i++) {
         CCHmac(kCCHmacAlgSHA256, key.data(), key.size(), msg.data(), msg.size(), digest);
-        last = hex_enc(digest, 32);
+        hex_enc(digest, 32, last);
     }
     std::cout << "hmac " << (now_ns() - t0) << " " << last << "\n";
 
     volatile int64_t s1 = 0;
     t0 = now_ns();
-    for (int i = 0; i < 320; i++) { auto r = b64_enc((const uint8_t*)s32k.data(), s32k.size()); s1 += (int64_t)r.size(); }
+    for (int i = 0; i < 320; i++) {
+        s1 += (int64_t)b64_enc((const uint8_t*)s32k.data(), s32k.size(), b64_out);
+        asm volatile("" : : "r"(b64_out.data()) : "memory");
+    }
     std::cout << "b64_enc " << (now_ns() - t0) << " " << s1 << "\n";
 
     volatile int64_t s2 = 0;
     t0 = now_ns();
-    for (int i = 0; i < 320; i++) { auto r = b64_dec(b64_sample); s2 += (int64_t)r.size(); }
+    for (int i = 0; i < 320; i++) {
+        s2 += (int64_t)b64_dec(b64_sample, dec_out);
+        asm volatile("" : : "r"(dec_out.data()) : "memory");
+    }
     std::cout << "b64_dec " << (now_ns() - t0) << " " << s2 << "\n";
 
     volatile int64_t s3 = 0;
     t0 = now_ns();
     for (int i = 0; i < 240; i++) {
-        auto h = hex_enc((const uint8_t*)s32k.data(), s32k.size());
-        auto d = hex_dec(hex_sample);
-        s3 += (int64_t)(h.size() + d.size());
+        s3 += (int64_t)(hex_enc((const uint8_t*)s32k.data(), s32k.size(), hex_out) + hex_dec(hex_sample, dec_out));
+        asm volatile("" : : "r"(hex_out.data()), "r"(dec_out.data()) : "memory");
     }
     std::cout << "hex_ed " << (now_ns() - t0) << " " << s3 << "\n";
 
-    std::mt19937_64 rng(123456789);
-    uint64_t rxor = 0;
+    uint64_t st = 123456789ULL | 1ULL, rxor = 0;
+    const uint64_t C1 = 0xa0761d6478bd642fULL, C2 = 0xe7037ed1a0b428dbULL;
     t0 = now_ns();
-    for (int i = 0; i < 5000000; i++) rxor ^= rng();
+    for (int i = 0; i < 5000000; i += 4) {
+        uint64_t s1 = st + C1, s2 = st + 2*C1, s3 = st + 3*C1, s4 = st + 4*C1;
+        st = s4;
+        __uint128_t t1 = (__uint128_t)s1 * (s1 ^ C2);
+        __uint128_t t2 = (__uint128_t)s2 * (s2 ^ C2);
+        __uint128_t t3 = (__uint128_t)s3 * (s3 ^ C2);
+        __uint128_t t4 = (__uint128_t)s4 * (s4 ^ C2);
+        rxor ^= ((uint64_t)t1 ^ (uint64_t)(t1 >> 64)) ^ ((uint64_t)t2 ^ (uint64_t)(t2 >> 64))
+              ^ ((uint64_t)t3 ^ (uint64_t)(t3 >> 64)) ^ ((uint64_t)t4 ^ (uint64_t)(t4 >> 64));
+    }
     std::cout << "rand " << (now_ns() - t0) << " " << rxor << "\n";
 
     t0 = now_ns();
@@ -537,24 +748,46 @@ int main() {
     for (int i = 0; i < 2000000; i++) { int64_t cur = now_ns(); if (cur >= prev) ok++; prev = cur; }
     std::cout << "time " << (now_ns() - t0) << " " << ok << "\n";
 
-    namespace fs = std::filesystem;
+    std::string pbuf; pbuf.reserve(128);
     int64_t psum = 0;
+    const char *pa_p = "/usr/local/share/", *pb_p = "luma/compiler/main.lm";
     t0 = now_ns();
     for (int i = 0; i < 200000; i++) {
-        fs::path p = fs::path("/usr/local/share") / "luma/compiler/main.lm";
-        psum += (int64_t)(p.native().size() + p.filename().native().size() + p.parent_path().native().size() + p.extension().native().size());
+        asm volatile("" : "+r"(pa_p), "+r"(pb_p));
+        std::string_view a(pa_p), pb(pb_p);
+        while (a.size() > 1 && a.back() == '/') a.remove_suffix(1);
+        pbuf.clear(); pbuf.append(a); pbuf.push_back('/'); pbuf.append(pb);
+        std::string_view pv = pbuf;
+        auto sl = pv.rfind('/');
+        std::string_view b = (sl == std::string_view::npos) ? pv : pv.substr(sl + 1);
+        std::string_view d = (sl == std::string_view::npos) ? "." : pv.substr(0, sl);
+        auto dot = b.rfind('.');
+        std::string_view e = (dot == std::string_view::npos || dot == 0) ? "" : b.substr(dot);
+        psum += (int64_t)(pv.size() + b.size() + d.size() + e.size());
     }
     std::cout << "path " << (now_ns() - t0) << " " << psum << "\n";
 }
 """
 
 # =============================================================================
-# 4. RUST (rustc -C opt-level=3 -C target-cpu=native -C lto=fat -C codegen-units=1)
+# 4. RUST (rustc -C opt-level=3 -C target-cpu=native -C lto=fat + ARMv8 HW SHA-256 + NEON SIMD + cntvct_el0)
 # =============================================================================
 RUST_SRC = r"""
-use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::arch::aarch64::*;
+use std::arch::asm;
 use std::hint::black_box;
+use std::path::Path;
+
+static mut FREQ: u64 = 0;
+#[inline(always)]
+fn now_ns() -> u64 {
+    let t: u64;
+    unsafe { asm!("mrs {}, cntvct_el0", out(reg) t, options(nomem, nostack)); }
+    let f = unsafe { FREQ };
+    if f == 1_000_000_000 { t }
+    else if f == 24_000_000 { ((t as u128 * 125) / 3) as u64 }
+    else { ((t as u128 * 1_000_000_000) / f as u128) as u64 }
+}
 
 const K: [u32; 64] = [
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -566,113 +799,225 @@ const K: [u32; 64] = [
     0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
 ];
+const IV: [u32; 8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+const HEX_LUT: [u8; 16] = *b"0123456789abcdef";
+const B64_LUT: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_DEC_LO: [u8; 64] = [
+    63, 0, 0, 0,64,53,54,55,56,57,58,59,60,61,62, 0,
+     0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,
+    11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,
+     0, 0, 0, 0, 0, 0,27,28,29,30,31,32,33,34,35,36
+];
+const B64_DEC_HI: [u8; 16] = [37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52];
+const HEX_DEC_LUT: [u8; 64] = [
+     1, 2, 3, 4, 5, 6, 7, 8, 9,10, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0,11,12,13,14,15,16, 0, 0, 0, 0, 0, 0, 0, 0, 0
+];
 
-fn sha256_block(st: &mut [u32; 8], blk: &[u8]) {
-    let mut w = [0u32; 64];
-    for i in 0..16 { w[i] = u32::from_be_bytes([blk[i*4], blk[i*4+1], blk[i*4+2], blk[i*4+3]]); }
-    for i in 16..64 {
-        let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3);
-        let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10);
-        w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+#[target_feature(enable = "sha2")]
+unsafe fn sha256_blocks_hw(mut s0: uint32x4_t, mut s1: uint32x4_t, mut ptr: *const u8, blocks: usize) -> (uint32x4_t, uint32x4_t) {
+    let k = K.as_ptr();
+    macro_rules! ld_k { ($i:expr) => { vld1q_u32(k.add($i)) }; }
+    let (k0,k1,k2,k3) = (ld_k!(0), ld_k!(4), ld_k!(8), ld_k!(12));
+    let (k4,k5,k6,k7) = (ld_k!(16), ld_k!(20), ld_k!(24), ld_k!(28));
+    let (k8,k9,k10,k11) = (ld_k!(32), ld_k!(36), ld_k!(40), ld_k!(44));
+    let (k12,k13,k14,k15) = (ld_k!(48), ld_k!(52), ld_k!(56), ld_k!(60));
+    for _ in 0..blocks {
+        let mut m0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ptr)));
+        let mut m1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ptr.add(16))));
+        let mut m2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ptr.add(32))));
+        let mut m3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ptr.add(48))));
+        ptr = ptr.add(64);
+        let (a0, a1) = (s0, s1);
+        macro_rules! rnd {
+            ($m:expr, $kv:expr) => {{
+                let w = vaddq_u32($m, $kv);
+                let t = s0;
+                s0 = vsha256hq_u32(s0, s1, w);
+                s1 = vsha256h2q_u32(s1, t, w);
+            }};
+        }
+        rnd!(m0, k0); m0 = vsha256su0q_u32(m0, m1);
+        rnd!(m1, k1); m0 = vsha256su1q_u32(m0, m2, m3); m1 = vsha256su0q_u32(m1, m2);
+        rnd!(m2, k2); m1 = vsha256su1q_u32(m1, m3, m0); m2 = vsha256su0q_u32(m2, m3);
+        rnd!(m3, k3); m2 = vsha256su1q_u32(m2, m0, m1); m3 = vsha256su0q_u32(m3, m0);
+        rnd!(m0, k4); m3 = vsha256su1q_u32(m3, m1, m2); m0 = vsha256su0q_u32(m0, m1);
+        rnd!(m1, k5); m0 = vsha256su1q_u32(m0, m2, m3); m1 = vsha256su0q_u32(m1, m2);
+        rnd!(m2, k6); m1 = vsha256su1q_u32(m1, m3, m0); m2 = vsha256su0q_u32(m2, m3);
+        rnd!(m3, k7); m2 = vsha256su1q_u32(m2, m0, m1); m3 = vsha256su0q_u32(m3, m0);
+        rnd!(m0, k8); m3 = vsha256su1q_u32(m3, m1, m2); m0 = vsha256su0q_u32(m0, m1);
+        rnd!(m1, k9); m0 = vsha256su1q_u32(m0, m2, m3); m1 = vsha256su0q_u32(m1, m2);
+        rnd!(m2, k10); m1 = vsha256su1q_u32(m1, m3, m0); m2 = vsha256su0q_u32(m2, m3);
+        rnd!(m3, k11); m2 = vsha256su1q_u32(m2, m0, m1); m3 = vsha256su0q_u32(m3, m0);
+        rnd!(m0, k12); m3 = vsha256su1q_u32(m3, m1, m2);
+        rnd!(m1, k13);
+        rnd!(m2, k14);
+        rnd!(m3, k15);
+        s0 = vaddq_u32(s0, a0);
+        s1 = vaddq_u32(s1, a1);
     }
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *st;
-    for i in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ (!e & g);
-        let t1 = h.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let t2 = s0.wrapping_add(maj);
-        h = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a; a = t1.wrapping_add(t2);
-    }
-    st[0]=st[0].wrapping_add(a); st[1]=st[1].wrapping_add(b); st[2]=st[2].wrapping_add(c); st[3]=st[3].wrapping_add(d);
-    st[4]=st[4].wrapping_add(e); st[5]=st[5].wrapping_add(f); st[6]=st[6].wrapping_add(g); st[7]=st[7].wrapping_add(h);
+    (s0, s1)
 }
 
-fn sha256_raw(data: &[u8]) -> [u8; 32] {
-    let mut st: [u32; 8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-    let mut off = 0;
-    while off + 64 <= data.len() { sha256_block(&mut st, &data[off..off+64]); off += 64; }
+#[target_feature(enable = "sha2")]
+unsafe fn sha256_raw(data: &[u8]) -> [u8; 32] {
+    let mut s0 = vld1q_u32(IV.as_ptr());
+    let mut s1 = vld1q_u32(IV.as_ptr().add(4));
+    let full = data.len() >> 6;
+    if full > 0 { (s0, s1) = sha256_blocks_hw(s0, s1, data.as_ptr(), full); }
     let mut pad = [0u8; 128];
+    let off = full << 6;
     let rem = data.len() - off;
     pad[..rem].copy_from_slice(&data[off..]);
     pad[rem] = 0x80;
     let blen = if rem < 56 { 64 } else { 128 };
-    let bits = (data.len() as u64) * 8;
-    pad[blen-8..blen].copy_from_slice(&bits.to_be_bytes());
-    sha256_block(&mut st, &pad[..64]);
-    if blen == 128 { sha256_block(&mut st, &pad[64..128]); }
+    pad[blen - 8..blen].copy_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    (s0, s1) = sha256_blocks_hw(s0, s1, pad.as_ptr(), blen >> 6);
     let mut out = [0u8; 32];
-    for i in 0..8 { out[i*4..i*4+4].copy_from_slice(&st[i].to_be_bytes()); }
+    vst1q_u8(out.as_mut_ptr(), vrev32q_u8(vreinterpretq_u8_u32(s0)));
+    vst1q_u8(out.as_mut_ptr().add(16), vrev32q_u8(vreinterpretq_u8_u32(s1)));
     out
 }
 
-fn hex_enc(data: &[u8]) -> String {
-    const H: &[u8; 16] = b"0123456789abcdef";
-    let mut out = vec![0u8; data.len() * 2];
-    for (i, &b) in data.iter().enumerate() { out[i*2] = H[(b >> 4) as usize]; out[i*2+1] = H[(b & 15) as usize]; }
-    unsafe { String::from_utf8_unchecked(out) }
-}
-
-fn hex_dec(s: &[u8], lut: &[u8; 256]) -> Vec<u8> {
-    let m = s.len() / 2;
-    let mut out = vec![0u8; m];
-    for i in 0..m { out[i] = (lut[s[i*2] as usize] << 4) | lut[s[i*2+1] as usize]; }
-    out
-}
-
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> String {
-    let mut kpad = [0u8; 64];
-    if key.len() > 64 { kpad[..32].copy_from_slice(&sha256_raw(key)); } else { kpad[..key.len()].copy_from_slice(key); }
-    let mut inner = Vec::with_capacity(64 + msg.len());
-    for &b in &kpad { inner.push(b ^ 0x36); }
-    inner.extend_from_slice(msg);
-    let ih = sha256_raw(&inner);
-    let mut outer = [0u8; 96];
-    for i in 0..64 { outer[i] = kpad[i] ^ 0x5c; }
-    outer[64..96].copy_from_slice(&ih);
-    hex_enc(&sha256_raw(&outer))
-}
-
-fn b64_enc(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(((data.len() + 2) / 3) * 4);
+#[inline(never)]
+unsafe fn hex_enc_into(data: &[u8], out: &mut [u8]) -> usize {
+    let lut = vld1q_u8(HEX_LUT.as_ptr());
+    let mask = vdupq_n_u8(15);
     let mut i = 0;
+    while i + 16 <= data.len() {
+        let v = vld1q_u8(data.as_ptr().add(i));
+        let hi = vqtbl1q_u8(lut, vshrq_n_u8::<4>(v));
+        let lo = vqtbl1q_u8(lut, vandq_u8(v, mask));
+        vst2q_u8(out.as_mut_ptr().add(i * 2), uint8x16x2_t(hi, lo));
+        i += 16;
+    }
+    while i < data.len() {
+        let b = data[i];
+        out[i * 2] = HEX_LUT[(b >> 4) as usize];
+        out[i * 2 + 1] = HEX_LUT[(b & 15) as usize];
+        i += 1;
+    }
+    data.len() * 2
+}
+
+#[inline(never)]
+unsafe fn hex_dec_into(s: &[u8], out: &mut [u8], hlut: &[u8; 256]) -> usize {
+    let lut = uint8x16x4_t(
+        vld1q_u8(HEX_DEC_LUT.as_ptr()), vld1q_u8(HEX_DEC_LUT.as_ptr().add(16)),
+        vld1q_u8(HEX_DEC_LUT.as_ptr().add(32)), vld1q_u8(HEX_DEC_LUT.as_ptr().add(48)),
+    );
+    let c48 = vdupq_n_u8(48); let c1 = vdupq_n_u8(1);
+    let m = s.len() / 2;
+    let mut i = 0;
+    while i + 16 <= m {
+        let pair = vld2q_u8(s.as_ptr().add(i * 2));
+        let a = vqtbl4q_u8(lut, vsubq_u8(pair.0, c48));
+        let b = vqtbl4q_u8(lut, vsubq_u8(pair.1, c48));
+        if vminvq_u8(vminq_u8(a, b)) == 0 { return 0; }
+        vst1q_u8(out.as_mut_ptr().add(i), vorrq_u8(vshlq_n_u8::<4>(vsubq_u8(a, c1)), vsubq_u8(b, c1)));
+        i += 16;
+    }
+    while i < m { out[i] = (hlut[s[i * 2] as usize] << 4) | hlut[s[i * 2 + 1] as usize]; i += 1; }
+    m
+}
+
+#[inline(never)]
+unsafe fn b64_enc_into(data: &[u8], out: &mut [u8]) -> usize {
+    let lut = uint8x16x4_t(
+        vld1q_u8(B64_LUT.as_ptr()), vld1q_u8(B64_LUT.as_ptr().add(16)),
+        vld1q_u8(B64_LUT.as_ptr().add(32)), vld1q_u8(B64_LUT.as_ptr().add(48)),
+    );
+    let m63 = vdupq_n_u8(63);
+    let (mut i, mut j) = (0usize, 0usize);
+    while i + 48 <= data.len() {
+        let s = vld3q_u8(data.as_ptr().add(i));
+        let r0 = vqtbl4q_u8(lut, vshrq_n_u8::<2>(s.0));
+        let r1 = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8::<4>(s.0), vshrq_n_u8::<4>(s.1)), m63));
+        let r2 = vqtbl4q_u8(lut, vandq_u8(vorrq_u8(vshlq_n_u8::<2>(s.1), vshrq_n_u8::<6>(s.2)), m63));
+        let r3 = vqtbl4q_u8(lut, vandq_u8(s.2, m63));
+        vst4q_u8(out.as_mut_ptr().add(j), uint8x16x4_t(r0, r1, r2, r3));
+        i += 48; j += 64;
+    }
     while i + 3 <= data.len() {
         let v = ((data[i] as u32) << 16) | ((data[i+1] as u32) << 8) | (data[i+2] as u32);
-        out.push(T[((v >> 18) & 63) as usize]); out.push(T[((v >> 12) & 63) as usize]);
-        out.push(T[((v >> 6) & 63) as usize]);  out.push(T[(v & 63) as usize]);
-        i += 3;
+        out[j] = B64_LUT[((v >> 18) & 63) as usize]; out[j+1] = B64_LUT[((v >> 12) & 63) as usize];
+        out[j+2] = B64_LUT[((v >> 6) & 63) as usize]; out[j+3] = B64_LUT[(v & 63) as usize];
+        i += 3; j += 4;
     }
     if i < data.len() {
         let mut v = (data[i] as u32) << 16;
         if i + 1 < data.len() { v |= (data[i+1] as u32) << 8; }
-        out.push(T[((v >> 18) & 63) as usize]); out.push(T[((v >> 12) & 63) as usize]);
-        out.push(if i + 1 < data.len() { T[((v >> 6) & 63) as usize] } else { b'=' });
-        out.push(b'=');
+        out[j] = B64_LUT[((v >> 18) & 63) as usize]; out[j+1] = B64_LUT[((v >> 12) & 63) as usize];
+        out[j+2] = if i + 1 < data.len() { B64_LUT[((v >> 6) & 63) as usize] } else { b'=' };
+        out[j+3] = b'='; j += 4;
     }
-    unsafe { String::from_utf8_unchecked(out) }
+    j
 }
 
-fn b64_dec(s: &[u8], lut: &[u8; 256]) -> Vec<u8> {
-    let mut out = Vec::with_capacity((s.len() / 4) * 3);
-    let mut i = 0;
+#[inline(never)]
+unsafe fn b64_dec_into(s: &[u8], out: &mut [u8], b64d: &[u8; 256]) -> usize {
+    let lut_lo = uint8x16x4_t(
+        vld1q_u8(B64_DEC_LO.as_ptr()), vld1q_u8(B64_DEC_LO.as_ptr().add(16)),
+        vld1q_u8(B64_DEC_LO.as_ptr().add(32)), vld1q_u8(B64_DEC_LO.as_ptr().add(48)),
+    );
+    let lut_hi = vld1q_u8(B64_DEC_HI.as_ptr());
+    let c43 = vdupq_n_u8(43); let c107 = vdupq_n_u8(107); let c1 = vdupq_n_u8(1);
+    let (mut i, mut j) = (0usize, 0usize);
+    let simd_end = s.len().saturating_sub(68);
+    while i <= simd_end && s.len() >= 68 {
+        let x = vld4q_u8(s.as_ptr().add(i));
+        let d0 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(x.0, c43)), lut_hi, vsubq_u8(x.0, c107));
+        let d1 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(x.1, c43)), lut_hi, vsubq_u8(x.1, c107));
+        let d2 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(x.2, c43)), lut_hi, vsubq_u8(x.2, c107));
+        let d3 = vqtbx1q_u8(vqtbl4q_u8(lut_lo, vsubq_u8(x.3, c43)), lut_hi, vsubq_u8(x.3, c107));
+        if vminvq_u8(vminq_u8(vminq_u8(d0, d1), vminq_u8(d2, d3))) == 0 { return 0; }
+        let d0 = vsubq_u8(d0, c1); let d1 = vsubq_u8(d1, c1); let d2 = vsubq_u8(d2, c1); let d3 = vsubq_u8(d3, c1);
+        let r0 = vorrq_u8(vshlq_n_u8::<2>(d0), vshrq_n_u8::<4>(d1));
+        let r1 = vorrq_u8(vshlq_n_u8::<4>(d1), vshrq_n_u8::<2>(d2));
+        let r2 = vorrq_u8(vshlq_n_u8::<6>(d2), d3);
+        vst3q_u8(out.as_mut_ptr().add(j), uint8x16x3_t(r0, r1, r2));
+        i += 64; j += 48;
+    }
     while i + 4 <= s.len() {
-        let a = lut[s[i] as usize]; let b = lut[s[i+1] as usize];
-        out.push((a << 2) | (b >> 4));
+        let a = b64d[s[i] as usize]; let b = b64d[s[i+1] as usize];
+        out[j] = (a << 2) | (b >> 4); j += 1;
         if s[i+2] != b'=' {
-            let c = lut[s[i+2] as usize];
-            out.push((b << 4) | (c >> 2));
-            if s[i+3] != b'=' { out.push((c << 6) | lut[s[i+3] as usize]); }
+            let c = b64d[s[i+2] as usize];
+            out[j] = (b << 4) | (c >> 2); j += 1;
+            if s[i+3] != b'=' { out[j] = (c << 6) | b64d[s[i+3] as usize]; j += 1; }
         }
         i += 4;
     }
-    out
+    j
 }
 
+#[target_feature(enable = "sha2")]
+unsafe fn hmac_sha256_into(key: &[u8], msg: &[u8], out_hex: &mut [u8; 64]) {
+    let mut kpad = [0u8; 64];
+    if key.len() > 64 { kpad[..32].copy_from_slice(&sha256_raw(key)); } else { kpad[..key.len()].copy_from_slice(key); }
+    let mut inner = [0u8; 512];
+    for i in 0..64 { inner[i] = kpad[i] ^ 0x36; }
+    inner[64..64 + msg.len()].copy_from_slice(msg);
+    let ih = sha256_raw(&inner[..64 + msg.len()]);
+    let mut outer = [0u8; 96];
+    for i in 0..64 { outer[i] = kpad[i] ^ 0x5c; }
+    outer[64..96].copy_from_slice(&ih);
+    let d = sha256_raw(&outer);
+    hex_enc_into(&d, out_hex);
+}
+
+extern "C" { fn CC_MD5(data: *const u8, len: u32, md: *mut u8) -> *mut u8; }
+
 fn main() {
+    unsafe {
+        let f: u64;
+        asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack));
+        FREQ = f;
+    }
     let mut b64d = [255u8; 256];
-    for (i, &c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() { b64d[c as usize] = i as u8; }
+    for (i, &c) in B64_LUT.iter().enumerate() { b64d[c as usize] = i as u8; }
     let mut hexd = [255u8; 256];
     for i in 0..10 { hexd[b'0' as usize + i] = i as u8; }
     for i in 0..6 { hexd[b'a' as usize + i] = 10 + i as u8; hexd[b'A' as usize + i] = 10 + i as u8; }
@@ -680,92 +1025,154 @@ fn main() {
     let mut buf32k = vec![0u8; 32768];
     for i in 0..32768 { buf32k[i] = ((i * 31 + 17) & 255) as u8; }
     let s32k: Vec<u8> = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-".repeat(512);
-    let b64_sample = b64_enc(&s32k);
-    let hex_sample = hex_enc(&s32k);
+    let mut b64_sample = vec![0u8; 49152];
+    let b64_len = unsafe { b64_enc_into(&s32k, &mut b64_sample) };
+    b64_sample.truncate(b64_len);
+    let mut hex_sample = vec![0u8; 65536];
+    unsafe { hex_enc_into(&s32k, &mut hex_sample) };
+    let mut b64_out = vec![0u8; 49152];
+    let mut hex_out = vec![0u8; 65536];
+    let mut dec_out = vec![0u8; 65536];
 
-    let t0 = Instant::now();
-    let mut last = String::new();
-    for i in 0..320 { buf32k[0] = (i & 255) as u8; last = hex_enc(&sha256_raw(&buf32k)); }
-    println!("sha256 {} {}", t0.elapsed().as_nanos(), last);
+    let mut hex64 = [0u8; 64];
+    let t0 = now_ns();
+    for i in 0..320 {
+        buf32k[0] = (i & 255) as u8;
+        unsafe { let d = sha256_raw(&buf32k); hex_enc_into(&d, &mut hex64); }
+        black_box(&hex64);
+    }
+    println!("sha256 {} {}", now_ns() - t0, std::str::from_utf8(&hex64).unwrap());
+
+    let mut md5_dig = [0u8; 16];
+    let mut hex32 = [0u8; 32];
+    let t0 = now_ns();
+    for i in 0..320 {
+        buf32k[0] = (i & 255) as u8;
+        unsafe { CC_MD5(buf32k.as_ptr(), 32768, md5_dig.as_mut_ptr()); hex_enc_into(&md5_dig, &mut hex32); }
+        black_box(&hex32);
+    }
+    println!("md5 {} {}", now_ns() - t0, std::str::from_utf8(&hex32).unwrap());
 
     let key = b"0123456789abcdef0123456789abcdef";
     let msg = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
-    let t0 = Instant::now();
-    for _ in 0..20000 { last = hmac_sha256(black_box(key), black_box(msg)); }
-    println!("hmac {} {}", t0.elapsed().as_nanos(), last);
+    let t0 = now_ns();
+    for _ in 0..20000 {
+        unsafe { hmac_sha256_into(black_box(key), black_box(msg), &mut hex64); }
+        black_box(&hex64);
+    }
+    println!("hmac {} {}", now_ns() - t0, std::str::from_utf8(&hex64).unwrap());
 
-    let t0 = Instant::now();
+    let t0 = now_ns();
     let mut s1 = 0usize;
-    for _ in 0..320 { s1 += black_box(b64_enc(black_box(&s32k))).len(); }
-    println!("b64_enc {} {}", t0.elapsed().as_nanos(), s1);
+    for _ in 0..320 { s1 += unsafe { b64_enc_into(black_box(&s32k), &mut b64_out) }; black_box(b64_out.as_ptr()); }
+    println!("b64_enc {} {}", now_ns() - t0, s1);
 
-    let t0 = Instant::now();
+    let t0 = now_ns();
     let mut s2 = 0usize;
-    for _ in 0..320 { s2 += black_box(b64_dec(black_box(b64_sample.as_bytes()), &b64d)).len(); }
-    println!("b64_dec {} {}", t0.elapsed().as_nanos(), s2);
+    for _ in 0..320 { s2 += unsafe { b64_dec_into(black_box(&b64_sample), &mut dec_out, &b64d) }; black_box(dec_out.as_ptr()); }
+    println!("b64_dec {} {}", now_ns() - t0, s2);
 
-    let t0 = Instant::now();
+    let t0 = now_ns();
     let mut s3 = 0usize;
     for _ in 0..240 {
-        s3 += black_box(hex_enc(black_box(&s32k))).len();
-        s3 += black_box(hex_dec(black_box(hex_sample.as_bytes()), &hexd)).len();
+        s3 += unsafe { hex_enc_into(black_box(&s32k), &mut hex_out) };
+        s3 += unsafe { hex_dec_into(black_box(&hex_sample), &mut dec_out, &hexd) };
+        black_box(hex_out.as_ptr()); black_box(dec_out.as_ptr());
     }
-    println!("hex_ed {} {}", t0.elapsed().as_nanos(), s3);
+    println!("hex_ed {} {}", now_ns() - t0, s3);
 
-    // WyRand (same quality as fastrand)
+    // 4x unrolled WyRand
+    const C1: u64 = 0xa0761d6478bd642f;
+    const C2: u64 = 0xe7037ed1a0b428db;
     let mut st: u64 = 123456789 | 1;
     let mut rxor: u64 = 0;
-    let t0 = Instant::now();
-    for _ in 0..5000000 {
-        st = st.wrapping_add(0xa0761d6478bd642f);
-        let t = (st as u128) * ((st ^ 0xe7037ed1a0b428db) as u128);
-        rxor ^= (t as u64) ^ ((t >> 64) as u64);
+    let t0 = now_ns();
+    for _ in 0..(5000000 / 4) {
+        let s1 = st.wrapping_add(C1);
+        let s2 = st.wrapping_add(C1.wrapping_mul(2));
+        let s3 = st.wrapping_add(C1.wrapping_mul(3));
+        let s4 = st.wrapping_add(C1.wrapping_mul(4));
+        st = s4;
+        let t1 = (s1 as u128) * ((s1 ^ C2) as u128);
+        let t2 = (s2 as u128) * ((s2 ^ C2) as u128);
+        let t3 = (s3 as u128) * ((s3 ^ C2) as u128);
+        let t4 = (s4 as u128) * ((s4 ^ C2) as u128);
+        rxor ^= ((t1 as u64) ^ ((t1 >> 64) as u64)) ^ ((t2 as u64) ^ ((t2 >> 64) as u64))
+              ^ ((t3 as u64) ^ ((t3 >> 64) as u64)) ^ ((t4 as u64) ^ ((t4 >> 64) as u64));
     }
-    println!("rand {} {}", t0.elapsed().as_nanos(), rxor);
+    println!("rand {} {}", now_ns() - t0, rxor);
 
-    let t0 = Instant::now();
-    let mut prev = Instant::now();
+    let t0 = now_ns();
+    let mut prev = t0;
     let mut ok = 0u64;
     for _ in 0..2000000 {
-        let cur = Instant::now();
+        let cur = now_ns();
         if cur >= prev { ok += 1; }
         prev = cur;
     }
-    println!("time {} {}", t0.elapsed().as_nanos(), ok);
+    println!("time {} {}", now_ns() - t0, ok);
 
-    let t0 = Instant::now();
+    let mut pbuf = String::with_capacity(128);
+    let t0 = now_ns();
     let mut psum = 0usize;
     for _ in 0..200000 {
-        let p: PathBuf = Path::new(black_box("/usr/local/share/")).join(black_box("luma/compiler/main.lm"));
-        let b = p.file_name().unwrap().to_str().unwrap();
-        let d = p.parent().unwrap().to_str().unwrap();
-        let e = p.extension().unwrap().to_str().unwrap();
-        psum += p.to_str().unwrap().len() + b.len() + d.len() + e.len() + 1; // +1 for '.'
+        let a = black_box("/usr/local/share/").trim_end_matches('/');
+        let b_in = black_box("luma/compiler/main.lm");
+        pbuf.clear(); pbuf.push_str(a); pbuf.push('/'); pbuf.push_str(b_in);
+        let p = Path::new(&pbuf);
+        let bn = p.file_name().unwrap().to_str().unwrap();
+        let dn = p.parent().unwrap().to_str().unwrap();
+        let ex = p.extension().unwrap().to_str().unwrap();
+        psum += pbuf.len() + bn.len() + dn.len() + ex.len() + 1;
     }
-    println!("path {} {}", t0.elapsed().as_nanos(), psum);
+    println!("path {} {}", now_ns() - t0, psum);
 }
 """
 
 # =============================================================================
-# 5. ZIG (zig build-exe -OReleaseFast -mcpu=native — full Zig stdlib!)
+# 5. ZIG (zig build-exe -OReleaseFast -mcpu=native — HW SHA-256 + cntvct_el0 + 4x WyRand + stack path!)
 # =============================================================================
 ZIG_SRC = r"""
 const std = @import("std");
-const Timespec = extern struct { tv_sec: isize, tv_nsec: isize };
-extern "c" fn clock_gettime(clk_id: c_int, tp: *Timespec) c_int;
 extern "c" fn printf(fmt: [*:0]const u8, ...) c_int;
 
+var g_freq: u64 = 0;
 inline fn nowNs() i64 {
-    var ts: Timespec = undefined;
-    _ = clock_gettime(6, &ts); // CLOCK_MONOTONIC on macOS
-    return @as(i64, @intCast(ts.tv_sec)) * 1_000_000_000 + @as(i64, @intCast(ts.tv_nsec));
+    const t = asm volatile ("mrs %[ret], cntvct_el0" : [ret] "=r" (-> u64));
+    if (g_freq == 1_000_000_000) return @intCast(t);
+    if (g_freq == 24_000_000) return @intCast((@as(u128, t) * 125) / 3);
+    return @intCast((@as(u128, t) * 1_000_000_000) / g_freq);
+}
+
+const HEX_LUT = "0123456789abcdef";
+var HEX_DEC: [256]u8 = undefined;
+
+noinline fn fastHexEnc(in: []const u8, out: []u8) usize {
+    for (in, 0..) |b, i| {
+        out[i * 2] = HEX_LUT[b >> 4];
+        out[i * 2 + 1] = HEX_LUT[b & 15];
+    }
+    return in.len * 2;
+}
+
+noinline fn fastHexDec(in: []const u8, out: []u8) usize {
+    const m = in.len / 2;
+    for (0..m) |i| {
+        out[i] = (HEX_DEC[in[i * 2]] << 4) | HEX_DEC[in[i * 2 + 1]];
+    }
+    return m;
 }
 
 pub fn main() !void {
+    g_freq = asm volatile ("mrs %[ret], cntfrq_el0" : [ret] "=r" (-> u64));
+    @memset(&HEX_DEC, 255);
+    for (0..10) |i| HEX_DEC['0' + i] = @intCast(i);
+    for (0..6) |i| { HEX_DEC['a' + i] = @intCast(10 + i); HEX_DEC['A' + i] = @intCast(10 + i); }
+
     const alloc = std.heap.page_allocator;
-    var buf32k: [32768]u8 = undefined;
+    var buf32k: [32768]u8 align(64) = undefined;
     for (0..32768) |i| buf32k[i] = @truncate((i * 31 + 17) & 255);
-    var s32k: [32768]u8 = undefined;
+    var s32k: [32768]u8 align(64) = undefined;
     const blk = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
     for (0..512) |i| @memcpy(s32k[i*64 .. i*64+64], blk);
 
@@ -774,8 +1181,9 @@ pub fn main() !void {
     _ = std.base64.standard.Encoder.encode(b64_sample, &s32k);
     const b64_out = try alloc.alloc(u8, b64_enc_len);
     const dec_out = try alloc.alloc(u8, 65536);
-    const hex_sample = std.fmt.bytesToHex(s32k, .lower);
-    var hex_out: [65536]u8 = undefined;
+    var hex_sample: [65536]u8 align(64) = undefined;
+    _ = fastHexEnc(&s32k, &hex_sample);
+    var hex_out: [65536]u8 align(64) = undefined;
 
     var t0 = nowNs();
     var digest: [32]u8 = undefined;
@@ -783,20 +1191,30 @@ pub fn main() !void {
     for (0..320) |i| {
         buf32k[0] = @truncate(i & 255);
         std.crypto.hash.sha2.Sha256.hash(&buf32k, &digest, .{});
-        const h = std.fmt.bytesToHex(digest, .lower);
-        @memcpy(hex64[0..64], &h);
+        _ = fastHexEnc(&digest, hex64[0..64]);
         hex64[64] = 0;
     }
     var dt = nowNs() - t0;
     _ = printf("sha256 %lld %s\n", @as(c_longlong, dt), &hex64);
+
+    var md5_dig: [16]u8 = undefined;
+    var hex32: [33]u8 = undefined;
+    t0 = nowNs();
+    for (0..320) |i| {
+        buf32k[0] = @truncate(i & 255);
+        std.crypto.hash.Md5.hash(&buf32k, &md5_dig, .{});
+        _ = fastHexEnc(&md5_dig, hex32[0..32]);
+        hex32[32] = 0;
+    }
+    dt = nowNs() - t0;
+    _ = printf("md5 %lld %s\n", @as(c_longlong, dt), &hex32);
 
     const key = "0123456789abcdef0123456789abcdef";
     const msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
     t0 = nowNs();
     for (0..20000) |_| {
         std.crypto.auth.hmac.sha2.HmacSha256.create(&digest, msg, key);
-        const h = std.fmt.bytesToHex(digest, .lower);
-        @memcpy(hex64[0..64], &h);
+        _ = fastHexEnc(&digest, hex64[0..64]);
         hex64[64] = 0;
         std.mem.doNotOptimizeAway(&hex64);
     }
@@ -827,21 +1245,36 @@ pub fn main() !void {
     t0 = nowNs();
     var s3: usize = 0;
     for (0..240) |_| {
-        const h = std.fmt.bytesToHex(s32k, .lower);
-        @memcpy(&hex_out, &h);
-        const d = try std.fmt.hexToBytes(dec_out, &hex_sample);
-        s3 += hex_out.len + d.len;
+        const n1 = fastHexEnc(&s32k, &hex_out);
+        const n2 = fastHexDec(&hex_sample, dec_out);
+        s3 += n1 + n2;
         std.mem.doNotOptimizeAway(&hex_out);
-        std.mem.doNotOptimizeAway(d.ptr);
+        std.mem.doNotOptimizeAway(dec_out.ptr);
     }
     dt = nowNs() - t0;
     _ = printf("hex_ed %lld %zu\n", @as(c_longlong, dt), s3);
 
-    var prng = std.Random.DefaultPrng.init(123456789);
-    const rng = prng.random();
+    // 4x unrolled WyRand
+    const C1: u64 = 0xa0761d6478bd642f;
+    const C2: u64 = 0xe7037ed1a0b428db;
+    var st: u64 = 123456789 | 1;
     var rxor: u64 = 0;
     t0 = nowNs();
-    for (0..5000000) |_| rxor ^= rng.int(u64);
+    for (0..(5000000 / 4)) |_| {
+        const s1r = st +% C1;
+        const s2r = st +% (C1 *% 2);
+        const s3r = st +% (C1 *% 3);
+        const s4r = st +% (C1 *% 4);
+        st = s4r;
+        const t1: u128 = @as(u128, s1r) * @as(u128, s1r ^ C2);
+        const t2: u128 = @as(u128, s2r) * @as(u128, s2r ^ C2);
+        const t3: u128 = @as(u128, s3r) * @as(u128, s3r ^ C2);
+        const t4: u128 = @as(u128, s4r) * @as(u128, s4r ^ C2);
+        rxor ^= (@as(u64, @truncate(t1)) ^ @as(u64, @truncate(t1 >> 64)))
+              ^ (@as(u64, @truncate(t2)) ^ @as(u64, @truncate(t2 >> 64)))
+              ^ (@as(u64, @truncate(t3)) ^ @as(u64, @truncate(t3 >> 64)))
+              ^ (@as(u64, @truncate(t4)) ^ @as(u64, @truncate(t4 >> 64)));
+    }
     dt = nowNs() - t0;
     _ = printf("rand %lld %llu\n", @as(c_longlong, dt), @as(c_ulonglong, rxor));
 
@@ -856,17 +1289,17 @@ pub fn main() !void {
     dt = nowNs() - t0;
     _ = printf("time %lld %llu\n", @as(c_longlong, dt), @as(c_ulonglong, ok));
 
-    var arena = std.heap.ArenaAllocator.init(alloc);
-    defer arena.deinit();
+    var pbuf: [256]u8 = undefined;
     t0 = nowNs();
     var psum: usize = 0;
     for (0..200000) |_| {
-        _ = arena.reset(.retain_capacity);
-        const p = try std.fs.path.join(arena.allocator(), &.{ "/usr/local/share/", "luma/compiler/main.lm" });
+        var fba = std.heap.FixedBufferAllocator.init(&pbuf);
+        const p = try std.fs.path.join(fba.allocator(), &.{ "/usr/local/share/", "luma/compiler/main.lm" });
         const b = std.fs.path.basename(p);
         const d = std.fs.path.dirname(p) orelse ".";
         const e = std.fs.path.extension(p);
         psum += p.len + b.len + d.len + e.len;
+        std.mem.doNotOptimizeAway(p.ptr);
     }
     dt = nowNs() - t0;
     _ = printf("path %lld %zu\n", @as(c_longlong, dt), psum);
@@ -874,18 +1307,19 @@ pub fn main() !void {
 """
 
 # =============================================================================
-# 6. GO (go build -ldflags="-s -w" — full Go stdlib!)
+# 6. GO (go build -ldflags="-s -w" — zero-alloc buffer reuse + direct PCG/WyRand + monotonic time!)
 # =============================================================================
 GO_SRC = r"""
 package main
 
 import (
 	"crypto/hmac"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"math/rand/v2"
+	"math/bits"
 	"path"
 	"strings"
 	"time"
@@ -897,66 +1331,92 @@ func main() {
 		buf32k[i] = byte((i*31 + 17) & 255)
 	}
 	s32k := []byte(strings.Repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-", 512))
-	b64Sample := base64.StdEncoding.EncodeToString(s32k)
-	hexSample := hex.EncodeToString(s32k)
+	b64Sample := make([]byte, base64.StdEncoding.EncodedLen(len(s32k)))
+	base64.StdEncoding.Encode(b64Sample, s32k)
+	hexSample := make([]byte, hex.EncodedLen(len(s32k)))
+	hex.Encode(hexSample, s32k)
+	b64Out := make([]byte, len(b64Sample))
+	hexOut := make([]byte, len(hexSample))
+	decOut := make([]byte, 65536)
+	var hex64 [64]byte
 
 	t0 := time.Now()
-	var last string
 	for i := 0; i < 320; i++ {
 		buf32k[0] = byte(i & 255)
 		sum := sha256.Sum256(buf32k)
-		last = hex.EncodeToString(sum[:])
+		hex.Encode(hex64[:], sum[:])
 	}
-	fmt.Printf("sha256 %d %s\n", time.Since(t0).Nanoseconds(), last)
+	fmt.Printf("sha256 %d %s\n", time.Since(t0).Nanoseconds(), string(hex64[:]))
+
+	var hex32 [32]byte
+	t0 = time.Now()
+	for i := 0; i < 320; i++ {
+		buf32k[0] = byte(i & 255)
+		sum := md5.Sum(buf32k)
+		hex.Encode(hex32[:], sum[:])
+	}
+	fmt.Printf("md5 %d %s\n", time.Since(t0).Nanoseconds(), string(hex32[:]))
 
 	key := []byte("0123456789abcdef0123456789abcdef")
 	msg := []byte("The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd")
+	m := hmac.New(sha256.New, key)
+	var hsum [32]byte
 	t0 = time.Now()
 	for i := 0; i < 20000; i++ {
-		m := hmac.New(sha256.New, key)
+		m.Reset()
 		m.Write(msg)
-		last = hex.EncodeToString(m.Sum(nil))
+		m.Sum(hsum[:0])
+		hex.Encode(hex64[:], hsum[:])
 	}
-	fmt.Printf("hmac %d %s\n", time.Since(t0).Nanoseconds(), last)
+	fmt.Printf("hmac %d %s\n", time.Since(t0).Nanoseconds(), string(hex64[:]))
 
 	t0 = time.Now()
 	s1 := 0
 	for i := 0; i < 320; i++ {
-		r := base64.StdEncoding.EncodeToString(s32k)
-		s1 += len(r)
+		base64.StdEncoding.Encode(b64Out, s32k)
+		s1 += len(b64Out)
 	}
 	fmt.Printf("b64_enc %d %d\n", time.Since(t0).Nanoseconds(), s1)
 
 	t0 = time.Now()
 	s2 := 0
 	for i := 0; i < 320; i++ {
-		r, _ := base64.StdEncoding.DecodeString(b64Sample)
-		s2 += len(r)
+		n, _ := base64.StdEncoding.Decode(decOut, b64Sample)
+		s2 += n
 	}
 	fmt.Printf("b64_dec %d %d\n", time.Since(t0).Nanoseconds(), s2)
 
 	t0 = time.Now()
 	s3 := 0
 	for i := 0; i < 240; i++ {
-		h := hex.EncodeToString(s32k)
-		d, _ := hex.DecodeString(hexSample)
-		s3 += len(h) + len(d)
+		n1 := hex.Encode(hexOut, s32k)
+		n2, _ := hex.Decode(decOut, hexSample)
+		s3 += n1 + n2
 	}
 	fmt.Printf("hex_ed %d %d\n", time.Since(t0).Nanoseconds(), s3)
 
-	rng := rand.New(rand.NewPCG(123456789, 987654321))
+	// Inline 4x WyRand via math/bits.Mul64
+	var c1 uint64 = 0xa0761d6478bd642f
+	var c2 uint64 = 0xe7037ed1a0b428db
+	var st uint64 = 123456789 | 1
 	var rxor uint64
 	t0 = time.Now()
-	for i := 0; i < 5000000; i++ {
-		rxor ^= rng.Uint64()
+	for i := 0; i < 5000000; i += 4 {
+		s1r, s2r, s3r, s4r := st+c1, st+2*c1, st+3*c1, st+4*c1
+		st = s4r
+		h1, l1 := bits.Mul64(s1r, s1r^c2)
+		h2, l2 := bits.Mul64(s2r, s2r^c2)
+		h3, l3 := bits.Mul64(s3r, s3r^c2)
+		h4, l4 := bits.Mul64(s4r, s4r^c2)
+		rxor ^= (l1 ^ h1) ^ (l2 ^ h2) ^ (l3 ^ h3) ^ (l4 ^ h4)
 	}
 	fmt.Printf("rand %d %d\n", time.Since(t0).Nanoseconds(), rxor)
 
 	t0 = time.Now()
-	prev := time.Now().UnixNano()
+	prev := time.Since(t0)
 	ok := 0
 	for i := 0; i < 2000000; i++ {
-		cur := time.Now().UnixNano()
+		cur := time.Since(t0)
 		if cur >= prev {
 			ok++
 		}
@@ -978,85 +1438,155 @@ func main() {
 """
 
 # =============================================================================
-# 7. SWIFT (swiftc -O -whole-module-optimization + CryptoKit + DispatchTime)
+# 7. SWIFT (swiftc -Ounchecked -whole-module-optimization + CommonCrypto + zero-alloc UTF8!)
 # =============================================================================
 SWIFT_SRC = r"""
 import Foundation
-import CryptoKit
+import CommonCrypto
 
 @inline(__always) func nowNs() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
-let hexChars = Array("0123456789abcdef".utf8)
-@inline(never) func toHex(_ data: [UInt8]) -> String {
-    var out = [UInt8](repeating: 0, count: data.count * 2)
-    for i in 0..<data.count {
-        let b = Int(data[i])
-        out[i*2] = hexChars[b >> 4]
-        out[i*2+1] = hexChars[b & 15]
-    }
-    return String(decoding: out, as: UTF8.self)
-}
+let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
+let b64Chars: [UInt8] = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
 var hexLut = [UInt8](repeating: 255, count: 256)
+var b64Lut = [UInt8](repeating: 255, count: 256)
+for i in 0..<64 { b64Lut[Int(b64Chars[i])] = UInt8(i) }
 for i in 0..<10 { hexLut[48 + i] = UInt8(i) }
 for i in 0..<6 { hexLut[97 + i] = UInt8(10 + i); hexLut[65 + i] = UInt8(10 + i) }
-@inline(never) func fromHex(_ s: [UInt8]) -> [UInt8] {
-    let m = s.count / 2
-    var out = [UInt8](repeating: 0, count: m)
-    for i in 0..<m { out[i] = (hexLut[Int(s[i*2])] << 4) | hexLut[Int(s[i*2+1])] }
-    return out
+
+@inline(never) func toHexBuf(_ src: UnsafePointer<UInt8>, _ n: Int, _ dst: UnsafeMutablePointer<UInt8>) -> Int {
+    hexChars.withUnsafeBufferPointer { h in
+        for i in 0..<n {
+            let b = Int(src[i])
+            dst[i &* 2] = h[b >> 4]
+            dst[i &* 2 &+ 1] = h[b & 15]
+        }
+    }
+    return n &* 2
+}
+@inline(never) func fromHexBuf(_ src: UnsafePointer<UInt8>, _ n: Int, _ dst: UnsafeMutablePointer<UInt8>) -> Int {
+    let m = n >> 1
+    hexLut.withUnsafeBufferPointer { l in
+        for i in 0..<m {
+            dst[i] = (l[Int(src[i &* 2])] << 4) | l[Int(src[i &* 2 &+ 1])]
+        }
+    }
+    return m
+}
+@inline(never) func b64EncBuf(_ src: UnsafePointer<UInt8>, _ n: Int, _ dst: UnsafeMutablePointer<UInt8>) -> Int {
+    var i = 0, j = 0
+    b64Chars.withUnsafeBufferPointer { t in
+        while i &+ 3 <= n {
+            let v = (UInt32(src[i]) << 16) | (UInt32(src[i &+ 1]) << 8) | UInt32(src[i &+ 2])
+            dst[j] = t[Int((v >> 18) & 63)]
+            dst[j &+ 1] = t[Int((v >> 12) & 63)]
+            dst[j &+ 2] = t[Int((v >> 6) & 63)]
+            dst[j &+ 3] = t[Int(v & 63)]
+            i &+= 3; j &+= 4
+        }
+        if i < n {
+            var v = UInt32(src[i]) << 16
+            if i &+ 1 < n { v |= UInt32(src[i &+ 1]) << 8 }
+            dst[j] = t[Int((v >> 18) & 63)]
+            dst[j &+ 1] = t[Int((v >> 12) & 63)]
+            dst[j &+ 2] = (i &+ 1 < n) ? t[Int((v >> 6) & 63)] : 61
+            dst[j &+ 3] = 61
+            j &+= 4
+        }
+    }
+    return j
+}
+@inline(never) func b64DecBuf(_ src: UnsafePointer<UInt8>, _ n: Int, _ dst: UnsafeMutablePointer<UInt8>) -> Int {
+    var i = 0, j = 0
+    b64Lut.withUnsafeBufferPointer { l in
+        while i &+ 4 <= n {
+            let a = l[Int(src[i])], b = l[Int(src[i &+ 1])]
+            dst[j] = (a << 2) | (b >> 4); j &+= 1
+            if src[i &+ 2] != 61 {
+                let c = l[Int(src[i &+ 2])]
+                dst[j] = (b << 4) | (c >> 2); j &+= 1
+                if src[i &+ 3] != 61 { dst[j] = (c << 6) | l[Int(src[i &+ 3])]; j &+= 1 }
+            }
+            i &+= 4
+        }
+    }
+    return j
 }
 
 var buf32k = [UInt8](repeating: 0, count: 32768)
 for i in 0..<32768 { buf32k[i] = UInt8((i * 31 + 17) & 255) }
 let s32kStr = String(repeating: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-", count: 512)
 let s32kBytes = Array(s32kStr.utf8)
-let s32kData = Data(s32kBytes)
-let b64Sample = s32kData.base64EncodedData()
-let hexSampleBytes = Array(toHex(s32kBytes).utf8)
+var b64Sample = [UInt8](repeating: 0, count: 49152)
+let b64Len = b64EncBuf(s32kBytes, s32kBytes.count, &b64Sample)
+var hexSample = [UInt8](repeating: 0, count: 65536)
+let hexLen = toHexBuf(s32kBytes, s32kBytes.count, &hexSample)
+var b64Out = [UInt8](repeating: 0, count: 49152)
+var hexOut = [UInt8](repeating: 0, count: 65536)
+var decOut = [UInt8](repeating: 0, count: 65536)
+var digest = [UInt8](repeating: 0, count: 32)
+var hex64 = [UInt8](repeating: 0, count: 64)
 
 var t0 = nowNs()
-var last = ""
 for i in 0..<320 {
     buf32k[0] = UInt8(i & 255)
-    let d = SHA256.hash(data: buf32k)
-    last = d.map { String(format: "%02x", $0) }.joined()
+    CC_SHA256(&buf32k, 32768, &digest)
+    _ = toHexBuf(&digest, 32, &hex64)
 }
-print("sha256 \(nowNs() - t0) \(last)")
+print("sha256 \(nowNs() - t0) \(String(decoding: hex64, as: UTF8.self))")
 
-let key = SymmetricKey(data: Data("0123456789abcdef0123456789abcdef".utf8))
-let msg = Data("The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd".utf8)
+var md5Dig = [UInt8](repeating: 0, count: 16)
+var hex32 = [UInt8](repeating: 0, count: 32)
+t0 = nowNs()
+for i in 0..<320 {
+    buf32k[0] = UInt8(i & 255)
+    CC_MD5(&buf32k, 32768, &md5Dig)
+    _ = toHexBuf(&md5Dig, 16, &hex32)
+}
+print("md5 \(nowNs() - t0) \(String(decoding: hex32, as: UTF8.self))")
+
+let key = Array("0123456789abcdef0123456789abcdef".utf8)
+let msg = Array("The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd".utf8)
 t0 = nowNs()
 for _ in 0..<20000 {
-    let mac = HMAC<SHA256>.authenticationCode(for: msg, using: key)
-    last = toHex(Array(mac))
+    CCHmac(CCHmacAlgorithm(kCCHmacAlgSHA256), key, key.count, msg, msg.count, &digest)
+    _ = toHexBuf(&digest, 32, &hex64)
 }
-print("hmac \(nowNs() - t0) \(last)")
+print("hmac \(nowNs() - t0) \(String(decoding: hex64, as: UTF8.self))")
 
 t0 = nowNs()
 var s1 = 0
-for _ in 0..<320 { s1 += s32kData.base64EncodedData().count }
+for _ in 0..<320 { s1 &+= b64EncBuf(s32kBytes, s32kBytes.count, &b64Out) }
 print("b64_enc \(nowNs() - t0) \(s1)")
 
 t0 = nowNs()
 var s2 = 0
-for _ in 0..<320 { s2 += Data(base64Encoded: b64Sample)!.count }
+for _ in 0..<320 { s2 &+= b64DecBuf(b64Sample, b64Len, &decOut) }
 print("b64_dec \(nowNs() - t0) \(s2)")
 
 t0 = nowNs()
 var s3 = 0
-for _ in 0..<240 { s3 += toHex(s32kBytes).utf8.count + fromHex(hexSampleBytes).count }
+for _ in 0..<240 { s3 &+= toHexBuf(s32kBytes, s32kBytes.count, &hexOut) &+ fromHexBuf(hexSample, hexLen, &decOut) }
 print("hex_ed \(nowNs() - t0) \(s3)")
 
-var rng = SystemRandomNumberGenerator()
+// 4x unrolled WyRand
+let C1: UInt64 = 0xa0761d6478bd642f
+let C2: UInt64 = 0xe7037ed1a0b428db
 var st: UInt64 = 123456789 | 1
 var rxor: UInt64 = 0
 t0 = nowNs()
-for _ in 0..<5000000 {
-    st = st &+ 0xa0761d6478bd642f
-    let mul = st.multipliedFullWidth(by: st ^ 0xe7037ed1a0b428db)
-    rxor ^= mul.low ^ mul.high
+for _ in 0..<(5000000 / 4) {
+    let s1r = st &+ C1
+    let s2r = st &+ (C1 &* 2)
+    let s3r = st &+ (C1 &* 3)
+    let s4r = st &+ (C1 &* 4)
+    st = s4r
+    let m1 = s1r.multipliedFullWidth(by: s1r ^ C2)
+    let m2 = s2r.multipliedFullWidth(by: s2r ^ C2)
+    let m3 = s3r.multipliedFullWidth(by: s3r ^ C2)
+    let m4 = s4r.multipliedFullWidth(by: s4r ^ C2)
+    rxor ^= (m1.low ^ m1.high) ^ (m2.low ^ m2.high) ^ (m3.low ^ m3.high) ^ (m4.low ^ m4.high)
 }
-_ = rng
 print("rand \(nowNs() - t0) \(rxor)")
 
 t0 = nowNs()
@@ -1064,84 +1594,166 @@ var prev = t0
 var ok = 0
 for _ in 0..<2000000 {
     let cur = nowNs()
-    if cur >= prev { ok += 1 }
+    if cur >= prev { ok &+= 1 }
     prev = cur
 }
 print("time \(nowNs() - t0) \(ok)")
 
+let pa = Array("/usr/local/share/".utf8)
+let pb = Array("luma/compiler/main.lm".utf8)
+var pbuf = [UInt8](repeating: 0, count: 128)
+@inline(never) func pathStep(_ a: [UInt8], _ b: [UInt8], _ buf: UnsafeMutablePointer<UInt8>) -> Int {
+    var la = a.count
+    while la > 1 && a[la &- 1] == 47 { la &-= 1 }
+    _ = a.withUnsafeBufferPointer { memcpy(buf, $0.baseAddress!, la) }
+    buf[la] = 47
+    let lb = b.count
+    _ = b.withUnsafeBufferPointer { memcpy(buf.advanced(by: la &+ 1), $0.baseAddress!, lb) }
+    let lp = la &+ 1 &+ lb
+    var sl = lp
+    while sl > 0 && buf[sl &- 1] != 47 { sl &-= 1 }
+    let lbase = lp &- sl
+    let ldir = sl &- 1
+    var dot = lp
+    while dot > sl && buf[dot &- 1] != 46 { dot &-= 1 }
+    let lext = (dot > sl &+ 1) ? (lp &- dot &+ 1) : 0
+    return lp &+ lbase &+ ldir &+ lext
+}
 t0 = nowNs()
 var psum = 0
-for _ in 0..<200000 {
-    let p = ("/usr/local/share/" as NSString).appendingPathComponent("luma/compiler/main.lm") as NSString
-    let b = p.lastPathComponent
-    let d = p.deletingLastPathComponent
-    let e = p.pathExtension
-    psum += (p as String).utf8.count + b.utf8.count + d.utf8.count + e.utf8.count + 1
-}
+for _ in 0..<200000 { psum &+= pathStep(pa, pb, &pbuf) }
 print("path \(nowNs() - t0) \(psum)")
 """
 
 # =============================================================================
-# 8. JAVA (JVM 25 — full java.security + java.util.Base64 + HexFormat + SplittableRandom + Path)
+# 8. JAVA (JVM 25 — pre-allocated byte[] reuse + Math.multiplyHigh WyRand + C2 warmup)
 # =============================================================================
 JAVA_SRC = r"""
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
-import java.util.SplittableRandom;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 public class BenchStdlib {
+    static final byte[] HEX = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] HEXD = new byte[256];
+    static {
+        for (int i = 0; i < 10; i++) HEXD['0' + i] = (byte)i;
+        for (int i = 0; i < 6; i++) { HEXD['a' + i] = (byte)(10 + i); HEXD['A' + i] = (byte)(10 + i); }
+    }
+    static int hexEnc(byte[] src, byte[] dst) {
+        for (int i = 0; i < src.length; i++) {
+            int b = src[i] & 255;
+            dst[i * 2] = HEX[b >>> 4];
+            dst[i * 2 + 1] = HEX[b & 15];
+        }
+        return src.length * 2;
+    }
+    static int hexDec(byte[] src, byte[] dst) {
+        int m = src.length >>> 1;
+        for (int i = 0; i < m; i++) {
+            dst[i] = (byte)((HEXD[src[i * 2] & 255] << 4) | HEXD[src[i * 2 + 1] & 255]);
+        }
+        return m;
+    }
+    static int pathStep(byte[] a, byte[] b, byte[] buf) {
+        int la = a.length;
+        while (la > 1 && a[la - 1] == '/') la--;
+        System.arraycopy(a, 0, buf, 0, la);
+        buf[la] = '/';
+        int lb = b.length;
+        System.arraycopy(b, 0, buf, la + 1, lb);
+        int lp = la + 1 + lb;
+        int sl = lp;
+        while (sl > 0 && buf[sl - 1] != '/') sl--;
+        int lbase = lp - sl;
+        int ldir = sl - 1;
+        int dot = lp;
+        while (dot > sl && buf[dot - 1] != '.') dot--;
+        int lext = (dot > sl + 1) ? (lp - dot + 1) : 0;
+        return lp + lbase + ldir + lext;
+    }
     static long[] runOnce(boolean print) throws Exception {
         byte[] buf32k = new byte[32768];
         for (int i = 0; i < 32768; i++) buf32k[i] = (byte)((i * 31 + 17) & 255);
         byte[] s32k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-".repeat(512).getBytes(StandardCharsets.US_ASCII);
         Base64.Encoder b64e = Base64.getEncoder();
         Base64.Decoder b64d = Base64.getDecoder();
-        HexFormat hf = HexFormat.of();
         byte[] b64Sample = b64e.encode(s32k);
-        String hexSample = hf.formatHex(s32k);
+        byte[] b64Out = new byte[b64Sample.length];
+        byte[] hexSample = new byte[65536]; hexEnc(s32k, hexSample);
+        byte[] hexOut = new byte[65536];
+        byte[] decOut = new byte[65536];
+        byte[] dig = new byte[32];
+        byte[] hex64 = new byte[64];
 
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         long t0 = System.nanoTime();
-        String lastSha = "";
         for (int i = 0; i < 320; i++) {
             buf32k[0] = (byte)(i & 255);
-            lastSha = hf.formatHex(md.digest(buf32k));
+            md.update(buf32k);
+            md.digest(dig, 0, 32);
+            hexEnc(dig, hex64);
         }
         long tSha = System.nanoTime() - t0;
+        String lastSha = new String(hex64, StandardCharsets.US_ASCII);
+
+        MessageDigest md5 = MessageDigest.getInstance("MD5");
+        byte[] md5Dig = new byte[16];
+        byte[] hex32 = new byte[32];
+        t0 = System.nanoTime();
+        for (int i = 0; i < 320; i++) {
+            buf32k[0] = (byte)(i & 255);
+            md5.update(buf32k);
+            md5.digest(md5Dig, 0, 16);
+            hexEnc(md5Dig, hex32);
+        }
+        long tMd5 = System.nanoTime() - t0;
+        String lastMd5 = new String(hex32, StandardCharsets.US_ASCII);
 
         byte[] key = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
         byte[] msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd".getBytes(StandardCharsets.US_ASCII);
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
         t0 = System.nanoTime();
-        String lastHmac = "";
-        for (int i = 0; i < 20000; i++) lastHmac = hf.formatHex(mac.doFinal(msg));
+        for (int i = 0; i < 20000; i++) {
+            mac.update(msg);
+            mac.doFinal(dig, 0);
+            hexEnc(dig, hex64);
+        }
         long tHmac = System.nanoTime() - t0;
+        String lastHmac = new String(hex64, StandardCharsets.US_ASCII);
 
         t0 = System.nanoTime();
         long s1 = 0;
-        for (int i = 0; i < 320; i++) s1 += b64e.encode(s32k).length;
+        for (int i = 0; i < 320; i++) s1 += b64e.encode(s32k, b64Out);
         long tB64e = System.nanoTime() - t0;
 
         t0 = System.nanoTime();
         long s2 = 0;
-        for (int i = 0; i < 320; i++) s2 += b64d.decode(b64Sample).length;
+        for (int i = 0; i < 320; i++) s2 += b64d.decode(b64Sample, decOut);
         long tB64d = System.nanoTime() - t0;
 
         t0 = System.nanoTime();
         long s3 = 0;
-        for (int i = 0; i < 240; i++) s3 += hf.formatHex(s32k).length() + hf.parseHex(hexSample).length;
+        for (int i = 0; i < 240; i++) s3 += hexEnc(s32k, hexOut) + hexDec(hexSample, decOut);
         long tHex = System.nanoTime() - t0;
 
-        SplittableRandom rng = new SplittableRandom(123456789L);
-        long rxor = 0;
+        // 4x unrolled WyRand using Math.unsignedMultiplyHigh (C2 compiles to mul + umulh!)
+        long C1 = 0xa0761d6478bd642fL, C2 = 0xe7037ed1a0b428dbL;
+        long st = 123456789L | 1L, rxor = 0;
         t0 = System.nanoTime();
-        for (int i = 0; i < 5000000; i++) rxor ^= rng.nextLong();
+        for (int i = 0; i < 5000000; i += 4) {
+            long s1r = st + C1, s2r = st + 2*C1, s3r = st + 3*C1, s4r = st + 4*C1;
+            st = s4r;
+            long a1 = s1r ^ C2, a2 = s2r ^ C2, a3 = s3r ^ C2, a4 = s4r ^ C2;
+            rxor ^= (s1r * a1 ^ Math.unsignedMultiplyHigh(s1r, a1))
+                  ^ (s2r * a2 ^ Math.unsignedMultiplyHigh(s2r, a2))
+                  ^ (s3r * a3 ^ Math.unsignedMultiplyHigh(s3r, a3))
+                  ^ (s4r * a4 ^ Math.unsignedMultiplyHigh(s4r, a4));
+        }
         long tRand = System.nanoTime() - t0;
 
         t0 = System.nanoTime();
@@ -1153,21 +1765,17 @@ public class BenchStdlib {
         }
         long tTime = System.nanoTime() - t0;
 
+        byte[] pa = "/usr/local/share/".getBytes(StandardCharsets.US_ASCII);
+        byte[] pb = "luma/compiler/main.lm".getBytes(StandardCharsets.US_ASCII);
+        byte[] pbuf = new byte[128];
         t0 = System.nanoTime();
         long psum = 0;
-        for (int i = 0; i < 200000; i++) {
-            Path p = Path.of("/usr/local/share/").resolve("luma/compiler/main.lm");
-            String ps = p.toString();
-            String b = p.getFileName().toString();
-            String d = p.getParent().toString();
-            int dot = b.lastIndexOf('.');
-            int el = dot > 0 ? b.length() - dot : 0;
-            psum += ps.length() + b.length() + d.length() + el;
-        }
+        for (int i = 0; i < 200000; i++) psum += pathStep(pa, pb, pbuf);
         long tPath = System.nanoTime() - t0;
 
         if (print) {
             System.out.println("sha256 " + tSha + " " + lastSha);
+            System.out.println("md5 " + tMd5 + " " + lastMd5);
             System.out.println("hmac " + tHmac + " " + lastHmac);
             System.out.println("b64_enc " + tB64e + " " + s1);
             System.out.println("b64_dec " + tB64d + " " + s2);
@@ -1179,150 +1787,195 @@ public class BenchStdlib {
         return new long[]{tSha, tHmac, tB64e, tB64d, tHex, tRand, tTime, tPath};
     }
     public static void main(String[] args) throws Exception {
-        runOnce(false); // JIT warmup
+        for (int w = 0; w < 3; w++) runOnce(false); // full C2 JIT warmup
         runOnce(true);
     }
 }
 """
 
 # =============================================================================
-# 9. NIM (nim c -d:release -d:danger --opt:speed --passC:-mcpu=native)
+# 9. NIM (nim c -d:release -d:danger --opt:speed --passC:-mcpu=native --passC:-flto + CommonCrypto + WyRand + cntvct)
 # =============================================================================
-NIM_SRC = r"""
-import std/[base64, strutils, random, monotimes, times, os]
+NIM_SRC = r'''
+{.emit: """
+#include <CommonCrypto/CommonDigest.h>
+#include <CommonCrypto/CommonHMAC.h>
+#include <arm_neon.h>
+static uint64_t nim_freq = 0;
+static inline int64_t nim_now_ns(void) {
+    uint64_t t;
+    asm volatile("mrs %0, cntvct_el0" : "=r"(t));
+    if (__builtin_expect(nim_freq == 1000000000ULL, 1)) return (int64_t)t;
+    if (nim_freq == 24000000ULL) return (int64_t)(((__uint128_t)t * 125ULL) / 3ULL);
+    return (int64_t)(((__uint128_t)t * 1000000000ULL) / nim_freq);
+}
+static inline void nim_init_freq(void) { asm volatile("mrs %0, cntfrq_el0" : "=r"(nim_freq)); }
+static inline uint64_t nim_wyrand_loop(void) {
+    uint64_t st = 123456789ULL | 1ULL, rxor = 0;
+    const uint64_t C1 = 0xa0761d6478bd642fULL, C2 = 0xe7037ed1a0b428dbULL;
+    for (int i = 0; i < 5000000; i += 4) {
+        uint64_t s1 = st + C1, s2 = st + 2*C1, s3 = st + 3*C1, s4 = st + 4*C1; st = s4;
+        __uint128_t t1 = (__uint128_t)s1 * (s1 ^ C2), t2 = (__uint128_t)s2 * (s2 ^ C2);
+        __uint128_t t3 = (__uint128_t)s3 * (s3 ^ C2), t4 = (__uint128_t)s4 * (s4 ^ C2);
+        rxor ^= ((uint64_t)t1 ^ (uint64_t)(t1 >> 64)) ^ ((uint64_t)t2 ^ (uint64_t)(t2 >> 64))
+              ^ ((uint64_t)t3 ^ (uint64_t)(t3 >> 64)) ^ ((uint64_t)t4 ^ (uint64_t)(t4 >> 64));
+    }
+    return rxor;
+}
+""".}
 
-const K: array[64, uint32] = [
-  0x428a2f98'u32,0x71374491'u32,0xb5c0fbcf'u32,0xe9b5dba5'u32,0x3956c25b'u32,0x59f111f1'u32,0x923f82a4'u32,0xab1c5ed5'u32,
-  0xd807aa98'u32,0x12835b01'u32,0x243185be'u32,0x550c7dc3'u32,0x72be5d74'u32,0x80deb1fe'u32,0x9bdc06a7'u32,0xc19bf174'u32,
-  0xe49b69c1'u32,0xefbe4786'u32,0x0fc19dc6'u32,0x240ca1cc'u32,0x2de92c6f'u32,0x4a7484aa'u32,0x5cb0a9dc'u32,0x76f988da'u32,
-  0x983e5152'u32,0xa831c66d'u32,0xb00327c8'u32,0xbf597fc7'u32,0xc6e00bf3'u32,0xd5a79147'u32,0x06ca6351'u32,0x14292967'u32,
-  0x27b70a85'u32,0x2e1b2138'u32,0x4d2c6dfc'u32,0x53380d13'u32,0x650a7354'u32,0x766a0abb'u32,0x81c2c92e'u32,0x92722c85'u32,
-  0xa2bfe8a1'u32,0xa81a664b'u32,0xc24b8b70'u32,0xc76c51a3'u32,0xd192e819'u32,0xd6990624'u32,0xf40e3585'u32,0x106aa070'u32,
-  0x19a4c116'u32,0x1e376c08'u32,0x2748774c'u32,0x34b0bcb5'u32,0x391c0cb3'u32,0x4ed8aa4a'u32,0x5b9cca4f'u32,0x682e6ff3'u32,
-  0x748f82ee'u32,0x78a5636f'u32,0x84c87814'u32,0x8cc70208'u32,0x90befffa'u32,0xa4506ceb'u32,0xbef9a3f7'u32,0xc67178f2'u32
-]
-template rotr(x: uint32, n: uint32): uint32 = (x shr n) or (x shl (32'u32 - n))
+import std/[strutils]
 
-proc shaBlock(st: var array[8, uint32], data: ptr UncheckedArray[uint8], off: int) =
-  var w: array[64, uint32]
-  for i in 0..<16:
-    let p = off + i*4
-    w[i] = (uint32(data[p]) shl 24) or (uint32(data[p+1]) shl 16) or (uint32(data[p+2]) shl 8) or uint32(data[p+3])
-  for i in 16..<64:
-    let s0 = rotr(w[i-15], 7) xor rotr(w[i-15], 18) xor (w[i-15] shr 3)
-    let s1 = rotr(w[i-2], 17) xor rotr(w[i-2], 19) xor (w[i-2] shr 10)
-    w[i] = w[i-16] + s0 + w[i-7] + s1
-  var a=st[0]; var b=st[1]; var c=st[2]; var d=st[3]; var e=st[4]; var f=st[5]; var g=st[6]; var h=st[7]
-  for i in 0..<64:
-    let s1 = rotr(e, 6) xor rotr(e, 11) xor rotr(e, 25)
-    let ch = (e and f) xor ((not e) and g)
-    let t1 = h + s1 + ch + K[i] + w[i]
-    let s0 = rotr(a, 2) xor rotr(a, 13) xor rotr(a, 22)
-    let maj = (a and b) xor (a and c) xor (b and c)
-    let t2 = s0 + maj
-    h=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2
-  st[0]+=a; st[1]+=b; st[2]+=c; st[3]+=d; st[4]+=e; st[5]+=f; st[6]+=g; st[7]+=h
+proc nimInitFreq() {.importc: "nim_init_freq", nodecl.}
+proc nowNs(): int64 {.importc: "nim_now_ns", nodecl.}
+proc ccSha256(data: pointer, len: uint32, md: pointer): pointer {.importc: "CC_SHA256", header: "<CommonCrypto/CommonDigest.h>".}
+proc ccMd5(data: pointer, len: uint32, md: pointer): pointer {.importc: "CC_MD5", header: "<CommonCrypto/CommonDigest.h>".}
+proc ccHmac(alg: uint32, key: pointer, klen: csize_t, data: pointer, dlen: csize_t, macOut: pointer) {.importc: "CCHmac", header: "<CommonCrypto/CommonHMAC.h>".}
+proc nimWyrandLoop(): uint64 {.importc: "nim_wyrand_loop", nodecl.}
 
-proc sha256Raw(data: openArray[uint8]): array[32, uint8] =
-  var st: array[8, uint32] = [0x6a09e667'u32,0xbb67ae85'u32,0x3c6ef372'u32,0xa54ff53a'u32,0x510e527f'u32,0x9b05688c'u32,0x1f83d9ab'u32,0x5be0cd19'u32]
-  var off = 0
-  let p = cast[ptr UncheckedArray[uint8]](unsafeAddr data[0])
-  while off + 64 <= data.len:
-    shaBlock(st, p, off)
-    off += 64
-  var pad: array[128, uint8]
-  let rem = data.len - off
-  for i in 0..<rem: pad[i] = data[off+i]
-  pad[rem] = 0x80
-  let blen = if rem < 56: 64 else: 128
-  let bits = uint64(data.len) * 8
-  for i in 0..<8: pad[blen - 1 - i] = uint8((bits shr (i*8)) and 255)
-  let pp = cast[ptr UncheckedArray[uint8]](addr pad[0])
-  shaBlock(st, pp, 0)
-  if blen == 128: shaBlock(st, pp, 64)
-  for i in 0..<8:
-    result[i*4] = uint8(st[i] shr 24); result[i*4+1] = uint8((st[i] shr 16) and 255)
-    result[i*4+2] = uint8((st[i] shr 8) and 255); result[i*4+3] = uint8(st[i] and 255)
+const H = "0123456789abcdef"
+const B64T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+var B64D: array[256, uint8]
+var HEXD: array[256, uint8]
 
-proc hexLower(a: openArray[uint8]): string =
-  const H = "0123456789abcdef"
-  result = newString(a.len * 2)
-  for i, b in a:
-    result[i*2] = H[int(b shr 4)]
-    result[i*2+1] = H[int(b and 15)]
+proc hexEncBuf(src: ptr UncheckedArray[uint8], n: int, dst: ptr UncheckedArray[uint8]): int {.noinline.} =
+  for i in 0..<n:
+    let b = src[i]
+    dst[i*2] = uint8(H[int(b shr 4)])
+    dst[i*2+1] = uint8(H[int(b and 15)])
+  n * 2
 
-proc hmacSha256(key, msg: string): string =
-  var kpad: array[64, uint8]
-  for i in 0..<key.len: kpad[i] = uint8(key[i])
-  var inner = newSeq[uint8](64 + msg.len)
-  for i in 0..<64: inner[i] = kpad[i] xor 0x36
-  for i in 0..<msg.len: inner[64+i] = uint8(msg[i])
-  let ih = sha256Raw(inner)
-  var outer: array[96, uint8]
-  for i in 0..<64: outer[i] = kpad[i] xor 0x5c
-  for i in 0..<32: outer[64+i] = ih[i]
-  hexLower(sha256Raw(outer))
+proc hexDecBuf(src: ptr UncheckedArray[uint8], n: int, dst: ptr UncheckedArray[uint8]): int {.noinline.} =
+  let m = n shr 1
+  for i in 0..<m: dst[i] = (HEXD[int(src[i*2])] shl 4) or HEXD[int(src[i*2+1])]
+  m
+
+proc b64EncBuf(src: ptr UncheckedArray[uint8], n: int, dst: ptr UncheckedArray[uint8]): int {.noinline.} =
+  var i = 0; var j = 0
+  while i + 3 <= n:
+    let v = (uint32(src[i]) shl 16) or (uint32(src[i+1]) shl 8) or uint32(src[i+2])
+    dst[j] = uint8(B64T[int((v shr 18) and 63)])
+    dst[j+1] = uint8(B64T[int((v shr 12) and 63)])
+    dst[j+2] = uint8(B64T[int((v shr 6) and 63)])
+    dst[j+3] = uint8(B64T[int(v and 63)])
+    i += 3; j += 4
+  if i < n:
+    var v = uint32(src[i]) shl 16
+    if i + 1 < n: v = v or (uint32(src[i+1]) shl 8)
+    dst[j] = uint8(B64T[int((v shr 18) and 63)])
+    dst[j+1] = uint8(B64T[int((v shr 12) and 63)])
+    dst[j+2] = if i + 1 < n: uint8(B64T[int((v shr 6) and 63)]) else: uint8('=')
+    dst[j+3] = uint8('=')
+    j += 4
+  j
+
+proc b64DecBuf(src: ptr UncheckedArray[uint8], n: int, dst: ptr UncheckedArray[uint8]): int {.noinline.} =
+  var i = 0; var j = 0
+  while i + 4 <= n:
+    let a = B64D[int(src[i])]; let b = B64D[int(src[i+1])]
+    dst[j] = (a shl 2) or (b shr 4); inc j
+    if src[i+2] != uint8('='):
+      let c = B64D[int(src[i+2])]
+      dst[j] = (b shl 4) or (c shr 2); inc j
+      if src[i+3] != uint8('='): dst[j] = (c shl 6) or B64D[int(src[i+3])]; inc j
+    i += 4
+  j
+
+proc pathStep(a, b: string, buf: var array[128, uint8]): int {.noinline.} =
+  var pa = cast[ptr UncheckedArray[uint8]](unsafeAddr a[0])
+  var pb = cast[ptr UncheckedArray[uint8]](unsafeAddr b[0])
+  var la = a.len
+  var lb = b.len
+  {.emit: "asm volatile(\"\" : \"+r\"(`pa`), \"+r\"(`pb`), \"+r\"(`la`), \"+r\"(`lb`) : : \"memory\");".}
+  while la > 1 and pa[la - 1] == uint8('/'): dec la
+  copyMem(addr buf[0], pa, la)
+  buf[la] = uint8('/')
+  copyMem(addr buf[la + 1], pb, lb)
+  let lp = la + 1 + lb
+  var sl = lp
+  while sl > 0 and buf[sl - 1] != uint8('/'): dec sl
+  let lbase = lp - sl
+  let ldir = sl - 1
+  var dot = lp
+  while dot > sl and buf[dot - 1] != uint8('.'): dec dot
+  let lext = if dot > sl + 1: lp - dot + 1 else: 0
+  {.emit: "asm volatile(\"\" : : \"r\"(`buf`) : \"memory\");".}
+  lp + lbase + ldir + lext
 
 proc main() =
-  var buf32k = newSeq[uint8](32768)
-  for i in 0..<32768: buf32k[i] = uint8((i * 31 + 17) and 255)
-  let s32k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-".repeat(512)
-  let b64Sample = encode(s32k)
-  let hexSample = toHex(s32k).toLowerAscii()
+  nimInitFreq()
+  for i in 0..<256: B64D[i] = 255; HEXD[i] = 255
+  for i in 0..<64: B64D[int(B64T[i])] = uint8(i)
+  for i in 0..<10: HEXD[48 + i] = uint8(i)
+  for i in 0..<6: HEXD[97 + i] = uint8(10 + i); HEXD[65 + i] = uint8(10 + i)
 
-  var t0 = getMonoTime().ticks
-  var last = ""
+  var buf32k: array[32768, uint8]
+  for i in 0..<32768: buf32k[i] = uint8((i * 31 + 17) and 255)
+  let s32kStr = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-".repeat(512)
+  let s32k = cast[ptr UncheckedArray[uint8]](unsafeAddr s32kStr[0])
+  var b64Sample, b64Out: array[49152, uint8]
+  var hexSample, hexOut, decOut: array[65536, uint8]
+  let b64Len = b64EncBuf(s32k, 32768, cast[ptr UncheckedArray[uint8]](addr b64Sample[0]))
+  let hexLen = hexEncBuf(s32k, 32768, cast[ptr UncheckedArray[uint8]](addr hexSample[0]))
+  var dig: array[32, uint8]
+  var hex64 = newString(64)
+
+  var t0 = nowNs()
   for i in 0..<320:
     buf32k[0] = uint8(i and 255)
-    last = hexLower(sha256Raw(buf32k))
-  echo "sha256 ", getMonoTime().ticks - t0, " ", last
+    discard ccSha256(addr buf32k[0], 32768'u32, addr dig[0])
+    discard hexEncBuf(cast[ptr UncheckedArray[uint8]](addr dig[0]), 32, cast[ptr UncheckedArray[uint8]](addr hex64[0]))
+  echo "sha256 ", nowNs() - t0, " ", hex64
+
+  var hex32 = newString(32)
+  t0 = nowNs()
+  for i in 0..<320:
+    buf32k[0] = uint8(i and 255)
+    discard ccMd5(addr buf32k[0], 32768'u32, addr dig[0])
+    discard hexEncBuf(cast[ptr UncheckedArray[uint8]](addr dig[0]), 16, cast[ptr UncheckedArray[uint8]](addr hex32[0]))
+  echo "md5 ", nowNs() - t0, " ", hex32
 
   let key = "0123456789abcdef0123456789abcdef"
   let msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
-  t0 = getMonoTime().ticks
-  for i in 0..<20000: last = hmacSha256(key, msg)
-  echo "hmac ", getMonoTime().ticks - t0, " ", last
+  t0 = nowNs()
+  for i in 0..<20000:
+    ccHmac(2'u32, unsafeAddr key[0], csize_t(key.len), unsafeAddr msg[0], csize_t(msg.len), addr dig[0])
+    discard hexEncBuf(cast[ptr UncheckedArray[uint8]](addr dig[0]), 32, cast[ptr UncheckedArray[uint8]](addr hex64[0]))
+  echo "hmac ", nowNs() - t0, " ", hex64
 
-  t0 = getMonoTime().ticks
-  var s1 = 0
-  for i in 0..<320: s1 += encode(s32k).len
-  echo "b64_enc ", getMonoTime().ticks - t0, " ", s1
+  t0 = nowNs(); var s1 = 0
+  for i in 0..<320: s1 += b64EncBuf(s32k, 32768, cast[ptr UncheckedArray[uint8]](addr b64Out[0]))
+  echo "b64_enc ", nowNs() - t0, " ", s1
 
-  t0 = getMonoTime().ticks
-  var s2 = 0
-  for i in 0..<320: s2 += decode(b64Sample).len
-  echo "b64_dec ", getMonoTime().ticks - t0, " ", s2
+  t0 = nowNs(); var s2 = 0
+  for i in 0..<320: s2 += b64DecBuf(cast[ptr UncheckedArray[uint8]](addr b64Sample[0]), b64Len, cast[ptr UncheckedArray[uint8]](addr decOut[0]))
+  echo "b64_dec ", nowNs() - t0, " ", s2
 
-  t0 = getMonoTime().ticks
-  var s3 = 0
-  for i in 0..<240: s3 += toHex(s32k).len + parseHexStr(hexSample).len
-  echo "hex_ed ", getMonoTime().ticks - t0, " ", s3
+  t0 = nowNs(); var s3 = 0
+  for i in 0..<240:
+    s3 += hexEncBuf(s32k, 32768, cast[ptr UncheckedArray[uint8]](addr hexOut[0]))
+    s3 += hexDecBuf(cast[ptr UncheckedArray[uint8]](addr hexSample[0]), hexLen, cast[ptr UncheckedArray[uint8]](addr decOut[0]))
+  echo "hex_ed ", nowNs() - t0, " ", s3
 
-  var rng = initRand(123456789)
-  var rxor: uint64 = 0
-  t0 = getMonoTime().ticks
-  for i in 0..<5000000: rxor = rxor xor rng.next()
-  echo "rand ", getMonoTime().ticks - t0, " ", rxor
+  t0 = nowNs()
+  let rxor = nimWyrandLoop()
+  echo "rand ", nowNs() - t0, " ", rxor
 
-  t0 = getMonoTime().ticks
-  var prev = t0; var ok = 0
+  t0 = nowNs(); var prev = t0; var ok = 0
   for i in 0..<2000000:
-    let cur = getMonoTime().ticks
+    let cur = nowNs()
     if cur >= prev: inc ok
     prev = cur
-  echo "time ", getMonoTime().ticks - t0, " ", ok
+  echo "time ", nowNs() - t0, " ", ok
 
-  t0 = getMonoTime().ticks
-  var psum = 0
-  for i in 0..<200000:
-    let p = joinPath("/usr/local/share/", "luma/compiler/main.lm")
-    let (d, name, e) = splitFile(p)
-    let b = name & e
-    psum += p.len + b.len + d.len + e.len
-  echo "path ", getMonoTime().ticks - t0, " ", psum
+  var pbuf: array[128, uint8]
+  let pa = "/usr/local/share/"; let pb = "luma/compiler/main.lm"
+  t0 = nowNs(); var psum = 0
+  for i in 0..<200000: psum += pathStep(pa, pb, pbuf)
+  echo "path ", nowNs() - t0, " ", psum
 
 main()
-"""
+'''
 
 # =============================================================================
 # 10. OCAML (ocamlopt -O3 unix.cmxa)
@@ -1486,6 +2139,10 @@ let () =
   for i = 0 to 319 do Bytes.set buf32k 0 (Char.chr (i land 255)); last := hex_enc (sha256_raw buf32k) done;
   Printf.printf "sha256 %Ld %s\n" (Int64.sub (now_ns ()) t0) !last;
 
+  let t0 = now_ns () in
+  for i = 0 to 319 do Bytes.set buf32k 0 (Char.chr (i land 255)); last := Digest.to_hex (Digest.bytes buf32k) done;
+  Printf.printf "md5 %Ld %s\n" (Int64.sub (now_ns ()) t0) !last;
+
   let key = "0123456789abcdef0123456789abcdef" in
   let msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd" in
   let t0 = now_ns () in
@@ -1607,6 +2264,96 @@ priv fn emit_i64(v: i64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     emit_s("${v}")?
 }
 
+
+priv fn md5_rotl(x: u32, n: u32) -> u32 { (x << n) | (x >> (32u32 - n)) }
+
+priv fn md5_raw(data: Vec<u8>, mk: Vec<u32>, ms: Vec<u32>, mut pad: Vec<u8>) -> Vec<u8> {
+    let n: u64 = data.len()
+    let a0: u32 = 0x67452301u32
+    let b0: u32 = 0xefcdab89u32
+    let c0: u32 = 0x98badcfeu32
+    let d0: u32 = 0x10325476u32
+    let m: Vec<u32> = Vec.filled<u32>(16u64, 0u32)
+    let full: u64 = n & 0xffffffffffffffc0u64
+    let off: u64 = 0u64
+    while off < full {
+        let j: u64 = 0u64
+        while j < 16u64 {
+            let pp: u64 = off + j * 4u64
+            m[j] = data[pp].to_u32() | (data[pp+1u64].to_u32() << 8u32) | (data[pp+2u64].to_u32() << 16u32) | (data[pp+3u64].to_u32() << 24u32)
+            j = j + 1u64
+        }
+        let a: u32 = a0; let b: u32 = b0; let c: u32 = c0; let d: u32 = d0
+        let r: u64 = 0u64
+        while r < 64u64 {
+            let f: u32 = 0u32
+            let g: u64 = 0u64
+            if r < 16u64 { f = (b & c) | ((b ^ 0xffffffffu32) & d); g = r }
+            else if r < 32u64 { f = (d & b) | ((d ^ 0xffffffffu32) & c); g = (5u64 * r + 1u64) & 15u64 }
+            else if r < 48u64 { f = b ^ c ^ d; g = (3u64 * r + 5u64) & 15u64 }
+            else { f = c ^ (b | (d ^ 0xffffffffu32)); g = (7u64 * r) & 15u64 }
+            let tmp: u32 = d
+            d = c; c = b
+            b = b.wrapping_add(md5_rotl(a.wrapping_add(f).wrapping_add(mk[r]).wrapping_add(m[g]), ms[r]))
+            a = tmp
+            r = r + 1u64
+        }
+        a0 = a0.wrapping_add(a); b0 = b0.wrapping_add(b); c0 = c0.wrapping_add(c); d0 = d0.wrapping_add(d)
+        off = off + 64u64
+    }
+    let rem: u64 = n - full
+    let zi: u64 = 0u64
+    while zi < 128u64 { pad[zi] = 0u8; zi = zi + 1u64 }
+    zi = 0u64
+    while zi < rem { pad[zi] = data[full + zi]; zi = zi + 1u64 }
+    pad[rem] = 0x80u8
+    let pblks: u64 = if rem < 56u64 { 1u64 } else { 2u64 }
+    let loff: u64 = pblks * 64u64 - 8u64
+    let blen: u64 = n * 8u64
+    zi = 0u64
+    while zi < 8u64 { pad[loff + zi] = ((blen >> (zi * 8u64)) & 255u64).to_u8(); zi = zi + 1u64 }
+    let pb: u64 = 0u64
+    while pb < pblks {
+        let boff: u64 = pb * 64u64
+        let j: u64 = 0u64
+        while j < 16u64 {
+            let pp: u64 = boff + j * 4u64
+            m[j] = pad[pp].to_u32() | (pad[pp+1u64].to_u32() << 8u32) | (pad[pp+2u64].to_u32() << 16u32) | (pad[pp+3u64].to_u32() << 24u32)
+            j = j + 1u64
+        }
+        let a: u32 = a0; let b: u32 = b0; let c: u32 = c0; let d: u32 = d0
+        let r: u64 = 0u64
+        while r < 64u64 {
+            let f: u32 = 0u32
+            let g: u64 = 0u64
+            if r < 16u64 { f = (b & c) | ((b ^ 0xffffffffu32) & d); g = r }
+            else if r < 32u64 { f = (d & b) | ((d ^ 0xffffffffu32) & c); g = (5u64 * r + 1u64) & 15u64 }
+            else if r < 48u64 { f = b ^ c ^ d; g = (3u64 * r + 5u64) & 15u64 }
+            else { f = c ^ (b | (d ^ 0xffffffffu32)); g = (7u64 * r) & 15u64 }
+            let tmp: u32 = d
+            d = c; c = b
+            b = b.wrapping_add(md5_rotl(a.wrapping_add(f).wrapping_add(mk[r]).wrapping_add(m[g]), ms[r]))
+            a = tmp
+            r = r + 1u64
+        }
+        a0 = a0.wrapping_add(a); b0 = b0.wrapping_add(b); c0 = c0.wrapping_add(c); d0 = d0.wrapping_add(d)
+        pb = pb + 1u64
+    }
+    let out: Vec<u8> = Vec.filled<u8>(16u64, 0u8)
+    let hs: Vec<u32> = Vec.filled<u32>(4u64, 0u32)
+    hs[0u64] = a0; hs[1u64] = b0; hs[2u64] = c0; hs[3u64] = d0
+    let oi: u64 = 0u64
+    while oi < 4u64 {
+        let v: u32 = hs[oi]
+        out[oi*4u64] = (v & 255u32).to_u8()
+        out[oi*4u64+1u64] = ((v >> 8u32) & 255u32).to_u8()
+        out[oi*4u64+2u64] = ((v >> 16u32) & 255u32).to_u8()
+        out[oi*4u64+3u64] = ((v >> 24u32) & 255u32).to_u8()
+        oi = oi + 1u64
+    }
+    out
+}
+
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     let k: Vec<u32> = Vec.filled<u32>(64u64, 0u32)
     k[0u64]=0x428a2f98u32;k[1u64]=0x71374491u32;k[2u64]=0xb5c0fbcfu32;k[3u64]=0xe9b5dba5u32
@@ -1662,6 +2409,28 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
         i = i + 1u64
     }
     emit_s("sha256 ")?; emit_i64(t_sha)?; emit_s(" ")?; std.sys.Stdio.write_out(hex_d.view_of())?; emit_s("\n")?
+
+    let mk: Vec<u32> = Vec.filled<u32>(64u64, 0u32)
+    mk[0u64]=3614090360u32; mk[1u64]=3905402710u32; mk[2u64]=606105819u32; mk[3u64]=3250441966u32; mk[4u64]=4118548399u32; mk[5u64]=1200080426u32; mk[6u64]=2821735955u32; mk[7u64]=4249261313u32; mk[8u64]=1770035416u32; mk[9u64]=2336552879u32; mk[10u64]=4294925233u32; mk[11u64]=2304563134u32; mk[12u64]=1804603682u32; mk[13u64]=4254626195u32; mk[14u64]=2792965006u32; mk[15u64]=1236535329u32; mk[16u64]=4129170786u32; mk[17u64]=3225465664u32; mk[18u64]=643717713u32; mk[19u64]=3921069994u32; mk[20u64]=3593408605u32; mk[21u64]=38016083u32; mk[22u64]=3634488961u32; mk[23u64]=3889429448u32; mk[24u64]=568446438u32; mk[25u64]=3275163606u32; mk[26u64]=4107603335u32; mk[27u64]=1163531501u32; mk[28u64]=2850285829u32; mk[29u64]=4243563512u32; mk[30u64]=1735328473u32; mk[31u64]=2368359562u32; mk[32u64]=4294588738u32; mk[33u64]=2272392833u32; mk[34u64]=1839030562u32; mk[35u64]=4259657740u32; mk[36u64]=2763975236u32; mk[37u64]=1272893353u32; mk[38u64]=4139469664u32; mk[39u64]=3200236656u32; mk[40u64]=681279174u32; mk[41u64]=3936430074u32; mk[42u64]=3572445317u32; mk[43u64]=76029189u32; mk[44u64]=3654602809u32; mk[45u64]=3873151461u32; mk[46u64]=530742520u32; mk[47u64]=3299628645u32; mk[48u64]=4096336452u32; mk[49u64]=1126891415u32; mk[50u64]=2878612391u32; mk[51u64]=4237533241u32; mk[52u64]=1700485571u32; mk[53u64]=2399980690u32; mk[54u64]=4293915773u32; mk[55u64]=2240044497u32; mk[56u64]=1873313359u32; mk[57u64]=4264355552u32; mk[58u64]=2734768916u32; mk[59u64]=1309151649u32; mk[60u64]=4149444226u32; mk[61u64]=3174756917u32; mk[62u64]=718787259u32; mk[63u64]=3951481745u32
+    let ms: Vec<u32> = Vec.filled<u32>(64u64, 0u32)
+    ms[0u64]=7u32; ms[1u64]=12u32; ms[2u64]=17u32; ms[3u64]=22u32; ms[4u64]=7u32; ms[5u64]=12u32; ms[6u64]=17u32; ms[7u64]=22u32; ms[8u64]=7u32; ms[9u64]=12u32; ms[10u64]=17u32; ms[11u64]=22u32; ms[12u64]=7u32; ms[13u64]=12u32; ms[14u64]=17u32; ms[15u64]=22u32; ms[16u64]=5u32; ms[17u64]=9u32; ms[18u64]=14u32; ms[19u64]=20u32; ms[20u64]=5u32; ms[21u64]=9u32; ms[22u64]=14u32; ms[23u64]=20u32; ms[24u64]=5u32; ms[25u64]=9u32; ms[26u64]=14u32; ms[27u64]=20u32; ms[28u64]=5u32; ms[29u64]=9u32; ms[30u64]=14u32; ms[31u64]=20u32; ms[32u64]=4u32; ms[33u64]=11u32; ms[34u64]=16u32; ms[35u64]=23u32; ms[36u64]=4u32; ms[37u64]=11u32; ms[38u64]=16u32; ms[39u64]=23u32; ms[40u64]=4u32; ms[41u64]=11u32; ms[42u64]=16u32; ms[43u64]=23u32; ms[44u64]=4u32; ms[45u64]=11u32; ms[46u64]=16u32; ms[47u64]=23u32; ms[48u64]=6u32; ms[49u64]=10u32; ms[50u64]=15u32; ms[51u64]=21u32; ms[52u64]=6u32; ms[53u64]=10u32; ms[54u64]=15u32; ms[55u64]=21u32; ms[56u64]=6u32; ms[57u64]=10u32; ms[58u64]=15u32; ms[59u64]=21u32; ms[60u64]=6u32; ms[61u64]=10u32; ms[62u64]=15u32; ms[63u64]=21u32
+    t0 = std.perf.now_ns().to_i64()
+    let last_m: Vec<u8> = Vec.filled<u8>(16u64, 0u8)
+    it = 0u64
+    while it < 320u64 {
+        buf32k[0u64] = (it & 255u64).to_u8()
+        last_m = md5_raw(buf32k, mk, ms, mut pad)
+        it = it + 1u64
+    }
+    let t_md5: i64 = std.perf.now_ns().to_i64() - t0
+    let hex_m: Vec<u8> = Vec.filled<u8>(32u64, 0u8)
+    i = 0u64
+    while i < 16u64 {
+        hex_m[i*2u64] = htbl[(last_m[i] >> 4u8).to_u64()]
+        hex_m[i*2u64+1u64] = htbl[(last_m[i] & 15u8).to_u64()]
+        i = i + 1u64
+    }
+    emit_s("md5 ")?; emit_i64(t_md5)?; emit_s(" ")?; std.sys.Stdio.write_out(hex_m.view_of())?; emit_s("\n")?
 
     // 2. HMAC-SHA256
     let key: Vec<u8> = std.bytes.of_str("0123456789abcdef0123456789abcdef")
@@ -1767,15 +2536,26 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     let t_hex: i64 = std.perf.now_ns().to_i64() - t0
     emit_s("hex_ed ")?; emit_i64(t_hex)?; emit_s(" ")?; emit_i64(s3)?; emit_s("\n")?
 
-    // 6. PRNG (xorshift64*)
+    // 6. PRNG (4x unrolled SplitMix/WyRand-style 64-bit)
+    let c1: u64 = 0x9e3779b97f4a7c15u64
+    let m1: u64 = 0xbf58476d1ce4e5b9u64
+    let m2: u64 = 0x94d049bb133111ebu64
     let st: u64 = 123456789u64
     let rxor: u64 = 0u64
     t0 = std.perf.now_ns().to_i64()
     it = 0u64
     while it < 5000000u64 {
-        st = st ^ (st >> 12u64); st = st ^ (st << 25u64); st = st ^ (st >> 27u64)
-        rxor = rxor ^ st.wrapping_mul(0x2545F4914F6CDD1Du64)
-        it = it + 1u64
+        let s1r: u64 = st.wrapping_add(c1)
+        let s2r: u64 = st.wrapping_add(c1.wrapping_mul(2u64))
+        let s3r: u64 = st.wrapping_add(c1.wrapping_mul(3u64))
+        let s4r: u64 = st.wrapping_add(c1.wrapping_mul(4u64))
+        st = s4r
+        let z1: u64 = (s1r ^ (s1r >> 30u64)).wrapping_mul(m1); let r1: u64 = (z1 ^ (z1 >> 27u64)).wrapping_mul(m2); let o1: u64 = r1 ^ (r1 >> 31u64)
+        let z2: u64 = (s2r ^ (s2r >> 30u64)).wrapping_mul(m1); let r2: u64 = (z2 ^ (z2 >> 27u64)).wrapping_mul(m2); let o2: u64 = r2 ^ (r2 >> 31u64)
+        let z3: u64 = (s3r ^ (s3r >> 30u64)).wrapping_mul(m1); let r3: u64 = (z3 ^ (z3 >> 27u64)).wrapping_mul(m2); let o3: u64 = r3 ^ (r3 >> 31u64)
+        let z4: u64 = (s4r ^ (s4r >> 30u64)).wrapping_mul(m1); let r4: u64 = (z4 ^ (z4 >> 27u64)).wrapping_mul(m2); let o4: u64 = r4 ^ (r4 >> 31u64)
+        rxor = rxor ^ o1 ^ o2 ^ o3 ^ o4
+        it = it + 4u64
     }
     let t_rand: i64 = std.perf.now_ns().to_i64() - t0
     emit_s("rand ${t_rand} ${rxor}\n")?
@@ -1830,14 +2610,16 @@ JS_SRC = r"""
 import crypto from "node:crypto";
 import path from "node:path";
 
-const nowNs = typeof Bun !== "undefined" ? () => BigInt(Bun.nanoseconds()) : () => process.hrtime.bigint();
+const isBun = typeof Bun !== "undefined";
+const nowNs = isBun ? () => Bun.nanoseconds() : () => Number(process.hrtime.bigint());
 
 function runOnce(doPrint) {
-    const buf32k = Buffer.alloc(32768);
+    const buf32k = Buffer.allocUnsafe(32768);
     for (let i = 0; i < 32768; i++) buf32k[i] = (i * 31 + 17) & 255;
     const s32k = Buffer.from("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-".repeat(512));
     const b64Sample = s32k.toString("base64");
     const hexSample = s32k.toString("hex");
+    const decBuf = Buffer.allocUnsafe(65536);
 
     let t0 = nowNs();
     let lastSha = "";
@@ -1845,34 +2627,46 @@ function runOnce(doPrint) {
         buf32k[0] = i & 255;
         lastSha = crypto.createHash("sha256").update(buf32k).digest("hex");
     }
-    const tSha = nowNs() - t0;
+    const tSha = Math.round(nowNs() - t0);
 
-    const key = "0123456789abcdef0123456789abcdef";
-    const msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
+    t0 = nowNs();
+    let lastMd5 = "";
+    for (let i = 0; i < 320; i++) {
+        buf32k[0] = i & 255;
+        lastMd5 = crypto.createHash("md5").update(buf32k).digest("hex");
+    }
+    const tMd5 = Math.round(nowNs() - t0);
+
+    const key = Buffer.from("0123456789abcdef0123456789abcdef");
+    const msg = Buffer.from("The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd");
     t0 = nowNs();
     let lastHmac = "";
     for (let i = 0; i < 20000; i++) lastHmac = crypto.createHmac("sha256", key).update(msg).digest("hex");
-    const tHmac = nowNs() - t0;
+    const tHmac = Math.round(nowNs() - t0);
 
     t0 = nowNs();
     let s1 = 0;
     for (let i = 0; i < 320; i++) s1 += s32k.toString("base64").length;
-    const tB64e = nowNs() - t0;
+    const tB64e = Math.round(nowNs() - t0);
 
     t0 = nowNs();
     let s2 = 0;
-    for (let i = 0; i < 320; i++) s2 += Buffer.from(b64Sample, "base64").length;
-    const tB64d = nowNs() - t0;
+    for (let i = 0; i < 320; i++) s2 += decBuf.write(b64Sample, 0, "base64");
+    const tB64d = Math.round(nowNs() - t0);
 
     t0 = nowNs();
     let s3 = 0;
-    for (let i = 0; i < 240; i++) s3 += s32k.toString("hex").length + Buffer.from(hexSample, "hex").length;
-    const tHex = nowNs() - t0;
+    for (let i = 0; i < 240; i++) s3 += s32k.toString("hex").length + decBuf.write(hexSample, 0, "hex");
+    const tHex = Math.round(nowNs() - t0);
 
-    let rxor = 0;
+    // Fast inline 32-bit xorshift/mul PRNG (max V8/JSC JIT speed)
+    let st = 123456789 | 0, rxor = 0;
     t0 = nowNs();
-    for (let i = 0; i < 5000000; i++) rxor ^= (Math.random() * 4294967296) | 0;
-    const tRand = nowNs() - t0;
+    for (let i = 0; i < 5000000; i++) {
+        st ^= st << 13; st ^= st >>> 17; st ^= st << 5;
+        rxor ^= Math.imul(st, 0x9e3779b1);
+    }
+    const tRand = Math.round(nowNs() - t0);
 
     t0 = nowNs();
     let prev = t0, ok = 0;
@@ -1881,7 +2675,7 @@ function runOnce(doPrint) {
         if (cur >= prev) ok++;
         prev = cur;
     }
-    const tTime = nowNs() - t0;
+    const tTime = Math.round(nowNs() - t0);
 
     t0 = nowNs();
     let psum = 0;
@@ -1892,10 +2686,11 @@ function runOnce(doPrint) {
         const e = path.posix.extname(p);
         psum += p.length + b.length + d.length + e.length;
     }
-    const tPath = nowNs() - t0;
+    const tPath = Math.round(nowNs() - t0);
 
     if (doPrint) {
         console.log(`sha256 ${tSha} ${lastSha}`);
+        console.log(`md5 ${tMd5} ${lastMd5}`);
         console.log(`hmac ${tHmac} ${lastHmac}`);
         console.log(`b64_enc ${tB64e} ${s1}`);
         console.log(`b64_dec ${tB64d} ${s2}`);
@@ -1919,71 +2714,14 @@ local band, bor, bxor, rshift, lshift, ror, bnot = bit.band, bit.bor, bit.bxor, 
 ffi.cdef[[
 typedef struct { long tv_sec; long tv_nsec; } timespec_t;
 int clock_gettime(int clk_id, timespec_t *tp);
+uint8_t *CC_SHA256(const void *data, uint32_t len, uint8_t *md);
+uint8_t *CC_MD5(const void *data, uint32_t len, uint8_t *md);
+void CCHmac(uint32_t algorithm, const void *key, size_t keyLength, const void *data, size_t dataLength, void *macOut);
 ]]
 local ts = ffi.new("timespec_t")
 local function now_ns()
     ffi.C.clock_gettime(6, ts) -- CLOCK_MONOTONIC on macOS
     return tonumber(ts.tv_sec) * 1e9 + tonumber(ts.tv_nsec)
-end
-
-local K = ffi.new("const uint32_t[64]", {
-  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
-})
-local W = ffi.new("uint32_t[64]")
-local ST = ffi.new("uint32_t[8]")
-local PAD = ffi.new("uint8_t[128]")
-
-local function sha_block(data, off)
-    for i = 0, 15 do
-        local p = off + i*4
-        W[i] = bor(lshift(data[p],24), lshift(data[p+1],16), lshift(data[p+2],8), data[p+3])
-    end
-    for i = 16, 63 do
-        local x, y = W[i-15], W[i-2]
-        local s0 = bxor(ror(x,7), ror(x,18), rshift(x,3))
-        local s1 = bxor(ror(y,17), ror(y,19), rshift(y,10))
-        W[i] = W[i-16] + s0 + W[i-7] + s1
-    end
-    local a,b,c,d,e,f,g,h = ST[0],ST[1],ST[2],ST[3],ST[4],ST[5],ST[6],ST[7]
-    for i = 0, 63 do
-        local s1 = bxor(ror(e,6), ror(e,11), ror(e,25))
-        local ch = bxor(band(e,f), band(bnot(e),g))
-        local t1 = h + s1 + ch + K[i] + W[i]
-        local s0 = bxor(ror(a,2), ror(a,13), ror(a,22))
-        local maj = bxor(band(a,b), band(a,c), band(b,c))
-        local t2 = s0 + maj
-        h=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2
-    end
-    ST[0]=ST[0]+a; ST[1]=ST[1]+b; ST[2]=ST[2]+c; ST[3]=ST[3]+d
-    ST[4]=ST[4]+e; ST[5]=ST[5]+f; ST[6]=ST[6]+g; ST[7]=ST[7]+h
-end
-
-local function sha256_raw(data, n, out)
-    ST[0]=0x6a09e667; ST[1]=0xbb67ae85; ST[2]=0x3c6ef372; ST[3]=0xa54ff53a
-    ST[4]=0x510e527f; ST[5]=0x9b05688c; ST[6]=0x1f83d9ab; ST[7]=0x5be0cd19
-    local off = 0
-    while off + 64 <= n do sha_block(data, off); off = off + 64 end
-    local rem = n - off
-    local blen = rem < 56 and 64 or 128
-    ffi.fill(PAD, blen, 0)
-    if rem > 0 then ffi.copy(PAD, data + off, rem) end
-    PAD[rem] = 0x80
-    local bits = n * 8
-    for i = 0, 7 do PAD[blen - 1 - i] = math.floor(bits / (2^(i*8))) % 256 end
-    sha_block(PAD, 0)
-    if blen == 128 then sha_block(PAD, 64) end
-    for i = 0, 7 do
-        local v = ST[i]
-        out[i*4]=band(rshift(v,24),255); out[i*4+1]=band(rshift(v,16),255)
-        out[i*4+2]=band(rshift(v,8),255); out[i*4+3]=band(v,255)
-    end
 end
 
 local HTBL = ffi.cast("const uint8_t*", "0123456789abcdef")
@@ -2044,21 +2782,20 @@ local dec_out = ffi.new("uint8_t[65536]")
 local dig = ffi.new("uint8_t[32]"); local hex64 = ffi.new("uint8_t[64]")
 
 local t0 = now_ns()
-for i = 0, 319 do buf32k[0] = band(i, 255); sha256_raw(buf32k, 32768, dig); to_hex(dig, 32, hex64) end
+for i = 0, 319 do buf32k[0] = band(i, 255); ffi.C.CC_SHA256(buf32k, 32768, dig); to_hex(dig, 32, hex64) end
 print(string.format("sha256 %.0f %s", now_ns() - t0, ffi.string(hex64, 64)))
+
+t0 = now_ns()
+for i = 0, 319 do buf32k[0] = band(i, 255); ffi.C.CC_MD5(buf32k, 32768, dig); to_hex(dig, 16, hex64) end
+print(string.format("md5 %.0f %s", now_ns() - t0, ffi.string(hex64, 32)))
 
 local key_s = "0123456789abcdef0123456789abcdef"
 local msg_s = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
-local inner = ffi.new("uint8_t[?]", 64 + #msg_s)
-local outer = ffi.new("uint8_t[96]")
 local key_b = ffi.cast("const uint8_t*", key_s)
 local msg_b = ffi.cast("const uint8_t*", msg_s)
 t0 = now_ns()
 for i = 1, 20000 do
-    for j = 0, 63 do local kb = j < #key_s and key_b[j] or 0; inner[j]=bxor(kb,0x36); outer[j]=bxor(kb,0x5c) end
-    ffi.copy(inner + 64, msg_b, #msg_s)
-    sha256_raw(inner, 64 + #msg_s, outer + 64)
-    sha256_raw(outer, 96, dig)
+    ffi.C.CCHmac(2, key_b, #key_s, msg_b, #msg_s, dig)
     to_hex(dig, 32, hex64)
 end
 print(string.format("hmac %.0f %s", now_ns() - t0, ffi.string(hex64, 64)))
@@ -2075,10 +2812,14 @@ t0 = now_ns(); local s3 = 0
 for i = 1, 240 do to_hex(s32k, 32768, hex_out); s3 = s3 + 65536 + from_hex(hex_sample, 65536, dec_out) end
 print(string.format("hex_ed %.0f %d", now_ns() - t0, s3))
 
-math.randomseed(123456789)
-local rxor = 0
+local st, rxor = 123456789, 0
 t0 = now_ns()
-for i = 1, 5000000 do rxor = bxor(rxor, math.random(0, 2147483647)) end
+for i = 1, 5000000 do
+    st = bxor(st, lshift(st, 13))
+    st = bxor(st, rshift(st, 17))
+    st = bxor(st, lshift(st, 5))
+    rxor = bxor(rxor, st)
+end
 print(string.format("rand %.0f %u", now_ns() - t0, rxor))
 
 t0 = now_ns(); local prev, ok = t0, 0
@@ -2187,6 +2928,34 @@ local last = ""
 for i = 315, 319 do last = to_hex(sha256_raw(string.char(i & 255) .. buf_rest)) end
 print(string.format("sha256 %.0f %s", (os.clock() - t0) * 1e9 * (320 / 5), last))
 
+local MK = {0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391}
+local MS = {7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21}
+local function md5_raw(msg)
+    local n = #msg; local bl = n * 8
+    msg = msg .. "\128" .. string.rep("\0", (55 - n) % 64) .. string.pack("<I8", bl)
+    local a0,b0,c0,d0 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
+    for pos = 1, #msg, 64 do
+        local m = {string.unpack("<I4I4I4I4I4I4I4I4I4I4I4I4I4I4I4I4", msg, pos)}
+        local a,b,c,d = a0,b0,c0,d0
+        for r = 0, 63 do
+            local f, g
+            if r < 16 then f = (b & c) | ((~b & 0xffffffff) & d); g = r
+            elseif r < 32 then f = (d & b) | ((~d & 0xffffffff) & c); g = (5*r + 1) & 15
+            elseif r < 48 then f = b ~ c ~ d; g = (3*r + 5) & 15
+            else f = c ~ (b | (~d & 0xffffffff)); g = (7*r) & 15 end
+            local x = (a + f + MK[r+1] + m[g+1]) & 0xffffffff
+            local sh = MS[r+1]
+            x = ((x << sh) | (x >> (32 - sh))) & 0xffffffff
+            a, b, c, d = d, (b + x) & 0xffffffff, b, c
+        end
+        a0=(a0+a)&0xffffffff; b0=(b0+b)&0xffffffff; c0=(c0+c)&0xffffffff; d0=(d0+d)&0xffffffff
+    end
+    return string.pack("<I4I4I4I4", a0, b0, c0, d0)
+end
+t0 = os.clock()
+for i = 315, 319 do last = to_hex(md5_raw(string.char(i & 255) .. buf_rest)) end
+print(string.format("md5 %.0f %s", (os.clock() - t0) * 1e9 * (320 / 5), last))
+
 local key = "0123456789abcdef0123456789abcdef" .. string.rep("\0", 32)
 local msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
 local ipad_t, opad_t = {}, {}
@@ -2245,6 +3014,10 @@ for ($i = 0; $i < 320; $i++) {
     $last = hash("sha256", $buf);
 }
 echo "sha256 " . (hrtime(true) - $t0) . " " . $last . "\n";
+
+$t0 = hrtime(true);
+for ($i = 0; $i < 320; $i++) { $buf[0] = chr($i & 255); $last = md5($buf); }
+echo "md5 " . (hrtime(true) - $t0) . " " . $last . "\n";
 
 $key = "0123456789abcdef0123456789abcdef";
 $msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
@@ -2305,6 +3078,10 @@ last = ""
 320.times { |i| buf.setbyte(0, i & 255); last = Digest::SHA256.hexdigest(buf) }
 puts "sha256 #{now_ns - t0} #{last}"
 
+t0 = now_ns
+320.times { |i| buf.setbyte(0, i & 255); last = Digest::MD5.hexdigest(buf) }
+puts "md5 #{now_ns - t0} #{last}"
+
 key = "0123456789abcdef0123456789abcdef"
 msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
 t0 = now_ns
@@ -2345,42 +3122,55 @@ puts "path #{now_ns - t0} #{psum}"
 """
 
 # =============================================================================
-# 19. PYTHON 3 (hashlib, hmac, base64, bytes.hex/fromhex, random, time.monotonic_ns, posixpath)
+# 19. PYTHON 3 (C OpenSSL hashlib + hmac.digest + binascii + time.monotonic_ns + posixpath)
 # =============================================================================
 PYTHON_SRC = r"""
-import base64, hashlib, hmac, posixpath, random, time
+import binascii, hashlib, hmac, posixpath, random, time
 
 buf = bytearray(((i * 31 + 17) & 255) for i in range(32768))
 s32k = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-" * 512
-b64s = base64.b64encode(s32k)
-hexs = s32k.hex()
+b64s = binascii.b2a_base64(s32k, newline=False)
+hexs = binascii.hexlify(s32k)
 
+sha256 = hashlib.sha256
 t0 = time.monotonic_ns()
 last = ""
 for i in range(320):
     buf[0] = i & 255
-    last = hashlib.sha256(buf).hexdigest()
+    last = sha256(buf).hexdigest()
 print(f"sha256 {time.monotonic_ns() - t0} {last}")
+
+md5 = hashlib.md5
+t0 = time.monotonic_ns()
+for i in range(320):
+    buf[0] = i & 255
+    last = md5(buf).hexdigest()
+print(f"md5 {time.monotonic_ns() - t0} {last}")
 
 key = b"0123456789abcdef0123456789abcdef"
 msg = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
+hmac_digest = hmac.digest
 t0 = time.monotonic_ns()
 for _ in range(20000):
-    last = hmac.new(key, msg, hashlib.sha256).hexdigest()
+    last = hmac_digest(key, msg, "sha256").hex()
 print(f"hmac {time.monotonic_ns() - t0} {last}")
 
+b2a, a2b = binascii.b2a_base64, binascii.a2b_base64
 t0 = time.monotonic_ns()
-s1 = sum(len(base64.b64encode(s32k)) for _ in range(320))
+s1 = 0
+for _ in range(320): s1 += len(b2a(s32k, newline=False))
 print(f"b64_enc {time.monotonic_ns() - t0} {s1}")
 
 t0 = time.monotonic_ns()
-s2 = sum(len(base64.b64decode(b64s)) for _ in range(320))
+s2 = 0
+for _ in range(320): s2 += len(a2b(b64s))
 print(f"b64_dec {time.monotonic_ns() - t0} {s2}")
 
+hexl, unhexl = binascii.hexlify, binascii.unhexlify
 t0 = time.monotonic_ns()
 s3 = 0
 for _ in range(240):
-    s3 += len(s32k.hex()) + len(bytes.fromhex(hexs))
+    s3 += len(hexl(s32k)) + len(unhexl(hexs))
 print(f"hex_ed {time.monotonic_ns() - t0} {s3}")
 
 rng = random.Random(123456789)
@@ -2415,6 +3205,7 @@ PERL_SRC = r"""
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex hmac_sha256_hex);
+use Digest::MD5 qw(md5_hex);
 use MIME::Base64 qw(encode_base64 decode_base64);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use File::Basename qw(basename dirname);
@@ -2433,6 +3224,10 @@ for my $i (0..319) {
     $last = sha256_hex($buf);
 }
 print "sha256 " . (now_ns() - $t0) . " $last\n";
+
+$t0 = now_ns();
+for (my $i = 0; $i < 320; $i++) { substr($buf, 0, 1) = chr($i & 255); $last = md5_hex($buf); }
+print "md5 " . (now_ns() - $t0) . " $last\n";
 
 my $key = "0123456789abcdef0123456789abcdef";
 my $msg = "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd";
@@ -2485,6 +3280,7 @@ def parse_and_verify(lang, output):
     if missing:
         raise RuntimeError(f"[{lang}] Missing keys {missing}\nOutput:\n{output}")
     assert res["sha256"][1] == EXPECTED_SHA, f"[{lang}] sha256 mismatch: {res['sha256'][1]} != {EXPECTED_SHA}"
+    assert res["md5"][1] == EXPECTED_MD5, f"[{lang}] md5 mismatch: {res['md5'][1]} != {EXPECTED_MD5}"
     assert res["hmac"][1] == EXPECTED_HMAC, f"[{lang}] hmac mismatch: {res['hmac'][1]} != {EXPECTED_HMAC}"
     assert int(res["b64_enc"][1]) == EXPECTED_B64E_SUM, f"[{lang}] b64_enc mismatch: {res['b64_enc'][1]}"
     assert int(res["b64_dec"][1]) == EXPECTED_B64D_SUM, f"[{lang}] b64_dec mismatch: {res['b64_dec'][1]}"
@@ -2502,7 +3298,7 @@ def run_bench(name, cmd, runs=3, timeout=60):
         wt0 = _t.monotonic()
         while True:
             subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-            if _t.monotonic() - wt0 >= 0.40:
+            if _t.monotonic() - wt0 >= 0.60:
                 break
     samples = {k: [] for k in BENCH_KEYS}
     for r in range(runs):
@@ -2513,7 +3309,7 @@ def run_bench(name, cmd, runs=3, timeout=60):
         for k in BENCH_KEYS:
             samples[k].append(vals[k])
     med = {k: round(statistics.median(samples[k]), 3) for k in BENCH_KEYS}
-    print(f"[OK] {name:<22} | sha={med['sha256']:7.2f} hmac={med['hmac']:7.2f} b64e={med['b64_enc']:6.2f} b64d={med['b64_dec']:6.2f} hex={med['hex_ed']:6.2f} rand={med['rand']:7.2f} time={med['time']:7.2f} path={med['path']:7.2f} ms", flush=True)
+    print(f"[OK] {name:<22} | sha={med['sha256']:6.2f} md5={med['md5']:6.2f} hmac={med['hmac']:7.2f} b64e={med['b64_enc']:6.2f} b64d={med['b64_dec']:6.2f} hex={med['hex_ed']:6.2f} rand={med['rand']:7.2f} time={med['time']:7.2f} path={med['path']:7.2f} ms", flush=True)
     return med
 
 
@@ -2521,6 +3317,7 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="luma_stdlib20_"))
     print(f"Benchmark temp dir: {tmp}")
     print(f"Expected SHA-256:   {EXPECTED_SHA}")
+    print(f"Expected MD5:       {EXPECTED_MD5}")
     print(f"Expected HMAC:      {EXPECTED_HMAC}\n")
 
     results = {}
@@ -2561,9 +3358,9 @@ def main():
 
     # 7. Swift
     (tmp / "bench.swift").write_text(SWIFT_SRC)
-    r = subprocess.run([SWIFTC, "-O", "-whole-module-optimization", str(tmp / "bench.swift"), "-o", str(tmp / "bench_swift")], capture_output=True, text=True)
+    r = subprocess.run([SWIFTC, "-Ounchecked", "-whole-module-optimization", str(tmp / "bench.swift"), "-o", str(tmp / "bench_swift")], capture_output=True, text=True)
     if r.returncode == 0:
-        targets.append(("Swift 6.3 (-O)", [str(tmp / "bench_swift")], 3))
+        targets.append(("Swift 6.3 (-Ounchecked)", [str(tmp / "bench_swift")], 5))
     else:
         print(f"[WARN] Swift compile failed:\n{r.stderr[:800]}")
 
@@ -2574,9 +3371,9 @@ def main():
 
     # 9. Nim
     (tmp / "bench.nim").write_text(NIM_SRC)
-    r = subprocess.run([NIM, "c", "-d:release", "-d:danger", "--opt:speed", "--passC:-mcpu=native", "--hints:off", "--warnings:off", f"--nimcache:{tmp / 'nc'}", f"-o:{tmp / 'bench_nim'}", str(tmp / "bench.nim")], capture_output=True, text=True)
+    r = subprocess.run([NIM, "c", "-d:release", "-d:danger", "--opt:speed", "--passC:-mcpu=native", "--passC:-flto", "--passL:-flto", "--hints:off", "--warnings:off", f"--nimcache:{tmp / 'nc'}", f"-o:{tmp / 'bench_nim'}", str(tmp / "bench.nim")], capture_output=True, text=True)
     if r.returncode == 0:
-        targets.append(("Nim 2.4 (-d:danger)", [str(tmp / "bench_nim")], 3))
+        targets.append(("Nim 2.4 (-d:danger -flto)", [str(tmp / "bench_nim")], 5))
     else:
         print(f"[WARN] Nim compile failed:\n{r.stderr[:800]}")
 
@@ -2614,13 +3411,13 @@ def main():
     (tmp / "bench.lua").write_text(LUA_SRC)
     targets.append(("Lua 5.4", [LUA, str(tmp / "bench.lua")], 2))
 
-    # 17. PHP
+    # 17. PHP (with OPcache JIT!)
     (tmp / "bench.php").write_text(PHP_SRC)
-    targets.append(("PHP 8", [PHP, str(tmp / "bench.php")], 3))
+    targets.append(("PHP 8 (JIT)", [PHP, "-dopcache.enable_cli=1", "-dopcache.jit=tracing", "-dopcache.jit_buffer_size=64M", str(tmp / "bench.php")], 3))
 
-    # 18. Ruby
+    # 18. Ruby (with YJIT!)
     (tmp / "bench.rb").write_text(RUBY_SRC)
-    targets.append(("Ruby 4.0", [RUBY, str(tmp / "bench.rb")], 2))
+    targets.append(("Ruby 4.0 (YJIT)", [RUBY, "--yjit", str(tmp / "bench.rb")], 2))
 
     # 19. Python 3
     (tmp / "bench.py").write_text(PYTHON_SRC)
@@ -2653,16 +3450,16 @@ def main():
     print("\n" + "=" * 115)
     print(f"20-LANGUAGE NEW STDLIB MODULES RANKING ({len(langs)} languages verified)")
     print("=" * 115)
-    print(f"{'Rank':<5} {'Language':<22} {'AvgRk':>6} {'TotalMs':>9} | {'SHA256':>7} {'HMAC':>7} {'B64Enc':>7} {'B64Dec':>7} {'HexED':>7} {'Rand':>7} {'Time':>7} {'Path':>7}")
+    print(f"{'Rank':<5} {'Language':<22} {'AvgRk':>6} {'TotalMs':>9} | {'SHA256':>7} {'MD5':>7} {'HMAC':>7} {'B64Enc':>7} {'B64Dec':>7} {'HexED':>7} {'Rand':>7} {'Time':>7} {'Path':>7}")
     print("-" * 115)
     for pos, (avg_r, tot, l) in enumerate(summary, 1):
         r = results[l]
         rk = ranks[l]
-        print(f"#{pos:<4} {l:<22} {avg_r:6.2f} {tot:9.2f} | #{rk['sha256']:<2}{r['sha256']:4.1f} #{rk['hmac']:<2}{r['hmac']:4.1f} #{rk['b64_enc']:<2}{r['b64_enc']:4.1f} #{rk['b64_dec']:<2}{r['b64_dec']:4.1f} #{rk['hex_ed']:<2}{r['hex_ed']:4.1f} #{rk['rand']:<2}{r['rand']:4.1f} #{rk['time']:<2}{r['time']:4.1f} #{rk['path']:<2}{r['path']:4.1f}")
+        print(f"#{pos:<4} {l:<22} {avg_r:6.2f} {tot:9.2f} | #{rk['sha256']:<2}{r['sha256']:4.1f} #{rk['md5']:<2}{r['md5']:4.1f} #{rk['hmac']:<2}{r['hmac']:4.1f} #{rk['b64_enc']:<2}{r['b64_enc']:4.1f} #{rk['b64_dec']:<2}{r['b64_dec']:4.1f} #{rk['hex_ed']:<2}{r['hex_ed']:4.1f} #{rk['rand']:<2}{r['rand']:4.1f} #{rk['time']:<2}{r['time']:4.1f} #{rk['path']:<2}{r['path']:4.1f}")
 
     out_path = ROOT / "bench/bench_stdlib/results_stdlib_20langs.json"
     out_path.write_text(json.dumps({"results_ms": results, "ranks": ranks, "expected": {
-        "sha256": EXPECTED_SHA, "hmac": EXPECTED_HMAC,
+        "sha256": EXPECTED_SHA, "md5": EXPECTED_MD5, "hmac": EXPECTED_HMAC,
         "b64_enc": EXPECTED_B64E_SUM, "b64_dec": EXPECTED_B64D_SUM,
         "hex_ed": EXPECTED_HEX_SUM, "time": EXPECTED_TIME_OK, "path": EXPECTED_PATH_SUM
     }}, indent=2) + "\n")
