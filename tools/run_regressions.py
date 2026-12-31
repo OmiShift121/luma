@@ -136,7 +136,8 @@ def main():
         reader = Path(tmp) / ("stdin" + SUFFIX)
         subprocess.run([*build, source, "-o", reader], cwd=tmp, check=True,
                        stdout=subprocess.DEVNULL, timeout=30)
-        for data in (b"", b"\n", b"one\r\nlast", b"two\n", b"x" * 5000):
+        # Put the CR in the last byte of a 4 KiB refill and LF in the next.
+        for data in (b"", b"\n", b"one\r\nlast", b"two\n", b"x" * 5000, b"x" * 4095 + b"\r\nlast"):
             output = subprocess.check_output([*runner, reader], input=data, cwd=tmp, timeout=15)
             assert output.splitlines() == [*data.splitlines(), b"done"], output[:100]
         print("PASS stdin EOF and final partial lines")

@@ -2210,14 +2210,23 @@ fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null
 "$LUMA" build --target windows-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_win.exe" >/dev/null
-python3 - "$TMP/readline_mac_a64" <<'PYEOF' || RL_OK=0
+if [ "$RL_OK" -eq 1 ]; then
+    ok "fs.readLine() strips CRLF/LF and returns a final unterminated line on Linux"
+else
+    fail "fs.readLine() Linux runtime mismatch: x64=[$RL_X64] arm64=[${RL_A64:-not run}]"
+fi
+if python3 - "$TMP/readline_mac_a64" <<'PYEOF'
 # Both Darwin read error (carry set) and EOF (zero bytes) must
 # reach the same pending-line check, even when cross-compiling.
 from pathlib import Path
 import struct, sys
 
 data = Path(sys.argv[1]).read_bytes()
-read = data.index(struct.pack("<II", 0xd2800070, 0xd4001001))  # read, svc #0x80
+# XNU read (3) and read_nocancel (396) have the same carry/EOF contract.
+calls = {struct.pack("<II", 0xd2800010 | (n << 5), 0xd4001001) for n in (3, 396)}
+matches = [i for i in range(0, len(data) - 7, 4) if data[i:i + 8] in calls]
+assert len(matches) == 1, f"expected one Darwin ARM64 stdin read, found {matches}"
+read = matches[0]
 def target(offset, condition):
     word, = struct.unpack_from("<I", data, offset)
     assert word & 0xff00001f == 0x54000000 | condition
@@ -2225,13 +2234,15 @@ def target(offset, condition):
     return offset + 4 * ((imm ^ 0x40000) - 0x40000)
 
 error = target(read + 8, 2)   # b.hs
+assert struct.unpack_from("<I", data, read + 12)[0] == 0xf100041f  # cmp x0, #1
 eof = target(read + 16, 1)    # b.ne
-assert error == eof and eof > read, (read, error, eof)
+assert error == eof and read + 16 < eof < len(data), (read, error, eof)
+assert struct.unpack_from("<I", data, eof)[0] & 0xff00001f == 0xb5000014  # cbnz x20, finish
 PYEOF
-if [ "$RL_OK" -eq 1 ]; then
-    ok "fs.readLine() strips CRLF/LF and returns null at EOF on x86_64, qemu-aarch64, macOS, and Windows"
+then
+    ok "macOS ARM64 fs.readLine() branches to the pending-line check on error and EOF"
 else
-    fail "fs.readLine() mismatch: x64=[$RL_X64]"
+    fail "macOS ARM64 fs.readLine() error/EOF code generation"
 fi
 
 cat > "$TMP/vec_oob.lm" <<'EOF'
@@ -3312,10 +3323,11 @@ fi
 
 # v0.9 Concurrency ("sync": OS threads, Atomics, futex Mutex, bounded MPMC Channel)
 SYNC_OK=1
+SYNC_OUT="build failed"
+SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
 "$LUMA" build --release tests/sync/sync_conc.lm -o "$TMP/sync_conc" >/dev/null 2>&1 || SYNC_OK=0
 if [ "$SYNC_OK" -eq 1 ]; then
-    SYNC_OUT="$("$TMP/sync_conc" 2>&1)" || SYNC_OK=0
-    SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
+    SYNC_OUT="$(timeout -k 2s 30s "$TMP/sync_conc" 2>&1 | head -c 1024)" || SYNC_OK=0
     [ "$SYNC_OUT" = "$SYNC_EXP" ] || SYNC_OK=0
 fi
 # Freestanding linux-kernel must reject "sync" with E0501
@@ -3369,9 +3381,10 @@ fi
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     A64_SYNC_OK=1
+    A64_SYNC_OUT="build failed"
     "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
     if [ "$A64_SYNC_OK" -eq 1 ]; then
-        A64_SYNC_OUT="$(qemu-aarch64 "$TMP/sync_a64" 2>&1)" || A64_SYNC_OK=0
+        A64_SYNC_OUT="$(timeout -k 2s 30s qemu-aarch64 "$TMP/sync_a64" 2>&1 | head -c 1024)" || A64_SYNC_OK=0
         [ "$A64_SYNC_OUT" = "$SYNC_EXP" ] || A64_SYNC_OK=0
     fi
     if [ "$A64_SYNC_OK" -eq 1 ]; then
