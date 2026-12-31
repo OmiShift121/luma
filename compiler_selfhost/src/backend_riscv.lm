@@ -57,6 +57,17 @@ function rvLi(ir: i64[], mem: u8[], rd: i64, imm: i64) {
         rvAddi(ir, mem, rd << 5, imm);
         return;
     }
+    const sign = imm >> 31;
+    if (ir[ST_TARGET()] == TGT_RISCV64() && sign != 0 && sign != -1) {
+        // Peel a signed 12-bit ADDI operand, carrying its sign into the prefix.
+        let prefix = imm >> 12;
+        const low = imm & 4095;
+        if (low >= 2048) { prefix += 1; }
+        rvLi(ir, mem, rd, prefix);
+        rvI(ir, mem, (0x13 << 20) | (1 << 12) | (rd << 5) | rd, 12);         // slli rd, rd, 12
+        if (low != 0) { rvAddi(ir, mem, (rd << 5) | rd, low); }
+        return;
+    }
     // LUI sign-extends bit 31 on RV64. A rounded positive high part of
     // 0x80000000 needs ADDIW to recover the signed 32-bit result.
     const hi = (imm +% 0x800) & 0xFFFFF000;

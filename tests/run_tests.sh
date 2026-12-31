@@ -3269,6 +3269,11 @@ else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
 fi
 
+if python3 -B "$ROOT/tests/cli/selfhost_limits.py" "$TMP/dist/luma-linux-x86_64"; then
+    ok "Bootstrap compiler reports capacity errors without replacing output"
+else
+    fail "Self-hosted compiler limits or batch recovery"
+fi
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
 if python3 tools/run_examples.py --luma "$LUMA" >/dev/null 2>&1; then
     ok "All examples build and the runnable examples produce the expected output"

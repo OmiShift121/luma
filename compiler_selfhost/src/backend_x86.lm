@@ -21,6 +21,18 @@ import {
     emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
 } from "./common.lm";
 
+function x64PushInt(ir: i64[], mem: u8[], value: i64) {
+    const sign = value >> 31;
+    emit8(ir, mem, 0x48);
+    if (sign == 0 || sign == -1) {
+        emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, value);  // mov rax, sign-extended imm32
+    } else {
+        emit8(ir, mem, 0xB8);                                                  // movabs rax, imm64
+        emit32(ir, mem, value); emit32(ir, mem, (value >> 16) >> 16);
+    }
+    emit8(ir, mem, 0x50);
+}
+
 // --- x86_64 Helper Emitters (Linux, macOS, Windows x64) ---
 
 function x64CallHelper(ir: i64[], mem: u8[], hid: i64) {
@@ -424,8 +436,7 @@ export function codegenX64(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x85); emit32(ir, mem, dstOff);
             }
         } else if (op == OP_PUSH_INT()) {
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, a);
-            emit8(ir, mem, 0x50);
+            x64PushInt(ir, mem, a);
         } else if (op == OP_PUSH_STR()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);

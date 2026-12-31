@@ -1,11 +1,12 @@
 // compiler_selfhost/src/backend_arm.lm - Direct ARM64 (Linux, macOS, Windows ARM64) & ARM32 (Linux ARMv7-A) Backends
+import { hostDefaultTarget } from "./host_target.lm";
 import {
-    TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32,
+    TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32, isTarget64,
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_H_DIVMOD, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
-    ST_H_FS_RLINE, ST_H_NET_LSTN, ST_H_NET_SEND, ST_VSP,
-    ST_RO_TRAP, ST_RO_EMPTY,
+    ST_H_FS_RLINE, ST_H_NET_LSTN, ST_H_NET_SEND, ST_VSP, ST_ERR_CNT, compilerLimit,
+    ST_RO_TRAP, ST_RO_EMPTY, usesHelper,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE, VS_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_DIVMOD, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
@@ -34,10 +35,14 @@ function a64MovImm(ir: i64[], mem: u8[], rd: i64, val: i64) {
         emit32(ir, mem, 0x92800000 | ((inv & 65535) << 5) | rd);
         return;
     }
+    // A 32-bit compiler host traps on shifts by 32 or 48. Successive
+    // arithmetic shifts preserve the sign in the top halfwords there.
+    const upper = val >> 16;
+    const high = upper >> 16;
     const w0 = val & 65535;
-    const w1 = (val >> 16) & 65535;
-    const w2 = (val >> 32) & 65535;
-    const w3 = (val >> 48) & 65535;
+    const w1 = upper & 65535;
+    const w2 = high & 65535;
+    const w3 = (high >> 16) & 65535;
     emit32(ir, mem, 0xD2800000 | (w0 << 5) | rd);
     if (w1 != 0) { emit32(ir, mem, 0xF2A00000 | (w1 << 5) | rd); }
     if (w2 != 0) { emit32(ir, mem, 0xF2C00000 | (w2 << 5) | rd); }
@@ -52,6 +57,10 @@ function VK_STK(): i64 { return 3; }
 
 function vsPush(ir: i64[], kind: i64, val: i64) {
     const sp = ir[ST_VSP()];
+    if (VS_BASE() + sp * 2 + 1 >= ir.len()) {
+        compilerLimit(ir, "expression depth");
+        return;
+    }
     ir[VS_BASE() + sp * 2] = kind;
     ir[VS_BASE() + sp * 2 + 1] = val;
     ir[ST_VSP()] = sp + 1;
@@ -125,7 +134,7 @@ function vsMatAny(ir: i64[], mem: u8[], idx: i64, fallbackReg: i64): i64 {
 
 function a64BitmaskBits(k: i64): i64 {
     if (k <= 0) { return 0; }
-    if (((k + 1) & k) != 0) { return 0; }
+    if (((k +% 1) & k) != 0) { return 0; }
     let bits: i64 = 0;
     let t = k;
     while (t > 0 && bits < 63) {
@@ -238,9 +247,10 @@ function a64EmitMagicImm(ir: i64[], mem: u8[], rd: i64, d: i64): i64 {
 }
 
 function a64FoldConst(op: i64, a: i64, b: i64): i64 {
-    if (op == OP_ADD()) { return a + b; }
-    if (op == OP_SUB()) { return a - b; }
-    if (op == OP_MUL()) { return a * b; }
+    // Match the word arithmetic of the bootstrap's emitted instructions.
+    if (op == OP_ADD()) { return a +% b; }
+    if (op == OP_SUB()) { return a -% b; }
+    if (op == OP_MUL()) { return a *% b; }
     if (op == OP_AND()) { return a & b; }
     if (op == OP_OR())  { return a | b; }
     if (op == OP_XOR()) { return a ^ b; }
@@ -745,6 +755,7 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
 
 export function codegenA64(ir: i64[], mem: u8[]) {
     const tgt = ir[ST_TARGET()];
+    const host64 = isTarget64(hostDefaultTarget());
     ir[ST_CODE_LEN()] = 0;
     ir[ST_PATCH_CNT()] = 0;
 
@@ -780,6 +791,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
     ir[ST_VSP()] = 0;
 
     for (let i: i64 = 0; i < n; i = i + 1) {
+        if (ir[ST_ERR_CNT()] != 0) { return; }
         const p = IR_BASE() + i * 3;
         const op = ir[p + 0];
         const a  = ir[p + 1];
@@ -1005,8 +1017,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const sp = ir[ST_VSP()];
             const k0 = ir[VS_BASE() + (sp - 1) * 2];
             const v0 = ir[VS_BASE() + (sp - 1) * 2 + 1];
-            if (k0 == VK_IMM()) {
-                if (op == OP_NEG())         { ir[VS_BASE() + (sp - 1) * 2 + 1] = 0 - v0; }
+            if (k0 == VK_IMM() && (host64 || op != OP_NEG())) {
+                if (op == OP_NEG())         { ir[VS_BASE() + (sp - 1) * 2 + 1] = 0 -% v0; }
                 else if (op == OP_BITNOT()) { ir[VS_BASE() + (sp - 1) * 2 + 1] = -1 - v0; }
                 else if (op == OP_NOT())    { if (v0 == 0) { ir[VS_BASE() + (sp - 1) * 2 + 1] = 1; } else { ir[VS_BASE() + (sp - 1) * 2 + 1] = 0; } }
                 else if (op == OP_CAST() && a == 1) { ir[VS_BASE() + (sp - 1) * 2 + 1] = v0 & 255; }
@@ -1041,8 +1053,11 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const rk = ir[VS_BASE() + (sp - 1) * 2];
             const rv = ir[VS_BASE() + (sp - 1) * 2 + 1];
 
-            // Compile-time constant folding!
-            if (lk == VK_IMM() && rk == VK_IMM() && !((op == OP_DIV() || op == OP_MOD()) && rv == 0)) {
+            // A 32-bit compiler cannot represent all intermediate ARM64 values.
+            // Leave exceptional divisors and shift counts to the target as well.
+            if (host64 && lk == VK_IMM() && rk == VK_IMM() &&
+                !((op == OP_DIV() || op == OP_MOD()) && (rv == 0 || rv == -1)) &&
+                !((op == OP_SHL() || op == OP_SHR()) && (rv < 0 || rv >= 64))) {
                 ir[ST_VSP()] = sp - 2;
                 vsPush(ir, VK_IMM(), a64FoldConst(op, lv, rv));
                 prevOp = op;
