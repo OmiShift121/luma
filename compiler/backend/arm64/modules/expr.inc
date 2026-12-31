@@ -2042,6 +2042,34 @@ a64_emit_expr:
     jb .Lac_not_jr
     cmp ebx, BUILTIN_REGEX_SPLIT
     jbe .Lac_regex_op
+    cmp ebx, BUILTIN_NET_SHUTDOWN;    je .Lac_net_shutdown
+    cmp ebx, BUILTIN_OS_CPU_COUNT;    je .Lac_os_cpu_count
+    cmp ebx, BUILTIN_OS_PLATFORM;     je .Lac_os_platform
+    cmp ebx, BUILTIN_OS_ARCH;         je .Lac_os_arch
+    cmp ebx, BUILTIN_OS_KILL;         je .Lac_os_kill
+    cmp ebx, BUILTIN_OS_TEMP_DIR;     je .Lac_os_temp_dir
+    cmp ebx, BUILTIN_CRYPTO_SHA256;   je .Lac_se_1arg
+    cmp ebx, BUILTIN_CRYPTO_SHA256_B; je .Lac_se_buf_len
+    cmp ebx, BUILTIN_CRYPTO_HMAC256;  je .Lac_se_2arg
+    cmp ebx, BUILTIN_CRYPTO_RAND_B;   je .Lac_se_buf_len
+    cmp ebx, BUILTIN_ENC_B64_ENC;     je .Lac_se_1arg
+    cmp ebx, BUILTIN_ENC_B64_DEC;     je .Lac_se_1arg_opt
+    cmp ebx, BUILTIN_ENC_HEX_ENC;     je .Lac_se_1arg
+    cmp ebx, BUILTIN_ENC_HEX_DEC;     je .Lac_se_1arg_opt
+    cmp ebx, BUILTIN_TIME_NOW_NS;     je .Lac_time_now_ns
+    cmp ebx, BUILTIN_TIME_UNIX_MS;    je .Lac_se_0arg
+    cmp ebx, BUILTIN_TIME_UNIX_SEC;   je .Lac_se_0arg
+    cmp ebx, BUILTIN_TIME_SLEEP_US;   je .Lac_se_1arg
+    cmp ebx, BUILTIN_RAND_SEED;       je .Lac_se_1arg
+    cmp ebx, BUILTIN_RAND_U64;        je .Lac_se_0arg
+    cmp ebx, BUILTIN_RAND_I64;        je .Lac_se_0arg
+    cmp ebx, BUILTIN_RAND_RANGE;      je .Lac_se_2arg
+    cmp ebx, BUILTIN_RAND_F64;        je .Lac_se_0arg
+    cmp ebx, BUILTIN_RAND_SECURE_U64; je .Lac_se_0arg
+    cmp ebx, BUILTIN_PATH_JOIN;       je .Lac_se_2arg
+    cmp ebx, BUILTIN_PATH_BASENAME;   je .Lac_se_1arg
+    cmp ebx, BUILTIN_PATH_DIRNAME;    je .Lac_se_1arg
+    cmp ebx, BUILTIN_PATH_EXT;        je .Lac_se_1arg
 .Lac_not_jr:
 
     # User function call (native AAPCS64 d0..d6 for f64, zero-push direct args)

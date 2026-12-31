@@ -88,6 +88,8 @@ SEC_RELRO
     .quad .Lbi_net_tab, .Lbi_fs_tab, .Lbi_os_tab
     .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
     .quad .Lbi_json_tab, .Lbi_regex_tab
+    .quad .Lbi_crypto_tab, .Lbi_encoding_tab, .Lbi_time_tab
+    .quad .Lbi_rand_tab, .Lbi_path_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
     .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
@@ -120,6 +122,7 @@ SEC_RELRO
     .quad .Lbi_net_epd;      .long BUILTIN_NET_EPOLL_DEL,    0
     .quad .Lbi_net_epw;      .long BUILTIN_NET_EPOLL_WAIT,   0
     .quad .Lbi_net_pip4;     .long BUILTIN_NET_PEER_IPV4,    0
+    .quad .Lbi_net_shut;     .long BUILTIN_NET_SHUTDOWN,     0
     .quad 0, 0
 .Lbi_sync_tab:
     .quad .Lbi_sync_sp;      .long BUILTIN_SYNC_SPAWN,       0
@@ -181,6 +184,11 @@ SEC_RELRO
     .quad .Lbi_os_sr;        .long BUILTIN_OS_STR_REWIND,  0
     .quad .Lbi_os_sa;        .long BUILTIN_OS_STR_ALLOC,   0
     .quad .Lbi_os_ps;        .long BUILTIN_OS_PTR_TO_STR,  0
+    .quad .Lbi_os_cpu;       .long BUILTIN_OS_CPU_COUNT,   0
+    .quad .Lbi_os_plat;      .long BUILTIN_OS_PLATFORM,    0
+    .quad .Lbi_os_arch;      .long BUILTIN_OS_ARCH,        0
+    .quad .Lbi_os_kill;      .long BUILTIN_OS_KILL,        0
+    .quad .Lbi_os_tmp;       .long BUILTIN_OS_TEMP_DIR,    0
     .quad 0, 0
 .Lbi_sqrt:  .asciz "sqrt"
 .Lbi_abs:   .asciz "abs"
@@ -284,6 +292,66 @@ SEC_RELRO
     .quad .Lbi_r_repla; .long BUILTIN_REGEX_REPLACE_ALL,  0
     .quad .Lbi_r_split; .long BUILTIN_REGEX_SPLIT,        0
     .quad 0, 0
+.Lbi_crypto_tab:
+    .quad .Lbi_c_sha;   .long BUILTIN_CRYPTO_SHA256,      0
+    .quad .Lbi_c_shab;  .long BUILTIN_CRYPTO_SHA256_B,    0
+    .quad .Lbi_c_hmac;  .long BUILTIN_CRYPTO_HMAC256,     0
+    .quad .Lbi_c_randb; .long BUILTIN_CRYPTO_RAND_B,      0
+    .quad 0, 0
+.Lbi_encoding_tab:
+    .quad .Lbi_e_b64e;  .long BUILTIN_ENC_B64_ENC,        0
+    .quad .Lbi_e_b64d;  .long BUILTIN_ENC_B64_DEC,        0
+    .quad .Lbi_e_hexe;  .long BUILTIN_ENC_HEX_ENC,        0
+    .quad .Lbi_e_hexd;  .long BUILTIN_ENC_HEX_DEC,        0
+    .quad 0, 0
+.Lbi_time_tab:
+    .quad .Lbi_t_ns;    .long BUILTIN_TIME_NOW_NS,        0
+    .quad .Lbi_t_ums;   .long BUILTIN_TIME_UNIX_MS,       0
+    .quad .Lbi_t_usec;  .long BUILTIN_TIME_UNIX_SEC,      0
+    .quad .Lbi_t_slpu;  .long BUILTIN_TIME_SLEEP_US,      0
+    .quad 0, 0
+.Lbi_rand_tab:
+    .quad .Lbi_rn_seed; .long BUILTIN_RAND_SEED,          0
+    .quad .Lbi_rn_u64;  .long BUILTIN_RAND_U64,           0
+    .quad .Lbi_rn_i64;  .long BUILTIN_RAND_I64,           0
+    .quad .Lbi_rn_rng;  .long BUILTIN_RAND_RANGE,         0
+    .quad .Lbi_rn_f64;  .long BUILTIN_RAND_F64,           0
+    .quad .Lbi_rn_sec;  .long BUILTIN_RAND_SECURE_U64,    0
+    .quad 0, 0
+.Lbi_path_tab:
+    .quad .Lbi_p_join;  .long BUILTIN_PATH_JOIN,          0
+    .quad .Lbi_p_base;  .long BUILTIN_PATH_BASENAME,      0
+    .quad .Lbi_p_dir;   .long BUILTIN_PATH_DIRNAME,       0
+    .quad .Lbi_p_ext;   .long BUILTIN_PATH_EXT,           0
+    .quad 0, 0
+.Lbi_net_shut: .asciz "shutdown"
+.Lbi_os_cpu:   .asciz "cpuCount"
+.Lbi_os_plat:  .asciz "platform"
+.Lbi_os_arch:  .asciz "arch"
+.Lbi_os_kill:  .asciz "kill"
+.Lbi_os_tmp:   .asciz "tempDir"
+.Lbi_c_sha:    .asciz "sha256"
+.Lbi_c_shab:   .asciz "sha256Bytes"
+.Lbi_c_hmac:   .asciz "hmacSha256"
+.Lbi_c_randb:  .asciz "randomBytes"
+.Lbi_e_b64e:   .asciz "base64Encode"
+.Lbi_e_b64d:   .asciz "base64Decode"
+.Lbi_e_hexe:   .asciz "hexEncode"
+.Lbi_e_hexd:   .asciz "hexDecode"
+.Lbi_t_ns:     .asciz "nowNs"
+.Lbi_t_ums:    .asciz "unixMs"
+.Lbi_t_usec:   .asciz "unixSec"
+.Lbi_t_slpu:   .asciz "sleepUs"
+.Lbi_rn_seed:  .asciz "seed"
+.Lbi_rn_u64:   .asciz "u64"
+.Lbi_rn_i64:   .asciz "i64"
+.Lbi_rn_rng:   .asciz "range"
+.Lbi_rn_f64:   .asciz "f64"
+.Lbi_rn_sec:   .asciz "secureU64"
+.Lbi_p_join:   .asciz "join"
+.Lbi_p_base:   .asciz "basename"
+.Lbi_p_dir:    .asciz "dirname"
+.Lbi_p_ext:    .asciz "ext"
 .Lbi_j_val:   .asciz "validate"
 .Lbi_j_has:   .asciz "has"
 .Lbi_j_gstr:  .asciz "getStr"

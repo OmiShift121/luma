@@ -2598,3 +2598,12 @@ SEC_RODATA
 .Lx64_regex_blob:
 .include "compiler/backend/x86_64/regex_blob.inc"
 .Lx64_regex_blob_end:
+.p2align 3
+.Lx64_stdlib_ext_blob:
+.include "compiler/backend/x86_64/stdlib_ext_blob.inc"
+.Lx64_stdlib_ext_blob_end:
+.Lx64_s_darwin:  .asciz "darwin"
+.Lx64_s_linux:   .asciz "linux"
+.Lx64_s_windows: .asciz "windows"
+.Lx64_s_x86_64:  .asciz "x86_64"
+.Lx64_s_tmp:     .asciz "/tmp"

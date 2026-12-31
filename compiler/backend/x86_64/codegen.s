@@ -173,6 +173,7 @@ SEC_TEXT
 .include "compiler/backend/x86_64/modules/builtins_uefi.inc"
 .include "compiler/backend/x86_64/modules/builtins_fs_math_json_os.inc"
 .include "compiler/backend/x86_64/modules/builtins_net_epoll_sync.inc"
+.include "compiler/backend/x86_64/modules/builtins_stdlib_ext.inc"
 .include "compiler/backend/x86_64/modules/rt_core_uefi_win.inc"
 .include "compiler/backend/x86_64/modules/rt_fs_os.inc"
 .include "compiler/backend/x86_64/modules/rt_str_net_epoll.inc"

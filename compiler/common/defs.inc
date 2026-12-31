@@ -136,6 +136,11 @@
 .equ MOD_BUILTIN_SYNC,      0x7FFF0006
 .equ MOD_BUILTIN_JSON,      0x7FFF0007
 .equ MOD_BUILTIN_REGEX,     0x7FFF0008
+.equ MOD_BUILTIN_CRYPTO,    0x7FFF0009
+.equ MOD_BUILTIN_ENCODING,  0x7FFF000A
+.equ MOD_BUILTIN_TIME,      0x7FFF000B
+.equ MOD_BUILTIN_RAND,      0x7FFF000C
+.equ MOD_BUILTIN_PATH,      0x7FFF000D
 .equ MOD_SHIFT,             6
 .equ MOD_OFF_DISP,          0    # path as shown in messages
 .equ MOD_OFF_KEY,           8    # normalized path, imports inside the file resolve against it
@@ -688,6 +693,7 @@
 .equ HELPER_STR_EXT,        93
 .equ HELPER_VEC_SORT,       94
 .equ HELPER_SUM_PREFIX,     95
+.equ HELPER_STDLIB_EXT,     96
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -721,6 +727,7 @@
 .equ HBIT2_STR_EXT,         1073741824
 .equ HBIT2_VEC_SORT,        2147483648
 .equ SUM_PREFIX_BIT,        32             # bit index in g_used_helpers2 for bt/bts
+.equ STDLIB_EXT_BIT,        33             # bit index in g_used_helpers2 for bt/bts
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -1028,3 +1035,31 @@
 .equ BUILTIN_FS_READ,          0x100E2
 .equ BUILTIN_FS_WRITE,         0x100E3
 .equ BUILTIN_FS_CLOSE,         0x100E4
+.equ BUILTIN_NET_SHUTDOWN,     0x100EA
+.equ BUILTIN_OS_CPU_COUNT,     0x100EB
+.equ BUILTIN_OS_PLATFORM,      0x100EC
+.equ BUILTIN_OS_ARCH,          0x100ED
+.equ BUILTIN_OS_KILL,          0x100EE
+.equ BUILTIN_OS_TEMP_DIR,      0x100EF
+.equ BUILTIN_CRYPTO_SHA256,    0x100F0
+.equ BUILTIN_CRYPTO_SHA256_B,  0x100F1
+.equ BUILTIN_CRYPTO_HMAC256,   0x100F2
+.equ BUILTIN_CRYPTO_RAND_B,    0x100F3
+.equ BUILTIN_ENC_B64_ENC,      0x100F4
+.equ BUILTIN_ENC_B64_DEC,      0x100F5
+.equ BUILTIN_ENC_HEX_ENC,      0x100F6
+.equ BUILTIN_ENC_HEX_DEC,      0x100F7
+.equ BUILTIN_TIME_NOW_NS,      0x100F8
+.equ BUILTIN_TIME_UNIX_MS,     0x100F9
+.equ BUILTIN_TIME_UNIX_SEC,    0x100FA
+.equ BUILTIN_TIME_SLEEP_US,    0x100FB
+.equ BUILTIN_RAND_SEED,        0x100FC
+.equ BUILTIN_RAND_U64,         0x100FD
+.equ BUILTIN_RAND_I64,         0x100FE
+.equ BUILTIN_RAND_RANGE,       0x100FF
+.equ BUILTIN_RAND_F64,         0x10100
+.equ BUILTIN_RAND_SECURE_U64,  0x10101
+.equ BUILTIN_PATH_JOIN,        0x10102
+.equ BUILTIN_PATH_BASENAME,    0x10103
+.equ BUILTIN_PATH_DIRNAME,     0x10104
+.equ BUILTIN_PATH_EXT,         0x10105

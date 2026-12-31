@@ -794,6 +794,10 @@ a64_try_shifted_ireg:
     jnz .Las_while_unrot
 
     # Rotated loop: 1 branch per iteration (`b .Lcond; .Lbody: body; .Lcond: cmp; b.true .Lbody`)
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov rsi, qword ptr [r12 + NODE_OFF_B]
+    call a64_hoist_rand_enter
+    push rax                                # save hoisted_rand flag on stack!
     call a64_emit_b_ph
     mov r14, rax                            # entry b -> .Lcond
     mov rbx, qword ptr [rip + g_code_len]   # .Lbody
@@ -801,15 +805,15 @@ a64_try_shifted_ireg:
     call a64_emit_block
     mov r13, qword ptr [rip + g_code_len]   # .Lcond (continue target!)
     mov edi, r14d; mov rsi, r13; call a64_patch_b26
-    mov qword ptr [rsp + 64], 0
+    mov qword ptr [rsp + 72], 0
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    mov rsi, rsp
-    lea rdx, [rsp + 64]
+    lea rsi, [rsp + 8]
+    lea rdx, [rsp + 72]
     call a64_emit_branch_false
     # If single branch at end of condition, invert it to branch directly back to .Lbody!
-    cmp qword ptr [rsp + 64], 1
+    cmp qword ptr [rsp + 72], 1
     jne .Las_while_rot_multi
-    mov eax, dword ptr [rsp]
+    mov eax, dword ptr [rsp + 8]
     lea rcx, [rax + 4]
     cmp rcx, qword ptr [rip + g_code_len]
     jne .Las_while_rot_multi
@@ -836,13 +840,17 @@ a64_try_shifted_ireg:
     mov edi, eax; mov esi, ebx; call a64_patch_b26
     mov r15, qword ptr [rip + g_code_len]
     xor ebx, ebx
-11: cmp rbx, qword ptr [rsp + 64]; jae .Las_while_rot_done
-    mov edi, dword ptr [rsp + rbx * 4]; mov rsi, r15; call a64_patch_b19
+11: cmp rbx, qword ptr [rsp + 72]; jae .Las_while_rot_done
+    mov edi, dword ptr [rsp + 8 + rbx * 4]; mov rsi, r15; call a64_patch_b19
     inc rbx; jmp 11b
 .Las_while_rot_end:
     mov r15, qword ptr [rip + g_code_len]
 .Las_while_rot_done:
-    add rsp, 72
+    pop rax
+    test eax, eax; jz 12f
+    call a64_hoist_rand_exit
+    mov r15, qword ptr [rip + g_code_len]
+12: add rsp, 72
     mov rdi, r13
     lea rsi, [rip + a64_cnt_offs]
     lea rdx, [rip + a64_cnt_depths]

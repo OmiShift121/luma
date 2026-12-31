@@ -2136,8 +2136,11 @@
     jz 48f
     call a64_emit_json_op
 48: test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
-    jz 5f
+    jz 49f
     call a64_emit_regex_op
+49: bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jnc 5f
+    call a64_emit_stdlib_ext
 5:  pop r15
     pop r14
     pop r13

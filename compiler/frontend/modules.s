@@ -348,6 +348,36 @@ mod_import:
     lea rdx, [rip + .Lmd_regex2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_regex3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_regex
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_crypto1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_crypto
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_crypto2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_crypto
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_crypto3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_crypto
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_enc1];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_enc
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_enc2];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_enc
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_enc3];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_enc
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_time1];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_time
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_time2];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_time
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_time3];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_time
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_rand1];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_rand
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_rand2];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_rand
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_rand3];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_rand
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_path1];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_path
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_path2];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_path
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_path3];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_path
     # Bare "json" / "regex": honor explicit [dependencies] in luma.toml before falling back to builtin
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_json
@@ -437,6 +467,26 @@ mod_import:
 .Lmi_is_regex:
     add rsp, 24
     mov eax, MOD_BUILTIN_REGEX
+    jmp .Lmi_ret
+.Lmi_is_crypto:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_CRYPTO
+    jmp .Lmi_ret
+.Lmi_is_enc:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_ENCODING
+    jmp .Lmi_ret
+.Lmi_is_time:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_TIME
+    jmp .Lmi_ret
+.Lmi_is_rand:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_RAND
+    jmp .Lmi_ret
+.Lmi_is_path:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_PATH
     jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
@@ -687,3 +737,18 @@ SEC_RODATA
 .Lmd_regex1:    .asciz "regex"
 .Lmd_regex2:    .asciz "std/regex"
 .Lmd_regex3:    .asciz "luma/regex"
+.Lmd_crypto1:   .asciz "crypto"
+.Lmd_crypto2:   .asciz "std/crypto"
+.Lmd_crypto3:   .asciz "luma/crypto"
+.Lmd_enc1:      .asciz "encoding"
+.Lmd_enc2:      .asciz "std/encoding"
+.Lmd_enc3:      .asciz "luma/encoding"
+.Lmd_time1:     .asciz "time"
+.Lmd_time2:     .asciz "std/time"
+.Lmd_time3:     .asciz "luma/time"
+.Lmd_rand1:     .asciz "rand"
+.Lmd_rand2:     .asciz "std/rand"
+.Lmd_rand3:     .asciz "luma/rand"
+.Lmd_path1:     .asciz "path"
+.Lmd_path2:     .asciz "std/path"
+.Lmd_path3:     .asciz "luma/path"

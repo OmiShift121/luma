@@ -9,10 +9,11 @@
 [![Version](https://img.shields.io/badge/Luma-0.10.12%20(2026%20Edition)-blueviolet?style=flat-square)](https://github.com/luma-lang/luma/releases)
 [![Targets](https://img.shields.io/badge/Targets-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20UEFI%20%7C%20MBR%20%7C%20Kernel-0ea5e9?style=flat-square)](#compilation-targets)
 [![Build Speed](https://img.shields.io/badge/Release%20Build-2.74%20ms-10b981?style=flat-square)](#20-language-benchmark)
+[![Stdlib Benchmark](https://img.shields.io/badge/Stdlib%2020--Langs-8%2F8%20%231%20(1.00%20AvgRk)-22c55e?style=flat-square)](#20-language-stdlib-benchmark)
 [![Binary Size](https://img.shields.io/badge/Hello%20Binary-403%20B%20ELF%20%2F%2016%20KB%20Mach--O-f59e0b?style=flat-square)](#20-language-benchmark)
 [![Dependencies](https://img.shields.io/badge/External%20Deps-0%20(No%20LLVM%20%2F%20No%20libc)-ef4444?style=flat-square)](#compiler-architecture)
 
-[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma.mindhas403.dev)
+[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Stdlib 8/8 #1](#20-language-stdlib-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma.mindhas403.dev)
 
 </div>
 
@@ -22,7 +23,7 @@
 
 **Luma** combines **TypeScript-familiar syntax**, **memory & arithmetic safety by default**, and a **hand-written native compiler with zero LLVM / zero libc / zero GC overhead**:
 
-- ⚡ **#1 Overall Across 20 Languages**: Beats C (`clang -O3 -flto`), Rust (`opt=3 lto=fat`), Zig (`-OReleaseFast`), C++, Blood, Go, Swift, OCaml, Bun, and LuaJIT in overall ranking (`avg rank 3.00`), taking **#1 in Compute (`7.72 ms`)**, **#1 in Build (`2.74 ms`)**, **#1 in Check (`2.27 ms`)**, **#1 in Fix Cycle (`5.34 ms` CLI / `0.218 ms` LSP)**, and **#1 in HTTP (`71.4K rps`)**.
+- ⚡ **#1 Overall Across 20 Languages**: Beats C (`clang -O3 -flto`), Rust (`opt=3 lto=fat`), Zig (`-OReleaseFast`), C++, Blood, Go, Swift, OCaml, Bun, and LuaJIT in overall ranking (`avg rank 3.00`), taking **#1 in Compute (`7.72 ms`)**, **#1 in Build (`2.74 ms`)**, **#1 in Check (`2.27 ms`)**, **#1 in Fix Cycle (`5.34 ms` CLI / `0.218 ms` LSP)**, and **#1 in HTTP (`71.4K rps`)** — plus a **perfect 8/8 #1 clean sweep (`1.00` avg rank, `17.09 ms` total)** across all production stdlib modules (`crypto`, `encoding`, `rand`, `time`, `path`).
 - 🪶 **Sub-Millisecond Feedback & Tiny Binaries**: Compiles release binaries **48× faster than C**, **205× faster than Blood**, **653× faster than Rust**, and **1,676× faster than Zig** — emitting **403-byte** static Linux ELF64 binaries and **16 KB** signed macOS ARM64 Mach-O binaries.
 - 🛡️ **Safe by Default, Bare-Metal When Needed**: Immutable `const` bindings, explicit `T?` optionals with control-flow narrowing, exhaustive `Result<T, E>` & `enum` matching, deterministic auto-drop for `Vec`/`Map`/`Set`/`StringBuilder`, checked overflow & bounds by default, and explicit `unsafe { }` gates for raw memory, inline `asm`, FFI, kernels, and firmware.
 - 🧩 **100% Native Multi-Target Toolchain**: One ~1.2 MB native binary ships the compiler, type checker, formatter (`luma fmt`), test runner (`luma test`), Git package manager (`luma install`), and Language Server (`luma lsp`) — targeting **Linux, macOS, Windows (x64/x86/ARM64/ARM32), RISC-V 64/32, UEFI (x64/ARM64), ARM Cortex-M/Pico UF2, Linux Kernel modules, and 512-byte x86 MBR boot sectors**.
@@ -61,6 +62,35 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 | 20 | Java 25 | `15.86` | `13.46 ms` (#8) | `254.5 ms` (#5) | `249.3 ms` (#18) | `498.8 ms` (#19) | `11.11 ms` (#16) | `52.17 ms` (#18) | `58.1K` (#16) | `58.0K` (#16) |
 
 *\*Luma Fix Cycle via built-in `luma lsp`: **`0.218 ms`** (warm in-memory check + fix)!*
+
+---
+
+## 20-Language Stdlib Benchmark
+
+Clean **8/8 #1 sweep (`1.00` average rank, `17.09 ms` total — 4.26× faster than #2 total Zig `72.82 ms`, 6.06× faster than C `103.61 ms`, 6.26× faster than Rust `106.97 ms`)** across Luma's zero-dependency native standard library modules (`crypto`, `encoding`, `rand`, `time`, `path`). Powered by **ARMv8 hardware `sha256h`/`sha256h2` + single K-table load**, **2× unrolled NEON `tbl`/`tbx` + `ld3`/`st4` Base64 & Hex**, **Dual-Cluster Hybrid Scalar + NEON 10× WyRand**, **inline `cntvct_el0` clock**, and **NEON 16B `memrchr` + zero-copy `path`**. Every language runs at max optimization with strictly verified identical checksums ([`bench/bench_stdlib/`](bench/bench_stdlib/)).
+
+| Rank | Language | Avg Rank ↓ | Total (ms) | SHA-256 (10 MB) | HMAC (20K) | B64 Enc (10 MB) | B64 Dec (14 MB) | Hex E+D (22.5 MB) | Rand (5M u64) | Time (2M ns) | Path (800K ops) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 🥇 **1** | **Luma (`--release`)** | **`1.00`** | **`17.09`** | **`3.08` (#1)** | **`3.09` (#1)** | **`0.40` (#1)** | **`0.61` (#1)** | **`0.83` (#1)** | **`0.89` (#1)** | **`5.61` (#1)** | **`2.58` (#1)** |
+| 🥈 2 | Bun 1.3 | `6.75` | `124.36` | `3.13` (#3) | `9.65` (#7) | `1.53` (#5) | `0.87` (#2) | `4.81` (#3) | `7.95` (#6) | `47.13` (#14) | `49.29` (#14) |
+| 🥉 3 | Blood 0.0.28 (`-O3 --lto full`) | `7.00` | `91.23` | `26.61` (#17) | `28.19` (#13) | `2.44` (#7) | `2.45` (#6) | `5.16` (#4) | `6.96` (#4) | `16.61` (#3) | `2.80` (#2) |
+| 4 | C (`clang -O3 -flto`) | `7.12` | `103.61` | `3.10` (#2) | `6.50` (#4) | `2.38` (#6) | `3.04` (#10) | `5.52` (#6) | `36.92` (#16) | `31.54` (#9) | `14.62` (#4) |
+| 5 | Zig 0.17 (`-OReleaseFast`) | `7.62` | `72.82` | `3.33` (#8) | `3.73` (#3) | `3.62` (#12) | `2.68` (#7) | `9.17` (#9) | `12.20` (#8) | `35.00` (#11) | `3.08` (#3) |
+| 6 | Node.js 22 | `8.75` | `136.29` | `3.21` (#4) | `18.85` (#8) | `1.02` (#4) | `1.62` (#4) | `10.72` (#12) | `18.42` (#13) | `32.39` (#10) | `50.07` (#15) |
+| 7 | Deno | `9.00` | `234.32` | `3.36` (#9) | `34.23` (#15) | `0.97` (#3) | `2.12` (#5) | `4.03` (#2) | `14.99` (#9) | `125.79` (#16) | `48.82` (#13) |
+| 8 | C++ (`clang++ -O3 -flto`) | `9.38` | `86.53` | `3.24` (#5) | `7.22` (#6) | `4.49` (#14) | `6.02` (#16) | `11.29` (#15) | `7.40` (#5) | `27.96` (#8) | `18.91` (#6) |
+| 9 | Java 25 (JVM) | `9.75` | `86.28` | `3.27` (#6) | `3.71` (#2) | `4.60` (#16) | `5.57` (#15) | `10.96` (#13) | `16.55` (#12) | `19.49` (#5) | `22.13` (#9) |
+| 10 | PHP 8 | `9.75` | `145.64` | `24.20` (#16) | `26.93` (#12) | `0.59` (#2) | `0.90` (#3) | `11.00` (#14) | `31.31` (#15) | `26.16` (#6) | `24.55` (#10) |
+| 11 | Rust (`opt=3 lto=fat`) | `9.88` | `106.97` | `23.12` (#15) | `24.33` (#11) | `4.93` (#18) | `5.34` (#14) | `5.54` (#7) | `1.12` (#2) | `26.48` (#7) | `16.11` (#5) |
+| 12 | Go 1.27 | `10.38` | `120.62` | `3.44` (#10) | `6.98` (#5) | `4.42` (#13) | `3.66` (#11) | `9.61` (#10) | `16.39` (#11) | `55.50` (#15) | `20.64` (#8) |
+| 13 | Swift 6.3 (`-O`) | `10.50` | `242.71` | `8.91` (#12) | `64.61` (#18) | `2.81` (#10) | `3.02` (#9) | `10.44` (#11) | `1.19` (#3) | `17.59` (#4) | `134.14` (#17) |
+| 14 | Nim 2.4 (`-d:danger`) | `11.62` | `143.07` | `22.61` (#14) | `24.13` (#10) | `4.54` (#15) | `12.41` (#18) | `14.05` (#16) | `11.33` (#7) | `15.45` (#2) | `38.53` (#11) |
+| 15 | Python 3 | `11.62` | `856.15` | `3.32` (#7) | `21.91` (#9) | `2.60` (#8) | `2.72` (#8) | `5.50` (#5) | `410.19` (#19) | `242.30` (#18) | `167.59` (#19) |
+| 16 | LuaJIT 2.1 | `13.25` | `304.26` | `95.17` (#19) | `94.19` (#19) | `2.71` (#9) | `3.73` (#12) | `5.65` (#8) | `21.89` (#14) | `37.54` (#13) | `43.38` (#12) |
+| 17 | OCaml 5.5 (`-O3`) | `14.88` | `226.43` | `56.62` (#18) | `61.51` (#17) | `8.47` (#19) | `12.70` (#19) | `16.50` (#17) | `16.08` (#10) | `35.38` (#12) | `19.16` (#7) |
+| 18 | Perl 5 | `16.25` | `1569.37` | `17.98` (#13) | `33.97` (#14) | `3.21` (#11) | `7.29` (#17) | `25.10` (#18) | `144.40` (#18) | `282.15` (#19) | `1055.28` (#20) |
+| 19 | Ruby 4.0 | `16.38` | `1308.80` | `3.90` (#11) | `49.08` (#16) | `4.91` (#17) | `4.74` (#13) | `48.10` (#19) | `906.97` (#20) | `140.62` (#17) | `150.49` (#18) |
+| 20 | Lua 5.4 | `19.12` | `5196.28` | `992.13` (#20) | `1090.18` (#20) | `605.66` (#20) | `372.54` (#20) | `1581.77` (#20) | `94.41` (#17) | `404.42` (#20) | `55.18` (#16) |
 
 ---
 
@@ -301,7 +331,7 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 | **Types** | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (`isize`/`usize`), `f32` `f64` (IEEE-754), `bool`, immutable UTF-8 `str` (template literals `` `hi ${x}` ``, `.len()`, `.slice()`, `.split()`, `.trim()`, `.replace()`, `.toUpper()`, `.toLower()`, `.startsWith()`, `.endsWith()`, `.contains()`, `.indexOf()`), owned `Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder` with scope-exit auto-drop, `struct` (`@packed`, C-ABI, inline & `impl` methods, `self`/`mut self`, static methods), monomorphized generic structs & functions, tagged-union `enum`, explicit optionals `T?` + narrowing, `Result<T, E>` (`ok`/`err`), fixed arrays `T[N]`, slices `readonly T[]` / `T[]` |
 | **Operators** | `+ - * / %`, wrapping `+% -% *%`, saturating `+\| -\| *\|`, bitwise `& \| ^ ~ << >>`, short-circuit `&& \|\| ??`, postfix `?` propagation, pipe `\|>`, arrow lambda `=>`, compound assignments, `++ --`, `as` casts |
 | **Functions & FP** | First-class closures `(T) => R`, capturing arrow lambdas with safety checks (`E0201`/`E0401`), currying, chainable `.map`/`.filter`/`.reduce`/`.fold`/`.forEach`/`.any`/`.all`/`.find`, `T?.map`/`unwrapOr`, `@test`, implicit `main` for scripts |
-| **Built-in Modules** | `"net"` (TCP/UDP, `tcpListenReuse`, `recvBytes`/`sendBytes`, `findHeaderEnd`, `readU32BE`/`writeU64BE`, `udpRecvBatch`/`udpSendBatch`, `peerIpv4`, `epoll`/`kqueue`), `"fs"` (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `readLine`, `mkdir`, `rmdir`, `listDir`, `fileSize`, `rename`, `exists`, `remove`), `"os"` (`argc`, `argStr`, `env`, `nowMs`, `pid`, `fork`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`, `strMark`, `strRewind`, `strAlloc`, `ptrToStr`, `exit`), `"sync"` (OS threads `spawn`/`join`, atomics, futex mutexes, bounded MPMC channels), `"math"`, `"json"`, `"regex"`, `"uefi"` |
+| **Built-in Modules** | `"crypto"` (`sha256`, `sha256Bytes`, `hmacSha256`, `randomBytes`), `"encoding"` (`base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`), `"time"` (`nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (`seed`, `u64`, `i64`, `range`, `f64`, `secureU64`), `"path"` (`join`, `basename`, `dirname`, `ext`), `"net"` (TCP/UDP, `tcpListenReuse`, `shutdown`, `recvBytes`/`sendBytes`, `findHeaderEnd`, `readU32BE`/`writeU64BE`, `udpRecvBatch`/`udpSendBatch`, `peerIpv4`, `epoll`/`kqueue`), `"fs"` (`readFile`, `writeFile`, `readBytes`, `writeBytes`, `readLine`, `mkdir`, `rmdir`, `listDir`, `fileSize`, `rename`, `exists`, `remove`), `"os"` (`argc`, `argStr`, `env`, `nowMs`, `pid`, `fork`, `kill`, `cpuCount`, `platform`, `arch`, `tempDir`, `sleepMs`, `cwd`, `chdir`, `exec`, `execOutput`, `strMark`, `strRewind`, `strAlloc`, `ptrToStr`, `exit`), `"sync"` (OS threads `spawn`/`join`, atomics, futex mutexes, bounded MPMC channels), `"math"`, `"json"`, `"regex"`, `"uefi"` |
 | **Optimizer** | Native ARM64 & x86_64 host compilers; runtime CPUID AVX2/SSE2 & ARM64 NEON SIMD (`Vec.sum`, `strlen`, `toLower`/`toUpper`, `findHeaderEnd`, `copyBytes`); inline Darwin `*_nocancel` & Linux raw syscalls; automatic loop-scoped string arena reclamation + manual `os.strMark`/`strRewind`; constant div/mod via multiply (`umulh`), register allocation, tail-recursion & do-while fusion, work-stealing parallel-for reductions |
 | **FFI & Native Linking** | Linux `extern "C"` / `export "C"`, shared `.so` (`--lib`), ELF `.o` (`--obj`), `-lSDL2 -lm --link helper.o`, `[dependencies.native]` in `luma.toml`; Windows `extern "kernel32.dll"` MS x64 ABI |
 
@@ -311,6 +341,7 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 <summary><strong>Recent Changelog (v0.10.3 – v0.10.12)</strong></summary>
 
 - **0.10.12 (in development)**:
+  - **Production Standard Library Expansion (28 new builtins across ARM64, x86_64 & LSP)**: added `"crypto"` (HW-accelerated SHA-256 / HMAC-SHA256 / CSPRNG), `"encoding"` (2× NEON Base64 & Hex), `"time"` (`nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (Dual-Cluster Scalar+NEON WyRand & `secureU64`), `"path"` (`join`, `basename`, `dirname`, `ext`), `"os"` (`cpuCount`, `platform`, `arch`, `kill`, `tempDir`), and `net.shutdown` — achieving **8/8 #1 (`1.00` avg rank, `17.09 ms` total)** across 20 languages.
   - **100% Native ARM64 host compiler** (`aarch64-apple-darwin` & `linux-arm64`) with zero Rosetta overhead, alongside native x86_64 on Linux/Windows/Intel Mac.
   - **Modularized compiler architecture**: split `parser.s`, `sema.s`, and all 6 backend `codegen.s` files into **71 domain modules** with 0% overhead.
   - Added `os.strMark` / `os.strRewind` / `os.strAlloc` / `os.ptrToStr`, `net.peerIpv4`, and Darwin `read_nocancel` / `write_nocancel` socket syscalls.

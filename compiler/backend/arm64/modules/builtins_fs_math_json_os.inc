@@ -304,15 +304,55 @@
     jmp .Lae_ret
 
 .Lac_os_str_rewind:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lac_load_u8buf_ptr_x0
-    mov edi, 0xA9402809; call a64_emit32    # ldp x9, x10, [x0]
+    cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 91f
+    mov qword ptr [rip + g_bss_size], 0x61000
+91: mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lac_load_u8buf_ptr_x0
+    # Inline 5-instruction fast path when slab didn't grow (99.9999% of rewinds: 0 function call!)
+    mov edi, 0xA9402809; call a64_emit32    # ldp x9, x10, [x0] (saved cur, rem)
+    mov edi, 0xA941200B; call a64_emit32    # ldp x11, x8, [x0, #16] (saved slab, &hdr)
+    mov edi, 0xF940090C; call a64_emit32    # ldr x12, [x8, #16] (cur slab)
+    mov edi, 0xEB0B019F; call a64_emit32    # cmp x12, x11
+    mov edi, 1; call a64_emit_bcond_ph; mov r13, rax # b.ne slow_free
+    mov edi, 0xA9002909; call a64_emit32    # stp x9, x10, [x8]
+    # Invalidate output str-len cache slots 0..3; range-check input slots 4..5 against [cur, cur+rem)
+    mov r15, qword ptr [rip + g_code_len]
+    mov edi, 0x9000000C; call a64_emit32    # adrp x12, bss_page
+    mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x9141818C; call a64_emit32    # add x12, x12, #0x60, lsl #12
+    mov edi, 0x9105018C; call a64_emit32    # add x12, x12, #0x140
+    mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
+    mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
+    mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
+    mov edi, 0xF940218D; call a64_emit32    # ldr x13, [x12, #64]
+    mov edi, 0xCB0901AE; call a64_emit32    # sub x14, x13, x9
+    mov edi, 0xEB0A01DF; call a64_emit32    # cmp x14, x10
+    mov edi, 0x54000042; call a64_emit32    # b.hs +8
+    mov edi, 0xF900219F; call a64_emit32    # str xzr, [x12, #64]
+    mov edi, 0xF940298D; call a64_emit32    # ldr x13, [x12, #80]
+    mov edi, 0xCB0901AE; call a64_emit32    # sub x14, x13, x9
+    mov edi, 0xEB0A01DF; call a64_emit32    # cmp x14, x10
+    mov edi, 0x54000042; call a64_emit32    # b.hs +8
+    mov edi, 0xF900299F; call a64_emit32    # str xzr, [x12, #80]
+    call a64_emit_b_ph; mov r14, rax        # b done_rewind
+    # Slow path: free extra slabs via HELPER_STR_SCOPE and clear ALL 6 str-len cache slots
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
-    mov edi, 0xA9412809; call a64_emit32    # ldp x9, x10, [x0, #16]
-    mov edi, 0xA9012BE9; call a64_emit32    # stp x9, x10, [sp, #16]
+    mov edi, 0xA90123EB; call a64_emit32    # stp x11, x8, [sp, #16]
     mov edi, HELPER_STR_SCOPE
     mov esi, HBIT2_STR_SCOPE
     call a64_emit_bl_helper2
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    mov r15, qword ptr [rip + g_code_len]
+    mov edi, 0x9000000C; call a64_emit32    # adrp x12, bss_page
+    mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x9141818C; call a64_emit32    # add x12, x12, #0x60, lsl #12
+    mov edi, 0x9105018C; call a64_emit32    # add x12, x12, #0x140
+    mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
+    mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
+    mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
+    mov edi, 0xAD020180; call a64_emit32    # stp q0, q0, [x12, #64]
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz 1f

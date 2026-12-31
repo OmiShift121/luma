@@ -18,6 +18,7 @@ arm64_codegen:
     mov qword ptr [rip + g_used_helpers2], 0
     call cg_detect_prog_mt
     mov qword ptr [rip + a64_loop_depth], 0
+    mov qword ptr [rip + a64_rand_hoisted], 0
     mov qword ptr [rip + a64_str_active], 0
     mov qword ptr [rip + a64_brk_cnt], 0
     mov qword ptr [rip + a64_cnt_cnt], 0
@@ -622,6 +623,10 @@ a64_dce_walk:
 # a64_emit_str_length() emits x0 = len(x0). The leaf helper uses only
 # x0..x2. Cache a pointer and length in this invocation's own frame.
 a64_emit_str_length:
+    # When stdlib_ext is active, HELPER_STR_LEN already has a 4-slot L1 BSS cache;
+    # bypass the 1-slot frame cache to avoid thrashing on multi-string expressions (e.g. path).
+    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jc .La64_len_slow
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz .La64_len_slow

@@ -26,5 +26,6 @@
 .include "compiler/sema/modules/builtins_net.inc"
 .include "compiler/sema/modules/builtins_fs_os.inc"
 .include "compiler/sema/modules/builtins_uefi.inc"
+.include "compiler/sema/modules/builtins_stdlib_ext.inc"
 .include "compiler/sema/modules/generics_closures.inc"
 .include "compiler/sema/modules/rodata_tables.inc"

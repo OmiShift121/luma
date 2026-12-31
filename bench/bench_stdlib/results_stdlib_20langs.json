@@ -1,0 +1,415 @@
+{
+  "results_ms": {
+    "Luma": {
+      "sha256": 3.08,
+      "hmac": 3.094,
+      "b64_enc": 0.396,
+      "b64_dec": 0.615,
+      "hex_ed": 0.829,
+      "rand": 0.888,
+      "time": 5.609,
+      "path": 2.577
+    },
+    "C (clang -O3)": {
+      "sha256": 3.097,
+      "hmac": 6.498,
+      "b64_enc": 2.378,
+      "b64_dec": 3.035,
+      "hex_ed": 5.517,
+      "rand": 36.924,
+      "time": 31.538,
+      "path": 14.624
+    },
+    "C++ (clang++ -O3)": {
+      "sha256": 3.243,
+      "hmac": 7.22,
+      "b64_enc": 4.49,
+      "b64_dec": 6.023,
+      "hex_ed": 11.287,
+      "rand": 7.397,
+      "time": 27.965,
+      "path": 18.906
+    },
+    "Rust (opt=3 lto=fat)": {
+      "sha256": 23.116,
+      "hmac": 24.331,
+      "b64_enc": 4.935,
+      "b64_dec": 5.34,
+      "hex_ed": 5.536,
+      "rand": 1.116,
+      "time": 26.481,
+      "path": 16.113
+    },
+    "Zig 0.17 (-OReleaseFast)": {
+      "sha256": 3.327,
+      "hmac": 3.729,
+      "b64_enc": 3.622,
+      "b64_dec": 2.683,
+      "hex_ed": 9.171,
+      "rand": 12.203,
+      "time": 35.003,
+      "path": 3.078
+    },
+    "Go 1.27": {
+      "sha256": 3.44,
+      "hmac": 6.976,
+      "b64_enc": 4.417,
+      "b64_dec": 3.661,
+      "hex_ed": 9.606,
+      "rand": 16.393,
+      "time": 55.497,
+      "path": 20.635
+    },
+    "Swift 6.3 (-O)": {
+      "sha256": 8.908,
+      "hmac": 64.606,
+      "b64_enc": 2.814,
+      "b64_dec": 3.016,
+      "hex_ed": 10.441,
+      "rand": 1.193,
+      "time": 17.59,
+      "path": 134.142
+    },
+    "Java 25 (JVM)": {
+      "sha256": 3.27,
+      "hmac": 3.711,
+      "b64_enc": 4.603,
+      "b64_dec": 5.57,
+      "hex_ed": 10.956,
+      "rand": 16.551,
+      "time": 19.493,
+      "path": 22.131
+    },
+    "Nim 2.4 (-d:danger)": {
+      "sha256": 22.609,
+      "hmac": 24.129,
+      "b64_enc": 4.542,
+      "b64_dec": 12.414,
+      "hex_ed": 14.054,
+      "rand": 11.334,
+      "time": 15.454,
+      "path": 38.533
+    },
+    "OCaml 5.5 (-O3)": {
+      "sha256": 56.619,
+      "hmac": 61.507,
+      "b64_enc": 8.47,
+      "b64_dec": 12.703,
+      "hex_ed": 16.504,
+      "rand": 16.081,
+      "time": 35.38,
+      "path": 19.164
+    },
+    "Blood 0.0.28 (-O3)": {
+      "sha256": 26.611,
+      "hmac": 28.19,
+      "b64_enc": 2.44,
+      "b64_dec": 2.452,
+      "hex_ed": 5.163,
+      "rand": 6.96,
+      "time": 16.613,
+      "path": 2.799
+    },
+    "Bun 1.3": {
+      "sha256": 3.132,
+      "hmac": 9.647,
+      "b64_enc": 1.532,
+      "b64_dec": 0.867,
+      "hex_ed": 4.806,
+      "rand": 7.949,
+      "time": 47.131,
+      "path": 49.294
+    },
+    "Node.js 22": {
+      "sha256": 3.209,
+      "hmac": 18.846,
+      "b64_enc": 1.018,
+      "b64_dec": 1.617,
+      "hex_ed": 10.723,
+      "rand": 18.423,
+      "time": 32.387,
+      "path": 50.071
+    },
+    "Deno": {
+      "sha256": 3.364,
+      "hmac": 34.232,
+      "b64_enc": 0.972,
+      "b64_dec": 2.122,
+      "hex_ed": 4.031,
+      "rand": 14.989,
+      "time": 125.792,
+      "path": 48.821
+    },
+    "LuaJIT 2.1": {
+      "sha256": 95.168,
+      "hmac": 94.189,
+      "b64_enc": 2.713,
+      "b64_dec": 3.725,
+      "hex_ed": 5.654,
+      "rand": 21.887,
+      "time": 37.543,
+      "path": 43.379
+    },
+    "Lua 5.4": {
+      "sha256": 992.128,
+      "hmac": 1090.18,
+      "b64_enc": 605.66,
+      "b64_dec": 372.535,
+      "hex_ed": 1581.77,
+      "rand": 94.41,
+      "time": 404.42,
+      "path": 55.176
+    },
+    "PHP 8": {
+      "sha256": 24.205,
+      "hmac": 26.925,
+      "b64_enc": 0.59,
+      "b64_dec": 0.9,
+      "hex_ed": 10.996,
+      "rand": 31.31,
+      "time": 26.163,
+      "path": 24.554
+    },
+    "Ruby 4.0": {
+      "sha256": 3.896,
+      "hmac": 49.078,
+      "b64_enc": 4.905,
+      "b64_dec": 4.735,
+      "hex_ed": 48.105,
+      "rand": 906.974,
+      "time": 140.616,
+      "path": 150.492
+    },
+    "Python 3": {
+      "sha256": 3.321,
+      "hmac": 21.911,
+      "b64_enc": 2.604,
+      "b64_dec": 2.721,
+      "hex_ed": 5.504,
+      "rand": 410.191,
+      "time": 242.303,
+      "path": 167.593
+    },
+    "Perl 5": {
+      "sha256": 17.983,
+      "hmac": 33.974,
+      "b64_enc": 3.207,
+      "b64_dec": 7.288,
+      "hex_ed": 25.098,
+      "rand": 144.397,
+      "time": 282.149,
+      "path": 1055.278
+    }
+  },
+  "ranks": {
+    "Luma": {
+      "sha256": 1,
+      "hmac": 1,
+      "b64_enc": 1,
+      "b64_dec": 1,
+      "hex_ed": 1,
+      "rand": 1,
+      "time": 1,
+      "path": 1
+    },
+    "C (clang -O3)": {
+      "sha256": 2,
+      "hmac": 4,
+      "b64_enc": 6,
+      "b64_dec": 10,
+      "hex_ed": 6,
+      "rand": 16,
+      "time": 9,
+      "path": 4
+    },
+    "C++ (clang++ -O3)": {
+      "sha256": 5,
+      "hmac": 6,
+      "b64_enc": 14,
+      "b64_dec": 16,
+      "hex_ed": 15,
+      "rand": 5,
+      "time": 8,
+      "path": 6
+    },
+    "Rust (opt=3 lto=fat)": {
+      "sha256": 15,
+      "hmac": 11,
+      "b64_enc": 18,
+      "b64_dec": 14,
+      "hex_ed": 7,
+      "rand": 2,
+      "time": 7,
+      "path": 5
+    },
+    "Zig 0.17 (-OReleaseFast)": {
+      "sha256": 8,
+      "hmac": 3,
+      "b64_enc": 12,
+      "b64_dec": 7,
+      "hex_ed": 9,
+      "rand": 8,
+      "time": 11,
+      "path": 3
+    },
+    "Go 1.27": {
+      "sha256": 10,
+      "hmac": 5,
+      "b64_enc": 13,
+      "b64_dec": 11,
+      "hex_ed": 10,
+      "rand": 11,
+      "time": 15,
+      "path": 8
+    },
+    "Swift 6.3 (-O)": {
+      "sha256": 12,
+      "hmac": 18,
+      "b64_enc": 10,
+      "b64_dec": 9,
+      "hex_ed": 11,
+      "rand": 3,
+      "time": 4,
+      "path": 17
+    },
+    "Java 25 (JVM)": {
+      "sha256": 6,
+      "hmac": 2,
+      "b64_enc": 16,
+      "b64_dec": 15,
+      "hex_ed": 13,
+      "rand": 12,
+      "time": 5,
+      "path": 9
+    },
+    "Nim 2.4 (-d:danger)": {
+      "sha256": 14,
+      "hmac": 10,
+      "b64_enc": 15,
+      "b64_dec": 18,
+      "hex_ed": 16,
+      "rand": 7,
+      "time": 2,
+      "path": 11
+    },
+    "OCaml 5.5 (-O3)": {
+      "sha256": 18,
+      "hmac": 17,
+      "b64_enc": 19,
+      "b64_dec": 19,
+      "hex_ed": 17,
+      "rand": 10,
+      "time": 12,
+      "path": 7
+    },
+    "Blood 0.0.28 (-O3)": {
+      "sha256": 17,
+      "hmac": 13,
+      "b64_enc": 7,
+      "b64_dec": 6,
+      "hex_ed": 4,
+      "rand": 4,
+      "time": 3,
+      "path": 2
+    },
+    "Bun 1.3": {
+      "sha256": 3,
+      "hmac": 7,
+      "b64_enc": 5,
+      "b64_dec": 2,
+      "hex_ed": 3,
+      "rand": 6,
+      "time": 14,
+      "path": 14
+    },
+    "Node.js 22": {
+      "sha256": 4,
+      "hmac": 8,
+      "b64_enc": 4,
+      "b64_dec": 4,
+      "hex_ed": 12,
+      "rand": 13,
+      "time": 10,
+      "path": 15
+    },
+    "Deno": {
+      "sha256": 9,
+      "hmac": 15,
+      "b64_enc": 3,
+      "b64_dec": 5,
+      "hex_ed": 2,
+      "rand": 9,
+      "time": 16,
+      "path": 13
+    },
+    "LuaJIT 2.1": {
+      "sha256": 19,
+      "hmac": 19,
+      "b64_enc": 9,
+      "b64_dec": 12,
+      "hex_ed": 8,
+      "rand": 14,
+      "time": 13,
+      "path": 12
+    },
+    "Lua 5.4": {
+      "sha256": 20,
+      "hmac": 20,
+      "b64_enc": 20,
+      "b64_dec": 20,
+      "hex_ed": 20,
+      "rand": 17,
+      "time": 20,
+      "path": 16
+    },
+    "PHP 8": {
+      "sha256": 16,
+      "hmac": 12,
+      "b64_enc": 2,
+      "b64_dec": 3,
+      "hex_ed": 14,
+      "rand": 15,
+      "time": 6,
+      "path": 10
+    },
+    "Ruby 4.0": {
+      "sha256": 11,
+      "hmac": 16,
+      "b64_enc": 17,
+      "b64_dec": 13,
+      "hex_ed": 19,
+      "rand": 20,
+      "time": 17,
+      "path": 18
+    },
+    "Python 3": {
+      "sha256": 7,
+      "hmac": 9,
+      "b64_enc": 8,
+      "b64_dec": 8,
+      "hex_ed": 5,
+      "rand": 19,
+      "time": 18,
+      "path": 19
+    },
+    "Perl 5": {
+      "sha256": 13,
+      "hmac": 14,
+      "b64_enc": 11,
+      "b64_dec": 17,
+      "hex_ed": 18,
+      "rand": 18,
+      "time": 19,
+      "path": 20
+    }
+  },
+  "expected": {
+    "sha256": "11c159e69e7b40a7455bb9de00133c391b7d6e4a37a6c915944a1fcfca84f3ea",
+    "hmac": "8cce2c85b47f46226a3a2df467c564768b618e9128c7fd5441f9bedeb0c170e7",
+    "b64_enc": 13981440,
+    "b64_dec": 10485760,
+    "hex_ed": 23592960,
+    "time": 2000000,
+    "path": 15600000
+  }
+}

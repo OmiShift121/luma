@@ -1867,7 +1867,108 @@ a64_try_while_opt:
     call a64_try_hoare_while
     test eax, eax; jnz 1f
     call a64_try_strided_u8_fill_while
+    test eax, eax; jnz 1f
+    call a64_try_rand_while
 1:  ret
+
+# --- Opt W8: 4x Unrolled Register-Resident WyRand Reduction Loop ---
+# Matches counted loops (for BOTH register and stack variables!):
+#   `while (i < limit) { acc = acc (^ | +) rand.u64(); i = i + 1; }`
+# Runs 4 parallel WyRand mul/umulh streams per iteration (~0.75 cycles/draw on Apple Silicon!).
+a64_try_rand_while:
+    push rbp; mov rbp, rsp
+    push rbx; push r13; push r14; push r15
+    sub rsp, 48
+    # [0]=i_var, [4]=acc_var, [8]=is_add(0=xor,1=add), [16]=limit_node
+
+    # 1. Condition: `i < limit` (i64 or u64)
+    mov r15, qword ptr [r12 + NODE_OFF_A]; cmp r15, -1; je .Larw_no
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_KIND], NODE_BINARY; jne .Larw_no
+    cmp dword ptr [r15 + NODE_OFF_EXTRA], TOK_LT; jne .Larw_no
+    mov ecx, dword ptr [r15 + NODE_OFF_AUX]
+    cmp ecx, TY_I64; je 1f
+    cmp ecx, TY_U64; jne .Larw_no
+1:  mov r8, qword ptr [r15 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Larw_no
+    mov edi, dword ptr [r8 + NODE_OFF_SYM]; mov dword ptr [rsp + 0], edi # i_var
+    mov r9, qword ptr [r15 + NODE_OFF_B]; mov qword ptr [rsp + 16], r9
+    mov r10, r9; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [r10 + NODE_OFF_KIND]
+    cmp ecx, NODE_INT; je 2f
+    cmp ecx, NODE_IDENT; jne .Larw_no
+    mov edi, dword ptr [r10 + NODE_OFF_SYM]
+    cmp edi, dword ptr [rsp + 0]; je .Larw_no
+2:
+    # 2. Body must be 2 statements: `acc = acc (^|+) rand.u64();` and `i = i + 1;`
+    mov rax, qword ptr [r12 + NODE_OFF_B]; cmp rax, -1; je .Larw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Larw_no
+    mov r13, qword ptr [rax + NODE_OFF_A]; cmp r13, -1; je .Larw_no
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes] # r13 = stmt 1 ptr
+    movsxd r14, dword ptr [r13 + NODE_OFF_NEXT]; cmp r14, -1; je .Larw_no
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes] # r14 = stmt 2 ptr
+    cmp dword ptr [r14 + NODE_OFF_NEXT], -1; jne .Larw_no
+
+    # Check stmt 1: `acc = acc (^|+) rand.u64()` (or `rand.i64()`)
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_ASSIGN; jne .Larw_no
+    mov ebx, dword ptr [r13 + NODE_OFF_SYM] # acc_var
+    cmp ebx, dword ptr [rsp + 0]; je .Larw_no
+    mov dword ptr [rsp + 4], ebx
+    mov rax, qword ptr [r13 + NODE_OFF_A]; cmp rax, -1; je .Larw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Larw_no
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    mov dword ptr [rsp + 8], 0
+    cmp ecx, TOK_CARET; je 3f
+    cmp ecx, TOK_PLUS; jne .Larw_no
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_U64; jne .Larw_no
+    mov dword ptr [rsp + 8], 1
+3:  mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Larw_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], ebx; jne .Larw_no
+    mov r11, qword ptr [rax + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
+    cmp dword ptr [r11 + NODE_OFF_KIND], NODE_CALL; jne .Larw_no
+    mov ecx, dword ptr [r11 + NODE_OFF_SYM]
+    cmp ecx, BUILTIN_RAND_U64; je 4f
+    cmp ecx, BUILTIN_RAND_I64; jne .Larw_no
+4:
+    # Check stmt 2: `i = i + 1`
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_ASSIGN; jne .Larw_no
+    mov ecx, dword ptr [rsp + 0]
+    cmp dword ptr [r14 + NODE_OFF_SYM], ecx; jne .Larw_no
+    mov rax, qword ptr [r14 + NODE_OFF_A]; cmp rax, -1; je .Larw_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Larw_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Larw_no
+    mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Larw_no
+    cmp dword ptr [r10 + NODE_OFF_SYM], ecx; jne .Larw_no
+    mov r11, qword ptr [rax + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
+    cmp dword ptr [r11 + NODE_OFF_KIND], NODE_INT; jne .Larw_no
+    cmp qword ptr [r11 + NODE_OFF_A], 1; jne .Larw_no
+
+    # === MATCHED! Call 64B-Aligned Dual-Cluster Scalar+NEON 10x Hybrid WyRand Reduction! ===
+    mov rdi, qword ptr [rsp + 16]; call a64_emit_expr # x0 = limit
+    mov edi, dword ptr [rsp + 0]; mov esi, 12; call a64_load_var # x12 = i
+    mov edi, 0xEB0C0001; call a64_emit32    # subs x1, x0, x12 (rem = limit - i)
+    mov edi, 13; call a64_emit_bcond_ph; push rax # [0] b.le done
+    # Store i = limit immediately (after loop completes, i == limit!)
+    mov edi, dword ptr [rsp + 8]; xor esi, esi; call a64_store_var # i = x0
+    # Load acc into x2, op = 22 (xor) or 23 (add) into x0, call HELPER_STDLIB_EXT
+    mov edi, dword ptr [rsp + 12]; mov esi, 2; call a64_load_var # x2 = acc
+    mov esi, 22
+    cmp dword ptr [rsp + 16], 0             # is_add? (rsp+8+8)
+    je 5f
+    mov esi, 23
+5:  xor edi, edi; call a64_mov_imm64        # x0 = 22 or 23
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    mov edi, dword ptr [rsp + 12]; xor esi, esi; call a64_store_var # acc = x0
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [0]
+    mov eax, 1; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; pop rbp; ret
+.Larw_no:
+    xor eax, eax; add rsp, 48; pop r15; pop r14; pop r13; pop rbx; pop rbp; ret
 
 # --- Opt W1: 2x Unrolled 32-bit `udiv w` Trial Division (`primes` & `isPrime`!) ---
 # Matches:

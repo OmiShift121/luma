@@ -24,6 +24,7 @@ a64_fn_loc:         .quad 0
 a64_trap_loc:       .quad 0
 a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
+a64_rand_hoisted:   .quad 0
 a64_str_active:     .quad 0         # number of 32-byte string marks on the guest stack
 a64_brk_cnt:        .quad 0
 a64_cnt_cnt:        .quad 0
@@ -58,6 +59,7 @@ a64_dce_stack:      .space 2048 * 4         # worklist for transitive DCE
 .include "compiler/backend/arm64/modules/builtins_uefi.inc"
 .include "compiler/backend/arm64/modules/builtins_fs_math_json_os.inc"
 .include "compiler/backend/arm64/modules/builtins_net_epoll_sync.inc"
+.include "compiler/backend/arm64/modules/builtins_stdlib_ext.inc"
 .include "compiler/backend/arm64/modules/rt_core_uefi.inc"
 .include "compiler/backend/arm64/modules/rt_net_tcp_udp.inc"
 .include "compiler/backend/arm64/modules/rt_str_arena.inc"

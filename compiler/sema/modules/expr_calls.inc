@@ -944,6 +944,16 @@ sema_expr:
     je .Lse_c_ns_json
     cmp eax, MOD_BUILTIN_REGEX
     je .Lse_c_ns_regex
+    cmp eax, MOD_BUILTIN_CRYPTO
+    je .Lse_c_ns_crypto
+    cmp eax, MOD_BUILTIN_ENCODING
+    je .Lse_c_ns_enc
+    cmp eax, MOD_BUILTIN_TIME
+    je .Lse_c_ns_time
+    cmp eax, MOD_BUILTIN_RAND
+    je .Lse_c_ns_rand
+    cmp eax, MOD_BUILTIN_PATH
+    je .Lse_c_ns_path
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1021,6 +1031,46 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rip + .Lbi_regex_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_crypto:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_crypto_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_enc:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_encoding_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_time:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_time_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_rand:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_rand_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_path:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_path_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -2361,5 +2411,33 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_REGEX_REPLACE;    je .Lsbj_str_3str
     cmp ebx, BUILTIN_REGEX_REPLACE_ALL;je .Lsbj_str_3str
     cmp ebx, BUILTIN_REGEX_SPLIT;      je .Lsbj_vecstr_2str
+    cmp ebx, BUILTIN_NET_SHUTDOWN;     je .Lsbn_i64_2
+    cmp ebx, BUILTIN_OS_CPU_COUNT;     je .Lsbo_now_ms
+    cmp ebx, BUILTIN_OS_PLATFORM;      je .Lsbx_str_0
+    cmp ebx, BUILTIN_OS_ARCH;          je .Lsbx_str_0
+    cmp ebx, BUILTIN_OS_KILL;          je .Lsbn_i64_2
+    cmp ebx, BUILTIN_OS_TEMP_DIR;      je .Lsbx_str_0
+    cmp ebx, BUILTIN_CRYPTO_SHA256;    je .Lsbj_str_1str
+    cmp ebx, BUILTIN_CRYPTO_SHA256_B;  je .Lsbx_str_u8buf_i64
+    cmp ebx, BUILTIN_CRYPTO_HMAC256;   je .Lsbx_str_2str
+    cmp ebx, BUILTIN_CRYPTO_RAND_B;    je .Lsbx_i64_mu8buf_i64
+    cmp ebx, BUILTIN_ENC_B64_ENC;      je .Lsbj_str_1str
+    cmp ebx, BUILTIN_ENC_B64_DEC;      je .Lsbx_optstr_1str
+    cmp ebx, BUILTIN_ENC_HEX_ENC;      je .Lsbj_str_1str
+    cmp ebx, BUILTIN_ENC_HEX_DEC;      je .Lsbx_optstr_1str
+    cmp ebx, BUILTIN_TIME_NOW_NS;      je .Lsbo_now_ms
+    cmp ebx, BUILTIN_TIME_UNIX_MS;     je .Lsbo_now_ms
+    cmp ebx, BUILTIN_TIME_UNIX_SEC;    je .Lsbo_now_ms
+    cmp ebx, BUILTIN_TIME_SLEEP_US;    je .Lsbo_exit
+    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbo_exit
+    cmp ebx, BUILTIN_RAND_U64;         je .Lsbx_u64_0
+    cmp ebx, BUILTIN_RAND_I64;         je .Lsbo_now_ms
+    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbn_i64_2
+    cmp ebx, BUILTIN_RAND_F64;         je .Lsbm_const
+    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0
+    cmp ebx, BUILTIN_PATH_JOIN;        je .Lsbx_str_2str
+    cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
+    cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
+    cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
     jmp .Lse_arity_err_bi
 
