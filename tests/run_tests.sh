@@ -849,10 +849,14 @@ run_uefi_arm64_qemu() {
     local efi="$1"
     local log="$2"
     local wait_pat="$3"
+    shift 3
     local esp="$TMP/uefi_arm64_esp"
     rm -rf "$esp" "$log"
     mkdir -p "$esp/EFI/BOOT"
     cp "$efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
+    if [ "$#" -gt 0 ]; then
+        cp "$@" "$esp/EFI/BOOT/"
+    fi
     local pflash=()
     if [ "$(stat -c%s "$AAVMF_CODE")" -eq 67108864 ]; then
         pflash=(-drive "if=pflash,format=raw,readonly=on,file=$AAVMF_CODE")
@@ -862,26 +866,41 @@ run_uefi_arm64_qemu() {
     else
         pflash=(-bios "$AAVMF_CODE")
     fi
-    qemu-system-aarch64 \
-        -machine virt \
-        -cpu cortex-a57 \
-        -m 256M \
-        -nographic \
-        -monitor none \
-        -serial "file:$log" \
-        "${pflash[@]}" \
-        -drive "format=raw,file=fat:rw:$esp" \
-        -net none >/dev/null 2>&1 &
-    local qpid=$!
-    for _ in $(seq 1 300); do
-        if [ -f "$log" ] && grep -aqE "$wait_pat" "$log" 2>/dev/null; then
-            break
+    # EDK2 can stall during console setup, before loading a boot image.
+    # Match only its banner and terminal escapes, never guest output.
+    local preboot=$'^UEFI firmware \\(version [^\r\n]+\\)\r?\n(\x1b\\[[0-9;=]*[[:alpha:]])+$'
+    local attempt qpid timed_out
+    for attempt in 1 2; do
+        : > "$log"
+        qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 256M \
+            -nographic \
+            -monitor none \
+            -serial "file:$log" \
+            "${pflash[@]}" \
+            -drive "format=raw,file=fat:rw:$esp" \
+            -net none >/dev/null 2>"$log.stderr" &
+        qpid=$!
+        timed_out=1
+        for _ in $(seq 1 300); do
+            if grep -aqE "$wait_pat" "$log" || ! kill -0 "$qpid" 2>/dev/null; then
+                timed_out=0
+                break
+            fi
+            sleep 0.1
+        done
+        kill "$qpid" 2>/dev/null || true
+        wait "$qpid" 2>/dev/null || true
+        if [[ $attempt == 1 && $timed_out == 1 && $(<"$log") =~ $preboot ]]; then
+            echo "EDK2 stalled before booting ${efi##*/}; retrying once" >&2
+            mv "$log" "$log.first"
+            mv "$log.stderr" "$log.first.stderr"
+        else
+            return 0
         fi
-        kill -0 "$qpid" 2>/dev/null || break
-        sleep 0.1
     done
-    kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
 }
 
 if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -n "$AAVMF_CODE" ]; then
@@ -981,25 +1000,45 @@ function main() {
 }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_trap.lm" -o "$TMP/uefi_a64_trap.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_trap.log" "Aborted"
-    if grep -aqF "error: integer overflow at" "$TMP/uefi_a64_trap.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_trap.log"; then
-        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
-    else
-        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed"
-    fi
 
     cat > "$TMP/uefi_a64_panic.lm" <<'EOF'
 function failNow() { panic("uefi arm64 boom"); }
 function main() { failNow(); }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_panic.lm" -o "$TMP/uefi_a64_panic.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_panic.efi" "$TMP/uefi_a64_panic.log" "Aborted"
-    if grep -aqF "error: panic: uefi arm64 boom" "$TMP/uefi_a64_panic.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_panic.log"; then
+
+    # Inspect each StartImage result directly. The boot manager's diagnostic
+    # text depends on the firmware build and can describe a different image.
+    cat > "$TMP/uefi_a64_abort.lm" <<'EOF'
+import * as uefi from "uefi";
+function main() {
+    println("ABORT_TEST_START");
+    const trap = uefi.bootImage("/EFI/BOOT/uefi_a64_trap.efi", "");
+    print("TRAP_STATUS="); println(trap as u64);
+    const status = uefi.bootImage("/EFI/BOOT/uefi_a64_panic.efi", "");
+    print("PANIC_STATUS="); println(status as u64);
+    uefi.shutdown();
+}
+EOF
+    "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_abort.lm" -o "$TMP/uefi_a64_abort.efi" >/dev/null
+    ABORT_LOG="$TMP/uefi_a64_abort.log"
+    run_uefi_arm64_qemu "$TMP/uefi_a64_abort.efi" "$ABORT_LOG" "PANIC_STATUS=[0-9]+[[:space:]]" \
+        "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_panic.efi"
+    EFI_ABORTED=9223372036854775829  # EFIERR(21) = 0x8000000000000015
+    ABORT_OUT="$(tr -d '\r' < "$ABORT_LOG")"
+    # CI extracts one line per failure. Include the actual status or boot error.
+    ABORT_DIAG="$(cat "$ABORT_LOG" "$ABORT_LOG.stderr" | LC_ALL=C tr -cs '[:print:]' ' ' | tail -c 500)"
+    if grep -aqF "error: integer overflow at" <<< "$ABORT_OUT" &&
+       grep -axqF "TRAP_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
+        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
+    else
+        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed: $ABORT_DIAG"
+    fi
+    if grep -axqF "error: panic: uefi arm64 boom" <<< "$ABORT_OUT" &&
+       grep -axqF "PANIC_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
         ok "QEMU AArch64 + EDK2 UEFI panic(\"msg\") prints error and returns EFI_ABORTED cleanly"
     else
-        fail "QEMU AArch64 + EDK2 UEFI panic failed"
+        fail "QEMU AArch64 + EDK2 UEFI panic failed: $ABORT_DIAG"
     fi
 fi
 
