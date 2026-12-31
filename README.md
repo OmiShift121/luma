@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/Luma-0.10.12%20(2026%20Edition)-blueviolet?style=flat-square)](https://github.com/luma-lang/luma/releases)
 [![Targets](https://img.shields.io/badge/Targets-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20UEFI%20%7C%20MBR%20%7C%20Kernel-0ea5e9?style=flat-square)](#compilation-targets)
 [![Build Speed](https://img.shields.io/badge/Release%20Build-2.74%20ms-10b981?style=flat-square)](#20-language-benchmark)
-[![Stdlib Benchmark](https://img.shields.io/badge/Stdlib%2020--Langs-%231%20Peak--vs--Peak%20(24.3ms)-22c55e?style=flat-square)](#20-language-stdlib-benchmark)
+[![Stdlib Benchmark](https://img.shields.io/badge/Stdlib%2020--Langs-%231%20Peak--vs--Peak%20(21.25ms%20%7C%201.22%20AvgRk)-22c55e?style=flat-square)](#20-language-stdlib-benchmark)
 [![Binary Size](https://img.shields.io/badge/Hello%20Binary-403%20B%20ELF%20%2F%2016%20KB%20Mach--O-f59e0b?style=flat-square)](#20-language-benchmark)
 [![Dependencies](https://img.shields.io/badge/External%20Deps-0%20(No%20LLVM%20%2F%20No%20libc)-ef4444?style=flat-square)](#compiler-architecture)
 
@@ -67,33 +67,33 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 
 ## 20-Language Stdlib Benchmark
 
-**#1 Overall (`2.89` average rank, `24.32 ms` total — 19% faster than peak-tuned C `28.97 ms`, 23% faster than C++ `29.85 ms`, 35% faster than Rust `32.91 ms`, 48% faster than Zig `36.10 ms`)** across all **9 zero-dependency stdlib kernels** (`crypto.sha256`, `crypto.md5`, `crypto.hmacSha256`, `encoding.base64Encode/Decode`, `encoding.hexEncode/Decode`, `rand.u64`, `time.nowNs`, `path.*`). Every rival language is maximally hand-optimized (C/C++/Rust with ARM64 NEON `<arm_neon.h>` / `std::arch::aarch64`, Apple `CommonCrypto`, inline `cntvct_el0`, 4× WyRand; PHP OPcache JIT; Ruby `--yjit`; LuaJIT FFI; equal P-core warmup & strictly verified identical checksums — [`bench/bench_stdlib/`](bench/bench_stdlib/)).
+**#1 Overall (`1.22` average rank, `21.25 ms` total — 33% faster than peak-tuned C `28.31 ms`, 40% faster than C++ `29.68 ms`, 56% faster than Rust `33.12 ms`, 70% faster than Zig `36.02 ms`, winning 7 sole #1s + 2 virtual #1 ties within 0.01 ms)** across all **9 zero-dependency stdlib kernels** (`crypto.sha256`, `crypto.md5`, `crypto.hmacSha256`, `encoding.base64Encode/Decode`, `encoding.hexEncode/Decode`, `rand.u64`, `time.nowNs`, `path.*`). Every rival language is maximally hand-optimized (C/C++/Rust with ARM64 NEON `<arm_neon.h>` / `std::arch::aarch64`, Apple `CommonCrypto`, inline `cntvct_el0`, 4× WyRand; PHP OPcache JIT; Ruby `--yjit`; LuaJIT FFI; equal P-core warmup & strictly verified identical checksums — [`bench/bench_stdlib/`](bench/bench_stdlib/)).
 
-- **ARM64 Engine**: ARMv8 hardware `sha256h`/`sha256h2` (single K-table load + inline NEON hex), register-resident 64-round unrolled MD5 (`W[0..15]` in 16 GP regs, 0 loads inside rounds), 2× NEON `tbl`/`tbx` + `ld3`/`st4` Base64 & Hex, Dual-Cluster Scalar+NEON 10× WyRand, 2× ping-pong hoisted `cntvct_el0` monotonic clock, known-length SSA string tracking & last-slash cached zero-copy `path.*`.
-- **x86_64 Engine (`--target macos-x86_64` / `linux-x86_64`)**: SSSE3 Muła-Lemire Base64 & Hex, 64-round unrolled MD5 & SHA-256 (immediate K constants, 0 register-shift moves), 4× WyRand reduction, zero-copy leaf `path.*` — **beats `clang -arch x86_64 -O3 -flto` overall (`87.13 ms` vs `95.38 ms`, winning 6/8 head-to-head under Rosetta 2)**.
+- **ARM64 Engine**: ARMv8 hardware `sha256h`/`sha256h2` (single K-table load + 64B-aligned stack buffers + inline NEON hex), register-resident immediate-K 64-round unrolled MD5 (`W[0..15]` in 16 GP regs, `v0.4s` state save, 0 loads inside rounds), exact 64B-aligned 2× NEON `shl+usra` / `tbl`/`tbx` + `ld3`/`st4` Base64 & Hex, 1 MB zero-cost lazy BSS string arena, Dual-Cluster Scalar+NEON 10× WyRand, 2× ping-pong hoisted `cntvct_el0` monotonic clock, known-length SSA tracking & escape-free O(1) inline `path.*` (`basename`/`dirname`/`ext`).
+- **x86_64 Engine (`--target macos-x86_64` / `linux-x86_64`)**: SSSE3 Muła-Lemire Base64 & Hex, unrolled `W[16..63]` + 64-round SHA-256 & MD5, auto-calibrated invariant-TSC `rdtsc` clock, 4× WyRand reduction, O(1) cached `strlen` + zero-copy leaf SSE2 `path.*` — **beats `clang -arch x86_64 -O3 -flto -mssse3` overall (`90.61 ms` vs `100.61 ms`, +11.0% faster, winning 7/9 + 2 dead heats under Rosetta 2)**.
 
 | Rank | Language | Avg Rank ↓ | Total (ms) | SHA-256 (10 MB) | MD5 (10 MB) | HMAC (20K) | B64 Enc (10 MB) | B64 Dec (14 MB) | Hex E+D (22.5 MB) | Rand (5M u64) | Time (2M ns) | Path (800K ops) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 🥇 **1** | **Luma (`--release`)** | **`2.89`** | **`24.32`** | `3.37` (#3) | `12.28` (#9) | **`3.03` (#1)** | `0.42` (#2) | **`0.64` (#1)** | `0.88` (#4) | **`1.03` (#1)** | **`0.65` (#1)** | `2.02` (#4) |
-| 🥈 2 | C (`clang -O3 -flto` + NEON) | `4.33` | `28.97` | `3.32` (#2) | `11.97` (#5) | `6.60` (#6) | `0.42` (#3) | `0.76` (#5) | `0.80` (#2) | `1.20` (#7) | `0.99` (#4) | `2.88` (#5) |
-| 🥉 3 | C++ (`clang++ -O3 -flto` + NEON) | `5.00` | `29.85` | `3.29` (#1) | `12.38` (#10) | `6.96` (#7) | `0.43` (#4) | `0.70` (#3) | `0.81` (#3) | `1.18` (#5) | `0.99` (#5) | `3.10` (#7) |
-| 4 | Rust (`opt=3 lto=fat` + NEON) | `6.22` | `32.91` | `4.06` (#15) | `12.70` (#16) | `3.43` (#2) | `0.39` (#1) | `0.70` (#2) | `0.78` (#1) | `1.14` (#4) | `1.04` (#6) | `8.66` (#9) |
-| 5 | Swift 6.3 (`-Ounchecked`) | `7.89` | `56.80` | `3.41` (#6) | `12.56` (#13) | `7.29` (#10) | `2.49` (#9) | `2.60` (#10) | `5.27` (#7) | `1.12` (#2) | `19.16` (#8) | `2.90` (#6) |
-| 6 | Zig 0.17 (`-OReleaseFast`) | `8.44` | `36.10` | `3.52` (#11) | `12.96` (#18) | `3.85` (#4) | `3.77` (#16) | `2.78` (#12) | `5.27` (#8) | `1.14` (#3) | `0.95` (#2) | `1.87` (#2) |
-| 7 | Nim 2.4 (`-d:danger -flto`) | `9.11` | `38.62` | `3.58` (#13) | `12.73` (#17) | `7.22` (#8) | `2.70` (#11) | `2.76` (#11) | `5.47` (#10) | `1.19` (#6) | `0.99` (#3) | `1.98` (#3) |
-| 8 | Bun 1.3 | `9.22` | `132.79` | `3.44` (#8) | `12.45` (#11) | `7.25` (#9) | `0.54` (#5) | `0.74` (#4) | `5.09` (#6) | `11.48` (#13) | `37.39` (#12) | `54.43` (#15) |
-| 9 | Java 25 (JVM C2) | `9.22` | `133.23` | `3.40` (#5) | `11.84` (#3) | `4.20` (#5) | `3.70` (#15) | `4.56` (#16) | `5.90` (#11) | `72.28` (#16) | `26.12` (#11) | `1.24` (#1) |
-| 10 | Node.js 22 | `10.22` | `156.11` | `3.40` (#4) | `11.41` (#1) | `17.11` (#13) | `1.39` (#8) | `1.48` (#8) | `11.86` (#16) | `7.30` (#11) | `46.65` (#15) | `55.53` (#16) |
-| 11 | Deno | `10.33` | `251.57` | `3.49` (#9) | `12.21` (#8) | `32.03` (#16) | `1.02` (#7) | `1.40` (#7) | `4.17` (#5) | `7.27` (#10) | `140.05` (#17) | `49.95` (#14) |
-| 12 | PHP 8 (OPcache JIT) | `11.00` | `140.57` | `29.58` (#18) | `11.99` (#6) | `29.51` (#14) | `0.70` (#6) | `0.98` (#6) | `11.15` (#15) | `19.64` (#15) | `23.07` (#9) | `13.95` (#10) |
-| 13 | Go 1.27 | `11.33` | `83.92` | `3.58` (#12) | `12.62` (#15) | `3.82` (#3) | `3.20` (#14) | `3.25` (#14) | `8.24` (#13) | `1.79` (#9) | `25.53` (#10) | `21.90` (#12) |
-| 14 | Blood 0.0.28 (`-O3 --lto full`) | `11.33` | `123.15` | `29.39` (#17) | `29.86` (#19) | `30.52` (#15) | `2.56` (#10) | `2.54` (#9) | `5.36` (#9) | `1.77` (#8) | `18.02` (#7) | `3.14` (#8) |
-| 15 | LuaJIT 2.1 (FFI) | `11.89` | `129.57` | `3.50` (#10) | `12.06` (#7) | `7.34` (#11) | `2.76` (#13) | `3.89` (#15) | `5.92` (#12) | `7.30` (#12) | `41.93` (#14) | `44.86` (#13) |
-| 16 | Python 3 | `12.89` | `910.96` | `3.42` (#7) | `11.65` (#2) | `15.29` (#12) | `2.71` (#12) | `2.80` (#13) | `8.75` (#14) | `443.63` (#19) | `256.77` (#18) | `165.92` (#19) |
-| 17 | OCaml 5.5 (`-O3`) | `16.11` | `246.85` | `57.84` (#19) | `12.58` (#14) | `62.48` (#19) | `8.65` (#19) | `12.85` (#19) | `16.69` (#17) | `17.60` (#14) | `37.84` (#13) | `20.33` (#11) |
-| 18 | Perl 5 | `16.33` | `1615.32` | `18.78` (#16) | `11.96` (#4) | `35.67` (#17) | `3.92` (#17) | `7.00` (#18) | `29.39` (#18) | `146.51` (#18) | `290.29` (#19) | `1071.81` (#20) |
-| 19 | Ruby 4.0 (YJIT) | `16.89` | `1187.60` | `3.84` (#14) | `12.56` (#12) | `51.57` (#18) | `5.07` (#18) | `5.00` (#17) | `49.57` (#19) | `834.50` (#20) | `83.09` (#16) | `142.40` (#18) |
-| 20 | Lua 5.4 | `19.33` | `5973.69` | `1036.32` (#20) | `429.38` (#20) | `1153.50` (#20) | `634.72` (#20) | `392.82` (#20) | `1711.07` (#20) | `99.39` (#17) | `459.50` (#20) | `57.00` (#17) |
+| 🥇 **1** | **Luma (`--release`)** | **`1.22`** | **`21.25`** | **`3.03` (#1)** | `11.20` (#2, +0.01ms) | **`2.73` (#1)** | `0.39` (#2, tie) | **`0.61` (#1)** | **`0.59` (#1)** | **`0.93` (#1)** | **`0.61` (#1)** | **`1.16` (#1)** |
+| 🥈 2 | C (`clang -O3 -flto` + NEON) | `3.78` | `28.31` | `3.25` (#3) | `11.82` (#7) | `6.28` (#6) | `0.39` (#1) | `0.66` (#2) | `0.74` (#2) | `1.12` (#3) | `0.96` (#2) | `3.10` (#8) |
+| 🥉 3 | C++ (`clang++ -O3 -flto` + NEON) | `5.33` | `29.68` | `3.44` (#6) | `12.57` (#13) | `7.05` (#9) | `0.42` (#3) | `0.71` (#3) | `0.79` (#4) | `1.10` (#2) | `0.98` (#3) | `2.60` (#5) |
+| 4 | Rust (`opt=3 lto=fat` + NEON) | `6.78` | `33.12` | `4.13` (#14) | `12.78` (#14) | `3.47` (#2) | `0.46` (#4) | `0.75` (#5) | `0.77` (#3) | `1.14` (#4) | `1.49` (#6) | `8.14` (#9) |
+| 5 | Swift 6.3 (`-Ounchecked`) | `8.11` | `56.02` | `3.33` (#5) | `12.35` (#9) | `7.35` (#11) | `2.57` (#10) | `2.62` (#10) | `5.16` (#8) | `1.14` (#6) | `18.84` (#8) | `2.66` (#6) |
+| 6 | Zig 0.17 (`-OReleaseFast`) | `8.56` | `36.02` | `3.53` (#8) | `12.98` (#16) | `3.75` (#4) | `3.70` (#17) | `2.80` (#12) | `5.11` (#7) | `1.14` (#5) | `1.01` (#4) | `2.00` (#4) |
+| 7 | Nim 2.4 (`-d:danger -flto`) | `8.67` | `38.11` | `3.48` (#7) | `12.81` (#15) | `7.16` (#10) | `2.59` (#11) | `2.69` (#11) | `5.23` (#9) | `1.18` (#7) | `1.03` (#5) | `1.95` (#3) |
+| 8 | Java 25 (JVM C2) | `9.11` | `56.41` | `3.53` (#9) | `11.77` (#5) | `4.31` (#5) | `3.65` (#16) | `4.47` (#16) | `6.58` (#12) | `1.69` (#8) | `18.91` (#9) | `1.49` (#2) |
+| 9 | Deno | `9.11` | `246.96` | `3.29` (#4) | `11.19` (#1) | `30.07` (#15) | `1.07` (#7) | `1.32` (#7) | `4.00` (#5) | `6.96` (#12) | `138.99` (#17) | `50.07` (#14) |
+| 10 | Bun 1.3 | `9.56` | `130.09` | `3.65` (#12) | `12.36` (#10) | `6.96` (#8) | `0.51` (#5) | `0.72` (#4) | `5.00` (#6) | `11.07` (#14) | `37.77` (#12) | `52.04` (#15) |
+| 11 | LuaJIT 2.1 (FFI) | `9.78` | `123.90` | `3.19` (#2) | `11.40` (#3) | `6.82` (#7) | `2.69` (#12) | `3.75` (#15) | `5.64` (#11) | `6.90` (#11) | `39.48` (#14) | `44.03` (#13) |
+| 12 | Go 1.27 | `10.33` | `82.25` | `3.57` (#10) | `11.80` (#6) | `3.51` (#3) | `3.15` (#14) | `3.17` (#14) | `7.96` (#13) | `1.76` (#10) | `25.23` (#11) | `22.10` (#12) |
+| 13 | Blood 0.0.28 (`-O3 --lto full`) | `11.56` | `123.16` | `29.87` (#18) | `29.46` (#19) | `31.26` (#16) | `2.56` (#9) | `2.54` (#9) | `5.47` (#10) | `1.76` (#9) | `17.24` (#7) | `3.00` (#7) |
+| 14 | PHP 8 (OPcache JIT) | `11.89` | `139.20` | `25.98` (#17) | `12.46` (#12) | `29.02` (#14) | `0.76` (#6) | `0.96` (#6) | `11.45` (#16) | `20.14` (#16) | `23.85` (#10) | `14.60` (#10) |
+| 15 | Node.js 22 | `12.44` | `151.96` | `3.71` (#13) | `12.40` (#11) | `16.81` (#13) | `1.18` (#8) | `1.39` (#8) | `11.25` (#15) | `7.50` (#13) | `45.05` (#15) | `52.67` (#16) |
+| 16 | Python 3 | `14.11` | `902.00` | `3.60` (#11) | `12.17` (#8) | `15.68` (#12) | `2.75` (#13) | `2.86` (#13) | `8.97` (#14) | `430.80` (#19) | `257.65` (#18) | `167.52` (#19) |
+| 17 | Perl 5 | `16.11` | `1594.89` | `18.64` (#16) | `11.64` (#4) | `35.09` (#17) | `3.42` (#15) | `7.52` (#18) | `28.92` (#18) | `143.53` (#18) | `285.94` (#19) | `1060.19` (#20) |
+| 18 | OCaml 5.5 (`-O3`) | `16.56` | `249.45` | `57.95` (#19) | `13.04` (#17) | `63.01` (#19) | `8.69` (#19) | `13.17` (#19) | `17.19` (#17) | `17.70` (#15) | `38.75` (#13) | `19.94` (#11) |
+| 19 | Ruby 4.0 (YJIT) | `17.67` | `1192.78` | `7.11` (#15) | `14.90` (#18) | `54.45` (#18) | `5.41` (#18) | `5.09` (#17) | `53.23` (#19) | `826.74` (#20) | `81.77` (#16) | `144.09` (#18) |
+| 20 | Lua 5.4 | `19.33` | `5839.66` | `1033.70` (#20) | `426.30` (#20) | `1111.02` (#20) | `623.96` (#20) | `391.70` (#20) | `1671.23` (#20) | `96.38` (#17) | `428.14` (#20) | `57.23` (#17) |
 
 ---
 
@@ -344,7 +344,7 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 <summary><strong>Recent Changelog (v0.10.3 – v0.10.12)</strong></summary>
 
 - **0.10.12 (in development)**:
-  - **Production Standard Library Expansion (30 new builtins across ARM64, x86_64 & LSP)**: added `"crypto"` (HW-accelerated SHA-256 / HMAC-SHA256, 64-round register-resident MD5 `md5`/`md5Bytes`, CSPRNG), `"encoding"` (2× NEON & SSSE3 Base64 & Hex), `"time"` (2× ping-pong hoisted `cntvct_el0` `nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (Dual-Cluster Scalar+NEON 10× & x86_64 4× WyRand, `secureU64`), `"path"` (known-length SSA tracking & last-slash cached zero-copy `join`/`basename`/`dirname`/`ext`), `"os"` (`cpuCount`, `platform`, `arch`, `kill`, `tempDir`), and `net.shutdown` — achieving **#1 Overall (`2.89` avg rank, `24.32 ms` total) peak-vs-peak across 20 languages on ARM64 and beating `clang -O3 -flto` (`87.13 ms` vs `95.38 ms`) on x86_64**.
+  - **Production Standard Library Expansion (30 new builtins across ARM64, x86_64 & LSP)**: added `"crypto"` (HW-accelerated SHA-256 / HMAC-SHA256, immediate-K 64-round register-resident MD5 `md5`/`md5Bytes`, CSPRNG), `"encoding"` (64B-aligned 2× NEON & SSSE3 Base64 & Hex), `"time"` (2× ping-pong hoisted `cntvct_el0` & auto-calibrated `rdtsc` `nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (Dual-Cluster Scalar+NEON 10× & x86_64 4× WyRand, `secureU64`), `"path"` (known-length SSA tracking & escape-free O(1) inline `join`/`basename`/`dirname`/`ext`), `"os"` (`cpuCount`, `platform`, `arch`, `kill`, `tempDir`), and `net.shutdown` — achieving **#1 Overall (`1.22` avg rank, `21.25 ms` total — 7 sole #1s + 2 virtual ties) peak-vs-peak across 20 languages on ARM64 and beating `clang -O3 -flto -mssse3` (`90.61 ms` vs `100.61 ms`, +11% faster) on x86_64**.
   - **100% Native ARM64 host compiler** (`aarch64-apple-darwin` & `linux-arm64`) with zero Rosetta overhead, alongside native x86_64 on Linux/Windows/Intel Mac.
   - **Modularized compiler architecture**: split `parser.s`, `sema.s`, and all 6 backend `codegen.s` files into **71 domain modules** with 0% overhead.
   - Added `os.strMark` / `os.strRewind` / `os.strAlloc` / `os.ptrToStr`, `net.peerIpv4`, and Darwin `read_nocancel` / `write_nocancel` socket syscalls.

@@ -296,8 +296,8 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
 
         if (op == OP_FUNC()) {
             ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
-            const np = (b >> 16) & 65535;
-            const nl = b & 65535;
+            const np = (b >> 24) & 127;
+            const nl = b & 0xFFFFFF;
             const frame = alignUp((nl + 2) * 4, 8);
             t2Emit(ir, mem, 0xE92D, 0x4800);                                  // push.w {r11, lr}
             emit16(ir, mem, 0x46EB); emit16(ir, mem, 0xBF00);                 // mov r11, sp; nop

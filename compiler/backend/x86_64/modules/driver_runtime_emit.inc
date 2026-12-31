@@ -14,6 +14,7 @@ x86_64_codegen:
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
     mov qword ptr [rip + cg_avx2_bss_off], -1
+    mov qword ptr [rip + cg_se_bss_off], -1
     mov qword ptr [rip + g_patch_count], 0
     mov qword ptr [rip + g_used_helpers], 0
     mov qword ptr [rip + g_used_helpers2], 0
@@ -1042,7 +1043,7 @@ x86_64_codegen:
     and rax, -64
     mov qword ptr [rip + cg_str_arena_bss_off], rax
     push rax
-    add rax, 0x50000
+    add rax, 0x100000
     mov qword ptr [rip + g_bss_size], rax
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_ALLOC * 8], r13
@@ -1073,6 +1074,17 @@ x86_64_codegen:
     jnc .Lcg_ch_scat
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], r13
+    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jnc .Lcg_ch_slen_body
+    lea rdi, [rip + .Lx64_slen_cache_start]
+    mov esi, .Lx64_slen_cache_end - .Lx64_slen_cache_start
+    call emit_bytes
+    call cg_get_se_bss_off
+    mov rdx, rax
+    lea edi, [r13 + .Lxsc_bss - .Lx64_slen_cache_start + 3]
+    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov r13, qword ptr [rip + g_code_len]
+.Lcg_ch_slen_body:
     cmp qword ptr [rip + g_target], TARGET_X86_64
     je 10f
     lea rdi, [rip + .Lrt_str_len_start]
@@ -1908,7 +1920,7 @@ x86_64_codegen:
     add rax, 63
     and rax, -64
     push rax
-    add rax, 0x50000
+    add rax, 0x100000
     mov qword ptr [rip + g_bss_size], rax
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_NET_RECV * 8], r13
@@ -2043,6 +2055,19 @@ x86_64_codegen:
     mov qword ptr [rip + g_bss_size], rax
 20: mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_STR_SCOPE * 8], r13
+    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jnc 201f
+    lea rdi, [rip + .Lx64_sscope_clr_start]
+    mov esi, .Lx64_sscope_clr_end - .Lx64_sscope_clr_start
+    call emit_bytes
+    call cg_get_se_bss_off
+    mov rdx, rax
+    lea edi, [r13 + .Lxssr_se - .Lx64_sscope_clr_start + 3]
+    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lxssr_ar - .Lx64_sscope_clr_start + 3]
+    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_str_arena_bss_off]; xor ecx, ecx; call patch_add
+    mov r13, qword ptr [rip + g_code_len]
+201:
     lea rdi, [rip + .Lrt_str_scope_start]
     mov esi, .Lrt_str_scope_end - .Lrt_str_scope_start
     call emit_bytes
@@ -2194,11 +2219,8 @@ x86_64_codegen:
 2204:
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc 2205f
-    mov rax, qword ptr [rip + g_bss_size]
-    add rax, 63; and rax, -64
+    call cg_get_se_bss_off
     mov r14, rax
-    add rax, 64
-    mov qword ptr [rip + g_bss_size], rax
     # Pad BEFORE trampoline so trampoline (5B) + wrapper (20B) = 25B lands
     # _luma_x64_stdlib_ext_start on an EXACT 16-byte boundary (required for movdqa, 0 runtime NOPs!)
 22040:

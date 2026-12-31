@@ -6,14 +6,13 @@
     jnc .Lash_len
     bts rbx, HELPER_VEC_GROW
     bts qword ptr [rip + g_used_helpers], HELPER_VEC_GROW
-    cmp qword ptr [rip + g_bss_size], 0x60000
+    cmp qword ptr [rip + g_bss_size], 0x170000
     jae 1f
-    mov qword ptr [rip + g_bss_size], 0x60000
+    mov qword ptr [rip + g_bss_size], 0x170000
 1:  mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_ALLOC * 8], rax
     mov edi, 0x91001C00; call a64_emit32    # add x0, x0, #7
-    mov edi, 0xD28000E9; call a64_emit32    # mov x9, #7
-    mov edi, 0x8A290000; call a64_emit32    # bic x0, x0, x9
+    mov edi, 0x927DF000; call a64_emit32    # and x0, x0, #-8
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 0x5400004C; call a64_emit32    # b.gt valid
     mov edi, 0xD4200000; call a64_emit32    # brk #0
@@ -42,8 +41,8 @@
 .Lash_claim:
     mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8] (cursor, remaining)
     mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax
-    mov edi, 0x91010109; call a64_emit32    # add x9, x8, #64
-    mov edi, 10; mov esi, 0x50000 - 64; call a64_mov_imm64
+    mov edi, 0x91418109; call a64_emit32    # add x9, x8, #0x60, lsl #12 (bss+0x70000, 1MB lazy BSS slab!)
+    mov edi, 10; mov esi, 0x100000; call a64_mov_imm64
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xEB00015F; call a64_emit32    # cmp x10, x0
     mov edi, 3; call a64_emit_bcond_ph; mov r14, rax # b.lo extend

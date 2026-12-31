@@ -7,7 +7,7 @@ a64_var_loc:        .space A64_MAX_VARS * 4     # i32: 0..31=xReg, 32..63=dReg, 
 a64_var_weight:     .space A64_MAX_VARS * 4     # u32 loop-weighted reference count
 a64_var_first:      .space A64_MAX_VARS * 4     # i32 first AST preorder timestamp (-1=unused)
 a64_var_last:       .space A64_MAX_VARS * 4     # i32 last AST preorder timestamp (-1=unused)
-a64_var_flags:      .space A64_MAX_VARS         # u8 bit0: addrOf, bit1: reassigned, bit2: klen stdlib init
+a64_var_flags:      .space A64_MAX_VARS         # u8 bit0: addrOf, bit1: reassigned, bit2: klen stdlib init, bit3: ptr escaped
 a64_var_klen_off:   .space A64_MAX_VARS * 4     # i32 stack offset below x29 for shadow str len (0=none)
 a64_var_tried:      .space A64_MAX_VARS         # u8 scratch flag during interval regalloc
 .p2align 3
@@ -426,6 +426,8 @@ a64_scan_node:
     call a64_add_weight
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lasn_ret
+    lea rdx, [rip + a64_var_flags]
+    or byte ptr [rdx + rdi], 8              # pointer/value escapes beyond .len()!
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
     cmp eax, TY_SLICE_BASE; jb .Lasn_ret
@@ -756,7 +758,10 @@ a64_scan_node:
 1:  cmp r12d, dword ptr [rbx + 0]
     jae .Lasn_ret
     mov edi, dword ptr [rbx + 16 + r12 * 4]
-    mov esi, r13d
+    cmp edi, A64_MAX_VARS; jae 2f
+    lea rdx, [rip + a64_var_flags]
+    or byte ptr [rdx + rdi], 8
+2:  mov esi, r13d
     call a64_add_weight
     inc r12d
     jmp 1b
@@ -767,7 +772,10 @@ a64_scan_node:
     mov qword ptr [rip + a64_fn_is_leaf], 0
 1:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    mov esi, r13d
+    cmp edi, A64_MAX_VARS; jae 2f
+    lea rdx, [rip + a64_var_flags]
+    or byte ptr [rdx + rdi], 8
+2:  mov esi, r13d
     call a64_add_weight
     movzx eax, byte ptr [r12 + NODE_OFF_AUX]
     cmp eax, TY_SLICE_BASE; jb .Lasn_a
@@ -780,7 +788,10 @@ a64_scan_node:
 
 .Lasn_idx_asg:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    mov esi, r13d
+    cmp edi, A64_MAX_VARS; jae 2f
+    lea rdx, [rip + a64_var_flags]
+    or byte ptr [rdx + rdi], 8
+2:  mov esi, r13d
     call a64_add_weight
     movzx eax, byte ptr [r12 + NODE_OFF_AUX]
     cmp eax, TY_SLICE_BASE; jb .Lasn_ab
@@ -1241,7 +1252,13 @@ a64_analyze_fn:
     add eax, 7
     and eax, -8
     add r9d, eax
-    lea eax, [r9d + r14d]
+    cmp eax, 64
+    jb 10f
+    lea ecx, [r9d + r14d + 63]
+    and ecx, -64
+    sub ecx, r14d
+    mov r9d, ecx
+10: lea eax, [r9d + r14d]
     lea rcx, [rip + a64_var_off]
     mov dword ptr [rcx + r8 * 4], eax
 .Laaf_vnext:

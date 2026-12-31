@@ -850,10 +850,10 @@ a64_emit_stdlib_ext:
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x61000
-1:  # Align BEFORE trampoline so trampoline (4B) + 7 wrapper insns (28B) = 32B lands
+1:  # Align BEFORE trampoline so trampoline (4B) + 6 wrapper insns (24B) = 28B lands
     # _luma_a64_stdlib_ext_start on an EXACT 64-byte boundary with ZERO runtime NOPs!
 8:  mov rax, qword ptr [rip + g_code_len]
-    add rax, 32
+    add rax, 28
     test rax, 63
     jz 9f
     mov edi, 0xD503201F; call a64_emit32    # nop (cold padding before entry!)

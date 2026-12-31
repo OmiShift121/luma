@@ -81,6 +81,14 @@ export function ST_H_FS_RLINE(): i64 { return 42; }
 export function ST_H_NET_LSTN(): i64 { return 43; }
 export function ST_H_NET_SEND(): i64 { return 44; }
 export function ST_VSP(): i64        { return 45; }
+export function ST_H_READFILE(): i64 { return 46; }
+export function ST_H_VEC_NEW(): i64  { return 47; }
+export function ST_H_VEC_GROW(): i64 { return 48; }
+export function ST_H_VEC_FREE(): i64 { return 49; }
+export function ST_H_MEMZERO(): i64  { return 50; }
+export function ST_CATCH_LBL(): i64  { return 51; }
+export function ST_VEC_CNT(): i64    { return 52; }
+export function ST_VEC_SLOT0(): i64  { return 53; } // 53..56 (up to 4 Vecs per fn)
 export function VS_BASE(): i64       { return 65240; } // 64 * 2 = 128 slots -> 65368
 
 // Table base indices inside ir: i64[65535]
@@ -126,9 +134,14 @@ export function HLP_ARG_STR(): i64   { return 11; }
 export function HLP_FS_RLINE(): i64  { return 12; }
 export function HLP_NET_LSTN(): i64  { return 13; }
 export function HLP_NET_SEND(): i64  { return 14; }
+export function HLP_READFILE(): i64  { return 15; }
+export function HLP_VEC_NEW(): i64   { return 16; }
+export function HLP_VEC_GROW(): i64  { return 17; }
+export function HLP_VEC_FREE(): i64  { return 18; }
+export function HLP_MEMZERO(): i64   { return 19; }
 
 // Linear IR opcodes
-export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<16)|nSlots
+export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<24)|(nSlots&0xFFFFFF)
 export function OP_ENDFUNC(): i64    { return 2; }
 export function OP_PUSH_INT(): i64   { return 3; }   // a=val
 export function OP_PUSH_STR(): i64   { return 4; }   // a=roOff
@@ -183,6 +196,23 @@ export function OP_NET_RECV_B(): i64   { return 52; }  // pops bufLen, bufPtr, f
 export function OP_NET_SEND_B(): i64   { return 53; }  // pops wlen, bufLen, bufPtr, fd -> pushes nwritten
 export function OP_NET_SEND(): i64     { return 54; }  // pops cstr, fd -> pushes nwritten
 export function OP_NET_CLOSE(): i64    { return 55; }  // pops fd -> pushes rc
+export function OP_MEMZERO(): i64      { return 56; }  // a=endSlot, b=byteLen
+export function OP_FS_READFILE(): i64  { return 57; }  // pops path -> pushes cstr (0 on err)
+export function OP_PANIC(): i64        { return 58; }  // pops msg -> prints + exits 101
+export function OP_VEC_NEW(): i64      { return 59; }  // a=vecSlot (3 consecutive slots: ptr, len, cap)
+export function OP_VEC_PUSH(): i64     { return 60; }  // a=vecSlot; pops val
+export function OP_VEC_LOAD(): i64     { return 61; }  // a=vecSlot; pops idx -> pushes val
+export function OP_VEC_STORE(): i64    { return 62; }  // a=vecSlot; pops val, idx
+export function OP_VEC_LEN(): i64      { return 63; }  // a=vecSlot -> pushes len
+export function OP_VEC_FREE(): i64     { return 64; }  // a=vecSlot -> unmaps ptr if non-null
+export function OP_F64_ADD(): i64      { return 65; }
+export function OP_F64_SUB(): i64      { return 66; }
+export function OP_F64_MUL(): i64      { return 67; }
+export function OP_F64_DIV(): i64      { return 68; }
+export function OP_I64_TO_F64(): i64   { return 69; }
+export function OP_F64_TO_I64(): i64   { return 70; }
+export function OP_F64_NEG(): i64      { return 71; }
+export function OP_TRY_UNWRAP(): i64   { return 72; }  // a=catchLbl; pops val -> if 0 jmp catchLbl else keep val
 
 // Code emission helpers (into mem[MEM_CODE + codeLen])
 export function emit8(ir: i64[], mem: u8[], b: i64) {
@@ -335,6 +365,11 @@ export function getHelperOff(ir: i64[], hid: i64): i64 {
     if (hid == HLP_FS_RLINE()) { return ir[ST_H_FS_RLINE()]; }
     if (hid == HLP_NET_LSTN()) { return ir[ST_H_NET_LSTN()]; }
     if (hid == HLP_NET_SEND()) { return ir[ST_H_NET_SEND()]; }
+    if (hid == HLP_READFILE()) { return ir[ST_H_READFILE()]; }
+    if (hid == HLP_VEC_NEW())  { return ir[ST_H_VEC_NEW()]; }
+    if (hid == HLP_VEC_GROW()) { return ir[ST_H_VEC_GROW()]; }
+    if (hid == HLP_VEC_FREE()) { return ir[ST_H_VEC_FREE()]; }
+    if (hid == HLP_MEMZERO())  { return ir[ST_H_MEMZERO()]; }
     return ir[ST_H_PNL()];
 }
 

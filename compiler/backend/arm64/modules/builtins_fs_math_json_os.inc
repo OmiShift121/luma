@@ -321,10 +321,12 @@
     mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     mov edi, 0x9141818C; call a64_emit32    # add x12, x12, #0x60, lsl #12
     mov edi, 0x9105018C; call a64_emit32    # add x12, x12, #0x140
-    mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
-    mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
-    mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
-    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96] (clear last-slash cache!)
+    mov edi, 0xF900019F; call a64_emit32    # str xzr, [x12, #0]  (GPR store: 0 SIMD-to-GPR stall!)
+    mov edi, 0xF900099F; call a64_emit32    # str xzr, [x12, #16]
+    mov edi, 0xF900119F; call a64_emit32    # str xzr, [x12, #32]
+    mov edi, 0xF900199F; call a64_emit32    # str xzr, [x12, #48]
+    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96]  (clear last-slash cache!)
+    mov edi, 0xF900399F; call a64_emit32    # str xzr, [x12, #112] (clear ext-len cache!)
     mov edi, 0xF940218D; call a64_emit32    # ldr x13, [x12, #64]
     mov edi, 0xCB0901AE; call a64_emit32    # sub x14, x13, x9
     mov edi, 0xEB0A01DF; call a64_emit32    # cmp x14, x10
@@ -352,10 +354,11 @@
     mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
     mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
     mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
-    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96] (clear last-slash cache!)
     mov edi, 0xAD020180; call a64_emit32    # stp q0, q0, [x12, #64]
-    mov edi, 0xF900319F; call a64_emit32    # str xzr, [x12, #96]
+    mov edi, 0xAD030180; call a64_emit32    # stp q0, q0, [x12, #96] (clear last-slash & ext caches!)
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jc 1f
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz 1f

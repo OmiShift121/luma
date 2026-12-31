@@ -912,6 +912,20 @@ cg_get_avx2_bss_off:
     mov rax, qword ptr [rip + cg_avx2_bss_off]
 1:  ret
 
+# cg_get_se_bss_off() -> rax = 64-byte aligned BSS offset of 256B stdlib_ext state + O(1) str-len/path cache
+cg_get_se_bss_off:
+    mov rax, qword ptr [rip + cg_se_bss_off]
+    test rax, rax
+    jns 1f
+    mov rax, qword ptr [rip + g_bss_size]
+    add rax, 63
+    and rax, -64
+    mov qword ptr [rip + cg_se_bss_off], rax
+    add rax, 256
+    mov qword ptr [rip + g_bss_size], rax
+    mov rax, qword ptr [rip + cg_se_bss_off]
+1:  ret
+
 cg_try_vec_sum:
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lvs_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lvs_no

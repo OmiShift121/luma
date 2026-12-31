@@ -37,7 +37,7 @@
     test rax, rax
     jnz .Lsa_space
     lea rax, [r8 + 64]
-    mov qword ptr [r8 + 16], 0x50000 - 64
+    mov qword ptr [r8 + 16], 0x100000 - 64
 .Lsa_space:
     cmp rdi, qword ptr [r8 + 16]
     jbe .Lsa_claim
@@ -91,6 +91,51 @@
     ud2
 .Lrt_str_alloc_end:
 
+# O(1) 4-slot strlen cache prefix for x86_64 HELPER_STR_LEN (preserves rdi; clobbers rax, rcx)
+.Lx64_slen_cache_start:
+.Lxsc_bss:
+    lea rcx, [rip + 0]                      # patched -> cg_se_bss_off
+    cmp rdi, qword ptr [rcx + 0x40]; je 1f
+    cmp rdi, qword ptr [rcx + 0x50]; je 2f
+    cmp rdi, qword ptr [rcx + 0x60]; je 3f
+    cmp rdi, qword ptr [rcx + 0x70]; je 4f
+    jmp .Lx64_slen_cache_end
+1:  mov rax, qword ptr [rcx + 0x48]; ret
+2:  mov rax, qword ptr [rcx + 0x58]; ret
+3:  mov rax, qword ptr [rcx + 0x68]; ret
+4:  mov rax, qword ptr [rcx + 0x78]; ret
+.Lx64_slen_cache_end:
+
+# Invalidate stdlib_ext str-len/path caches on x86_64 strRewind (esi != 0; preserves ALL regs!)
+.Lx64_sscope_clr_start:
+    test esi, esi
+    jz .Lx64_sscope_clr_end
+    push rax; push rcx; push rdx; push r8
+.Lxssr_se:
+    lea r8, [rip + 0]                       # patched -> cg_se_bss_off
+    xor eax, eax
+    mov qword ptr [r8 + 0x40], rax
+    mov qword ptr [r8 + 0x50], rax
+    mov qword ptr [r8 + 0x60], rax
+    mov qword ptr [r8 + 0x70], rax
+    mov qword ptr [r8 + 0xA0], rax
+.Lxssr_ar:
+    lea rcx, [rip + 0]                      # patched -> cg_str_arena_bss_off
+    mov rdx, qword ptr [rcx + 32]           # cur slab
+    cmp rdx, qword ptr [rdi + 16]           # saved slab
+    jne 1f
+    mov rcx, qword ptr [rdi]                # saved cur
+    mov rdx, qword ptr [rdi + 8]            # saved rem
+    mov rax, qword ptr [r8 + 0x80]; sub rax, rcx; cmp rax, rdx; jae 2f
+    mov qword ptr [r8 + 0x80], 0
+2:  mov rax, qword ptr [r8 + 0x90]; sub rax, rcx; cmp rax, rdx; jae 3f
+    mov qword ptr [r8 + 0x90], 0
+    jmp 3f
+1:  mov qword ptr [r8 + 0x80], rax
+    mov qword ptr [r8 + 0x90], rax
+3:  pop r8; pop rdx; pop rcx; pop rax
+.Lx64_sscope_clr_end:
+
 # __rt_str_scope(rdi=&mark_24b, esi=op: 0=mark, 1=rewind) — preserves ALL registers!
 .Lrt_str_scope_start:
     push rax
@@ -107,7 +152,7 @@
     jnz 3f
     lea rax, [r8 + 64]
     mov qword ptr [r8 + 8], rax
-    mov qword ptr [r8 + 16], 0x50000 - 64
+    mov qword ptr [r8 + 16], 0x100000 - 64
 3:  test esi, esi
     jnz 4f
     mov qword ptr [rdi], rax

@@ -300,9 +300,13 @@ a64_hoist_rand_exit:
     mov r14d, 18; cmp ebx, BUILTIN_PATH_BASENAME; je 1f
     mov r14d, 19; cmp ebx, BUILTIN_PATH_DIRNAME;  je 1f
     mov r14d, 20
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_try_ireg
+    cmp eax, 0; jl 2f
+    mov edi, 1; mov esi, eax; call a64_mov_rr # direct mov x1, xReg (0 redundant mov!)
+    jmp 3f
+2:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+3:  xor edi, edi; mov esi, r14d; call a64_mov_imm64
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 

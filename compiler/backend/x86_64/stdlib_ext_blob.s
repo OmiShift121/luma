@@ -10,7 +10,9 @@
 .globl _luma_x64_stdlib_ext_start
 _luma_x64_stdlib_ext_start:
     # === ZERO-STACK LEAF FAST PATHS ===
+    cmp rdi, 17; je Lxe_path_join_leaf
     cmp rdi, 18; je Lxe_path_basename_leaf
+    cmp rdi, 19; je Lxe_path_dirname_leaf
     cmp rdi, 20; je Lxe_path_ext_leaf
     cmp rdi, 13; je Lxe_rand_u64_leaf
     cmp rdi, 14; je Lxe_rand_range_leaf
@@ -59,9 +61,29 @@ Lxe_ret:
     ret
 
 # ============================================================================
-# LEAF FAST PATHS: time.nowNs, rand.seed, rand.u64, rand.range, rand.f64, rand reduce
+# LEAF FAST PATHS: time.nowNs (rdtsc + auto-calibrated invariant TSC!), rand.seed/u64/range/f64/reduce
 # ============================================================================
 Lxe_time_now_ns_leaf:
+    mov rcx, qword ptr [r10 + 8]
+    cmp rcx, 2
+    je Lxe_now_tsc_1g
+    ja Lxe_now_tsc_scale
+    cmp rcx, 1
+    je Lxe_now_sys
+    jmp Lxe_now_cal
+Lxe_now_tsc_1g:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    ret
+Lxe_now_tsc_scale:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mul rcx
+    shrd rax, rdx, 32
+    ret
+Lxe_now_sys:
     sub rsp, 32
     test r11, r11
     jnz Lxe_now_mac
@@ -87,6 +109,71 @@ Lxe_now_mac:
     add rax, rcx
     add rsp, 32
     ret
+# One-time invariant TSC calibration (250 us spin once per process; snaps exact 1 GHz / 24 MHz)
+Lxe_now_cal:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r12, r10                    # save bss_ptr
+    mov r13, r11                    # save os_flag
+    mov eax, 0x80000000
+    cpuid
+    cmp eax, 0x80000007
+    jb Lxe_cal_fail
+    mov eax, 0x80000007
+    cpuid
+    test edx, 0x100                 # bit 8: Invariant TSC
+    jz Lxe_cal_fail
+    mov r11, r13; call Lxe_now_sys
+    mov r14, rax                    # ns0
+    rdtsc; shl rdx, 32; or rax, rdx
+    mov r15, rax                    # tsc0
+Lxe_cal_spin:
+    mov r11, r13; call Lxe_now_sys
+    mov rbx, rax
+    sub rbx, r14                    # d_ns
+    cmp rbx, 250000                 # wait >= 250 us
+    jb Lxe_cal_spin
+    rdtsc; shl rdx, 32; or rax, rdx
+    sub rax, r15                    # d_tsc
+    jz Lxe_cal_fail
+    mov rcx, rax                    # divisor = d_tsc
+    mov rax, rbx
+    mov rdx, rbx
+    shl rax, 32
+    shr rdx, 32                     # rdx:rax = d_ns << 32
+    cmp rdx, rcx
+    jae Lxe_cal_fail
+    div rcx                         # rax = (d_ns << 32) / d_tsc (32.32 fixed point)
+    # Snap 1 GHz (0x100000000 +/- 3%) -> mode 2 (exact ns = tsc, 4 insns!)
+    mov rcx, 0x100000000
+    mov rdx, rax
+    sub rdx, rcx
+    jns 1f
+    neg rdx
+1:  cmp rdx, 0x8000000              # 1/32 = 3.125%
+    ja 2f
+    mov qword ptr [r12 + 8], 2
+    jmp Lxe_cal_done
+2:  # Snap 24 MHz (125/3 * 2^32 = 0x29AAAAAAAAAB +/- 3%)
+    mov rcx, 0x29AAAAAAAAAB
+    mov rdx, rax
+    sub rdx, rcx
+    jns 3f
+    neg rdx
+3:  mov r8, 0x1400000000
+    cmp rdx, r8
+    ja 4f
+    mov rax, rcx
+4:  cmp rax, 4
+    jb Lxe_cal_fail
+    mov qword ptr [r12 + 8], rax
+    jmp Lxe_cal_done
+Lxe_cal_fail:
+    mov qword ptr [r12 + 8], 1
+Lxe_cal_done:
+    mov r10, r12
+    mov r11, r13
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    jmp Lxe_time_now_ns_leaf
 
 Lxe_rand_seed_leaf:
     or rsi, 1
@@ -298,6 +385,25 @@ Lxs_d:
     sub rax, rdi
     ret
 
+# Cached strlen(rdi=s, rsi=bss_ptr) -> rax=len (checks Slots 4/5/0; rotates 4->5 on miss)
+Lxe_strlen_cached:
+    cmp rdi, qword ptr [rsi + 0x80]; je 1f
+    cmp rdi, qword ptr [rsi + 0x90]; je 2f
+    cmp rdi, qword ptr [rsi + 0x40]; je 3f
+    push rsi
+    call Lxe_strlen
+    pop rsi
+    mov rcx, qword ptr [rsi + 0x80]
+    mov rdx, qword ptr [rsi + 0x88]
+    mov qword ptr [rsi + 0x90], rcx
+    mov qword ptr [rsi + 0x98], rdx
+    mov qword ptr [rsi + 0x80], rdi
+    mov qword ptr [rsi + 0x88], rax
+    ret
+1:  mov rax, qword ptr [rsi + 0x88]; ret
+2:  mov rax, qword ptr [rsi + 0x98]; ret
+3:  mov rax, qword ptr [rsi + 0x48]; ret
+
 # ============================================================================
 # CRYPTO: Fully-Unrolled 64-Round x86_64 SHA-256 + SSSE3 Hex Digest + HMAC
 # ============================================================================
@@ -338,25 +444,150 @@ Lxsb_blk:
     movdqa xmmword ptr [rsp + 16], xmm1
     movdqa xmmword ptr [rsp + 32], xmm2
     movdqa xmmword ptr [rsp + 48], xmm3
-    mov ecx, 16
-Lxsb_w1:
-    mov eax, dword ptr [rsp + rcx * 4 - 60]
-    mov edx, eax; ror edx, 7
-    mov edi, eax; ror edi, 18
-    xor edx, edi
-    shr eax, 3; xor edx, eax
-    mov eax, dword ptr [rsp + rcx * 4 - 8]
-    mov edi, eax; ror edi, 17
-    mov r8d, eax; ror r8d, 19
-    xor edi, r8d
-    shr eax, 10; xor edi, eax
-    add edx, dword ptr [rsp + rcx * 4 - 64]
-    add edx, dword ptr [rsp + rcx * 4 - 28]
-    add edx, edi
-    mov dword ptr [rsp + rcx * 4], edx
-    inc ecx
-    cmp ecx, 64
-    jb Lxsb_w1
+    mov eax, dword ptr [rsp + 4]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 56];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 0]; add edx, dword ptr [rsp + 36]; add edx, edi; mov dword ptr [rsp + 64], edx
+    mov eax, dword ptr [rsp + 8]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 60];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 4]; add edx, dword ptr [rsp + 40]; add edx, edi; mov dword ptr [rsp + 68], edx
+    mov eax, dword ptr [rsp + 12]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 64];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 8]; add edx, dword ptr [rsp + 44]; add edx, edi; mov dword ptr [rsp + 72], edx
+    mov eax, dword ptr [rsp + 16]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 68];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 12]; add edx, dword ptr [rsp + 48]; add edx, edi; mov dword ptr [rsp + 76], edx
+    mov eax, dword ptr [rsp + 20]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 72];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 16]; add edx, dword ptr [rsp + 52]; add edx, edi; mov dword ptr [rsp + 80], edx
+    mov eax, dword ptr [rsp + 24]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 76];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 20]; add edx, dword ptr [rsp + 56]; add edx, edi; mov dword ptr [rsp + 84], edx
+    mov eax, dword ptr [rsp + 28]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 80];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 24]; add edx, dword ptr [rsp + 60]; add edx, edi; mov dword ptr [rsp + 88], edx
+    mov eax, dword ptr [rsp + 32]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 84];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 28]; add edx, dword ptr [rsp + 64]; add edx, edi; mov dword ptr [rsp + 92], edx
+    mov eax, dword ptr [rsp + 36]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 88];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 32]; add edx, dword ptr [rsp + 68]; add edx, edi; mov dword ptr [rsp + 96], edx
+    mov eax, dword ptr [rsp + 40]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 92];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 36]; add edx, dword ptr [rsp + 72]; add edx, edi; mov dword ptr [rsp + 100], edx
+    mov eax, dword ptr [rsp + 44]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 96];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 40]; add edx, dword ptr [rsp + 76]; add edx, edi; mov dword ptr [rsp + 104], edx
+    mov eax, dword ptr [rsp + 48]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 100];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 44]; add edx, dword ptr [rsp + 80]; add edx, edi; mov dword ptr [rsp + 108], edx
+    mov eax, dword ptr [rsp + 52]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 104];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 48]; add edx, dword ptr [rsp + 84]; add edx, edi; mov dword ptr [rsp + 112], edx
+    mov eax, dword ptr [rsp + 56]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 108];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 52]; add edx, dword ptr [rsp + 88]; add edx, edi; mov dword ptr [rsp + 116], edx
+    mov eax, dword ptr [rsp + 60]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 112];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 56]; add edx, dword ptr [rsp + 92]; add edx, edi; mov dword ptr [rsp + 120], edx
+    mov eax, dword ptr [rsp + 64]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 116];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 60]; add edx, dword ptr [rsp + 96]; add edx, edi; mov dword ptr [rsp + 124], edx
+    mov eax, dword ptr [rsp + 68]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 120];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 64]; add edx, dword ptr [rsp + 100]; add edx, edi; mov dword ptr [rsp + 128], edx
+    mov eax, dword ptr [rsp + 72]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 124];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 68]; add edx, dword ptr [rsp + 104]; add edx, edi; mov dword ptr [rsp + 132], edx
+    mov eax, dword ptr [rsp + 76]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 128];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 72]; add edx, dword ptr [rsp + 108]; add edx, edi; mov dword ptr [rsp + 136], edx
+    mov eax, dword ptr [rsp + 80]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 132];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 76]; add edx, dword ptr [rsp + 112]; add edx, edi; mov dword ptr [rsp + 140], edx
+    mov eax, dword ptr [rsp + 84]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 136];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 80]; add edx, dword ptr [rsp + 116]; add edx, edi; mov dword ptr [rsp + 144], edx
+    mov eax, dword ptr [rsp + 88]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 140];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 84]; add edx, dword ptr [rsp + 120]; add edx, edi; mov dword ptr [rsp + 148], edx
+    mov eax, dword ptr [rsp + 92]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 144];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 88]; add edx, dword ptr [rsp + 124]; add edx, edi; mov dword ptr [rsp + 152], edx
+    mov eax, dword ptr [rsp + 96]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 148];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 92]; add edx, dword ptr [rsp + 128]; add edx, edi; mov dword ptr [rsp + 156], edx
+    mov eax, dword ptr [rsp + 100]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 152];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 96]; add edx, dword ptr [rsp + 132]; add edx, edi; mov dword ptr [rsp + 160], edx
+    mov eax, dword ptr [rsp + 104]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 156];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 100]; add edx, dword ptr [rsp + 136]; add edx, edi; mov dword ptr [rsp + 164], edx
+    mov eax, dword ptr [rsp + 108]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 160];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 104]; add edx, dword ptr [rsp + 140]; add edx, edi; mov dword ptr [rsp + 168], edx
+    mov eax, dword ptr [rsp + 112]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 164];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 108]; add edx, dword ptr [rsp + 144]; add edx, edi; mov dword ptr [rsp + 172], edx
+    mov eax, dword ptr [rsp + 116]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 168];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 112]; add edx, dword ptr [rsp + 148]; add edx, edi; mov dword ptr [rsp + 176], edx
+    mov eax, dword ptr [rsp + 120]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 172];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 116]; add edx, dword ptr [rsp + 152]; add edx, edi; mov dword ptr [rsp + 180], edx
+    mov eax, dword ptr [rsp + 124]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 176];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 120]; add edx, dword ptr [rsp + 156]; add edx, edi; mov dword ptr [rsp + 184], edx
+    mov eax, dword ptr [rsp + 128]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 180];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 124]; add edx, dword ptr [rsp + 160]; add edx, edi; mov dword ptr [rsp + 188], edx
+    mov eax, dword ptr [rsp + 132]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 184];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 128]; add edx, dword ptr [rsp + 164]; add edx, edi; mov dword ptr [rsp + 192], edx
+    mov eax, dword ptr [rsp + 136]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 188];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 132]; add edx, dword ptr [rsp + 168]; add edx, edi; mov dword ptr [rsp + 196], edx
+    mov eax, dword ptr [rsp + 140]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 192];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 136]; add edx, dword ptr [rsp + 172]; add edx, edi; mov dword ptr [rsp + 200], edx
+    mov eax, dword ptr [rsp + 144]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 196];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 140]; add edx, dword ptr [rsp + 176]; add edx, edi; mov dword ptr [rsp + 204], edx
+    mov eax, dword ptr [rsp + 148]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 200];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 144]; add edx, dword ptr [rsp + 180]; add edx, edi; mov dword ptr [rsp + 208], edx
+    mov eax, dword ptr [rsp + 152]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 204];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 148]; add edx, dword ptr [rsp + 184]; add edx, edi; mov dword ptr [rsp + 212], edx
+    mov eax, dword ptr [rsp + 156]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 208];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 152]; add edx, dword ptr [rsp + 188]; add edx, edi; mov dword ptr [rsp + 216], edx
+    mov eax, dword ptr [rsp + 160]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 212];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 156]; add edx, dword ptr [rsp + 192]; add edx, edi; mov dword ptr [rsp + 220], edx
+    mov eax, dword ptr [rsp + 164]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 216];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 160]; add edx, dword ptr [rsp + 196]; add edx, edi; mov dword ptr [rsp + 224], edx
+    mov eax, dword ptr [rsp + 168]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 220];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 164]; add edx, dword ptr [rsp + 200]; add edx, edi; mov dword ptr [rsp + 228], edx
+    mov eax, dword ptr [rsp + 172]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 224];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 168]; add edx, dword ptr [rsp + 204]; add edx, edi; mov dword ptr [rsp + 232], edx
+    mov eax, dword ptr [rsp + 176]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 228];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 172]; add edx, dword ptr [rsp + 208]; add edx, edi; mov dword ptr [rsp + 236], edx
+    mov eax, dword ptr [rsp + 180]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 232];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 176]; add edx, dword ptr [rsp + 212]; add edx, edi; mov dword ptr [rsp + 240], edx
+    mov eax, dword ptr [rsp + 184]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 236];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 180]; add edx, dword ptr [rsp + 216]; add edx, edi; mov dword ptr [rsp + 244], edx
+    mov eax, dword ptr [rsp + 188]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 240];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 184]; add edx, dword ptr [rsp + 220]; add edx, edi; mov dword ptr [rsp + 248], edx
+    mov eax, dword ptr [rsp + 192]; mov edx, eax; ror edx, 7; mov edi, eax; ror edi, 18; xor edx, edi; shr eax, 3; xor edx, eax
+    mov eax, dword ptr [rsp + 244];  mov edi, eax; ror edi, 17; mov r8d, eax; ror r8d, 19; xor edi, r8d; shr eax, 10; xor edi, eax
+    add edx, dword ptr [rsp + 188]; add edx, dword ptr [rsp + 224]; add edx, edi; mov dword ptr [rsp + 252], edx
 
     mov rdi, qword ptr [rsp + 256]
     mov r8d,  dword ptr [rdi + 0]
@@ -1408,7 +1639,7 @@ Lxe_rsu_d:
 # ============================================================================
 Lxe_b64_enc:
     mov r12, qword ptr [rbp - 56]
-    mov rdi, r12; call Lxe_strlen; mov r13, rax
+    mov rdi, r12; mov rsi, qword ptr [rbp - 88]; call Lxe_strlen_cached; mov r13, rax
     test r13, r13; jz Lxe_empty_str
     lea rax, [r13 + 2]; xor edx, edx; mov ecx, 3; div rcx
     lea rdi, [rax * 4 + 1]
@@ -1485,6 +1716,10 @@ Lxb64e_t2:
     add rdi, 4
 Lxb64e_f:
     mov byte ptr [rdi], 0
+    mov rcx, qword ptr [rbp - 88]
+    sub rdi, r14
+    mov qword ptr [rcx + 0x40], r14
+    mov qword ptr [rcx + 0x48], rdi
     mov rax, r14
     jmp Lxe_ret
 Lxe_empty_str:
@@ -1494,7 +1729,7 @@ Lxe_empty_str:
 
 Lxe_b64_dec:
     mov r12, qword ptr [rbp - 56]
-    mov rdi, r12; call Lxe_strlen; mov r13, rax
+    mov rdi, r12; mov rsi, qword ptr [rbp - 88]; call Lxe_strlen_cached; mov r13, rax
     test r13, r13; jz Lxb64d_emp
     test r13, 3; jnz Lxb64d_null
     mov rax, r13; shr rax, 2; lea rax, [rax + rax * 2]
@@ -1586,6 +1821,10 @@ Lxb64d_p2:
     cmp byte ptr [rsi + 3], '='; jne Lxb64d_null
 Lxb64d_ok:
     mov byte ptr [rdi], 0
+    mov rcx, qword ptr [rbp - 88]
+    sub rdi, r14
+    mov qword ptr [rcx + 0x40], r14
+    mov qword ptr [rcx + 0x48], rdi
     mov rax, qword ptr [rbp - 72]
     mov qword ptr [rax], 1
     mov qword ptr [rax + 8], r14
@@ -1607,7 +1846,7 @@ Lxb64d_null:
 # SSSE3 2x Unrolled Hex Encode (32B -> 64B per iter!)
 Lxe_hex_enc:
     mov r12, qword ptr [rbp - 56]
-    mov rdi, r12; call Lxe_strlen; mov r13, rax
+    mov rdi, r12; mov rsi, qword ptr [rbp - 88]; call Lxe_strlen_cached; mov r13, rax
     lea rdi, [r13 * 2 + 1]
     call qword ptr [rbp - 80]
     mov r14, rax; mov rdi, rax
@@ -1659,13 +1898,17 @@ Lxhe_sc:
     jmp Lxhe_sc
 Lxhe_f:
     mov byte ptr [rdi], 0
+    mov rcx, qword ptr [rbp - 88]
+    sub rdi, r14
+    mov qword ptr [rcx + 0x50], r14
+    mov qword ptr [rcx + 0x58], rdi
     mov rax, r14
     jmp Lxe_ret
 
 # SSSE3 Hex Decode (32B -> 16B per iter, 100% validated across all 256 bytes!)
 Lxe_hex_dec:
     mov r12, qword ptr [rbp - 56]
-    mov rdi, r12; call Lxe_strlen; mov r13, rax
+    mov rdi, r12; mov rsi, qword ptr [rbp - 88]; call Lxe_strlen_cached; mov r13, rax
     test r13, 1; jnz Lxb64d_null
     mov rcx, r13; shr rcx, 1
     lea rdi, [rcx + 1]
@@ -1774,27 +2017,176 @@ Lxsu_d:
 # ============================================================================
 # PATH: Zero-Copy Leaf basename (18) & ext (20) + Fast SSE2 join (17) & dirname (19)
 # ============================================================================
-Lxe_path_basename_leaf:
-    # rsi = p, r9 = alloc_fn (only used on rare trailing '/')
-    mov rdi, rsi
+# Zero-frame leaf path.join(rsi=a, rdx=b, r9=alloc_fn, r10=bss_ptr) -> rax (Cached Len + Slot 0!)
+Lxe_path_join_leaf:
+    push r12; push r13; push r14; push r15; push rbx; push r10
+    mov r12, rsi; mov r14, rdx; mov rbx, r9
+    # Cached strlen(a) in Slot 4/5
+    cmp r12, qword ptr [r10 + 0x80]; jne 1f
+    mov r13, qword ptr [r10 + 0x88]; jmp 2f
+1:  cmp r12, qword ptr [r10 + 0x90]; jne 11f
+    mov r13, qword ptr [r10 + 0x98]; jmp 2f
+11: mov rdi, r12; call Lxe_strlen; mov r13, rax
+    mov r10, qword ptr [rsp]
+    mov qword ptr [r10 + 0x80], r12; mov qword ptr [r10 + 0x88], r13
+2:  # Cached strlen(b) in Slot 5/4
+    cmp r14, qword ptr [r10 + 0x90]; jne 3f
+    mov r15, qword ptr [r10 + 0x98]; jmp 4f
+3:  cmp r14, qword ptr [r10 + 0x80]; jne 31f
+    mov r15, qword ptr [r10 + 0x88]; jmp 4f
+31: mov rdi, r14; call Lxe_strlen; mov r15, rax
+    mov r10, qword ptr [rsp]
+    mov qword ptr [r10 + 0x90], r14; mov qword ptr [r10 + 0x98], r15
+4:  test r15, r15; jz Lxpjl_a
+    test r13, r13; jz Lxpjl_b
+    cmp byte ptr [r14], '/'; je Lxpjl_b
+Lxpjl_tr:
+    cmp r13, 1; jbe Lxpjl_sep
+    cmp byte ptr [r12 + r13 - 1], '/'; jne Lxpjl_sep
+    dec r13; jmp Lxpjl_tr
+Lxpjl_sep:
+    mov r8d, 1
+    cmp r13, 1; jne Lxpjl_al
+    cmp byte ptr [r12], '/'; jne Lxpjl_al
+    xor r8d, r8d
+Lxpjl_al:
+    push r8
+    lea rdi, [r13 + r15]
+    add rdi, r8
+    push rdi                        # save total_len
+    inc rdi
+    call rbx
+    pop rcx                         # total_len
+    pop r8
+    mov r10, qword ptr [rsp]
+    mov qword ptr [r10 + 0x40], rax
+    mov qword ptr [r10 + 0x48], rcx
+    mov rdi, rax; push rax
+    mov rsi, r12; mov rcx, r13; call Lxmemcpy
+    test r8d, r8d; jz Lxpjl_cb
+    mov byte ptr [rdi], '/'; inc rdi
+Lxpjl_cb:
+    mov rsi, r14; mov rcx, r15; call Lxmemcpy
+    mov byte ptr [rdi], 0
+    pop rax
+    pop r10; pop rbx; pop r15; pop r14; pop r13; pop r12; ret
+Lxpjl_a:
+    mov rax, r12
+    pop r10; pop rbx; pop r15; pop r14; pop r13; pop r12; ret
+Lxpjl_b:
+    mov rax, r14
+    pop r10; pop rbx; pop r15; pop r14; pop r13; pop r12; ret
+
+# Zero-frame leaf path.dirname(rsi=p, r9=alloc_fn, r10=bss_ptr) -> rax (O(1) [0xA0] hit + SSE2 + Slot 2!)
+Lxe_path_dirname_leaf:
+    # O(1) last-slash cache hit (populated by path.basename — ZERO scan!)
+    cmp rsi, qword ptr [r10 + 0xA0]
+    jne Lxpdl_miss
+    mov rcx, qword ptr [r10 + 0xA8]
+    test rcx, rcx
+    js Lxpdl_dot
+    jmp Lxpdl_found
+Lxpdl_miss:
+    cmp rsi, qword ptr [r10 + 0x40]; jne 1f
+    mov rax, qword ptr [r10 + 0x48]; jmp 2f
+1:  mov rdi, rsi
     call Lxe_strlen
-    test rax, rax; jz Lxpbl_empty
+2:  test rax, rax; jz Lxpdl_dot
+    mov rcx, rax
+Lxpdl_s:
+    cmp rcx, 1; jbe Lxpdl_sc
+    cmp byte ptr [rsi + rcx - 1], '/'; jne Lxpdl_sc
+    dec rcx; jmp Lxpdl_s
+Lxpdl_sc:
+    cmp rcx, 16; jb Lxpdl_l
+    lea r8, [rip + Lxslash_vec]
+    movdqa xmm2, xmmword ptr [r8]
+Lxpdl_v:
+    sub rcx, 16
+    movdqu xmm0, xmmword ptr [rsi + rcx]
+    pcmpeqb xmm0, xmm2
+    pmovmskb eax, xmm0
+    test eax, eax; jnz Lxpdl_vhit
+    cmp rcx, 16; jae Lxpdl_v
+Lxpdl_l:
+    test rcx, rcx; jz Lxpdl_dot
+    dec rcx
+    cmp byte ptr [rsi + rcx], '/'; jne Lxpdl_l
+    jmp Lxpdl_found
+Lxpdl_vhit:
+    bsr eax, eax
+    add rcx, rax
+Lxpdl_found:
+    test rcx, rcx; jz Lxpdl_root
+    push r10; push rsi; push rcx
+    lea rdi, [rcx + 1]
+    call r9
+    pop rcx; pop rsi; pop r10
+    mov qword ptr [r10 + 0x60], rax
+    mov qword ptr [r10 + 0x68], rcx
+    mov rdi, rax; push rax
+    call Lxmemcpy
+    mov byte ptr [rdi], 0
+    pop rax
+    ret
+Lxpdl_dot:
+    lea rax, [rip + Lxstr_dot]
+    mov qword ptr [r10 + 0x60], rax; mov qword ptr [r10 + 0x68], 1
+    ret
+Lxpdl_root:
+    lea rax, [rip + Lxstr_slash]
+    mov qword ptr [r10 + 0x60], rax; mov qword ptr [r10 + 0x68], 1
+    ret
+
+Lxe_path_basename_leaf:
+    # rsi = p, r9 = alloc_fn, r10 = bss_ptr (Slot 0 hit + SSE2 + [0xA0] + Slot 1!)
+    cmp rsi, qword ptr [r10 + 0x40]; jne 1f
+    mov rax, qword ptr [r10 + 0x48]; jmp 2f
+1:  mov rdi, rsi
+    call Lxe_strlen
+2:  test rax, rax; jz Lxpbl_empty
     mov rcx, rax
     cmp byte ptr [rsi + rcx - 1], '/'
     je Lxpbl_tr
     mov rdx, rcx
+    cmp rdx, 16; jb Lxpbl_back
+    lea r8, [rip + Lxslash_vec]
+    movdqa xmm2, xmmword ptr [r8]
+Lxpbl_v:
+    sub rdx, 16
+    movdqu xmm0, xmmword ptr [rsi + rdx]
+    pcmpeqb xmm0, xmm2
+    pmovmskb eax, xmm0
+    test eax, eax; jnz Lxpbl_vhit
+    cmp rdx, 16; jae Lxpbl_v
 Lxpbl_back:
     test rdx, rdx; jz Lxpbl_all
     dec rdx
     cmp byte ptr [rsi + rdx], '/'
     jne Lxpbl_back
+    jmp Lxpbl_hit
+Lxpbl_vhit:
+    bsr eax, eax
+    add rdx, rax
+Lxpbl_hit:
+    mov qword ptr [r10 + 0xA0], rsi
+    mov qword ptr [r10 + 0xA8], rdx
     lea rax, [rsi + rdx + 1]
+    sub rcx, rdx; dec rcx
+    mov qword ptr [r10 + 0x50], rax
+    mov qword ptr [r10 + 0x58], rcx
     ret
 Lxpbl_all:
+    mov qword ptr [r10 + 0xA0], rsi
+    mov qword ptr [r10 + 0xA8], -1
     mov rax, rsi
+    mov qword ptr [r10 + 0x50], rax
+    mov qword ptr [r10 + 0x58], rcx
     ret
 Lxpbl_empty:
     lea rax, [rip + Lxstr_empty]
+    mov qword ptr [r10 + 0x50], rax
+    mov qword ptr [r10 + 0x58], 0
     ret
 Lxpbl_tr:
     cmp rcx, 1; jbe Lxpbl_ts
@@ -1807,20 +2199,26 @@ Lxpbl_tl:
     cmp byte ptr [rsi + rdx - 1], '/'; je Lxpbl_tcp
     dec rdx; jmp Lxpbl_tl
 Lxpbl_tcp:
-    push rsi; push rdx; push rcx
+    push r10; push rsi; push rdx; push rcx
     mov rdi, rcx; sub rdi, rdx; inc rdi
     call r9
-    pop rcx; pop rdx; pop rsi
+    pop rcx; pop rdx; pop rsi; pop r10
     mov rdi, rax; push rax
-    lea rsi, [rsi + rdx]; sub rcx, rdx; cld; rep movsb
+    lea rsi, [rsi + rdx]; sub rcx, rdx
+    mov qword ptr [r10 + 0x50], rax
+    mov qword ptr [r10 + 0x58], rcx
+    cld; rep movsb
     mov byte ptr [rdi], 0
     pop rax
     ret
 
 Lxe_path_ext_leaf:
-    mov rdi, rsi
+    cmp rsi, qword ptr [r10 + 0x40]; jne 1f
+    mov rax, qword ptr [r10 + 0x48]; jmp 2f
+1:  mov rdi, rsi
     call Lxe_strlen
-    test rax, rax; jz Lxpel_empty
+2:  test rax, rax; jz Lxpel_empty
+    mov rdx, rax
     mov rcx, rax
 Lxpel_back:
     test rcx, rcx; jz Lxpel_empty
@@ -1831,9 +2229,14 @@ Lxpel_back:
     test rcx, rcx; jz Lxpel_empty
     cmp byte ptr [rsi + rcx - 1], '/'; je Lxpel_empty
     lea rax, [rsi + rcx]
+    sub rdx, rcx
+    mov qword ptr [r10 + 0x70], rax
+    mov qword ptr [r10 + 0x78], rdx
     ret
 Lxpel_empty:
     lea rax, [rip + Lxstr_empty]
+    mov qword ptr [r10 + 0x70], rax
+    mov qword ptr [r10 + 0x78], 0
     ret
 
 # Fast SSE2/8B/1B copy helper: Lxmemcpy(rdi=dst, rsi=src, rcx=len) -> rdi=dst+len
@@ -1972,6 +2375,8 @@ Lxpad_36:
     .fill 16, 1, 0x36
 Lxpad_5c:
     .fill 16, 1, 0x5c
+Lxslash_vec:
+    .fill 16, 1, 0x2f
 Lxb64e_shuf:
     .byte 1,0,2,1, 4,3,5,4, 7,6,8,7, 10,9,11,10
     .long 0x0fc0fc00, 0x0fc0fc00, 0x0fc0fc00, 0x0fc0fc00

@@ -38,10 +38,12 @@ _luma_a64_stdlib_ext_start:
     b.eq .Lse_path_join_fast
     cmp x0, #18
     b.eq .Lse_path_basename_leaf
-    cmp x0, #19
-    b.eq .Lse_path_dirname_fast
     cmp x0, #20
     b.eq .Lse_path_ext_leaf
+    cmp x0, #19
+    b.eq .Lse_path_dirname_fast
+    cmp x0, #26
+    b.eq .Lse_path_dirname_len_leaf
     cmp x0, #13
     b.eq .Lse_rand_u64_leaf
     cmp x0, #14
@@ -991,10 +993,6 @@ _luma_a64_stdlib_ext_start:
 // .Lmd5_blocks(x0=data_ptr, x1=num_blocks>=1, x2=&.Lmd5_k, w4..w7=a..d) -> x0=end_ptr, w4..w7=new state
 .p2align 6
 .Lmd5_blocks:
-    sub sp, sp, #16
-.Lmd5_blk_loop:
-    stp w4, w5, [sp, #0]
-    stp w6, w7, [sp, #8]
     ldp w8,  w9,  [x0, #0]
     ldp w10, w11, [x0, #8]
     ldp w12, w13, [x0, #16]
@@ -1004,7 +1002,14 @@ _luma_a64_stdlib_ext_start:
     ldp w23, w24, [x0, #48]
     ldp w25, w26, [x0, #56]
     add x0, x0, #64
-    ldp w27, w28, [x2, #0]
+.p2align 6
+.Lmd5_blk_loop:
+    fmov s0, w4
+    ins v0.s[1], w5
+    ins v0.s[2], w6
+    ins v0.s[3], w7
+    movz w27, #42104
+    movk w27, #55146, lsl #16
     eor w16, w6, w7
     add w4, w4, w8
     add w4, w4, w27
@@ -1013,6 +1018,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #25
     add w4, w4, w5
+    movz w28, #46934
+    movk w28, #59591, lsl #16
     eor w16, w5, w6
     add w7, w7, w9
     add w7, w7, w28
@@ -1021,7 +1028,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #20
     add w7, w7, w4
-    ldp w27, w28, [x2, #8]
+    movz w27, #28891
+    movk w27, #9248, lsl #16
     eor w16, w4, w5
     add w6, w6, w10
     add w6, w6, w27
@@ -1030,6 +1038,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #15
     add w6, w6, w7
+    movz w28, #52974
+    movk w28, #49597, lsl #16
     eor w16, w7, w4
     add w5, w5, w11
     add w5, w5, w28
@@ -1038,7 +1048,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #10
     add w5, w5, w6
-    ldp w27, w28, [x2, #16]
+    movz w27, #4015
+    movk w27, #62844, lsl #16
     eor w16, w6, w7
     add w4, w4, w12
     add w4, w4, w27
@@ -1047,6 +1058,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #25
     add w4, w4, w5
+    movz w28, #50730
+    movk w28, #18311, lsl #16
     eor w16, w5, w6
     add w7, w7, w13
     add w7, w7, w28
@@ -1055,7 +1068,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #20
     add w7, w7, w4
-    ldp w27, w28, [x2, #24]
+    movz w27, #17939
+    movk w27, #43056, lsl #16
     eor w16, w4, w5
     add w6, w6, w14
     add w6, w6, w27
@@ -1064,6 +1078,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #15
     add w6, w6, w7
+    movz w28, #38145
+    movk w28, #64838, lsl #16
     eor w16, w7, w4
     add w5, w5, w15
     add w5, w5, w28
@@ -1072,7 +1088,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #10
     add w5, w5, w6
-    ldp w27, w28, [x2, #32]
+    movz w27, #39128
+    movk w27, #27008, lsl #16
     eor w16, w6, w7
     add w4, w4, w19
     add w4, w4, w27
@@ -1081,6 +1098,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #25
     add w4, w4, w5
+    movz w28, #63407
+    movk w28, #35652, lsl #16
     eor w16, w5, w6
     add w7, w7, w20
     add w7, w7, w28
@@ -1089,7 +1108,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #20
     add w7, w7, w4
-    ldp w27, w28, [x2, #40]
+    movz w27, #23473
+    movk w27, #65535, lsl #16
     eor w16, w4, w5
     add w6, w6, w21
     add w6, w6, w27
@@ -1098,6 +1118,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #15
     add w6, w6, w7
+    movz w28, #55230
+    movk w28, #35164, lsl #16
     eor w16, w7, w4
     add w5, w5, w22
     add w5, w5, w28
@@ -1106,7 +1128,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #10
     add w5, w5, w6
-    ldp w27, w28, [x2, #48]
+    movz w27, #4386
+    movk w27, #27536, lsl #16
     eor w16, w6, w7
     add w4, w4, w23
     add w4, w4, w27
@@ -1115,6 +1138,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #25
     add w4, w4, w5
+    movz w28, #29075
+    movk w28, #64920, lsl #16
     eor w16, w5, w6
     add w7, w7, w24
     add w7, w7, w28
@@ -1123,7 +1148,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #20
     add w7, w7, w4
-    ldp w27, w28, [x2, #56]
+    movz w27, #17294
+    movk w27, #42617, lsl #16
     eor w16, w4, w5
     add w6, w6, w25
     add w6, w6, w27
@@ -1132,6 +1158,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #15
     add w6, w6, w7
+    movz w28, #2081
+    movk w28, #18868, lsl #16
     eor w16, w7, w4
     add w5, w5, w26
     add w5, w5, w28
@@ -1140,7 +1168,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #10
     add w5, w5, w6
-    ldp w27, w28, [x2, #64]
+    movz w27, #9570
+    movk w27, #63006, lsl #16
     bic w16, w6, w7
     add w4, w4, w9
     add w4, w4, w27
@@ -1149,6 +1178,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #27
     add w4, w4, w5
+    movz w28, #45888
+    movk w28, #49216, lsl #16
     bic w16, w5, w6
     add w7, w7, w14
     add w7, w7, w28
@@ -1157,7 +1188,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #23
     add w7, w7, w4
-    ldp w27, w28, [x2, #72]
+    movz w27, #23121
+    movk w27, #9822, lsl #16
     bic w16, w4, w5
     add w6, w6, w22
     add w6, w6, w27
@@ -1166,6 +1198,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #18
     add w6, w6, w7
+    movz w28, #51114
+    movk w28, #59830, lsl #16
     bic w16, w7, w4
     add w5, w5, w8
     add w5, w5, w28
@@ -1174,7 +1208,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #12
     add w5, w5, w6
-    ldp w27, w28, [x2, #80]
+    movz w27, #4189
+    movk w27, #54831, lsl #16
     bic w16, w6, w7
     add w4, w4, w13
     add w4, w4, w27
@@ -1183,6 +1218,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #27
     add w4, w4, w5
+    movz w28, #5203
+    movk w28, #580, lsl #16
     bic w16, w5, w6
     add w7, w7, w21
     add w7, w7, w28
@@ -1191,7 +1228,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #23
     add w7, w7, w4
-    ldp w27, w28, [x2, #88]
+    movz w27, #59009
+    movk w27, #55457, lsl #16
     bic w16, w4, w5
     add w6, w6, w26
     add w6, w6, w27
@@ -1200,6 +1238,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #18
     add w6, w6, w7
+    movz w28, #64456
+    movk w28, #59347, lsl #16
     bic w16, w7, w4
     add w5, w5, w12
     add w5, w5, w28
@@ -1208,7 +1248,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #12
     add w5, w5, w6
-    ldp w27, w28, [x2, #96]
+    movz w27, #52710
+    movk w27, #8673, lsl #16
     bic w16, w6, w7
     add w4, w4, w20
     add w4, w4, w27
@@ -1217,6 +1258,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #27
     add w4, w4, w5
+    movz w28, #2006
+    movk w28, #49975, lsl #16
     bic w16, w5, w6
     add w7, w7, w25
     add w7, w7, w28
@@ -1225,7 +1268,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #23
     add w7, w7, w4
-    ldp w27, w28, [x2, #104]
+    movz w27, #3463
+    movk w27, #62677, lsl #16
     bic w16, w4, w5
     add w6, w6, w11
     add w6, w6, w27
@@ -1234,6 +1278,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #18
     add w6, w6, w7
+    movz w28, #5357
+    movk w28, #17754, lsl #16
     bic w16, w7, w4
     add w5, w5, w19
     add w5, w5, w28
@@ -1242,7 +1288,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #12
     add w5, w5, w6
-    ldp w27, w28, [x2, #112]
+    movz w27, #59653
+    movk w27, #43491, lsl #16
     bic w16, w6, w7
     add w4, w4, w24
     add w4, w4, w27
@@ -1251,6 +1298,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #27
     add w4, w4, w5
+    movz w28, #41976
+    movk w28, #64751, lsl #16
     bic w16, w5, w6
     add w7, w7, w10
     add w7, w7, w28
@@ -1259,7 +1308,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #23
     add w7, w7, w4
-    ldp w27, w28, [x2, #120]
+    movz w27, #729
+    movk w27, #26479, lsl #16
     bic w16, w4, w5
     add w6, w6, w15
     add w6, w6, w27
@@ -1268,6 +1318,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #18
     add w6, w6, w7
+    movz w28, #19594
+    movk w28, #36138, lsl #16
     bic w16, w7, w4
     add w5, w5, w23
     add w5, w5, w28
@@ -1276,7 +1328,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #12
     add w5, w5, w6
-    ldp w27, w28, [x2, #128]
+    movz w27, #14658
+    movk w27, #65530, lsl #16
     eor w16, w6, w7
     add w4, w4, w13
     add w4, w4, w27
@@ -1284,6 +1337,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #28
     add w4, w4, w5
+    movz w28, #63105
+    movk w28, #34673, lsl #16
     eor w16, w5, w6
     add w7, w7, w19
     add w7, w7, w28
@@ -1291,7 +1346,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #21
     add w7, w7, w4
-    ldp w27, w28, [x2, #136]
+    movz w27, #24866
+    movk w27, #28061, lsl #16
     eor w16, w4, w5
     add w6, w6, w22
     add w6, w6, w27
@@ -1299,6 +1355,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #16
     add w6, w6, w7
+    movz w28, #14348
+    movk w28, #64997, lsl #16
     eor w16, w7, w4
     add w5, w5, w25
     add w5, w5, w28
@@ -1306,7 +1364,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #9
     add w5, w5, w6
-    ldp w27, w28, [x2, #144]
+    movz w27, #59972
+    movk w27, #42174, lsl #16
     eor w16, w6, w7
     add w4, w4, w9
     add w4, w4, w27
@@ -1314,6 +1373,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #28
     add w4, w4, w5
+    movz w28, #53161
+    movk w28, #19422, lsl #16
     eor w16, w5, w6
     add w7, w7, w12
     add w7, w7, w28
@@ -1321,7 +1382,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #21
     add w7, w7, w4
-    ldp w27, w28, [x2, #152]
+    movz w27, #19296
+    movk w27, #63163, lsl #16
     eor w16, w4, w5
     add w6, w6, w15
     add w6, w6, w27
@@ -1329,6 +1391,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #16
     add w6, w6, w7
+    movz w28, #48240
+    movk w28, #48831, lsl #16
     eor w16, w7, w4
     add w5, w5, w21
     add w5, w5, w28
@@ -1336,7 +1400,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #9
     add w5, w5, w6
-    ldp w27, w28, [x2, #160]
+    movz w27, #32454
+    movk w27, #10395, lsl #16
     eor w16, w6, w7
     add w4, w4, w24
     add w4, w4, w27
@@ -1344,6 +1409,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #28
     add w4, w4, w5
+    movz w28, #10234
+    movk w28, #60065, lsl #16
     eor w16, w5, w6
     add w7, w7, w8
     add w7, w7, w28
@@ -1351,7 +1418,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #21
     add w7, w7, w4
-    ldp w27, w28, [x2, #168]
+    movz w27, #12421
+    movk w27, #54511, lsl #16
     eor w16, w4, w5
     add w6, w6, w11
     add w6, w6, w27
@@ -1359,6 +1427,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #16
     add w6, w6, w7
+    movz w28, #7429
+    movk w28, #1160, lsl #16
     eor w16, w7, w4
     add w5, w5, w14
     add w5, w5, w28
@@ -1366,7 +1436,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #9
     add w5, w5, w6
-    ldp w27, w28, [x2, #176]
+    movz w27, #53305
+    movk w27, #55764, lsl #16
     eor w16, w6, w7
     add w4, w4, w20
     add w4, w4, w27
@@ -1374,6 +1445,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #28
     add w4, w4, w5
+    movz w28, #39397
+    movk w28, #59099, lsl #16
     eor w16, w5, w6
     add w7, w7, w23
     add w7, w7, w28
@@ -1381,7 +1454,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #21
     add w7, w7, w4
-    ldp w27, w28, [x2, #184]
+    movz w27, #31992
+    movk w27, #8098, lsl #16
     eor w16, w4, w5
     add w6, w6, w26
     add w6, w6, w27
@@ -1389,6 +1463,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #16
     add w6, w6, w7
+    movz w28, #22117
+    movk w28, #50348, lsl #16
     eor w16, w7, w4
     add w5, w5, w10
     add w5, w5, w28
@@ -1396,7 +1472,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #9
     add w5, w5, w6
-    ldp w27, w28, [x2, #192]
+    movz w27, #8772
+    movk w27, #62505, lsl #16
     add w4, w4, w8
     add w4, w4, w27
     orn w16, w5, w7
@@ -1404,6 +1481,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #26
     add w4, w4, w5
+    movz w28, #65431
+    movk w28, #17194, lsl #16
     add w7, w7, w15
     add w7, w7, w28
     orn w16, w4, w6
@@ -1411,7 +1490,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #22
     add w7, w7, w4
-    ldp w27, w28, [x2, #200]
+    movz w27, #9127
+    movk w27, #43924, lsl #16
     add w6, w6, w25
     add w6, w6, w27
     orn w16, w7, w5
@@ -1419,6 +1499,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #17
     add w6, w6, w7
+    movz w28, #41017
+    movk w28, #64659, lsl #16
     add w5, w5, w13
     add w5, w5, w28
     orn w16, w6, w4
@@ -1426,7 +1508,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #11
     add w5, w5, w6
-    ldp w27, w28, [x2, #208]
+    movz w27, #22979
+    movk w27, #25947, lsl #16
     add w4, w4, w23
     add w4, w4, w27
     orn w16, w5, w7
@@ -1434,6 +1517,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #26
     add w4, w4, w5
+    movz w28, #52370
+    movk w28, #36620, lsl #16
     add w7, w7, w11
     add w7, w7, w28
     orn w16, w4, w6
@@ -1441,7 +1526,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #22
     add w7, w7, w4
-    ldp w27, w28, [x2, #216]
+    movz w27, #62589
+    movk w27, #65519, lsl #16
     add w6, w6, w21
     add w6, w6, w27
     orn w16, w7, w5
@@ -1449,6 +1535,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #17
     add w6, w6, w7
+    movz w28, #24017
+    movk w28, #34180, lsl #16
     add w5, w5, w9
     add w5, w5, w28
     orn w16, w6, w4
@@ -1456,7 +1544,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #11
     add w5, w5, w6
-    ldp w27, w28, [x2, #224]
+    movz w27, #32335
+    movk w27, #28584, lsl #16
     add w4, w4, w19
     add w4, w4, w27
     orn w16, w5, w7
@@ -1464,6 +1553,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #26
     add w4, w4, w5
+    movz w28, #59104
+    movk w28, #65068, lsl #16
     add w7, w7, w26
     add w7, w7, w28
     orn w16, w4, w6
@@ -1471,7 +1562,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #22
     add w7, w7, w4
-    ldp w27, w28, [x2, #232]
+    movz w27, #17172
+    movk w27, #41729, lsl #16
     add w6, w6, w14
     add w6, w6, w27
     orn w16, w7, w5
@@ -1479,6 +1571,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #17
     add w6, w6, w7
+    movz w28, #4513
+    movk w28, #19976, lsl #16
     add w5, w5, w24
     add w5, w5, w28
     orn w16, w6, w4
@@ -1486,9 +1580,8 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #11
     add w5, w5, w6
-    ldp w8, w9, [sp, #0]
-    ldp w13, w14, [sp, #8]
-    ldp w27, w28, [x2, #240]
+    movz w27, #32386
+    movk w27, #63315, lsl #16
     add w4, w4, w12
     add w4, w4, w27
     orn w16, w5, w7
@@ -1496,6 +1589,8 @@ _luma_a64_stdlib_ext_start:
     add w4, w4, w16
     ror w4, w4, #26
     add w4, w4, w5
+    movz w28, #62005
+    movk w28, #48442, lsl #16
     add w7, w7, w22
     add w7, w7, w28
     orn w16, w4, w6
@@ -1503,7 +1598,8 @@ _luma_a64_stdlib_ext_start:
     add w7, w7, w16
     ror w7, w7, #22
     add w7, w7, w4
-    ldp w27, w28, [x2, #248]
+    movz w27, #53947
+    movk w27, #10967, lsl #16
     add w6, w6, w10
     add w6, w6, w27
     orn w16, w7, w5
@@ -1511,6 +1607,8 @@ _luma_a64_stdlib_ext_start:
     add w6, w6, w16
     ror w6, w6, #17
     add w6, w6, w7
+    movz w28, #54161
+    movk w28, #60294, lsl #16
     add w5, w5, w20
     add w5, w5, w28
     orn w16, w6, w4
@@ -1518,13 +1616,27 @@ _luma_a64_stdlib_ext_start:
     add w5, w5, w16
     ror w5, w5, #11
     add w5, w5, w6
-    add w4, w4, w8
-    add w5, w5, w9
-    add w6, w6, w13
-    add w7, w7, w14
+    fmov w16, s0
+    umov w17, v0.s[1]
+    umov w27, v0.s[2]
+    umov w28, v0.s[3]
+    add w4, w4, w16
+    add w5, w5, w17
+    add w6, w6, w27
+    add w7, w7, w28
     subs x1, x1, #1
-    b.ne .Lmd5_blk_loop
-    add sp, sp, #16
+    b.eq .Lmd5_blk_done
+    ldp w8,  w9,  [x0, #0]
+    ldp w10, w11, [x0, #8]
+    ldp w12, w13, [x0, #16]
+    ldp w14, w15, [x0, #24]
+    ldp w19, w20, [x0, #32]
+    ldp w21, w22, [x0, #40]
+    ldp w23, w24, [x0, #48]
+    ldp w25, w26, [x0, #56]
+    add x0, x0, #64
+    b .Lmd5_blk_loop
+.Lmd5_blk_done:
     ret
 
 // op 24: crypto.md5(x1=s) -> 32-char hex str (returns x0=ptr, x1=32)
@@ -2046,17 +2158,17 @@ _luma_a64_stdlib_ext_start:
     ld3 {v0.16b, v1.16b, v2.16b}, [x27], #48
     ld3 {v16.16b, v17.16b, v18.16b}, [x27], #48
     ushr v3.16b, v0.16b, #2
-    ushr v4.16b, v1.16b, #4
+    shl  v4.16b, v0.16b, #4
     ushr v19.16b, v16.16b, #2
-    ushr v20.16b, v17.16b, #4
-    sli v4.16b, v0.16b, #4
-    sli v20.16b, v16.16b, #4
+    shl  v20.16b, v16.16b, #4
+    usra v4.16b, v1.16b, #4
+    usra v20.16b, v17.16b, #4
     and v4.16b, v4.16b, v25.16b
     and v20.16b, v20.16b, v25.16b
-    ushr v5.16b, v2.16b, #6
-    ushr v21.16b, v18.16b, #6
-    sli v5.16b, v1.16b, #2
-    sli v21.16b, v17.16b, #2
+    shl  v5.16b, v1.16b, #2
+    shl  v21.16b, v17.16b, #2
+    usra v5.16b, v2.16b, #6
+    usra v21.16b, v18.16b, #6
     and v5.16b, v5.16b, v25.16b
     and v21.16b, v21.16b, v25.16b
     and v6.16b, v2.16b, v25.16b
@@ -2613,7 +2725,7 @@ _luma_a64_stdlib_ext_start:
 // Entry: x1=a1, x2=a2, x5=alloc_fn
 // ============================================================================
 
-// op 18: path.basename(x1=p) -> str (Slot 0 hit + NEON SIMD memrchr + ZERO-COPY + Slot 1 cache!)
+// op 18: path.basename(x1=p) -> str (O(1) [0xA0] hit + Slot 0 hit + SWAR + ZERO-COPY + Slot 1 cache!)
 .Lse_path_basename_leaf:
     ldp x8, x0, [x6, #0x40]
     cmp x1, x8
@@ -2625,6 +2737,17 @@ _luma_a64_stdlib_ext_start:
 .Lpbl_have_len:
     cbz x0, .Lpbl_empty
     mov x12, x0                     // len
+    // O(1) last-slash cache hit (populated by path.join when '/' is in tail 8B!)
+    ldp x8, x13, [x6, #0xA0]
+    cmp x1, x8
+    b.ne .Lpbl_scan_go
+    add x13, x13, #1
+    add x0, x1, x13
+    sub x14, x12, x13
+    stp x0, x14, [x6, #0x50]
+    mov x1, x14
+    ret
+.Lpbl_scan_go:
     sub x13, x12, #1
     ldrb w10, [x1, x13]
     cmp w10, #'/'
@@ -2727,7 +2850,7 @@ _luma_a64_stdlib_ext_start:
     mov x1, x12
     ret
 
-// op 20: path.ext(x1=p) -> str (Slot 0 hit + NEON SIMD memrchr + ZERO-COPY + Slot 3 cache!)
+// op 20: path.ext(x1=p) -> str (O(1) [0xB0] hit + Slot 0 hit + ZERO-COPY + Slot 3 cache!)
 .Lse_path_ext_leaf:
     ldp x8, x0, [x6, #0x40]
     cmp x1, x8
@@ -2739,6 +2862,17 @@ _luma_a64_stdlib_ext_start:
 .Lpel_have_len:
     cbz x0, .Lpel_empty
     mov x11, x0                     // total len
+    // O(1) ext-len cache hit (populated by path.join when last '/' is in tail 8B!)
+    ldp x8, x14, [x6, #0xB0]
+    cmp x1, x8
+    b.ne .Lpel_scan_go
+    cbz x14, .Lpel_empty
+    sub x12, x11, x14
+    add x0, x1, x12
+    stp x0, x14, [x6, #0x70]
+    mov x1, x14
+    ret
+.Lpel_scan_go:
     mov x12, x0
 .Lpel_back:
     cbz x12, .Lpel_empty
@@ -2763,6 +2897,48 @@ _luma_a64_stdlib_ext_start:
     adr x0, .Lstr_empty
     stp x0, xzr, [x6, #0x70]
     mov x1, #0
+    ret
+
+// op 26: escape-free path.dirname(x1=p).len() -> x1 = exact dirname length (0 alloc, 0 copy!)
+.Lse_path_dirname_len_leaf:
+    ldp x8, x12, [x6, #0xA0]
+    cmp x1, x8
+    b.ne .Lpdll_miss
+    cmp x12, #1
+    mov x8, #1
+    csel x1, x12, x8, ge
+    ret
+.Lpdll_miss:
+    ldp x8, x0, [x6, #0x40]
+    cmp x1, x8
+    b.eq .Lpdll_hlen
+    mov x15, x30
+    mov x0, x1
+    bl .Lse_strlen
+    mov x30, x15
+.Lpdll_hlen:
+    cbz x0, .Lpdll_one
+    mov x12, x0
+.Lpdll_strip:
+    cmp x12, #1
+    b.ls .Lpdll_scan
+    sub x13, x12, #1
+    ldrb w10, [x1, x13]
+    cmp w10, #'/'
+    b.ne .Lpdll_scan
+    mov x12, x13
+    b .Lpdll_strip
+.Lpdll_scan:
+    cbz x12, .Lpdll_one
+    sub x12, x12, #1
+    ldrb w10, [x1, x12]
+    cmp w10, #'/'
+    b.ne .Lpdll_scan
+    cbz x12, .Lpdll_one
+    mov x1, x12
+    ret
+.Lpdll_one:
+    mov x1, #1
     ret
 
 // op 19: path.dirname(x1=p, x5=alloc_fn) -> str (ZERO STACK FRAME + Slot 0 hit + Slot 2 cache!)
@@ -2903,13 +3079,13 @@ _luma_a64_stdlib_ext_start:
     stp x0, x1, [x6, #0x60]
     ret
 
-// op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc!)
+// op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc + GPR Copy!)
 .Lse_path_join_fast:
-    // Fast Slot 4/5 cached strlen for b
-    ldp x8, x13, [x6, #0x80]
+    // Fast Slot 5/4 cached strlen for b (check Slot 5 first — typical hit on 1st cmp!)
+    ldp x8, x13, [x6, #0x90]
     cmp x2, x8
     b.eq .Lpjl_got_lb
-    ldp x8, x13, [x6, #0x90]
+    ldp x8, x13, [x6, #0x80]
     cmp x2, x8
     b.eq .Lpjl_got_lb
     mov x17, x30
@@ -2923,7 +3099,7 @@ _luma_a64_stdlib_ext_start:
     ldrb w10, [x2]
     cmp w10, #'/'
     b.eq .Lpjl_ret_b
-    // Fast Slot 4/5 cached strlen for a
+    // Fast Slot 4/5 cached strlen for a (check Slot 4 first — typical hit on 1st cmp!)
     ldp x8, x12, [x6, #0x80]
     cmp x1, x8
     b.eq .Lpjl_got_la
@@ -2977,9 +3153,22 @@ _luma_a64_stdlib_ext_start:
     mov x30, x17
     mov x8, x0                      // dst
 .Lpjl_copy:
-    // Fast overlapping copy a (16B/8B/4B/1B)
+    // Fast GPR overlapping copy for a (<= 32B: ZERO SIMD-to-GPR forwarding stall on Apple Silicon!)
     cmp x12, #16
     b.lo .Lpjl_ca8_p
+    cmp x12, #32
+    b.hi .Lpjl_ca_big
+    ldp x9, x10, [x1]
+    stp x9, x10, [x8]
+    cmp x12, #16
+    b.eq .Lpjl_wsep
+    sub x11, x12, #16
+    add x0, x1, x11
+    ldp x9, x10, [x0]
+    add x0, x8, x11
+    stp x9, x10, [x0]
+    b .Lpjl_wsep
+.Lpjl_ca_big:
     mov x9, #0
     sub x11, x12, #16
 .Lpjl_ca16:
@@ -3026,9 +3215,67 @@ _luma_a64_stdlib_ext_start:
     add x9, x9, #1
 .Lpjl_cb_prep:
     add x16, x8, x9                 // dst + off
-    // Fast overlapping copy b (16B/8B/4B/1B)
+    // Fast GPR overlapping copy for b (<= 32B: ZERO SIMD-to-GPR stall for basename/ext!)
     cmp x13, #16
     b.lo .Lpjl_cb8_p
+    cmp x13, #32
+    b.hi .Lpjl_cb_big
+    ldp x9, x10, [x2]
+    stp x9, x10, [x16]
+    cmp x13, #16
+    b.eq .Lpjl_fin_tail8
+    sub x11, x13, #16
+    add x0, x2, x11
+    ldp x9, x10, [x0]
+    add x0, x16, x11
+    stp x9, x10, [x0]
+.Lpjl_fin_tail8:
+    strb wzr, [x16, x13]
+    stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
+    // x10 ALREADY holds the last 8 bytes of p in a register (0 extra loads!)
+    // If p does not end with '/' and contains '/' in its last 8 bytes, populate [0xA0] (last_slash) & [0xB0] (ext_len)!
+    lsr x9, x10, #56
+    cmp x9, #'/'
+    b.eq .Lpjl_ret_fast
+    mov x14, #0x7f7f7f7f7f7f7f7f
+    mov x12, #0x8080808080808080
+    ldr x11, .Lswar_slash
+    eor x9, x10, x11
+    and x0, x9, x14
+    add x0, x0, x14
+    orr x0, x0, x9
+    bics x0, x12, x0
+    b.eq .Lpjl_ret_fast
+    clz x0, x0
+    sub x11, x15, #1
+    sub x11, x11, x0, lsr #3        // x11 = last_slash (in [total_len-8 .. total_len-2])
+    stp x8, x11, [x6, #0xA0]        // cache (p, last_slash) for basename/dirname!
+    // Since last_slash >= total_len - 8, the ENTIRE basename lives inside x10! Compute exact ext_len in 6 insns!
+    ldr x9, .Lswar_dot
+    eor x9, x10, x9
+    and x0, x9, x14
+    add x0, x0, x14
+    orr x0, x0, x9
+    bics x0, x12, x0
+    b.eq .Lpjl_ext_zero
+    clz x0, x0
+    sub x9, x15, #1
+    sub x9, x9, x0, lsr #3          // x9 = dot_pos
+    add x11, x11, #1                // basename start
+    cmp x9, x11
+    b.le .Lpjl_ext_zero             // dotfile or dot before slash -> ext_len = 0
+    sub x9, x15, x9                 // ext_len = total_len - dot_pos
+    stp x8, x9, [x6, #0xB0]
+    mov x0, x8
+    mov x1, x15
+    ret
+.Lpjl_ext_zero:
+    stp x8, xzr, [x6, #0xB0]
+.Lpjl_ret_fast:
+    mov x0, x8
+    mov x1, x15
+    ret
+.Lpjl_cb_big:
     mov x9, #0
     sub x11, x13, #16
 .Lpjl_cb16:
@@ -3684,6 +3931,8 @@ _luma_a64_stdlib_ext_start:
 .p2align 3
 .Lswar_slash:
     .quad 0x2f2f2f2f2f2f2f2f
+.Lswar_dot:
+    .quad 0x2e2e2e2e2e2e2e2e
 .Lstr_empty:
     .byte 0
 .Lstr_dot:

@@ -120,6 +120,135 @@ a64_emit_stmt:
     jmp .Las_ret
 .Las_let_int:
     cmp ebx, A64_MAX_VARS; jae .Las_let_int_std
+    # Escape-free dead materialization: if `let d = path.dirname(p)` only ever uses `d.len()`,
+    # compute exact dirname length via op 26 (0 alloc, 0 copy, 7 insns on last-slash cache hit!)
+    lea rcx, [rip + a64_var_flags]
+    movzx eax, byte ptr [rcx + rbx]
+    and eax, 15
+    cmp eax, 4; jne .Las_let_int_reg
+    lea rcx, [rip + a64_var_klen_off]
+    mov r14d, dword ptr [rcx + rbx * 4]
+    test r14d, r14d; jz .Las_let_int_reg
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, -1; je .Las_let_int_reg
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Las_let_int_reg
+    mov ecx, dword ptr [rax + NODE_OFF_SYM]
+    cmp ecx, BUILTIN_PATH_DIRNAME; je .Las_let_path_dirlen
+    cmp ecx, BUILTIN_PATH_BASENAME; je .Las_let_path_baselen
+    cmp ecx, BUILTIN_PATH_EXT; je .Las_let_path_extlen
+    jmp .Las_let_int_reg
+.Las_let_path_dirlen:
+    # Inline 8-insn last-slash cache hit for non-escaping `let d = path.dirname(p)` (0 bl, 0 alloc, 0 copy!)
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    push rax
+    call a64_try_ireg
+    pop rdx
+    cmp eax, 0; jl 10f
+    mov edi, 1; mov esi, eax; call a64_mov_rr
+    jmp 11f
+10: mov rdi, qword ptr [rdx + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+11: cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 12f
+    mov qword ptr [rip + g_bss_size], 0x61000
+12: mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32    # adrp x9, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32    # add x9, x9, #0x60, lsl #12
+    mov edi, 0xA95A0928; call a64_emit32    # ldp x8, x2, [x9, #0x1A0] (ptr, last_slash)
+    mov edi, 0xEB08003F; call a64_emit32    # cmp x1, x8
+    mov edi, 1; call a64_emit_bcond_ph; push rax # [DMISS] b.ne cold
+    mov edi, 0xF100045F; call a64_emit32    # cmp x2, #1
+    mov edi, 0xD2800028; call a64_emit32    # mov x8, #1
+    mov edi, 0x9A88A041; call a64_emit32    # csel x1, x2, x8, ge
+    call a64_emit_b_ph; push rax            # [DDONE] b store
+    # Cold miss fallback -> op 26
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [DMISS]
+    xor edi, edi; mov esi, 26; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [DDONE]
+    add rsp, 8                              # discard [DMISS]
+    mov eax, r14d
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF80003A1; or edi, eax        # stur x1, [x29, #-klen_off]
+    call a64_emit32
+    jmp .Las_ret
+.Las_let_path_baselen:
+    # Inline 9-insn last-slash cache hit for non-escaping `let b = path.basename(p)` (0 bl!)
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    push rax
+    call a64_try_ireg
+    pop rdx
+    cmp eax, 0; jl 20f
+    mov edi, 1; mov esi, eax; call a64_mov_rr
+    jmp 21f
+20: mov rdi, qword ptr [rdx + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+21: cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 22f
+    mov qword ptr [rip + g_bss_size], 0x61000
+22: mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32    # adrp x9, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32    # add x9, x9, #0x60, lsl #12
+    mov edi, 0xA95A0928; call a64_emit32    # ldp x8, x2, [x9, #0x1A0] (ptr, last_slash)
+    mov edi, 0xEB08003F; call a64_emit32    # cmp x1, x8
+    mov edi, 1; call a64_emit_bcond_ph; push rax # [BMISS1]
+    mov edi, 0xA9540128; call a64_emit32    # ldp x8, x0, [x9, #0x140] (slot0 ptr, total_len)
+    mov edi, 0xEB08003F; call a64_emit32    # cmp x1, x8
+    mov edi, 1; call a64_emit_bcond_ph; push rax # [BMISS2]
+    mov edi, 0xCB020001; call a64_emit32    # sub x1, x0, x2
+    mov edi, 0xD1000421; call a64_emit32    # sub x1, x1, #1 (total_len - last_slash - 1)
+    call a64_emit_b_ph; push rax            # [BDONE]
+    mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [BMISS1]
+    mov rdi, qword ptr [rsp + 8];  mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [BMISS2]
+    xor edi, edi; mov esi, 18; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [BDONE]
+    add rsp, 16
+    mov eax, r14d
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF80003A1; or edi, eax        # stur x1, [x29, #-klen_off]
+    call a64_emit32
+    jmp .Las_ret
+.Las_let_path_extlen:
+    # Inline 6-insn ext-len cache hit for non-escaping `let e = path.ext(p)` (0 bl!)
+    mov rdi, qword ptr [rax + NODE_OFF_A]
+    push rax
+    call a64_try_ireg
+    pop rdx
+    cmp eax, 0; jl 30f
+    mov edi, 1; mov esi, eax; call a64_mov_rr
+    jmp 31f
+30: mov rdi, qword ptr [rdx + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+31: cmp qword ptr [rip + g_bss_size], 0x61000
+    jae 32f
+    mov qword ptr [rip + g_bss_size], 0x61000
+32: mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000009; call a64_emit32    # adrp x9, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418129; call a64_emit32    # add x9, x9, #0x60, lsl #12
+    mov edi, 0xA95B0928; call a64_emit32    # ldp x8, x2, [x9, #0x1B0] (ptr, ext_len)
+    mov edi, 0xEB08003F; call a64_emit32    # cmp x1, x8
+    mov edi, 1; call a64_emit_bcond_ph; push rax # [EMISS]
+    mov edi, 0xAA0203E1; call a64_emit32    # mov x1, x2
+    call a64_emit_b_ph; push rax            # [EDONE]
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [EMISS]
+    xor edi, edi; mov esi, 20; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [EDONE]
+    add rsp, 8
+    mov eax, r14d
+    neg eax; and eax, 0x1FF; shl eax, 12
+    mov edi, 0xF80003A1; or edi, eax        # stur x1, [x29, #-klen_off]
+    call a64_emit32
+    jmp .Las_ret
+.Las_let_int_reg:
     lea rcx, [rip + a64_var_loc]
     mov r15d, dword ptr [rcx + rbx * 4]
     cmp r15d, 0; jl .Las_let_int_std
