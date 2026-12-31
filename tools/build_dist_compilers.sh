@@ -46,7 +46,7 @@ export function hostTargetName(): str {
 EOF
     # Diagnostics embed the source name. Keep the random directory out
     # of the binary and the macOS signature that covers it.
-    (cd "$src" && "$LUMA" build --target "$tgt" main.lm -o "$DIST/$outname")
+    (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname")
 done
 
 echo "All 12 native host compiler binaries built in $DIST:"

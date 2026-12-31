@@ -1,0 +1,191 @@
+{
+  "Luma": {
+    "name": "Luma",
+    "read_ms": 10.42,
+    "write_ms": 28.8,
+    "tcp_ms": 69.11,
+    "tcp_rps": 72348,
+    "http_ms": 68.88,
+    "http_rps": 72587
+  },
+  "Blood": {
+    "name": "Blood",
+    "read_ms": 8.85,
+    "write_ms": 31.04,
+    "tcp_ms": 67.87,
+    "tcp_rps": 73666,
+    "http_ms": 59.66,
+    "http_rps": 83808
+  },
+  "C": {
+    "name": "C",
+    "read_ms": 11.05,
+    "write_ms": 31.34,
+    "tcp_ms": 58.67,
+    "tcp_rps": 85224,
+    "http_ms": 65.2,
+    "http_rps": 76686
+  },
+  "C++": {
+    "name": "C++",
+    "read_ms": 10.68,
+    "write_ms": 40.35,
+    "tcp_ms": 69.22,
+    "tcp_rps": 72238,
+    "http_ms": 72.14,
+    "http_rps": 69314
+  },
+  "Rust": {
+    "name": "Rust",
+    "read_ms": 10.0,
+    "write_ms": 33.23,
+    "tcp_ms": 71.04,
+    "tcp_rps": 70383,
+    "http_ms": 69.69,
+    "http_rps": 71746
+  },
+  "Zig": {
+    "name": "Zig",
+    "read_ms": 10.47,
+    "write_ms": 32.28,
+    "tcp_ms": 70.14,
+    "tcp_rps": 71290,
+    "http_ms": 61.81,
+    "http_rps": 80888
+  },
+  "Nim": {
+    "name": "Nim",
+    "read_ms": 10.3,
+    "write_ms": 31.19,
+    "tcp_ms": 69.53,
+    "tcp_rps": 71907,
+    "http_ms": 69.7,
+    "http_rps": 71736
+  },
+  "OCaml": {
+    "name": "OCaml",
+    "read_ms": 10.34,
+    "write_ms": 31.06,
+    "tcp_ms": 69.38,
+    "tcp_rps": 72072,
+    "http_ms": 69.03,
+    "http_rps": 72431
+  },
+  "Go": {
+    "name": "Go",
+    "read_ms": 7.67,
+    "write_ms": 31.29,
+    "tcp_ms": 70.41,
+    "tcp_rps": 71013,
+    "http_ms": 72.22,
+    "http_rps": 69228
+  },
+  "Swift": {
+    "name": "Swift",
+    "read_ms": 8.68,
+    "write_ms": 32.91,
+    "tcp_ms": 72.45,
+    "tcp_rps": 69014,
+    "http_ms": 69.67,
+    "http_rps": 71772
+  },
+  "Java": {
+    "name": "Java",
+    "read_ms": 10.45,
+    "write_ms": 49.74,
+    "tcp_ms": 81.84,
+    "tcp_rps": 61098,
+    "http_ms": 78.45,
+    "http_rps": 63736
+  },
+  "Bun": {
+    "name": "Bun",
+    "read_ms": 9.05,
+    "write_ms": 43.19,
+    "tcp_ms": 80.14,
+    "tcp_rps": 62393,
+    "http_ms": 89.02,
+    "http_rps": 56168
+  },
+  "Node.js": {
+    "name": "Node.js",
+    "read_ms": 9.52,
+    "write_ms": 39.41,
+    "tcp_ms": 91.49,
+    "tcp_rps": 54653,
+    "http_ms": 90.26,
+    "http_rps": 55398
+  },
+  "Deno": {
+    "name": "Deno",
+    "read_ms": 27.68,
+    "write_ms": 51.41,
+    "tcp_ms": 71.62,
+    "tcp_rps": 69816,
+    "http_ms": 76.9,
+    "http_rps": 65021
+  },
+  "LuaJIT": {
+    "name": "LuaJIT",
+    "read_ms": 9.0,
+    "write_ms": 35.21,
+    "tcp_ms": 69.18,
+    "tcp_rps": 72271,
+    "http_ms": 70.05,
+    "http_rps": 71381
+  },
+  "PHP": {
+    "name": "PHP",
+    "read_ms": 18.35,
+    "write_ms": 41.45,
+    "tcp_ms": 77.79,
+    "tcp_rps": 64273,
+    "http_ms": 74.24,
+    "http_rps": 67353
+  },
+  "Lua": {
+    "name": "Lua",
+    "read_ms": 11.14,
+    "write_ms": 34.85,
+    "tcp_ms": null,
+    "tcp_rps": null,
+    "http_ms": null,
+    "http_rps": null
+  },
+  "Ruby": {
+    "name": "Ruby",
+    "read_ms": 12.6,
+    "write_ms": 35.39,
+    "tcp_ms": 80.99,
+    "tcp_rps": 61735,
+    "http_ms": 75.64,
+    "http_rps": 66103
+  },
+  "Python3": {
+    "name": "Python3",
+    "read_ms": 9.03,
+    "write_ms": 33.65,
+    "tcp_ms": 71.31,
+    "tcp_rps": 70118,
+    "http_ms": 72.11,
+    "http_rps": 69340
+  },
+  "Perl": {
+    "name": "Perl",
+    "read_ms": 12.59,
+    "write_ms": 39.63,
+    "tcp_ms": 70.36,
+    "tcp_rps": 71067,
+    "http_ms": 68.4,
+    "http_rps": 73099
+  },
+  "Luma-Selfhost": {
+    "name": "Luma-Selfhost",
+    "read_ms": 9.73,
+    "write_ms": 31.12,
+    "tcp_ms": 68.72,
+    "tcp_rps": 72763,
+    "http_ms": 68.48,
+    "http_rps": 73017
+  }
+}

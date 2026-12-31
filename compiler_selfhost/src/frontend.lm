@@ -15,6 +15,7 @@ import {
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE,
+    OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
     srcEqStr, srcEqSrc, emitIR, newLabel
 } from "./common.lm";
 
@@ -565,9 +566,69 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
             emitIR(ir, OP_FS_WRITE(), mode, 0);
             return TY_INT();
         }
+        if (srcEqStr(mem, fnPos, fnLen, "readLine")) {
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_FS_READ_LINE(), 0, 0);
+            return TY_INT();
+        }
     }
 
-    reportErr(ir, "E0302", "unknown module function call", "supported: os.argc, os.argStr, os.exit, fs.readBytes, fs.writeBytes, fs.writeExec", ln);
+    if (srcEqStr(mem, mp, ml, "net")) {
+        if (srcEqStr(mem, fnPos, fnLen, "tcpListen")) {
+            parseExpr(ir, mem); // ip
+            if (peekK(ir) == TK_COMMA()) { adv(ir); }
+            parseExpr(ir, mem); // port
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_LISTEN(), 0, 0);
+            return TY_INT();
+        }
+        if (srcEqStr(mem, fnPos, fnLen, "tcpAccept")) {
+            parseExpr(ir, mem); // srv_fd
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_ACCEPT(), 0, 0);
+            return TY_INT();
+        }
+        if (srcEqStr(mem, fnPos, fnLen, "recvBytes")) {
+            parseExpr(ir, mem); // fd
+            if (peekK(ir) == TK_COMMA()) { adv(ir); }
+            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
+            const bsid = findSym(ir, mem, bp, bl);
+            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
+            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_RECV_B(), 0, 0);
+            return TY_INT();
+        }
+        if (srcEqStr(mem, fnPos, fnLen, "sendBytes")) {
+            parseExpr(ir, mem); // fd
+            if (peekK(ir) == TK_COMMA()) { adv(ir); }
+            const bp = peekPos(ir); const bl = peekLen(ir); adv(ir);
+            const bsid = findSym(ir, mem, bp, bl);
+            if (bsid >= 0) { pushSlicePair(ir, SYM_BASE() + bsid * 8); }
+            else { emitIR(ir, OP_PUSH_INT(), 0, 0); emitIR(ir, OP_PUSH_INT(), 0, 0); }
+            if (peekK(ir) == TK_COMMA()) { adv(ir); }
+            parseExpr(ir, mem); // wlen
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_SEND_B(), 0, 0);
+            return TY_INT();
+        }
+        if (srcEqStr(mem, fnPos, fnLen, "send")) {
+            parseExpr(ir, mem); // fd
+            if (peekK(ir) == TK_COMMA()) { adv(ir); }
+            parseExpr(ir, mem); // cstr
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_SEND(), 0, 0);
+            return TY_INT();
+        }
+        if (srcEqStr(mem, fnPos, fnLen, "close")) {
+            parseExpr(ir, mem); // fd
+            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            emitIR(ir, OP_NET_CLOSE(), 0, 0);
+            return TY_INT();
+        }
+    }
+
+    reportErr(ir, "E0302", "unknown module function call", "supported: os.*, fs.*, net.*", ln);
     while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF()) { adv(ir); }
     if (peekK(ir) == TK_RPAREN()) { adv(ir); }
     emitIR(ir, OP_PUSH_INT(), 0, 0);
@@ -609,8 +670,8 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
     }
     if (k == TK_IDENT()) {
         adv(ir);
-        // Module call: os.xxx(...) or fs.xxx(...)
-        if (peekK(ir) == TK_DOT() && (srcEqStr(mem, p, l, "os") || srcEqStr(mem, p, l, "fs"))) {
+        // Module call: os.xxx(...), fs.xxx(...), or net.xxx(...)
+        if (peekK(ir) == TK_DOT() && (srcEqStr(mem, p, l, "os") || srcEqStr(mem, p, l, "fs") || srcEqStr(mem, p, l, "net"))) {
             adv(ir);
             return parseModCall(ir, mem, p, l);
         }
@@ -1398,7 +1459,6 @@ function parseStmt(ir: i64[], mem: u8[]) {
             emitIR(ir, OP_STORE(), ir[SYM_BASE() + sid * 8 + 4], 0);
             if (peekK(ir) == TK_SEMI()) { adv(ir); }
             const lTop = newLabel(ir);
-            const lBody = newLabel(ir);
             const lStep = newLabel(ir);
             const lEnd = newLabel(ir);
             emitIR(ir, OP_LABEL(), lTop, 0);
@@ -1407,22 +1467,47 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 emitIR(ir, OP_JZ(), lEnd, 0);
             }
             if (peekK(ir) == TK_SEMI()) { adv(ir); }
-            emitIR(ir, OP_JMP(), lBody, 0);
-            emitIR(ir, OP_LABEL(), lStep, 0);
+            // Buffer step IR so we emit it AFTER body -> 1 taken branch/iter instead of 3!
+            const stepStart = ir[ST_IR_CNT()];
             if (peekK(ir) != TK_RPAREN()) {
                 parseStmt(ir, mem);
             }
-            emitIR(ir, OP_JMP(), lTop, 0);
+            const stepCnt = ir[ST_IR_CNT()] - stepStart;
+            let stepBuf: i64[192] = [0; 192];
+            let buffered = false;
+            if (stepCnt <= 64) {
+                for (let si: i64 = 0; si < stepCnt; si = si + 1) {
+                    const sp0 = IR_BASE() + (stepStart + si) * 3;
+                    stepBuf[si * 3 + 0] = ir[sp0 + 0];
+                    stepBuf[si * 3 + 1] = ir[sp0 + 1];
+                    stepBuf[si * 3 + 2] = ir[sp0 + 2];
+                }
+                ir[ST_IR_CNT()] = stepStart;
+                buffered = true;
+            }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
             const prevBrk = ir[ST_BRK_LBL()];
             const prevCnt = ir[ST_CNT_LBL()];
             ir[ST_BRK_LBL()] = lEnd;
             ir[ST_CNT_LBL()] = lStep;
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] + 1;
-            emitIR(ir, OP_LABEL(), lBody, 0);
-            parseBlock(ir, mem);
-            emitIR(ir, OP_JMP(), lStep, 0);
-            emitIR(ir, OP_LABEL(), lEnd, 0);
+            if (buffered) {
+                parseBlock(ir, mem);
+                emitIR(ir, OP_LABEL(), lStep, 0);
+                for (let si: i64 = 0; si < stepCnt; si = si + 1) {
+                    emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
+                }
+                emitIR(ir, OP_JMP(), lTop, 0);
+                emitIR(ir, OP_LABEL(), lEnd, 0);
+            } else {
+                const lBody = newLabel(ir);
+                // Fallback if step was huge (>64 IR ops)
+                emitIR(ir, OP_JMP(), lTop, 0);
+                emitIR(ir, OP_LABEL(), lBody, 0);
+                parseBlock(ir, mem);
+                emitIR(ir, OP_JMP(), lStep, 0);
+                emitIR(ir, OP_LABEL(), lEnd, 0);
+            }
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;
             ir[ST_BRK_LBL()] = prevBrk;
             ir[ST_CNT_LBL()] = prevCnt;

@@ -128,7 +128,7 @@ function appendFileToSrc(path: str, mem: u8[], scratch: u8[], curLen: i64): i64 
 }
 
 function printHelp() {
-    print("luma 0.10.11 (native self-hosted, host: ");
+    print("luma 0.10.12 (native self-hosted, host: ");
     print(hostTargetName());
     println(")");
     println("This bootstrap compiler implements a subset of the language.");
@@ -138,12 +138,89 @@ function printHelp() {
     println("  luma run [file.lm ...]                         Compile and run script or project");
     println("  luma new <project-name>                        Create a new Luma project");
     println("  luma init                                      Initialize project in current dir");
-    println("  luma check [file.lm ...]                       Type & memory-safety check");
+    println("  luma check [--batch] [file.lm ...]             Type & memory-safety check");
     println("  luma build [--target T] [file.lm ...] [-o out] Compile to native binary");
     println("  luma --version                                 Print compiler version");
     println("Targets: x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
     println("         macos-arm64, macos-x86_64, windows-x86_64, windows-x86,");
     println("         windows-arm64, windows-arm32, mbr");
+}
+
+function resetCompilerState(ir: i64[]) {
+    for (let k: i64 = 0; k < 64; k = k + 1) {
+        ir[k] = 0;
+    }
+    ir[ST_MAIN_FN()] = -1;
+}
+
+function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
+    let scratch: u8[65535] = [0; 65535];
+    while (true) {
+        const path = fs.readLine() ?? "";
+        if (path.len() == 0) { break; }
+        resetCompilerState(ir);
+        const n = appendFileToSrc(path, mem, scratch, 0);
+        if (n < 0) {
+            println("ERR");
+        } else {
+            ir[ST_SRC_LEN()] = n;
+            ir[ST_TARGET()] = tgt;
+            const errs = compileFrontend(ir, mem);
+            if (errs == 0) { println("OK"); }
+            else { println("ERR"); }
+        }
+    }
+}
+
+function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: str) {
+    const mode = modeAndTgt >> 8;
+    const tgt = modeAndTgt & 255;
+    let out: u8[65535] = [0; 65535];
+    emitBinaryFormat(ir, mem, out);
+    const outLen = ir[ST_OUT_LEN()];
+
+    if (mode == 3) {
+        let tmpBin = ".luma_tmp_run";
+        let runCmd = "./.luma_tmp_run";
+        if (isTargetWin(tgt)) {
+            tmpBin = ".luma_tmp_run.exe";
+            runCmd = ".luma_tmp_run.exe";
+        }
+        const rw = fs.writeExec(tmpBin, out, outLen);
+        if (rw < 0) {
+            println("error: failed to write temporary executable");
+            os.exit(1);
+        }
+        const rc = os.exec(runCmd) as i64;
+        fs.remove(tmpBin);
+        os.exit(rc);
+    }
+
+    let outPath = outPathIn;
+    if (outPath.len() == 0) {
+        if (tgt == TGT_MBR()) { outPath = "boot.bin"; }
+        else if (isTargetWin(tgt)) { outPath = "a.exe"; }
+        else { outPath = "a.out"; }
+    }
+
+    let wrote: i64 = 0;
+    if (tgt == TGT_MBR()) {
+        wrote = fs.writeBytes(outPath, out, outLen);
+    } else {
+        wrote = fs.writeExec(outPath, out, outLen);
+    }
+    if (wrote < 0) {
+        print("error: failed to write output '");
+        print(outPath);
+        println("'");
+        os.exit(1);
+    }
+
+    print("Compiled -> ");
+    print(outPath);
+    print(" (");
+    print(outLen);
+    println(" bytes, native self-hosted)");
 }
 
 function main() {
@@ -155,7 +232,7 @@ function main() {
 
     const cmd = os.argStr(1);
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        print("luma 0.10.11 (");
+        print("luma 0.10.12 (");
         print(hostTargetName());
         println(", native self-hosted)");
         os.exit(0);
@@ -201,6 +278,7 @@ function main() {
 
     let tgt = hostDefaultTarget();
     let tgtExplicit = false;
+    let batchMode = false;
     let outPath = "";
     let fileArgIdx: i64[16] = [0; 16];
     let fileCnt: i64 = 0;
@@ -221,6 +299,8 @@ function main() {
         } else if (a == "-o" && i + 1 < argc) {
             i = i + 1;
             outPath = os.argStr(i);
+        } else if (a == "--batch") {
+            batchMode = true;
         } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
@@ -234,32 +314,37 @@ function main() {
 
     let ir: i64[65535] = [0; 65535];
     let mem: u8[65535] = [0; 65535];
-    let out: u8[65535] = [0; 65535];
 
+    if (mode == 1 && batchMode) {
+        runBatchCheck(ir, mem, tgt);
+        os.exit(0);
+    }
+
+    let scratch: u8[65535] = [0; 65535];
     let totalSrc: i64 = 0;
     if (fileCnt == 0) {
         // Cargo-style project discovery via luma.toml / src/main.lm
         if (fs.exists("luma.toml") && !tgtExplicit && mode != 3) {
-            const tn = fs.readBytes("luma.toml", out) as i64;
+            const tn = fs.readBytes("luma.toml", scratch) as i64;
             if (tn > 0) {
-                const tt = parseTomlTarget(out, tn);
+                const tt = parseTomlTarget(scratch, tn);
                 if (tt >= 0) { tgt = tt; }
             }
         }
         if (fs.exists("src/lib.lm")) {
-            totalSrc = appendFileToSrc("src/lib.lm", mem, out, totalSrc);
+            totalSrc = appendFileToSrc("src/lib.lm", mem, scratch, totalSrc);
             if (totalSrc < 0) { os.exit(1); }
         }
         if (!fs.exists("src/main.lm")) {
             println("error: missing input .lm file (and no src/main.lm found)");
             os.exit(1);
         }
-        totalSrc = appendFileToSrc("src/main.lm", mem, out, totalSrc);
+        totalSrc = appendFileToSrc("src/main.lm", mem, scratch, totalSrc);
         if (totalSrc < 0) { os.exit(1); }
     } else {
         for (let f: i64 = 0; f < fileCnt; f = f + 1) {
             const fpath = os.argStr(fileArgIdx[f]);
-            totalSrc = appendFileToSrc(fpath, mem, out, totalSrc);
+            totalSrc = appendFileToSrc(fpath, mem, scratch, totalSrc);
             if (totalSrc < 0) { os.exit(1); }
         }
     }
@@ -303,49 +388,5 @@ function main() {
         codegenMBR(ir, mem);
     }
 
-    emitBinaryFormat(ir, mem, out);
-    const outLen = ir[ST_OUT_LEN()];
-
-    if (mode == 3) {
-        // Direct compile-and-run: write temp executable, exec, clean up, exit with child code
-        let tmpBin = ".luma_tmp_run";
-        let runCmd = "./.luma_tmp_run";
-        if (isTargetWin(tgt)) {
-            tmpBin = ".luma_tmp_run.exe";
-            runCmd = ".luma_tmp_run.exe";
-        }
-        const rw = fs.writeExec(tmpBin, out, outLen);
-        if (rw < 0) {
-            println("error: failed to write temporary executable");
-            os.exit(1);
-        }
-        const rc = os.exec(runCmd) as i64;
-        fs.remove(tmpBin);
-        os.exit(rc);
-    }
-
-    if (outPath.len() == 0) {
-        if (tgt == TGT_MBR()) { outPath = "boot.bin"; }
-        else if (isTargetWin(tgt)) { outPath = "a.exe"; }
-        else { outPath = "a.out"; }
-    }
-
-    let wrote: i64 = 0;
-    if (tgt == TGT_MBR()) {
-        wrote = fs.writeBytes(outPath, out, outLen);
-    } else {
-        wrote = fs.writeExec(outPath, out, outLen);
-    }
-    if (wrote < 0) {
-        print("error: failed to write output '");
-        print(outPath);
-        println("'");
-        os.exit(1);
-    }
-
-    print("Compiled -> ");
-    print(outPath);
-    print(" (");
-    print(outLen);
-    println(" bytes, native self-hosted)");
+    emitAndWriteBinary(ir, mem, (mode << 8) | tgt, outPath);
 }

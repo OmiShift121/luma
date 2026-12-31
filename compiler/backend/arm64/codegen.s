@@ -11496,19 +11496,17 @@ a64_emit_net_helpers:
     # --- HELPER_NET_SEND(x0=fd, x1=cstr) -> x0=sent ---
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_NET_SEND * 8], rax
-    call a64_emit_net_pro
+    # Compact prologue (no unused 32B scratch frame)
+    mov edi, 0xA9BD7BFD; call a64_emit32    # stp x29, x30, [sp, #-48]!
+    mov edi, 0xA90153F3; call a64_emit32    # stp x19, x20, [sp, #16]
+    mov edi, 0xA9025BF5; call a64_emit32    # stp x21, x22, [sp, #32]
     mov edi, 0xAA0003F3; call a64_emit32    # x19 = fd
     mov edi, 0xAA0103F4; call a64_emit32    # x20 = ptr
-    mov edi, 0xD2800015; call a64_emit32    # x21 = 0 (len)
     mov edi, 0xD2800016; call a64_emit32    # x22 = 0 (total)
-    mov r13, qword ptr [rip + g_code_len]   # strlen loop
-    mov edi, 0x38756A89; call a64_emit32    # ldrb w9, [x20, x21]
-    mov edi, 9; call a64_emit_cbz_ph
-    mov r14, rax
-    mov edi, 0x910006B5; call a64_emit32    # add x21, x21, #1
-    call a64_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    # 16-byte NEON strlen via HELPER_STR_LEN!
+    mov edi, 0xAA1403E0; call a64_emit32    # mov x0, x20
+    mov edi, HELPER_STR_LEN; xor esi, esi; call a64_emit_bl_helper
+    mov edi, 0xAA0003F5; call a64_emit32    # mov x21, x0 (len)
     mov edi, 21; call a64_emit_cbz_ph       # if len == 0 -> ret 0
     mov r15, rax
     mov r13, qword ptr [rip + g_code_len]   # write loop
@@ -11525,10 +11523,13 @@ a64_emit_net_helpers:
     mov edi, 13; call a64_emit_bcond_ph     # b.le wr_err
     mov r14, rax
     mov edi, 0x8B0002D6; call a64_emit32    # add x22, x22, x0
-    mov edi, 0x8B000294; call a64_emit32    # add x20, x20, x0
     mov edi, 0xCB0002B5; call a64_emit32    # sub x21, x21, x0
-    mov edi, 21; call a64_emit_cbnz_ph      # cbnz x21, write loop
-    mov edi, eax; mov esi, r13d; call a64_patch_b19
+    mov edi, 21; call a64_emit_cbz_ph       # fast exit when full write succeeded!
+    push rax
+    mov edi, 0x8B000294; call a64_emit32    # add x20, x20, x0
+    mov edi, r13d; call a64_emit_b_to
+    pop rax
+    mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA1603E0; call a64_emit32    # x0 = total
     call a64_emit_b_ph
@@ -11540,27 +11541,29 @@ a64_emit_net_helpers:
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     pop rax
     mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
-    call a64_emit_net_epi
+    mov edi, 0xA9425BF5; call a64_emit32    # ldp x21, x22, [sp, #32]
+    mov edi, 0xA94153F3; call a64_emit32    # ldp x19, x20, [sp, #16]
+    mov edi, 0xA8C37BFD; call a64_emit32    # ldp x29, x30, [sp], #48
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Larh_net_rv:
     test rbx, HBIT_NET_RECV
     jz .Larh_net_cl
-    # --- HELPER_NET_RECV(x0=fd, x1=maxBytes) -> x0=cstr (uses 64 KiB RW .bss ring) ---
+    # --- HELPER_NET_RECV(x0=fd, x1=maxBytes) -> x0=cstr (uses 64 KiB RW .bss ring, leaf+branchless) ---
     cmp qword ptr [rip + g_bss_size], 0x10000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x10000
 1:  mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_NET_RECV * 8], rax
-    call a64_emit_net_pro
+    mov edi, 0xA9BE53F3; call a64_emit32    # stp x19, x20, [sp, #-32]!
+    mov edi, 0xA9015BF5; call a64_emit32    # stp x21, x22, [sp, #16]
     mov edi, 0xAA0003F3; call a64_emit32    # x19 = fd
-    mov edi, 0xAA0103F4; call a64_emit32    # x20 = maxBytes
-    mov edi, 0xF100069F; call a64_emit32    # cmp x20, #1
-    mov edi, 0x5400004A; call a64_emit32    # b.ge +8
-    mov edi, 0xD2800034; call a64_emit32    # mov x20, #1
+    mov edi, 0xD2800029; call a64_emit32    # x9 = 1
+    mov edi, 0xF100043F; call a64_emit32    # cmp x1, #1
+    mov edi, 0x9A89A034; call a64_emit32    # csel x20, x1, x9, ge
     mov edi, 9; mov esi, 65500; call a64_mov_imm64
     mov edi, 0xEB09029F; call a64_emit32    # cmp x20, x9
-    mov edi, 0x5400004D; call a64_emit32    # b.le +8
-    mov edi, 0xAA0903F4; call a64_emit32    # mov x20, x9
+    mov edi, 0x9A89D294; call a64_emit32    # csel x20, x20, x9, le
     # adrp x21, bss_page (patched with PATCH_BSS)
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x90000015; call a64_emit32
@@ -11570,26 +11573,25 @@ a64_emit_net_helpers:
     mov edi, 0x91000529; call a64_emit32    # add x9, x9, #1
     mov edi, 10; mov esi, 65520; call a64_mov_imm64
     mov edi, 0xEB0A013F; call a64_emit32    # cmp x9, x10
-    mov edi, 0x54000049; call a64_emit32    # b.ls +8
-    mov edi, 0xD2800016; call a64_emit32    # mov x22, #0
+    mov edi, 0x9A9F92D6; call a64_emit32    # csel x22, x22, xzr, ls
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     mov edi, 0x8B1602A1; call a64_emit32    # add x1, x21, x22
     mov edi, 0x91004021; call a64_emit32    # add x1, x1, #16
     mov edi, 0xAA1403E2; call a64_emit32    # x2 = maxBytes
     mov edi, 63; mov esi, 3; call a64_emit_syscall_checked
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 0x5400004A; call a64_emit32    # b.ge +8
-    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
+    mov edi, 0x9A9FA000; call a64_emit32    # csel x0, x0, xzr, ge
     mov edi, 0x8B1602A9; call a64_emit32    # add x9, x21, x22
     mov edi, 0x91004129; call a64_emit32    # add x9, x9, #16 (buf)
     mov edi, 0x3820693F; call a64_emit32    # strb wzr, [x9, x0]
     mov edi, 0x8B0002CA; call a64_emit32    # add x10, x22, x0
     mov edi, 0x9100214A; call a64_emit32    # add x10, x10, #8
-    mov edi, 0xD28000EB; call a64_emit32    # mov x11, #7
-    mov edi, 0x8A2B014A; call a64_emit32    # bic x10, x10, x11
+    mov edi, 0x927DF14A; call a64_emit32    # and x10, x10, #-8 (1-insn align!)
     mov edi, 0xF90002AA; call a64_emit32    # str x10, [x21]
     mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
-    call a64_emit_net_epi
+    mov edi, 0xA9415BF5; call a64_emit32    # ldp x21, x22, [sp, #16]
+    mov edi, 0xA8C253F3; call a64_emit32    # ldp x19, x20, [sp], #32
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Larh_net_cl:
     test rbx, HBIT_NET_CLOSE
@@ -11767,11 +11769,12 @@ a64_emit_str_helpers:
     bt rbx, HELPER_MAP_SET; jnc 9f
     bts rbx, HELPER_VEC_GROW
     bts rbx, HELPER_VEC_FREE
-9:  bt rbx, HELPER_STR_TRIM;    jc 91f
+9:  bt rbx, HELPER_NET_SEND;    jc 90f
+    bt rbx, HELPER_STR_TRIM;    jc 91f
     bt rbx, HELPER_STR_REPLACE; jc 91f
     bt rbx, HELPER_STR_CASE;    jnc 92f
-91: bts rbx, HELPER_STR_LEN
-    bts rbx, HELPER_STR_ALLOC
+91: bts rbx, HELPER_STR_ALLOC
+90: bts rbx, HELPER_STR_LEN
 92: bt rbx, HELPER_FS_READ_LINE; jnc 10f
     bts rbx, HELPER_SB_APPEND_BYTE
     bts rbx, HELPER_SB_TO_STR
@@ -12523,21 +12526,30 @@ a64_emit_str_helpers:
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 11; call a64_emit_bcond_ph; push rax # [1] b.lt err_neg
     mov edi, 0xAA0003F4; call a64_emit32    # x20 = fd
-    # lseek(fd, 0, SEEK_END=2)
-    mov edi, 0xD2800001; call a64_emit32    # x1 = 0
-    mov edi, 0xD2800042; call a64_emit32    # x2 = 2
-    mov edi, 62; mov esi, 199; call a64_emit_syscall_checked
-    mov edi, 0xF100001F; call a64_emit32
-    mov edi, 10; call a64_emit_bcond_ph; mov r13, rax # b.ge seek_ok
-    mov edi, 21; mov esi, 4096; call a64_mov_imm64    # x21 = 4096 fallback
-    call a64_emit_b_ph; mov r14, rax        # b do_alloc
-    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xAA0003F5; call a64_emit32    # x21 = size
-    # lseek(fd, 0, SEEK_SET=0)
+    # Single-syscall fstat (replaces 2x lseek AND avoids over-allocation / 2nd EOF read!):
+    mov edi, 0xD10283FF; call a64_emit32    # sub sp, sp, #160
     mov edi, 0xAA1403E0; call a64_emit32    # x0 = fd
-    mov edi, 0xD2800001; call a64_emit32    # x1 = 0
-    mov edi, 0xD2800002; call a64_emit32    # x2 = 0
-    mov edi, 62; mov esi, 199; call a64_emit_syscall_checked
+    mov edi, 0x910003E1; call a64_emit32    # x1 = sp (&stat)
+    mov edi, 80; mov esi, 339; call a64_emit_syscall_checked # Linux fstat(80) / macOS fstat64(339)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 31f
+    mov edi, 0xB94013E9; call a64_emit32    # ldr w9, [sp, #16] (Linux st_mode)
+    mov edi, 0xF9401BF5; call a64_emit32    # ldr x21, [sp, #48] (Linux st_size)
+    jmp 32f
+31: mov edi, 0x79400BE9; call a64_emit32    # ldrh w9, [sp, #4] (macOS st_mode)
+    mov edi, 0xF94033F5; call a64_emit32    # ldr x21, [sp, #96] (macOS st_size)
+32: mov edi, 0x910283FF; call a64_emit32    # add sp, sp, #160
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 11; call a64_emit_bcond_ph; mov r13, rax # b.lt stat_fallback
+    # Check regular file: (w9 & 0xF000) == 0x8000 (else pipe/procfs -> 4096 fallback)
+    mov edi, 0x530C3D29; call a64_emit32    # lsr w9, w9, #12 (top 4 bits of mode)
+    mov edi, 0x7100213F; call a64_emit32    # cmp w9, #8 (S_IFREG >> 12)
+    mov edi, 0; call a64_emit_bcond_ph; mov r14, rax  # b.eq stat_ok
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 21; mov esi, 4096; call a64_mov_imm64    # x21 = 4096 fallback
+    call a64_emit_b_ph; mov r13, rax                  # b do_alloc
+    # stat_ok:
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 9; mov esi, 0xFF00; call a64_mov_imm64
     mov edi, 0xEB0902BF; call a64_emit32    # cmp x21, #0xFF00
     mov edi, 9; call a64_emit_bcond_ph; mov r15, rax  # b.ls do_alloc
@@ -12546,12 +12558,11 @@ a64_emit_str_helpers:
     mov edi, 0; mov rsi, -27; call a64_mov_imm64
     call a64_emit_b_ph; push rax            # [2] b err_neg
     # do_alloc:
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0x910006A0; call a64_emit32    # add x0, x21, #1
     mov edi, HELPER_STR_ALLOC; xor esi, esi; call a64_emit_bl_helper
     mov edi, 0xAA0003F6; call a64_emit32    # x22 = buf
-    # store total read at [sp, #0]
     mov edi, 0xF90003FF; call a64_emit32    # str xzr, [sp]
     mov r13, qword ptr [rip + g_code_len]   # read loop
     mov edi, 0xF94003E9; call a64_emit32    # ldr x9, [sp] (total)
@@ -14489,7 +14500,9 @@ a64_emit_str_helpers:
 .Lafo_raw_posix:
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_FS_RAW_IO * 8], rax
-    call a64_emit_net_pro
+    # Leaf prologue: only save x19..x22 (no x29/x30, no 32B scratch frame)
+    mov edi, 0xA9BE53F3; call a64_emit32    # stp x19, x20, [sp, #-32]!
+    mov edi, 0xA9015BF5; call a64_emit32    # stp x21, x22, [sp, #16]
     mov edi, 0xAA0003F3; call a64_emit32    # x19 = path
     mov edi, 0xAA0103F4; call a64_emit32    # x20 = ptr
     mov edi, 0xAA0203F5; call a64_emit32    # x21 = len
@@ -14509,9 +14522,8 @@ a64_emit_str_helpers:
     mov edi, 11; call a64_emit_bcond_ph; push rax # [2] b.lt err
     mov edi, 0xAA0003F3; call a64_emit32    # x19 = fd
     mov edi, 0xD2800016; call a64_emit32    # x22 = total = 0
+    mov edi, 21; call a64_emit_cbz_ph; mov r14, rax # cbz x21, rd_done
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xEB1502DF; call a64_emit32    # cmp x22, x21
-    mov edi, 2; call a64_emit_bcond_ph; mov r14, rax
     mov edi, 0xAA1303E0; call a64_emit32
     mov edi, 0x8B160281; call a64_emit32    # add x1, x20, x22
     mov edi, 0xCB1602A2; call a64_emit32    # sub x2, x21, x22
@@ -14519,7 +14531,9 @@ a64_emit_str_helpers:
     mov edi, 0xF100001F; call a64_emit32
     mov edi, 13; call a64_emit_bcond_ph; mov r15, rax # b.le rd_done
     mov edi, 0x8B0002D6; call a64_emit32    # add x22, x22, x0
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
+    mov edi, 0xEB1502DF; call a64_emit32    # cmp x22, x21
+    mov edi, 3; call a64_emit_bcond_ph      # b.lo rd_loop (zero taken branch on single-shot read!)
+    mov edi, eax; mov esi, r13d; call a64_patch_b19
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA1303E0; call a64_emit32
@@ -14541,9 +14555,8 @@ a64_emit_str_helpers:
     mov edi, 11; call a64_emit_bcond_ph; push rax # [4] b.lt err
     mov edi, 0xAA0003F3; call a64_emit32    # x19 = fd
     mov edi, 0xD2800016; call a64_emit32    # x22 = total = 0
+    mov edi, 21; call a64_emit_cbz_ph; mov r14, rax # cbz x21, wr_done
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xEB1502DF; call a64_emit32
-    mov edi, 2; call a64_emit_bcond_ph; mov r14, rax
     mov edi, 0xAA1303E0; call a64_emit32
     mov edi, 0x8B160281; call a64_emit32
     mov edi, 0xCB1602A2; call a64_emit32
@@ -14551,7 +14564,9 @@ a64_emit_str_helpers:
     mov edi, 0xF100001F; call a64_emit32
     mov edi, 11; call a64_emit_bcond_ph; mov r15, rax # b.lt wr_err
     mov edi, 0x8B0002D6; call a64_emit32
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
+    mov edi, 0xEB1502DF; call a64_emit32    # cmp x22, x21
+    mov edi, 3; call a64_emit_bcond_ph      # b.lo wr_loop (zero taken branch on single-shot write!)
+    mov edi, eax; mov esi, r13d; call a64_patch_b19
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA1303E0; call a64_emit32
     mov edi, 57; mov esi, 6; call a64_emit_syscall_checked
@@ -14569,7 +14584,10 @@ a64_emit_str_helpers:
     mov edi, 0; mov rsi, -1; call a64_mov_imm64
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
-    call a64_emit_net_epi
+    # Leaf epilogue
+    mov edi, 0xA9415BF5; call a64_emit32    # ldp x21, x22, [sp, #16]
+    mov edi, 0xA8C253F3; call a64_emit32    # ldp x19, x20, [sp], #32
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Lafo_done:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
