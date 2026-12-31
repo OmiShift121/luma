@@ -7,6 +7,10 @@
 .equ DARWIN_MAP_PRIV_ANON,  0x1002      # MAP_PRIVATE (0x0002) | MAP_ANON (0x1000)
 .equ DARWIN_STAT_SIZE_OFF,  96          # offsetof(struct stat64, st_size) on macOS x86_64
 
+SEC_DATA
+.p2align 3
+s_darwin_def_tgt: .quad -1
+
 SEC_TEXT
 
 # macOS entrypoint (dyld invokes _main(edi=argc, rsi=argv, rdx=envp) with rsp % 16 == 8)
@@ -20,6 +24,9 @@ _main:
 # sys_default_target() -> TARGET_MACOS_ARM64 on Apple Silicon (Rosetta 2), TARGET_MACOS_X64 on Intel
 .global sys_default_target
 sys_default_target:
+    mov rax, qword ptr [rip + s_darwin_def_tgt]
+    cmp rax, -1
+    jne .Lsdt_cached
     push rbp
     mov rbp, rsp
     sub rsp, 32
@@ -37,11 +44,14 @@ sys_default_target:
     cmp dword ptr [rbp - 8], 0
     je .Lsdt_x64
     mov eax, TARGET_MACOS_ARM64
+    mov qword ptr [rip + s_darwin_def_tgt], rax
     leave
     ret
 .Lsdt_x64:
     mov eax, TARGET_MACOS_X64
+    mov qword ptr [rip + s_darwin_def_tgt], rax
     leave
+.Lsdt_cached:
     ret
 
 # sys_is_runnable_target(rdi=target) -> eax (1 if executable directly on this Mac)

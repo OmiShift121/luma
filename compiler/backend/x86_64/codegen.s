@@ -871,6 +871,7 @@ emit_frame_disp:
 
 # Granlund-Montgomery Signed 64-Bit Constant Magic-Number Div / Mod
 # compute_magic_s64(rdi=d > 1) -> rax=M, edx=shift_s, ecx=need_add (0/1)
+.global compute_magic_s64
 compute_magic_s64:
     push rbx
     push r12

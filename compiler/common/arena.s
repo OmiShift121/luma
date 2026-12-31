@@ -135,73 +135,47 @@ g_capture_count:.quad 0
 SEC_TEXT
 
 # arena_init() -> rax (0 ok, -1 err)
+# Single contiguous anonymous mmap for all 11 compiler arenas (11x fewer kernel VM calls!).
+.equ ARENA_OFF_SRC,     0
+.equ ARENA_OFF_TOK,     ARENA_OFF_SRC + SRC_BUF_CAP
+.equ ARENA_OFF_NODE,    ARENA_OFF_TOK + TOK_BUF_CAP
+.equ ARENA_OFF_FN,      ARENA_OFF_NODE + NODE_BUF_CAP
+.equ ARENA_OFF_VAR,     ARENA_OFF_FN + FN_BUF_CAP
+.equ ARENA_OFF_CODE,    ARENA_OFF_VAR + VAR_BUF_CAP
+.equ ARENA_OFF_RODATA,  ARENA_OFF_CODE + CODE_BUF_CAP
+.equ ARENA_OFF_OUT,     ARENA_OFF_RODATA + RODATA_BUF_CAP
+.equ ARENA_OFF_STR,     ARENA_OFF_OUT + OUT_BUF_CAP
+.equ ARENA_OFF_PATCH,   ARENA_OFF_STR + STR_POOL_CAP
+.equ ARENA_OFF_VMETA,   ARENA_OFF_PATCH + PATCH_BUF_CAP
+.equ ARENA_TOTAL_CAP,   ARENA_OFF_VMETA + VMETA_CAP * 2
+
 .global arena_init
 arena_init:
-    mov rdi, SRC_BUF_CAP
+    mov rdi, ARENA_TOTAL_CAP
     call sys_mmap_anon
     test rax, rax
     js .Lai_fail
     mov qword ptr [rip + g_src_buf], rax
-
-    mov rdi, TOK_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_toks], rax
-
-    mov rdi, NODE_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_nodes], rax
-
-    mov rdi, FN_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_fns], rax
-
-    mov rdi, VAR_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_vars], rax
-
-    mov rdi, CODE_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_code_buf], rax
-
-    mov rdi, RODATA_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_rodata_buf], rax
-
-    mov rdi, OUT_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_out_buf], rax
-
-    mov rdi, STR_POOL_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_str_pool], rax
-
-    mov rdi, PATCH_BUF_CAP
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_patches], rax
-
-    mov rdi, VMETA_CAP * 2
-    call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
-    mov qword ptr [rip + g_var_meta], rax
+    lea rcx, [rax + ARENA_OFF_TOK]
+    mov qword ptr [rip + g_toks], rcx
+    lea rcx, [rax + ARENA_OFF_NODE]
+    mov qword ptr [rip + g_nodes], rcx
+    lea rcx, [rax + ARENA_OFF_FN]
+    mov qword ptr [rip + g_fns], rcx
+    lea rcx, [rax + ARENA_OFF_VAR]
+    mov qword ptr [rip + g_vars], rcx
+    lea rcx, [rax + ARENA_OFF_CODE]
+    mov qword ptr [rip + g_code_buf], rcx
+    lea rcx, [rax + ARENA_OFF_RODATA]
+    mov qword ptr [rip + g_rodata_buf], rcx
+    lea rcx, [rax + ARENA_OFF_OUT]
+    mov qword ptr [rip + g_out_buf], rcx
+    lea rcx, [rax + ARENA_OFF_STR]
+    mov qword ptr [rip + g_str_pool], rcx
+    lea rcx, [rax + ARENA_OFF_PATCH]
+    mov qword ptr [rip + g_patches], rcx
+    lea rcx, [rax + ARENA_OFF_VMETA]
+    mov qword ptr [rip + g_var_meta], rcx
 
     xor eax, eax
     ret
@@ -227,6 +201,7 @@ arena_reset:
     mov qword ptr [rip + g_patch_count], rax
     mov qword ptr [rip + g_err_count], rax
     mov qword ptr [rip + g_used_helpers], rax
+    mov qword ptr [rip + g_used_helpers2], rax
     mov qword ptr [rip + g_os_used], rax
     mov qword ptr [rip + g_cur_fn_tok], rax
     mov qword ptr [rip + g_enum_count], rax

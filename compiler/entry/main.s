@@ -49,18 +49,10 @@ luma_entry:
     mov qword ptr [rip + m_argv], r13
     mov qword ptr [rip + g_envp], rdx
 
-    # Initialize arenas, default host target, and CPU count
-    call arena_init
-    test rax, rax
-    js .Lfatal_oom
-    call sys_default_target
-    mov qword ptr [rip + g_target], rax
-    call multicore_detect
-
     cmp r12, 2
     jb .Lusage_exit2
 
-    # Check argv[1]
+    # Check argv[1] for fast-exit flags before arena/sysctl init!
     mov rbx, qword ptr [r13 + 8]            # argv[1]
 
     mov rdi, rbx; lea rsi, [rip + .Lf_help];    call cstr_eq; test eax, eax; jnz .Lshow_help_exit0
@@ -71,6 +63,14 @@ luma_entry:
     mov rdi, rbx; lea rsi, [rip + .Lf_vv2];     call cstr_eq; test eax, eax; jnz .Lshow_version_verbose
     mov rdi, rbx; lea rsi, [rip + .Lc_help];    call cstr_eq; test eax, eax; jnz .Lcmd_help
     mov rdi, rbx; lea rsi, [rip + .Lc_version]; call cstr_eq; test eax, eax; jnz .Lcmd_version
+
+    # Initialize single contiguous arena, default host target, and CPU count
+    call arena_init
+    test rax, rax
+    js .Lfatal_oom
+    call sys_default_target
+    mov qword ptr [rip + g_target], rax
+    call multicore_detect
 
     lea r14, [rip + .Lcmd_tab]
 .Lcmd_find:
