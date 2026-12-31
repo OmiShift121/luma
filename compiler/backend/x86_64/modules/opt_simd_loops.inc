@@ -5122,7 +5122,7 @@ cg_try_for_zero_fill:
     pop rbx
     ret
 
-# cg_emit_range_cmp(rdi=range-for node): emit `cmp i, end` (direct imm8/imm32 or reg-reg)
+# cg_emit_range_cmp(rdi=range-for node): emit `cmp i, end` using at most one memory operand
 cg_emit_range_cmp:
     push rbx
     push r12
@@ -5140,20 +5140,31 @@ cg_emit_range_cmp:
     mov edi, eax
     call cg_get_var_loc                     # eax = loc_end
     mov r13d, eax
-    cmp ebx, 0; jl 1f
-    cmp eax, 0; jl 1f
+    lea rcx, [rip + .Lreg_hw]
+    test ebx, ebx; js .Lrc_spilled_i
+    test eax, eax; js .Lrc_spilled_end
     mov edi, ebx
     mov esi, eax
     call emit_cmp_rr
     jmp 9f
-1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    call cg_load_var_rax
-    cmp r13d, 0
-    jl 2f
-    mov edi, 0x3B; mov esi, r13d; xor edx, edx; call emit_rex_op_rm
+.Lrc_spilled_i:
+    test eax, eax; js .Lrc_spilled_both
+    movzx esi, byte ptr [rcx + rax]
+    mov edi, 0x39                           # cmp [rbp+i], end
+    mov edx, ebx
+    call emit_frame_op
     jmp 9f
-2:  mov edi, 0x48; call emit_u8; mov edi, 0x3B; call emit_u8; mov edi, 0x85; call emit_u8
-    mov edi, r13d; call emit_u32
+.Lrc_spilled_both:
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_load_var_rax
+    xor esi, esi
+    jmp .Lrc_cmp_frame
+.Lrc_spilled_end:
+    movzx esi, byte ptr [rcx + rbx]
+.Lrc_cmp_frame:
+    mov edi, 0x3B                           # cmp i, [rbp+end]
+    mov edx, r13d
+    call emit_frame_op
     jmp 9f
 .Lrc_imm:
     mov r13d, edx                           # imm32
