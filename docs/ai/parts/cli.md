@@ -58,6 +58,7 @@ luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
 luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
 luma targets list                    # List full compiler targets and file formats
+luma targets native                  # Print the default output target
 luma package [--all-targets]         # archive one release executable per target
 luma build --all-targets [--release] # Linux host, standalone desktop project
 luma build [--release] [--libc glibc|musl] [--static] [--sysroot=DIR] [--no-overflow-checks] [--target T] [--lib | --obj | -c] [--single-core] [--tcp-spin N|auto] [-lLIB] [-LDIR] [--link FILE] [-o OUT] [FILE]
@@ -68,6 +69,15 @@ luma fmt   [--check | --stdout] [FILE...]  # Format files or the project's src/m
 luma fmt   --stdin                        # Read stdin and print formatted source
 luma lsp                                  # Start built-in LSP 3.17 language server over JSON-RPC stdio
 ```
+
+For a desktop build, `--target` takes precedence over `@target("...")`,
+then the project's `[build] target`, then the compiler's host default.
+`--target native` explicitly selects that default. A malformed directive or
+manifest value is still an error. Existing explicit targets keep their
+meaning: `x86_64` selects Linux x86-64. The aliases `linux-x86_64`,
+`linux-riscv32` and `linux-riscv64` match the names printed by
+`luma targets native` on those hosts. Use `build` to generate an
+executable for another operating system; `run` checks compatibility.
 
 For Linux x86-64 native linking, `luma build --libc glibc` invokes
 `cc` and requires a GNU linker supporting `--require-defined` and the
@@ -232,4 +242,39 @@ literal-first bounds such as `65 <= c && 90 >= c`. The optimization requires
 two integer literals and the same local `i64` on both sides of `&&`.
 Calls and other expressions keep their short-circuit behavior.
 
-The full Windows x64 compiler reads Unicode command lines and converts UTF-8 paths when opening imports and writing executables. Generated Windows x64 programs use UTF-8 paths in `fs`, `os.cwd` and `os.chdir`. Environment lookups and process creation still use ANSI APIs. The full macOS compiler runs as x86_64 and needs Rosetta on Apple Silicon. The self-hosted bootstrap binaries accept `--release`, `--single-core` and `--no-overflow-checks` for compatibility and ignore them. Use the full compiler to measure optimizer behavior.
+The full Windows x64 compiler always defaults to x64 output, including
+under emulation. Use `--target windows-arm64` to cross-build. The
+[installer](../../../tools/toolchain/) can select an ARM64 bootstrap
+executable on Windows ARM64. The full compiler reads Unicode command
+lines and converts UTF-8 paths when opening imports and writing executables.
+Its Windows x64 programs use UTF-8 paths in `fs`, `os.cwd` and `os.chdir`.
+Environment lookups and process creation still use ANSI APIs. Windows x64
+programs built by the bootstrap use `CreateFileA` for byte I/O.
+
+The full macOS compiler runs as x86_64 and needs Rosetta on Apple Silicon.
+It selects ARM64 output on Apple Silicon. `make selfhost` builds the
+bootstrap compiler for the default target in `build/dist/`. To select
+another host, use its name, for example
+`bash tools/build_dist_compilers.sh --host macos-arm64`.
+Each bootstrap defaults to its own build target.
+
+The bootstrap accepts `--release`, `--single-core` and `--no-overflow-checks`
+for compatibility and ignores them. Use the full compiler to measure
+optimizer behavior. The bootstrap accepts up to 16 source files and
+roughly 56 KiB of combined source. Oversized source fails before parsing.
+Exhausting token, instruction, string or output storage reports `E0501`.
+Integer operands must fit a compiler host word and the selected target.
+
+| Operation in a bootstrap-compiled program | Supported output targets |
+| --- | --- |
+| `os.argc`, `os.argStr` | Linux and macOS |
+| `fs.readBytes`, `fs.writeBytes`, `fs.writeExec` | Linux, macOS and Windows x64 |
+| `fs.readLine`, `net.tcpListen`, `net.tcpAccept`, `net.recvBytes`, `net.sendBytes`, `net.send`, `net.close` | Linux ARM64 and macOS ARM64 |
+
+Bootstrap `fs.readLine()` returns a byte count including the newline.
+The full compiler returns an optional string. Bootstrap `net.tcpListen`
+accepts a port alone (all IPv4 interfaces) or a dotted IPv4 address and
+port. Use `"127.0.0.1"` for loopback. A failed bind or listen closes the
+new socket and returns a negative error. The compiler's own
+`check --batch` uses the host's stdin implementation; it is available
+on x86-64 and ARM64 Linux, Windows and macOS hosts.

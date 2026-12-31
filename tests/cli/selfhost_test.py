@@ -1,49 +1,41 @@
 #!/usr/bin/env python3
-"""Comprehensive verification & micro-benchmark test suite for Luma's native self-hosted compiler."""
+"""Compare the native self-hosted compiler with the full compiler on this machine."""
+import argparse
 import os
 import statistics
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
+from host_targets import check_image
+
 ROOT = Path(__file__).resolve().parents[2]
-LUMA = str(ROOT / "build/luma")
-SELFHOST = str(ROOT / "build/dist/luma-macos-arm64")
-
-
-def build_selfhost_macos():
-    dist = ROOT / "build/dist"
-    dist.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as td:
-        tdp = Path(td)
-        for p in (ROOT / "compiler_selfhost/src").glob("*.lm"):
-            (tdp / p.name).write_bytes(p.read_bytes())
-        (tdp / "host_target.lm").write_text(
-            'import * as fs from "fs";\n'
-            'export function hostDefaultTarget(): i64 { return 6; }\n'
-            'export function hostTargetName(): str { return "macos-arm64"; }\n'
-            'export function hostReadLine(): str { return fs.readLine() ?? ""; }\n'
-        )
-        subprocess.run(
-            [LUMA, "build", "--release", "--single-core", "--target", "macos-arm64", "main.lm", "-o", SELFHOST],
-            cwd=tdp,
-            check=True,
-        )
+SUFFIX = ".exe" if os.name == "nt" else ""
 
 
 def main():
-    build_selfhost_macos()
-    # 1. --version
-    v = subprocess.run([SELFHOST, "--version"], capture_output=True, text=True, check=True)
-    assert "0.10.12" in v.stdout and "macos-arm64" in v.stdout and "self-hosted" in v.stdout, v.stdout
-    print(f"[PASS] selfhost --version: {v.stdout.strip()}")
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--luma", type=Path, default=ROOT / "build" / ("luma" + SUFFIX))
+    parser.add_argument("--selfhost", type=Path, help="use an existing native self-hosted build")
+    args = parser.parse_args()
+    luma = args.luma.resolve()
+    host = subprocess.check_output([luma, "targets", "native"], text=True, timeout=10).strip()
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
+        if args.selfhost:
+            selfhost = args.selfhost.resolve()
+        else:
+            subprocess.run(["bash", "tools/build_dist_compilers.sh", "--host", "native"], cwd=ROOT,
+                           env=dict(os.environ, LUMA=luma.as_posix(), DIST=tdp.as_posix()),
+                           check=True, timeout=90)
+            selfhost = tdp / ("luma-" + host + SUFFIX)
+        check_image(selfhost, host)
+        version = (ROOT / "VERSION").read_text().strip()
+        v = subprocess.check_output([selfhost, "--version"], text=True, timeout=10)
+        assert version in v and host in v and "self-hosted" in v, v
+        print(f"[PASS] selfhost --version: {v.strip()}")
 
-        # 2. Compute program: recursion (fib), nested loops (nest), primes, arithmetic, arrays, structs, bitwise, fs I/O
         prog_ok = r"""
 struct Pair {
     a: i64,
@@ -105,53 +97,58 @@ function main() {
         src_ok.write_text(prog_ok)
         src_bad.write_text(prog_bad)
 
-        # 3. Cold check (valid + invalid)
-        r_ok = subprocess.run([SELFHOST, "check", str(src_ok)], capture_output=True, text=True)
+        r_ok = subprocess.run([selfhost, "check", src_ok], capture_output=True, text=True, timeout=15)
         assert r_ok.returncode == 0 and "OK:" in r_ok.stdout, (r_ok.returncode, r_ok.stdout, r_ok.stderr)
-        r_bad = subprocess.run([SELFHOST, "check", str(src_bad)], capture_output=True, text=True)
+        r_bad = subprocess.run([selfhost, "check", src_bad], capture_output=True, text=True, timeout=15)
         assert r_bad.returncode != 0, "expected error on bad.lm"
         print("[PASS] selfhost check (valid + type-error rejection)")
 
-        # 4. Persistent --batch check mode
-        bp = subprocess.Popen([SELFHOST, "check", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # Bound both reads and writes, including a stalled compiler on a CI runner.
+        cycles = 20
         t0 = time.perf_counter()
-        N = 20
-        for _ in range(N):
-            bp.stdin.write(f"{src_bad}\n"); bp.stdin.flush()
-            seen_err = False
-            while True:
-                l = bp.stdout.readline().strip()
-                if l == "ERR":
-                    seen_err = True
-                    break
-                assert l != "", "unexpected EOF"
-            assert seen_err
-            bp.stdin.write(f"{src_ok}\n"); bp.stdin.flush()
-            l2 = bp.stdout.readline().strip()
-            assert l2 == "OK", l2
-        batch_cycle_ms = ((time.perf_counter() - t0) * 1000.0) / N
-        bp.stdin.close()
-        bp.wait(timeout=5)
-        print(f"[PASS] selfhost check --batch ({N} error+fix cycles: {batch_cycle_ms:.3f} ms/cycle!)")
+        batch = subprocess.run([selfhost, "check", "--batch"], input="bad.lm\nok.lm\n" * cycles, cwd=tdp,
+                               capture_output=True, text=True, check=True, timeout=20)
+        batch_cycle_ms = (time.perf_counter() - t0) * 1000 / cycles
+        statuses = [s for s in batch.stdout.splitlines() if s in ("OK", "ERR")]
+        assert statuses == ["ERR", "OK"] * cycles, batch
+        assert batch.stdout.count("error[E0401]") == cycles, batch
+        print(f"[PASS] selfhost check --batch ({cycles} error+fix cycles: {batch_cycle_ms:.3f} ms/cycle)")
 
-        # 5. Build with selfhost vs full build/luma and compare EXACT outputs!
-        sh_bin = tdp / "app_selfhost"
-        asm_bin = tdp / "app_asm"
-        subprocess.run([SELFHOST, "build", str(src_ok), "-o", str(sh_bin)], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([LUMA, "build", "--release", "--single-core", str(src_ok), "-o", str(asm_bin)], check=True, stdout=subprocess.DEVNULL)
+        # A source directive applies to its own request only. A CLI override
+        # applies to every request, including one with a conflicting directive.
+        read_line = 'import * as fs from "fs"; function main() { println(fs.readLine()); }\n'
+        (tdp / "arm.lm").write_text('@target("linux-arm64")\n' + read_line)
+        (tdp / "win.lm").write_text('@target("windows-x86_64")\n' + read_line)
+        (tdp / "bare.lm").write_text(read_line)
+        fallback = "OK" if host in ("linux-arm64", "macos-arm64") else "ERR"
+        for override, expected in (([], ["OK", "ERR", "OK", fallback]),
+                                   (["--target", "linux-arm64"], ["OK"] * 4),
+                                   (["--target", "native"], [fallback] * 4)):
+            batch = subprocess.run([selfhost, "check", "--batch", *override], cwd=tdp,
+                                   input="arm.lm\nwin.lm\narm.lm\nbare.lm\n", capture_output=True,
+                                   text=True, check=True, timeout=15)
+            assert [s for s in batch.stdout.splitlines() if s in ("OK", "ERR")] == expected, batch
+        print("[PASS] selfhost batch target isolation and CLI precedence")
+
+        sh_bin = tdp / ("app_selfhost" + SUFFIX)
+        asm_bin = tdp / ("app_asm" + SUFFIX)
+        subprocess.run([selfhost, "build", src_ok, "-o", sh_bin], check=True, stdout=subprocess.DEVNULL, timeout=15)
+        subprocess.run([luma, "build", "--release", "--single-core", src_ok, "-o", asm_bin], check=True, stdout=subprocess.DEVNULL, timeout=15)
+        check_image(sh_bin, host)
+        check_image(asm_bin, host)
         out_sh = subprocess.check_output([str(sh_bin)], text=True, timeout=5).strip()
         out_asm = subprocess.check_output([str(asm_bin)], text=True, timeout=5).strip()
-        assert out_sh == out_asm, f"MISMATCH:\nselfhost:\n{out_sh}\nasm:\n{out_asm}"
-        print(f"[PASS] selfhost native ARM64 Mach-O output matches full compiler bit-for-bit!\n  outputs: {out_sh.splitlines()}")
+        assert out_sh == out_asm == "42\n6765\n10977281\n76127\n376", (out_sh, out_asm)
+        print(f"[PASS] {host}: both programs printed {out_sh.splitlines()}")
 
-        # 6. Measure cold check & cold build latency of native ARM64 selfhost
+        # Measure cold check and build latency.
         chk_ts, bld_ts = [], []
         for i in range(9):
             t0 = time.perf_counter()
-            subprocess.run([SELFHOST, "check", str(src_ok)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([selfhost, "check", src_ok], check=True, stdout=subprocess.DEVNULL, timeout=15)
             if i >= 2: chk_ts.append((time.perf_counter() - t0) * 1000.0)
             t0 = time.perf_counter()
-            subprocess.run([SELFHOST, "build", str(src_ok), "-o", str(sh_bin)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([selfhost, "build", src_ok, "-o", sh_bin], check=True, stdout=subprocess.DEVNULL, timeout=15)
             if i >= 2: bld_ts.append((time.perf_counter() - t0) * 1000.0)
         print(f"[BENCH] selfhost cold check = {statistics.median(chk_ts):.2f} ms, cold build = {statistics.median(bld_ts):.2f} ms, bin = {sh_bin.stat().st_size} bytes")
 

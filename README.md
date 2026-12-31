@@ -136,6 +136,12 @@ cd hello_app
 
 `luma check` checks the project without writing an executable. Use `luma fmt` to format the source and `luma build --release` to build a release binary.
 
+In this checkout, new desktop projects use `target = "native"`. Run `luma targets native`
+to see the default on this computer. To cross-compile, use an explicit
+target such as `luma build --target windows-x86_64`. `--target native`
+overrides a target in the source or manifest for one build. These options
+require a compiler built from this checkout; the 0.10.11 release predates them.
+
 ### Start a local HTTP project
 
 With the full compiler built from `main` and Git on your path, run
@@ -303,9 +309,9 @@ These changes apply to Linux x86_64 programs built with the full compiler.
 
 ### Choosing a target
 
-The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Silicon, it runs under Rosetta and emits ARM64 code by default. The [FFI guide](docs/human/guide/ffi.md) covers Windows DLLs and linking C and Rust libraries on Linux.
+The full compiler runs on Linux x86_64, Windows x64 and Intel macOS. On Apple Silicon, it runs under Rosetta and emits ARM64 code by default. The Windows x64 compiler defaults to x64 under emulation, too. Use `--target windows-arm64` for ARM64 output. The [FFI guide](docs/human/guide/ffi.md) covers Windows DLLs and linking C and Rust libraries on Linux.
 
-All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile nine additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Programs built for Windows x64 also accept Unicode paths in `fs`, `os.cwd` and `os.chdir`.
+All 11 non-interactive examples passed on native Linux x86_64 and emulated Linux ARM64 with the full compiler. The desktop CI jobs also compile nine additional examples. Run `make test` on Windows x64 or macOS to check examples and compare debug, release, default and single-core behavior. The full Windows x64 compiler accepts Unicode input, import and output paths. Its Windows x64 programs also accept Unicode paths in `fs`, `os.cwd` and `os.chdir`.
 
 [Healthcheck](examples/healthcheck/README.md#cross-build-the-command) runs on Linux RISC-V 64 under QEMU. Its watcher can reload checks, update a report and shut down on a deadline. The [cross-build script](examples/healthcheck/build_targets.py) builds seven 64-bit executables.
 
@@ -433,6 +439,7 @@ make bench            # Measure compile time and executable size
 make mbr-demo         # Build a 512-byte BIOS boot sector
 make uefi-demo        # Build the x86_64 UEFI example
 make uefi-arm64-demo  # Build the ARM64 UEFI example
+make selfhost         # Build just the bootstrap compiler for this host
 make dist-compilers   # Build the self-hosted compilers in build/dist/
 ```
 

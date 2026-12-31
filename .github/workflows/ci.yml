@@ -156,13 +156,24 @@ jobs:
         run: |
           # The MSYS2 shell may not have git on PATH.
           make clean
-          make LUMA_COMMIT="${GITHUB_SHA:0:7}" LUMA_COMMIT_FULL="$GITHUB_SHA"
+          make LUMA_COMMIT="${GITHUB_SHA:0:7}" LUMA_COMMIT_FULL="$GITHUB_SHA" all selfhost
           ./build/luma.exe -vV | tee version.txt
           grep -F "commit-hash: $GITHUB_SHA" version.txt
 
       - name: Verify runnable and build-only examples on real Windows
         shell: pwsh
         run: python tools/run_examples.py --luma .\build\luma.exe
+
+      - name: Check Windows default output and cross-target overrides
+        shell: pwsh
+        run: |
+          python -B tests/cli/host_targets.py .\build\luma.exe windows-x86_64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/cli/host_targets.py .\build\dist\luma-windows-x86_64.exe windows-x86_64 --bootstrap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/cli/selfhost_test.py --selfhost .\build\dist\luma-windows-x86_64.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tests/cli/selfhost_builtins.py .\build\dist\luma-windows-x86_64.exe
 
       - name: Check string prefixes and suffixes in Windows x86 executables
         shell: pwsh
@@ -200,6 +211,16 @@ jobs:
         run: |
           make clean && make
           ./build/luma -vV
+
+      - name: Verify Apple Silicon compiler and program architectures
+        run: |
+          test "$(uname -m)" = arm64
+          python3 -B tests/cli/host_targets.py ./build/luma macos-arm64
+          make selfhost
+          python3 -B tests/cli/host_targets.py ./build/dist/luma-macos-arm64 macos-arm64 --bootstrap
+          python3 -B tests/cli/selfhost_test.py --selfhost ./build/dist/luma-macos-arm64
+          python3 -B tests/cli/selfhost_builtins.py ./build/dist/luma-macos-arm64
+          python3 -B tests/cli/selfhost_listen.py ./build/dist/luma-macos-arm64
 
       - name: Verify runnable and build-only examples on real macOS (native ARM64 default)
         run: |

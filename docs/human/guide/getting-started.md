@@ -22,6 +22,13 @@ make
 ```
 Make writes the compiler to `build/luma` on Linux and macOS or `build/luma.exe` on Windows. Run `./build/luma --version` to check the build.
 
+`./build/luma targets native` prints the default output target. On Apple
+Silicon it should print `macos-arm64`, even though the full compiler is
+an Intel executable. To try a compiler that itself runs natively on Apple
+Silicon, run `make selfhost` and then `./build/dist/luma-macos-arm64 --version`.
+This [bootstrap compiler](../../ai/parts/cli.md#host-differences) supports
+a smaller subset of Luma. Both builds remain available.
+
 ## 2. Run a file
 
 Save this program as `hello.lm`.
@@ -57,9 +64,11 @@ cd my_app
 ../build/luma test             # runs tests/basic.lm
 ```
 
-On Windows x64, new app and library projects use `target = "windows-x86_64"`
-in `luma.toml` and build `my_app.exe`. If an older project has `target = "x86_64"`,
-that selects Linux. Change it to `windows-x86_64` to run on Windows.
+New desktop projects use `target = "native"` in `luma.toml`. On Windows
+x64 that builds `my_app.exe`. An older `target = "x86_64"` selects Linux
+even on Windows. Use `luma run --target native` to override it once, or
+change the setting to `native` to share the project across systems.
+
 Run `luma targets list` to see available formats. In a standalone project
 on Linux x86-64, run `luma build --release --all-targets` to create six
 desktop executables in `build/release`. Look for names such as
