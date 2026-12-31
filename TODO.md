@@ -2,12 +2,13 @@
 
 Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The latest release is [Luma 0.10.11](docs/releases/v0.10.11.md). Checked items include work tested in this checkout for [0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
+The latest release is [Luma 0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
 | 0.10.10 (done) | Run the same workload in flat and nested loops without retaining temporary strings. |
 | 0.10.11 (done) | Link a package that defines `close` without overriding the system function. |
+| 0.10.12 (done) | Recover from errors in loops and return borrowed containers by value on x86-64 and ARM64. |
 | 0.11.0 | Build, profile, test and operate a Linux service with bounded memory. |
 | 0.12.0 | Build the same project for multiple systems and choose how it links native libraries. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
