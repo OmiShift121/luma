@@ -112,19 +112,19 @@
 .equ FUTEX_WAKE,            1
 
 # --- Arena Capacities (lazy anonymous mmap: zero RSS cost until touched) ---
-.equ SRC_BUF_CAP,           0x800000  # 8 MiB source buffer
-.equ LINK_ARG_CAP,          64        # combined CLI and manifest linker arguments
-.equ TOK_BUF_CAP,           0x2000000 # 32 MiB = 1048576 tokens
-.equ NODE_BUF_CAP,          0x4000000 # 64 MiB = 1048576 AST nodes
-.equ FN_BUF_CAP,            0x80000   # 512 KiB = 8192 functions
-.equ VAR_BUF_CAP,           0x100000  # 1 MiB = 16384 variables
-.equ CODE_BUF_CAP,          0x800000  # 8 MiB machine code buffer
-.equ RODATA_BUF_CAP,        0x400000  # 4 MiB read-only data buffer
-.equ OUT_BUF_CAP,           0xC00000  # 12 MiB output file buffer
-.equ STR_POOL_CAP,          0x400000  # 4 MiB decoded string pool
-.equ PATCH_BUF_CAP,         0x200000  # 2 MiB = 131072 patches
-.equ VMETA_CAP,             0x100000  # 1 MiB = 262144 per-variable type entries
-.equ VMETA_IMM_OFF,         VMETA_CAP # then 1 byte per entry: 1 if the binding is never reassigned
+.equ SRC_BUF_CAP,           0x10000000 # 256 MiB source buffer
+.equ LINK_ARG_CAP,          4096       # combined CLI and manifest linker arguments
+.equ TOK_BUF_CAP,           0x20000000 # 512 MiB = 16,777,216 tokens
+.equ NODE_BUF_CAP,          0x40000000 # 1 GiB   = 16,777,216 AST nodes
+.equ FN_BUF_CAP,            0x1000000  # 16 MiB  = 262,144 functions
+.equ VAR_BUF_CAP,           0x1000000  # 16 MiB  = 262,144 variables
+.equ CODE_BUF_CAP,          0x10000000 # 256 MiB machine code buffer
+.equ RODATA_BUF_CAP,        0x8000000  # 128 MiB read-only data buffer
+.equ OUT_BUF_CAP,           0x18000000 # 384 MiB output file buffer
+.equ STR_POOL_CAP,          0x8000000  # 128 MiB decoded string pool
+.equ PATCH_BUF_CAP,         0x8000000  # 128 MiB = 8,388,608 patches
+.equ VMETA_CAP,             0x800000   # 8 MiB   = 2,097,152 per-variable type entries
+.equ VMETA_IMM_OFF,         VMETA_CAP  # then 1 byte per entry: 1 if the binding is never reassigned
 
 # --- Source files (modules): the main file is module 0, imported files follow ---
 .equ MOD_MAX,               255
@@ -153,7 +153,7 @@
 .equ MOD_OFF_DEV,           40   # device and inode: the same file reached by two paths loads once
 .equ MOD_OFF_INO,           48
 .equ MOD_OFF_PKG,           56   # manifest owning this module's named dependencies
-.equ IMP_MAX,               4096
+.equ IMP_MAX,               65536
 .equ IMP_SHIFT,             5
 .equ IMP_OFF_MOD,           0    # u32: importing module
 .equ IMP_OFF_LOCAL,         4    # u32: token of the local name
@@ -324,7 +324,7 @@
 .equ FNTYPE_OFF_FLAGS,      24   # u32: bit 0 = has generic TY_TPARAM_FLAG
 .equ FNTYPE_SIZE,           32
 .equ FNTYPE_SHIFT,          5
-.equ CAP_MAX,               128
+.equ CAP_MAX,               8192
 .equ CAP_ENTRY_SIZE,        160  # { count(4), env_bytes(4), pad(8), var_ids[8](32), var_tys[8](32), offs[8](32), defs[8](32) }
 .equ FLAG_CLOSURE_EXPR,     1    # NODE_CLOSURE flag: B is single expression (not block)
 .equ ENUM_OFF_NAME_PTR,     0
@@ -337,7 +337,7 @@
 .equ ENUM_SIZE,             32
 .equ ENUM_SHIFT,            5
 
-.equ EVAR_MAX,              512
+.equ EVAR_MAX,              16384
 .equ EVAR_OFF_NAME_PTR,     0
 .equ EVAR_OFF_NAME_LEN,     8
 .equ EVAR_OFF_TAG,          12
@@ -359,7 +359,7 @@
 .equ STRUCT_SIZE,           32
 .equ STRUCT_SHIFT,          5
 
-.equ SFIELD_MAX,            512
+.equ SFIELD_MAX,            16384
 .equ SFIELD_OFF_NAME_PTR,   0
 .equ SFIELD_OFF_NAME_LEN,   8
 .equ SFIELD_OFF_OFFSET,     12

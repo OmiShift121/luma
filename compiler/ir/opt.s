@@ -7,8 +7,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ OPT_MAX_VARS,  256
-.equ OPT_MAX_FNS,   128
+.equ OPT_MAX_VARS,  16384
+.equ OPT_MAX_FNS,   16384
 
 SEC_BSS
 .p2align 3

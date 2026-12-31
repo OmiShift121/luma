@@ -12,8 +12,8 @@
 # Only the first 256 participate in the quadratic register allocation pass.
 .equ A64_MAX_VARS,          VMETA_CAP / 4
 .equ A64_REG_VARS,          256
-.equ A64_MAX_JUMPS,         256
-.equ A64_MAX_TRAPS,         2048
+.equ A64_MAX_JUMPS,         16384
+.equ A64_MAX_TRAPS,         65536
 
 SEC_BSS
 .p2align 3
@@ -45,9 +45,9 @@ a64_safe_idx_var:   .quad 0                     # loop variable id + 1 matching 
 a64_trap_cnt:       .quad 0
 a64_trap_tab:       .space A64_MAX_TRAPS * 16
 a64_time_cold_cnt:  .quad 0
-a64_time_cold_tab:  .space 256 * 8              # { bne_off(4), resume_off(4) }
-a64_fn_reach:       .space 2048             # 1 byte per function: reachable from main/@test
-a64_dce_stack:      .space 2048 * 4         # worklist for transitive DCE
+a64_time_cold_tab:  .space 8192 * 8             # { bne_off(4), resume_off(4) }
+a64_fn_reach:       .space FN_BUF_CAP / FN_SIZE # 1 byte per function: reachable from main/@test
+a64_dce_stack:      .space (FN_BUF_CAP / FN_SIZE) * 4 # worklist for transitive DCE
 
 .include "compiler/backend/arm64/opt_emit.inc"
 .include "compiler/backend/arm64/turbo_opt.inc"

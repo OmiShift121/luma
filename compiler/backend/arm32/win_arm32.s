@@ -6,8 +6,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ WA32_MAX_JUMPS,  256
-.equ WA32_MAX_TRAPS,  2048
+.equ WA32_MAX_JUMPS,  16384
+.equ WA32_MAX_TRAPS,  65536
 
 # ARM condition codes
 .equ W_EQ, 0x0

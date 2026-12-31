@@ -67,7 +67,7 @@
 .Lac_time_now_ns:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     jne .Lac_tnn_call
-    cmp qword ptr [rip + a64_time_cold_cnt], 256
+    cmp qword ptr [rip + a64_time_cold_cnt], 8192
     jae .Lac_tnn_call
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f

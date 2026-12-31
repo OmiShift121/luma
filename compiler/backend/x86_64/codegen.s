@@ -20,11 +20,11 @@
     call cg_bin_check
 .endm
 
-.equ CG_MAX_VARS,   256
+.equ CG_MAX_VARS,   4096
 .equ TRE_ACC_REG,   8       # r15 (canonical reg_id 8)
-.equ CG_TRAP_CAP,   4096    # pending out-of-line trap stubs per function
-.equ CG_FACT_CAP,   4096    # range-fact undo log entries
-.equ CG_JS_CAP,     2048    # assigned-variable frame entries
+.equ CG_TRAP_CAP,   65536   # pending out-of-line trap stubs per function
+.equ CG_FACT_CAP,   65536   # range-fact undo log entries
+.equ CG_JS_CAP,     32768   # assigned-variable frame entries
 
 .equ TCP_AUTO_SLOTS, 4096
 .equ TCP_AUTO_PROBES, 48
@@ -38,10 +38,10 @@ cg_loop_depth:       .quad 0
 cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0
 cg_cnt_cnt:          .quad 0
-cg_brk_offs:         .space 1024    # 256 x u32
-cg_brk_depths:       .space 1024
-cg_cnt_offs:         .space 1024
-cg_cnt_depths:       .space 1024
+cg_brk_offs:         .space 16384 * 4 # 16384 x u32
+cg_brk_depths:       .space 16384 * 4
+cg_cnt_offs:         .space 16384 * 4
+cg_cnt_depths:       .space 16384 * 4
 
 # Current function register allocation & frame state
 # All variable IDs need a location. CG_MAX_VARS only bounds optimization tables.
@@ -78,6 +78,7 @@ cg_lstr_seen:        .space 64 * 4   # allocation-only call walk, one visit per 
 cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
 cg_frame_bytes:      .quad 0        # aligned spill bytes for current function
 cg_pad_rsp:          .quad 0        # 1 if extra `sub rsp, 8` needed for 16B align
+cg_spill_param_base: .quad 0        # positive rbp offset of stack-spilled param 0 ((pushes+1)*8)
 cg_cur_tre_kind:     .quad 0        # 0=none, 1=direct, 2=additive
 cg_try_frame:        .quad 0        # active host-stack try/catch handler frame pointer
 cg_fn_tre_top:       .quad 0        # code offset of TRE loop header

@@ -6,8 +6,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ X32_MAX_JUMPS,  256
-.equ X32_MAX_TRAPS,  2048
+.equ X32_MAX_JUMPS,  16384
+.equ X32_MAX_TRAPS,  65536
 
 SEC_BSS
 .p2align 3

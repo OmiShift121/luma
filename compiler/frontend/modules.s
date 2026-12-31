@@ -2,9 +2,9 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ MD_RAW_CAP,            4096
-.equ MD_PATH_CAP,           0x10000
-.equ MD_DEPTH_MAX,          256
+.equ MD_RAW_CAP,            16384
+.equ MD_PATH_CAP,           0x400000
+.equ MD_DEPTH_MAX,          4096
 
 SEC_BSS
 .global g_mod_count

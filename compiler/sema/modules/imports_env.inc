@@ -14,7 +14,7 @@ sema_fn_hash:
     jmp 1b
 2:  imul edx, edx, 16777619
     xor eax, edx
-    and eax, 4095
+    and eax, 65535
     ret
 
 # sema_sync_fn_ht(): keeps O(1) s_fn_ht_slots in sync with g_fns[0..g_fn_count]
@@ -22,7 +22,7 @@ sema_sync_fn_ht:
     push rbx; push r12; push r13; push r14; push r15
     mov r14, qword ptr [rip + g_fn_count]
     mov r15, qword ptr [rip + g_fns]
-    cmp r14, 3072
+    cmp r14, 49152
     jae .Lsfht_done                         # >75% full: caller falls back to linear
     mov rbx, qword ptr [rip + s_fn_ht_built]
     cmp r15, qword ptr [rip + s_fn_ht_base]
@@ -34,7 +34,7 @@ sema_sync_fn_ht:
 .Lsfht_reset:
     lea rdi, [rip + s_fn_ht_slots]
     xor eax, eax
-    mov ecx, 2048                           # 4096 * 4 / 8
+    mov ecx, 32768                          # 65536 * 4 / 8
     cld
     rep stosq
     mov qword ptr [rip + s_fn_ht_base], r15
@@ -75,7 +75,7 @@ sema_sync_fn_ht:
     jnz .Lsfht_skip
 .Lsfht_next:
     inc r13d
-    and r13d, 4095
+    and r13d, 65535
     jmp .Lsfht_probe
 .Lsfht_store:
     lea eax, [rbx + 1]
@@ -100,7 +100,7 @@ sema_find_fn:
     mov r12, rdi
     mov r13, rsi
     mov r14, qword ptr [rip + g_fn_count]
-    cmp r14, 3072
+    cmp r14, 49152
     jae .Lff_linear
     cmp r14, qword ptr [rip + s_fn_ht_built]
     jne 1f
@@ -137,7 +137,7 @@ sema_find_fn:
 .Lff_ht_next:
     pop rax
     inc ebx
-    and ebx, 4095
+    and ebx, 65535
     jmp .Lff_ht_probe
 .Lff_ht_hit:
     pop rax

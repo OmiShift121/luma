@@ -13,7 +13,7 @@
 
 .equ R_X86_64_PC32,     2
 .equ R_X86_64_PLT32,    4
-.equ EO_MAX_FNS,        2048
+.equ EO_MAX_FNS,        FN_BUF_CAP / FN_SIZE
 
 SEC_BSS
 .p2align 3

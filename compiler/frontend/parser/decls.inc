@@ -329,7 +329,7 @@ parse_enum:
     call enum_find_variant
     cmp eax, -1
     jne .Lpe_dup_var
-    cmp qword ptr [rsp + 8], 64
+    cmp qword ptr [rsp + 8], EVAR_MAX
     jae .Lpe_err
     mov rax, qword ptr [rip + g_evar_count]
     cmp rax, EVAR_MAX
@@ -691,7 +691,7 @@ parse_struct:
     cmp eax, -1
     jne .Lpst_dup_field
 
-    cmp qword ptr [rsp + 32], 64
+    cmp qword ptr [rsp + 32], SFIELD_MAX
     jae .Lpst_err
     mov rax, qword ptr [rip + g_sfield_count]
     cmp rax, SFIELD_MAX

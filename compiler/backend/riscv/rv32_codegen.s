@@ -4,8 +4,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ R32_MAX_JUMPS,  256
-.equ R32_MAX_TRAPS,  2048
+.equ R32_MAX_JUMPS,  16384
+.equ R32_MAX_TRAPS,  65536
 
 # RV32 register indices
 .equ R32_ZERO, 0

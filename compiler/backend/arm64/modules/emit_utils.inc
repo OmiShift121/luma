@@ -141,19 +141,30 @@ a64_emit_bl_helper2:
     pop rbx
     ret
 
-# a64_emit_adr_rodata(edi=rd, esi=ro_off): emits `adr x<rd>, <rodata>` (patched at end)
+# a64_emit_adr_rodata(edi=rd, esi=ro_off): emits `adrp x<rd>, page; add x<rd>, x<rd>, #lo12` (±4 GiB range)
 .global a64_emit_adr_rodata
 a64_emit_adr_rodata:
+    push rbx
     push rsi
+    mov ebx, edi
+    and ebx, 31
     mov r8, qword ptr [rip + g_code_len]
-    and edi, 31
-    or edi, 0x10000000                      # adr xd, #0
+    push r8
+    mov edi, 0x90000000
+    or edi, ebx                             # adrp xd, #0
     call a64_emit32
+    mov edi, ebx
+    shl edi, 5
+    or edi, ebx
+    or edi, 0x91000000                      # add xd, xd, #0
+    call a64_emit32
+    pop r8
     pop rdx
     mov edi, r8d
     mov esi, PATCH_RODATA
     xor ecx, ecx
     call patch_add
+    pop rbx
     ret
 
 # a64_mov_rr(edi=rd, esi=rm): mov xd, xm (orr xd, xzr, xm)

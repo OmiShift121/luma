@@ -2192,6 +2192,8 @@ a64_add_reg_imm:
     mov edi, eax
     jmp a64_emit32
 1:  push rdi
+    cmp edi, 9
+    je 2f
     mov edi, 9
     call a64_mov_imm64                      # x9 = offset
     pop rdi
@@ -2200,6 +2202,11 @@ a64_add_reg_imm:
     or eax, edi
     or eax, 0x8B090000                      # add x<r>, x<r>, x9
     mov edi, eax
+    jmp a64_emit32
+2:  mov edi, 16
+    call a64_mov_imm64                      # x16 = offset (preserve x9!)
+    pop rdi
+    mov edi, 0x8B100129                     # add x9, x9, x16
     jmp a64_emit32
 9:  ret
 

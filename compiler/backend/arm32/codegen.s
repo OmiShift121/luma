@@ -4,8 +4,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ A32_MAX_JUMPS,  256
-.equ A32_MAX_TRAPS,  2048
+.equ A32_MAX_JUMPS,  16384
+.equ A32_MAX_TRAPS,  65536
 .equ A32_HELPER_DIVMOD, HELPER_MEM_READ
 
 # ARM32 A32 condition codes

@@ -500,7 +500,7 @@ sema_call_gfn:
     jmp 8b
 9:  # Record cache entry in s_gfn_insts
     mov rcx, qword ptr [rip + s_gfn_inst_cnt]
-    cmp rcx, 128; jae 91f
+    cmp rcx, 8192; jae 91f
     inc qword ptr [rip + s_gfn_inst_cnt]
     imul rcx, rcx, 24
     lea r8, [rip + s_gfn_insts]
@@ -861,9 +861,27 @@ sema_find_struct_method:
     lea rcx, [rip + g_structs]
     mov ebx, dword ptr [rcx + rax + STRUCT_OFF_FSTART]
     mov edx, dword ptr [rcx + rax + STRUCT_OFF_FCOUNT]
-    push rdx                                    # [rsp+8] = fcount
-    push rbx                                    # [rsp+0] = fstart
-    xor r14d, r14d                              # seen_mask
+    xor r14d, r14d                              # seen_mask (if fcount <= 64) or ptr to stack byte-array
+    xor eax, eax                                # alloc_bytes = 0
+    cmp edx, 64
+    jbe .Lse_sl_init_ok
+    lea eax, [edx + 15]
+    and eax, -16
+    sub rsp, rax
+    mov r14, rsp
+    push rax
+    push rbx
+    push rdx
+    mov rdi, r14
+    mov esi, edx
+    call mem_zero
+    pop rdx
+    pop rbx
+    pop rax
+.Lse_sl_init_ok:
+    push rax                                    # [rsp+16] = alloc_bytes (0 if bitmask)
+    push rdx                                    # [rsp+8]  = fcount
+    push rbx                                    # [rsp+0]  = fstart
     mov r15, qword ptr [r12 + NODE_OFF_A]       # NODE_FIELD_INIT cursor
 .Lse_sl_loop:
     cmp r15, -1
@@ -906,8 +924,15 @@ sema_find_struct_method:
 .Lse_sl_found:
     mov ecx, eax
     sub ecx, dword ptr [rsp + 0]                # fidx = sf_idx - fstart
+    cmp qword ptr [rsp + 16], 0
+    jne .Lse_sl_chk_big
     bt r14, rcx
     jnc 1f
+    jmp .Lse_sl_dup_rep
+.Lse_sl_chk_big:
+    cmp byte ptr [r14 + rcx], 0
+    je 11f
+.Lse_sl_dup_rep:
     push rax
     mov edi, dword ptr [rbx + NODE_OFF_TOK]
     lea rsi, [rip + .Le_dup_code]
@@ -919,8 +944,12 @@ sema_find_struct_method:
     call diag_report_tok
     add rsp, 8
     pop rax
+    cmp qword ptr [rsp + 16], 0
+    jne 11f
 1:  bts r14, rcx
-    shl rax, SFIELD_SHIFT
+    jmp 12f
+11: mov byte ptr [r14 + rcx], 1
+12: shl rax, SFIELD_SHIFT
     lea rdx, [rip + g_sfields]
     add rax, rdx
     mov ecx, dword ptr [rax + SFIELD_OFF_OFFSET]
@@ -946,6 +975,9 @@ sema_find_struct_method:
 .Lse_sl_done:
     pop rbx                                     # drop fstart
     pop rcx                                     # fcount
+    pop r8                                      # alloc_bytes
+    test r8, r8
+    jnz .Lse_sl_done_big
     mov rax, -1
     cmp ecx, 64
     jae 2f
@@ -956,6 +988,22 @@ sema_find_struct_method:
     and rdx, rax
     cmp rdx, rax
     je .Lse_sl_alloc
+    jmp .Lse_sl_miss_err
+.Lse_sl_done_big:
+    xor edx, edx
+    mov eax, 1
+3:  cmp edx, ecx
+    jae 4f
+    cmp byte ptr [r14 + rdx], 0
+    jne 31f
+    xor eax, eax
+    jmp 4f
+31: inc edx
+    jmp 3b
+4:  add rsp, r8
+    test eax, eax
+    jnz .Lse_sl_alloc
+.Lse_sl_miss_err:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_ty_code]
     lea rdx, [rip + .Le_sf_miss_title]
@@ -2068,7 +2116,7 @@ sema_infer_match:
 
 # sema_make_fn_thunk(edi=orig_fn_idx, esi=ref_tok) -> eax (thunk_fn_idx or -1)
 sema_make_fn_thunk:
-    cmp edi, 1024
+    cmp edi, 65536
     jb 1f
     mov eax, -1
     ret

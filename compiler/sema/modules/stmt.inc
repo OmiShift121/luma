@@ -1316,7 +1316,10 @@ sema_switch:
     mov edx, dword ptr [rax + EVAR_OFF_NFIELDS]
     mov qword ptr [rsp + 16], rdx           # nfields
     mov eax, ecx
-    bts r14, rax                            # mark variant covered
+    cmp eax, 64
+    jae 1f
+    bts r14, rax                            # mark variant covered (tags 0..63)
+1:
 
     # Open scope for payload bindings
     push qword ptr [rip + g_var_count]
@@ -1483,6 +1486,8 @@ sema_switch:
     shl rax, ENUM_SHIFT
     lea rcx, [rip + g_enums]
     mov ecx, dword ptr [rcx + rax + ENUM_OFF_VCOUNT]
+    cmp ecx, 64
+    ja .Lsw_exh_enum_big
     mov rax, -1
     cmp ecx, 64
     jae .Lsw_exh_cmp
@@ -1494,6 +1499,47 @@ sema_switch:
     and rdx, rax
     cmp rdx, rax
     je .Lsw_ret
+    jmp .Lsw_exh_err
+.Lsw_exh_enum_big:
+    # Exhaustiveness check for enums with >64 variants using stack byte-array
+    lea r8d, [ecx + 15]
+    and r8d, -16
+    sub rsp, r8
+    mov r9, rsp
+    push rcx
+    push r8
+    push r9
+    mov rdi, r9
+    mov esi, ecx
+    call mem_zero
+    pop r9
+    pop r8
+    pop rcx
+    mov rdx, qword ptr [r12 + NODE_OFF_B]
+10: cmp rdx, -1
+    je 11f
+    mov rax, rdx
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov esi, dword ptr [rax + NODE_OFF_EXTRA]
+    cmp esi, ecx
+    jae 101f
+    mov byte ptr [r9 + rsi], 1
+101:movsxd rdx, dword ptr [rax + NODE_OFF_NEXT]
+    jmp 10b
+11: xor edx, edx
+    mov eax, 1
+12: cmp edx, ecx
+    jae 13f
+    cmp byte ptr [r9 + rdx], 0
+    jne 121f
+    xor eax, eax
+    jmp 13f
+121:inc edx
+    jmp 12b
+13: add rsp, r8
+    test eax, eax
+    jnz .Lsw_ret
 .Lsw_exh_err:
     # Non-exhaustive enum/match -> E0404
     mov edi, dword ptr [r12 + NODE_OFF_TOK]

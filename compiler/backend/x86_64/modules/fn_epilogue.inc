@@ -199,11 +199,34 @@ cg_emit_fn:
 1:
     mov qword ptr [rip + cg_used_callee_mask], 0
     mov qword ptr [rip + cg_has_frame], 0
+    mov qword ptr [rip + cg_spill_param_base], 0
     mov qword ptr [rip + cg_cur_fn_has_drop], 0
     mov qword ptr [rip + cg_pad_rsp], 0
     mov qword ptr [rip + cg_str_mark_slots], 0
     mov qword ptr [rip + cg_str_mark_off], 0
     mov qword ptr [rip + cg_str_active], 0
+    # Detect >6 incoming ABI words (int/ptr/slice/sret) -> force rbp frame, disable leaf/TRE/shrink-wrap
+    xor eax, eax
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz 90f
+    mov eax, 1
+90: mov rcx, qword ptr [rip + cg_cur_fn_node]
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+91: cmp rcx, -1; je 92f
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    inc eax
+    movzx edx, byte ptr [rcx + NODE_OFF_TYPE]
+    cmp edx, TY_SLICE_BASE; jb 911f
+    cmp edx, TY_ARRAY_BASE; jae 911f
+    inc eax
+911:movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp 91b
+92: cmp eax, 6; jbe 93f
+    mov qword ptr [rip + cg_has_frame], 1
+    xor r14d, r14d
+    xor r15d, r15d
+    mov qword ptr [rip + cg_cur_tre_kind], 0
+93:
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rdi, qword ptr [rax + NODE_OFF_B]
     call cg_fn_scan_str_scope
@@ -616,6 +639,8 @@ cg_emit_fn:
     jnz .Lcf_do_pushes
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jnz .Lcf_do_pushes
+    cmp qword ptr [rip + cg_has_frame], 0
+    jne .Lcf_do_pushes
     cmp qword ptr [rip + cg_cur_nparams], 1
     jb .Lcf_do_pushes
     push r9
@@ -689,6 +714,9 @@ cg_emit_fn:
     pop r10
     pop r9
     inc r10d                # include push rbp in push count
+    lea eax, [r10d + 1]
+    shl eax, 3
+    mov qword ptr [rip + cg_spill_param_base], rax # [rbp + (r10d+1)*8] = caller stack arg 0
     # Align sub rsp so rsp % 16 == 0 (call pushed 8, so odd pushes => already aligned)
     add r9d, 15
     and r9d, -16
@@ -776,10 +804,24 @@ cg_emit_fn:
     jmp .Lcf_pnext
 .Lcf_ploop_int:
     cmp ebx, 6
-    jae .Lcf_pnext
+    jae .Lcf_ploop_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, ebx
     call cg_copy_abi_param
+    jmp .Lcf_ploop_w1_done
+.Lcf_ploop_spill:
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_ploop_w1_done
+    # mov rax, [rbp + spill_base + (ebx - 6)*8]
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
+    lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
+    call emit_u32
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_store_var_rax
+.Lcf_ploop_w1_done:
     inc ebx
     mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
@@ -787,10 +829,27 @@ cg_emit_fn:
     jb .Lcf_pnext
     cmp ecx, TY_ARRAY_BASE
     jae .Lcf_pnext
+    cmp ebx, 6
+    jae .Lcf_ploop_sl_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     inc edi
     mov esi, ebx
     call cg_copy_abi_param
+    jmp .Lcf_ploop_sl_done
+.Lcf_ploop_sl_spill:
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    inc edi
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_ploop_sl_done
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
+    lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
+    call emit_u32
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    inc edi
+    call cg_store_var_rax
+.Lcf_ploop_sl_done:
     inc ebx
 .Lcf_pnext:
     pop rax

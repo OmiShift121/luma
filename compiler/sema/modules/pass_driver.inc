@@ -12,7 +12,7 @@ sema_run:
     push rdi
     lea rdi, [rip + s_fn_thunks]
     xor eax, eax
-    mov ecx, 512
+    mov ecx, 32768
     rep stosq
     pop rdi
     push rbp
@@ -55,7 +55,7 @@ sema_run:
     call mod_of_tok
     mov rdx, rax
     mov rbx, qword ptr [rip + s_gfn_count]
-    cmp rbx, 32
+    cmp rbx, 1024
     jae .Ls1_next
     inc qword ptr [rip + s_gfn_count]
     shl rbx, 5                              # 32B per GFn entry
@@ -211,12 +211,9 @@ sema_run:
     jmp .Ls1_pt_loop
 
 .Ls1_pt_done:
-    # Luma functions pass up to 6 register args; extern "C" functions support up to 16 scalar args
+    # Luma functions support unlimited parameters (register + stack spill); extern "C" supports up to 16 scalar args
     test dword ptr [r15 + FN_OFF_FLAGS], FLAG_EXTERN
-    jnz .Ls1_pt_extern_chk
-    cmp ebx, 6
-    jbe .Ls1_next
-    jmp .Ls1_pt_too_many
+    jz .Ls1_next
 .Ls1_pt_extern_chk:
     cmp ebx, 16
     jbe .Ls1_next

@@ -2951,12 +2951,31 @@ X64_VEC_PUSH 1, byte, sil
     jmp .Lce_ret
 
 .Lcc_sync_user_call:
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
+    jnz .Lcc_extern_call
+    # Count total ABI words (sret + params, slices take 2) -> if > 6, use unlimited stack-spill path!
+    xor ecx, ecx
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz 1f
+    mov ecx, 1
+1:  mov edx, dword ptr [rax + FN_OFF_NODE]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+2:  cmp rdx, -1; je 3f
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    inc ecx
+    movzx r8d, byte ptr [rdx + NODE_OFF_TYPE]
+    cmp r8d, TY_SLICE_BASE; jb 21f
+    cmp r8d, TY_ARRAY_BASE; jae 21f
+    inc ecx
+21: movsxd rdx, dword ptr [rdx + NODE_OFF_NEXT]
+    jmp 2b
+3:  cmp ecx, 6
+    ja .Lcc_many_args
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET
     jnz .Lcc_args_sret
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
     jnz .Lcc_args_slices
-    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
-    jnz .Lcc_extern_call
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, 0; je .Lcc_emit_call
     cmp eax, 1; je .Lcc_arg1_fast
@@ -3718,6 +3737,163 @@ X64_VEC_PUSH 1, byte, sil
 .Lcc_pop_next:
     dec r14d
     jmp .Lcc_pop_loop
+
+.Lcc_many_args:
+    # Unlimited x86_64 arguments (>6 ABI words: sret/int/ptr/f64/slice):
+    # ecx = total_words (>6), rax = FnSym ptr, rbx = fn_idx, r12 = NODE_CALL ptr
+    # Caller stack layout (16-byte aligned):
+    #   [rsp + 0 .. (n_spill-1)*8]       = stack args (words 6 .. total_words-1)
+    #   [rsp + (n_spill + 0..5)*8]       = staged register args rdi, rsi, rdx, rcx, r8, r9
+    sub rsp, 32
+    # [rsp+0]=n_spill, [rsp+8]=frame_bytes, [rsp+16]=param_cursor, [rsp+24]=word_idx
+    lea edx, [ecx - 6]
+    mov qword ptr [rsp + 0], rdx            # n_spill = total_words - 6
+    mov r8d, ecx
+    shl r8d, 3
+    add r8d, 15
+    and r8d, -16
+    mov qword ptr [rsp + 8], r8             # frame_bytes (16B aligned)
+    mov edx, dword ptr [rax + FN_OFF_NODE]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    mov qword ptr [rsp + 16], rdx           # param_cursor
+    mov qword ptr [rsp + 24], 0             # word_idx = 0
+
+    # If sret returns Vec/SB/Map into a temp slot, free previous temp before sub rsp
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz .Lcc_ma_sub
+    mov eax, dword ptr [rax + FN_OFF_RET_TYPE]
+    movzx eax, al
+    cmp eax, TY_SB; jb .Lcc_ma_sub
+    cmp eax, TY_SLICE_BASE; jae .Lcc_ma_sub
+    mov rdi, qword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
+    mov edi, HELPER_VEC_FREE; xor esi, esi; call emit_call_helper
+
+.Lcc_ma_sub:
+    # sub rsp, frame_bytes (48 81 EC <imm32>)
+    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xEC; call emit_u8
+    mov edi, dword ptr [rsp + 8]; call emit_u32
+
+    # If sret, compute &sret -> rax and store at slot(0) = n_spill * 8
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz .Lcc_ma_args_init
+    cmp r12, qword ptr [rip + cg_dest_node]; jne 1f
+    mov esi, dword ptr [rip + cg_dest_off]
+    test esi, esi; jnz 2f
+    xor edi, edi; call cg_load_var_rax
+    jmp 3f
+1:  mov rdi, qword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax
+2:  xor edi, edi; call cg_emit_lea_rbp
+3:  mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8
+    mov edi, 0x84; call emit_u8; mov edi, 0x24; call emit_u8
+    mov edi, dword ptr [rsp + 0]; shl edi, 3; call emit_u32 # mov [rsp + n_spill*8], rax
+    mov qword ptr [rsp + 24], 1             # word_idx = 1
+
+.Lcc_ma_args_init:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+.Lcc_ma_loop:
+    cmp r13, -1; je .Lcc_ma_load_regs
+    xor r15d, r15d                          # param_ty
+    mov r14, qword ptr [rsp + 16]
+    cmp r14, -1; je 1f
+    shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    mov r15d, dword ptr [r14 + NODE_OFF_TYPE]
+    movsxd r14, dword ptr [r14 + NODE_OFF_NEXT]
+    mov qword ptr [rsp + 16], r14
+1:  movzx edx, r15b
+    cmp edx, TY_SLICE_BASE; jb .Lcc_ma_scalar
+    cmp edx, TY_ARRAY_BASE; jae .Lcc_ma_scalar
+    # Slice parameter: coerce fixed array / Vec / slice into two words (ptr, len)
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE]
+    movzx edx, cl
+    cmp edx, TY_SLICE_BASE; jb .Lcc_ma_vec
+    cmp edx, TY_ARRAY_BASE; jb .Lcc_ma_slice
+    # Fixed array
+    push rcx
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; call cg_get_var_loc
+    mov esi, eax; xor edi, edi; call cg_emit_lea_rbp
+    mov rdi, qword ptr [rsp + 32]; mov rsi, qword ptr [rsp + 8]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 32]
+    mov edi, 0xB8; call emit_u8
+    pop rdi; shr edi, 16; call emit_u32
+    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 24]
+    jmp .Lcc_ma_next
+.Lcc_ma_vec:
+    mov rdi, r13; call cg_emit_expr         # rax = &vec
+    # Save &vec in r11 (49 89 C3 -> mov r11, rax? no, 49 89 C3 is mov r11, rax! Wait: 49 89 C3 = REX.WB 89 C3 -> mov r11, rax!)
+    # Better: push rax; mov rax, [rax]; store ptr; pop rax; mov rax, [rax+8]; store len!
+    # Wait: push/pop shifts rsp by 8, so load [rax] into rcx, [rax+8] into rdx, or save in r11 (49 89 C3)!
+    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC3; call emit_u8 # mov r11, rax
+    mov edi, 0x49; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x03; call emit_u8 # mov rax, [r11]
+    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 24]
+    mov edi, 0x49; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x43; call emit_u8; mov edi, 8; call emit_u8 # mov rax, [r11+8]
+    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 24]
+    jmp .Lcc_ma_next
+.Lcc_ma_slice:
+    push rax
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; call cg_load_var_rax
+    mov rdi, qword ptr [rsp + 32]; mov rsi, qword ptr [rsp + 8]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 32]
+    pop rax
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; inc edi; call cg_load_var_rax
+    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 24]
+    jmp .Lcc_ma_next
+.Lcc_ma_scalar:
+    mov rdi, r13; call cg_emit_expr
+    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    inc qword ptr [rsp + 24]
+.Lcc_ma_next:
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    jmp .Lcc_ma_loop
+
+.Lcc_ma_store_rax:
+    # Helper: rdi = word_idx, rsi = n_spill -> emit `mov [rsp + off], rax`
+    cmp edi, 6; jae 1f
+    add edi, esi; jmp 2f
+1:  sub edi, 6
+2:  shl edi, 3
+    push rdi
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8
+    mov edi, 0x84; call emit_u8; mov edi, 0x24; call emit_u8
+    pop rdi; jmp emit_u32
+
+.Lcc_ma_load_regs:
+    # Load rdi, rsi, rdx, rcx, r8, r9 from [rsp + (n_spill + 0..5)*8]
+    mov r14d, dword ptr [rsp + 0]; shl r14d, 3
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0xBC; call emit_u8; mov edi, 0x24; call emit_u8
+    mov edi, r14d; call emit_u32
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0xB4; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r14d + 8]; call emit_u32
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x94; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r14d + 16]; call emit_u32
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x8C; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r14d + 24]; call emit_u32
+    mov edi, 0x4C; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x84; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r14d + 32]; call emit_u32
+    mov edi, 0x4C; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x8C; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r14d + 40]; call emit_u32
+    # Emit call target_fn
+    mov edi, 0xE8; call emit_u8
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx
+    call patch_add
+    # add rsp, frame_bytes (48 81 C4 <imm32>) — preserves rax return value
+    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xC4; call emit_u8
+    mov edi, dword ptr [rsp + 8]; call emit_u32
+    add rsp, 32
+    jmp .Lce_ret
 
 .Lcc_emit_call:
     mov edi, 0xE8; call emit_u8

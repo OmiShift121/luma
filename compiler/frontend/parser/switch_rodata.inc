@@ -641,7 +641,7 @@ SEC_RODATA
 .Lerr_exp_ident:        .asciz "expected an identifier"
 .Lerr_exp_as:           .asciz "expected 'as' after '*' in namespace import"
 .Lerr_exp_from:         .asciz "expected 'from' after the imported names"
-.Lerr_imp_max:          .asciz "too many imported names in one program (the limit is 4096)"
+.Lerr_imp_max:          .asciz "too many imported names in one program (the limit is 65536)"
 .Lerr_exp_path:         .asciz "expected a file path in double quotes"
 .Lerr_lib_stmt:         .asciz "statement outside a function in an imported file"
 .Lerr_lib_stmt_cause:   .asciz "only the main file may have top-level statements"

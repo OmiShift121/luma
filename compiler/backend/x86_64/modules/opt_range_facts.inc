@@ -1193,8 +1193,8 @@ cg_expr_range:
     mov rax, rsi
     ret
 
-# cg_trap_range(rdi=i64 binary node ptr) -> rax = lo, rdx = hi of the value when the operation
-# completes: a result outside i64 traps instead of reaching any later code
+# cg_trap_range(rdi=i64 binary node ptr, r8=lo_A, r9=hi_A, r10=lo_B, r11=hi_B) -> rax = lo, rdx = hi
+# Uses operand bounds already computed by cg_bin_range (avoids O(2^N) re-traversal on deep trees!).
 cg_trap_range:
     push rbx
     push r12
@@ -1202,14 +1202,10 @@ cg_trap_range:
     push r14
     push r15
     mov rbx, rdi
-    mov rdi, qword ptr [rbx + NODE_OFF_A]
-    call cg_expr_range
-    mov r12, rax
-    mov r13, rdx
-    mov rdi, qword ptr [rbx + NODE_OFF_B]
-    call cg_expr_range
-    mov r14, rax
-    mov r15, rdx
+    mov r12, r8
+    mov r13, r9
+    mov r14, r10
+    mov r15, r11
     mov r8, 0x8000000000000000
     mov r9, 0x7FFFFFFFFFFFFFFF
     mov ecx, dword ptr [rbx + NODE_OFF_EXTRA]
@@ -1380,8 +1376,13 @@ cg_bin_range:
     mov r11, r15
     call cg_range_arith
     test eax, eax
-    jz 1f
-    # If `b - a` and `a <= b` is currently proven, clamp lo >= 0
+    jnz 20f
+    mov r8, r12
+    mov r9, r13
+    mov r10, r14
+    mov r11, r15
+    jmp 1f
+20: # If `b - a` and `a <= b` is currently proven, clamp lo >= 0
     cmp dword ptr [rbx + NODE_OFF_EXTRA], TOK_MINUS
     jne 2f
     mov rax, qword ptr [rbx + NODE_OFF_A]

@@ -229,6 +229,53 @@ arm64_codegen:
     jmp .La64_p_next
 
 .La64_p_rodata:
+    mov eax, dword ptr [r14 + rcx]
+    and eax, 0x9F000000
+    cmp eax, 0x90000000
+    jne .La64_p_rodata_adr
+    # Patch `adrp xd, page_delta; add xd, xd, #lo12` (±4 GiB range!)
+    xor r9d, r9d                            # Windows/UEFI PE32+: .text RVA 0x1000 (0 mod 4 KiB)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    jne 1f
+    mov r9d, 0x280
+    cmp qword ptr [rip + g_bss_size], 0
+    je 2f
+    mov r9d, 0x2C0
+    jmp 2f
+1:  cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 2f
+    mov r9d, 120
+    cmp qword ptr [rip + g_bss_size], 0
+    je 2f
+    mov r9d, 176
+2:  lea rax, [r15 + r8]                     # code_len + ro_off
+    add rax, r9                             # target_off = code_off + code_len + ro_off
+    mov r10, rax
+    and r10d, 0xFFF                         # page_lo12
+    shr rax, 12
+    lea r11, [rcx + r9]                     # pc_off = code_off + insn_off
+    shr r11, 12
+    sub rax, r11                            # page_delta
+    mov edi, eax
+    and edi, 3
+    shl edi, 29                             # immlo
+    mov esi, eax
+    sar esi, 2
+    and esi, 0x7FFFF
+    shl esi, 5                              # immhi
+    or edi, esi
+    lea r11, [r14 + rcx]
+    mov eax, dword ptr [r11]
+    and eax, 0x9F00001F                     # preserve adrp op + rd
+    or eax, edi
+    mov dword ptr [r11], eax
+    shl r10d, 10                            # imm12 << 10
+    mov eax, dword ptr [r11 + 4]
+    and eax, 0xFFC003FF                     # preserve add xd, xd, #...
+    or eax, r10d
+    mov dword ptr [r11 + 4], eax
+    jmp .La64_p_next
+.La64_p_rodata_adr:
     # Patch `adr xd, delta` where delta = (code_len + ro_off) - insn_off
     lea rax, [r15 + r8]
     sub rax, rcx                            # delta
@@ -466,7 +513,7 @@ a64_compute_reach:
 
     # Zero reach table
     mov rcx, qword ptr [rip + g_fn_count]
-    cmp rcx, 2048; jbe 1f; mov ecx, 2048
+    cmp rcx, FN_BUF_CAP / FN_SIZE; jbe 1f; mov ecx, FN_BUF_CAP / FN_SIZE
 1:  lea r8, [rip + a64_fn_reach]
     xor eax, eax
 2:  cmp rax, rcx; jae 3f
@@ -515,7 +562,7 @@ a64_compute_reach:
 # a64_dce_mark(edi=fn_idx): mark fn reachable & push onto worklist (uses r14 as stack count)
 a64_dce_mark:
     cmp rdi, qword ptr [rip + g_fn_count]; jae 1f
-    cmp rdi, 2048; jae 1f
+    cmp rdi, FN_BUF_CAP / FN_SIZE; jae 1f
     lea r8, [rip + a64_fn_reach]
     cmp byte ptr [r8 + rdi], 0; jne 1f
     mov byte ptr [r8 + rdi], 1
@@ -783,6 +830,8 @@ a64_emit_fn:
     mov qword ptr [rip + a64_tre_tail_stmt], -1
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_EXTERN
     jnz .Laf_tre_skip
+    cmp qword ptr [rip + a64_has_spill_params], 0
+    jne .Laf_tre_skip
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
     jne .Laf_tre_skip
     mov rax, qword ptr [rip + g_code_len]
@@ -802,14 +851,15 @@ a64_emit_fn:
     call a64_emit32
     mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
 1:
-    # Store incoming AAPCS64 params (x0..x6 for int/ptr/sret, d0..d6 for f64) into local regs/slots
+    # Store incoming AAPCS64 params (x0..x6 for int/ptr/sret, d0..d6 for f64, overflow at [x29, #16+sidx*8])
     mov eax, dword ptr [r12 + FN_OFF_NODE]
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
     mov r13, rax                            # NODE_FN ptr
     mov r14, qword ptr [r13 + NODE_OFF_A]   # param node idx
-    xor ebx, ebx                            # xidx = 0..6
-    xor r15d, r15d                          # fidx = 0..6
+    xor ebx, ebx                            # xidx
+    xor r15d, r15d                          # fidx
+    push 0                                  # [rsp + 0] = spill slot index (sidx)
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Laf_ploop
     xor edi, edi
@@ -818,18 +868,28 @@ a64_emit_fn:
     mov ebx, 1
 .Laf_ploop:
     cmp r14, -1
-    je .Laf_body
+    je .Laf_p_done
     mov rax, r14
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
-    push rax
+    push rax                                # [rsp+0] = NODE_PARAM ptr, [rsp+8] = sidx
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_F64
     je .Laf_pf64
     cmp ebx, 7
-    jae .Laf_pnext
+    jae .Laf_pint_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, ebx
     call a64_store_var
+    jmp .Laf_pint_w1_done
+.Laf_pint_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_x8
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    mov esi, 8
+    call a64_store_var
+.Laf_pint_w1_done:
     inc ebx
     mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
@@ -837,23 +897,49 @@ a64_emit_fn:
     jb .Laf_pnext
     cmp ecx, TY_ARRAY_BASE
     jae .Laf_pnext
+    cmp ebx, 7
+    jae .Laf_pslice_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     inc edi
     mov esi, ebx
     call a64_store_var
+    jmp .Laf_pslice_done
+.Laf_pslice_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_x8
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    inc edi
+    mov esi, 8
+    call a64_store_var
+.Laf_pslice_done:
     inc ebx
     jmp .Laf_pnext
 .Laf_pf64:
     cmp r15d, 7
-    jae .Laf_pnext
+    jae .Laf_pf64_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, r15d
     call a64_store_fvar
+    jmp .Laf_pf64_done
+.Laf_pf64_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_d7
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    mov esi, 7
+    call a64_store_fvar
+.Laf_pf64_done:
     inc r15d
 .Laf_pnext:
     pop rax
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Laf_ploop
+
+.Laf_p_done:
+    add rsp, 8                              # pop sidx
 
 .Laf_body:
     # Zero-initialize owned local Vec<T>/StringBuilder slots so early returns are safe

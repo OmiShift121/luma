@@ -9,8 +9,8 @@
 .include "compiler/common/defs.inc"
 
 .equ CM_MAX_VARS,   256
-.equ CM_MAX_JUMPS,  256
-.equ CM_MAX_TRAPS,  1024
+.equ CM_MAX_JUMPS,  16384
+.equ CM_MAX_TRAPS,  65536
 
 # ARMv7-M condition codes
 .equ CM_EQ, 0
