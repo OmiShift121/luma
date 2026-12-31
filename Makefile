@@ -66,6 +66,7 @@ ASM_COMMON_SRCS := \
 ifeq ($(HOST_OS),Darwin)
 HOST_DARWIN  := 1
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 ?= $(if $(filter arm64,$(HOST_ARCH)),1,0)
 ifeq ($(NATIVE_ARM64),1)
 ASM_SRCS     := $(ASM_COMMON_SRCS)
@@ -73,9 +74,18 @@ else
 ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys_darwin.s
 endif
 VER_RO_SEC   := .section __TEXT,__const
+else ifeq ($(HOST_OS)/$(HOST_ARCH),FreeBSD/amd64)
+HOST_DARWIN  := 0
+HOST_WIN64   := 0
+HOST_FREEBSD := 1
+NATIVE_ARM64 := 0
+CC           ?= cc
+ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys_freebsd.s
+VER_RO_SEC   := .section .rodata
 else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(HOST_OS)))
 HOST_DARWIN  := 0
 HOST_WIN64   := 1
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 0
 CC           := gcc
 TARGET       := $(BUILD_DIR)/luma.exe
@@ -84,12 +94,14 @@ VER_RO_SEC   := .section .rdata
 else ifeq ($(HOST_OS)/$(HOST_ARCH),Linux/aarch64)
 HOST_DARWIN  := 0
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 1
 ASM_SRCS     := $(ASM_COMMON_SRCS)
 VER_RO_SEC   := .section .rodata
 else
 HOST_DARWIN  := 0
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 0
 ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys.s compiler/entry/multicore.s
 VER_RO_SEC   := .section .rodata
@@ -151,8 +163,8 @@ endif
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@
 
 $(GEN_DIR)/version.s: FORCE
 	@mkdir -p $(dir $@)
@@ -187,6 +199,37 @@ uefi-arm64-selftest: $(TARGET)
 	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
 	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest_arm64.efi)"
 
+else ifeq ($(HOST_FREEBSD),1)
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(LD) $(LDFLAGS) -o $@ $(OBJS)
+	@printf "Built %s (%s bytes, luma %s, native FreeBSD amd64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
+
+$(GEN_DIR)/version.inc: VERSION Makefile
+	@mkdir -p $(dir $@)
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@
+
+$(GEN_DIR)/version.s: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
+		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
+	@if [ -f $@ ] && [ "$$(cat $@.tmp)" = "$$(cat $@)" ]; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+FORCE:
+
+$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
+	@mkdir -p $(dir $@)
+	$(CC) -x assembler -c -I . -o $@ $<
+
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
+	@mkdir -p $(dir $@)
+	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
+	$(CC) -x assembler -c -I . -o "$@" "$@.s"
+
 else ifeq ($(HOST_WIN64),1)
 
 all: $(TARGET)
@@ -198,8 +241,8 @@ $(TARGET): $(OBJS)
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@
 
 $(GEN_DIR)/version.s: FORCE
 	@mkdir -p $(dir $@)
@@ -228,8 +271,8 @@ $(TARGET): $(OBJS)
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@
 
 $(GEN_DIR)/version.s: FORCE
 	@mkdir -p $(dir $@)
@@ -279,8 +322,8 @@ $(TARGET): $(OBJS)
 
 $(GEN_DIR)/version.inc: VERSION Makefile
 	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@
 
 # Regenerated on every build but only rewritten when the version, commit or date changes.
 $(GEN_DIR)/version.s: FORCE
