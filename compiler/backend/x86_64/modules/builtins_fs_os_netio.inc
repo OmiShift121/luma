@@ -41,7 +41,7 @@
     test eax, eax
     jnz 1f
     mov edi, r15d; call ty_elem_stride
-1:  mov edi, 0xBA; call emit_u8; mov edi, eax; call emit_u32 # mov edx, elem_size
+1:  mov r15d, eax; mov edi, 0xBA; call emit_u8; mov edi, r15d; call emit_u32 # mov edx, elem_size
     mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
     mov rax, qword ptr [rip + g_code_len]; sub rax, r14; sub rax, 4
     mov rcx, qword ptr [rip + g_code_buf]; mov dword ptr [rcx + r14], eax
