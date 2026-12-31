@@ -138,6 +138,8 @@ from a project directory. This builds a release executable, then creates
 archive per selected standalone desktop target. Windows archives end
 in `.exe.tar`. Each contains one executable with normalized owner and
 timestamp. A failed archive step leaves the previous tar file intact.
+On Linux ARM64, use `luma build --release` to produce the executable.
+The compiler rejects `luma package` on that host before starting a build.
 
 Install native dependencies on the destination separately. The archive
 omits configuration, credentials, database files and other project files.

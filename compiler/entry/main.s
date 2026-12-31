@@ -5,6 +5,13 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
+# Only the Linux x86-64 host has the GNU tar launcher.
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0) && (HOST_ARM64 == 0)
+.equ .Lcan_package, 1
+.else
+.equ .Lcan_package, 0
+.endif
+
 SEC_DATA
 .p2align 3
 m_cli_target:   .quad -1        # -1 = not overridden on CLI
@@ -273,12 +280,10 @@ luma_entry:
 # Package only the executable produced by this invocation. Never scan
 # a project tree or include previous builds, .env files or dependencies.
 .Lcmd_package:
-.if HOST_DARWIN
-    jmp .Lpackage_host
-.elseif HOST_WIN64
-    jmp .Lpackage_host
-.else
+.if .Lcan_package
     mov qword ptr [rip + m_package], 1
+.else
+    jmp .Lpackage_host
 .endif
 
 # --- `luma build [flags] [file.lm]` ---
@@ -426,7 +431,7 @@ luma_entry:
 .Lcb_done:
     cmp qword ptr [rip + m_package], 0
     je .Lpackage_ok
-.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+.if .Lcan_package
     # Stage a private archive on the destination filesystem. If tar or
     # rename fails, leave any earlier package untouched.
     lea rdi, [rip + m_archive_path]
@@ -2102,7 +2107,7 @@ project_targets:
     .quad 0, 0
 
 # g_proj_outpath is always build/release/NAME for a package.
-.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+.if .Lcan_package
 .Lpkg_argv:
     .quad .Lpkg_tar, .Lpkg_format, .Lpkg_time, .Lpkg_owner, .Lpkg_group, .Lpkg_numeric
     .quad .Lpkg_mode, .Lpkg_follow, .Lpkg_cf, m_archive_tmp, .Lpkg_C, .Lpkg_dir, .Lpkg_end, g_proj_outpath + 14, 0

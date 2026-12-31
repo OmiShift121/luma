@@ -44,6 +44,9 @@ jobs:
           ./build/luma -vV
           readelf -d build/luma | grep -q "There is no dynamic section"
 
+      - name: Verify x86 file operations built by the Linux ARM64 compiler
+        run: bash tests/cli/arm64_host.sh
+
       - name: Check portable kernel objects and call them under QEMU
         run: |
           python3 -B tools/kernel/check_targets.py --run \

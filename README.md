@@ -162,7 +162,8 @@ Real-world HTTP/1.1 keep-alive & pipelining benchmark (`64` conns, 4-thread nati
 
 No LLVM, Rust, or C compiler library dependencies required:
 - **macOS (Apple Silicon ARM64 & Intel x86_64)**: Xcode Command Line Tools (`make`)
-- **Linux (`x86_64` & `ARM64`)**: `make` + GNU `binutils`
+- **Linux x86-64** requires `make` and GNU binutils.
+- **Linux ARM64** also needs Python 3 and `x86_64-linux-gnu-as` to assemble the embedded x86 runtime. Ubuntu provides the assembler in `binutils-x86-64-linux-gnu`.
 - **Windows (`x64`)**: MSYS2 UCRT64 (`make`)
 
 ```sh
@@ -359,6 +360,7 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 <summary><strong>Recent Changelog (v0.10.3 – v0.10.12)</strong></summary>
 
 - **0.10.12 (in development)**:
+  - Fixed stack layout for large functions on x86-64 and ARM64. The ARM64 compiler now preserves Linux file reads and error codes when it targets x86. On Linux ARM64, `luma package` reports that archiving requires a Linux x86-64 host.
   - **Production Standard Library Expansion (30 new builtins across ARM64, x86_64 & LSP)**: added `"crypto"` (HW-accelerated SHA-256 / HMAC-SHA256, immediate-K 64-round register-resident MD5 `md5`/`md5Bytes`, CSPRNG), `"encoding"` (64B-aligned 2× NEON & SSSE3 Base64 & Hex), `"time"` (2× ping-pong hoisted `cntvct_el0` & auto-calibrated `rdtsc` `nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (Dual-Cluster Scalar+NEON 10× & x86_64 4× WyRand, `secureU64`), `"path"` (known-length SSA tracking & escape-free O(1) inline `join`/`basename`/`dirname`/`ext`), `"os"` (`cpuCount`, `platform`, `arch`, `kill`, `tempDir`), and `net.shutdown` — achieving **#1 Overall (`1.22` avg rank, `21.25 ms` total — 7 sole #1s + 2 virtual ties) peak-vs-peak across 20 languages on ARM64 and beating `clang -O3 -flto -mssse3` (`90.61 ms` vs `100.61 ms`, +11% faster) on x86_64**.
   - **100% Native ARM64 host compiler** (`aarch64-apple-darwin` & `linux-arm64`) with zero Rosetta overhead, alongside native x86_64 on Linux/Windows/Intel Mac.
   - **Modularized compiler architecture**: split `parser.s`, `sema.s`, and all 6 backend `codegen.s` files into **71 domain modules** with 0% overhead.

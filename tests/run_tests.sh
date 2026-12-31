@@ -2953,6 +2953,12 @@ else
     fail "x86-64 and ARM64 frame layout for large functions"
 fi
 
+if python3 -B "$ROOT/tests/cli/arm64_conditions.py"; then
+    ok "ARM64 compiler selects the correct x86 runtime and Linux packaging code"
+else
+    fail "ARM64 assembly conditions"
+fi
+
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
     ok "Strings, filesystem operations and Result handling on Linux and PE32 targets"
 else
