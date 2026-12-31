@@ -682,6 +682,8 @@ a64_scan_node:
     jmp .Lasn_ret
 
 .Lasn_try:
+    # A leaf can unwrap a Result parameter without local spills.
+    mov qword ptr [rip + a64_has_frame], 1
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, -1
     je 1f
@@ -896,6 +898,7 @@ a64_analyze_fn:
     mov qword ptr [rip + a64_div2_num], -1
     mov qword ptr [rip + a64_div2_den], -1
     mov qword ptr [rip + a64_fn_is_leaf], 1
+    mov qword ptr [rip + a64_has_frame], 0
     mov qword ptr [rip + a64_fn_has_ext], 0
     mov qword ptr [rip + a64_used_int_mask], 0
     mov qword ptr [rip + a64_used_fp_mask], 0
@@ -1274,7 +1277,9 @@ a64_analyze_fn:
     and r9d, -16
     mov qword ptr [rip + a64_frame_sz], r9
 
-    # Zero-frame leaf if leaf && frame_sz == 0 && save_bytes == 0
+    # Only leaves without handlers, locals or saved registers can omit x29.
+    cmp qword ptr [rip + a64_has_frame], 0
+    jne 9f
     mov qword ptr [rip + a64_has_frame], 1
     cmp qword ptr [rip + a64_fn_is_leaf], 0
     je 9f

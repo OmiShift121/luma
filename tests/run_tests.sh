@@ -120,6 +120,12 @@ else
     fail "x86-64 ASCII range checks"
 fi
 
+if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
+    ok "Nested catches discard pending operands and handle more than 64 error sites"
+else
+    fail "Catch stack or error branch targets"
+fi
+
 if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
     ok "Standard library hashes, HMAC and byte counts"
 else

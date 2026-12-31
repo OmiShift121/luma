@@ -908,15 +908,12 @@ cg_emit_expr:
     mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
     pop rdi; call cg_emit_rep_movsq
 .Lce_to_jmp:
-    # jmp catch_handler (E9 <rel32>)
+    # Chain unresolved jumps through their rel32 fields until catch is emitted.
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae 4f
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
-4:  xor edi, edi; call emit_u32
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call emit_u32
 
 .Lce_to_ok:
     # Patch je -> .ok (rax still holds res_ptr)
