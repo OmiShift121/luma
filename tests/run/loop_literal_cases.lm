@@ -1,0 +1,49 @@
+function scan(text: str): i64 {
+    let score = 0;
+    for (const i of 0..text.len()) {
+        const ch = text[i] as i64;
+        if (ch == 35) {
+            break;
+        } else if (ch == 32) {
+            continue;
+        } else if (ch == 42) {
+            score += 3;
+        } else if (ch == 42) {
+            return -1;
+        } else if (ch >= 65) {
+            score += ch - 64;
+        } else {
+            score -= 10;
+        }
+        score += 1;
+    }
+    return score;
+}
+
+function tally(text: str, start: i64): i64 {
+    let total = start;
+    for (const i of 0..text.len()) {
+        const ch = text[i] as i64;
+        if (ch == 65) {
+            if (i > 0) { total += 1; }
+        } else if (ch == 66) {
+            total -= 1;
+        } else {
+            for (const j of 0..3) {
+                if (j == 0) { continue; }
+                else if (j == 1) { total += 2; }
+                else { total -= 1; }
+            }
+        }
+    }
+    return total;
+}
+
+function main() {
+    assert(scan("") == 0);
+    assert(scan("A B*#AA") == 9);
+    assert(scan("!C") == -5);
+    assert(tally("A", i64.MAX) == i64.MAX);
+    assert(tally("BAA?", 10) == 12);
+    println("ok");
+}

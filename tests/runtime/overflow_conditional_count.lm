@@ -1,0 +1,12 @@
+// expect-error: integer overflow at overflow_conditional_count.lm:5:31
+// expect-release: integer overflow in function 'bump' (defined at overflow_conditional_count.lm:3)
+function bump(n: i64, value: i64): i64 {
+    let count = n;
+    if (value >= 256) { count += 1; }
+    return count;
+}
+
+function main() {
+    assert(bump(i64.MAX, 255) == i64.MAX);
+    println(bump(i64.MAX, 256));
+}
