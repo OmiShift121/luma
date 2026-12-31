@@ -1579,6 +1579,8 @@ sema_expr:
     cmp rcx, TARGET_LINUX_ARM64; je 2f
     cmp rcx, TARGET_WINDOWS_ARM64; je 2f
     cmp rcx, TARGET_MACOS_X64; je 2f
+    cmp rcx, TARGET_FREEBSD_X64; je 2f
+    cmp rcx, TARGET_FREEBSD_ARM64; je 2f
     cmp rcx, TARGET_X86_64; je 2f
     cmp rcx, TARGET_WINDOWS_X64; je 2f
     jmp 280f

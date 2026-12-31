@@ -11,6 +11,9 @@
 .ifndef HOST_ARM64
 .equ HOST_ARM64, 0
 .endif
+.ifndef HOST_FREEBSD
+.equ HOST_FREEBSD, 0
+.endif
 .if HOST_DARWIN
 .macro SEC_TEXT
     .section __TEXT,__text,regular,pure_instructions
@@ -805,6 +808,8 @@
 .equ TARGET_WINDOWS_ARM32,  18   # Windows ARM32 (ARMNT Thumb-2) Console PE32 (.exe) with kernel32.dll IAT
 
 .equ TARGET_KERNEL_C,       19   # Freestanding GNU C for the target kernel toolchain
+.equ TARGET_FREEBSD_X64,    20   # FreeBSD x86_64 (amd64) static ELF64 (EI_OSABI=9)
+.equ TARGET_FREEBSD_ARM64,  21   # FreeBSD ARM64 (aarch64) static ELF64 (EI_OSABI=9)
 
 # --- Builtin Function IDs (stored as negative or >= 0x10000 in NODE_OFF_SYM) ---
 .equ BUILTIN_PRINT,         0x10001
