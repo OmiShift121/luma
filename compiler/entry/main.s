@@ -193,6 +193,7 @@ luma_entry:
     call sys_exit
 
 .Lshow_version_verbose:
+    call multicore_detect
     lea rdi, [rip + .Lver_luma]
     call print_version_line
     mov edi, STDOUT_FD; lea rsi, [rip + .Lvv_hash];  call write_cstr
