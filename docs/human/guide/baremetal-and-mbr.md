@@ -56,19 +56,20 @@ Compile and boot in QEMU (`tools/run_uefi_qemu.sh` auto-detects x86_64 vs AArch6
 ./tools/run_uefi_qemu.sh uefi_hello_arm64.efi
 ```
 
-Unlike the print-only 16-bit MBR target, `--target uefi` and `--target uefi-arm64` (`uefi-aarch64`) run full Luma programs — functions, loops, arrays, slices, integer & `f64` arithmetic, strings, heap collections (`Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder`, `str.split` backed by `BootServices->AllocatePool`/`FreePool`), overflow/bounds checks, `panic`, `memRead`/`memWrite`, and inline `asm`. `print`/`println` write through `SystemTable->ConOut->OutputString` (converting UTF-8 to UTF-16LE and expanding `\n` to `\r\n`), and runtime traps print the error and return `EFI_ABORTED` cleanly.
+Unlike the print-only 16-bit MBR target, `--target uefi` and `--target uefi-arm64` (`uefi-aarch64`) run full Luma programs — functions, loops, arrays, slices, integer & `f64` arithmetic, strings, heap collections (`Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder`, `str.split` backed by `BootServices->AllocatePool`/`FreePool`), pure stdlib modules (`math`, `json`, `regex`, `path`, `encoding`, `crypto` hashing/HMAC, `rand` PRNG), overflow/bounds checks, `panic`, `memRead`/`memWrite`, and inline `asm`. `print`/`println` write through `SystemTable->ConOut->OutputString` (converting UTF-8 to UTF-16LE and expanding `\n` to `\r\n`), and runtime traps print the error and return `EFI_ABORTED` cleanly.
 
-The built-in `"uefi"` module (`import * as uefi from "uefi";`) provides full bootloader & firmware capabilities identically on both `x86_64` and `AArch64`:
+The built-in `"uefi"` module (`import * as uefi from "uefi";`) provides 58 bootloader & firmware functions identically on both `x86_64` and `AArch64`:
 
 | Category | Functions |
 | --- | --- |
-| System info | `arch()`, `vendor()`, `specMajor()`, `specMinor()`, `firmwareRev()`, `memoryBytes()` |
-| Console & input | `clear()`, `setColor(fg, bg)`, `setCursor(col, row)`, `enableCursor(visible)`, `readKey()`, `waitKey()` |
+| System info | `arch()`, `vendor()`, `specMajor()`, `specMinor()`, `firmwareRev()`, `memoryBytes()`, `setWatchdog(seconds)` |
+| Console & input | `clear()`, `setColor(fg, bg)`, `setCursor(col, row)`, `enableCursor(visible)`, `consoleCols()`, `consoleRows()`, `readKey()`, `waitKey()` |
 | Timer & power | `sleepMs(ms)`, `reboot()`, `shutdown()` |
-| ESP filesystem & boot | `fileExists(path)`, `fileSize(path)`, `readFile(path)` (`str?`), `cmdline()`, `bootImage(path, cmdline)` |
-| GOP graphics | `gopWidth()`, `gopHeight()`, `gopStride()`, `gopPixelFormat()`, `gopSize()`, `gopFillRect(x, y, w, h, rgb)` |
+| ESP filesystem & boot | `fileExists(path)`, `fileSize(path)`, `readFile(path)` (`str?`), `writeFile(path, content)`, `removeFile(path)`, `mkdir(path)`, `listDir(path)` (`Vec<str>`), `readFileBytes(path, buf)`, `writeFileBytes(path, buf, len)`, `cmdline()`, `bootImage(path, cmdline)` |
+| GOP graphics | `gopWidth()`, `gopHeight()`, `gopStride()`, `gopPixelFormat()`, `gopSize()`, `gopModeCount()`, `gopMode()`, `gopModeWidth(mode)`, `gopModeHeight(mode)`, `gopSetMode(mode)`, `gopFillRect(x, y, w, h, rgb)` |
+| NVRAM & Secure Boot | `getVar(name)` (`str?`), `setVar(name, value)`, `deleteVar(name)`, `secureBoot()` |
 | RTC clock | `timeYear()`, `timeMonth()`, `timeDay()`, `timeHour()`, `timeMinute()`, `timeSecond()` |
-| Low-level (`unsafe`) | `systemTable()`, `imageHandle()`, `gopFramebuffer()`, `allocatePages(pages)`, `freePages(addr, pages)`, `exitBootServices()`, `locateProtocol(guidLo, guidHi)` |
+| Low-level (`unsafe`) | `systemTable()`, `imageHandle()`, `configTable(guidLo, guidHi)`, `gopFramebuffer()`, `allocatePages(pages)`, `freePages(addr, pages)`, `exitBootServices()`, `locateProtocol(guidLo, guidHi)` |
 
 Or scaffold a project directly:
 ```bash
