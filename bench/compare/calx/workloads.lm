@@ -1,0 +1,108 @@
+import * as fs from "fs";
+import * as os from "os";
+
+function advance(state: i64): i64 {
+    return (state * 1664525 + 1013904223) & 4294967295;
+}
+
+function gcdSum(seed: i64): i64 {
+    let state = seed;
+    let total = 0;
+    for (const i of 0..500000) {
+        state = advance(state);
+        let a = state & 65535;
+        let b = state >> 16;
+        while (b != 0) {
+            const r = a % b;
+            a = b;
+            b = r;
+        }
+        total += a;
+    }
+    return total;
+}
+
+function search(seed: i64): i64 {
+    let state = seed;
+    let last = 0;
+    let keys = [0; 32768];
+    for (const i of 0..keys.len()) {
+        state = advance(state);
+        last += state >> 29;
+        keys[i] = last;
+    }
+
+    let total = 0;
+    for (const i of 0..250000) {
+        state = advance(state);
+        const target = state >> 15;
+        let lo = 0;
+        let hi = keys.len();
+        while (lo < hi) {
+            const mid = (lo + hi) / 2;
+            if (keys[mid] < target) { lo = mid + 1; }
+            else { hi = mid; }
+        }
+        total += lo;
+    }
+    return total;
+}
+
+// The driver supplies only ASCII status,bytes rows terminated by LF.
+function logs(fixed: bool) {
+    let requests = 0;
+    let errors = 0;
+    let bytes = 0;
+    try {
+        for (const arg of 2..os.argc()) {
+            const data = fs.readFile(os.argStr(arg))?;
+            // Each row is ddd,ddddd followed by LF. Only the first digit decides status >= 500.
+            if (fixed) {
+                const rows = data.len() / 10;
+                requests += rows;
+                for (const row of 0..rows) {
+                    const i = row * 10;
+                    if (data[i] >= 53) { errors += 1; }
+                    const a = (data[i + 4] as i64) - 48;
+                    const b = (data[i + 5] as i64) - 48;
+                    const c = (data[i + 6] as i64) - 48;
+                    const d = (data[i + 7] as i64) - 48;
+                    const e = (data[i + 8] as i64) - 48;
+                    bytes += a * 10000 + b * 1000 + c * 100 + d * 10 + e;
+                }
+                continue;
+            }
+            let field = 0;
+            for (const i of 0..data.len()) {
+                const c = data[i] as i64;
+                if (c == 44) {
+                    if (field >= 500) { errors += 1; }
+                    field = 0;
+                } else if (c == 10) {
+                    requests += 1;
+                    bytes += field;
+                    field = 0;
+                } else {
+                    field = field * 10 + c - 48;
+                }
+            }
+        }
+    } catch (e) { panic("cannot read log"); }
+    println(requests);
+    println(errors);
+    println(bytes);
+}
+
+function main() {
+    const op = os.argStr(1);
+    if (op == "logs" || op == "logs-fixed") {
+        logs(op == "logs-fixed");
+        return;
+    }
+    try {
+        const seed = i64.parse(os.argStr(2))?;
+        if (op == "gcd") { println(gcdSum(seed)); }
+        else if (op == "search") { println(search(seed)); }
+        else { panic("unknown workload"); }
+    } catch (e) { panic(e); }
+}
