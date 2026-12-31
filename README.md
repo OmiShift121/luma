@@ -64,7 +64,11 @@ tell reviewers which hosts and targets you tested. Check the
 ## Performance
 
 The [benchmark guide](bench/compare/) explains how to run matched C,
-Rust and Luma workloads and check their output. The [Calx and Blood
+Rust and Luma workloads and check their output. See the latest
+[access log](bench/compare/logs/#checked-byte-loops-on-x86-64),
+[sort](bench/compare/sort/#slice-checks-in-the-verification-loop) and
+[HTTP](bench/compare/service/results.md#copying-strings-into-response-buffers)
+measurements for timings and raw samples. The [Calx and Blood
 comparison](bench/compare/calx/) covers builds, numeric code, binary search
 and log parsing. [Earlier results](bench/results.md) include measurements
 on Apple Silicon.
