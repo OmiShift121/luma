@@ -94,6 +94,8 @@ cg_emit_epilogue:
     ret
 
 cg_emit_fn:
+    mov qword ptr [rip + cg_loop_bool_ret], 0
+    mov qword ptr [rip + cg_loop_bool_ret + 8], 0
     mov qword ptr [rip + cg_str_cache_off], 0
     push rbp
     mov rbp, rsp
@@ -985,6 +987,17 @@ cg_emit_fn:
 .Lcf_fall_epi:
     call cg_emit_epilogue
 .Lcf_no_fall:
+    # Share simple boolean returns outside the hot path of a loop.
+    xor ebx, ebx
+1:  lea rcx, [rip + cg_loop_bool_ret]
+    mov rdi, qword ptr [rcx + rbx * 8]
+    test rdi, rdi; jz 2f
+    call cg_patch_guard
+    mov edi, ebx
+    call emit_load_imm_rax
+    call cg_emit_epilogue
+2:  inc ebx
+    cmp ebx, 2; jb 1b
     call cg_flush_traps
 
     pop r15

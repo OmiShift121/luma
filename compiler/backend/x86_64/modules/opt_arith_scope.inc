@@ -1900,9 +1900,54 @@ emit_lea_sum_rax:
     pop rbx
     ret
 
+# A slice parameter has a fixed length. In an exclusive range ending
+# at that length, 0 <= offset <= start <= i proves 0 <= i - offset < len.
+# Use the symbol IDs because sibling ranges can share a register.
+# edx = counter id, ecx = slice parameter id, r11 = offset in xs[i - offset].
+# Clobbers rax and r8-r10.
+cg_slice_counter_safe:
+    xor eax, eax
+    cmp qword ptr [rip + cg_guard], 0; jne 9f
+    cmp qword ptr [rip + cg_inl_active], 0; jne 9f
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne 9f
+    cmp edx, CG_MAX_VARS; jae 9f
+    cmp ecx, CG_MAX_VARS; jae 9f
+    mov r8, qword ptr [rip + cg_range_head]
+    test r8, r8; jz 9f
+    mov r9, qword ptr [rip + cg_loop_depth]
+    cmp qword ptr [r8 + 8], r9; jne 9f
+    mov r8, qword ptr [r8 + 24]
+    cmp dword ptr [r8 + NODE_OFF_SYM], edx; jne 9f
+    test dword ptr [r8 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz 9f
+    test dword ptr [r8 + NODE_OFF_EXTRA], 1; jnz 9f
+    lea r9, [rip + cg_var_addr]
+    cmp byte ptr [r9 + rdx], 0; jne 9f
+    cmp byte ptr [r9 + rcx], 0; jne 9f
+    lea r9, [rip + cg_var_is_param]
+    cmp byte ptr [r9 + rcx], 0; je 9f
+    mov r9, qword ptr [r8 + NODE_OFF_B]
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_LEN; jne 9f
+    cmp dword ptr [r9 + NODE_OFF_SYM], ecx; jne 9f
+    movzx r10d, byte ptr [r9 + NODE_OFF_AUX]
+    cmp r10d, TY_SLICE_BASE; jb 9f
+    cmp r10d, TY_ARRAY_BASE; jae 9f
+    mov r9, qword ptr [r8 + NODE_OFF_A]
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_INT; jne 9f
+    test dword ptr [r9 + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
+    test r11, r11; js 9f
+    cmp qword ptr [r9 + NODE_OFF_A], r11; setge al
+9:  ret
+
 # cg_emit_slice_bchk_var(edi=idx_reg, esi=len_reg, edx=idx_sym, ecx=base_sym)
 # Emits bounds check unless idx_sym is already proven < base_sym.len; records fact on check.
 cg_emit_slice_bchk_var:
+    xor r11d, r11d
+    call cg_slice_counter_safe
+    test eax, eax; jz 1f
+    ret
+1:
     cmp qword ptr [rip + cg_guard], 0
     jne cg_emit_slice_bchk_reg
     cmp edx, CG_MAX_VARS

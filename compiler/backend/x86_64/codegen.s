@@ -33,6 +33,7 @@
 
 SEC_BSS
 .p2align 3
+cg_loop_bool_ret:    .quad 0, 0     # shared return guards for false and true
 cg_loop_depth:       .quad 0
 cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0

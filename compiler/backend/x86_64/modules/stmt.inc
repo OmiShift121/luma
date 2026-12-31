@@ -1117,6 +1117,7 @@ cg_try_construct:
     cmp dword ptr [rcx + NODE_OFF_NEXT], -1
     jne .Lcs_if_normal
     mov edx, dword ptr [rcx + NODE_OFF_KIND]
+    cmp edx, NODE_RETURN; je .Lcs_if_return
     cmp edx, NODE_BREAK; je .Lcs_if_bc
     cmp edx, NODE_CONTINUE; jne .Lcs_if_normal
 .Lcs_if_bc:
@@ -1140,6 +1141,40 @@ cg_try_construct:
 2:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov esi, 1
     call cg_fact_cond
+    jmp .Lcs_ret
+
+.Lcs_if_return:
+    # Let the usual case fall through. Only a literal boolean with no
+    # cleanup at this site can use the shared epilogue after the body.
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_sdc_stop_stmt], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_try_frame], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_loop_depth], 0; je .Lcs_if_normal
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_tre_kind], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_fn_has_drop], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_str_active], 0; jne .Lcs_if_normal
+    mov rax, qword ptr [rip + cg_cur_fn_idx]
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_BOOL; jne .Lcs_if_normal
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    cmp rcx, -1; je .Lcs_if_normal
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BOOL; jne .Lcs_if_normal
+    mov rbx, qword ptr [rcx + NODE_OFF_A]
+    cmp rbx, 1; ja .Lcs_if_normal
+    lea rcx, [rip + cg_loop_bool_ret]
+    lea rbx, [rcx + rbx * 8]
+    mov rsi, qword ptr [rbx]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov edx, 1
+    call cg_emit_guard_part
+    mov qword ptr [rbx], rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, 1
+    call cg_fact_cond
+    call cg_bchk_clear
     jmp .Lcs_ret
 
 .Lcs_if_normal:

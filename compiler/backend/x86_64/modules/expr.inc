@@ -84,7 +84,27 @@ cg_emit_expr:
     call cg_emit_expr                       # index -> rax
     mov rdi, r12
     call cg_set_loc
-    mov edi, 0x3B
+    # The index has already run, including its arithmetic checks.
+    # For xs[i - k], the active range may also prove the index valid.
+    mov r8, qword ptr [r12 + NODE_OFF_A]
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_AUX], TY_I64; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_MINUS; jne 1f
+    mov r9, qword ptr [r8 + NODE_OFF_B]
+    shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_INT; jne 1f
+    test dword ptr [r9 + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 1f
+    mov r11, qword ptr [r9 + NODE_OFF_A]
+    mov r8, qword ptr [r8 + NODE_OFF_A]
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne 1f
+    cmp dword ptr [r8 + NODE_OFF_TYPE], TY_I64; jne 1f
+    mov edx, dword ptr [r8 + NODE_OFF_SYM]
+    mov ecx, dword ptr [r12 + NODE_OFF_SYM]
+    call cg_slice_counter_safe
+    test eax, eax; jnz 2f
+1:  mov edi, 0x3B
     mov esi, r14d
     xor edx, edx
     call emit_rex_op_rm                     # cmp rax, len_reg
@@ -92,7 +112,7 @@ cg_emit_expr:
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8
     mov edi, 0x8B; mov esi, r14d; mov edx, 1; call emit_rex_op_rm
     mov edi, 0x72; mov esi, TRAP_INDEX; pop rdx; call cg_emit_skip_trap_px
-    lea r8, [rip + .Lreg_hw]
+2:  lea r8, [rip + .Lreg_hw]
     xor esi, esi                            # rax
     movzx edx, byte ptr [r8 + r13]          # ptr_hw
     xor ecx, ecx                            # idx = rax (hw 0)
