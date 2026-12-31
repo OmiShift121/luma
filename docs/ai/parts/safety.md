@@ -42,8 +42,13 @@ A later sync operation on that path reports `E0204` at the argument and
 points back to the constructor. See the [accepted cases](../../../tests/sync/handle_lifetime.lm)
 and [diagnostic examples](../../../tests/diagnostics/sync_lifetime_fail.lm).
 
-This check follows straight-line statements and nested uses. It cannot
-prove ownership for mutable bindings, computed or stored integers, free
-operations across branch joins or loop iterations, or a handle passed
-to another function or thread. The caller must still coordinate those
-lifetimes. See also [buffer ownership at the C ABI](ffi.md#who-releases-a-native-buffer).
+The check follows releases out of nested blocks. After an `if` chain,
+it treats a handle as freed only when every arm, including a final
+`else`, frees the same handle. Each arm can use a different alias.
+A release on only some paths or inside a loop does not establish that
+the handle is freed afterward.
+
+The caller must still coordinate lifetimes across loop iterations,
+function calls and threads. The check cannot prove ownership for mutable
+bindings or computed or stored integers. See also
+[buffer ownership at the C ABI](ffi.md#who-releases-a-native-buffer).

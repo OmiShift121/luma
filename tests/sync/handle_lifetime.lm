@@ -34,8 +34,59 @@ function exercise(first: bool) {
     sync.atomicFree(current);
 }
 
+function partial(first: bool) {
+    const left = sync.atomicNew(1);
+    const right = sync.atomicNew(2);
+    if (first) {
+        sync.atomicFree(left);
+    } else {
+        sync.atomicFree(right);
+    }
+    if (first) {
+        assert(sync.atomicLoad(right) == 2);
+        sync.atomicFree(right);
+    } else {
+        assert(sync.atomicLoad(left) == 1);
+        sync.atomicFree(left);
+    }
+
+    const count = sync.atomicNew(3);
+    if (first) {
+        const count = sync.atomicNew(4);
+        sync.atomicFree(count);
+    } else {
+        const count = sync.atomicNew(5);
+        sync.atomicFree(count);
+    }
+    const next = sync.atomicNew(8);
+    assert(sync.atomicLoad(count) == 3);
+    sync.atomicFree(next);
+    if (first) {
+        sync.atomicFree(count);
+        return;
+    }
+    sync.atomicFree(count);
+}
+
+function loop(n: i64) {
+    const counter = sync.atomicNew(6);
+    const alias = counter;
+    for (const i of 0..n) {
+        sync.atomicFree(alias);
+        break;
+    }
+    if (n == 0) {
+        assert(sync.atomicLoad(counter) == 6);
+        sync.atomicFree(counter);
+    }
+}
+
 function main() {
     exercise(true);
     exercise(false);
+    partial(true);
+    partial(false);
+    loop(0);
+    loop(1);
     println("ok");
 }
