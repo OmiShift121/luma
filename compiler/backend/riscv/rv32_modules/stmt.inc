@@ -43,7 +43,7 @@ r32_emit_stmt:
 .Lr32s_let:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
     mov edi, ebx; call r32_var_type; mov r14d, eax
-    mov edi, r14d; call ty_agg_size
+    mov edi, r14d; call r32_copy_size
     test eax, eax; jnz .Lr32s_agg_assign
     movzx ecx, r14b
     cmp ecx, TY_ARRAY_BASE; jb .Lr32s_let_sc
@@ -60,7 +60,7 @@ r32_emit_stmt:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
     mov edi, ebx; call r32_var_type; mov r14d, eax
     cmp r14d, TY_SB | VMETA_BYREF; je .Lr32s_unsupported
-    mov edi, r14d; call ty_agg_size
+    mov edi, r14d; and edi, ~VMETA_BYREF; call r32_copy_size
     test eax, eax; jnz .Lr32s_agg_assign
     movzx ecx, r14b
     cmp ecx, TY_ARRAY_BASE; jb .Lr32s_let_sc
@@ -78,9 +78,13 @@ r32_emit_stmt:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lr32s_unsupported
     cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .Lr32s_unsupported
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
-    mov edi, ebx; mov esi, R32_A2; call r32_lea_var
-    mov edi, r13d; call r32_emit_copy_bytes
+    RV32_ADDI R32_A1, R32_A0, 0
+    mov edi, ebx; mov esi, R32_A2
+    test r14d, VMETA_BYREF; jnz 2f
+    call r32_lea_var
+    jmp 3f
+2:  call r32_load_var                           # assign through the caller's pointer
+3:  mov edi, r13d; call r32_emit_copy_bytes
     jmp .Lr32s_ret
 
 .Lr32s_idx_assign:
@@ -121,9 +125,7 @@ r32_emit_stmt:
     mov rdi, r12; call r32_set_loc
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; mov esi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_emit_binop
     mov edi, R32_T2; call r32_pop
-1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]
-    cmp edi, TY_ENUM_BASE; jb 2f; mov edi, TY_I32
-2:  call r32_store_t2
+1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_store_field
     jmp .Lr32s_ret
 
 .Lr32s_if:
@@ -301,7 +303,7 @@ r32_emit_stmt:
 1:  mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
 2:  call r32_emit_epilogue; jmp .Lr32s_ret
 .Lr32s_ret_sret:
-    mov edi, dword ptr [rax + FN_OFF_RET_TYPE]; call ty_agg_size; mov r13d, eax
+    mov edi, dword ptr [rax + FN_OFF_RET_TYPE]; call r32_copy_size; mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
     xor edi, edi; mov esi, R32_A2; call r32_load_var

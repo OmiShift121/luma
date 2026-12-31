@@ -3064,7 +3064,7 @@ fi
 # RISC-V 32 (RV32IM static Linux ELF32) verified live on qemu-riscv32
 if command -v qemu-riscv32 >/dev/null 2>&1; then
     RV32_OK=1
-    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm; do
+    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm tests/run/nested_structs.lm; do
         eb="$(basename "$ex" .lm)"
         "$LUMA" build --target riscv32 "$ex" -o "$TMP/rv32_${eb}" >/dev/null
         readelf -h "$TMP/rv32_${eb}" | grep -q "ELF32" || RV32_OK=0
