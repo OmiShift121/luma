@@ -3581,6 +3581,29 @@ else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
 fi
 
+BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+for suite in selfhost_builtins selfhost_limits; do
+    if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
+        ok "Bootstrap compiler: $suite"
+    else
+        fail "Bootstrap compiler: $suite"
+    fi
+done
+SH_SLICE_ARGS=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$BOOTSTRAP"; then
+        ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
+    else
+        fail "Bootstrap ARM64 listener creation or error handling"
+    fi
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Array lengths and forwarded slice arguments agree across compilers"
+else
+    fail "Bootstrap slice parameters and array lengths"
+fi
+
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
 if python3 tools/run_examples.py --luma "$LUMA" >/dev/null 2>&1; then
     ok "All examples build and the runnable examples produce the expected output"
