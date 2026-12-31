@@ -183,6 +183,7 @@
 .Lsbf_mut_bytes:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+.Lsbf_check_mut_bytes:                       # rdi = destination buffer node index
     push rdi
     call sema_expr
     pop rdi
@@ -243,6 +244,27 @@
     mov edi, r15d; call sema_alloc_temp_var
     mov qword ptr [r12 + NODE_OFF_D], rax
 1:  mov eax, r15d
+    jmp .Lse_ret
+
+# Vec<T>.zeroed(len: i64): Vec<T>
+.Lse_bi_vec_zeroed:
+    call .Lsbf_check_alloc
+    mov r15d, dword ptr [r12 + NODE_OFF_AUX]
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, TY_I64
+    call sema_coerce
+    cmp eax, -1
+    jne 1f
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
+    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
+    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  cmp r15d, TY_UNKNOWN
+    je 2f
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+2:  mov eax, r15d
     jmp .Lse_ret
 
 # StringBuilder.new()
@@ -644,6 +666,7 @@
     cmp rax, TARGET_FREEBSD_X64; je 2f
     cmp rax, TARGET_FREEBSD_ARM64; je 2f
     cmp rax, TARGET_X86_64; je 2f
+    cmp rax, TARGET_OBJ; je 2f
     cmp rax, TARGET_WINDOWS_X64; je 2f
     cmp rax, TARGET_UEFI; je 2f
     cmp rax, TARGET_UEFI_ARM64; je 2f

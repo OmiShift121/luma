@@ -114,20 +114,20 @@
 .equ FUTEX_WAIT,            0
 .equ FUTEX_WAKE,            1
 
-# --- Arena Capacities ---
-.equ SRC_BUF_CAP,           0x200000  # 2 MiB source buffer
-.equ LINK_ARG_CAP,          64        # combined CLI and manifest linker arguments
-.equ TOK_BUF_CAP,           0x400000  # 4 MiB = 131072 tokens
-.equ NODE_BUF_CAP,          0x800000  # 8 MiB = 131072 AST nodes
-.equ FN_BUF_CAP,            0x20000   # 128 KiB = 2048 functions
-.equ VAR_BUF_CAP,           0x40000   # 256 KiB = 4096 variables
-.equ CODE_BUF_CAP,          0x200000  # 2 MiB machine code buffer
-.equ RODATA_BUF_CAP,        0x100000  # 1 MiB read-only data buffer
-.equ OUT_BUF_CAP,           0x300000  # 3 MiB output file buffer
-.equ STR_POOL_CAP,          0x100000  # 1 MiB decoded string pool
-.equ PATCH_BUF_CAP,         0x80000   # 512 KiB = 32768 patches
-.equ VMETA_CAP,             0x40000   # 256 KiB = 65536 per-variable type entries
-.equ VMETA_IMM_OFF,         VMETA_CAP # then 1 byte per entry: 1 if the binding is never reassigned
+# --- Arena Capacities (lazy anonymous mmap: zero RSS cost until touched) ---
+.equ SRC_BUF_CAP,           0x10000000 # 256 MiB source buffer
+.equ LINK_ARG_CAP,          4096       # combined CLI and manifest linker arguments
+.equ TOK_BUF_CAP,           0x20000000 # 512 MiB = 16,777,216 tokens
+.equ NODE_BUF_CAP,          0x40000000 # 1 GiB   = 16,777,216 AST nodes
+.equ FN_BUF_CAP,            0x1000000  # 16 MiB  = 262,144 functions
+.equ VAR_BUF_CAP,           0x1000000  # 16 MiB  = 262,144 variables
+.equ CODE_BUF_CAP,          0x10000000 # 256 MiB machine code buffer
+.equ RODATA_BUF_CAP,        0x8000000  # 128 MiB read-only data buffer
+.equ OUT_BUF_CAP,           0x18000000 # 384 MiB output file buffer
+.equ STR_POOL_CAP,          0x8000000  # 128 MiB decoded string pool
+.equ PATCH_BUF_CAP,         0x8000000  # 128 MiB = 8,388,608 patches
+.equ VMETA_CAP,             0x800000   # 8 MiB   = 2,097,152 per-variable type entries
+.equ VMETA_IMM_OFF,         VMETA_CAP  # then 1 byte per entry: 1 if the binding is never reassigned
 
 # --- Source files (modules): the main file is module 0, imported files follow ---
 .equ MOD_MAX,               255
@@ -144,6 +144,8 @@
 .equ MOD_BUILTIN_TIME,      0x7FFF000B
 .equ MOD_BUILTIN_RAND,      0x7FFF000C
 .equ MOD_BUILTIN_PATH,      0x7FFF000D
+.equ MOD_BUILTIN_GZIP,      0x7FFF000E
+.equ MOD_BUILTIN_TLS,       0x7FFF000F
 .equ MOD_SHIFT,             6
 .equ MOD_OFF_DISP,          0    # path as shown in messages
 .equ MOD_OFF_KEY,           8    # normalized path, imports inside the file resolve against it
@@ -154,7 +156,7 @@
 .equ MOD_OFF_DEV,           40   # device and inode: the same file reached by two paths loads once
 .equ MOD_OFF_INO,           48
 .equ MOD_OFF_PKG,           56   # manifest owning this module's named dependencies
-.equ IMP_MAX,               4096
+.equ IMP_MAX,               65536
 .equ IMP_SHIFT,             5
 .equ IMP_OFF_MOD,           0    # u32: importing module
 .equ IMP_OFF_LOCAL,         4    # u32: token of the local name
@@ -256,6 +258,9 @@
 .equ TOK_TPL_TAIL,          94   # }suffix`
 .equ TOK_FAT_ARROW,         95   # =>
 .equ TOK_PIPE_GT,           96   # |>
+.equ TOK_MATCH,             97   # match
+.equ TOK_ASYNC,             98   # async
+.equ TOK_AWAIT,             99   # await
 
 # --- Token Struct (32 bytes = 1 << 5) ---
 .equ TOK_OFF_KIND,          0
@@ -302,6 +307,7 @@
 # Keep the reference flag between the low-byte type and the 16-bit array length.
 .equ VMETA_BYREF,           0x00008000 # g_var_meta for an aggregate parameter
 .equ TY_TPARAM_FLAG,        0x40000000 # generic type parameter placeholder: bit30 | (wrap<<8) | idx(0..3)
+.equ TY_FUTURE_FLAG,        0x20000000 # Future<T> = bit29 | T (async task handle returning T)
 
 # --- Result Table Constants ---
 .equ RES_MAX,               32
@@ -321,7 +327,7 @@
 .equ FNTYPE_OFF_FLAGS,      24   # u32: bit 0 = has generic TY_TPARAM_FLAG
 .equ FNTYPE_SIZE,           32
 .equ FNTYPE_SHIFT,          5
-.equ CAP_MAX,               128
+.equ CAP_MAX,               8192
 .equ CAP_ENTRY_SIZE,        160  # { count(4), env_bytes(4), pad(8), var_ids[8](32), var_tys[8](32), offs[8](32), defs[8](32) }
 .equ FLAG_CLOSURE_EXPR,     1    # NODE_CLOSURE flag: B is single expression (not block)
 .equ ENUM_OFF_NAME_PTR,     0
@@ -334,7 +340,7 @@
 .equ ENUM_SIZE,             32
 .equ ENUM_SHIFT,            5
 
-.equ EVAR_MAX,              512
+.equ EVAR_MAX,              16384
 .equ EVAR_OFF_NAME_PTR,     0
 .equ EVAR_OFF_NAME_LEN,     8
 .equ EVAR_OFF_TAG,          12
@@ -356,7 +362,7 @@
 .equ STRUCT_SIZE,           32
 .equ STRUCT_SHIFT,          5
 
-.equ SFIELD_MAX,            512
+.equ SFIELD_MAX,            16384
 .equ SFIELD_OFF_NAME_PTR,   0
 .equ SFIELD_OFF_NAME_LEN,   8
 .equ SFIELD_OFF_OFFSET,     12
@@ -386,6 +392,7 @@
 .equ FLAG_PAR_ACCEPT,       16384 # NODE_WHILE flag: pure infinite net.tcpAccept server loop
 .equ FLAG_FN_SRET,          32768 # FnSym flag: returns aggregate via hidden first pointer param
 .equ FLAG_EXPORT_C,         65536 # FnSym flag: export "C" function (System V xmm float params/return)
+.equ FLAG_FN_ASYNC,         2097152 # FnSym flag: async function (returns Future<T>)
 .equ FLAG_FN_STR_INDEX,     262144 # string subscript or loop length read
 .equ FLAG_TEST,             131072 # FnSym/NODE_FN flag: @test unit test function
 .equ FLAG_GENERIC,          524288 # NODE_FN flag: generic function template (monomorphized on call)
@@ -418,7 +425,7 @@
 .equ NODE_INT,              20
 .equ NODE_STR,              21
 .equ NODE_BOOL,             22
-.equ NODE_IDENT,            23
+.equ NODE_IDENT,            23   # D (low 32): mutable borrow count at Vec evaluation
 .equ NODE_UNARY,            24
 .equ NODE_BINARY,           25
 .equ NODE_CALL,             26
@@ -444,6 +451,8 @@
 .equ NODE_CLOSURE,          46   # A=params/-1, B=body, C=ret_ty, D=temp slot var_id, EXTRA=nparams, SYM=fn_idx, AUX=cap_id+1
 .equ NODE_CALL_IND,         47   # A=callee expr, B=arg list/-1, C=fn_ty, D=sret temp slot, EXTRA=argc
 .equ NODE_CAP_LOAD,         48   # EXTRA=byte offset in __env (param 0), TYPE=captured type
+.equ NODE_MATCH,            49   # A=scrutinee, B=NODE_CASE list (C=arm expr), C=default expr/-1, D=res temp slot, SYM=scrut var, AUX=scrut ty, TYPE=res ty
+.equ NODE_AWAIT,            50   # A=future expr, TYPE=unwrapped T, EXTRA=1 if fused direct call else 0
 
 # --- Node Struct (64 bytes = 1 << 6) ---
 .equ NODE_OFF_KIND,         0
@@ -493,7 +502,7 @@
 .equ VAR_OFF_SCOPE,         24
 .equ VAR_OFF_STACKOFF,      28
 .equ VAR_OFF_OWNER_FN,      32
-.equ VAR_OFF_USE_TOK,       36
+.equ VAR_OFF_VEC_BORROWS,   36   # u32: mutable Vec arguments checked for this binding
 .equ VAR_OFF_ID,            40   # u32: unique monotonic per-function var_id (0..nvars-1)
 .equ VAR_SIZE,              64
 .equ VAR_SHIFT,             6
@@ -700,6 +709,8 @@
 .equ HELPER_STDLIB_EXT,     96
 .equ HELPER_UEFI_FS_RW,     97
 .equ HELPER_UEFI_VAR,       98
+.equ HELPER_PROD_EXT,       99
+.equ HELPER_STR_EVAC,       100
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -736,6 +747,8 @@
 .equ STDLIB_EXT_BIT,        33             # bit index in g_used_helpers2 for bt/bts
 .equ UEFI_FS_RW_BIT,        34             # bit index in g_used_helpers2 for bt/bts
 .equ UEFI_VAR_BIT,          35             # bit index in g_used_helpers2 for bt/bts
+.equ PROD_EXT_BIT,          36             # bit index in g_used_helpers2 for HELPER_PROD_EXT
+.equ STR_EVAC_BIT,          37             # bit index in g_used_helpers2 for HELPER_STR_EVAC
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -1094,3 +1107,54 @@
 .equ BUILTIN_UEFI_SECBOOT,     0x10118
 .equ BUILTIN_UEFI_CFGTAB,      0x10119
 .equ BUILTIN_UEFI_WATCHDOG,    0x1011A
+.equ BUILTIN_VEC_ZEROED,       0x1011B
+# Phase 3 & Phase 4 Production Builtins (contiguous op = id - BUILTIN_PROD_BASE, 0..46)
+.equ BUILTIN_PROD_BASE,            0x10120
+.equ BUILTIN_CRYPTO_SHA1,          0x10120
+.equ BUILTIN_CRYPTO_SHA384,        0x10121
+.equ BUILTIN_CRYPTO_SHA512,        0x10122
+.equ BUILTIN_CRYPTO_HMAC384,       0x10123
+.equ BUILTIN_CRYPTO_HMAC512,       0x10124
+.equ BUILTIN_CRYPTO_HKDF_EXT,      0x10125
+.equ BUILTIN_CRYPTO_HKDF_EXP,      0x10126
+.equ BUILTIN_CRYPTO_AES128_GCM_ENC,0x10127
+.equ BUILTIN_CRYPTO_AES128_GCM_DEC,0x10128
+.equ BUILTIN_CRYPTO_AES256_GCM_ENC,0x10129
+.equ BUILTIN_CRYPTO_AES256_GCM_DEC,0x1012A
+.equ BUILTIN_CRYPTO_CHACHA_ENC,    0x1012B
+.equ BUILTIN_CRYPTO_CHACHA_DEC,    0x1012C
+.equ BUILTIN_CRYPTO_X25519_PUB,    0x1012D
+.equ BUILTIN_CRYPTO_X25519_SHARED, 0x1012E
+.equ BUILTIN_CRYPTO_ED25519_PUB,   0x1012F
+.equ BUILTIN_CRYPTO_ED25519_SIGN,  0x10130
+.equ BUILTIN_CRYPTO_ED25519_VERIFY,0x10131
+.equ BUILTIN_CRYPTO_P256_PUB,      0x10132
+.equ BUILTIN_CRYPTO_P256_SHARED,   0x10133
+.equ BUILTIN_GZIP_COMPRESS,        0x10134
+.equ BUILTIN_GZIP_DECOMPRESS,      0x10135
+.equ BUILTIN_GZIP_DEFLATE,         0x10136
+.equ BUILTIN_GZIP_INFLATE,         0x10137
+.equ BUILTIN_GZIP_CRC32,           0x10138
+.equ BUILTIN_NET_RESOLVE,          0x10139
+.equ BUILTIN_NET_RESOLVE6,         0x1013A
+.equ BUILTIN_NET_TCP_LISTEN6,      0x1013B
+.equ BUILTIN_NET_TCP_CONNECT6,     0x1013C
+.equ BUILTIN_NET_UDP_BIND6,        0x1013D
+.equ BUILTIN_NET_UDP_SENDTO6,      0x1013E
+.equ BUILTIN_NET_UDP_RECV6,        0x1013F
+.equ BUILTIN_TLS_CONNECT,          0x10140
+.equ BUILTIN_TLS_CONNECT_VER,      0x10141
+.equ BUILTIN_TLS_LISTEN,           0x10142
+.equ BUILTIN_TLS_LISTEN_VER,       0x10143
+.equ BUILTIN_TLS_ACCEPT,           0x10144
+.equ BUILTIN_TLS_SEND,             0x10145
+.equ BUILTIN_TLS_SEND_BYTES,       0x10146
+.equ BUILTIN_TLS_RECV,             0x10147
+.equ BUILTIN_TLS_RECV_BYTES,       0x10148
+.equ BUILTIN_TLS_VERSION,          0x10149
+.equ BUILTIN_TLS_CLOSE,            0x1014A
+.equ BUILTIN_TLS_DTLS_CONNECT,     0x1014B
+.equ BUILTIN_TLS_DTLS_LISTEN,      0x1014C
+.equ BUILTIN_TLS_DTLS_ACCEPT,      0x1014D
+.equ BUILTIN_TLS_WRAP_FD,          0x1014E
+.equ BUILTIN_PROD_LAST,            0x1014E

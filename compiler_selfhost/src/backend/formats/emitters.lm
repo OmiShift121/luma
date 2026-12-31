@@ -2,11 +2,11 @@
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
-    isTargetWin,
+    isTargetWin, compilerLimit,
     MEM_CODE, MEM_RO,
     ST_CODE_LEN, ST_RO_LEN, ST_OUT_LEN, ST_TARGET, ST_COPY_DST,
     outPut16, outPut32, outPut32BE, outPut64, outPutStr, alignUp
-} from "./common.lm";
+} from "../../common/defs.lm";
 
 function zeroOut(out: u8[], n: i64) {
     for (let i: i64 = 0; i < n; i = i + 1) { out[i] = 0; }
@@ -17,7 +17,7 @@ function copyCodeAndRo(ir: i64[], mem: u8[], out: u8[]) {
     const cl = ir[ST_CODE_LEN()];
     const rl = ir[ST_RO_LEN()];
     for (let i: i64 = 0; i < cl; i = i + 1) { out[dstOff + i] = mem[MEM_CODE() + i]; }
-    for (let i: i64 = 0; i < rl; i = i + 1) { out[dstOff + cl + i] = mem[MEM_RO() + i]; }
+    for (let i: i64 = 0; i < rl; i = i + 1) { out[dstOff + cl + i] = mem[MEM_RO(ir) + i]; }
 }
 
 // --- ELF64 (Linux x86_64, ARM64, RISC-V 64) with RX text + RW zero-fill .bss ---
@@ -27,6 +27,7 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 176;                                                     // 64B ehdr + 2*56B phdrs
     const total = hdr + cl + rl;
+    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 62;     // EM_X86_64
@@ -63,7 +64,7 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     outPut64(out, 120 + 16, bssVA, 0);
     outPut64(out, 120 + 24, bssVA, 0);
     outPut64(out, 120 + 32, 0, 0);                                            // p_filesz = 0
-    outPut64(out, 120 + 40, 4096, 0);                                         // p_memsz = 4096
+    outPut64(out, 120 + 40, 16384, 0);                                        // p_memsz = 16384
     outPut64(out, 120 + 48, 4096, 0);
 
     ir[ST_COPY_DST()] = hdr;
@@ -78,6 +79,7 @@ function emitELF32(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 116;                                                     // 52B ehdr + 2*32B phdrs
     const total = hdr + cl + rl;
+    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 3;      // EM_386
@@ -212,6 +214,7 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
     const leSize = 16 + csLen;
     const leVmSz = alignUp(leSize, pageSz);
     const totalFile = textSize + leSize;
+    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "Mach-O output"); return; }
     zeroOut(out, totalFile);
 
     // mach_header_64 (32 bytes at 0x00)
@@ -249,10 +252,11 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
     p = p + 152;
 
     // 3. LC_SEGMENT_64 __DATA zero-fill RW segment (72B)
+    const dataSz: i64 = 16384;
     outPut32(out, p + 0, 0x19); outPut32(out, p + 4, 72);
     outPutStr(out, p + 8, "__DATA");
     outPut64(out, p + 24, textSize, 1);                                       // vmaddr = 0x100000000 + textSize
-    outPut64(out, p + 32, pageSz, 0);
+    outPut64(out, p + 32, dataSz, 0);
     outPut64(out, p + 40, 0, 0);
     outPut64(out, p + 48, 0, 0);
     outPut32(out, p + 56, 3); outPut32(out, p + 60, 3);                       // RW
@@ -261,7 +265,7 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
     // 4. LC_SEGMENT_64 __LINKEDIT (72B)
     outPut32(out, p + 0, 0x19); outPut32(out, p + 4, 72);
     outPutStr(out, p + 8, "__LINKEDIT");
-    outPut64(out, p + 24, textSize + pageSz, 1);                              // vmaddr after __DATA
+    outPut64(out, p + 24, textSize + dataSz, 1);                              // vmaddr after __DATA
     outPut64(out, p + 32, leVmSz, 0);
     outPut64(out, p + 40, textSize, 0);                                       // fileoff = textSize
     outPut64(out, p + 48, leSize, 0);                                         // filesize = leSize
@@ -368,6 +372,7 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     const idataRva = 4096 + alignUp(textVSize, 4096);
     const idataRawOff = 512 + textRaw;
     const totalFile = idataRawOff + 512;
+    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "PE output"); return; }
     zeroOut(out, totalFile);
 
     // DOS + PE signature
@@ -470,7 +475,8 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     outPutStr(out, id + 0xF2,  "CreateFileA");     // +0xF0 (14B -> 0xFE -> 0x100)
     outPutStr(out, id + 0x102, "ReadFile");        // +0x100 (11B -> 0x10B -> 0x110)
     outPutStr(out, id + 0x112, "CloseHandle");     // +0x110 (14B -> 0x11E -> 0x120)
-    outPutStr(out, id + 0x122, "GetCommandLineA"); // +0x120 (18B -> 0x132 -> 0x134)
+    if (tgt == TGT_WIN_X64()) { outPutStr(out, id + 0x122, "GetLastError"); }
+    else { outPutStr(out, id + 0x122, "GetCommandLineA"); }
 
     let ts: i64 = 4;
     if (is64) { ts = 8; }
@@ -497,6 +503,7 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
 
 // --- 512-byte Flat MBR Boot Sector ---
 function emitMBR(ir: i64[], mem: u8[], out: u8[]) {
+    if (ir[ST_CODE_LEN()] + ir[ST_RO_LEN()] > 510) { compilerLimit(ir, "boot sector"); return; }
     zeroOut(out, 512);
     ir[ST_COPY_DST()] = 0;
     copyCodeAndRo(ir, mem, out);

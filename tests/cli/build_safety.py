@@ -61,24 +61,23 @@ def check_new(compiler, root, failures):
 
 
 def check_module_sizes(compiler, root):
-    # Each file fits, but the formatter's final newline fills the shared
-    # source buffer before the imported module's terminator.
-    limit = 2 * 1024 * 1024
+    # Verify >8 MiB multi-module sources compile and format cleanly under the unlocked 256 MiB source arena.
+    chunk = 8 * 1024 * 1024
     header = b'import { answer } from "./helper.lm";\nprintln(answer());\n//'
     module = b'export function answer(): i64 { return 42; }\n'
     main = root / "main.lm"
     helper = root / "helper.lm"
-    main.write_bytes(header + b"x" * (limit - len(header) - len(module) - 2))
+    main.write_bytes(header + b"x" * (chunk - len(header) - len(module) - 2))
     helper.write_bytes(module)
     for command in ("check", "fmt", "check"):
         subprocess.run([compiler, command, main.name], cwd=root, check=True,
                        stdout=subprocess.DEVNULL, timeout=15)
     assert main.read_bytes().endswith(b"\n")
     assert helper.read_bytes() == module
-    helper.write_bytes(module + b"//" + b"x" * (limit - len(module) - 2))
+    helper.write_bytes(module + b"//" + b"x" * (chunk - len(module) - 2))
     result = subprocess.run([compiler, "check", main.name], cwd=root,
                             capture_output=True, timeout=15)
-    assert result.returncode == 1
+    assert result.returncode == 0
 
 
 def run(luma):

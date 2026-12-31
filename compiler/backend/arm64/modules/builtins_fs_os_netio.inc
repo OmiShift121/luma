@@ -13,6 +13,29 @@
     mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
     jmp .Lae_ret
+.Lac_vec_zeroed:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr # x0 = len
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0x9A80B3E0; call a64_emit32    # csel x0, xzr, x0, lt (clamp < 0 to 0)
+    call a64_push_x0                        # save len on stack
+    mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var
+    mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
+    mov edi, 1; call a64_pop                # x1 = len
+    mov edi, 1; call a64_emit_cbz_ph; mov r13, rax # cbz x1, done
+    mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
+    mov edi, 0xF9000401; call a64_emit32    # str x1, [x0, #8] (sets len AND signals zero-fill if vcache hit)
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call ty_vec_elem
+    mov r14d, eax
+    mov edi, r14d; call ty_agg_size
+    test eax, eax
+    jnz 1f
+    mov edi, r14d; call ty_elem_stride
+1:  mov esi, eax
+    mov edi, 2; call a64_mov_imm64          # x2 = elem_size
+    mov edi, HELPER_VEC_GROW; xor esi, esi; call a64_emit_bl_helper
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
+    jmp .Lae_ret
 .Lac_os_arg:
     mov r14d, HELPER_OS_ARG;       jmp .Lac_fo_1arg_sret
 .Lac_os_arg_str:
@@ -725,7 +748,7 @@
     cmp edx, TY_ARRAY_BASE; jae 9f
     mov edx, dword ptr [rax + NODE_OFF_SYM]
     cmp edx, A64_MAX_VARS; jae 9f
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rdx * 4]
     cmp eax, 1; jl 9f
     cmp eax, 31; jge 9f

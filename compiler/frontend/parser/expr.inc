@@ -233,9 +233,48 @@ parse_unary:
     je .Lpu_op
     cmp eax, TOK_TILDE
     je .Lpu_op
-    pop r12
+    cmp eax, TOK_IDENT
+    jne 2f
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_await]
+    call slice_eq_cstr
+    test eax, eax
+    jz 2f
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_IDENT;    je .Lpu_await
+    cmp eax, TOK_LPAREN;   je .Lpu_await
+    cmp eax, TOK_INT;      je .Lpu_await
+    cmp eax, TOK_FLOAT;    je .Lpu_await
+    cmp eax, TOK_STRING;   je .Lpu_await
+    cmp eax, TOK_TPL_STR;  je .Lpu_await
+    cmp eax, TOK_TPL_HEAD; je .Lpu_await
+    cmp eax, TOK_TRUE;     je .Lpu_await
+    cmp eax, TOK_FALSE;    je .Lpu_await
+    cmp eax, TOK_BANG;     je .Lpu_await
+    cmp eax, TOK_TILDE;    je .Lpu_await
+    cmp eax, TOK_LBRACKET; je .Lpu_await
+2:  pop r12
     pop rbx
     jmp parse_primary
+.Lpu_await:
+    call advance
+    mov rbx, rax
+    call parse_unary
+    cmp rax, -1
+    je .Lpu_ret
+    push rax
+    mov edi, NODE_AWAIT
+    mov esi, ebx
+    call node_alloc
+    pop rcx
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    jmp .Lpu_ret
 .Lpu_op:
     mov r12d, eax
     call advance
@@ -494,7 +533,57 @@ parse_primary:
     mov dword ptr [rdx + NODE_OFF_SYM], -1
     jmp .Lpp_ret
 
+.Lpp_match:
+    call parse_match_expr
+    jmp .Lpp_postfix
+
 .Lpp_ident:
+    # Contextual keyword `match`: `match (expr) { ... }` or `match expr { ... }`
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_match]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lpp_ident_plain
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_LPAREN
+    je .Lpp_chk_match_paren
+    cmp eax, TOK_IDENT;    je .Lpp_match
+    cmp eax, TOK_INT;      je .Lpp_match
+    cmp eax, TOK_FLOAT;    je .Lpp_match
+    cmp eax, TOK_STRING;   je .Lpp_match
+    cmp eax, TOK_TRUE;     je .Lpp_match
+    cmp eax, TOK_FALSE;    je .Lpp_match
+    cmp eax, TOK_MINUS;    je .Lpp_match
+    cmp eax, TOK_LBRACKET; je .Lpp_match
+    jmp .Lpp_ident_plain
+.Lpp_chk_match_paren:
+    mov rbx, 1
+    mov r12d, 0
+1:  mov edi, ebx
+    call peek_kind_n
+    cmp eax, TOK_EOF
+    je .Lpp_ident_plain
+    cmp eax, TOK_LPAREN
+    jne 2f
+    inc r12d
+    jmp 3f
+2:  cmp eax, TOK_RPAREN
+    jne 3f
+    dec r12d
+    jz 4f
+3:  inc rbx
+    jmp 1b
+4:  inc rbx
+    mov edi, ebx
+    call peek_kind_n
+    cmp eax, TOK_LBRACE
+    je .Lpp_match
+.Lpp_ident_plain:
     call advance
     mov rbx, rax            # ident tok idx
     call peek_kind
@@ -790,9 +879,38 @@ parse_primary:
     mov edi, TOK_IDENT
     lea rsi, [rip + .Lerr_exp_ident]
     call expect
+    mov r15d, eax           # save method name tok
     mov edi, TOK_LPAREN
     lea rsi, [rip + .Lerr_exp_lparen]
     call expect
+    cmp r14d, TY_SB
+    je .Lpp_vec_new_plain
+    cmp r15d, -1
+    je .Lpp_vec_new_plain
+    mov rax, r15
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_zeroed]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lpp_vec_new_plain
+    call parse_expr
+    mov r15, rax            # length expr
+    mov edi, TOK_RPAREN
+    lea rsi, [rip + .Lerr_exp_rparen]
+    call expect
+    mov edi, NODE_CALL
+    mov esi, ebx
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15
+    mov qword ptr [rdx + NODE_OFF_B], 0
+    mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_ZEROED
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    jmp .Lpp_postfix
+.Lpp_vec_new_plain:
     mov edi, TOK_RPAREN
     lea rsi, [rip + .Lerr_exp_rparen]
     call expect

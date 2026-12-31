@@ -109,9 +109,13 @@ def main():
     compiler = Path(sys.argv[1]).resolve()
     invalid = SOURCE.parents[1] / "diagnostics/sync_lifetime_fail.lm"
     check = subprocess.run([compiler, "check", invalid], text=True, capture_output=True, timeout=10)
-    assert check.returncode == 1 and check.stderr.count("error[E0204]") == 3, check
-    for location in ("8:21", "15:20", "22:36"):
-        assert f"sync_lifetime_fail.lm:{location}" in check.stderr, check.stderr
+    locations = [("8:21", 4), ("15:20", 12), ("22:36", 19), ("35:28", 28),
+                 ("49:20", 39), ("66:20", 53), ("67:21", 54)]
+    errors = check.stderr.split("error[E0204]")[1:]
+    assert check.returncode == 1 and len(errors) == len(locations), check
+    for error, (use, owner) in zip(errors, locations):
+        assert f"sync_lifetime_fail.lm:{use}" in error, error
+        assert f"sync_lifetime_fail.lm:{owner}:11" in error, error
     with tempfile.TemporaryDirectory() as tmp:
         for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
             if runner and not shutil.which(runner[0]):

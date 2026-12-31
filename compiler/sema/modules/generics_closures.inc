@@ -128,6 +128,7 @@ sema_clone_ast:
     cmp eax, NODE_STRUCT_LIT;   je .Lsca_list_a
     cmp eax, NODE_ENUM_VAL;     je .Lsca_list_a
     cmp eax, NODE_SWITCH;       je .Lsca_sw
+    cmp eax, NODE_MATCH;        je .Lsca_sw
     cmp eax, NODE_CASE;         je .Lsca_case
     cmp eax, NODE_IF;           je .Lsca_abc
     cmp eax, NODE_FOR_RANGE;    je .Lsca_abc
@@ -151,6 +152,7 @@ sema_clone_ast:
     cmp eax, NODE_RES_OK;       je .Lsca_a
     cmp eax, NODE_RES_ERR;      je .Lsca_a
     cmp eax, NODE_TRY_OP;       je .Lsca_a
+    cmp eax, NODE_AWAIT;        je .Lsca_a
     jmp .Lsca_done
 
 .Lsca_fn:
@@ -343,6 +345,55 @@ sema_call_gfn:
     jmp 6b
 
 .Lscg_have_targs:
+    # 1b. Enforce generic trait bounds `<T: Trait1 + Trait2>`
+    mov eax, dword ptr [r12 + 0]            # template NODE_FN idx
+    xor rbx, rbx
+.Lscg_bfind:
+    cmp rbx, qword ptr [rip + g_gfn_bound_cnt]
+    jae .Lscg_bcheck_done
+    imul rcx, rbx, 40
+    lea r8, [rip + g_gfn_bounds]; add r8, rcx
+    cmp dword ptr [r8 + 0], eax
+    jne .Lscg_bnext
+    # Found bounds entry in r8! Check each type param k = 0..r14d-1
+    xor ecx, ecx
+.Lscg_bparam:
+    cmp ecx, r14d; jae .Lscg_bcheck_done
+    mov r9, qword ptr [r8 + 8 + rcx * 8]    # trait bitmask for param k
+    test r9, r9; jz .Lscg_bp_next
+    mov r10d, dword ptr [rsp + rcx * 4]     # concrete type_id for param k
+    xor r11d, r11d                          # trait_id 0..63
+.Lscg_bbit:
+    test r9, r9; jz .Lscg_bp_next
+    test r9, 1; jz .Lscg_bbit_sh
+    cmp r10d, 256; jae .Lscg_bfail
+    mov rax, r11; shl rax, 8; add rax, r10
+    lea rdx, [rip + g_trait_impls]
+    cmp byte ptr [rdx + rax], 0
+    jne .Lscg_bbit_sh
+.Lscg_bfail:
+    push rcx; push r8; push r9; push r10; push r11
+    mov edi, dword ptr [r13 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_tbound_code]
+    lea rdx, [rip + .Le_tbound_title]
+    lea rcx, [rip + .Le_tbound_cause]
+    lea r8, [rip + .Le_tbound_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+    pop r11; pop r10; pop r9; pop r8; pop rcx
+.Lscg_bbit_sh:
+    shr r9, 1
+    inc r11d
+    jmp .Lscg_bbit
+.Lscg_bp_next:
+    inc ecx
+    jmp .Lscg_bparam
+.Lscg_bnext:
+    inc rbx
+    jmp .Lscg_bfind
+.Lscg_bcheck_done:
     # 2. Check monomorphization cache s_gfn_insts
     mov r15d, dword ptr [rsp + 16]          # gfn_idx
     xor ebx, ebx
@@ -449,7 +500,7 @@ sema_call_gfn:
     jmp 8b
 9:  # Record cache entry in s_gfn_insts
     mov rcx, qword ptr [rip + s_gfn_inst_cnt]
-    cmp rcx, 128; jae 91f
+    cmp rcx, 8192; jae 91f
     inc qword ptr [rip + s_gfn_inst_cnt]
     imul rcx, rcx, 24
     lea r8, [rip + s_gfn_insts]
@@ -575,7 +626,7 @@ sema_find_struct_method:
     mov r15, qword ptr [rax + NODE_OFF_A]   # current NODE_PARAM idx
 .Lse_pt_loop:
     cmp r13, -1
-    je .Lse_cu_ret
+    je .Lse_check_borrows
     cmp r15, -1
     je .Lse_cu_ret
     mov rax, r15
@@ -630,7 +681,11 @@ sema_find_struct_method:
     add rax, qword ptr [rip + g_vars]
     test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT
     jz .Lse_pt_mut_err_pop
-    pop rax
+    movzx ecx, byte ptr [rax + VAR_OFF_TYPE]
+    cmp ecx, TY_VEC_BASE; jbe 2f
+    cmp ecx, TY_MAP; jae 2f
+    inc dword ptr [rax + VAR_OFF_VEC_BORROWS]
+2:  pop rax
     jmp .Lse_pt_next
 .Lse_pt_mut_err_pop:
     pop rax
@@ -666,9 +721,55 @@ sema_find_struct_method:
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lse_pt_loop
 
+.Lse_check_borrows:
+    # A slice captures the current data pointer and length. A mutable Vec
+    # argument in this call or a later argument expression can change both.
+    test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
+    jz .Lse_cu_ret
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov r15d, dword ptr [rbx + FN_OFF_NODE]
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    mov r15, qword ptr [r15 + NODE_OFF_A]
+.Lse_borrow_pair:
+    cmp r13, -1; je .Lse_cu_ret
+    cmp r15, -1; je .Lse_cu_ret
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [r15 + NODE_OFF_TYPE]
+    cmp ecx, TY_SLICE_BASE; jb .Lse_borrow_next
+    cmp ecx, TY_ARRAY_BASE; jae .Lse_borrow_next
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lse_borrow_next
+    movzx ecx, byte ptr [r13 + NODE_OFF_TYPE]
+    cmp ecx, TY_VEC_BASE; jbe .Lse_borrow_next
+    cmp ecx, TY_MAP; jae .Lse_borrow_next
+    mov rdi, r13
+    call sema_var_ref
+    test rax, rax; jz .Lse_borrow_next
+    mov ecx, dword ptr [rax + VAR_OFF_VEC_BORROWS]
+    cmp ecx, dword ptr [r13 + NODE_OFF_D]; je .Lse_borrow_next
+    mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]
+    inc r9
+    mov edi, dword ptr [r13 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_borrow_code]
+    lea rdx, [rip + .Le_borrow_title]
+    lea rcx, [rip + .Le_borrow_cause]
+    lea r8, [rip + .Le_borrow_help]
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+.Lse_borrow_next:
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    jmp .Lse_borrow_pair
+
 .Lse_cu_ret:
     mov eax, dword ptr [rbx + FN_OFF_RET_TYPE]
+    test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_ASYNC
+    jz 10f
+    or eax, TY_FUTURE_FLAG
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    jmp .Lse_ret
+10: mov dword ptr [r12 + NODE_OFF_TYPE], eax
     test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Lse_ret
     push rax
@@ -760,9 +861,27 @@ sema_find_struct_method:
     lea rcx, [rip + g_structs]
     mov ebx, dword ptr [rcx + rax + STRUCT_OFF_FSTART]
     mov edx, dword ptr [rcx + rax + STRUCT_OFF_FCOUNT]
-    push rdx                                    # [rsp+8] = fcount
-    push rbx                                    # [rsp+0] = fstart
-    xor r14d, r14d                              # seen_mask
+    xor r14d, r14d                              # seen_mask (if fcount <= 64) or ptr to stack byte-array
+    xor eax, eax                                # alloc_bytes = 0
+    cmp edx, 64
+    jbe .Lse_sl_init_ok
+    lea eax, [edx + 15]
+    and eax, -16
+    sub rsp, rax
+    mov r14, rsp
+    push rax
+    push rbx
+    push rdx
+    mov rdi, r14
+    mov esi, edx
+    call mem_zero
+    pop rdx
+    pop rbx
+    pop rax
+.Lse_sl_init_ok:
+    push rax                                    # [rsp+16] = alloc_bytes (0 if bitmask)
+    push rdx                                    # [rsp+8]  = fcount
+    push rbx                                    # [rsp+0]  = fstart
     mov r15, qword ptr [r12 + NODE_OFF_A]       # NODE_FIELD_INIT cursor
 .Lse_sl_loop:
     cmp r15, -1
@@ -805,8 +924,15 @@ sema_find_struct_method:
 .Lse_sl_found:
     mov ecx, eax
     sub ecx, dword ptr [rsp + 0]                # fidx = sf_idx - fstart
+    cmp qword ptr [rsp + 16], 0
+    jne .Lse_sl_chk_big
     bt r14, rcx
     jnc 1f
+    jmp .Lse_sl_dup_rep
+.Lse_sl_chk_big:
+    cmp byte ptr [r14 + rcx], 0
+    je 11f
+.Lse_sl_dup_rep:
     push rax
     mov edi, dword ptr [rbx + NODE_OFF_TOK]
     lea rsi, [rip + .Le_dup_code]
@@ -818,8 +944,12 @@ sema_find_struct_method:
     call diag_report_tok
     add rsp, 8
     pop rax
+    cmp qword ptr [rsp + 16], 0
+    jne 11f
 1:  bts r14, rcx
-    shl rax, SFIELD_SHIFT
+    jmp 12f
+11: mov byte ptr [r14 + rcx], 1
+12: shl rax, SFIELD_SHIFT
     lea rdx, [rip + g_sfields]
     add rax, rdx
     mov ecx, dword ptr [rax + SFIELD_OFF_OFFSET]
@@ -845,6 +975,9 @@ sema_find_struct_method:
 .Lse_sl_done:
     pop rbx                                     # drop fstart
     pop rcx                                     # fcount
+    pop r8                                      # alloc_bytes
+    test r8, r8
+    jnz .Lse_sl_done_big
     mov rax, -1
     cmp ecx, 64
     jae 2f
@@ -855,6 +988,22 @@ sema_find_struct_method:
     and rdx, rax
     cmp rdx, rax
     je .Lse_sl_alloc
+    jmp .Lse_sl_miss_err
+.Lse_sl_done_big:
+    xor edx, edx
+    mov eax, 1
+3:  cmp edx, ecx
+    jae 4f
+    cmp byte ptr [r14 + rdx], 0
+    jne 31f
+    xor eax, eax
+    jmp 4f
+31: inc edx
+    jmp 3b
+4:  add rsp, r8
+    test eax, eax
+    jnz .Lse_sl_alloc
+.Lse_sl_miss_err:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_ty_code]
     lea rdx, [rip + .Le_sf_miss_title]
@@ -1967,7 +2116,7 @@ sema_infer_match:
 
 # sema_make_fn_thunk(edi=orig_fn_idx, esi=ref_tok) -> eax (thunk_fn_idx or -1)
 sema_make_fn_thunk:
-    cmp edi, 1024
+    cmp edi, 65536
     jb 1f
     mov eax, -1
     ret
@@ -2138,7 +2287,11 @@ sema_make_fn_thunk:
     lea rdx, [rip + s_fn_thunks]
     lea eax, [ebx + 1]
     mov dword ptr [rdx + rcx * 4], eax
-    mov eax, ebx
+    lea rdx, [rcx + 1]
+    cmp rdx, qword ptr [rip + s_fn_thunks_dirty]
+    jbe 61f
+    mov qword ptr [rip + s_fn_thunks_dirty], rdx
+61: mov eax, ebx
     add rsp, 40
     pop r15; pop r14; pop r13; pop r12; pop rbx
     leave
@@ -2335,6 +2488,7 @@ sema_scan_captures:
     cmp eax, NODE_FOR;          je .Lscap_for
     cmp eax, NODE_TRY;          je .Lscap_try
     cmp eax, NODE_SWITCH;       je .Lscap_switch
+    cmp eax, NODE_MATCH;        je .Lscap_switch
     cmp eax, NODE_CASE;         je .Lscap_case
     cmp eax, NODE_CLOSURE;      je .Lscap_closure
     cmp eax, NODE_CALL;         je .Lscap_call
@@ -2358,6 +2512,7 @@ sema_scan_captures:
     cmp eax, NODE_RES_OK;       je .Lscap_a
     cmp eax, NODE_RES_ERR;      je .Lscap_a
     cmp eax, NODE_TRY_OP;       je .Lscap_a
+    cmp eax, NODE_AWAIT;        je .Lscap_a
     jmp .Lscap_ret
 
 .Lscap_tok:

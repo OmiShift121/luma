@@ -1,4 +1,46 @@
 # compiler/backend/arm64/modules/driver_fn.inc — arm64_codegen driver & function emitter
+a64_ensure_bufs:
+    cmp qword ptr [rip + a64_var_off], 0
+    jne 1f
+    mov rdi, (A64_MAX_VARS * 4) * 6 + (A64_MAX_VARS * 2) + (A64_MAX_JUMPS * 4) * 4 + (A64_MAX_TRAPS * 24) + (8192 * 8) + ((FN_BUF_CAP / FN_SIZE) * 5)
+    call sys_mmap_anon
+    mov qword ptr [rip + a64_var_off], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_loc], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_weight], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_first], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_last], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_klen_off], rax
+    add rax, A64_MAX_VARS * 4
+    mov qword ptr [rip + a64_var_flags], rax
+    add rax, A64_MAX_VARS
+    mov qword ptr [rip + a64_var_tried], rax
+    add rax, A64_MAX_VARS
+    mov qword ptr [rip + a64_brk_offs], rax
+    add rax, A64_MAX_JUMPS * 4
+    mov qword ptr [rip + a64_brk_depths], rax
+    add rax, A64_MAX_JUMPS * 4
+    mov qword ptr [rip + a64_cnt_offs], rax
+    add rax, A64_MAX_JUMPS * 4
+    mov qword ptr [rip + a64_cnt_depths], rax
+    add rax, A64_MAX_JUMPS * 4
+    mov qword ptr [rip + a64_trap_tab], rax
+    add rax, A64_MAX_TRAPS * 16
+    mov qword ptr [rip + a64_trap_reg], rax
+    add rax, A64_MAX_TRAPS * 4
+    mov qword ptr [rip + a64_trap_clen], rax
+    add rax, A64_MAX_TRAPS * 4
+    mov qword ptr [rip + a64_time_cold_tab], rax
+    add rax, 8192 * 8
+    mov qword ptr [rip + a64_dce_stack], rax
+    add rax, (FN_BUF_CAP / FN_SIZE) * 4
+    mov qword ptr [rip + a64_fn_reach], rax
+1:  ret
+
 # --- Top-Level Entrypoint: arm64_codegen() -> rax (0 ok, -1 err) ---
 .global arm64_codegen
 arm64_codegen:
@@ -10,6 +52,7 @@ arm64_codegen:
     push r14
     push r15
 
+    call a64_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -26,9 +69,16 @@ arm64_codegen:
     mov qword ptr [rip + a64_trap_cnt], 0
     mov qword ptr [rip + a64_time_cold_cnt], 0
     mov qword ptr [rip + a64_f64_cnt], 0
+    mov rsi, qword ptr [rip + g_mod_count]
+    cmp rsi, MOD_MAX
+    jbe 10f
+    mov esi, MOD_MAX
+10: shl esi, 2
+    test esi, esi
+    jz 11f
     lea rdi, [rip + a64_mod_trap]
-    mov esi, MOD_MAX * 4
     call mem_zero
+11:
 
     mov rax, qword ptr [rip + g_test_fn_idx]
     cmp rax, -1
@@ -161,7 +211,7 @@ arm64_codegen:
 .La64_fn_loop:
     cmp r12, qword ptr [rip + g_fn_count]
     jae .La64_helpers
-    lea rcx, [rip + a64_fn_reach]
+    mov rcx, qword ptr [rip + a64_fn_reach]
     cmp byte ptr [rcx + r12], 0
     je .La64_fn_next
     mov rax, r12
@@ -241,6 +291,55 @@ arm64_codegen:
     jmp .La64_p_next
 
 .La64_p_rodata:
+    mov eax, dword ptr [r14 + rcx]
+    and eax, 0x9F000000
+    cmp eax, 0x90000000
+    jne .La64_p_rodata_adr
+    # Patch `adrp xd, page_delta; add xd, xd, #lo12` (±4 GiB range!)
+    xor r9d, r9d                            # Windows/UEFI PE32+: .text RVA 0x1000 (0 mod 4 KiB)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    jne 1f
+    mov r9d, 0x280
+    cmp qword ptr [rip + g_bss_size], 0
+    je 2f
+    mov r9d, 0x2C0
+    jmp 2f
+1:  cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 11f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 2f
+11: mov r9d, 120
+    cmp qword ptr [rip + g_bss_size], 0
+    je 2f
+    mov r9d, 176
+2:  lea rax, [r15 + r8]                     # code_len + ro_off
+    add rax, r9                             # target_off = code_off + code_len + ro_off
+    mov r10, rax
+    and r10d, 0xFFF                         # page_lo12
+    shr rax, 12
+    lea r11, [rcx + r9]                     # pc_off = code_off + insn_off
+    shr r11, 12
+    sub rax, r11                            # page_delta
+    mov edi, eax
+    and edi, 3
+    shl edi, 29                             # immlo
+    mov esi, eax
+    sar esi, 2
+    and esi, 0x7FFFF
+    shl esi, 5                              # immhi
+    or edi, esi
+    lea r11, [r14 + rcx]
+    mov eax, dword ptr [r11]
+    and eax, 0x9F00001F                     # preserve adrp op + rd
+    or eax, edi
+    mov dword ptr [r11], eax
+    shl r10d, 10                            # imm12 << 10
+    mov eax, dword ptr [r11 + 4]
+    and eax, 0xFFC003FF                     # preserve add xd, xd, #...
+    or eax, r10d
+    mov dword ptr [r11 + 4], eax
+    jmp .La64_p_next
+.La64_p_rodata_adr:
     # Patch `adr xd, delta` where delta = (code_len + ro_off) - insn_off
     lea rax, [r15 + r8]
     sub rax, rcx                            # delta
@@ -366,7 +465,7 @@ a64_emit_epilogue:
     jz 2f
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
     jmp 1b
-2:  call a64_rewind_loop_strings
+2:  call a64_rewind_plain_strings
     pop rbx
 .Laepi_no_scope:
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
@@ -478,8 +577,8 @@ a64_compute_reach:
 
     # Zero reach table
     mov rcx, qword ptr [rip + g_fn_count]
-    cmp rcx, 2048; jbe 1f; mov ecx, 2048
-1:  lea r8, [rip + a64_fn_reach]
+    cmp rcx, FN_BUF_CAP / FN_SIZE; jbe 1f; mov ecx, FN_BUF_CAP / FN_SIZE
+1:  mov r8, qword ptr [rip + a64_fn_reach]
     xor eax, eax
 2:  cmp rax, rcx; jae 3f
     mov byte ptr [r8 + rax], 0
@@ -489,7 +588,7 @@ a64_compute_reach:
     # Seed main_idx
     cmp rdi, rcx; jae 4f
     mov byte ptr [r8 + rdi], 1
-    lea r9, [rip + a64_dce_stack]
+    mov r9, qword ptr [rip + a64_dce_stack]
     mov dword ptr [r9], edi
     mov r14d, 1
 4:  # Also seed any @test function
@@ -500,7 +599,7 @@ a64_compute_reach:
     jz 6f
     cmp byte ptr [r8 + rbx], 0; jne 6f
     mov byte ptr [r8 + rbx], 1
-    lea r9, [rip + a64_dce_stack]
+    mov r9, qword ptr [rip + a64_dce_stack]
     mov dword ptr [r9 + r14 * 4], ebx
     inc r14
 6:  inc rbx; jmp 5b
@@ -508,7 +607,7 @@ a64_compute_reach:
 7:  # Worklist loop
     test r14, r14; jz 9f
     dec r14
-    lea r9, [rip + a64_dce_stack]
+    mov r9, qword ptr [rip + a64_dce_stack]
     mov ebx, dword ptr [r9 + r14 * 4]       # fn_idx
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
@@ -527,11 +626,11 @@ a64_compute_reach:
 # a64_dce_mark(edi=fn_idx): mark fn reachable & push onto worklist (uses r14 as stack count)
 a64_dce_mark:
     cmp rdi, qword ptr [rip + g_fn_count]; jae 1f
-    cmp rdi, 2048; jae 1f
-    lea r8, [rip + a64_fn_reach]
+    cmp rdi, FN_BUF_CAP / FN_SIZE; jae 1f
+    mov r8, qword ptr [rip + a64_fn_reach]
     cmp byte ptr [r8 + rdi], 0; jne 1f
     mov byte ptr [r8 + rdi], 1
-    lea r9, [rip + a64_dce_stack]
+    mov r9, qword ptr [rip + a64_dce_stack]
     mov dword ptr [r9 + r14 * 4], edi
     inc r14
 1:  ret
@@ -577,6 +676,7 @@ a64_dce_walk:
     cmp ebx, NODE_RES_OK; je .Ladw_a
     cmp ebx, NODE_RES_ERR; je .Ladw_a
     cmp ebx, NODE_TRY_OP; je .Ladw_a
+    cmp ebx, NODE_AWAIT; je .Ladw_a
     cmp ebx, NODE_ASSIGN; je .Ladw_a
     cmp ebx, NODE_LET; je .Ladw_a
 
@@ -600,6 +700,7 @@ a64_dce_walk:
     cmp ebx, NODE_IF; je .Ladw_abc
     cmp ebx, NODE_FOR_RANGE; je .Ladw_abc
     cmp ebx, NODE_SWITCH; je .Ladw_abc
+    cmp ebx, NODE_MATCH;  je .Ladw_abc
     cmp ebx, NODE_CASE; je .Ladw_abc
 
     # Four-child A + B + C + D (NODE_FOR: init, cond, step, body)
@@ -793,6 +894,8 @@ a64_emit_fn:
     mov qword ptr [rip + a64_tre_tail_stmt], -1
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_EXTERN
     jnz .Laf_tre_skip
+    cmp qword ptr [rip + a64_has_spill_params], 0
+    jne .Laf_tre_skip
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
     jne .Laf_tre_skip
     mov rax, qword ptr [rip + g_code_len]
@@ -812,14 +915,15 @@ a64_emit_fn:
     call a64_emit32
     mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
 1:
-    # Store incoming AAPCS64 params (x0..x6 for int/ptr/sret, d0..d6 for f64) into local regs/slots
+    # Store incoming AAPCS64 params (x0..x6 for int/ptr/sret, d0..d6 for f64, overflow at [x29, #16+sidx*8])
     mov eax, dword ptr [r12 + FN_OFF_NODE]
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
     mov r13, rax                            # NODE_FN ptr
     mov r14, qword ptr [r13 + NODE_OFF_A]   # param node idx
-    xor ebx, ebx                            # xidx = 0..6
-    xor r15d, r15d                          # fidx = 0..6
+    xor ebx, ebx                            # xidx
+    xor r15d, r15d                          # fidx
+    push 0                                  # [rsp + 0] = spill slot index (sidx)
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Laf_ploop
     xor edi, edi
@@ -828,18 +932,28 @@ a64_emit_fn:
     mov ebx, 1
 .Laf_ploop:
     cmp r14, -1
-    je .Laf_body
+    je .Laf_p_done
     mov rax, r14
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
-    push rax
+    push rax                                # [rsp+0] = NODE_PARAM ptr, [rsp+8] = sidx
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_F64
     je .Laf_pf64
     cmp ebx, 7
-    jae .Laf_pnext
+    jae .Laf_pint_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, ebx
     call a64_store_var
+    jmp .Laf_pint_w1_done
+.Laf_pint_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_x8
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    mov esi, 8
+    call a64_store_var
+.Laf_pint_w1_done:
     inc ebx
     mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
@@ -847,23 +961,49 @@ a64_emit_fn:
     jb .Laf_pnext
     cmp ecx, TY_ARRAY_BASE
     jae .Laf_pnext
+    cmp ebx, 7
+    jae .Laf_pslice_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     inc edi
     mov esi, ebx
     call a64_store_var
+    jmp .Laf_pslice_done
+.Laf_pslice_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_x8
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    inc edi
+    mov esi, 8
+    call a64_store_var
+.Laf_pslice_done:
     inc ebx
     jmp .Laf_pnext
 .Laf_pf64:
     cmp r15d, 7
-    jae .Laf_pnext
+    jae .Laf_pf64_spill
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, r15d
     call a64_store_fvar
+    jmp .Laf_pf64_done
+.Laf_pf64_spill:
+    mov edi, dword ptr [rsp + 8]
+    inc qword ptr [rsp + 8]
+    call a64_load_spill_d7
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    mov esi, 7
+    call a64_store_fvar
+.Laf_pf64_done:
     inc r15d
 .Laf_pnext:
     pop rax
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Laf_ploop
+
+.Laf_p_done:
+    add rsp, 8                              # pop sidx
 
 .Laf_body:
     # Zero-initialize owned local Vec<T>/StringBuilder slots so early returns are safe
@@ -891,6 +1031,33 @@ a64_emit_fn:
 3:  inc ebx
     jmp 2b
 .Laf_zvec_done:
+    # Function-scope automatic string arena rewind for non-string-returning helpers
+    cmp qword ptr [rip + a64_has_frame], 0; je .Laf_no_fn_str
+    cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Laf_no_fn_str
+    cmp qword ptr [rip + a64_try_frame], 0; jne .Laf_no_fn_str
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 10f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; jne .Laf_no_fn_str
+10: mov rdi, qword ptr [rip + a64_cur_fn_idx]
+    mov rsi, qword ptr [rip + a64_cur_vmeta]
+    call cg_check_str_fn
+    test eax, eax; jz .Laf_no_fn_str
+    mov qword ptr [rip + a64_tre_eligible], 0
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91404108; call a64_emit32    # add x8, x8, #0x10000
+    mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8]
+    mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
+    mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
+    mov edi, 0xD288000A; call a64_emit32    # movz x10, #16384
+    mov edi, 0xA9012BE9; call a64_emit32    # stp x9, x10, [sp, #16]
+    mov rax, qword ptr [rip + a64_str_active]
+    imul rcx, rax, 20
+    lea rdx, [rip + a64_evac_stack]
+    mov dword ptr [rdx + rcx], 0
+    inc qword ptr [rip + a64_str_active]
+.Laf_no_fn_str:
     mov rdi, qword ptr [r13 + NODE_OFF_B]
     call a64_emit_block
 
@@ -901,6 +1068,7 @@ a64_emit_fn:
     jmp 2f
 1:  mov edi, 0xD2800000; call a64_emit32    # movz x0, #0
 2:  call a64_emit_epilogue
+    mov qword ptr [rip + a64_str_active], 0
     call a64_flush_traps
     call a64_flush_time_cold
 
@@ -916,11 +1084,13 @@ a64_emit_fn:
 # A jump to an enclosing catch could bypass the stack adjustment.
 # Only non-leaf functions save LR and keep locals out of caller registers.
 a64_mark_loop_strings:
+    push rbx
     push r14
     xor eax, eax
     cmp qword ptr [rip + a64_inl_depth], 0; jne .Lams_ret
     cmp qword ptr [rip + a64_try_frame], 0; jne .Lams_ret
     cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Lams_ret
+    cmp qword ptr [rip + a64_str_active], 16; jae .Lams_ret
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 1f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; jne .Lams_ret
@@ -930,22 +1100,55 @@ a64_mark_loop_strings:
     call cg_check_str_loop
     test eax, eax
     jz .Lams_ret
-    mov r14, qword ptr [rip + g_code_len]
+    mov ebx, eax                            # 1 = plain, 2 = evacuating
+    cmp ebx, 2
+    jne 2f
+    # Verify no evacuated var has its address taken (bit 0 of a64_var_flags)
+    mov rcx, qword ptr [rip + cg_lstr_evac_cnt]
+    lea r8, [rip + cg_lstr_evac_vars]
+    mov r9, qword ptr [rip + a64_var_flags]
+    xor edx, edx
+11: cmp rdx, rcx; jae 2f
+    mov eax, dword ptr [r8 + rdx * 4]
+    cmp eax, A64_MAX_VARS; jae .Lams_zero
+    test byte ptr [r9 + rax], 1; jnz .Lams_zero
+    inc edx; jmp 11b
+2:  mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
     mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     mov edi, 0x91404108; call a64_emit32    # add x8, x8, #0x10000
     mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8]
     mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
     mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
-    mov edi, 0xA90123E9; call a64_emit32    # stp x9, x8, [sp, #16]
-    inc qword ptr [rip + a64_str_active]
-    mov eax, 1
+    mov edi, 0xD288000A; call a64_emit32    # movz x10, #16384 (initial evac thresh)
+    mov edi, 0xA9012BE9; call a64_emit32    # stp x9, x10, [sp, #16]
+    mov rax, qword ptr [rip + a64_str_active]
+    imul rcx, rax, 20
+    lea rdx, [rip + a64_evac_stack]
+    add rdx, rcx
+    cmp ebx, 2
+    jne 3f
+    mov rax, qword ptr [rip + cg_lstr_evac_cnt]
+    mov dword ptr [rdx], eax
+    lea r8, [rip + cg_lstr_evac_vars]
+    mov eax, dword ptr [r8 + 0];  mov dword ptr [rdx + 4], eax
+    mov eax, dword ptr [r8 + 4];  mov dword ptr [rdx + 8], eax
+    mov eax, dword ptr [r8 + 8];  mov dword ptr [rdx + 12], eax
+    mov eax, dword ptr [r8 + 12]; mov dword ptr [rdx + 16], eax
+    jmp 4f
+3:  mov dword ptr [rdx], 0
+4:  inc qword ptr [rip + a64_str_active]
+    mov eax, ebx
 .Lams_ret:
     pop r14
+    pop rbx
     ret
+.Lams_zero:
+    xor eax, eax
+    jmp .Lams_ret
 
 # Reusing a string address also invalidates the frame's length cache.
-a64_rewind_loop_strings:
+a64_rewind_plain_strings:
     mov edi, HELPER_STR_SCOPE
     mov esi, HBIT2_STR_SCOPE
     call a64_emit_bl_helper2
@@ -958,6 +1161,61 @@ a64_rewind_loop_strings:
     mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
 1:  ret
 
+a64_rewind_loop_strings:
+    mov rax, qword ptr [rip + a64_str_active]
+    test rax, rax; jz a64_rewind_plain_strings
+    dec rax
+    imul rcx, rax, 20
+    lea rdx, [rip + a64_evac_stack]
+    add rdx, rcx
+    mov ecx, dword ptr [rdx]
+    test ecx, ecx
+    jz a64_rewind_plain_strings
+    # Evacuating rewind: spill cnt (1..4) outer TY_STR vars to [sp..sp+31], call HELPER_STR_EVAC, reload
+    push rbx
+    push r12
+    push r13
+    mov r12, rdx                            # &evac_entry
+    mov r13d, ecx                           # cnt (1..4)
+    mov edi, 0xD10083FF; call a64_emit32    # sub sp, sp, #32
+    xor ebx, ebx
+10: cmp ebx, r13d; jae 11f
+    mov edi, dword ptr [r12 + 4 + rbx * 4]
+    xor esi, esi
+    call a64_load_var                       # x0 = outer str var
+    mov edi, ebx; shl edi, 10; or edi, 0xF90003E0 # str x0, [sp, #(j*8)]
+    call a64_emit32
+    inc ebx; jmp 10b
+11: mov edi, 0x910003E0; call a64_emit32    # mov x0, sp (&ptrs)
+    mov edi, r13d; shl edi, 5; or edi, 0xD2800001 # movz x1, #cnt
+    call a64_emit32
+    mov edi, 0x910083E2; call a64_emit32    # add x2, sp, #32 (&mark)
+    bts qword ptr [rip + g_used_helpers2], STR_EVAC_BIT
+    or qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
+    mov edi, HELPER_STR_EVAC
+    xor esi, esi
+    call a64_emit_bl_helper2
+    xor ebx, ebx
+12: cmp ebx, r13d; jae 13f
+    mov edi, ebx; shl edi, 10; or edi, 0xF94003E0 # ldr x0, [sp, #(j*8)]
+    call a64_emit32
+    mov edi, dword ptr [r12 + 4 + rbx * 4]
+    xor esi, esi
+    call a64_store_var                      # outer str var = updated ptr
+    inc ebx; jmp 12b
+13: mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    mov edi, dword ptr [rip + a64_str_cache_off]
+    test edi, edi
+    jz 14f
+    shl edi, 10
+    or edi, 0xD10003A9                      # sub x9, x29, #cache_off
+    call a64_emit32
+    mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
+14: pop r13
+    pop r12
+    pop rbx
+    ret
+
 # a64_safe_str_set(r12=for_range node) -> sets a64_safe_str_var/a64_safe_idx_var if
 # this is `for (const i of 0..s.len())` with immutable i and immutable str s.
 # Safe because neither i nor s can change inside the loop, and 0 <= i < s.len() always.
@@ -966,6 +1224,7 @@ a64_safe_str_set:
     push r13
     mov qword ptr [rip + a64_safe_str_var], 0
     mov qword ptr [rip + a64_safe_idx_var], 0
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lasss_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lasss_no      # inclusive: i+1 can reach len
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz .Lasss_no # `let i` may be reassigned
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -994,7 +1253,7 @@ a64_safe_str_set:
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
     cmp edx, A64_MAX_VARS; jae .Lasss_no
     cmp byte ptr [r9 + rdx], 0; je .Lasss_no
-    lea r10, [rip + a64_var_loc]
+    mov r10, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [r10 + rdx * 4]
     cmp eax, 0; jl .Lasss_no
     cmp eax, 32; jge .Lasss_no

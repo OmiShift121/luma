@@ -1,0 +1,13 @@
+// expect-error: index out of bounds (index 5, length 5) at index_str_range_equal.lm:5:
+// expect-release: index out of bounds (index 5, length 5) in function 'matches'
+function matches(src: readonly u8[], off: i64, text: str): bool {
+    for (const i of 0..text.len()) {
+        if (src[off + i] != text[i]) { return false; }
+    }
+    return true;
+}
+
+function main() {
+    const data: u8[5] = [0, 65, 66, 67, 68];
+    println(matches(data, 1, "ABCDEFGH"));
+}

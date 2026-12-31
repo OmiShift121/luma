@@ -5,6 +5,7 @@ riscv32_codegen:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
 
+    call r32_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -40,9 +41,10 @@ riscv32_codegen:
     mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T1; xor r8d, r8d; call r32_s
     mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T2; mov r8d, 4;   call r32_s
 .Lr32_start_call:
-    # _start: jal ra, main; li a0, 0; li a7, 94; ecall
+    # _start: call main; li a0, 0; li a7, 94; ecall
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call r32_emit32
+    mov edi, 0x00000F97; call r32_emit32
+    mov edi, 0x000F80E7; call r32_emit32
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
     mov edi, 0x13; xor esi, esi; mov edx, R32_A7; xor ecx, ecx; mov r8d, 94;  call r32_i
@@ -91,6 +93,9 @@ riscv32_codegen:
     mov edi, ecx; call r32_patch_j; jmp .Lr32p_next
 .Lr32p_helper:
     lea rax, [rip + g_helper_offs]; mov rsi, qword ptr [rax + rdx * 8]
+    mov r8, qword ptr [rip + g_code_buf]
+    mov eax, dword ptr [r8 + rcx]; and eax, 0x7F
+    cmp eax, 0x17; je .Lr32p_auipc
     mov edi, ecx; call r32_patch_j; jmp .Lr32p_next
 .Lr32p_rodata:
     lea rsi, [r14 + rdx]; jmp .Lr32p_auipc
@@ -145,7 +150,7 @@ r32_mark_loop:
     mov rsi, qword ptr [rip + r32_cur_fn_idx]
     mov rdx, qword ptr [rip + r32_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
     RV32_ADDI R32_SP, R32_SP, -32
     RV32_LW R32_T1, R32_T0, 0
@@ -159,7 +164,9 @@ r32_mark_loop:
     RV32_SW R32_SP, R32_T0, 24
     mov qword ptr [rip + r32_scope_active], 1
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # --- Function Emitter ---
 r32_emit_epilogue:

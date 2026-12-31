@@ -15,13 +15,13 @@ g_proj_outpath: .space 512
 g_proj_link_count: .quad 0
 .global g_proj_link_args
 g_proj_link_args:  .space LINK_ARG_CAP * 8
-p_link_pool:    .space 4096
+p_link_pool:    .space 32768
 p_link_pool_len:.quad 0
 .global g_proj_desktops
 g_proj_desktops: .quad 0
 p_path_tmp:     .space 512
 .global p_toml_buf
-p_toml_buf:     .space 4096
+p_toml_buf:     .space 65536
 
 SEC_TEXT
 
@@ -296,7 +296,7 @@ project_load_manifest:
 
     lea rdi, [rip + g_manifest_path]
     lea rsi, [rip + p_toml_buf]
-    mov edx, 4095
+    mov edx, 65535
     call read_entire_file
     test rax, rax
     js .Lplm_err
@@ -594,7 +594,7 @@ project_load_manifest:
     cmp rax, LINK_ARG_CAP; jae 8f
     mov rdx, qword ptr [rip + p_link_pool_len]
     lea r8, [rdx + rcx + 3]                 # "-l" or "-L" plus NUL
-    cmp r8, 4096; ja 8f
+    cmp r8, 32768; ja 8f
     lea r9, [rip + p_link_pool]
     add r9, rdx
     mov byte ptr [r9], 45                   # '-'
@@ -775,7 +775,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_desktops: .asciz "targets"
 .Lbad_desktops: .asciz "error: [build] targets must be a nonempty list of distinct Linux, Windows or macOS targets on one line\n"
 .Lk_sec_native: .asciz "dependencies.native"
-.Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 64)\n"
+.Lnative_overflow: .asciz "error: too many native linker arguments in luma.toml (maximum 4096)\n"
 .Lk_libs:       .asciz "libs"
 .Lk_paths:      .asciz "paths"
 .Lver_err1:     .asciz "error[E0502]: luma.toml requires a newer Luma compiler (>= "

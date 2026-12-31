@@ -910,7 +910,7 @@ function main() {
 
 
 def run_selfhost_bench(tdp, ref_vals):
-    """Benchmark native ARM64 compiler_selfhost on Build, Cold Check, Batch Check, Startup, and 4 Compute Kernels."""
+    """Benchmark native ARM64 compiler_selfhost on Build, Cold Check, Batch Check, Startup, and ALL 11 Compute Kernels."""
     sdir = tdp / "LumaSelfhost"
     sdir.mkdir(exist_ok=True)
     src = sdir / "RaceSH.lm"
@@ -918,9 +918,10 @@ def run_selfhost_bench(tdp, ref_vals):
     tiny = sdir / "TinySH.lm"
     bin_p = sdir / "app"
     tbin_p = sdir / "tiny_app"
-    src.write_text(SELFHOST_RACE_SRC)
-    bad.write_text(SELFHOST_RACE_SRC + "\nfunction bad(): i64 { let x: i64 = \"err\"; return x; }\n")
-    tiny.write_text("function main() { println(42); }\n")
+    full_src = rb.source("lm")
+    src.write_text(full_src)
+    bad.write_text(full_src.replace("return checksum;", "let _bad: i64 = \"err\"; return checksum;", 1))
+    tiny.write_text(rb.source("lm", tiny=True))
 
     # Build time & binary size
     build_ms = b17.measure_cmd([SELFHOST, "build", str(src), "-o", str(bin_p)], reps=9, warm=2)
@@ -954,26 +955,19 @@ def run_selfhost_bench(tdp, ref_vals):
     bp.stdin.close(); bp.wait(timeout=5)
     batch_fix_ms = statistics.median(b_cyc)
 
-    # Run the 4 compiled compute kernels and verify against C reference!
-    sh_kernels = ["nest", "recursion", "primes", "arithmetic"]
-    proc = subprocess.Popen([str(bin_p)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=tdp)
-    assert proc.stdout.readline().strip() == "0"
+    # Run ALL 11 compiled compute kernels and verify bit-for-bit against C reference!
+    t_map, v_map, r_err = b17.run_race_stream([str(bin_p)], cwd=tdp, warm=5, samples=9, timeout_total=30)
     k_times = {}
-    ok = True
-    for k in sh_kernels:
-        ts, vs = [], []
-        for s in range(14):
-            t0 = time.perf_counter()
-            l = proc.stdout.readline().strip()
-            dt = (time.perf_counter() - t0) * 1000.0
-            vs.append(l)
-            if s >= 5:
-                ts.append(dt)
-        k_times[k] = round(statistics.median(ts), 4)
-        if ref_vals and k in ref_vals and vs != ref_vals[k]:
+    ok = (r_err is None)
+    for k in KERNEL_NAMES:
+        if t_map and k in t_map:
+            k_times[k] = round(t_map[k], 4)
+            if ref_vals and k in ref_vals and v_map.get(k) != ref_vals[k]:
+                ok = False
+                print(f"  SELFHOST MISMATCH {k}: {v_map.get(k)[:2]} != {ref_vals[k][:2]}")
+        else:
             ok = False
-            print(f"  SELFHOST MISMATCH {k}: {vs[:2]} != {ref_vals[k][:2]}")
-    proc.wait(timeout=5)
+            k_times[k] = None
     return {
         "name": "Luma-Selfhost",
         "compiled": True,
@@ -1355,27 +1349,28 @@ def main():
                         if pv[k] != ref_vals[k]:
                             print(f"  POST-VERIFY MISMATCH {pre}/{k}: {pv[k][:2]} != {ref_vals[k][:2]}")
 
-        # Benchmark Luma Selfhost Native ARM64 Compiler!
-        print("[Luma-SH ] running native ARM64 selfhost compiler benchmark...", flush=True)
+        # Benchmark Luma Selfhost Native ARM64 Compiler (ALL 11 kernels!)
+        print("[Luma-SH ] running native ARM64 selfhost compiler benchmark (11 kernels)...", flush=True)
         sh_res = run_selfhost_bench(tdp, ref_vals)
         results["Luma-Selfhost"] = sh_res
-        print(f"  -> selfhost build={sh_res['build_ms']}ms  check={sh_res['check_ms']}ms  fix={sh_res['fix_cycle_ms']}ms  batch_fix={sh_res['batch_fix_cycle_ms']}ms  4-kern={sum(sh_res['kernels'].values()):.2f}ms  ok={sh_res['verified']}", flush=True)
+        sh_tot = sum(v for v in sh_res["kernels"].values() if v is not None)
+        print(f"  -> selfhost build={sh_res['build_ms']}ms  check={sh_res['check_ms']}ms  fix={sh_res['fix_cycle_ms']}ms  batch_fix={sh_res['batch_fix_cycle_ms']}ms  sum11={sh_tot:.2f}ms  ok={sh_res['verified']}", flush=True)
 
         out_path = ROOT / "bench/bench20/results_compute_dev.json"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(results, indent=2))
         print(f"\nSaved compute+dev results to {out_path}")
 
-        # Print ranked summary
-        print("\n=== 20-LANGUAGE RUNTIME RANKING (sum of 11 kernels, ms) ===")
+        # Print ranked summary (including Luma-Selfhost across all 11 kernels!)
+        print("\n=== 20-LANGUAGE + LUMA-SELFHOST RUNTIME RANKING (sum of 11 kernels, ms) ===")
         ranked = sorted(
-            [v for k, v in results.items() if k != "Luma-Selfhost"],
+            results.values(),
             key=lambda x: (len([v for v in x["kernels"].values() if v is not None]) < 11,
                            sum(v for v in x["kernels"].values() if v is not None) if x["kernels"] else 1e18)
         )
         for idx, r in enumerate(ranked, 1):
             tot = sum(v for v in r["kernels"].values() if v is not None)
-            print(f"{idx:2d}. {r['name']:<8}  total={tot:9.3f} ms  build={str(r.get('build_ms')):>8} ms  check={str(r.get('check_ms')):>7} ms  fix={str(r.get('fix_cycle_ms')):>7} ms  ok={r['verified']}")
+            print(f"{idx:2d}. {r['name']:<14}  total={tot:9.3f} ms  build={str(r.get('build_ms')):>8} ms  check={str(r.get('check_ms')):>7} ms  fix={str(r.get('fix_cycle_ms')):>7} ms  ok={r['verified']}")
 
 
 if __name__ == "__main__":

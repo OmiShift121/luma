@@ -876,7 +876,7 @@ cg_emit_inl_self:
     add rdi, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [rdi + NODE_OFF_A]
     call cg_emit_expr                       # a, with the caller's variable
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     mov ebx, dword ptr [rcx]
     mov dword ptr [rcx], 5                  # the variable now lives in r12
     mov edi, 12
@@ -918,7 +918,7 @@ cg_emit_inl_self:
     pop qword ptr [rip + cg_tre_rot_off]
     mov rdi, r14
     call cg_fact_undo
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     mov dword ptr [rcx], ebx
     mov qword ptr [rip + cg_rax_end], -1
     pop r15
@@ -1816,7 +1816,7 @@ cg_emit_par_binrec_wrapper:
     mov dword ptr [r8 + r13], eax           # patch step_lea_off
 
     # Temporarily map var_id 0 -> rbx (reg_id 4) so cg_emit_expr evaluates e1, e2 using rbx
-    lea rax, [rip + cg_var_loc]
+    mov rax, qword ptr [rip + cg_var_loc]
     mov dword ptr [rax], 4
 
     # push rbx (53); push r12 (41 54); mov rbx, rdi (48 89 FB); mov r12, rsi (49 89 F4)
@@ -2301,7 +2301,7 @@ cg_emit_par_slice_dc_wrapper:
     mov qword ptr [rip + cg_str_mark_off], 0
     mov qword ptr [rip + cg_str_active], 0
     mov rax, qword ptr [rip + cg_cur_fn_idx]
-    lea rcx, [rip + g_par_sdc_split]
+    mov rcx, qword ptr [rip + g_par_sdc_split]
     mov rax, qword ptr [rcx + rax * 8]
     mov qword ptr [rip + cg_sdc_stop_stmt], rax
 
@@ -2309,7 +2309,7 @@ cg_emit_par_slice_dc_wrapper:
     movzx r14d, word ptr [r12 + FN_OFF_NVARS]
     xor r8d, r8d; xor r9d, r9d; xor r11d, r11d
     lea rbx, [rip + .Lpool_leaf9]
-    lea r10, [rip + cg_var_loc]
+    mov r10, qword ptr [rip + cg_var_loc]
 .Lpfs_av:
     cmp r8d, r14d; jae .Lpfs_av_done
     cmp r11d, 9; jae .Lpfs_spill
@@ -2384,7 +2384,7 @@ cg_emit_par_slice_dc_wrapper:
     mov qword ptr [rip + cg_sdc_stop_stmt], -1
     # Return mid_sym in RAX
     mov rax, qword ptr [rip + cg_cur_fn_idx]
-    lea rcx, [rip + g_par_sdc_mid]
+    mov rcx, qword ptr [rip + g_par_sdc_mid]
     mov edi, dword ptr [rcx + rax * 8]
     call cg_load_var_rax
     call cg_emit_epilogue
@@ -2613,20 +2613,24 @@ SEC_RODATA
     .byte 0x4C, 0x8D, 0x0D, 0xED, 0xFF, 0xFF, 0xFF
 .p2align 3
 .Lx64_simd_str_blob:
-.include "compiler/backend/x86_64/simd_str_blob.inc"
+.include "compiler/backend/x86_64/simd_str_blob.lz.inc"
 .Lx64_simd_str_blob_end:
 .p2align 3
 .Lx64_json_blob:
-.include "compiler/backend/x86_64/json_blob.inc"
+.include "compiler/backend/x86_64/json_blob.lz.inc"
 .Lx64_json_blob_end:
 .p2align 3
 .Lx64_regex_blob:
-.include "compiler/backend/x86_64/regex_blob.inc"
+.include "compiler/backend/x86_64/regex_blob.lz.inc"
 .Lx64_regex_blob_end:
 .p2align 3
 .Lx64_stdlib_ext_blob:
-.include "compiler/backend/x86_64/stdlib_ext_blob.inc"
+.include "compiler/backend/x86_64/stdlib_ext_blob.lz.inc"
 .Lx64_stdlib_ext_blob_end:
+.p2align 3
+.Lx64_prod_ext_blob:
+.include "compiler/backend/x86_64/prod_ext_blob.lz.inc"
+.Lx64_prod_ext_blob_end:
 .Lx64_s_darwin:  .asciz "darwin"
 .Lx64_s_freebsd: .asciz "freebsd"
 .Lx64_s_linux:   .asciz "linux"

@@ -175,6 +175,20 @@ sys_mmap_anon:
     leave
     ret
 
+# sys_release_mem(rdi=ptr, rsi=len)
+.global sys_release_mem
+sys_release_mem:
+    test rdi, rdi; jz 1f
+    test rsi, rsi; jz 1f
+    push rbp; mov rbp, rsp; and rsp, -16
+    add rsi, 4095
+    and rsi, -4096
+    mov edx, 7                              # MADV_FREE_REUSABLE
+    call _madvise
+    leave
+1:  xor eax, eax
+    ret
+
 # sys_mkdir(rdi=path, rsi=mode) -> rax
 .global sys_mkdir
 sys_mkdir:

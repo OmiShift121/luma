@@ -6,8 +6,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ WA32_MAX_JUMPS,  256
-.equ WA32_MAX_TRAPS,  2048
+.equ WA32_MAX_JUMPS,  16384
+.equ WA32_MAX_TRAPS,  65536
 
 # ARM condition codes
 .equ W_EQ, 0x0
@@ -35,14 +35,30 @@ wa32_catch_off:    .quad 0
 wa32_mark_bytes:   .quad 0
 wa32_brk_cnt:      .quad 0
 wa32_cnt_cnt:      .quad 0
-wa32_brk_offs:     .space WA32_MAX_JUMPS * 4
-wa32_brk_depths:   .space WA32_MAX_JUMPS * 4
-wa32_cnt_offs:     .space WA32_MAX_JUMPS * 4
-wa32_cnt_depths:   .space WA32_MAX_JUMPS * 4
+wa32_brk_offs:     .quad 0
+wa32_brk_depths:   .quad 0
+wa32_cnt_offs:     .quad 0
+wa32_cnt_depths:   .quad 0
 wa32_trap_cnt:     .quad 0
-wa32_trap_tab:     .space WA32_MAX_TRAPS * 16   # { b_off(4), trap_code(4), cond(4), pad(4) }
+wa32_trap_tab:     .quad 0                      # { b_off(4), trap_code(4), cond(4), pad(4) }
 
 SEC_TEXT
+
+wa32_ensure_bufs:
+    cmp qword ptr [rip + wa32_brk_offs], 0
+    jne 1f
+    mov rdi, (WA32_MAX_JUMPS * 4) * 4 + (WA32_MAX_TRAPS * 16)
+    call sys_mmap_anon
+    mov qword ptr [rip + wa32_brk_offs], rax
+    add rax, WA32_MAX_JUMPS * 4
+    mov qword ptr [rip + wa32_brk_depths], rax
+    add rax, WA32_MAX_JUMPS * 4
+    mov qword ptr [rip + wa32_cnt_offs], rax
+    add rax, WA32_MAX_JUMPS * 4
+    mov qword ptr [rip + wa32_cnt_depths], rax
+    add rax, WA32_MAX_JUMPS * 4
+    mov qword ptr [rip + wa32_trap_tab], rax
+1:  ret
 
 # --- Low-Level Thumb-2 Instruction Emitters ---
 
@@ -253,7 +269,7 @@ wa32_emit_b_trap:
     mov ebx, esi
     call wa32_emit_b_ph
     mov rcx, qword ptr [rip + wa32_trap_cnt]
-    lea rdx, [rip + wa32_trap_tab]
+    mov rdx, qword ptr [rip + wa32_trap_tab]
     shl rcx, 4
     mov dword ptr [rdx + rcx + 0], eax
     mov dword ptr [rdx + rcx + 4], ebx
@@ -273,7 +289,7 @@ wa32_flush_traps:
     xor r13d, r13d
 .Lwft_loop:
     cmp r13, r12; jae .Lwft_done
-    lea rbx, [rip + wa32_trap_tab]
+    mov rbx, qword ptr [rip + wa32_trap_tab]
     mov rax, r13; shl rax, 4
     mov edi, dword ptr [rbx + rax + 0]
     mov esi, dword ptr [rbx + rax + 4]
@@ -532,6 +548,7 @@ win_arm32_codegen:
     sub rsp, 16                                     # [rbp-8] = idata_va
     push rbx; push r12; push r13; push r14; push r15
 
+    call wa32_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_patch_count], 0
@@ -783,7 +800,7 @@ wa32_mark_strings:
     mov rsi, qword ptr [rip + wa32_cur_fn_idx]
     mov rdx, qword ptr [rip + wa32_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     # Reserve a zero-initialized first block in .data. Even a zero-trip
     # loop needs no VirtualAlloc call. Existing allocations remain intact.
     mov edi, 3; mov esi, PATCH_BSS; xor edx, edx; call wa32_mov_abs
@@ -797,7 +814,9 @@ wa32_mark_strings:
     mov edi, 0xE92D; mov esi, 0x000F; call wa32_t2  # push.w {r0-r3}
     add qword ptr [rip + wa32_mark_bytes], 16
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # Continue and normal fall-through share cleanup before the next iteration.
 wa32_next_iteration:
@@ -1143,8 +1162,8 @@ wa32_emit_stmt:
     mov edi, W_AL; call wa32_emit_b_ph
     mov rcx, qword ptr [rip + wa32_brk_cnt]
     cmp rcx, WA32_MAX_JUMPS; jae .Lws_too_many_jumps
-    lea rdx, [rip + wa32_brk_offs];   mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + wa32_brk_depths]; mov eax, dword ptr [rip + wa32_loop_depth]
+    mov rdx, qword ptr [rip + wa32_brk_offs];   mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + wa32_brk_depths]; mov eax, dword ptr [rip + wa32_loop_depth]
     mov dword ptr [rdx + rcx * 4], eax
     inc qword ptr [rip + wa32_brk_cnt]; jmp .Lws_ret
 
@@ -1152,8 +1171,8 @@ wa32_emit_stmt:
     mov edi, W_AL; call wa32_emit_b_ph
     mov rcx, qword ptr [rip + wa32_cnt_cnt]
     cmp rcx, WA32_MAX_JUMPS; jae .Lws_too_many_jumps
-    lea rdx, [rip + wa32_cnt_offs];   mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + wa32_cnt_depths]; mov eax, dword ptr [rip + wa32_loop_depth]
+    mov rdx, qword ptr [rip + wa32_cnt_offs];   mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + wa32_cnt_depths]; mov eax, dword ptr [rip + wa32_loop_depth]
     mov dword ptr [rdx + rcx * 4], eax
     inc qword ptr [rip + wa32_cnt_cnt]; jmp .Lws_ret
 
@@ -1209,9 +1228,9 @@ wa32_patch_breaks:
     mov rbx, qword ptr [rip + wa32_brk_cnt]
 1:  test rbx, rbx; jz 2f
     dec rbx
-    lea rax, [rip + wa32_brk_depths]
+    mov rax, qword ptr [rip + wa32_brk_depths]
     cmp dword ptr [rax + rbx * 4], r13d; jne 2f
-    lea rax, [rip + wa32_brk_offs]
+    mov rax, qword ptr [rip + wa32_brk_offs]
     mov edi, dword ptr [rax + rbx * 4]; mov esi, r12d; call wa32_patch_b
     mov qword ptr [rip + wa32_brk_cnt], rbx; jmp 1b
 2:  pop r13; pop r12; pop rbx; ret
@@ -1222,9 +1241,9 @@ wa32_patch_continues:
     mov rbx, qword ptr [rip + wa32_cnt_cnt]
 1:  test rbx, rbx; jz 2f
     dec rbx
-    lea rax, [rip + wa32_cnt_depths]
+    mov rax, qword ptr [rip + wa32_cnt_depths]
     cmp dword ptr [rax + rbx * 4], r13d; jne 2f
-    lea rax, [rip + wa32_cnt_offs]
+    mov rax, qword ptr [rip + wa32_cnt_offs]
     mov edi, dword ptr [rax + rbx * 4]; mov esi, r12d; call wa32_patch_b
     mov qword ptr [rip + wa32_cnt_cnt], rbx; jmp 1b
 2:  pop r13; pop r12; pop rbx; ret

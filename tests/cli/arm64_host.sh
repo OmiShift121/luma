@@ -33,6 +33,17 @@ for spec in "x86_64 read" "linux-x86 write"; do
 done
 test "$(./read)" = 'sample file'
 test "$(qemu-i386 ./write)" = 2
+# The ARM64 host must preserve the embedded x86 templates and their
+# relative branches. Test mutable strings separately from stable ranges.
+for name in str_range_copy str_range_equal string_mutation; do
+    cp "$root/tests/run/$name.lm" .
+    flags=(build --target x86_64 --release --single-core "$name.lm")
+    "$root/build/luma" "${flags[@]}" -o reference
+    "${compiler[@]}" "${flags[@]}" -o "$name"
+    cmp reference "$name"
+    "./$name" > actual
+    cmp "$root/tests/run/$name.out" actual
+done
 if "${compiler[@]}" package 2>error.log; then
     echo "ARM64 host claimed to create an archive" >&2
     exit 1

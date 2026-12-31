@@ -278,6 +278,12 @@ sys_mmap_anon:
     mov rax, -1
 1:  leave; ret
 
+# sys_release_mem(rdi=ptr, rsi=len) -> no-op on Windows
+.global sys_release_mem
+sys_release_mem:
+    xor eax, eax
+    ret
+
 # sys_mkdir(rdi=path, rsi=mode) -> rax
 .global sys_mkdir
 sys_mkdir:

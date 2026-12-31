@@ -1,0 +1,41 @@
+struct Pair { x: i32, y: i32 }
+struct Row { key: i32, value: Pair }
+
+@packed
+struct Code { kind: u8, count: u16 }
+
+@packed
+struct Record { prefix: u8, code: Code, suffix: i32 }
+
+function replace(mut p: Pair) {
+    p = Pair { x: 11, y: 17 };
+}
+
+function extract(r: Record): Code {
+    return r.code;
+}
+
+function main() {
+    let row = Row { key: 9, value: Pair { x: 3, y: 44 } };
+    unsafe {
+        assert(addrOf(row.value.y) - addrOf(row) == 8);
+        assert(memRead32(addrOf(row.value.y)) == 44);
+    }
+    let copy = row;
+    copy.value.x += 1;
+    assert(row.value.x == 3 && copy.value.x == 4);
+    replace(copy.value);
+    assert(copy.value.x == 11 && copy.value.y == 17);
+    assert(row.value.y == 44);
+
+    // The packed field occupies three bytes. Set its neighbor first
+    // so a rounded copy would overwrite it during initialization.
+    let r = Record { prefix: 7, suffix: 123456, code: Code { kind: 5, count: 301 } };
+    assert(r.suffix == 123456 && r.code.count == 301);
+    const saved = extract(r);
+    r.code = Code { kind: 8, count: 502 };
+    assert(r.prefix == 7 && r.suffix == 123456);
+    assert(saved.kind == 5 && saved.count == 301);
+    assert(r.code.kind == 8 && r.code.count == 502);
+    println("nested structs ok");
+}

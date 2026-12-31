@@ -18,7 +18,9 @@ class ReleaseChecksums(unittest.TestCase):
             "linux-riscv32", "linux-riscv64", "macos-arm64", "macos-x86_64",
             "windows-arm32", "windows-arm64", "windows-x86", "windows-x86_64",
         }
-        self.assertEqual(set(install.assets("0.10.11")), hosts)
+        for version in ("0.10.11", "0.10.12"):
+            with self.subTest(version=version):
+                self.assertEqual(set(install.assets(version)), hosts)
 
 
 class InstallerTests(unittest.TestCase):

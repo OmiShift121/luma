@@ -1,8 +1,8 @@
 # compiler/backend/x86_64/modules/opt_range_facts.inc — Range facts, loop analysis & if-conversion
 # cg_facts_reset(): forget every known variable range (start of a function)
 cg_facts_reset:
-    lea rdi, [rip + cg_fact_lo]
-    lea rsi, [rip + cg_fact_hi]
+    mov rdi, qword ptr [rip + cg_fact_lo]
+    mov rsi, qword ptr [rip + cg_fact_hi]
     mov rax, 0x8000000000000000
     mov rdx, 0x7FFFFFFFFFFFFFFF
     xor ecx, ecx
@@ -56,15 +56,15 @@ cg_fact_put:
     cmp rax, CG_FACT_CAP
     jae 8f
     lea r8, [rax + rax * 2]
-    lea rcx, [rip + cg_fact_log]
+    mov rcx, qword ptr [rip + cg_fact_log]
     lea r8, [rcx + r8 * 8]
     mov edi, edi
     mov qword ptr [r8], rdi
-    lea r9, [rip + cg_fact_lo]
+    mov r9, qword ptr [rip + cg_fact_lo]
     mov rcx, qword ptr [r9 + rdi * 8]
     mov qword ptr [r8 + 8], rcx
     mov qword ptr [r9 + rdi * 8], rsi
-    lea r9, [rip + cg_fact_hi]
+    mov r9, qword ptr [rip + cg_fact_hi]
     mov rcx, qword ptr [r9 + rdi * 8]
     mov qword ptr [r8 + 16], rcx
     mov qword ptr [r9 + rdi * 8], rdx
@@ -74,10 +74,10 @@ cg_fact_put:
 8:  # Log full: forget the variable instead; an unknown range is sound in every scope
     mov edi, edi
     mov rax, 0x8000000000000000
-    lea rcx, [rip + cg_fact_lo]
+    mov rcx, qword ptr [rip + cg_fact_lo]
     mov qword ptr [rcx + rdi * 8], rax
     not rax
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     mov qword ptr [rcx + rdi * 8], rax
     ret
 
@@ -120,10 +120,10 @@ cg_fact_narrow:
     cmp edi, CG_MAX_VARS
     jae 9f
     mov eax, edi
-    lea rcx, [rip + cg_fact_lo]
+    mov rcx, qword ptr [rip + cg_fact_lo]
     cmp rsi, qword ptr [rcx + rax * 8]
     cmovl rsi, qword ptr [rcx + rax * 8]
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     cmp rdx, qword ptr [rcx + rax * 8]
     cmovg rdx, qword ptr [rcx + rax * 8]
     jmp cg_fact_put
@@ -132,13 +132,13 @@ cg_fact_narrow:
 # cg_fact_undo(rdi=log mark): restore ranges recorded after the mark
 cg_fact_undo:
     mov rax, qword ptr [rip + cg_fact_n]
-    lea r9, [rip + cg_fact_lo]
-    lea r10, [rip + cg_fact_hi]
+    mov r9, qword ptr [rip + cg_fact_lo]
+    mov r10, qword ptr [rip + cg_fact_hi]
 1:  cmp rax, rdi
     jbe 2f
     dec rax
     lea r8, [rax + rax * 2]
-    lea rcx, [rip + cg_fact_log]
+    mov rcx, qword ptr [rip + cg_fact_log]
     lea r8, [rcx + r8 * 8]
     mov rcx, qword ptr [r8]
     mov rdx, qword ptr [r8 + 8]
@@ -165,7 +165,7 @@ cg_js_add:
     test eax, eax
     jz 9f
     mov rax, qword ptr [rip + cg_js_top]
-    lea rcx, [rip + cg_js_var]
+    mov rcx, qword ptr [rip + cg_js_var]
     mov rdx, rsi
 1:  cmp rdx, rax
     jae 2f
@@ -177,10 +177,10 @@ cg_js_add:
     jae cg_fact_kill                        # no room: forget it before the statement instead
     mov dword ptr [rcx + rax * 4], edi
     mov rdx, 0x7FFFFFFFFFFFFFFF             # empty range until a path reaches the join
-    lea rcx, [rip + cg_js_lo]
+    mov rcx, qword ptr [rip + cg_js_lo]
     mov qword ptr [rcx + rax * 8], rdx
     not rdx
-    lea rcx, [rip + cg_js_hi]
+    mov rcx, qword ptr [rip + cg_js_hi]
     mov qword ptr [rcx + rax * 8], rdx
     inc rax
     mov qword ptr [rip + cg_js_top], rax
@@ -207,6 +207,7 @@ cg_collect_asg:
     cmp eax, NODE_FOR_RANGE; je .Lca_loopvar
     cmp eax, NODE_FOR_EACH;  je .Lca_loopvar
     cmp eax, NODE_SWITCH;    je .Lca_switch
+    cmp eax, NODE_MATCH;     je .Lca_switch
     cmp eax, NODE_CASE;      je .Lca_case
     cmp eax, NODE_TRY;       je .Lca_try
     jmp 9f
@@ -313,8 +314,10 @@ cg_scan_bc:
     or r13d, eax
     jmp 9f
 4:  cmp eax, NODE_SWITCH
+    je 40f
+    cmp eax, NODE_MATCH
     jne 6f
-    mov rbx, qword ptr [r12 + NODE_OFF_B]
+40: mov rbx, qword ptr [r12 + NODE_OFF_B]
 7:  cmp rbx, -1; je 8f
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     push rax
@@ -646,11 +649,11 @@ cg_expr_safe:
 # cg_js_union(rdi=frame base): widen each entry by its variable's current range
 cg_js_union:
     mov rax, qword ptr [rip + cg_js_top]
-    lea r8, [rip + cg_js_var]
-    lea r9, [rip + cg_js_lo]
-    lea r10, [rip + cg_js_hi]
-    lea r11, [rip + cg_fact_lo]
-    lea rsi, [rip + cg_fact_hi]
+    mov r8, qword ptr [rip + cg_js_var]
+    mov r9, qword ptr [rip + cg_js_lo]
+    mov r10, qword ptr [rip + cg_js_hi]
+    mov r11, qword ptr [rip + cg_fact_lo]
+    mov rsi, qword ptr [rip + cg_fact_hi]
 1:  cmp rdi, rax
     jae 9f
     mov ecx, dword ptr [r8 + rdi * 4]
@@ -674,13 +677,13 @@ cg_js_apply:
     mov r12, rdi
 1:  cmp rbx, qword ptr [rip + cg_js_top]
     jae 3f
-    lea rax, [rip + cg_js_lo]
+    mov rax, qword ptr [rip + cg_js_lo]
     mov rsi, qword ptr [rax + rbx * 8]
-    lea rax, [rip + cg_js_hi]
+    mov rax, qword ptr [rip + cg_js_hi]
     mov rdx, qword ptr [rax + rbx * 8]
     cmp rsi, rdx
     jg 2f                                   # no path reaches the join
-    lea rax, [rip + cg_js_var]
+    mov rax, qword ptr [rip + cg_js_var]
     mov edi, dword ptr [rax + rbx * 4]
     call cg_fact_put
 2:  inc rbx
@@ -696,7 +699,7 @@ cg_js_forget:
     mov rbx, rdi
 1:  cmp rbx, qword ptr [rip + cg_js_top]
     jae 2f
-    lea rax, [rip + cg_js_var]
+    mov rax, qword ptr [rip + cg_js_var]
     mov edi, dword ptr [rax + rbx * 4]
     call cg_fact_kill
     inc rbx
@@ -733,7 +736,7 @@ cg_loop_enter:
     call cg_collect_asg
     # Invalidate proven-in-bounds facts for every variable modified in this loop
     mov ecx, ebx
-    lea r8, [rip + cg_js_var]
+    mov r8, qword ptr [rip + cg_js_var]
     lea r9, [rip + cg_bchk_base]
 31: cmp rcx, qword ptr [rip + cg_js_top]
     jae 32f
@@ -807,11 +810,11 @@ cg_loop_fix:
     mov r14, rbx
 1:  cmp r14, qword ptr [rip + cg_js_top]
     jae 2f
-    lea rax, [rip + cg_js_var]
+    mov rax, qword ptr [rip + cg_js_var]
     mov edi, dword ptr [rax + r14 * 4]
-    lea rax, [rip + cg_fact_lo]
+    mov rax, qword ptr [rip + cg_fact_lo]
     mov rsi, qword ptr [rax + rdi * 8]
-    lea rax, [rip + cg_fact_hi]
+    mov rax, qword ptr [rip + cg_fact_hi]
     mov rdx, qword ptr [rax + rdi * 8]
     call cg_fact_put
     inc r14
@@ -821,15 +824,15 @@ cg_loop_fix:
     mov r14, rbx
 1:  cmp r14, qword ptr [rip + cg_js_top]
     jae 2f
-    lea rax, [rip + cg_js_var]
+    mov rax, qword ptr [rip + cg_js_var]
     mov ecx, dword ptr [rax + r14 * 4]
-    lea rax, [rip + cg_fact_lo]
+    mov rax, qword ptr [rip + cg_fact_lo]
     mov rdx, qword ptr [rax + rcx * 8]
-    lea rax, [rip + cg_js_lo]
+    mov rax, qword ptr [rip + cg_js_lo]
     mov qword ptr [rax + r14 * 8], rdx
-    lea rax, [rip + cg_fact_hi]
+    mov rax, qword ptr [rip + cg_fact_hi]
     mov rdx, qword ptr [rax + rcx * 8]
-    lea rax, [rip + cg_js_hi]
+    mov rax, qword ptr [rip + cg_js_hi]
     mov qword ptr [rax + r14 * 8], rdx
     inc r14
     jmp 1b
@@ -851,14 +854,14 @@ cg_loop_fix:
     mov r14, rbx
 1:  cmp r14, qword ptr [rip + cg_js_top]
     jae 2f
-    lea rax, [rip + cg_js_var]
+    mov rax, qword ptr [rip + cg_js_var]
     mov ecx, dword ptr [rax + r14 * 4]
-    lea rax, [rip + cg_js_lo]
+    mov rax, qword ptr [rip + cg_js_lo]
     mov rsi, qword ptr [rax + r14 * 8]
-    lea rax, [rip + cg_js_hi]
+    mov rax, qword ptr [rip + cg_js_hi]
     mov rdx, qword ptr [rax + r14 * 8]
-    lea r9, [rip + cg_fact_lo]
-    lea r10, [rip + cg_fact_hi]
+    mov r9, qword ptr [rip + cg_fact_lo]
+    mov r10, qword ptr [rip + cg_fact_hi]
     cmp rsi, qword ptr [r9 + rcx * 8]
     je 3f
     mov r8d, 1
@@ -914,6 +917,7 @@ cg_fix_walk:
     cmp eax, NODE_FOR_RANGE; je .Lfw_loopvar
     cmp eax, NODE_FOR_EACH;  je .Lfw_loopvar
     cmp eax, NODE_SWITCH;    je .Lfw_switch
+    cmp eax, NODE_MATCH;     je .Lfw_switch
     cmp eax, NODE_CASE;      je .Lfw_case
     cmp eax, NODE_TRY;       je .Lfw_try
     jmp 9f
@@ -1015,7 +1019,7 @@ cg_fix_walk:
 # edi = var, rsi = lo, rdx = hi, r13 = frame base: widen the var's entry
 .Lfw_join:
     mov rax, qword ptr [rip + cg_js_top]
-    lea rcx, [rip + cg_js_var]
+    mov rcx, qword ptr [rip + cg_js_var]
     mov r8, r13
 1:  cmp r8, rax
     jae 9f
@@ -1023,11 +1027,11 @@ cg_fix_walk:
     je 2f
     inc r8
     jmp 1b
-2:  lea rcx, [rip + cg_js_lo]
+2:  mov rcx, qword ptr [rip + cg_js_lo]
     cmp rsi, qword ptr [rcx + r8 * 8]
     jge 3f
     mov qword ptr [rcx + r8 * 8], rsi
-3:  lea rcx, [rip + cg_js_hi]
+3:  mov rcx, qword ptr [rip + cg_js_hi]
     cmp rdx, qword ptr [rcx + r8 * 8]
     jle 9f
     mov qword ptr [rcx + r8 * 8], rdx
@@ -1124,6 +1128,7 @@ cg_expr_range:
     mov ecx, dword ptr [rdi + NODE_OFF_KIND]
     cmp ecx, NODE_INT
     je .Ler_int
+    push rdi
     cmp ecx, NODE_IDENT
     je .Ler_ident
     cmp ecx, NODE_LEN
@@ -1132,17 +1137,38 @@ cg_expr_range:
     je .Ler_cast
     cmp ecx, NODE_BINARY
     je .Ler_bin
+.Ler_clamp_ty:
+    pop rdi
+    mov ecx, dword ptr [rdi + NODE_OFF_TYPE]
+    cmp ecx, TY_I8; jb 9f
+    cmp ecx, TY_U32; ja 9f
+    lea r8, [rip + g_ty_min]
+    mov r9, qword ptr [r8 + rcx * 8]
+    lea r8, [rip + g_ty_max]
+    mov r10, qword ptr [r8 + rcx * 8]
+    cmp r9, rdx; jg 9f
+    cmp r10, rax; jl 9f
+    cmp rax, r9; jge 1f
+    mov rax, r9
+1:  cmp rdx, r10; jle 9f
+    mov rdx, r10
 9:  ret
 .Ler_cast:
     cmp dword ptr [rdi + NODE_OFF_EXTRA], TY_I64
-    jne 9b
+    jne .Ler_clamp_ty
     mov ecx, dword ptr [rdi + NODE_OFF_AUX]
-    cmp ecx, TY_I8; jb 9b
-    cmp ecx, TY_U32; ja 9b
+    cmp ecx, TY_I64
+    jne 2f
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    pop rcx
+    jmp cg_expr_range
+2:  cmp ecx, TY_I8; jb .Ler_clamp_ty
+    cmp ecx, TY_U32; ja .Ler_clamp_ty
     lea r8, [rip + g_ty_min]
     mov rax, qword ptr [r8 + rcx * 8]
     lea r8, [rip + g_ty_max]
     mov rdx, qword ptr [r8 + rcx * 8]
+    pop rdi
     ret
 .Ler_len:
     mov eax, dword ptr [rdi + NODE_OFF_AUX]
@@ -1151,9 +1177,11 @@ cg_expr_range:
     jb 1f
     shr eax, 16
     mov edx, eax
+    pop rdi
     ret
 1:  xor eax, eax
     mov rdx, 0x0FFFFFFFFFFFFFFF
+    pop rdi
     ret
 .Ler_int:
     test dword ptr [rdi + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG
@@ -1172,25 +1200,27 @@ cg_expr_range:
     mov ecx, eax
     pop rax
     test ecx, ecx
-    jz 9b
-    lea rcx, [rip + cg_fact_lo]
+    jz .Ler_clamp_ty
+    mov rcx, qword ptr [rip + cg_fact_lo]
     mov rax, qword ptr [rcx + rdi * 8]
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     mov rdx, qword ptr [rcx + rdi * 8]
-    ret
+    jmp .Ler_clamp_ty
 .Ler_bin:
     cmp dword ptr [rdi + NODE_OFF_AUX], TY_I64
-    jne 9b
+    jne .Ler_clamp_ty
     push rdi
     call cg_bin_range
     pop rdi
     test eax, eax
-    jz cg_trap_range
+    jz 1f
     mov rax, rsi
-    ret
+    jmp .Ler_clamp_ty
+1:  call cg_trap_range
+    jmp .Ler_clamp_ty
 
-# cg_trap_range(rdi=i64 binary node ptr) -> rax = lo, rdx = hi of the value when the operation
-# completes: a result outside i64 traps instead of reaching any later code
+# cg_trap_range(rdi=i64 binary node ptr, r8=lo_A, r9=hi_A, r10=lo_B, r11=hi_B) -> rax = lo, rdx = hi
+# Uses operand bounds already computed by cg_bin_range (avoids O(2^N) re-traversal on deep trees!).
 cg_trap_range:
     push rbx
     push r12
@@ -1198,14 +1228,10 @@ cg_trap_range:
     push r14
     push r15
     mov rbx, rdi
-    mov rdi, qword ptr [rbx + NODE_OFF_A]
-    call cg_expr_range
-    mov r12, rax
-    mov r13, rdx
-    mov rdi, qword ptr [rbx + NODE_OFF_B]
-    call cg_expr_range
-    mov r14, rax
-    mov r15, rdx
+    mov r12, r8
+    mov r13, r9
+    mov r14, r10
+    mov r15, r11
     mov r8, 0x8000000000000000
     mov r9, 0x7FFFFFFFFFFFFFFF
     mov ecx, dword ptr [rbx + NODE_OFF_EXTRA]
@@ -1376,8 +1402,13 @@ cg_bin_range:
     mov r11, r15
     call cg_range_arith
     test eax, eax
-    jz 1f
-    # If `b - a` and `a <= b` is currently proven, clamp lo >= 0
+    jnz 20f
+    mov r8, r12
+    mov r9, r13
+    mov r10, r14
+    mov r11, r15
+    jmp 1f
+20: # If `b - a` and `a <= b` is currently proven, clamp lo >= 0
     cmp dword ptr [rbx + NODE_OFF_EXTRA], TOK_MINUS
     jne 2f
     mov rax, qword ptr [rbx + NODE_OFF_A]
@@ -1795,7 +1826,7 @@ cg_try_ifconv:
     mov edi, ebx
     call cg_get_var_loc
     test eax, eax
-    js .Lic_no
+    js .Lic_spilled
     lea rcx, [rip + .Lreg_hw]
     movzx r15d, byte ptr [rcx + rax]        # v's hardware register
     mov qword ptr [rip + cg_ic_inv], 0
@@ -1853,14 +1884,24 @@ cg_try_ifconv:
     call cg_expr_range
     mov qword ptr [rsp], rax
     mov qword ptr [rsp + 8], rdx
-    lea rcx, [rip + cg_fact_lo]
+    mov rcx, qword ptr [rip + cg_fact_lo]
     mov rax, qword ptr [rcx + rbx * 8]
     mov qword ptr [rsp + 16], rax
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     mov rax, qword ptr [rcx + rbx * 8]
     mov qword ptr [rsp + 24], rax
     jmp .Lic_facts
 
+.Lic_spilled:
+    # A conditional increment can write the same value on the false
+    # path only for a private slot. Exclude dead and address-taken locals.
+    cmp eax, -0x1000000; je .Lic_no
+    cmp r14, -1; jne .Lic_no
+    mov r15d, eax                           # negative frame offset
+    mov edi, ebx; call cg_fact_ok
+    test eax, eax; jz .Lic_no
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lic_no
 .Lic_counter:
     # `if (cond) { v += 1; }` adds the condition as 0 or 1. Adding zero
     # cannot overflow, so a failed check belongs to the taken arm.
@@ -1907,17 +1948,23 @@ cg_try_ifconv:
     mov edi, 0xC0B60FC0; call emit_u32      # setcc al; movzx eax, al
     mov edi, ebx
     call cg_get_var_loc
-    mov esi, eax
     mov edi, 0x01                           # add v, rax
+    test eax, eax; js 2f
+    mov esi, eax
     xor edx, edx
     call emit_rex_op_rm
-    mov rdi, r14
+    jmp 3f
+2:  mov edx, eax
+    xor esi, esi
+    call emit_frame_op
+3:  mov rdi, r14
     xor esi, esi                            # add/sub
     mov edx, TY_I64
     call cg_bin_check
     jmp .Lic_union
 
 .Lic_general:
+    test r15d, r15d; js .Lic_no             # cmov requires a register destination
     # When c is one compare of variable registers, the guards and the final move test it again;
     # otherwise c goes to sil (setcc on the negation of the jcc that skips a true branch)
     push qword ptr [rip + g_code_len]
@@ -1981,9 +2028,9 @@ cg_try_ifconv:
     call cg_fact_cond
     cmp r14, -1
     jne 3f
-    lea rcx, [rip + cg_fact_lo]
+    mov rcx, qword ptr [rip + cg_fact_lo]
     mov rax, qword ptr [rcx + rbx * 8]
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     mov rdx, qword ptr [rcx + rbx * 8]
     mov qword ptr [rsp + 32], rax
     mov qword ptr [rsp + 40], rdx
@@ -2045,8 +2092,10 @@ cg_try_ifconv:
     test eax, eax
     jz 6f
     # c is cheap to test again; then the move waits only on c's operands
+    inc qword ptr [rip + cg_rdi_busy]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_cond_cc
+    dec qword ptr [rip + cg_rdi_busy]
     mov edi, eax
     cmp r14, -1
     je 7f
@@ -2191,16 +2240,20 @@ cg_try_ifconv2:
     call cg_fact_cond
     lea eax, [r15d + 0x80]                  # skip trap when c
     mov qword ptr [rip + cg_guard], rax
+    inc qword ptr [rip + cg_rdi_busy]
     mov rdi, r14
     call cg_emit_expr
+    dec qword ptr [rip + cg_rdi_busy]
     mov qword ptr [rip + cg_guard], 0
     mov qword ptr [rip + cg_rax_end], -1
     pop rdi
     call cg_fact_undo
 
     # Re-emit single compare and two conditional moves (cmov preserves RFLAGS)
+    inc qword ptr [rip + cg_rdi_busy]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_cond_cc
+    dec qword ptr [rip + cg_rdi_busy]
     mov r15, rax
     mov edi, r15d
     mov esi, dword ptr [rsp + 16]           # hw1
@@ -2339,12 +2392,12 @@ cg_fact_cond:
     # v1 < v2 -> v1 <= hi(v2) - 1, v2 >= lo(v1) + 1, and v1 <= v2
     mov edi, r13d; call cg_fact_ok; test eax, eax; jz .Lfc_ret
     mov edi, r14d; call cg_fact_ok; test eax, eax; jz .Lfc_ret
-    lea rcx, [rip + cg_fact_hi]; mov rdx, qword ptr [rcx + r14 * 8]
+    mov rcx, qword ptr [rip + cg_fact_hi]; mov rdx, qword ptr [rcx + r14 * 8]
     mov rsi, 0x8000000000000000
     cmp rdx, rsi; je 2f
     dec rdx
     mov edi, r13d; call cg_fact_narrow
-2:  lea rcx, [rip + cg_fact_lo]; mov rsi, qword ptr [rcx + r13 * 8]
+2:  mov rcx, qword ptr [rip + cg_fact_lo]; mov rsi, qword ptr [rcx + r13 * 8]
     mov rdx, 0x7FFFFFFFFFFFFFFF
     cmp rsi, rdx; je 3f
     inc rsi
@@ -2356,10 +2409,10 @@ cg_fact_cond:
     # v1 <= v2 -> v1 <= hi(v2), v2 >= lo(v1), and v1 <= v2
     mov edi, r13d; call cg_fact_ok; test eax, eax; jz .Lfc_ret
     mov edi, r14d; call cg_fact_ok; test eax, eax; jz .Lfc_ret
-    lea rcx, [rip + cg_fact_hi]; mov rdx, qword ptr [rcx + r14 * 8]
+    mov rcx, qword ptr [rip + cg_fact_hi]; mov rdx, qword ptr [rcx + r14 * 8]
     mov rsi, 0x8000000000000000
     mov edi, r13d; call cg_fact_narrow
-    lea rcx, [rip + cg_fact_lo]; mov rsi, qword ptr [rcx + r13 * 8]
+    mov rcx, qword ptr [rip + cg_fact_lo]; mov rsi, qword ptr [rcx + r13 * 8]
     mov rdx, 0x7FFFFFFFFFFFFFFF
     mov edi, r14d; call cg_fact_narrow
     mov eax, r13d; mov qword ptr [rip + cg_rel_le_a], rax
@@ -2562,11 +2615,11 @@ cg_dot_operand:
     cmp byte ptr [rsi + rdi], 0; je .Ldot_reject
     lea rsi, [rip + cg_var_addr]
     cmp byte ptr [rsi + rdi], 0; jne .Ldot_reject
-    lea rsi, [rip + cg_fact_lo]
+    mov rsi, qword ptr [rip + cg_fact_lo]
     cmp qword ptr [rsi + rdi * 8], 0; jl .Ldot_reject
     mov dword ptr [rcx], edi
     mov dword ptr [rcx + 4], eax
-    lea rsi, [rip + cg_fact_hi]
+    mov rsi, qword ptr [rip + cg_fact_hi]
     mov rdi, qword ptr [rsi + rdi * 8]
     pop rsi
     cmp rdi, 65535; ja .Ldot_bad

@@ -53,17 +53,20 @@ def profile(cmd, source, binary, ext, version, train):
             "flags": [flag.replace(str(directory), "<profile>") for flag in cmd + use]}
 
 
-def compare(programs):
-    """Pair measurements by round, after selecting each language's best median."""
+def compare(programs, baseline=None):
+    """Pair the current build with competitors and an optional older Luma."""
     def best(language):
-        builds = (exe for exe, row in programs.items() if row["language"] == language)
+        builds = (exe for exe, row in programs.items()
+                  if row["language"] == language and exe != baseline)
         return min(builds, key=lambda exe: statistics.median(programs[exe]["samples_ms"]))
 
     pairs = []
     luma = best("lm")
     times = programs[luma]["samples_ms"]
-    for language in ("c", "rs"):
-        other = best(language)
+    others = [best("c"), best("rs")]
+    if baseline is not None:
+        others.append(baseline)
+    for other in others:
         changes = [100 * (a / b - 1) for a, b in zip(times, programs[other]["samples_ms"])]
         rng = random.Random(27)
         samples = sorted(statistics.median(rng.choices(changes, k=len(changes)))

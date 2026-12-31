@@ -1508,6 +1508,7 @@ sema_and_opt_worker:
     call sema_run
     test rax, rax
     jnz .Lsow_done
+    call arena_release_after_sema
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
     cmp qword ptr [rip + g_native_link], 0
@@ -1822,7 +1823,7 @@ SEC_RODATA
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
-.Lerr_link_count: .asciz "error: too many native linker arguments (maximum 64)\n"
+.Lerr_link_count: .asciz "error: too many native linker arguments (maximum 4096)\n"
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
 .Lerr_tcp_spin: .asciz "error: --tcp-spin expects auto or an integer from 0 to 128\n"

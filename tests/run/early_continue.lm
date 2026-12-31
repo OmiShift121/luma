@@ -1,0 +1,49 @@
+// A final continue exits the range without advancing a second time.
+function scan(n: i64): i64 {
+    let data: u8[6] = [49, 255, 50, 0, 51, 52];
+    let total = 0;
+    for (const i of 0..n) {
+        const c = data[i] as i64;
+        if (c >= 48 && c <= 57) {
+            total += c - 48;
+            continue;
+        }
+        if (c == 0) {
+            total += 100;
+            continue;
+        }
+        total += c;
+    }
+    return total;
+}
+
+function nested(n: i64): i64 {
+    let total = 0;
+    for (const i of 1..=n) {
+        let j = 0;
+        while (j < 2) {
+            j += 1;
+            if (j == 1) {
+                total += 1;
+                continue;
+            }
+            total += 2;
+        }
+        for (const k of 0..=i) {
+            if (k == i) {
+                total += 3;
+                continue;
+            }
+            total += 10;
+        }
+    }
+    return total;
+}
+
+function main() {
+    println(scan(0));
+    println(scan(1));
+    println(scan(4));
+    println(scan(6));
+    println(nested(3));
+}

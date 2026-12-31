@@ -13,21 +13,21 @@
 
 SEC_BSS
 .p2align 3
-lsp_rbuf:       .space LSP_RBUF_CAP
+lsp_rbuf:       .quad 0
 lsp_rpos:       .quad 0
 lsp_rlen:       .quad 0
 
-lsp_in_buf:     .space LSP_IN_CAP
+lsp_in_buf:     .quad 0
 lsp_in_len:     .quad 0
-lsp_out_buf:    .space LSP_OUT_CAP
+lsp_out_buf:    .quad 0
 lsp_out_len:    .quad 0
 
 lsp_doc_uri:    .space LSP_URI_CAP
 lsp_doc_uri_len:.quad 0
 lsp_doc_path:   .space LSP_URI_CAP
-lsp_doc_buf:    .space LSP_DOC_CAP
+lsp_doc_buf:    .quad 0
 lsp_doc_len:    .quad 0
-lsp_fmt_buf:    .space LSP_DOC_CAP
+lsp_fmt_buf:    .quad 0
 
 lsp_hdr_line:   .space 256
 lsp_id_buf:     .space 128
@@ -38,12 +38,30 @@ lsp_tmp_str:    .space 2048
 lsp_hover_buf:  .space 8192
 lsp_hover_len:  .quad 0
 lsp_shutdown:   .quad 0
-lsp_docs:       .space LSP_CACHE_CAP
+lsp_docs:       .quad 0
 lsp_used:       .quad 0
 lsp_active:     .quad 0
 lsp_analyzed_ok:.quad 0                    # sema ran for the active document
 
 SEC_TEXT
+
+lsp_ensure_bufs:
+    cmp qword ptr [rip + lsp_rbuf], 0
+    jne 1f
+    mov rdi, LSP_RBUF_CAP + LSP_IN_CAP + LSP_OUT_CAP + LSP_DOC_CAP + LSP_DOC_CAP + LSP_CACHE_CAP
+    call sys_mmap_anon
+    mov qword ptr [rip + lsp_rbuf], rax
+    add rax, LSP_RBUF_CAP
+    mov qword ptr [rip + lsp_in_buf], rax
+    add rax, LSP_IN_CAP
+    mov qword ptr [rip + lsp_out_buf], rax
+    add rax, LSP_OUT_CAP
+    mov qword ptr [rip + lsp_doc_buf], rax
+    add rax, LSP_DOC_CAP
+    mov qword ptr [rip + lsp_fmt_buf], rax
+    add rax, LSP_DOC_CAP
+    mov qword ptr [rip + lsp_docs], rax
+1:  ret
 
 # ==============================================================================
 # Entrypoint: lsp_run() -> eax (0 if shutdown received, 1 otherwise)
@@ -58,6 +76,7 @@ lsp_run:
     push r14
     push r15
 
+    call lsp_ensure_bufs
     mov qword ptr [rip + lsp_rpos], 0
     mov qword ptr [rip + lsp_rlen], 0
     mov qword ptr [rip + lsp_shutdown], 0
@@ -72,7 +91,7 @@ lsp_run:
     mov qword ptr [rip + lsp_in_len], rax
 
     # Extract top-level "method" and optional "id"
-    lea rdi, [rip + lsp_in_buf]
+    mov rdi, qword ptr [rip + lsp_in_buf]
     mov rsi, rdi
     add rsi, qword ptr [rip + lsp_in_len]
     lea rdx, [rip + .Ls_k_method]
@@ -87,7 +106,7 @@ lsp_run:
     mov qword ptr [rip + lsp_method_len], rax
 
     mov qword ptr [rip + lsp_id_len], 0
-    lea rdi, [rip + lsp_in_buf]
+    mov rdi, qword ptr [rip + lsp_in_buf]
     mov rsi, rdi
     add rsi, qword ptr [rip + lsp_in_len]
     lea rdx, [rip + .Ls_k_id]
@@ -189,7 +208,7 @@ lsp_lookup:
     push r13
     call lsp_get_params
     test rax, rax; jz .Llookup_invalid
-    lea r12, [rip + lsp_in_buf]
+    mov r12, qword ptr [rip + lsp_in_buf]
     add r12, qword ptr [rip + lsp_in_len]
     mov rdi, rax; mov rsi, r12; lea rdx, [rip + .Ls_k_textDoc]
     call json_find_obj_key
@@ -202,7 +221,7 @@ lsp_lookup:
     call json_extract_str
     test rax, rax; jle .Llookup_invalid
     mov qword ptr [rip + lsp_doc_uri_len], rax
-    lea rbx, [rip + lsp_docs]
+    mov rbx, qword ptr [rip + lsp_docs]
     mov r12, rbx
     add r12, qword ptr [rip + lsp_used]
 .Llookup_loop:
@@ -241,7 +260,7 @@ lsp_open_source:
     mov r12, rdi
     mov r14, rsi
     xor r15d, r15d
-    lea rbx, [rip + lsp_docs]
+    mov rbx, qword ptr [rip + lsp_docs]
     mov r13, rbx; add r13, qword ptr [rip + lsp_used]
 1:  cmp rbx, r13; jae 4f
     mov rcx, qword ptr [rbx + LD_URI]
@@ -277,7 +296,7 @@ lsp_remove:
     add rax, qword ptr [rdi + LD_TEXT]
     add rax, LD_FIXED
     lea rsi, [rdi + rax]
-    lea rcx, [rip + lsp_docs]
+    mov rcx, qword ptr [rip + lsp_docs]
     add rcx, qword ptr [rip + lsp_used]
     sub rcx, rsi
     sub qword ptr [rip + lsp_used], rax
@@ -301,7 +320,7 @@ lsp_activate:
     mov rcx, qword ptr [rax + LD_TEXT]
     mov qword ptr [rip + lsp_doc_len], rcx
     lea rsi, [rax + LD_DATA]
-    lea rdi, [rip + lsp_doc_buf]
+    mov rdi, qword ptr [rip + lsp_doc_buf]
     rep movsb
     mov byte ptr [rdi], 0
     call lsp_uri_to_path
@@ -324,7 +343,7 @@ lsp_activate:
     test rax, rax; jz .Llsp_main_loop
     mov r14, rax
     call lsp_get_params
-    lea r13, [rip + lsp_in_buf]
+    mov r13, qword ptr [rip + lsp_in_buf]
     add r13, qword ptr [rip + lsp_in_len]
     mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_changes]
     call json_find_obj_key
@@ -339,20 +358,20 @@ lsp_activate:
     test rax, rax; jnz .Lupdate_drop
     mov rdi, r12
 .Lupdate_text:
-    lea rsi, [rip + lsp_in_buf]
+    mov rsi, qword ptr [rip + lsp_in_buf]
     add rsi, qword ptr [rip + lsp_in_len]
     lea rdx, [rip + .Ls_k_text]
     call json_find_obj_key
     test rax, rax; jz .Lupdate_drop
 .Lupdate_store:
     mov rdi, rax
-    lea rsi, [rip + lsp_fmt_buf]
+    mov rsi, qword ptr [rip + lsp_fmt_buf]
     mov edx, LSP_DOC_CAP - 1
     call json_extract_str
     test rax, rax; js .Lupdate_drop
     mov r12, rax
     # The lexer counts LF. Map lone CR to LF without moving any byte offsets.
-    lea rdi, [rip + lsp_fmt_buf]
+    mov rdi, qword ptr [rip + lsp_fmt_buf]
     mov rcx, r12
     mov al, 13
 1:  jrcxz 2f
@@ -364,7 +383,7 @@ lsp_activate:
     mov rdi, r14
     call lsp_remove
     mov rax, qword ptr [rip + lsp_used]
-    lea rdi, [rip + lsp_docs]
+    mov rdi, qword ptr [rip + lsp_docs]
     add rdi, rax
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
     add rax, rcx
@@ -376,7 +395,7 @@ lsp_activate:
     mov qword ptr [rdi + LD_TEXT], r12
     add rdi, LD_DATA
     lea rcx, [r12 + 1]                     # include the terminator
-    lea rsi, [rip + lsp_fmt_buf]
+    mov rsi, qword ptr [rip + lsp_fmt_buf]
     rep movsb
     mov rcx, qword ptr [rip + lsp_doc_uri_len]
     lea rsi, [rip + lsp_doc_uri]
@@ -392,7 +411,7 @@ lsp_activate:
     mov r14, rax
     call lsp_get_params
     mov rdi, rax
-    lea rsi, [rip + lsp_in_buf]
+    mov rsi, qword ptr [rip + lsp_in_buf]
     add rsi, qword ptr [rip + lsp_in_len]
     lea rdx, [rip + .Ls_k_text]
     call json_find_obj_key
@@ -417,9 +436,9 @@ lsp_activate:
     call lsp_request_doc
     test eax, eax
     je .Lh_fmt_empty
-    lea rdi, [rip + lsp_doc_buf]
+    mov rdi, qword ptr [rip + lsp_doc_buf]
     mov rsi, qword ptr [rip + lsp_doc_len]
-    lea rdx, [rip + lsp_fmt_buf]
+    mov rdx, qword ptr [rip + lsp_fmt_buf]
     mov ecx, LSP_DOC_CAP - 1
     call luma_format_source
     test rax, rax
@@ -430,7 +449,7 @@ lsp_activate:
     xor ebx, ebx                            # end_line
     xor r13d, r13d                          # end_col
     xor ecx, ecx
-    lea r8, [rip + lsp_doc_buf]
+    mov r8, qword ptr [rip + lsp_doc_buf]
     mov r9, qword ptr [rip + lsp_doc_len]
 1:  cmp rcx, r9; jae 2f
     cmp byte ptr [r8 + rcx], 10
@@ -450,7 +469,7 @@ lsp_activate:
     lea rdi, [rip + .Lr_fmt_mid]; call lsp_out_cstr
     mov rdi, r13; call lsp_out_u64
     lea rdi, [rip + .Lr_fmt_txt]; call lsp_out_cstr
-    lea rdi, [rip + lsp_fmt_buf]; mov rsi, r12; call lsp_out_json_str
+    mov rdi, qword ptr [rip + lsp_fmt_buf]; mov rsi, r12; call lsp_out_json_str
     lea rdi, [rip + .Lr_fmt_post]; call lsp_out_cstr
     call lsp_send_buf
     jmp .Llsp_main_loop
@@ -1314,7 +1333,7 @@ lsp_is_internal_name:
 
 # lsp_is_after_dot(line0, byte_col0) -> eax=1 and edi/esi=1-based dot position
 lsp_is_after_dot:
-    lea r8, [rip + lsp_doc_buf]
+    mov r8, qword ptr [rip + lsp_doc_buf]
     mov r9, qword ptr [rip + lsp_doc_len]
     xor ecx, ecx                            # byte pos
     xor r10d, r10d                          # cur line
@@ -1442,6 +1461,7 @@ lsp_receiver_type:
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_STRUCT_LIT; je .Lrecv_type
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_CALL; jne .Lrecv_unknown
     cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW; je .Lrecv_aux
+    cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_ZEROED; je .Lrecv_aux
     cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .Lrecv_unknown
 .Lrecv_aux:
     mov eax, dword ptr [rdx + NODE_OFF_AUX]; ret
@@ -1471,7 +1491,7 @@ lsp_receiver_type:
     # Only consider the active document and never match a named import.
     mov r11, r9; shl r11, TOK_SHIFT; add r11, qword ptr [rip + g_toks]
     xor r8d, r8d
-    lea r10, [rip + g_imp_tab]
+    mov r10, qword ptr [rip + g_imp_tab]
 .Lrecv_import:
     cmp r8, qword ptr [rip + g_imp_count]; jae .Lrecv_unknown
     cmp dword ptr [r10 + IMP_OFF_MOD], 0; jne .Lrecv_skip
@@ -1549,7 +1569,7 @@ lsp_emit_comp_item:
 # ==============================================================================
 
 lsp_get_params:
-    lea rdi, [rip + lsp_in_buf]
+    mov rdi, qword ptr [rip + lsp_in_buf]
     mov rsi, rdi; add rsi, qword ptr [rip + lsp_in_len]
     lea rdx, [rip + .Ls_k_params]
     jmp json_find_obj_key
@@ -1598,7 +1618,7 @@ lsp_column:
 lsp_doc_column:
     mov edx, edi
     mov ecx, esi
-    lea rdi, [rip + lsp_doc_buf]
+    mov rdi, qword ptr [rip + lsp_doc_buf]
     mov rsi, qword ptr [rip + lsp_doc_len]
     xor r8d, r8d
     jmp lsp_column
@@ -1641,7 +1661,7 @@ lsp_get_position:
     push rbx; push r12
     call lsp_get_params
     test rax, rax; jz .Lgp_none
-    lea r12, [rip + lsp_in_buf]; add r12, qword ptr [rip + lsp_in_len]
+    mov r12, qword ptr [rip + lsp_in_buf]; add r12, qword ptr [rip + lsp_in_len]
     mov rdi, rax; mov rsi, r12; lea rdx, [rip + .Ls_k_pos]
     call json_find_obj_key
     test rax, rax; jz .Lgp_none
@@ -1661,7 +1681,7 @@ lsp_get_position:
     cmp rcx, rax; ja .Lgp_none
     cmp rbx, rax; ja .Lgp_none
     mov edx, ebx
-    lea rdi, [rip + lsp_doc_buf]
+    mov rdi, qword ptr [rip + lsp_doc_buf]
     mov rsi, qword ptr [rip + lsp_doc_len]
     mov r8d, 1
     call lsp_column
@@ -2011,7 +2031,7 @@ lsp_getc:
     cmp rax, qword ptr [rip + lsp_rlen]
     jb .Lgc_hit
     mov edi, STDIN_FD
-    lea rsi, [rip + lsp_rbuf]
+    mov rsi, qword ptr [rip + lsp_rbuf]
     mov edx, LSP_RBUF_CAP
     call sys_read
     test rax, rax; jle .Lgc_eof
@@ -2019,7 +2039,7 @@ lsp_getc:
     mov qword ptr [rip + lsp_rpos], 0
     xor eax, eax
 .Lgc_hit:
-    lea rcx, [rip + lsp_rbuf]
+    mov rcx, qword ptr [rip + lsp_rbuf]
     movzx edx, byte ptr [rcx + rax]
     inc rax
     mov qword ptr [rip + lsp_rpos], rax
@@ -2068,7 +2088,7 @@ lsp_read_msg:
     cmp r12, LSP_IN_CAP; jb 5f
     jmp .Lrm_eof                          # never dispatch a truncated update
 5:  xor r13d, r13d
-    lea rbx, [rip + lsp_in_buf]
+    mov rbx, qword ptr [rip + lsp_in_buf]
 6:  cmp r13, r12; jae 7f
     call lsp_getc
     cmp eax, -1; je .Lrm_eof
@@ -2088,7 +2108,7 @@ lsp_out_reset:
 lsp_out_ch:
     mov rax, qword ptr [rip + lsp_out_len]
     cmp rax, LSP_OUT_CAP - 1; jae 1f
-    lea rcx, [rip + lsp_out_buf]
+    mov rcx, qword ptr [rip + lsp_out_buf]
     mov byte ptr [rcx + rax], dil
     inc rax
     mov qword ptr [rip + lsp_out_len], rax
@@ -2173,7 +2193,7 @@ lsp_send_buf:
     mov dword ptr [rsp + r10], 0x0A0D0A0D   # "\r\n\r\n"
     add r10d, 4
     lea rdi, [rsp]; mov rsi, r10; call lsp_write_all
-    lea rdi, [rip + lsp_out_buf]; mov rsi, qword ptr [rip + lsp_out_len]
+    mov rdi, qword ptr [rip + lsp_out_buf]; mov rsi, qword ptr [rip + lsp_out_len]
     call lsp_write_all
     add rsp, 64
     ret

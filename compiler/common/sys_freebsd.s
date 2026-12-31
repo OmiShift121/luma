@@ -14,6 +14,7 @@
 .equ FBSD_SYS_CHMOD,        15
 .equ FBSD_SYS_GETPID,       20
 .equ FBSD_SYS_EXECVE,       59
+.equ FBSD_SYS_MADVISE,      75
 .equ FBSD_SYS_RENAME,       128
 .equ FBSD_SYS_MKDIR,        136
 .equ FBSD_SYS_SYSCTL,       202
@@ -179,6 +180,19 @@ sys_mmap_anon:
     jnc 1f
     neg rax
 1:  ret
+
+# sys_release_mem(rdi=ptr, rsi=len) -> FreeBSD madvise(MADV_FREE=5)
+.global sys_release_mem
+sys_release_mem:
+    test rdi, rdi; jz 1f
+    test rsi, rsi; jz 1f
+    add rsi, 4095
+    and rsi, -4096
+    mov edx, 5                              # FreeBSD MADV_FREE
+    mov eax, FBSD_SYS_MADVISE
+    syscall
+1:  xor eax, eax
+    ret
 
 # sys_mkdir(rdi=path, rsi=mode) -> rax
 .global sys_mkdir

@@ -87,7 +87,8 @@
     lea edi, [r13d + RV_A0]; call rv_pop
     jmp 4b
 5:  mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call rv_emit32         # jal ra, fn
+    mov edi, 0x00000F97; call rv_emit32         # auipc t6, 0
+    mov edi, 0x000F80E7; call rv_emit32         # jalr ra, t6, 0
     mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     jmp .Lrve_ret
 

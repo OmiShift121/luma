@@ -171,15 +171,58 @@
     mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr # rax = req_len
-    mov edi, 0xC08548; call emit_u24        # test rax, rax
     mov edi, 0xD231; call emit_u16          # xor edx, edx
-    mov edi, 0x0F48; call emit_u16; mov edi, 0xC248; call emit_u16 # cmovs rax, rdx (Wait: 48 0F 48 C2 -> emit cleanly!)
+    mov edi, 0xC08548; call emit_u24        # test rax, rax (after xor, which clears SF)
+    mov edi, 0xC2480F48; call emit_u32      # cmovs rax, rdx
     mov edi, 0x5A; call emit_u8             # pop rdx (cap)
     mov edi, 0xD03948; call emit_u24        # cmp rax, rdx
     mov edi, 0x0F48; call emit_u16; mov edi, 0xD042; call emit_u16 # cmovb rdx, rax
     mov edi, 0x5E; call emit_u8             # pop rsi (ptr)
     mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
     call .Lcc_call_stdlib_ext
+    jmp .Lce_ret
+
+# Generic dispatcher for all 47 Phase 3 & Phase 4 Production Builtins (0x10110..0x1013E)
+.Lcc_prod_ext:
+    sub ebx, BUILTIN_PROD_BASE
+    mov r14d, ebx                           # op (0..46)
+    mov edi, 0x60EC8348; call emit_u32      # sub rsp, 96 (ProdArgs: 6 x {ptr/val, len})
+    mov r13, qword ptr [r12 + NODE_OFF_A]   # cur arg node
+    xor r15d, r15d                          # byte offset 0, 16, 32, 48, 64, 80
+.Lcc_pe_loop:
+    cmp r13, -1; je .Lcc_pe_call
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_SLICE_BASE + TY_U8;  je .Lcc_pe_buf
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je .Lcc_pe_buf
+    cmp ecx, TY_ARRAY_BASE + TY_U8;  je .Lcc_pe_buf
+    cmp ecx, TY_VEC_BASE + TY_U8;    je .Lcc_pe_buf
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x24448948; call emit_u32; mov edi, r15d; call emit_u8
+    mov edi, 0x2444C748; call emit_u32; lea edi, [r15d + 8]; call emit_u8
+    xor edi, edi; call emit_u32
+    jmp .Lcc_pe_next
+.Lcc_pe_buf:
+    mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then len
+    mov edi, 0x5A; call emit_u8             # pop rdx (len)
+    mov edi, 0x58; call emit_u8             # pop rax (ptr)
+    mov edi, 0x24448948; call emit_u32; mov edi, r15d; call emit_u8
+    mov edi, 0x24548948; call emit_u32; lea edi, [r15d + 8]; call emit_u8
+.Lcc_pe_next:
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    add r15d, 16
+    jmp .Lcc_pe_loop
+.Lcc_pe_call:
+    mov edi, 0xE68948; call emit_u24        # mov rsi, rsp (&ProdArgs)
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    or  qword ptr [rip + g_used_helpers], HBIT_STR_ALLOC
+    bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    mov edi, 0xE8; call emit_u8
+    mov r8, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; xor ecx, ecx; call patch_add
+    mov edi, 0x60C48348; call emit_u32      # add rsp, 96
     jmp .Lce_ret
 
 # ============================================================================
@@ -221,6 +264,10 @@ cg_try_rand_while:
     cmp dword ptr [r13 + NODE_OFF_KIND], NODE_ASSIGN; jne .Lcrw_no
     mov ebx, dword ptr [r13 + NODE_OFF_SYM]
     cmp ebx, dword ptr [rsp + 0]; je .Lcrw_no
+    # A reduction that changes its own bound has no fixed trip count.
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Lcrw_bound_ok
+    cmp ebx, dword ptr [r10 + NODE_OFF_SYM]; je .Lcrw_no
+.Lcrw_bound_ok:
     mov dword ptr [rsp + 4], ebx
     mov rax, qword ptr [r13 + NODE_OFF_A]; cmp rax, -1; je .Lcrw_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -229,6 +276,8 @@ cg_try_rand_while:
     mov dword ptr [rsp + 8], 0
     cmp ecx, TOK_CARET; je 3f
     cmp ecx, TOK_PLUS; jne .Lcrw_no
+    # The batched helper wraps and cannot report intermediate overflows.
+    cmp qword ptr [rip + g_no_ovf_checks], 0; je .Lcrw_no
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_U64; jne .Lcrw_no
     mov dword ptr [rsp + 8], 1
 3:  mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
@@ -261,7 +310,12 @@ cg_try_rand_while:
     mov edi, 0x5E; call emit_u8                      # pop rsi (limit)
     mov edi, 0x56; call emit_u8                      # push rsi (limit)
     mov edi, 0xC62948; call emit_u24                 # sub rsi, rax (rem = limit - i)
-    mov edi, 0x8E0F; call emit_u16                   # jle .done
+    mov edi, 0x8E0F                                  # jle .done (signed)
+    cmp dword ptr [r15 + NODE_OFF_AUX], TY_U64
+    jne .Lcrw_emit_skip
+    mov edi, 0x860F                                  # jbe .done (unsigned)
+.Lcrw_emit_skip:
+    call emit_u16
     mov r13, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     # Store i = limit, load acc -> rdx, call HELPER_STDLIB_EXT(op=22|23)
@@ -278,7 +332,7 @@ cg_try_rand_while:
 5:  call emit_u32
     call .Lcc_call_stdlib_ext
     mov edi, dword ptr [rsp + 4]; call cg_store_var_rax # acc = rax
-    mov edi, 0xEB; call emit_u8; mov edi, 1; call emit_u8 # jmp +1 (skip pop on jle)
+    mov edi, 0xEB; call emit_u8; mov edi, 1; call emit_u8 # skip the empty-loop pop
     # .done: pop unused limit
     mov rax, qword ptr [rip + g_code_len]
     lea rcx, [r13 + 4]; sub rax, rcx

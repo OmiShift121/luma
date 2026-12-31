@@ -21,7 +21,17 @@ parser_begin:
     mov qword ptr [rip + g_call_targ_cnt], 0
     mov qword ptr [rip + g_fntype_count], 0
     mov qword ptr [rip + g_capture_count], 0
-    ret
+    mov qword ptr [rip + g_trait_count], 0
+    mov qword ptr [rip + g_trait_meth_cnt], 0
+    mov qword ptr [rip + g_gfn_bound_cnt], 0
+    cmp qword ptr [rip + g_trait_impls_dirty], 0
+    je 1f
+    lea rdi, [rip + g_trait_impls]
+    xor eax, eax
+    mov ecx, (64 * 256) / 8
+    rep stosq
+    mov qword ptr [rip + g_trait_impls_dirty], 0
+1:  ret
 
 # expect_gt(): consumes `>`, or splits `>>` (TOK_SHR) into two `>` tokens (C++11/Rust/TS style)
 expect_gt:
@@ -74,7 +84,37 @@ p_tparam_find:
     pop rbx
     ret
 
-# p_parse_tparams() -> eax (count 1..4 or -1 on error): consumes `<T, U, ...>` into p_tparam_*
+# trait_find(rdi=ptr, rsi=len) -> eax (0..63 or -1)
+trait_find:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    xor ebx, ebx
+1:  cmp rbx, qword ptr [rip + g_trait_count]
+    jae 2f
+    mov rax, rbx
+    shl rax, 5
+    lea rcx, [rip + g_traits]
+    mov rdi, qword ptr [rcx + rax + 0]
+    mov esi, dword ptr [rcx + rax + 8]
+    mov rdx, r12
+    mov ecx, r13d
+    call slice_eq
+    test eax, eax
+    jnz 3f
+    inc rbx
+    jmp 1b
+2:  mov eax, -1
+    jmp 4f
+3:  mov eax, ebx
+4:  pop r13
+    pop r12
+    pop rbx
+    ret
+
+# p_parse_tparams() -> eax (count 1..4 or -1 on error): consumes `<T[: Trait1 + Trait2], U, ...>` into p_tparam_*
 p_parse_tparams:
     push rbx
     push r12
@@ -82,6 +122,11 @@ p_parse_tparams:
     lea rsi, [rip + .Lerr_exp_lt]
     call expect
     cmp eax, -1; je .Lptp_err
+    lea r8, [rip + p_tparam_bounds]
+    mov qword ptr [r8 + 0], 0
+    mov qword ptr [r8 + 8], 0
+    mov qword ptr [r8 + 16], 0
+    mov qword ptr [r8 + 24], 0
     xor ebx, ebx
 1:  cmp ebx, 4; jae .Lptp_err
     mov edi, TOK_IDENT
@@ -96,6 +141,45 @@ p_parse_tparams:
     mov qword ptr [r8 + rbx * 8], rcx
     lea r8, [rip + p_tparam_lens]
     mov dword ptr [r8 + rbx * 4], edx
+    # Optional trait bounds `: Trait1 + Trait2`
+    call peek_kind
+    cmp eax, TOK_COLON
+    jne .Lptp_next
+    call advance
+.Lptp_bloop:
+    mov edi, TOK_IDENT
+    lea rsi, [rip + .Lerr_exp_ident]
+    call expect
+    cmp eax, -1; je .Lptp_err
+    mov r12, rax
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    call trait_find
+    cmp eax, -1
+    jne 5f
+    mov rdi, r12
+    lea rsi, [rip + .Lerr_trait_code]
+    lea rdx, [rip + .Lerr_trait_undef]
+    lea rcx, [rip + .Lerr_p_cause]
+    lea r8, [rip + .Lerr_trait_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    jmp 6f
+5:  mov ecx, eax
+    mov rax, 1
+    shl rax, cl
+    lea r8, [rip + p_tparam_bounds]
+    or qword ptr [r8 + rbx * 8], rax
+6:  call peek_kind
+    cmp eax, TOK_PLUS
+    jne .Lptp_next
+    call advance
+    jmp .Lptp_bloop
+.Lptp_next:
     inc ebx
     call peek_kind
     cmp eax, TOK_COMMA
@@ -511,25 +595,47 @@ parser_module:
     cmp eax, TOK_STRUCT
     je .Ltop_struct
 
-    # Top-level `impl StructName { ... }` (contextual keyword)
+    # Top-level `trait Name { ... }` or `impl [Trait for] StructName { ... }` (contextual keywords)
     cmp eax, TOK_IDENT
     jne 10f
     mov edi, 1; call peek_kind_n
     cmp eax, TOK_IDENT; jne 10f
     mov edi, 2; call peek_kind_n
-    cmp eax, TOK_LBRACE; jne 10f
+    cmp eax, TOK_LBRACE; je 11f
+    cmp eax, TOK_FOR; jne 10f
+11: mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    push rdi; push rsi
+    lea rdx, [rip + .Lstr_impl]
+    call slice_eq_cstr
+    pop rsi; pop rdi
+    test eax, eax; jnz .Ltop_impl
+    lea rdx, [rip + .Lstr_trait]
+    call slice_eq_cstr
+    test eax, eax; jnz .Ltop_trait
+    call peek_kind
+10:
+    # Function: [extern ["C"] | export ["C"]] [unsafe] [async] fn ...
+    cmp eax, TOK_FN
+    je .Ltop_fn
+    cmp eax, TOK_IDENT
+    jne 15f
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_FN
+    jne 14f
     mov rax, qword ptr [rip + p_pos]
     shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
-    lea rdx, [rip + .Lstr_impl]
+    lea rdx, [rip + .Lstr_async]
     call slice_eq_cstr
-    test eax, eax; jnz .Ltop_impl
-10:
-    # Function: [extern ["C"] | export ["C"]] [unsafe] fn ...
-    cmp eax, TOK_FN
-    je .Ltop_fn
-    cmp eax, TOK_EXPORT
+    test eax, eax
+    jnz .Ltop_fn
+14: call peek_kind
+15: cmp eax, TOK_EXPORT
     jne 2f
     mov edi, 1
     call peek_kind_n
@@ -542,25 +648,45 @@ parser_module:
     mov edi, 2; call peek_kind_n
     cmp eax, TOK_IDENT; jne .Ltop_fn
     mov edi, 3; call peek_kind_n
-    cmp eax, TOK_LBRACE; jne .Ltop_fn
-    mov rax, qword ptr [rip + p_pos]
+    cmp eax, TOK_LBRACE; je 12f
+    cmp eax, TOK_FOR; jne .Ltop_fn
+12: mov rax, qword ptr [rip + p_pos]
     inc rax; shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
+    push rdi; push rsi
     lea rdx, [rip + .Lstr_impl]
     call slice_eq_cstr
+    pop rsi; pop rdi
     test eax, eax; jnz .Ltop_export_impl
+    lea rdx, [rip + .Lstr_trait]
+    call slice_eq_cstr
+    test eax, eax; jnz .Ltop_export_trait
     jmp .Ltop_fn
 2:
     cmp eax, TOK_EXTERN
     je .Ltop_fn
     cmp eax, TOK_UNSAFE
     jne .Ltop_stmt
-    # Check if next token is TOK_FN (otherwise unsafe let / unsafe { } script stmt)
+    # Check if next token is TOK_FN or contextual `async fn` (otherwise unsafe let / unsafe { } script stmt)
     mov edi, 1
     call peek_kind_n
     cmp eax, TOK_FN
     je .Ltop_fn
+    cmp eax, TOK_IDENT
+    jne .Ltop_stmt
+    mov edi, 2
+    call peek_kind_n
+    cmp eax, TOK_FN
+    jne .Ltop_stmt
+    mov rax, qword ptr [rip + p_pos]
+    inc rax; shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_async]
+    call slice_eq_cstr
+    test eax, eax
+    jnz .Ltop_fn
     jmp .Ltop_stmt
 
 .Ltop_at:
@@ -632,6 +758,14 @@ parser_module:
     mov qword ptr [rip + p_method_flags], 0
     test eax, eax
     jz .Ltop_splice_extra
+    jmp .Ltop_sync
+
+.Ltop_export_trait:
+    call advance            # consume 'export'
+.Ltop_trait:
+    call parse_trait
+    test eax, eax
+    jz .Ltop_loop
     jmp .Ltop_sync
 
 .Ltop_export_impl:

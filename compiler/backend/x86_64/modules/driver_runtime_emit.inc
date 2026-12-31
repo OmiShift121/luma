@@ -1,4 +1,34 @@
 # compiler/backend/x86_64/modules/driver_runtime_emit.inc — x86_64_codegen driver & helper dispatcher
+cg_ensure_bufs:
+    cmp qword ptr [rip + cg_brk_offs], 0
+    jne 1f
+    mov rdi, (16384 * 4) * 4 + (65536 * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
+    call sys_mmap_anon
+    mov qword ptr [rip + cg_brk_offs], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_brk_depths], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_cnt_offs], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_cnt_depths], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_var_loc], rax
+    add rax, 65536 * 4
+    mov qword ptr [rip + cg_trap_tab], rax
+    add rax, CG_TRAP_CAP * 32
+    mov qword ptr [rip + cg_fact_lo], rax
+    add rax, CG_MAX_VARS * 8
+    mov qword ptr [rip + cg_fact_hi], rax
+    add rax, CG_MAX_VARS * 8
+    mov qword ptr [rip + cg_fact_log], rax
+    add rax, CG_FACT_CAP * 24
+    mov qword ptr [rip + cg_js_var], rax
+    add rax, CG_JS_CAP * 4
+    mov qword ptr [rip + cg_js_lo], rax
+    add rax, CG_JS_CAP * 8
+    mov qword ptr [rip + cg_js_hi], rax
+1:  ret
+
 # x86_64_codegen() -> rax (0 ok, -1 err)
 .global x86_64_codegen
 x86_64_codegen:
@@ -10,6 +40,7 @@ x86_64_codegen:
     push r14
     push r15
 
+    call cg_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -1120,6 +1151,8 @@ x86_64_codegen:
     jnc .Lcg_ch_scat
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], r13
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    jne .Lcg_ch_slen_body
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc .Lcg_ch_slen_body
     lea rdi, [rip + .Lx64_slen_cache_start]
@@ -2366,7 +2399,7 @@ x86_64_codegen:
     mov qword ptr [rip + g_helper_offs + HELPER_VEC_SORT * 8], rax
     lea rdi, [rip + .Lx64_simd_str_blob]
     mov esi, .Lx64_simd_str_blob_end - .Lx64_simd_str_blob
-    call emit_bytes
+    call emit_lz_code
 2202:
     test qword ptr [rip + g_used_helpers2], HBIT2_JSON_OP
     jz 2203f
@@ -2381,7 +2414,7 @@ x86_64_codegen:
     call emit_bytes
     lea rdi, [rip + .Lx64_json_blob]
     mov esi, .Lx64_json_blob_end - .Lx64_json_blob
-    call emit_bytes
+    call emit_lz_code
 2203:
     test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
     jz 2204f
@@ -2400,17 +2433,20 @@ x86_64_codegen:
     call emit_bytes
     lea rdi, [rip + .Lx64_regex_blob]
     mov esi, .Lx64_regex_blob_end - .Lx64_regex_blob
-    call emit_bytes
+    call emit_lz_code
 2204:
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc 2205f
     call cg_get_se_bss_off
     mov r14, rax
-    # Pad BEFORE trampoline so trampoline (5B) + wrapper (20B) = 25B lands
-    # _luma_x64_stdlib_ext_start on an EXACT 16-byte boundary (required for movdqa, 0 runtime NOPs!)
+    # Align the payload for movdqa after the trampoline and wrapper.
 22040:
     mov rax, qword ptr [rip + g_code_len]
     add rax, 25
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    je 1f
+    add rax, .Lx64_path_reset_end - .Lx64_path_reset_start
+1:
     test rax, 15
     jz 22042f
     mov edi, 0x90; call emit_u8
@@ -2438,10 +2474,51 @@ x86_64_codegen:
     jmp 22041f
 22043: mov edi, 1
 22041: call emit_u32
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    je 1f
+    lea rdi, [rip + .Lx64_path_reset_start]
+    mov esi, .Lx64_path_reset_end - .Lx64_path_reset_start
+    call emit_bytes
+1:
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
-    call emit_bytes
+    call emit_lz_code
 2205:
+    bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    jnc 2206f
+    # Allocate 4096B 64-byte aligned BSS block for prod_ext state (TLS conns, etc.)
+    mov rax, qword ptr [rip + g_bss_size]
+    add rax, 63; and rax, -64
+    mov r14, rax
+    add rax, 4096
+    mov qword ptr [rip + g_bss_size], rax
+    # Trampoline `jmp HELPER_STR_ALLOC` (5B) right before entry
+    mov edi, 0xE9; call emit_u8
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
+    lea rdi, [rip + .Lx64_tramp_json]       # lea r9, [rip - 12] (&tramp_alloc)
+    mov esi, 7; call emit_bytes
+    mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (bss_ptr)
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
+    xor edi, edi
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 22050f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    jne 22051f
+    mov edi, 2
+    jmp 22051f
+22050: mov edi, 1
+22051: call emit_u32
+    lea rdi, [rip + .Lx64_prod_ext_blob]
+    mov esi, .Lx64_prod_ext_blob_end - .Lx64_prod_ext_blob
+    call emit_lz_code
+2206:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f
     mov rax, qword ptr [rip + g_code_len]
@@ -2449,10 +2526,10 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_net_epoll_start]
     mov esi, .Lrt_net_epoll_end - .Lrt_net_epoll_start
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
-    jne 22051f
+    jne 22061f
     lea rdi, [rip + .Lrt_net_epoll_fbsd_start]
     mov esi, .Lrt_net_epoll_fbsd_end - .Lrt_net_epoll_fbsd_start
-22051: call emit_bytes
+22061: call emit_bytes
 221:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_COPY_BYTES
     jz 222f

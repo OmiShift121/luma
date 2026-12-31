@@ -29,9 +29,9 @@
 
 SEC_BSS
 .p2align 3
-pk_tab:         .space MOD_MAX * PK_SIZE
-pk_deps:        .space PK_DEPS * DEP_SIZE
-pk_storage:     .space MOD_MAX * (PK_CAP * 2)
+pk_tab:         .quad 0
+pk_deps:        .quad 0
+pk_storage:     .quad 0
 pk_filename:    .space PK_CAP
 pk_stat:        .space 16
 pk_count:       .quad 0
@@ -55,7 +55,7 @@ pkg_reset:
 # pkg_find_identity(rdi=dev/ino pair) -> existing manifest or zero.
 .global pkg_find_identity
 pkg_find_identity:
-    lea rax, [rip + pk_tab]
+    mov rax, qword ptr [rip + pk_tab]
     mov rcx, qword ptr [rip + pk_count]
     mov r8, qword ptr [rdi]
     mov r9, qword ptr [rdi + 8]
@@ -74,6 +74,7 @@ pkg_find_identity:
 # pkg_open(rdi=manifest path) -> record, 0 if absent, -1 if invalid.
 # Callers supply a NUL-terminated path shorter than PK_CAP.
 pkg_open:
+    call pkg_ensure_bufs
     push rbx
     push r12
     push r13
@@ -91,10 +92,10 @@ pkg_open:
     cmp rax, MOD_MAX
     jae .Lpko_limit
     imul rcx, rax, PK_SIZE
-    lea rbx, [rip + pk_tab]
+    mov rbx, qword ptr [rip + pk_tab]
     add rbx, rcx
     imul rax, rax, PK_CAP * 2
-    lea r13, [rip + pk_storage]
+    mov r13, qword ptr [rip + pk_storage]
     add r13, rax
     mov rdi, rbx
     mov esi, PK_SIZE
@@ -279,7 +280,7 @@ pkg_parse:
     mov rbx, rdi
     mov r12, rsi
     xor r13d, r13d
-    lea rax, [rip + pk_deps]
+    mov rax, qword ptr [rip + pk_deps]
     add rax, qword ptr [rip + pk_used]
     mov qword ptr [rbx + PK_FIRST], rax
     mov qword ptr [rbx + PK_END], rax
@@ -465,6 +466,7 @@ pkg_parse:
 # pkg_project(rdi=length of p_toml_buf): validate the current project.
 .global pkg_project
 pkg_project:
+    call pkg_ensure_bufs
     sub rsp, 8
     mov qword ptr [rip + pk_original_len], rdi
     call pkg_reset
@@ -606,6 +608,7 @@ pkg_entry_path:
 # resolve bare imports to that dependency instead of the built-in virtual module.
 .global pkg_has_dep
 pkg_has_dep:
+    call pkg_ensure_bufs
     push rbx
     push r12
     push r13
@@ -652,6 +655,7 @@ pkg_has_dep:
 # -> rax=resolved path or 0 on error, rdx=owning manifest (0 for scripts).
 .global pkg_import
 pkg_import:
+    call pkg_ensure_bufs
     push rbx
     push r12
     push r13
@@ -753,6 +757,7 @@ SEC_RODATA
 SEC_TEXT
 .global pkg_install
 pkg_install:
+    call pkg_ensure_bufs
     push rbx
     push r12
     push r13
@@ -1112,3 +1117,27 @@ SEC_RODATA
 .include "compiler/project/git.inc"
 
 .include "compiler/project/selectors.inc"
+
+SEC_TEXT
+# pkg_ensure_bufs(): lazily allocate package/git/selector slab once on demand.
+pkg_ensure_bufs:
+    cmp qword ptr [rip + pk_tab], 0
+    jne 1f
+    push rdi; push rsi; push rdx; push rcx; push r8; push r9
+    mov rdi, (MOD_MAX * PK_SIZE) + (PK_DEPS * DEP_SIZE) + (MOD_MAX * (PK_CAP * 2)) + (PK_DEPS * PG_PATH_CAP) + PG_LOCK_CAP + PG_LOCK_CAP + PS_CAP
+    call sys_mmap_anon
+    mov qword ptr [rip + pk_tab], rax
+    add rax, MOD_MAX * PK_SIZE
+    mov qword ptr [rip + pk_deps], rax
+    add rax, PK_DEPS * DEP_SIZE
+    mov qword ptr [rip + pk_storage], rax
+    add rax, MOD_MAX * (PK_CAP * 2)
+    mov qword ptr [rip + pg_paths], rax
+    add rax, PK_DEPS * PG_PATH_CAP
+    mov qword ptr [rip + pg_lock], rax
+    add rax, PG_LOCK_CAP
+    mov qword ptr [rip + pg_expected], rax
+    add rax, PG_LOCK_CAP
+    mov qword ptr [rip + ps_catalog], rax
+    pop r9; pop r8; pop rcx; pop rdx; pop rsi; pop rdi
+1:  ret

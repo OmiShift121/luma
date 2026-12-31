@@ -1046,10 +1046,6 @@ cg_try_construct:
 .Lcs_byref_assign:
     # Reassigning a `mut p: Struct/Vec/StringBuilder` parameter copies or transfers into *p
     mov r14d, ecx
-    mov edi, ecx
-    and edi, ~VMETA_BYREF
-    call ty_agg_size
-    mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr                       # rax = src aggregate ptr
     mov edi, 0x50; call emit_u8             # push rax
@@ -1065,8 +1061,15 @@ cg_try_construct:
     mov rsi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_vec_assign_body
     jmp .Lcs_ret
-1:  mov edi, r13d
-    call cg_emit_rep_movsq
+1:  # A mutable parameter can refer to a field with no slot padding.
+    mov edi, r14d
+    and edi, ~VMETA_BYREF
+    call ty_exact_size
+    mov edi, eax
+    test edi, 7; jz 2f
+    call cg_emit_rep_movsb
+    jmp .Lcs_ret
+2:  call cg_emit_rep_movsq
     jmp .Lcs_ret
 
 .Lcs_ret_sret:
@@ -1114,6 +1117,7 @@ cg_try_construct:
     cmp dword ptr [rcx + NODE_OFF_NEXT], -1
     jne .Lcs_if_normal
     mov edx, dword ptr [rcx + NODE_OFF_KIND]
+    cmp edx, NODE_RETURN; je .Lcs_if_return
     cmp edx, NODE_BREAK; je .Lcs_if_bc
     cmp edx, NODE_CONTINUE; jne .Lcs_if_normal
 .Lcs_if_bc:
@@ -1124,19 +1128,53 @@ cg_try_construct:
     cmp edx, NODE_BREAK
     jne 1f
     mov rcx, qword ptr [rip + cg_brk_cnt]
-    lea r8, [rip + cg_brk_offs];   mov dword ptr [r8 + rcx * 4], eax
-    lea r8, [rip + cg_brk_depths]; mov r9, qword ptr [rip + cg_loop_depth]
+    mov r8, qword ptr [rip + cg_brk_offs];   mov dword ptr [r8 + rcx * 4], eax
+    mov r8, qword ptr [rip + cg_brk_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
     inc rcx; mov qword ptr [rip + cg_brk_cnt], rcx
     jmp 2f
 1:  mov rcx, qword ptr [rip + cg_cnt_cnt]
-    lea r8, [rip + cg_cnt_offs];   mov dword ptr [r8 + rcx * 4], eax
-    lea r8, [rip + cg_cnt_depths]; mov r9, qword ptr [rip + cg_loop_depth]
+    mov r8, qword ptr [rip + cg_cnt_offs];   mov dword ptr [r8 + rcx * 4], eax
+    mov r8, qword ptr [rip + cg_cnt_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
     inc rcx; mov qword ptr [rip + cg_cnt_cnt], rcx
 2:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov esi, 1
     call cg_fact_cond
+    jmp .Lcs_ret
+
+.Lcs_if_return:
+    # Let the usual case fall through. Only a literal boolean with no
+    # cleanup at this site can use the shared epilogue after the body.
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_sdc_stop_stmt], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_try_frame], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_loop_depth], 0; je .Lcs_if_normal
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_tre_kind], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_cur_fn_has_drop], 0; jne .Lcs_if_normal
+    cmp qword ptr [rip + cg_str_active], 0; jne .Lcs_if_normal
+    mov rax, qword ptr [rip + cg_cur_fn_idx]
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_BOOL; jne .Lcs_if_normal
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    cmp rcx, -1; je .Lcs_if_normal
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BOOL; jne .Lcs_if_normal
+    mov rbx, qword ptr [rcx + NODE_OFF_A]
+    cmp rbx, 1; ja .Lcs_if_normal
+    lea rcx, [rip + cg_loop_bool_ret]
+    lea rbx, [rcx + rbx * 8]
+    mov rsi, qword ptr [rbx]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov edx, 1
+    call cg_emit_guard_part
+    mov qword ptr [rbx], rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, 1
+    call cg_fact_cond
+    call cg_bchk_clear
     jmp .Lcs_ret
 
 .Lcs_if_normal:
@@ -1400,16 +1438,16 @@ cg_case_var:
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_block
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     call cg_bchk_clear
     mov rdi, r13
     call cg_emit_jmp_back
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -1452,8 +1490,8 @@ cg_case_var:
 11: mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_block
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     call cg_bchk_clear
@@ -1519,8 +1557,8 @@ cg_case_var:
     call cg_bchk_undo
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -1613,8 +1651,8 @@ cg_case_var:
     call cg_fact_undo
 
 1:  mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -1642,8 +1680,8 @@ cg_case_var:
 .Lcs_for_brks:
     push qword ptr [rip + cg_brk_cnt]
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     pop rax
@@ -1771,6 +1809,12 @@ cg_case_var:
     test eax, eax; jnz .Lcs_loop_exit
     call cg_try_vec_append
     test eax, eax; jnz .Lcs_loop_exit
+    mov rdi, r14
+    call cg_guard_vec_sum_loop
+    mov r14, rax
+    mov rdi, r14
+    call cg_guard_str_bytes
+    mov r14, rax
 .Lfr_body:
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
@@ -1779,18 +1823,32 @@ cg_case_var:
 11: push qword ptr [rip + cg_fact_n]
     mov rdi, r12
     call cg_range_loop_facts
+    # A short continue can jump directly to this body. Save the outer
+    # frame across nested ranges. The depth excludes other inner loops.
+    push qword ptr [rip + cg_range_head]
+    push r12                                # +24 range node
+    push r13                                # +16 body offset
+    push qword ptr [rip + cg_loop_depth]     # +8 loop depth
+    push 0                                  # +0 optional exit jump
+    mov qword ptr [rip + cg_range_head], rsp
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     call cg_emit_block
+    pop qword ptr [rbp - 48]                # the guard fixup is already in r14
+    add rsp, 24
+    pop qword ptr [rip + cg_range_head]
     pop rdi
     call cg_fact_undo
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
     call .Lfr_step
+    mov rdi, qword ptr [rbp - 48]
+    test rdi, rdi; jz .Lcs_loop_exit
+    call cg_patch_guard
     jmp .Lcs_loop_exit
 .Lfr_step:
     # Increment `i` by 1 (in-register `add r_i, 1` or `[rbp+off] += 1`)
@@ -2056,8 +2114,8 @@ cg_case_var:
     pop rbx
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -2077,8 +2135,8 @@ cg_case_var:
     mov dword ptr [rdx + r13], r8d
 
     mov rdi, rax
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -2704,8 +2762,8 @@ cg_case_var:
     call cg_fact_undo
     pop rbx
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     mov edi, dword ptr [rsp + 24]
@@ -2823,8 +2881,8 @@ cg_case_var:
     pop rbx
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     # idx += 1
@@ -2846,8 +2904,8 @@ cg_case_var:
     mov rdx, qword ptr [rip + g_code_buf]
     mov dword ptr [rdx + r14], r8d
     mov rdi, rax
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -2862,19 +2920,38 @@ cg_case_var:
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_brk_cnt]
-    lea rcx, [rip + cg_brk_offs];   mov dword ptr [rcx + rax * 4], ebx
-    lea rcx, [rip + cg_brk_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
+    mov rcx, qword ptr [rip + cg_brk_offs];   mov dword ptr [rcx + rax * 4], ebx
+    mov rcx, qword ptr [rip + cg_brk_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx
     inc rax; mov qword ptr [rip + cg_brk_cnt], rax
     jmp .Lcs_ret
 
 .Lcs_continue:
+    # Duplicate the normal increment and test once near the top of a
+    # range. This avoids a forward jump on each pass through a common
+    # early continue. Only exhaustion jumps forward to the shared exit.
+    mov rbx, qword ptr [rip + cg_range_head]
+    test rbx, rbx; jz 1f
+    mov rax, qword ptr [rip + cg_loop_depth]
+    cmp qword ptr [rbx + 8], rax; jne 1f
+    cmp qword ptr [rbx], 0; jne 1f
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, qword ptr [rbx + 16]
+    cmp rax, 96; ja 1f                      # leave room for a short backedge
+    mov r12, qword ptr [rbx + 24]
+    mov r13, qword ptr [rbx + 16]
+    call .Lfr_step
     mov edi, 0xE9; call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rbx], rax
+    xor edi, edi; call emit_u32
+    jmp .Lcs_ret
+1:  mov edi, 0xE9; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_cnt_cnt]
-    lea rcx, [rip + cg_cnt_offs];   mov dword ptr [rcx + rax * 4], ebx
-    lea rcx, [rip + cg_cnt_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
+    mov rcx, qword ptr [rip + cg_cnt_offs];   mov dword ptr [rcx + rax * 4], ebx
+    mov rcx, qword ptr [rip + cg_cnt_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx
     inc rax; mov qword ptr [rip + cg_cnt_cnt], rax
     jmp .Lcs_ret

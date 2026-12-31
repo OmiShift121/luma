@@ -120,6 +120,35 @@ else
     fail "x86-64 ASCII range checks"
 fi
 
+RC=0
+ERR_BORROW="$("$LUMA" check "$ROOT/tests/diagnostics/vec_borrow_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0205]:' <<< "$ERR_BORROW")" -eq 4 ] &&
+        grep -Fq "defined at: $ROOT/tests/diagnostics/vec_borrow_fail.lm:11:22" <<< "$ERR_BORROW"; then
+    ok "A mutable Vec and a slice of the same binding cannot overlap in a call"
+else
+    fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
+fi
+
+if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
+    ok "Nested catches discard pending operands and handle more than 64 error sites"
+else
+    fail "Catch stack or error branch targets"
+fi
+
+if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
+    ok "Standard library hashes, HMAC and byte counts"
+else
+    fail "Standard library extensions"
+fi
+
+if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&
+   ld -nostdlib -static -z noexecstack -o "$TMP/rand_initial" "$TMP/rand_initial.o" &&
+   "$TMP/rand_initial"; then
+    ok "Auto-seeded x86-64 random reductions preserve their initial accumulator"
+else
+    fail "Auto-seeded x86-64 random reduction"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else
@@ -233,6 +262,12 @@ if [ "$RC" -eq 1 ] && echo "$ERR_LEN" | grep -Fq "error[E0401]: cannot call .len
     ok "Reassigning an optional string invalidates the earlier null check"
 else
     fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
+fi
+
+if python3 "$ROOT/tests/cli/editions.py"; then
+    ok "Project editions follow compiler releases and preserve 2026 manifests"
+else
+    fail "Project edition defaults and compatibility"
 fi
 
 # 11d. Output must be identical with default multi-core and --single-core
@@ -820,10 +855,14 @@ run_uefi_arm64_qemu() {
     local efi="$1"
     local log="$2"
     local wait_pat="$3"
+    shift 3
     local esp="$TMP/uefi_arm64_esp"
     rm -rf "$esp" "$log"
     mkdir -p "$esp/EFI/BOOT"
     cp "$efi" "$esp/EFI/BOOT/BOOTAA64.EFI"
+    if [ "$#" -gt 0 ]; then
+        cp "$@" "$esp/EFI/BOOT/"
+    fi
     local pflash=()
     if [ "$(stat -c%s "$AAVMF_CODE")" -eq 67108864 ]; then
         pflash=(-drive "if=pflash,format=raw,readonly=on,file=$AAVMF_CODE")
@@ -833,26 +872,41 @@ run_uefi_arm64_qemu() {
     else
         pflash=(-bios "$AAVMF_CODE")
     fi
-    qemu-system-aarch64 \
-        -machine virt \
-        -cpu cortex-a57 \
-        -m 256M \
-        -nographic \
-        -monitor none \
-        -serial "file:$log" \
-        "${pflash[@]}" \
-        -drive "format=raw,file=fat:rw:$esp" \
-        -net none >/dev/null 2>&1 &
-    local qpid=$!
-    for _ in $(seq 1 300); do
-        if [ -f "$log" ] && grep -aqE "$wait_pat" "$log" 2>/dev/null; then
-            break
+    # EDK2 can stall during console setup, before loading a boot image.
+    # Match only its banner and terminal escapes, never guest output.
+    local preboot=$'^UEFI firmware \\(version [^\r\n]+\\)\r?\n(\x1b\\[[0-9;=]*[[:alpha:]])+$'
+    local attempt qpid timed_out
+    for attempt in 1 2; do
+        : > "$log"
+        qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 256M \
+            -nographic \
+            -monitor none \
+            -serial "file:$log" \
+            "${pflash[@]}" \
+            -drive "format=raw,file=fat:rw:$esp" \
+            -net none >/dev/null 2>"$log.stderr" &
+        qpid=$!
+        timed_out=1
+        for _ in $(seq 1 300); do
+            if grep -aqE "$wait_pat" "$log" || ! kill -0 "$qpid" 2>/dev/null; then
+                timed_out=0
+                break
+            fi
+            sleep 0.1
+        done
+        kill "$qpid" 2>/dev/null || true
+        wait "$qpid" 2>/dev/null || true
+        if [[ $attempt == 1 && $timed_out == 1 && $(<"$log") =~ $preboot ]]; then
+            echo "EDK2 stalled before booting ${efi##*/}; retrying once" >&2
+            mv "$log" "$log.first"
+            mv "$log.stderr" "$log.first.stderr"
+        else
+            return 0
         fi
-        kill -0 "$qpid" 2>/dev/null || break
-        sleep 0.1
     done
-    kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
 }
 
 if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -n "$AAVMF_CODE" ]; then
@@ -952,25 +1006,45 @@ function main() {
 }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_trap.lm" -o "$TMP/uefi_a64_trap.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_trap.log" "Aborted"
-    if grep -aqF "error: integer overflow at" "$TMP/uefi_a64_trap.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_trap.log"; then
-        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
-    else
-        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed"
-    fi
 
     cat > "$TMP/uefi_a64_panic.lm" <<'EOF'
 function failNow() { panic("uefi arm64 boom"); }
 function main() { failNow(); }
 EOF
     "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_panic.lm" -o "$TMP/uefi_a64_panic.efi" >/dev/null
-    run_uefi_arm64_qemu "$TMP/uefi_a64_panic.efi" "$TMP/uefi_a64_panic.log" "Aborted"
-    if grep -aqF "error: panic: uefi arm64 boom" "$TMP/uefi_a64_panic.log" \
-       && grep -aqF "Aborted" "$TMP/uefi_a64_panic.log"; then
+
+    # Inspect each StartImage result directly. The boot manager's diagnostic
+    # text depends on the firmware build and can describe a different image.
+    cat > "$TMP/uefi_a64_abort.lm" <<'EOF'
+import * as uefi from "uefi";
+function main() {
+    println("ABORT_TEST_START");
+    const trap = uefi.bootImage("/EFI/BOOT/uefi_a64_trap.efi", "");
+    print("TRAP_STATUS="); println(trap as u64);
+    const status = uefi.bootImage("/EFI/BOOT/uefi_a64_panic.efi", "");
+    print("PANIC_STATUS="); println(status as u64);
+    uefi.shutdown();
+}
+EOF
+    "$LUMA" build --target uefi-arm64 "$TMP/uefi_a64_abort.lm" -o "$TMP/uefi_a64_abort.efi" >/dev/null
+    ABORT_LOG="$TMP/uefi_a64_abort.log"
+    run_uefi_arm64_qemu "$TMP/uefi_a64_abort.efi" "$ABORT_LOG" "PANIC_STATUS=[0-9]+[[:space:]]" \
+        "$TMP/uefi_a64_trap.efi" "$TMP/uefi_a64_panic.efi"
+    EFI_ABORTED=9223372036854775829  # EFIERR(21) = 0x8000000000000015
+    ABORT_OUT="$(tr -d '\r' < "$ABORT_LOG")"
+    # CI extracts one line per failure. Include the actual status or boot error.
+    ABORT_DIAG="$(cat "$ABORT_LOG" "$ABORT_LOG.stderr" | LC_ALL=C tr -cs '[:print:]' ' ' | tail -c 500)"
+    if grep -aqF "error: integer overflow at" <<< "$ABORT_OUT" &&
+       grep -axqF "TRAP_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
+        ok "QEMU AArch64 + EDK2 UEFI runtime trap prints error and returns EFI_ABORTED cleanly"
+    else
+        fail "QEMU AArch64 + EDK2 UEFI runtime trap failed: $ABORT_DIAG"
+    fi
+    if grep -axqF "error: panic: uefi arm64 boom" <<< "$ABORT_OUT" &&
+       grep -axqF "PANIC_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
         ok "QEMU AArch64 + EDK2 UEFI panic(\"msg\") prints error and returns EFI_ABORTED cleanly"
     else
-        fail "QEMU AArch64 + EDK2 UEFI panic failed"
+        fail "QEMU AArch64 + EDK2 UEFI panic failed: $ABORT_DIAG"
     fi
 fi
 
@@ -2567,16 +2641,24 @@ fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null
 "$LUMA" build --target windows-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_win.exe" >/dev/null
-python3 - "$TMP/readline_mac_a64" <<'PYEOF' || RL_OK=0
+if [ "$RL_OK" -eq 1 ]; then
+    ok "Linux fs.readLine() handles CRLF, long lines and EOF; macOS and Windows builds succeeded"
+else
+    fail "Linux fs.readLine() mismatch: x64=[$RL_X64] arm64=[${RL_A64:-not run}]"
+fi
+
+if python3 - "$TMP/readline_mac_a64" <<'PYEOF'
 # Both Darwin read error (carry set) and EOF (zero bytes) must
 # reach the same pending-line check, even when cross-compiling.
 from pathlib import Path
 import struct, sys
 
 data = Path(sys.argv[1]).read_bytes()
-sig_nc = struct.pack("<II", 0xd2803190, 0xd4001001)  # read_nocancel, svc #0x80
-sig_rd = struct.pack("<II", 0xd2800070, 0xd4001001)  # read, svc #0x80
-read = data.index(sig_nc) if sig_nc in data else data.index(sig_rd)
+# XNU read (3) and read_nocancel (396) have the same carry/EOF contract.
+calls = {struct.pack("<II", 0xd2800010 | (n << 5), 0xd4001001) for n in (3, 396)}
+matches = [i for i in range(0, len(data) - 7, 4) if data[i:i + 8] in calls]
+assert len(matches) == 1, f"expected one Darwin ARM64 stdin read, found {matches}"
+read = matches[0]
 def target(offset, condition):
     word, = struct.unpack_from("<I", data, offset)
     assert word & 0xff00001f == 0x54000000 | condition
@@ -2584,13 +2666,15 @@ def target(offset, condition):
     return offset + 4 * ((imm ^ 0x40000) - 0x40000)
 
 error = target(read + 8, 2)   # b.hs
+assert struct.unpack_from("<I", data, read + 12)[0] == 0xf100041f  # cmp x0, #1
 eof = target(read + 16, 1)    # b.ne
-assert error == eof and eof > read, (read, error, eof)
+assert error == eof and read + 16 < eof < len(data), (read, error, eof)
+assert struct.unpack_from("<I", data, eof)[0] & 0xff00001f == 0xb5000014  # cbnz x20, finish
 PYEOF
-if [ "$RL_OK" -eq 1 ]; then
-    ok "fs.readLine() strips CRLF/LF and returns null at EOF on x86_64, qemu-aarch64, macOS, and Windows"
+then
+    ok "macOS ARM64 fs.readLine() branches to the pending-line check on error and EOF"
 else
-    fail "fs.readLine() mismatch: x64=[$RL_X64]"
+    fail "macOS ARM64 fs.readLine() error/EOF code generation"
 fi
 
 cat > "$TMP/vec_oob.lm" <<'EOF'
@@ -2781,34 +2865,34 @@ import sys
 
 def fmt(*args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
-    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=5, **kwargs)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=30, **kwargs)
 
-limit = 2 * 1024 * 1024
+limit = 256 * 1024 * 1024
 source = b"//" + b"x" * (limit - 3)
 ok = fmt("--stdin", input=source)
-assert ok.returncode == 0 and ok.stdout == source + b"\n"
+assert ok.returncode == 0 and ok.stdout == source + b"\n", (ok.returncode, ok.stderr)
 for data in (source + b"x", source + b"xy"):
     oversized = fmt("--stdin", input=data)
-    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr
+    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr, (len(data), oversized.returncode, oversized.stderr)
 
 path = Path(sys.argv[2]) / "fmt_expand.lm"
 path.write_bytes(source)
 file_ok = fmt(path, "--stdout")
-assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
-for data in (source, b"function main(){\n" + b"//a\n" * 270000 + b"}\n"):
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n", (file_ok.returncode, file_ok.stderr)
+for data in (source, b"{\n" * 12000):
     path.write_bytes(data)
     rejected = fmt(path)
-    assert rejected.returncode == 1 and b"too large" in rejected.stderr
+    assert rejected.returncode == 1 and b"too large" in rejected.stderr, (len(data), rejected.returncode, rejected.stderr)
     assert path.read_bytes() == data
 path.write_bytes(source[:-1])
 assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
 assert fmt("--check", path).returncode == 0
-subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
+subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=30)
 assert fmt(path.parent, "--check").returncode == 1
-original = b"{\n" * 1300
+original = b"{\n" * 14500
 path.write_bytes(original)
 expanded = fmt(path)
-assert expanded.returncode == 1 and b"too large" in expanded.stderr
+assert expanded.returncode == 1 and b"too large" in expanded.stderr, (expanded.returncode, expanded.stderr)
 assert path.read_bytes() == original
 with open("/dev/null", "wb") as unreadable:
     bad = fmt("--stdin", stdin=unreadable)
@@ -2882,7 +2966,7 @@ fi
 if command -v qemu-riscv64 >/dev/null 2>&1; then
     RV_PARITY_OK=1
     for f in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm examples/scripts/sort.lm \
-             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm \
+             tests/run/arrays.lm tests/run/int_types.lm tests/run/u64_u8_ops.lm tests/run/structs.lm tests/run/mut_struct_fields.lm \
              tests/run/enums_switch.lm tests/run/optionals_result.lm tests/run/floats.lm \
              tests/run/imports.lm tests/run/tail_calls.lm tests/run/short_circuit.lm tests/run/math.lm; do
         base="$(basename "$f" .lm)"
@@ -2895,7 +2979,7 @@ if command -v qemu-riscv64 >/dev/null 2>&1; then
         fi
     done
     if [ "$RV_PARITY_OK" -eq 1 ]; then
-        ok "riscv64 matches x86_64 output across 15 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
+        ok "riscv64 matches x86_64 output across 16 programs on qemu-riscv64 (arrays, ints, floats, structs, enums, Result, modules)"
     else
         fail "riscv64 parity failed on one or more programs"
     fi
@@ -3132,7 +3216,7 @@ fi
 # RISC-V 32 (RV32IM static Linux ELF32) verified live on qemu-riscv32
 if command -v qemu-riscv32 >/dev/null 2>&1; then
     RV32_OK=1
-    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm; do
+    for ex in examples/scripts/hello.lm examples/scripts/fib.lm examples/scripts/loops.lm tests/run/nested_structs.lm; do
         eb="$(basename "$ex" .lm)"
         "$LUMA" build --target riscv32 "$ex" -o "$TMP/rv32_${eb}" >/dev/null
         readelf -h "$TMP/rv32_${eb}" | grep -q "ELF32" || RV32_OK=0
@@ -3551,19 +3635,19 @@ for fname, emu, label in [
     ("luma-linux-riscv32","qemu-riscv32", "linux-riscv32"),
 ]:
     p = os.path.join(dist, fname)
-    assert os.path.isfile(p)
+    assert os.path.isfile(p), f"missing dist binary: {p}"
     if emu and subprocess.run(["which", emu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
         continue
     pfx = ([emu, p] if emu else [p])
     rv = subprocess.run(pfx + ["--version"], capture_output=True, text=True)
-    assert rv.returncode == 0 and label in rv.stdout
+    assert rv.returncode == 0 and label in rv.stdout, f"{label} version: rc={rv.returncode} out={rv.stdout!r} err={rv.stderr!r}"
     rc = subprocess.run(pfx + ["check", bad], capture_output=True, text=True)
-    assert rc.returncode != 0 and "E0201" in rc.stdout
+    assert rc.returncode != 0 and "E0201" in rc.stdout, f"{label} bad: rc={rc.returncode} out={rc.stdout!r} err={rc.stderr!r}"
     out_app = os.path.join(tmp, f"sh_out_{label}")
     rb = subprocess.run(pfx + ["build", src, "-o", out_app], capture_output=True, text=True)
-    assert rb.returncode == 0
+    assert rb.returncode == 0, f"{label} build: rc={rb.returncode} out={rb.stdout!r} err={rb.stderr!r}"
     rr = subprocess.run(([emu, out_app] if emu else [out_app]), capture_output=True, text=True)
-    assert rr.returncode == 0 and rr.stdout == exp, f"{label}: got {rr.stdout!r}"
+    assert rr.returncode == 0 and rr.stdout == exp, f"{label}: rc={rr.returncode} got {rr.stdout!r} err={rr.stderr!r}"
     out_oob = os.path.join(tmp, f"sh_oob_{label}")
     subprocess.run(pfx + ["build", oob, "-o", out_oob], check=True, stdout=subprocess.DEVNULL)
     roob = subprocess.run(([emu, out_oob] if emu else [out_oob]), capture_output=True)
@@ -3572,13 +3656,13 @@ for fname, emu, label in [
 # Direct run + luma new + cross-builds + Stage-2 bootstrap via luma-linux-x86_64
 sh = os.path.join(dist, "luma-linux-x86_64")
 dr = subprocess.run([sh, src], cwd=tmp, capture_output=True, text=True)
-assert dr.returncode == 0 and dr.stdout == exp
+assert dr.returncode == 0 and dr.stdout == exp, f"direct run: rc={dr.returncode} out={dr.stdout!r} err={dr.stderr!r}"
 pnew = os.path.join(tmp, "sh_proj")
 if os.path.exists(pnew):
     import shutil; shutil.rmtree(pnew)
 subprocess.run([sh, "new", "sh_proj"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
 rproj = subprocess.run([sh, "run"], cwd=pnew, capture_output=True, text=True)
-assert rproj.returncode == 0 and "Hello from sh_proj!" in rproj.stdout
+assert rproj.returncode == 0 and "Hello from sh_proj!" in rproj.stdout, f"sh_proj run: rc={rproj.returncode} out={rproj.stdout!r} err={rproj.stderr!r}"
 
 # Stage-1 -> Stage-2 (stage2_minic.lm) -> Stage-3 native execution!
 st2 = os.path.join(tmp, "luma_stage2")
@@ -3587,27 +3671,27 @@ st3 = os.path.join(tmp, "luma_stage3")
 open(st3_src, "w").write('function main() { println("STAGE3_OK"); println(6 * 7 + 58); }\n')
 subprocess.run([sh, "build", os.path.join(root, "tests/selfhost/stage2_minic.lm"), "-o", st2], check=True, stdout=subprocess.DEVNULL)
 r2 = subprocess.run([st2, st3_src, st3], capture_output=True, text=True)
-assert r2.returncode == 0 and "STAGE2_OK" in r2.stdout
+assert r2.returncode == 0 and "STAGE2_OK" in r2.stdout, f"stage2: rc={r2.returncode} out={r2.stdout!r} err={r2.stderr!r}"
 r3 = subprocess.run([st3], capture_output=True, text=True)
-assert r3.returncode == 0 and r3.stdout == "STAGE3_OK\n100\n"
+assert r3.returncode == 0 and r3.stdout == "STAGE3_OK\n100\n", f"stage3: rc={r3.returncode} out={r3.stdout!r} err={r3.stderr!r}"
 
 # Cross-build macOS ARM64 (verify full 4KB SHA-256 CodeDirectory + __LINKEDIT), windows-arm64 (0xAA64), windows-arm32 (0x01C4)
 ma = os.path.join(tmp, "sh_ma")
 subprocess.run([sh, "build", "--target", "macos-arm64", src, "-o", ma], check=True, stdout=subprocess.DEVNULL)
 raw = open(ma, "rb").read()
-assert b"__LINKEDIT" in raw
+assert b"__LINKEDIT" in raw, "macos-arm64 missing __LINKEDIT"
 cs = raw.rindex(b"\xfa\xde\x0c\xc0"); cd = cs + 20
 h_off, _, _, n_slots, code_limit = struct.unpack_from(">IIIII", raw, cd + 16)
 p_sz = 1 << raw[cd + 39]
 for s in range(n_slots):
     po = s * p_sz
-    assert raw[cd + h_off + s*32 : cd + h_off + (s+1)*32] == hashlib.sha256(raw[po : po + min(p_sz, code_limit - po)]).digest()
+    assert raw[cd + h_off + s*32 : cd + h_off + (s+1)*32] == hashlib.sha256(raw[po : po + min(p_sz, code_limit - po)]).digest(), f"macos-arm64 sig slot {s}"
 
 for tgt, mach in [("windows-arm64", 0xAA64), ("windows-arm32", 0x01C4)]:
     pe_out = os.path.join(tmp, f"sh_{tgt}.exe")
     subprocess.run([sh, "build", "--target", tgt, src, "-o", pe_out], check=True, stdout=subprocess.DEVNULL)
     b = open(pe_out, "rb").read()
-    assert b[:2] == b"MZ" and struct.unpack_from("<H", b, 0x44)[0] == mach
+    assert b[:2] == b"MZ" and struct.unpack_from("<H", b, 0x44)[0] == mach, f"{tgt} PE header mismatch"
 
 # Verify all 6 non-Linux prebuilt native host compiler binaries in build/dist/
 for fname, chk in [
@@ -3620,10 +3704,34 @@ for fname, chk in [
 ]:
     assert chk(open(os.path.join(dist, fname), "rb").read()), f"host binary check failed: {fname}"
 PY
-if [ "$SH_OK" -eq 1 ]; then
+if [ "$SH_OK" -eq 1 ] && python3 -B tests/cli/selfhost_test.py --luma "$LUMA" --dist "$TMP/dist" &&
+        python3 -B tests/cli/selfhost_arm64.py "$TMP/dist"; then
     ok "The self-hosted compiler builds for 12 platforms and reproduces itself on Linux"
 else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
+fi
+
+BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+for suite in selfhost_builtins selfhost_limits; do
+    if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
+        ok "Bootstrap compiler: $suite"
+    else
+        fail "Bootstrap compiler: $suite"
+    fi
+done
+SH_SLICE_ARGS=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$BOOTSTRAP"; then
+        ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
+    else
+        fail "Bootstrap ARM64 listener creation or error handling"
+    fi
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Array lengths and forwarded slice arguments agree across compilers"
+else
+    fail "Bootstrap slice parameters and array lengths"
 fi
 
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
@@ -3700,10 +3808,11 @@ fi
 
 # v0.9 Concurrency ("sync": OS threads, Atomics, futex Mutex, bounded MPMC Channel)
 SYNC_OK=1
+SYNC_OUT="build failed"
+SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
 "$LUMA" build --release tests/sync/sync_conc.lm -o "$TMP/sync_conc" >/dev/null 2>&1 || SYNC_OK=0
 if [ "$SYNC_OK" -eq 1 ]; then
-    SYNC_OUT="$("$TMP/sync_conc" 2>&1)" || SYNC_OK=0
-    SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
+    SYNC_OUT="$(timeout -k 2s 30s "$TMP/sync_conc" 2>&1 | head -c 1024)" || SYNC_OK=0
     [ "$SYNC_OUT" = "$SYNC_EXP" ] || SYNC_OK=0
 fi
 # Freestanding linux-kernel must reject "sync" with E0501
@@ -3757,9 +3866,10 @@ fi
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     A64_SYNC_OK=1
+    A64_SYNC_OUT="build failed"
     "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
     if [ "$A64_SYNC_OK" -eq 1 ]; then
-        A64_SYNC_OUT="$(qemu-aarch64 "$TMP/sync_a64" 2>&1)" || A64_SYNC_OK=0
+        A64_SYNC_OUT="$(timeout -k 2s 30s qemu-aarch64 "$TMP/sync_a64" 2>&1 | head -c 1024)" || A64_SYNC_OK=0
         [ "$A64_SYNC_OUT" = "$SYNC_EXP" ] || A64_SYNC_OK=0
     fi
     if [ "$A64_SYNC_OK" -eq 1 ]; then
@@ -3841,6 +3951,12 @@ for test in lsp_test lsp_completion_test; do
         fail "luma lsp: $test"
     fi
 done
+
+if timeout 60s python3 -B "$ROOT/tests/cli/prod_tls_test.py" "$LUMA"; then
+    ok "Phase 2/3/4: match, trait/impl, async/await, crypto/gzip/DNS/IPv6, 9-version SSL/TLS/DTLS + OpenSSL interop"
+else
+    fail "prod_tls_test"
+fi
 
 # Functional programming compile-time memory safety & formatter checks
 FP_OK=1

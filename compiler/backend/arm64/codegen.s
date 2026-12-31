@@ -9,15 +9,16 @@
 .include "compiler/common/defs.inc"
 
 # Every variable ID needs a frame location, including hidden slice lengths.
+# FN_OFF_NVARS is u16 (max 65535 locals per fn), so 65536 covers the full range!
 # Only the first 256 participate in the quadratic register allocation pass.
-.equ A64_MAX_VARS,          VMETA_CAP / 4
+.equ A64_MAX_VARS,          65536
 .equ A64_REG_VARS,          256
-.equ A64_MAX_JUMPS,         256
-.equ A64_MAX_TRAPS,         2048
+.equ A64_MAX_JUMPS,         16384
+.equ A64_MAX_TRAPS,         65536
 
 SEC_BSS
 .p2align 3
-a64_var_off:        .space A64_MAX_VARS * 4     # i32 positive byte offset below x29
+a64_var_off:        .quad 0                     # i32 positive byte offset below x29
 a64_str_cache_off:  .quad 0                     # offset below x29, or zero
 a64_frame_sz:       .quad 0
 a64_cur_fn_has_drop:.quad 0
@@ -29,25 +30,28 @@ a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
 a64_rand_hoisted:   .quad 0
 a64_str_active:     .quad 0         # number of 32-byte string marks on the guest stack
+a64_evac_stack:     .space 16 * 20  # per active scope: { cnt(4), vars[4](16) } = 20B (0 = plain rewind)
 a64_brk_cnt:        .quad 0
 a64_cnt_cnt:        .quad 0
-a64_brk_offs:       .space A64_MAX_JUMPS * 4
-a64_brk_depths:     .space A64_MAX_JUMPS * 4
-a64_cnt_offs:       .space A64_MAX_JUMPS * 4
-a64_cnt_depths:     .space A64_MAX_JUMPS * 4
+a64_brk_offs:       .quad 0
+a64_brk_depths:     .quad 0
+a64_cnt_offs:       .quad 0
+a64_cnt_depths:     .quad 0
 a64_try_frame:      .quad 0
+a64_x67_depth:      .quad 0         # 0=none, 1=x6 live, 2=x6+x7 live (zero-spill expr stack)
 a64_mod_trap:       .space MOD_MAX * 4          # code_off + 1 of module trap trampoline
+.p2align 3
 # Safe string-index loop: while inside `for (i of 0..s.len())`, s[i] needs no bounds check
 # Encoded as var_id + 1 (0 = no active fast path) so the BSS starts zero-initialized.
 a64_safe_str_var:   .quad 0                     # var id + 1 of the string whose length bounds the loop
 a64_safe_idx_var:   .quad 0                     # loop variable id + 1 matching that length
 # Per-function cold trap stubs: { branch_off(4), code(4), is_idx(4), stub_off(4) } = 16B
 a64_trap_cnt:       .quad 0
-a64_trap_tab:       .space A64_MAX_TRAPS * 16
+a64_trap_tab:       .quad 0
 a64_time_cold_cnt:  .quad 0
-a64_time_cold_tab:  .space 256 * 8              # { bne_off(4), resume_off(4) }
-a64_fn_reach:       .space 2048             # 1 byte per function: reachable from main/@test
-a64_dce_stack:      .space 2048 * 4         # worklist for transitive DCE
+a64_time_cold_tab:  .quad 0                     # { bne_off(4), resume_off(4) }
+a64_fn_reach:       .quad 0                     # 1 byte per function: reachable from main/@test
+a64_dce_stack:      .quad 0                     # worklist for transitive DCE
 
 .include "compiler/backend/arm64/opt_emit.inc"
 .include "compiler/backend/arm64/turbo_opt.inc"

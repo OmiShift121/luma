@@ -135,47 +135,64 @@ g_capture_count:.quad 0
 SEC_TEXT
 
 # arena_init() -> rax (0 ok, -1 err)
-# Single contiguous anonymous mmap for all 11 compiler arenas (11x fewer kernel VM calls!).
-.equ ARENA_OFF_SRC,     0
-.equ ARENA_OFF_TOK,     ARENA_OFF_SRC + SRC_BUF_CAP
-.equ ARENA_OFF_NODE,    ARENA_OFF_TOK + TOK_BUF_CAP
-.equ ARENA_OFF_FN,      ARENA_OFF_NODE + NODE_BUF_CAP
-.equ ARENA_OFF_VAR,     ARENA_OFF_FN + FN_BUF_CAP
-.equ ARENA_OFF_CODE,    ARENA_OFF_VAR + VAR_BUF_CAP
-.equ ARENA_OFF_RODATA,  ARENA_OFF_CODE + CODE_BUF_CAP
-.equ ARENA_OFF_OUT,     ARENA_OFF_RODATA + RODATA_BUF_CAP
-.equ ARENA_OFF_STR,     ARENA_OFF_OUT + OUT_BUF_CAP
-.equ ARENA_OFF_PATCH,   ARENA_OFF_STR + STR_POOL_CAP
-.equ ARENA_OFF_VMETA,   ARENA_OFF_PATCH + PATCH_BUF_CAP
-.equ ARENA_TOTAL_CAP,   ARENA_OFF_VMETA + VMETA_CAP * 2
-
+# Independent lazy anonymous mmap arenas (zero physical RAM until pages are touched,
+# supports multi-GiB virtual capacities with zero signed-32-bit offset limits).
 .global arena_init
 arena_init:
-    mov rdi, ARENA_TOTAL_CAP
+    mov rdi, SRC_BUF_CAP
     call sys_mmap_anon
-    test rax, rax
-    js .Lai_fail
+    test rax, rax; js .Lai_fail
     mov qword ptr [rip + g_src_buf], rax
-    lea rcx, [rax + ARENA_OFF_TOK]
-    mov qword ptr [rip + g_toks], rcx
-    lea rcx, [rax + ARENA_OFF_NODE]
-    mov qword ptr [rip + g_nodes], rcx
-    lea rcx, [rax + ARENA_OFF_FN]
-    mov qword ptr [rip + g_fns], rcx
-    lea rcx, [rax + ARENA_OFF_VAR]
-    mov qword ptr [rip + g_vars], rcx
-    lea rcx, [rax + ARENA_OFF_CODE]
-    mov qword ptr [rip + g_code_buf], rcx
-    lea rcx, [rax + ARENA_OFF_RODATA]
-    mov qword ptr [rip + g_rodata_buf], rcx
-    lea rcx, [rax + ARENA_OFF_OUT]
-    mov qword ptr [rip + g_out_buf], rcx
-    lea rcx, [rax + ARENA_OFF_STR]
-    mov qword ptr [rip + g_str_pool], rcx
-    lea rcx, [rax + ARENA_OFF_PATCH]
-    mov qword ptr [rip + g_patches], rcx
-    lea rcx, [rax + ARENA_OFF_VMETA]
-    mov qword ptr [rip + g_var_meta], rcx
+
+    mov rdi, TOK_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_toks], rax
+
+    mov rdi, NODE_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_nodes], rax
+
+    mov rdi, FN_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_fns], rax
+
+    mov rdi, VAR_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_vars], rax
+
+    mov rdi, CODE_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_code_buf], rax
+
+    mov rdi, RODATA_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_rodata_buf], rax
+
+    mov rdi, OUT_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_out_buf], rax
+
+    mov rdi, STR_POOL_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_str_pool], rax
+
+    mov rdi, PATCH_BUF_CAP
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_patches], rax
+
+    mov rdi, VMETA_CAP * 2
+    call sys_mmap_anon
+    test rax, rax; js .Lai_fail
+    mov qword ptr [rip + g_var_meta], rax
 
     xor eax, eax
     ret
@@ -213,11 +230,55 @@ arena_reset:
     mov qword ptr [rip + g_result_count], rax
     ret
 
+# arena_release_after_sema() - release dead sema symbol table pages immediately
+.global arena_release_after_sema
+arena_release_after_sema:
+    cmp qword ptr [rip + g_test_fn_idx], -1
+    jne 1f
+    mov rdi, qword ptr [rip + g_vars]
+    mov rsi, qword ptr [rip + g_var_count]
+    shl rsi, VAR_SHIFT
+    call sys_release_mem
+1:  ret
+
+# arena_release_after_codegen() - release dead frontend/AST/token/patch pages before binary emission
+.global arena_release_after_codegen
+arena_release_after_codegen:
+    cmp qword ptr [rip + g_test_fn_idx], -1
+    jne 1f
+    mov rdi, qword ptr [rip + g_src_buf]
+    mov rsi, qword ptr [rip + g_src_len]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_toks]
+    mov rsi, qword ptr [rip + g_tok_count]
+    shl rsi, TOK_SHIFT
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_nodes]
+    mov rsi, qword ptr [rip + g_node_count]
+    shl rsi, NODE_SHIFT
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_var_meta]
+    mov rsi, qword ptr [rip + g_vmeta_count]
+    shl rsi, 2
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_var_meta]
+    add rdi, VMETA_IMM_OFF
+    mov rsi, qword ptr [rip + g_vmeta_count]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_str_pool]
+    mov rsi, qword ptr [rip + g_str_pool_len]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_patches]
+    mov rsi, qword ptr [rip + g_patch_count]
+    shl rsi, PATCH_SHIFT
+    call sys_release_mem
+1:  ret
+
 # ty_agg_size(edi=type or vmeta) -> eax: inline byte size (multiple of 8) for optionals,
 # Results, structs & data-carrying enums; 0 for scalars, unit enums, slices, arrays, and VMETA_BYREF params.
 .global ty_agg_size
 ty_agg_size:
-    test edi, VMETA_BYREF
+    test edi, VMETA_BYREF | TY_FUTURE_FLAG
     jnz .Ltas_zero
     movzx ecx, dil
     cmp ecx, TY_SB
@@ -717,4 +778,65 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_KIND], esi
     mov dword ptr [rax + PATCH_OFF_TARGET], edx
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
+    ret
+
+# emit_lz_code(rdi=src, esi=src_len): decode LZSS blob directly into g_code_buf + g_code_len
+# Format: tag < 128 => (tag+1) literal bytes; tag >= 128 => match dist=((tag&15)<<8)|lo,
+# len=((tag>>4)&7)+3 or next_byte+10 when ((tag>>4)&7)==7.
+.global emit_lz_code
+emit_lz_code:
+    push rbx
+    mov r8, rdi
+    mov eax, esi
+    lea r9, [rdi + rax]
+    mov r10, qword ptr [rip + g_code_buf]
+    mov r11, qword ptr [rip + g_code_len]
+.Lelz_loop:
+    cmp r8, r9
+    jae .Lelz_done
+    movzx eax, byte ptr [r8]
+    inc r8
+    cmp eax, 128
+    jae .Lelz_match
+    lea ecx, [eax + 1]
+.Lelz_lit:
+    movzx edx, byte ptr [r8]
+    inc r8
+    mov byte ptr [r10 + r11], dl
+    inc r11
+    dec ecx
+    jnz .Lelz_lit
+    jmp .Lelz_loop
+.Lelz_match:
+    mov ecx, eax
+    shr ecx, 4
+    and ecx, 7
+    and eax, 15
+    shl eax, 8
+    movzx edx, byte ptr [r8]
+    inc r8
+    or eax, edx
+    cmp ecx, 7
+    jne .Lelz_mshort
+    movzx ecx, byte ptr [r8]
+    inc r8
+    add ecx, 10
+    jmp .Lelz_mcopy
+.Lelz_mshort:
+    add ecx, 3
+.Lelz_mcopy:
+    mov rbx, r11
+    sub rbx, rax
+    add rbx, r10
+.Lelz_mcl:
+    movzx edx, byte ptr [rbx]
+    inc rbx
+    mov byte ptr [r10 + r11], dl
+    inc r11
+    dec ecx
+    jnz .Lelz_mcl
+    jmp .Lelz_loop
+.Lelz_done:
+    mov qword ptr [rip + g_code_len], r11
+    pop rbx
     ret

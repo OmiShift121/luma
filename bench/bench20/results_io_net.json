@@ -1,161 +1,161 @@
 {
   "Luma": {
     "name": "Luma",
-    "read_ms": 8.23,
-    "write_ms": 44.27,
-    "tcp_ms": 69.64,
-    "tcp_rps": 71796,
-    "http_ms": 70.02,
-    "http_rps": 71409
+    "read_ms": 10.46,
+    "write_ms": 28.88,
+    "tcp_ms": 69.41,
+    "tcp_rps": 72041,
+    "http_ms": 68.8,
+    "http_rps": 72679
   },
   "Luma-Selfhost": {
     "name": "Luma-Selfhost",
-    "read_ms": 8.75,
-    "write_ms": 47.7,
-    "tcp_ms": 70.03,
-    "tcp_rps": 71401,
-    "http_ms": 70.14,
-    "http_rps": 71288
+    "read_ms": 10.34,
+    "write_ms": 33.14,
+    "tcp_ms": 69.09,
+    "tcp_rps": 72371,
+    "http_ms": 69.35,
+    "http_rps": 72099
   },
   "Blood": {
     "name": "Blood",
-    "read_ms": 9.03,
-    "write_ms": 46.03,
-    "tcp_ms": 71.34,
-    "tcp_rps": 70085,
-    "http_ms": 71.32,
-    "http_rps": 70107
+    "read_ms": 11.14,
+    "write_ms": 35.41,
+    "tcp_ms": 69.98,
+    "tcp_rps": 71451,
+    "http_ms": 71.41,
+    "http_rps": 70021
   },
   "C": {
     "name": "C",
-    "read_ms": 10.76,
-    "write_ms": 46.84,
-    "tcp_ms": 70.07,
-    "tcp_rps": 71355,
-    "http_ms": 70.06,
-    "http_rps": 71369
+    "read_ms": 10.57,
+    "write_ms": 37.6,
+    "tcp_ms": 69.17,
+    "tcp_rps": 72283,
+    "http_ms": 69.06,
+    "http_rps": 72399
   },
   "C++": {
     "name": "C++",
-    "read_ms": 10.56,
-    "write_ms": 44.31,
-    "tcp_ms": 70.59,
-    "tcp_rps": 70830,
-    "http_ms": 70.44,
-    "http_rps": 70987
+    "read_ms": 7.73,
+    "write_ms": 42.01,
+    "tcp_ms": 69.36,
+    "tcp_rps": 72089,
+    "http_ms": 69.33,
+    "http_rps": 72115
   },
   "Rust": {
     "name": "Rust",
-    "read_ms": 10.57,
-    "write_ms": 38.81,
-    "tcp_ms": 67.57,
-    "tcp_rps": 74001,
-    "http_ms": 71.37,
-    "http_rps": 70061
+    "read_ms": 10.53,
+    "write_ms": 38.93,
+    "tcp_ms": 69.99,
+    "tcp_rps": 71440,
+    "http_ms": 73.01,
+    "http_rps": 68486
   },
   "Zig": {
     "name": "Zig",
-    "read_ms": 10.35,
-    "write_ms": 40.39,
-    "tcp_ms": 71.36,
-    "tcp_rps": 70063,
-    "http_ms": 70.53,
-    "http_rps": 70892
+    "read_ms": 10.96,
+    "write_ms": 45.82,
+    "tcp_ms": 69.35,
+    "tcp_rps": 72094,
+    "http_ms": 69.35,
+    "http_rps": 72098
   },
   "Nim": {
     "name": "Nim",
-    "read_ms": 10.27,
-    "write_ms": 38.49,
-    "tcp_ms": 78.02,
-    "tcp_rps": 64090,
-    "http_ms": 73.94,
-    "http_rps": 67622
+    "read_ms": 7.75,
+    "write_ms": 30.63,
+    "tcp_ms": 69.89,
+    "tcp_rps": 71544,
+    "http_ms": 69.85,
+    "http_rps": 71582
   },
   "OCaml": {
     "name": "OCaml",
-    "read_ms": 9.06,
-    "write_ms": 40.29,
-    "tcp_ms": 78.17,
-    "tcp_rps": 63967,
-    "http_ms": 71.51,
-    "http_rps": 69922
+    "read_ms": 10.76,
+    "write_ms": 31.42,
+    "tcp_ms": 69.76,
+    "tcp_rps": 71671,
+    "http_ms": 69.91,
+    "http_rps": 71517
   },
   "Go": {
     "name": "Go",
-    "read_ms": 9.53,
-    "write_ms": 36.9,
-    "tcp_ms": 82.0,
-    "tcp_rps": 60976,
-    "http_ms": 79.96,
-    "http_rps": 62533
+    "read_ms": 10.21,
+    "write_ms": 32.42,
+    "tcp_ms": 71.68,
+    "tcp_rps": 69753,
+    "http_ms": 70.8,
+    "http_rps": 70622
   },
   "Swift": {
     "name": "Swift",
-    "read_ms": 9.14,
-    "write_ms": 42.05,
-    "tcp_ms": 75.94,
-    "tcp_rps": 65845,
-    "http_ms": 71.25,
-    "http_rps": 70176
+    "read_ms": 10.47,
+    "write_ms": 37.34,
+    "tcp_ms": 69.74,
+    "tcp_rps": 71695,
+    "http_ms": 69.74,
+    "http_rps": 71697
   },
   "Java": {
     "name": "Java",
-    "read_ms": 11.11,
-    "write_ms": 52.17,
-    "tcp_ms": 86.13,
-    "tcp_rps": 58053,
-    "http_ms": 86.19,
-    "http_rps": 58011
+    "read_ms": 10.47,
+    "write_ms": 40.74,
+    "tcp_ms": 76.53,
+    "tcp_rps": 65335,
+    "http_ms": 78.25,
+    "http_rps": 63900
   },
   "Bun": {
     "name": "Bun",
-    "read_ms": 9.22,
-    "write_ms": 41.49,
-    "tcp_ms": 93.24,
-    "tcp_rps": 53625,
-    "http_ms": 89.33,
-    "http_rps": 55972
+    "read_ms": 8.26,
+    "write_ms": 37.44,
+    "tcp_ms": 81.16,
+    "tcp_rps": 61610,
+    "http_ms": 80.09,
+    "http_rps": 62428
   },
   "Node.js": {
     "name": "Node.js",
-    "read_ms": 10.24,
-    "write_ms": 41.41,
-    "tcp_ms": 96.88,
-    "tcp_rps": 51610,
-    "http_ms": 91.79,
-    "http_rps": 54472
+    "read_ms": 8.9,
+    "write_ms": 42.39,
+    "tcp_ms": 89.92,
+    "tcp_rps": 55603,
+    "http_ms": 89.56,
+    "http_rps": 55831
   },
   "Deno": {
     "name": "Deno",
-    "read_ms": 31.41,
-    "write_ms": 62.75,
-    "tcp_ms": 96.33,
-    "tcp_rps": 51906,
-    "http_ms": 98.66,
-    "http_rps": 50677
+    "read_ms": 26.69,
+    "write_ms": 50.37,
+    "tcp_ms": 93.49,
+    "tcp_rps": 53483,
+    "http_ms": 94.0,
+    "http_rps": 53193
   },
   "LuaJIT": {
     "name": "LuaJIT",
-    "read_ms": 8.16,
-    "write_ms": 40.61,
-    "tcp_ms": 71.7,
-    "tcp_rps": 69735,
-    "http_ms": 77.48,
-    "http_rps": 64532
+    "read_ms": 7.7,
+    "write_ms": 31.44,
+    "tcp_ms": 69.76,
+    "tcp_rps": 71675,
+    "http_ms": 69.69,
+    "http_rps": 71745
   },
   "PHP": {
     "name": "PHP",
-    "read_ms": 19.66,
-    "write_ms": 54.31,
-    "tcp_ms": 77.11,
-    "tcp_rps": 64838,
-    "http_ms": 71.43,
-    "http_rps": 69999
+    "read_ms": 17.25,
+    "write_ms": 40.15,
+    "tcp_ms": 70.58,
+    "tcp_rps": 70846,
+    "http_ms": 70.71,
+    "http_rps": 70711
   },
   "Lua": {
     "name": "Lua",
-    "read_ms": 10.34,
-    "write_ms": 40.49,
+    "read_ms": 9.71,
+    "write_ms": 34.18,
     "tcp_ms": null,
     "tcp_rps": null,
     "http_ms": null,
@@ -163,29 +163,29 @@
   },
   "Ruby": {
     "name": "Ruby",
-    "read_ms": 12.45,
-    "write_ms": 50.22,
-    "tcp_ms": 81.3,
-    "tcp_rps": 61498,
-    "http_ms": 80.32,
-    "http_rps": 62250
+    "read_ms": 11.95,
+    "write_ms": 36.5,
+    "tcp_ms": 75.91,
+    "tcp_rps": 65867,
+    "http_ms": 75.61,
+    "http_rps": 66131
   },
   "Python3": {
     "name": "Python3",
-    "read_ms": 9.46,
-    "write_ms": 40.77,
-    "tcp_ms": 74.48,
-    "tcp_rps": 67135,
-    "http_ms": 78.86,
-    "http_rps": 63407
+    "read_ms": 8.47,
+    "write_ms": 33.56,
+    "tcp_ms": 71.66,
+    "tcp_rps": 69779,
+    "http_ms": 70.76,
+    "http_rps": 70658
   },
   "Perl": {
     "name": "Perl",
-    "read_ms": 13.27,
-    "write_ms": 42.81,
-    "tcp_ms": 73.66,
-    "tcp_rps": 67879,
-    "http_ms": 73.47,
-    "http_rps": 68060
+    "read_ms": 11.52,
+    "write_ms": 33.44,
+    "tcp_ms": 72.07,
+    "tcp_rps": 69373,
+    "http_ms": 71.07,
+    "http_rps": 70350
   }
 }

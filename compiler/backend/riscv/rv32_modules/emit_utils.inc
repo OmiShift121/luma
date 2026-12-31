@@ -100,7 +100,9 @@ r32_emit_call_helper:
     or qword ptr [rip + g_used_helpers2], rax
 2:  mov rax, qword ptr [rip + g_code_len]
     push rax
-    mov edi, 0x000000EF                         # jal ra, 0
+    mov edi, 0x00000F97                         # auipc t6, 0
+    call r32_emit32
+    mov edi, 0x000F80E7                         # jalr ra, t6, 0
     call r32_emit32
     pop rdi
     mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
@@ -226,7 +228,7 @@ r32_set_loc_tok:
 r32_record_trap:
     mov rax, qword ptr [rip + r32_trap_cnt]
     mov r8, rax; inc rax; mov qword ptr [rip + r32_trap_cnt], rax
-    shl r8, 4; lea r9, [rip + r32_trap_tab]; add r9, r8
+    shl r8, 4; mov r9, qword ptr [rip + r32_trap_tab]; add r9, r8
     mov dword ptr [r9 + 0], edi
     lea eax, [esi - 1]; shl eax, TRAP_KIND_SHIFT
     cmp qword ptr [rip + g_release], 0; je 1f
@@ -254,7 +256,7 @@ r32_flush_traps:
     xor ebx, ebx
 .Lr32ft_loop:
     cmp rbx, r12; jae .Lr32ft_rst
-    mov rax, rbx; shl rax, 4; lea r13, [rip + r32_trap_tab]; add r13, rax
+    mov rax, rbx; shl rax, 4; mov r13, qword ptr [rip + r32_trap_tab]; add r13, rax
     mov edi, dword ptr [r13 + 0]
     mov rsi, qword ptr [rip + g_code_len]
     call r32_patch_j
@@ -369,6 +371,26 @@ r32_store_t2:
 2:  mov esi, 1                                   # sh
 8:  mov edi, 0x23; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d
     jmp r32_s
+
+# r32_copy_size(edi=type) -> eax=bytes in the value, zero for scalars.
+# A nested struct can end immediately before another field. Its stack
+# slot is rounded to eight bytes, but its inline representation is not.
+r32_copy_size:
+    cmp dil, TY_STRUCT_BASE; jb ty_agg_size
+    jmp ty_exact_size
+
+# r32_store_field(edi=type): store a0 into the field at t2.
+# Aggregate expressions return an address. Copy the value it points to.
+r32_store_field:
+    push rdi
+    call r32_copy_size
+    pop rdi
+    test eax, eax; jz r32_store_t2
+    push rax
+    RV32_ADDI R32_A1, R32_A0, 0
+    RV32_ADDI R32_A2, R32_T2, 0
+    pop rdi
+    jmp r32_emit_copy_bytes
 
 r32_emit_copy_bytes:
     push rbx

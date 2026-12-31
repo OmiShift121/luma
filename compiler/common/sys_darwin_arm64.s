@@ -134,6 +134,21 @@ sys_mmap_anon:
     mov x0, #-1
 1:  ret
 
+// sys_release_mem(x1=ptr, x2=len) -> x0 (direct XNU madvise #75, MADV_FREE_REUSABLE=7)
+.global sys_release_mem
+sys_release_mem:
+    cbz x1, 1f
+    cbz x2, 1f
+    mov x0, x1
+    movz x9, #16383
+    add x1, x2, x9
+    bic x1, x1, x9
+    movz x2, #7
+    movz x16, #75
+    svc #0x80
+1:  mov x0, #0
+    ret
+
 // sys_mkdir(x1=path, x2=mode) -> x0 (direct XNU mkdir #136)
 .global sys_mkdir
 sys_mkdir:

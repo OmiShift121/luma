@@ -14,13 +14,19 @@ PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct",
             "large_fixed_arrays", "radix_sort", "net_strings", "slice_fold", "mask_width",
             "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
             "vec_sum", "vec_slice_args", "opt_edge_cases", "str_reclaim", "optional_length",
+            "borrowed_containers", "rand_reduction",
             "template_strings", "struct_methods", "generics", "functional", "vec_opt_agg",
-            "memory_intrinsics", "frame_copy", "shift_assign", "frame_operands", "signed_constants")
+            "memory_intrinsics", "frame_copy", "shift_assign", "frame_operands", "signed_constants",
+            "mut_struct_fields", "nested_structs", "early_continue", "string_mutation",
+            "slice_range_guards", "str_range_copy", "str_range_equal")
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse", "index_wide_store",
-         "overflow_counter", "overflow_fold", "overflow_fold_add",
+          "overflow_counter", "overflow_fold", "overflow_fold_add", "overflow_rand_sum",
          "index_local_string", "index_string_range", "index_string_alias",
+         "index_string_saved_len", "index_byte_continue", "overflow_spilled_count",
+         "index_slice_offset", "index_slice_inclusive", "index_slice_other", "index_slice_counter",
+         "index_str_range_copy", "index_str_range_end", "index_str_range_equal",
          "index_vec_rhs", "index_vec_slice", "overflow_shift_product", "overflow_decimal", "overflow_adjusted_rhs",
          "index_vec_sum", "index_vec_store", "overflow_vec_sum", "overflow_vec_sum32", "overflow_vec_append",
          "overflow_sum_i64", "overflow_sum_prefix", "overflow_sum_tail",
@@ -201,8 +207,9 @@ def main():
                 flags = ["--release"] if release else []
                 for mode in ([], ["--single-core"]):
                     exe = Path(tmp) / (str(passed) + SUFFIX)
-                    cmd = [*build, *flags, *mode, str(src), "-o", str(exe)]
-                    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, timeout=30)
+                    # Match the basenames in the source location assertions on every OS.
+                    cmd = [*build, *flags, *mode, src.name, "-o", str(exe)]
+                    subprocess.run(cmd, cwd=src.parent, check=True, stdout=subprocess.DEVNULL, timeout=30)
                     proc = subprocess.run([*runner, str(exe)], cwd=tmp, capture_output=True,
                                           text=True, encoding="utf-8", timeout=30)
                     if trap:

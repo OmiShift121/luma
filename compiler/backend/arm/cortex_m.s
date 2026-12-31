@@ -9,8 +9,8 @@
 .include "compiler/common/defs.inc"
 
 .equ CM_MAX_VARS,   256
-.equ CM_MAX_JUMPS,  256
-.equ CM_MAX_TRAPS,  1024
+.equ CM_MAX_JUMPS,  16384
+.equ CM_MAX_TRAPS,  65536
 
 # ARMv7-M condition codes
 .equ CM_EQ, 0
@@ -28,21 +28,39 @@
 
 SEC_BSS
 .p2align 3
-cm_var_off:       .space CM_MAX_VARS * 4        # positive byte offset below r7 (fp)
+cm_var_off:       .quad 0                       # positive byte offset below r7 (fp)
 cm_frame_sz:      .quad 0
 cm_cur_vmeta:     .quad 0
 cm_cur_fn_idx:    .quad 0
 cm_loop_depth:    .quad 0
 cm_brk_cnt:       .quad 0
 cm_cnt_cnt:       .quad 0
-cm_brk_offs:      .space CM_MAX_JUMPS * 4
-cm_brk_depths:    .space CM_MAX_JUMPS * 4
-cm_cnt_offs:      .space CM_MAX_JUMPS * 4
-cm_cnt_depths:    .space CM_MAX_JUMPS * 4
+cm_brk_offs:      .quad 0
+cm_brk_depths:    .quad 0
+cm_cnt_offs:      .quad 0
+cm_cnt_depths:    .quad 0
 cm_trap_cnt:      .quad 0
-cm_trap_tab:      .space CM_MAX_TRAPS * 8       # { b_off(4), kind(4) }
+cm_trap_tab:      .quad 0                       # { b_off(4), kind(4) }
 
 SEC_TEXT
+
+cm_ensure_bufs:
+    cmp qword ptr [rip + cm_var_off], 0
+    jne 1f
+    mov rdi, (CM_MAX_VARS * 4) + (CM_MAX_JUMPS * 4) * 4 + (CM_MAX_TRAPS * 8)
+    call sys_mmap_anon
+    mov qword ptr [rip + cm_var_off], rax
+    add rax, CM_MAX_VARS * 4
+    mov qword ptr [rip + cm_brk_offs], rax
+    add rax, CM_MAX_JUMPS * 4
+    mov qword ptr [rip + cm_brk_depths], rax
+    add rax, CM_MAX_JUMPS * 4
+    mov qword ptr [rip + cm_cnt_offs], rax
+    add rax, CM_MAX_JUMPS * 4
+    mov qword ptr [rip + cm_cnt_depths], rax
+    add rax, CM_MAX_JUMPS * 4
+    mov qword ptr [rip + cm_trap_tab], rax
+1:  ret
 
 # --- Low-Level Thumb / Thumb-2 Emitters ---
 
@@ -229,7 +247,7 @@ cm_var_type:
 # cm_lea_var(edi=var_id, esi=rd (0..6)): rd = r7 - cm_var_off[var_id] (clobbers r3 if rd!=3)
 cm_lea_var:
     push rbx; push r12
-    lea rax, [rip + cm_var_off]
+    mov rax, qword ptr [rip + cm_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     mov ebx, esi
     mov edi, ebx; mov esi, r12d; call cm_mov_imm
@@ -241,7 +259,7 @@ cm_lea_var:
 # cm_load_var(edi=var_id, esi=rd (0..6)): rd = [r7 - off]
 cm_load_var:
     push rbx; push r12
-    lea rax, [rip + cm_var_off]
+    mov rax, qword ptr [rip + cm_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     mov ebx, esi
     cmp r12d, 255; ja 1f
@@ -258,7 +276,7 @@ cm_load_var:
 # cm_store_var(edi=var_id, esi=rs (0..6)): [r7 - off] = rs (clobbers r3 if off>255)
 cm_store_var:
     push rbx; push r12
-    lea rax, [rip + cm_var_off]
+    mov rax, qword ptr [rip + cm_var_off]
     mov r12d, dword ptr [rax + rdi * 4]
     mov ebx, esi
     cmp r12d, 255; ja 1f
@@ -277,7 +295,7 @@ cm_record_trap:
     mov rax, qword ptr [rip + cm_trap_cnt]
     cmp rax, CM_MAX_TRAPS; jae 9f
     mov r8, rax; inc rax; mov qword ptr [rip + cm_trap_cnt], rax
-    lea r9, [rip + cm_trap_tab]
+    mov r9, qword ptr [rip + cm_trap_tab]
     mov dword ptr [r9 + r8 * 8], edi
     mov dword ptr [r9 + r8 * 8 + 4], esi
 9:  ret
@@ -296,7 +314,7 @@ cm_flush_traps:
     test r12, r12; jz 2f
     xor ebx, ebx
 1:  cmp rbx, r12; jae 3f
-    lea r13, [rip + cm_trap_tab]
+    mov r13, qword ptr [rip + cm_trap_tab]
     mov edi, dword ptr [r13 + rbx * 8]
     mov rsi, qword ptr [rip + g_code_len]
     xor edx, edx
@@ -387,6 +405,7 @@ cortex_m_codegen:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
 
+    call cm_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -522,7 +541,7 @@ cm_emit_fn:
     # Lay out local variables below r7 (4-byte scalar slots)
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     xor r8d, r8d; xor r9d, r9d
-    lea r10, [rip + cm_var_off]
+    mov r10, qword ptr [rip + cm_var_off]
     mov rsi, qword ptr [rip + cm_cur_vmeta]
 .Lcmf_layout:
     cmp r8d, r13d; jae .Lcmf_ldone
@@ -784,15 +803,15 @@ cm_emit_stmt:
 .Lcms_break:
     call cm_emit_b_ph
     mov rcx, qword ptr [rip + cm_brk_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
-    lea rdx, [rip + cm_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + cm_brk_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
+    mov rdx, qword ptr [rip + cm_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + cm_brk_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_brk_cnt]; jmp .Lcms_ret
 
 .Lcms_continue:
     call cm_emit_b_ph
     mov rcx, qword ptr [rip + cm_cnt_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
-    lea rdx, [rip + cm_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + cm_cnt_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
+    mov rdx, qword ptr [rip + cm_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + cm_cnt_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_cnt_cnt]; jmp .Lcms_ret
 
 .Lcms_return:
@@ -813,10 +832,10 @@ cm_patch_breaks:
     push rbx; push r12
     mov rbx, rdi; mov r12, qword ptr [rip + cm_loop_depth]; xor ecx, ecx
 1:  cmp rcx, qword ptr [rip + cm_brk_cnt]; jae 3f
-    lea rdx, [rip + cm_brk_depths]; cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
-    push rcx; lea rdx, [rip + cm_brk_offs]
+    mov rdx, qword ptr [rip + cm_brk_depths]; cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
+    push rcx; mov rdx, qword ptr [rip + cm_brk_offs]
     mov edi, dword ptr [rdx + rcx * 4]; mov esi, ebx; xor edx, edx; call cm_patch_branch; pop rcx
-    lea rdx, [rip + cm_brk_depths]; mov dword ptr [rdx + rcx * 4], -1
+    mov rdx, qword ptr [rip + cm_brk_depths]; mov dword ptr [rdx + rcx * 4], -1
 2:  inc rcx; jmp 1b
 3:  pop r12; pop rbx; ret
 
@@ -824,10 +843,10 @@ cm_patch_continues:
     push rbx; push r12
     mov rbx, rdi; mov r12, qword ptr [rip + cm_loop_depth]; xor ecx, ecx
 1:  cmp rcx, qword ptr [rip + cm_cnt_cnt]; jae 3f
-    lea rdx, [rip + cm_cnt_depths]; cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
-    push rcx; lea rdx, [rip + cm_cnt_offs]
+    mov rdx, qword ptr [rip + cm_cnt_depths]; cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
+    push rcx; mov rdx, qword ptr [rip + cm_cnt_offs]
     mov edi, dword ptr [rdx + rcx * 4]; mov esi, ebx; xor edx, edx; call cm_patch_branch; pop rcx
-    lea rdx, [rip + cm_cnt_depths]; mov dword ptr [rdx + rcx * 4], -1
+    mov rdx, qword ptr [rip + cm_cnt_depths]; mov dword ptr [rdx + rcx * 4], -1
 2:  inc rcx; jmp 1b
 3:  pop r12; pop rbx; ret
 

@@ -20,11 +20,11 @@
     call cg_bin_check
 .endm
 
-.equ CG_MAX_VARS,   256
+.equ CG_MAX_VARS,   4096
 .equ TRE_ACC_REG,   8       # r15 (canonical reg_id 8)
-.equ CG_TRAP_CAP,   4096    # pending out-of-line trap stubs per function
-.equ CG_FACT_CAP,   4096    # range-fact undo log entries
-.equ CG_JS_CAP,     2048    # assigned-variable frame entries
+.equ CG_TRAP_CAP,   65536   # pending out-of-line trap stubs per function
+.equ CG_FACT_CAP,   65536   # range-fact undo log entries
+.equ CG_JS_CAP,     32768   # assigned-variable frame entries
 
 .equ TCP_AUTO_SLOTS, 4096
 .equ TCP_AUTO_PROBES, 48
@@ -33,19 +33,21 @@
 
 SEC_BSS
 .p2align 3
+cg_loop_bool_ret:    .quad 0, 0     # shared return guards for false and true
 cg_loop_depth:       .quad 0
+cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0
 cg_cnt_cnt:          .quad 0
-cg_brk_offs:         .space 1024    # 256 x u32
-cg_brk_depths:       .space 1024
-cg_cnt_offs:         .space 1024
-cg_cnt_depths:       .space 1024
+cg_brk_offs:         .quad 0
+cg_brk_depths:       .quad 0
+cg_cnt_offs:         .quad 0
+cg_cnt_depths:       .quad 0
 
 # Current function register allocation & frame state
 # All variable IDs need a location. CG_MAX_VARS only bounds optimization tables.
-cg_var_loc:          .space VMETA_CAP        # i32: >=0 reg_id (0..8), <0 [rbp + off]
+cg_var_loc:          .quad 0                 # i32: >=0 reg_id (0..8), <0 [rbp + off]
 cg_used_callee_mask: .quad 0        # bits 0..4 => rbx(4), r12(5), r13(6), r14(7), r15(8)
-cg_has_frame:        .quad 0        # 1 if any variable spilled to [rbp - off]
+cg_has_frame:        .quad 0        # fixed frame for spills or catch handlers
 cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<T>/StringBuilder
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
@@ -59,6 +61,10 @@ cg_avx2_bss_off:     .quad 0        # BSS offset of cached runtime CPUID AVX2 fl
 cg_se_bss_off:       .quad 0        # BSS offset of 256B stdlib_ext state + O(1) str-len/path cache, or -1
 cg_prog_is_mt:       .quad 0        # 1 if any parallel loop/accept/slice-dc/export-C exists in program
 cg_prog_has_unsafe:  .quad 0        # 1 if any unsafe block exists in program
+.global cg_str_may_change
+cg_str_may_change:   .quad 0        # same pointer can have a different length
+.global cg_str_reset_shared
+cg_str_reset_shared: .quad 0        # pointer keys can expire between calls
 cg_str_arena_bss_off:.quad 0        # BSS offset of HELPER_STR_ALLOC arena (shared with HELPER_STR_SCOPE)
 cg_str_mark_slots:   .quad 0        # max simultaneously active marks in this function
 cg_str_mark_off:     .quad 0        # negative rbp offset of 24B arena mark slot, or 0
@@ -67,11 +73,17 @@ cg_lstr_fn:          .quad 0
 cg_lstr_vmeta:       .quad 0
 cg_lstr_has_alloc:   .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
 cg_lstr_ok:          .quad 0        # temp flag during cg_loop_str_reclaim_ok walk
+.global cg_lstr_evac_cnt
+cg_lstr_evac_cnt:    .quad 0        # count of outer plain TY_STR vars assigned in loop (0..4)
+.global cg_lstr_evac_vars
+cg_lstr_evac_vars:   .space 4 * 4   # var_ids of outer plain TY_STR vars to evacuate
+cg_lstr_no_evac:     .quad 0        # 1 if loop cannot use evacuation (e.g. closure captures)
 cg_lstr_seen_n:      .quad 0
 cg_lstr_seen:        .space 64 * 4   # allocation-only call walk, one visit per function
 cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
 cg_frame_bytes:      .quad 0        # aligned spill bytes for current function
 cg_pad_rsp:          .quad 0        # 1 if extra `sub rsp, 8` needed for 16B align
+cg_spill_param_base: .quad 0        # positive rbp offset of stack-spilled param 0 ((pushes+1)*8)
 cg_cur_tre_kind:     .quad 0        # 0=none, 1=direct, 2=additive
 cg_try_frame:        .quad 0        # active host-stack try/catch handler frame pointer
 cg_fn_tre_top:       .quad 0        # code offset of TRE loop header
@@ -95,12 +107,14 @@ cg_fn_loc:           .quad 0        # packed location of the current function (r
 
 # Out-of-line trap stubs, emitted after the function body. 32-byte entries:
 # +0 u32 rel32 field offset, +4 u32 packed trap code, +12 u32 stub offset, +16 u8 prefix len, +17 prefix
-cg_trap_tab:         .space CG_TRAP_CAP * 32
+cg_trap_tab:         .quad 0
 cg_trap_cnt:         .quad 0
 cg_mod_trap:         .space MOD_MAX * 4  # per file: code offset of its trap entry + 1, or 1 once a trap needs one
+.p2align 3
 cg_px_buf:           .space 32
 cg_spec_budget:      .quad 0
 cg_guard:            .quad 0        # 0, or the jcc byte (0x8x) that skips a trap after the guard test
+cg_rdi_busy:         .quad 0        # >0 while rdi holds a live scratch value across cg_emit_expr
 cg_guard_len:        .quad 0        # length of that test (cg_guard_buf), at most 8 bytes
 cg_guard_buf:        .quad 0
 cg_ic_cc:            .quad 0        # condition code of the if being converted, or -1 when it is in sil
@@ -108,12 +122,12 @@ cg_ic_inv:           .quad 0        # 1 when the else side is computed first (th
 cg_ic_cost:          .quad 0        # cg_spec_ok cost of the then side
 
 # Known value ranges of i64 variables, scoped by an undo log of (var, old lo, old hi)
-cg_fact_lo:          .space CG_MAX_VARS * 8
-cg_fact_hi:          .space CG_MAX_VARS * 8
-cg_fact_log:         .space CG_FACT_CAP * 24
-cg_js_var:           .space CG_JS_CAP * 4
-cg_js_lo:            .space CG_JS_CAP * 8
-cg_js_hi:            .space CG_JS_CAP * 8
+cg_fact_lo:          .quad 0
+cg_fact_hi:          .quad 0
+cg_fact_log:         .quad 0
+cg_js_var:           .quad 0
+cg_js_lo:            .quad 0
+cg_js_hi:            .quad 0
 cg_js_top:           .quad 0
 cg_fact_n:           .quad 0
 # The last instruction that set rax to a register copy or a constant, while nothing follows it

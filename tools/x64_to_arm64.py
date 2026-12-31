@@ -1371,8 +1371,10 @@ class Translator:
             if it[0] == "dir":
                 dl = it[1].split()[0].lower()
                 if dl in (".section", ".text"):
+                    # An extracted x86 template can switch to rodata between
+                    # inline bytes and the next host instruction. Returning
+                    # to text resumes at the old, possibly unaligned offset.
                     in_text = ("__text" in it[1]) or dl == ".text" or it[1].split()[1].startswith(".text")
-                    data_run = False
                 elif dl in (".byte", ".word", ".long", ".quad", ".ascii", ".asciz", ".space", ".fill", ".zero", ".double") and in_text:
                     data_run = True
             elif in_text and data_run and (it[0] == "insn" or (it[0] == "label" and not re.match(r"^\d+$", it[1]))):
@@ -1428,7 +1430,169 @@ class Translator:
             last_flag_src = self.translate_insn(mnem, op_strs, orig, next_mnem, last_flag_src)
             i += 1
 
+        self.out = self.peephole_arm64(self.out)
         return "\n".join(self.out) + "\n"
+
+    def peephole_arm64(self, out_lines):
+        # 100% semantics-preserving ARM64 peephole passes on translated .text sections:
+        #   1) Elide redundant `ldr x30, [x28], #8` ... `str x30, [x28, #-8]!` before `bl`/`blr`
+        #   2) Pair consecutive stack pushes/pops into `stp`/`ldp`
+        #   3) Fold `adrp xR, sym@PAGE ; add xR, xR, sym@PAGEOFF ; ldr/str ..., [xR]` when xR is dead
+        re_push = re.compile(r"^str (x\d+), \[x28, #-8\]!$")
+        re_pop  = re.compile(r"^ldr (x\d+), \[x28\], #8$")
+        re_adrp_darwin = re.compile(r"^adrp (x(?:12|14|15|16|17)), (\S+)@PAGE$")
+        re_adrp_linux  = re.compile(r"^adrp (x(?:12|14|15|16|17)), (\S+)$")
+        re_mem_base    = re.compile(r"^(ldr|str|ldrb|strb|ldrh|strh|ldrsw|ldrsh|ldrsb)\s+(\S+),\s*\[(x\d+)\]$")
+        re_branch_ctrl = re.compile(r"^(b|b\.\w+|bl|blr|br|cbz|cbnz|tbz|tbnz|ret|svc|brk)\b")
+        re_reg_ref     = re.compile(r"\b[xw](?:28|30)\b|\bsp\b")
+
+        def is_text_dir(s):
+            sl = s.lower()
+            if sl.startswith(".text"):
+                return True
+            if sl.startswith(".section"):
+                return ("__text" in sl) or (".text" in sl)
+            return None
+
+        def is_non_text_dir(s):
+            sl = s.lower()
+            if sl.startswith((".rodata", ".data", ".bss")):
+                return True
+            if sl.startswith(".section"):
+                return not (("__text" in sl) or (".text" in sl))
+            return False
+
+        # Pass 1: Back-to-back LR spill/reload elision
+        n = len(out_lines)
+        keep = [True] * n
+        in_text = False
+        i = 0
+        while i < n:
+            s = out_lines[i].strip()
+            td = is_text_dir(s)
+            if td is True:
+                in_text = True
+            elif is_non_text_dir(s):
+                in_text = False
+            if in_text and s == "ldr x30, [x28], #8":
+                j = i + 1
+                found = -1
+                limit = min(n - 1, i + 32)
+                while j < limit:
+                    t = out_lines[j].strip()
+                    if t == "str x30, [x28, #-8]!":
+                        nxt = out_lines[j + 1].strip() if j + 1 < n else ""
+                        if nxt.startswith("bl ") or nxt.startswith("blr "):
+                            found = j
+                        break
+                    if (not t or t.endswith(":") or t.startswith(".")
+                            or re_branch_ctrl.match(t) or re_reg_ref.search(t)):
+                        break
+                    j += 1
+                if found >= 0:
+                    keep[i] = False
+                    keep[found] = False
+                    i = found + 1
+                    continue
+            i += 1
+        lines = [out_lines[k] for k in range(n) if keep[k]]
+
+        # Pass 2: Pair consecutive push (`str`) and pop (`ldr`) into `stp` / `ldp`
+        n = len(lines)
+        res = []
+        in_text = False
+        i = 0
+        while i < n:
+            s = lines[i].strip()
+            td = is_text_dir(s)
+            if td is True:
+                in_text = True
+            elif is_non_text_dir(s):
+                in_text = False
+            if in_text and i + 1 < n:
+                s2 = lines[i + 1].strip()
+                m1 = re_push.match(s)
+                if m1:
+                    m2 = re_push.match(s2)
+                    if m2 and m1.group(1) != "x28" and m2.group(1) != "x28":
+                        res.append(f"    stp {m2.group(1)}, {m1.group(1)}, [x28, #-16]!")
+                        i += 2
+                        continue
+                m1 = re_pop.match(s)
+                if m1:
+                    m2 = re_pop.match(s2)
+                    if (m2 and m1.group(1) != m2.group(1)
+                            and m1.group(1) != "x28" and m2.group(1) != "x28"):
+                        res.append(f"    ldp {m1.group(1)}, {m2.group(1)}, [x28], #16")
+                        i += 2
+                        continue
+            res.append(lines[i])
+            i += 1
+        lines = res
+
+        # Pass 3: Fold `adrp xR, sym@PAGE ; add xR, xR, sym@PAGEOFF ; ldr/str dst, [xR]`
+        # Only fold when xR is dead after the memory op (not read before next write/branch/label).
+        # For Darwin Mach-O PAGEOFF12, only fold byte ops or aligned symbols (skip .L* rodata strings
+        # or unaligned symbols for multi-byte loads/stores; linker validates alignment too).
+        n = len(lines)
+        res = []
+        in_text = False
+        i = 0
+        while i < n:
+            s = lines[i].strip()
+            td = is_text_dir(s)
+            if td is True:
+                in_text = True
+            elif is_non_text_dir(s):
+                in_text = False
+            if in_text and i + 2 < n:
+                s1 = lines[i + 1].strip()
+                s2 = lines[i + 2].strip()
+                m_a = re_adrp_darwin.match(s) if self.host_os == "darwin" else re_adrp_linux.match(s)
+                if m_a:
+                    reg, sym = m_a.group(1), m_a.group(2)
+                    exp_add = (f"add {reg}, {reg}, {sym}@PAGEOFF" if self.host_os == "darwin"
+                               else f"add {reg}, {reg}, :lo12:{sym}")
+                    if s1 == exp_add:
+                        m_m = re_mem_base.match(s2)
+                        if m_m and m_m.group(3) == reg:
+                            op, dst = m_m.group(1), m_m.group(2)
+                            # Verify `reg` is not read by following insns before overwrite/block end
+                            reg_num = reg[1:]
+                            re_use = re.compile(rf"\b[xw]{reg_num}\b")
+                            dead = (dst == reg or dst == f"w{reg_num}")
+                            if not dead:
+                                dead = True
+                                for k in range(i + 3, min(n, i + 12)):
+                                    tk = lines[k].strip()
+                                    if not tk or tk.endswith(":") or tk.startswith(".") or re_branch_ctrl.match(tk):
+                                        break
+                                    if re_use.search(tk):
+                                        # Check if it's purely overwriting reg (e.g. adrp/mov/ldr dst=reg without reading reg)
+                                        parts = tk.split(None, 1)
+                                        if len(parts) == 2:
+                                            ops_k = parts[1].split(",", 1)
+                                            lhs = ops_k[0].strip()
+                                            rhs = ops_k[1] if len(ops_k) > 1 else ""
+                                            if (lhs in (reg, f"w{reg_num}")
+                                                    and not parts[0].startswith(("str", "st"))
+                                                    and not re_use.search(rhs)):
+                                                break
+                                        dead = False
+                                        break
+                            # Multi-byte PAGEOFF12 requires symbol alignment >= access size;
+                            # skip `.L*` local labels and non-aligned byte tables for non-byte accesses.
+                            is_byte_op = op in ("ldrb", "strb", "ldrsb")
+                            align_safe = is_byte_op or (not sym.startswith(".L") and not sym.endswith("_str"))
+                            if dead and align_safe:
+                                off_tok = f"{sym}@PAGEOFF" if self.host_os == "darwin" else f":lo12:{sym}"
+                                res.append(lines[i])
+                                res.append(f"    {op} {dst}, [{reg}, {off_tok}]")
+                                i += 3
+                                continue
+            res.append(lines[i])
+            i += 1
+        return res
 
     def _cond(self, cc, last_flag_src):
         if last_flag_src == "adds" and cc in COND_MAP_ADDS:

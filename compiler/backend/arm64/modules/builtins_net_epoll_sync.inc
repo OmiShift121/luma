@@ -90,6 +90,7 @@
     mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx
     call patch_add
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (fn_ptr)
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (single-arg spawn)
     mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret

@@ -3,22 +3,19 @@ import {
     TGT_WIN_A32, MEM_CODE,
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
-    ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
-    ST_RO_TRAP, ST_RO_EMPTY,
+    ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_RO_TRAP,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
-    HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
-    OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_FS_READ, OP_FS_WRITE, OP_TRAP,
-    emit16, addPatch, addRodataStr, alignUp, getHelperOff
-} from "./common.lm";
+    OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_TRAP,
+    emit16, addPatch, addRodataStr, alignUp, getHelperOff, compilerLimit
+} from "../../common/defs.lm";
 
 // Thumb-2 32-bit instruction emitter (hw1 at +0, hw2 at +2)
 function t2Emit(ir: i64[], mem: u8[], hw1: i64, hw2: i64) {
@@ -152,7 +149,6 @@ function emitWA32Helpers(ir: i64[], mem: u8[]) {
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
     ir[ST_RO_TRAP()]  = addRodataStr(ir, mem, "luma runtime error: bounds/div0 trap\n");
-    ir[ST_RO_EMPTY()] = addRodataStr(ir, mem, "");
 
     // HLP_EXIT(r0 = code)
     ir[ST_H_EXIT()] = ir[ST_CODE_LEN()];
@@ -267,14 +263,6 @@ function emitWA32Helpers(ir: i64[], mem: u8[]) {
     t2WinWriteBuf(ir, mem);
     t2Emit(ir, mem, 0xF10D, 0x0D20);                                          // add.w sp, sp, #32
     t2Emit(ir, mem, 0xE8BD, 0x80F0);                                          // pop.w {r4..r7, pc}
-
-    // HLP_ARG_STR / HLP_FS_READ / HLP_FS_WRITE stubs (safe fallback)
-    ir[ST_H_ARG_STR()] = ir[ST_CODE_LEN()];
-    t2MovRo(ir, mem, 0, ir[ST_RO_EMPTY()]); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
-    ir[ST_H_FS_READ()] = ir[ST_CODE_LEN()];
-    t2MovImm32(ir, mem, 0, -1); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
-    ir[ST_H_FS_WRITE()] = ir[ST_CODE_LEN()];
-    t2MovImm32(ir, mem, 0, -1); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
 }
 
 export function codegenWA32(ir: i64[], mem: u8[]) {
@@ -289,15 +277,15 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
 
     const n = ir[ST_IR_CNT()];
     for (let i: i64 = 0; i < n; i = i + 1) {
-        const p = IR_BASE() + i * 3;
+        const p = IR_BASE(ir) + i * 3;
         const op = ir[p + 0];
         const a  = ir[p + 1];
         const b  = ir[p + 2];
 
         if (op == OP_FUNC()) {
-            ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
-            const np = (b >> 16) & 65535;
-            const nl = b & 65535;
+            ir[FN_BASE(ir) + a * 6 + 5] = ir[ST_CODE_LEN()];
+            const np = (b >> 24) & 127;
+            const nl = b & 0xFFFFFF;
             const frame = alignUp((nl + 2) * 4, 8);
             t2Emit(ir, mem, 0xE92D, 0x4800);                                  // push.w {r11, lr}
             emit16(ir, mem, 0x46EB); emit16(ir, mem, 0xBF00);                 // mov r11, sp; nop
@@ -410,7 +398,7 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
             }
             t2PushR0(ir, mem);
         } else if (op == OP_LABEL()) {
-            ir[LBL_BASE() + a] = ir[ST_CODE_LEN()];
+            ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
         } else if (op == OP_JMP()) {
             const po = ir[ST_CODE_LEN()]; t2Emit(ir, mem, 0xF000, 0x9000);
             addPatch(ir, po, PAT_LBL(), a, 0);
@@ -456,18 +444,13 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
             t2PushR0(ir, mem);
         } else if (op == OP_OS_EXIT()) {
             t2PopReg(ir, mem, 0); t2BHelper(ir, mem, HLP_EXIT());
-        } else if (op == OP_OS_ARGC()) {
-            t2Emit(ir, mem, 0xF04F, 0x0001); t2PushR0(ir, mem);
-        } else if (op == OP_OS_ARG_STR()) {
-            t2PopReg(ir, mem, 0); t2BlHelper(ir, mem, HLP_ARG_STR()); t2PushR0(ir, mem);
-        } else if (op == OP_FS_READ()) {
-            t2PopReg(ir, mem, 2); t2PopReg(ir, mem, 1); t2PopReg(ir, mem, 0);
-            t2BlHelper(ir, mem, HLP_FS_READ()); t2PushR0(ir, mem);
-        } else if (op == OP_FS_WRITE()) {
-            t2PopReg(ir, mem, 2); t2Emit(ir, mem, 0xF10D, 0x0D04); t2PopReg(ir, mem, 1); t2PopReg(ir, mem, 0);
-            t2BlHelper(ir, mem, HLP_FS_WRITE()); t2PushR0(ir, mem);
         } else if (op == OP_TRAP()) {
             t2BHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on windows-arm32 target");
+            return;
         }
     }
 
@@ -481,7 +464,7 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
     const idataVA = 0x00401000 + alignUp(tv, 4096);
     const pcnt = ir[ST_PATCH_CNT()];
     for (let i: i64 = 0; i < pcnt; i = i + 1) {
-        const pb = PAT_BASE() + i * 4;
+        const pb = PAT_BASE(ir) + i * 4;
         const coff = ir[pb + 0];
         const kind = ir[pb + 1];
         const targ = ir[pb + 2];
@@ -491,10 +474,10 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
         } else if (kind == PAT_IAT()) {
             t2PatchMovWT(mem, coff, ext, idataVA + targ * 4);
         } else if (kind == PAT_LBL()) {
-            if (ext == 2) { t2PatchBCond(mem, coff, ir[LBL_BASE() + targ], 0); }
-            else { t2PatchB(mem, coff, ir[LBL_BASE() + targ], 0); }
+            if (ext == 2) { t2PatchBCond(mem, coff, ir[LBL_BASE(ir) + targ], 0); }
+            else { t2PatchB(mem, coff, ir[LBL_BASE(ir) + targ], 0); }
         } else if (kind == PAT_FN()) {
-            t2PatchB(mem, coff, ir[FN_BASE() + targ * 6 + 5], ext);
+            t2PatchB(mem, coff, ir[FN_BASE(ir) + targ * 6 + 5], ext);
         } else if (kind == PAT_HELPER()) {
             t2PatchB(mem, coff, getHelperOff(ir, targ), ext);
         }

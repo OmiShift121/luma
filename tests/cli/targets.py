@@ -177,7 +177,7 @@ name="compact"
         run("test", "--lib", "tests.lm", status=2, error="--lib")
         for flags in (["--target", "windows-x86_64", "--lib"], ["--target", "linux-arm64", "-lm"]):
             run("build", source, *flags, "-o", output, status=1, error="native linking")
-        run("build", source, *(["-lm"] * 64), "--lib", "-o", output,
+        run("build", source, *(["-lm"] * 4096), "--lib", "-o", output,
             status=2, error="too many native")
         assert output.read_bytes() == b"keep this output"
 
@@ -221,7 +221,7 @@ name="compact"
         assert run("run", "--target", "x86_64") == expected
         run("build", "--obj")
         assert (root / "build/debug/libdemo.o").read_bytes()[16:18] == b"\x01\x00"
-        manifest.write_text(template + "[" + ", ".join(['"m"'] * 65) + "]\n")
+        manifest.write_text(template + "[" + ", ".join(['"m"'] * 4097) + "]\n")
         run("build", status=1, error="too many native")
 
 

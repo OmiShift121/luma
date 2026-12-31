@@ -2,12 +2,13 @@
 
 Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The latest release is [Luma 0.10.11](docs/releases/v0.10.11.md). Checked items include work tested in this checkout for [0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
+The latest release is [Luma 0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
 | 0.10.10 (done) | Run the same workload in flat and nested loops without retaining temporary strings. |
 | 0.10.11 (done) | Link a package that defines `close` without overriding the system function. |
+| 0.10.12 (done) | Recover from errors in loops and return borrowed containers by value on x86-64 and ARM64. |
 | 0.11.0 | Build, profile, test and operate a Linux service with bounded memory. |
 | 0.12.0 | Build the same project for multiple systems and choose how it links native libraries. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
@@ -32,7 +33,8 @@ The three tests should pass and the last command should print `valid config, 4 c
 
 - [x] [Compare flat and batched loops in CI](tests/fs/string_arena.py). One million request IDs sum to 13,888,890 bytes. The longer run checks 100 batches, allocation positions and resident memory separately.
 - [x] Reclaim temporary strings in eligible nested loops and helper calls. [Lifetime tests](tests/run/str_reclaim.lm) cover strings returned to the caller, captured by closures or stored in structs and collections. Linux runs the tests on x86-64 and on ARM64 under QEMU.
-- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. The [sync diagnostic](docs/ai/parts/safety.md#sync-handles) covers local immutable aliases. Follow the [C and Rust buffer ownership guide](docs/ai/parts/ffi.md#who-releases-a-native-buffer) for native calls.
+- [x] Diagnose reuse of a freed [sync handle](docs/ai/parts/safety.md#sync-handles) through an immutable alias, including after a nested block or an `if` chain whose branches all free the handle.
+- [ ] Define ownership transfer, borrowing and cleanup on error paths. Reject dangling slices, double frees and invalid cross-thread references. Follow the [C and Rust buffer ownership guide](docs/ai/parts/ffi.md#who-releases-a-native-buffer) for native calls.
 - [ ] Test per-thread arenas. [Request lifetime tests](tests/sync/request_lifetime.py) already cover retained responses, concurrent clients, cancellation, worker shutdown, allocation failure and process memory limits. The string arena is still shared.
 - [ ] Expose allocation counts, live bytes, cached bytes and high-water marks. Try `luma run --memory-stats` and `luma test --check-leaks` as opt-in interfaces. Include OS handles in leak checks. [Sample running Linux processes](tools/memory/) for RSS, peak RSS, file descriptors and threads.
 

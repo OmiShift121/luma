@@ -858,12 +858,10 @@ a64_emit_simd_str:
     mov edi, r13d; lea esi, [r15d + 4]; call a64_patch_b26
 16: test r14, r14; jz 17f
     mov edi, r14d; lea esi, [r15d + 8]; call a64_patch_b26
-17: lea rbx, [rip + .La64_simd_str_blob]
-    lea r12, [rip + .La64_simd_str_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r15; pop r14; pop r13; pop r12; pop rbx
+17: lea rdi, [rip + .La64_simd_str_blob]
+    mov esi, .La64_simd_str_blob_end - .La64_simd_str_blob
+    call emit_lz_code
+    pop r15; pop r14; pop r13; pop r12; pop rbx
     ret
 
 # --- Pure ARM64 NEON SIMD RFC-8259 JSON Engine (json_blob.s) ---
@@ -875,12 +873,10 @@ a64_emit_json_op:
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_JSON_OP * 8], rax
     mov edi, 0x10FFFFE5; call a64_emit32    # adr x5, -4 (&tramp_alloc) -> falls into json_blob
-    lea rbx, [rip + .La64_json_blob]
-    lea r12, [rip + .La64_json_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_json_blob]
+    mov esi, .La64_json_blob_end - .La64_json_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 # --- Pure ARM64 NEON SIMD-Prefiltered Thompson NFA Regex Engine (regex_blob.s) ---
@@ -896,12 +892,10 @@ a64_emit_regex_op:
     mov qword ptr [rip + g_helper_offs + HELPER_REGEX_OP * 8], rax
     mov edi, 0x10FFFFC4; call a64_emit32    # adr x4, -8 (&tramp_alloc)
     mov edi, 0x10FFFFC5; call a64_emit32    # adr x5, -8 (&tramp_vpush) -> falls into regex_blob
-    lea rbx, [rip + .La64_regex_blob]
-    lea r12, [rip + .La64_regex_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_regex_blob]
+    mov esi, .La64_regex_blob_end - .La64_regex_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 # --- Pure ARM64 Hardware-Accelerated Stdlib Engine (stdlib_ext_blob.s) ---
@@ -910,10 +904,13 @@ a64_emit_stdlib_ext:
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x61000
-1:  # Align BEFORE trampoline so trampoline (4B) + 6 wrapper insns (24B) = 28B lands
-    # _luma_a64_stdlib_ext_start on an EXACT 64-byte boundary with ZERO runtime NOPs!
+1:  # Align the payload after the trampoline, wrapper and optional cache reset.
 8:  mov rax, qword ptr [rip + g_code_len]
     add rax, 28
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    je 10f
+    add rax, 8 * 4
+10:
     test rax, 63
     jz 9f
     mov edi, 0xD503201F; call a64_emit32    # nop (cold padding before entry!)
@@ -942,12 +939,49 @@ a64_emit_stdlib_ext:
     mov edi, 0xD2800010; jmp 7f             # mov x16, #0 (single-threaded: direct bump alloc safe!)
 6:  mov edi, 0xD2800030                     # mov x16, #1 (multi-threaded: use locked HELPER_STR_ALLOC)
 7:  call a64_emit32
-    lea rbx, [rip + .La64_stdlib_ext_blob]
-    lea r12, [rip + .La64_stdlib_ext_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    # Clear only the pointer keys. Lengths and path offsets are ignored
+    # on a miss, and the allocator and random state must survive the call.
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    je 10f
+    .irp offset, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0
+    mov edi, 0xF90000DF | (\offset << 7)    # str xzr, [x6, #offset]
+    call a64_emit32
+    .endr
+10:
+    lea rdi, [rip + .La64_stdlib_ext_blob]
+    mov esi, .La64_stdlib_ext_blob_end - .La64_stdlib_ext_blob
+    call emit_lz_code
+    pop r12; pop rbx
+    ret
+
+# --- Pure ARM64 Assembly Production Runtime Engine (prod_ext_blob.inc) ---
+a64_emit_prod_ext:
+    push rbx; push r12
+    cmp qword ptr [rip + g_bss_size], 0x174000
+    jae 1f
+    mov qword ptr [rip + g_bss_size], 0x174000
+1:  mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC (+0)
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
+    mov edi, 0x10FFFFE5; call a64_emit32    # adr x5, -4 (&tramp_alloc)
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000006; call a64_emit32    # adrp x6, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x9145C0C6; call a64_emit32    # add x6, x6, #0x170, lsl #12 (bss + 0x170000)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 4f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 41f
+    mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
+41: mov edi, 0xD2800047; jmp 5f             # mov x7, #2 (FreeBSD)
+4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS)
+5:  call a64_emit32
+    lea rdi, [rip + .La64_prod_ext_blob]
+    mov esi, .La64_prod_ext_blob_end - .La64_prod_ext_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 SEC_RODATA
@@ -959,17 +993,21 @@ SEC_RODATA
 .La64_s_tmp:     .asciz "/tmp"
 .p2align 3
 .La64_simd_str_blob:
-.include "compiler/backend/arm64/simd_str_blob.inc"
+.include "compiler/backend/arm64/simd_str_blob.lz.inc"
 .La64_simd_str_blob_end:
 .p2align 3
 .La64_json_blob:
-.include "compiler/backend/arm64/json_blob.inc"
+.include "compiler/backend/arm64/json_blob.lz.inc"
 .La64_json_blob_end:
 .p2align 3
 .La64_regex_blob:
-.include "compiler/backend/arm64/regex_blob.inc"
+.include "compiler/backend/arm64/regex_blob.lz.inc"
 .La64_regex_blob_end:
 .p2align 3
 .La64_stdlib_ext_blob:
-.include "compiler/backend/arm64/stdlib_ext_blob.inc"
+.include "compiler/backend/arm64/stdlib_ext_blob.lz.inc"
 .La64_stdlib_ext_blob_end:
+.p2align 3
+.La64_prod_ext_blob:
+.include "compiler/backend/arm64/prod_ext_blob.lz.inc"
+.La64_prod_ext_blob_end:

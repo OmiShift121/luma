@@ -106,6 +106,15 @@
 4:  mov rax, qword ptr [rcx + 0x78]; ret
 .Lx64_slen_cache_end:
 
+# Discard the string and path keys before entering a helper that could
+# see modified bytes. Keep the allocator and random state at r10 intact.
+.Lx64_path_reset_start:
+    xor eax, eax
+    .irp offset, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0
+    mov qword ptr [r10 + \offset], rax
+    .endr
+.Lx64_path_reset_end:
+
 # Invalidate stdlib_ext str-len/path caches on x86_64 strRewind (esi != 0; preserves ALL regs!)
 .Lx64_sscope_clr_start:
     test esi, esi

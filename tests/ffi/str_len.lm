@@ -1,3 +1,14 @@
 export "C" function stringLength(text: str): i64 {
     return text.len();
 }
+
+export "C" function copyText(dst: u8[], off: i64, text: str) {
+    for (const i of 0..text.len()) { dst[off + i] = text[i]; }
+}
+
+export "C" function equalText(src: readonly u8[], off: i64, text: str): bool {
+    for (const i of 0..text.len()) {
+        if (src[off + i] != text[i]) { return false; }
+    }
+    return true;
+}

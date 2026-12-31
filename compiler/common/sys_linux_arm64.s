@@ -178,6 +178,20 @@ sys_mmap_anon:
     svc #0
     ret
 
+.global sys_release_mem
+sys_release_mem:
+    cbz x1, 1f
+    cbz x2, 1f
+    mov x0, x1
+    movz x9, #4095
+    add x1, x2, x9
+    bic x1, x1, x9
+    movz x2, #4
+    movz x8, #233
+    svc #0
+1:  mov x0, #0
+    ret
+
 .global sys_mkdir
 sys_mkdir:
     mov x0, #AT_FDCWD

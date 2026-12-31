@@ -4,8 +4,8 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ A32_MAX_JUMPS,  256
-.equ A32_MAX_TRAPS,  2048
+.equ A32_MAX_JUMPS,  16384
+.equ A32_MAX_TRAPS,  65536
 .equ A32_HELPER_DIVMOD, HELPER_MEM_READ
 
 # ARM32 A32 condition codes
@@ -36,14 +36,30 @@ a32_has_sb:       .quad 0
 a32_loop_depth:   .quad 0
 a32_brk_cnt:      .quad 0
 a32_cnt_cnt:      .quad 0
-a32_brk_offs:     .space A32_MAX_JUMPS * 4
-a32_brk_depths:   .space A32_MAX_JUMPS * 4
-a32_cnt_offs:     .space A32_MAX_JUMPS * 4
-a32_cnt_depths:   .space A32_MAX_JUMPS * 4
+a32_brk_offs:     .quad 0
+a32_brk_depths:   .quad 0
+a32_cnt_offs:     .quad 0
+a32_cnt_depths:   .quad 0
 a32_trap_cnt:     .quad 0
-a32_trap_tab:     .space A32_MAX_TRAPS * 16     # { b_off(4), trap_code(4), pad(8) }
+a32_trap_tab:     .quad 0                       # { b_off(4), trap_code(4), pad(8) }
 
 SEC_TEXT
+
+a32_ensure_bufs:
+    cmp qword ptr [rip + a32_brk_offs], 0
+    jne 1f
+    mov rdi, (A32_MAX_JUMPS * 4) * 4 + (A32_MAX_TRAPS * 16)
+    call sys_mmap_anon
+    mov qword ptr [rip + a32_brk_offs], rax
+    add rax, A32_MAX_JUMPS * 4
+    mov qword ptr [rip + a32_brk_depths], rax
+    add rax, A32_MAX_JUMPS * 4
+    mov qword ptr [rip + a32_cnt_offs], rax
+    add rax, A32_MAX_JUMPS * 4
+    mov qword ptr [rip + a32_cnt_depths], rax
+    add rax, A32_MAX_JUMPS * 4
+    mov qword ptr [rip + a32_trap_tab], rax
+1:  ret
 
 # Modular subsystems (zero-overhead assembler includes)
 .include "compiler/backend/arm32/modules/emit_utils.inc"

@@ -187,6 +187,9 @@ lex_keyword:
     mov eax, TOK_IDENT
     ret
 .Lret_null:     mov eax, TOK_NULL;     ret
+.Lret_match:    mov eax, TOK_MATCH;    ret
+.Lret_async:    mov eax, TOK_ASYNC;    ret
+.Lret_await:    mov eax, TOK_AWAIT;    ret
 .Lret_try:      mov eax, TOK_TRY;      ret
 .Lret_catch:    mov eax, TOK_CATCH;    ret
 .Lret_enum:     mov eax, TOK_ENUM;     ret

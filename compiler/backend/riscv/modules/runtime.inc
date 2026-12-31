@@ -241,7 +241,7 @@ rv_emit_runtime_helpers:
     RV64_SB RV_A1, RV_SP, 32                    # appendByte(u8)
     RV64_ADDI RV_A1, RV_SP, 32
     RV64_SD RV_A1, RV_SP, 8
-    RV64_B 0, RV_ZERO, RV_ZERO, 16
+    RV64_B 0, RV_ZERO, RV_ZERO, 20
     RV64_ADDI RV_A0, RV_A1, 0
     mov edi, HELPER_STR_LEN; call rv_emit_call_helper
     RV64_ADDI RV_A2, RV_A0, 0

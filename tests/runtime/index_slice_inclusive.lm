@@ -1,0 +1,12 @@
+// expect-error: index out of bounds (index 3, length 3) at index_slice_inclusive.lm:5:
+// expect-release: index out of bounds (index 3, length 3) in function 'scan'
+function scan(xs: readonly i64[]): bool {
+    for (const i of 1..=xs.len()) {
+        if (xs[i - 1] > xs[i]) { return false; }
+    }
+    return true;
+}
+function main() {
+    let values = [1, 2, 3];
+    println(scan(values));
+}

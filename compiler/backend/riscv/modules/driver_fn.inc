@@ -10,6 +10,7 @@ riscv64_codegen:
     push r14
     push r15
 
+    call rv_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -63,7 +64,8 @@ riscv64_codegen:
 
 .Lrv_start_call:
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call rv_emit32         # jal ra, main
+    mov edi, 0x00000F97; call rv_emit32         # auipc t6, 0
+    mov edi, 0x000F80E7; call rv_emit32         # jalr ra, t6, 0
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
 
     # exit_group(0): a0=0, a7=94, ecall
@@ -133,6 +135,11 @@ riscv64_codegen:
 .Lrvp_helper:
     lea rax, [rip + g_helper_offs]
     mov rsi, qword ptr [rax + rdx * 8]
+    mov r8, qword ptr [rip + g_code_buf]
+    mov eax, dword ptr [r8 + rcx]
+    and eax, 0x7F
+    cmp eax, 0x17
+    je .Lrvp_auipc_target
     mov edi, ecx
     call rv_patch_j
     jmp .Lrvp_next
@@ -206,7 +213,7 @@ rv_mark_loop:
     mov rsi, qword ptr [rip + rv_cur_fn_idx]
     mov rdx, qword ptr [rip + rv_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call rv_emit_adr
     RV64_ADDI RV_SP, RV_SP, -32
     RV64_LD RV_T1, RV_T0, 0
@@ -221,7 +228,9 @@ rv_mark_loop:
     lea rdi, [rip + rv_scope_locals]; mov esi, RV_SCOPE_VARS; call mem_zero
     mov qword ptr [rip + rv_scope_active], 1
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # Pass the address of an owning descriptor in a3, or zero if its storage
 # belongs to this iteration. Calls into other frames use the address check

@@ -70,7 +70,7 @@
 .Lac_time_now_ns:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     jne .Lac_tnn_call
-    cmp qword ptr [rip + a64_time_cold_cnt], 256
+    cmp qword ptr [rip + a64_time_cold_cnt], 8192
     jae .Lac_tnn_call
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f
@@ -87,7 +87,7 @@
     mov edi, 0x9BCB7C00; call a64_emit32    # umulh x0, x0, x11
     pop r9
     mov rcx, qword ptr [rip + a64_time_cold_cnt]
-    lea rdx, [rip + a64_time_cold_tab]
+    mov rdx, qword ptr [rip + a64_time_cold_tab]
     mov dword ptr [rdx + rcx * 8 + 0], r9d  # cbz_off
     mov r8, qword ptr [rip + g_code_len]
     mov dword ptr [rdx + rcx * 8 + 4], r8d  # resume_off
@@ -107,7 +107,7 @@ a64_flush_time_cold:
     push rbx; push r12; push r13
     xor ebx, ebx
     mov r12, rcx
-    lea r13, [rip + a64_time_cold_tab]
+    mov r13, qword ptr [rip + a64_time_cold_tab]
 .Laftc_loop:
     cmp rbx, r12; jae .Laftc_done
     mov edi, dword ptr [r13 + rbx * 8 + 0]  # bne_off
@@ -369,4 +369,45 @@ a64_hoist_rand_exit:
     mov edi, 1; call a64_pop                # x1 = ptr
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     call .Lac_bl_stdlib_ext
+    jmp .Lae_ret
+
+# Generic dispatcher for all 47 Phase 3 & Phase 4 Production Builtins (0x10110..0x1013E)
+.Lac_prod_ext:
+    sub ebx, BUILTIN_PROD_BASE
+    mov r14d, ebx                           # op (0..46)
+    mov edi, 0xD10183FF; call a64_emit32    # sub sp, sp, #96 (ProdArgs: 6 x {ptr/val, len})
+    mov r13, qword ptr [r12 + NODE_OFF_A]   # cur arg node idx
+    xor r15d, r15d                          # arg index i = 0..5
+.Lac_pe_loop:
+    cmp r13, -1; je .Lac_pe_call
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_SLICE_BASE + TY_U8;  je .Lac_pe_buf
+    cmp ecx, TY_MSLICE_BASE + TY_U8; je .Lac_pe_buf
+    cmp ecx, TY_ARRAY_BASE + TY_U8;  je .Lac_pe_buf
+    cmp ecx, TY_VEC_BASE + TY_U8;    je .Lac_pe_buf
+    mov rdi, r13; call a64_emit_expr
+    mov edi, r15d; shl edi, 16              # imm7 = i*2 at bits 21:15 -> (i*2)<<15 = i<<16
+    or  edi, 0xA9007FE0                     # stp x0, xzr, [sp, #(i*16)]
+    call a64_emit32
+    jmp .Lac_pe_next
+.Lac_pe_buf:
+    mov rdi, r13; call .Lac_push_u8buf      # pushes ptr, then cap/len
+    mov edi, 1; call a64_pop                # x1 = len
+    xor edi, edi; call a64_pop              # x0 = ptr
+    mov edi, r15d; shl edi, 16
+    or  edi, 0xA90007E0                     # stp x0, x1, [sp, #(i*16)]
+    call a64_emit32
+.Lac_pe_next:
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    inc r15d
+    jmp .Lac_pe_loop
+.Lac_pe_call:
+    mov edi, 0x910003E1; call a64_emit32    # mov x1, sp (&ProdArgs)
+    xor edi, edi; mov esi, r14d; call a64_mov_imm64 # x0 = op
+    or  qword ptr [rip + g_used_helpers], HBIT_STR_ALLOC
+    bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    mov edi, HELPER_PROD_EXT; xor esi, esi; call a64_emit_bl_helper2
+    mov edi, 0x910183FF; call a64_emit32    # add sp, sp, #96
     jmp .Lae_ret

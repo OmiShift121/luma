@@ -16,6 +16,18 @@ p_extra_tail:   .quad 0
 p_tparam_cnt:   .quad 0
 p_tparam_ptrs:  .space 32   # 4 x u64
 p_tparam_lens:  .space 16   # 4 x u32
+p_tparam_bounds:.space 32   # 4 x u64 trait bitmasks (1 << trait_id)
+# Trait definitions (up to 64), method signatures (up to 256), impl matrix (64 x 256B), generic fn bounds (up to 128)
+.global g_trait_count, g_traits, g_trait_meth_cnt, g_trait_meths, g_trait_impls
+.global g_gfn_bound_cnt, g_gfn_bounds
+g_trait_count:    .quad 0
+g_traits:         .space 64 * 32        # { name_ptr(8), name_len(4), tok(4), mstart(4), mcnt(4), pad(8) }
+g_trait_meth_cnt: .quad 0
+g_trait_meths:    .space 256 * 24       # { name_ptr(8), name_len(4), nparams(4), ret_ty(4), pad(4) }
+g_trait_impls:    .space 64 * 256       # byte[trait_id * 256 + type_id] = 1 if implemented
+g_trait_impls_dirty: .quad 0            # 1 once any impl is recorded (skip zeroing fresh BSS!)
+g_gfn_bound_cnt:  .quad 0
+g_gfn_bounds:     .space 128 * 40       # { fn_node_idx(8), bounds[4](32) }
 # Generic struct templates (up to 16) + concrete instantiation cache (up to 64)
 # GStruct entry (256B = 1<<8):
 #   0:name_ptr(8), 8:name_len(4), 12:def_tok(4), 16:ntparams(4), 20:fcount(4), 24:flags(4), 28:mod(4)

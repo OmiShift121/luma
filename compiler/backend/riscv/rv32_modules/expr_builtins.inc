@@ -77,8 +77,7 @@ r32_emit_expr:
     mov edi, r13d; mov esi, R32_T2; call r32_lea_var
     mov edi, R32_T0; mov esi, dword ptr [r15 + NODE_OFF_EXTRA]; call r32_li
     mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T2; mov r9d, R32_T0; call r32_r
-    mov edi, dword ptr [r15 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 10f; mov edi, TY_I32
-10: call r32_store_t2
+    mov edi, dword ptr [r15 + NODE_OFF_TYPE]; call r32_store_field
     movsxd r14, dword ptr [r15 + NODE_OFF_NEXT]; jmp 1b
 2:  mov edi, r13d; mov esi, R32_A0; call r32_lea_var; jmp .Lr32e_ret
 
@@ -86,8 +85,12 @@ r32_emit_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov edi, R32_T0; mov esi, dword ptr [r12 + NODE_OFF_EXTRA]; call r32_li
     mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_T0; call r32_r
-    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 1f; mov edi, TY_I32
-1:  call r32_load_t2; jmp .Lr32e_ret
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call ty_agg_size
+    test eax, eax; jz 1f
+    RV32_ADDI R32_A0, R32_T2, 0                # nested aggregate lives in its parent
+    jmp .Lr32e_ret
+1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_load_t2
+    jmp .Lr32e_ret
 
 .Lr32e_res_ctor:
     xor r14d, r14d
@@ -96,7 +99,7 @@ r32_emit_expr:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov rcx, qword ptr [r12 + NODE_OFF_A]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_TYPE], TY_SB; je .Lr32e_unsupported
-    mov edi, dword ptr [rcx + NODE_OFF_TYPE]; call ty_agg_size
+    mov edi, dword ptr [rcx + NODE_OFF_TYPE]; call r32_copy_size
     test eax, eax; jnz 1f
     mov edi, r13d; mov esi, R32_T2; call r32_lea_var
     mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A0; mov r8d, 8; call r32_s
@@ -428,7 +431,8 @@ r32_emit_expr:
 4:  test r13d, r13d; jz 5f
     dec r13d; lea edi, [r13d + R32_A0]; call r32_pop; jmp 4b
 5:  mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call r32_emit32
+    mov edi, 0x00000F97; call r32_emit32
+    mov edi, 0x000F80E7; call r32_emit32
     mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     jmp .Lr32e_ret
 
@@ -723,7 +727,7 @@ r32_emit_strings:
     RV32_SB R32_A1, R32_SP, 32                    # appendByte(u8)
     RV32_ADDI R32_A1, R32_SP, 32
     RV32_SW R32_A1, R32_SP, 8
-    RV32_B 0, R32_ZERO, R32_ZERO, 16
+    RV32_B 0, R32_ZERO, R32_ZERO, 20
     RV32_ADDI R32_A0, R32_A1, 0
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper
     RV32_ADDI R32_A2, R32_A0, 0

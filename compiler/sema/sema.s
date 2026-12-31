@@ -12,7 +12,7 @@
 # Immutable aliases point directly to the constructor's slot in g_vars.
 .equ SEM_SYNC_FREED, 44   # u32
 .equ SEM_SYNC_OWNER, 48   # pointer, or 0 for an untracked i64
-.equ SEM_SYNC_NEXT,  56   # next owner freed in this lexical block
+.equ SEM_SYNC_NEXT,  56   # next owner in the list of definite releases
 
 
 # Modular subsystems (zero-overhead assembler includes)

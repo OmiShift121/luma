@@ -233,7 +233,9 @@ rv_emit_call_helper:
     or qword ptr [rip + g_used_helpers2], rax
 2:  mov rax, qword ptr [rip + g_code_len]
     push rax
-    mov edi, 0x000000EF                         # jal ra, 0
+    mov edi, 0x00000F97                         # auipc t6, 0 (±2 GiB range!)
+    call rv_emit32
+    mov edi, 0x000F80E7                         # jalr ra, t6, 0
     call rv_emit32
     pop rdi
     mov esi, PATCH_HELPER
@@ -461,7 +463,7 @@ rv_record_trap:
     inc rax
     mov qword ptr [rip + rv_trap_cnt], rax
     shl r8, 4
-    lea r9, [rip + rv_trap_tab]
+    mov r9, qword ptr [rip + rv_trap_tab]
     add r9, r8
     mov dword ptr [r9 + 0], edi
     lea eax, [esi - 1]
@@ -504,7 +506,7 @@ rv_flush_traps:
     jae .Lrvft_reset
     mov rax, rbx
     shl rax, 4
-    lea r13, [rip + rv_trap_tab]
+    mov r13, qword ptr [rip + rv_trap_tab]
     add r13, rax
     mov edi, dword ptr [r13 + 0]
     mov rsi, qword ptr [rip + g_code_len]

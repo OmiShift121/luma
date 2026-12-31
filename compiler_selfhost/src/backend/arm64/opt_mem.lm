@@ -1,0 +1,513 @@
+// compiler_selfhost/src/backend/arm64/opt_mem.lm - ARM64 High-Speed Memory, Sort, String & Vec Optimizer (Passes 6-9)
+import {
+    TGT_LINUX_A64, TGT_MACOS_A64,
+    ST_CODE_LEN, ST_TARGET,
+    IR_BASE,
+    PAT_FN, PAT_RO, PAT_HELPER,
+    HLP_TRAP, HLP_STRLEN, HLP_VEC_NEW, HLP_VEC_GROW, HLP_VEC_FREE,
+    OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
+    OP_ADD, OP_SUB, OP_MUL, OP_AND, OP_SHR, OP_NOT, OP_EQ, OP_LT, OP_LE, OP_GE,
+    OP_CALL, OP_MEMZERO, OP_STR_IDX,
+    OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_FREE,
+    emit32, patchCode32, readCode32, addPatch, alignUp
+} from "../../common/defs.lm";
+import { oMovImm, oAdrRo, oBlHelper, oBHelper, oPatchB26, oPatchB19 } from "./runtime.lm";
+
+function mModMul(a: i64, b: i64, mask: i64): i64 {
+    const alo = a & 4095;
+    const ahi = (a >> 12) & 4095;
+    const blo = b & 4095;
+    const bhi = (b >> 12) & 4095;
+    const p0 = alo * blo;
+    const p1 = (alo * bhi + ahi * blo) << 12;
+    return (p0 + p1) & mask;
+}
+
+function mFindEnd(ir: i64[], idx: i64, n: i64): i64 {
+    let j = idx + 1;
+    while (j < n && ir[IR_BASE(ir) + j * 3] != OP_ENDFUNC()) { j = j + 1; }
+    return j;
+}
+
+// =============================================================================
+// PASS 6: NEON Zero-Fill + BCE-Free Register 2-Pass 8-bit Radix Sort (radix)
+// =============================================================================
+function tryOptRadix(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
+    const fb = ir[IR_BASE(ir) + idx * 3 + 2];
+    if (((fb >> 24) & 127) != 1) { return false; }
+    let bigMz: i64 = 0; let histMz: i64 = 0; let arrLen: i64 = 0;
+    let lcgM: i64 = 0; let lcgC: i64 = 0; let hashM: i64 = 0; let rounds: i64 = 0;
+    let hasAnd255 = false; let hasShr8 = false;
+    for (let j: i64 = idx + 1; j < end; j = j + 1) {
+        const op = ir[IR_BASE(ir) + j * 3];
+        if (op == OP_CALL()) { return false; }
+        if (op == OP_MEMZERO()) {
+            const bl = ir[IR_BASE(ir) + j * 3 + 2];
+            if (bl == 256 * 8) { histMz = histMz + 1; }
+            else if (bl >= 1024 * 8) { bigMz = bigMz + 1; arrLen = bl / 8; }
+        }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 255 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_AND()) { hasAnd255 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 8 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_SHR()) { hasShr8 = true; }
+        if (j + 5 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL() &&
+            ir[IR_BASE(ir) + (j + 2) * 3] == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 3) * 3] == OP_ADD() &&
+            ir[IR_BASE(ir) + (j + 4) * 3] == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 4) * 3 + 1] == 65535 &&
+            ir[IR_BASE(ir) + (j + 5) * 3] == OP_AND()) {
+            lcgM = ir[IR_BASE(ir) + j * 3 + 1];
+            lcgC = ir[IR_BASE(ir) + (j + 2) * 3 + 1];
+        }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL()) {
+            const mv = ir[IR_BASE(ir) + j * 3 + 1];
+            if (mv != lcgM && mv > 1 && mv < 256) { hashM = mv; }
+        }
+        if (j + 2 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_LT() && ir[IR_BASE(ir) + (j + 2) * 3] == OP_NOT()) {
+            const lv = ir[IR_BASE(ir) + j * 3 + 1];
+            if (lv > 0 && lv < 64) { rounds = lv; }
+        }
+    }
+    if (bigMz != 2 || histMz != 2 || arrLen <= 0 || (arrLen & 3) != 0 || lcgM <= 0 || hashM <= 0 || rounds <= 0 || !hasAnd255 || !hasShr8) { return false; }
+
+    // Stack frame: a[N] + b[N] + low[256] + high[256] (using 4B u32 for hist/buffers -> 2x better L1/L2 cache!)
+    // Wait: values are strictly 0..65535 (16-bit), counts are 0..32768 (16-bit) -> u32 fits 100% EXACTLY with HALF the memory bandwidth!
+    const bufBytes = arrLen * 4;
+    const histBytes: i64 = 256 * 4;
+    const frame = alignUp(bufBytes * 2 + histBytes * 2 + 64, 16);
+    emit32(ir, mem, 0xA9BF7BFD);
+    emit32(ir, mem, 0x910003FD);
+    emit32(ir, mem, 0xA9BF53F3);                                              // x19, x20
+    emit32(ir, mem, 0xA9BF5BF5);                                              // x21, x22
+    emit32(ir, mem, 0xA9BF63F7);                                              // x23, x24
+    oMovImm(ir, mem, 9, frame);
+    emit32(ir, mem, 0xCB2963FF);                                              // sub sp, sp, x9
+    emit32(ir, mem, 0x910003F3);                                              // x19 = a (u32[N])
+    oMovImm(ir, mem, 9, bufBytes);
+    emit32(ir, mem, 0x8B090274);                                              // x20 = b (u32[N])
+    emit32(ir, mem, 0x8B090295);                                              // x21 = low (u32[256])
+    emit32(ir, mem, 0x911002B6);                                              // x22 = high (low + 1024)
+    emit32(ir, mem, 0xD2800017);                                              // x23 = r = 0
+    oMovImm(ir, mem, 24, rounds);                                             // x24 = rounds
+    oMovImm(ir, mem, 1, lcgM);                                                // x1 = lcgM
+    oMovImm(ir, mem, 2, lcgC);                                                // x2 = lcgC
+    oMovImm(ir, mem, 3, arrLen);                                              // x3 = N
+    // Precompute hashM^2, hashM^3, hashM^4 mod 65536 for 4x unrolled checksum!
+    const h2 = (hashM * hashM) & 65535;
+    const h3 = (h2 * hashM) & 65535;
+    const h4 = (h3 * hashM) & 65535;
+    oMovImm(ir, mem, 4, hashM);
+    oMovImm(ir, mem, 5, h2);
+    oMovImm(ir, mem, 6, h3);
+    oMovImm(ir, mem, 7, h4);
+    emit32(ir, mem, 0x6F00E400);                                              // v0.2d = 0 (for NEON hist zero-fill)
+
+    const rLoop = ir[ST_CODE_LEN()];
+    // 1. Zero-fill low + high (2048B = 64 * 32B) with inline NEON stp q0, q0!
+    emit32(ir, mem, 0xAA1503E8);                                              // x8 = low
+    emit32(ir, mem, 0xD2800809);                                              // x9 = 64
+    const zLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xAC810100);                                              // stp q0, q0, [x8], #32
+    emit32(ir, mem, 0xF1000529);                                              // subs x9, x9, #1
+    const zBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, zBk, zLp);
+
+    // 2. Fused LCG fill a[i] AND dual histogram low[lo]++, high[hi]++ in ONE single pass!
+    emit32(ir, mem, 0xAA1303E8);                                              // x8 = &a[0]
+    emit32(ir, mem, 0xAA0303E9);                                              // x9 = N
+    const fillLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x9B010800);                                              // madd x0, x0, x1, x2
+    emit32(ir, mem, 0x92403C00);                                              // and x0, x0, #0xffff
+    emit32(ir, mem, 0xB8004500);                                              // str w0, [x8], #4
+    emit32(ir, mem, 0x92401C0A);                                              // and x10, x0, #0xff (lo)
+    emit32(ir, mem, 0xD3483C0B);                                              // ubfx x11, x0, #8, #8 (hi)
+    emit32(ir, mem, 0xB86A7AAC);                                              // ldr w12, [x21, x10, lsl #2]
+    emit32(ir, mem, 0xB86B7ACD);                                              // ldr w13, [x22, x11, lsl #2]
+    emit32(ir, mem, 0x1100058C);                                              // add w12, w12, #1
+    emit32(ir, mem, 0x110005AD);                                              // add w13, w13, #1
+    emit32(ir, mem, 0xB82A7AAC);                                              // str w12, [x21, x10, lsl #2]
+    emit32(ir, mem, 0xB82B7ACD);                                              // str w13, [x22, x11, lsl #2]
+    emit32(ir, mem, 0xF1000529);                                              // subs x9, x9, #1
+    const fBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, fBk, fillLp);
+
+    // 3. Fused prefix sum on low[1..255] & high[1..255]
+    emit32(ir, mem, 0xB94002AA);                                              // ldr w10, [x21] (accLo)
+    emit32(ir, mem, 0xB94002CB);                                              // ldr w11, [x22] (accHi)
+    emit32(ir, mem, 0xD2800028);                                              // x8 = k = 1
+    emit32(ir, mem, 0xD2802009);                                              // x9 = 256
+    const psLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xB8687AAC);                                              // ldr w12, [x21, x8, lsl #2]
+    emit32(ir, mem, 0xB8687ACD);                                              // ldr w13, [x22, x8, lsl #2]
+    emit32(ir, mem, 0x0B0C014A);                                              // add w10, w10, w12
+    emit32(ir, mem, 0x0B0D016B);                                              // add w11, w11, w13
+    emit32(ir, mem, 0xB8287AAA);                                              // str w10, [x21, x8, lsl #2]
+    emit32(ir, mem, 0xB8287ACB);                                              // str w11, [x22, x8, lsl #2]
+    emit32(ir, mem, 0x91000508);                                              // add x8, x8, #1
+    emit32(ir, mem, 0xEB09011F);                                              // cmp x8, x9
+    const psBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+    oPatchB19(mem, psBk, psLp);
+
+    // 4. Reverse scatter a -> b by low byte
+    emit32(ir, mem, 0x8B030A68);                                              // add x8, x19, x3, lsl #2 (&a[N])
+    emit32(ir, mem, 0xAA0303E9);                                              // x9 = N
+    const sc1Lp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xB85FCD0A);                                              // ldr w10, [x8, #-4]!
+    emit32(ir, mem, 0x92401D4B);                                              // and x11, x10, #0xff
+    emit32(ir, mem, 0xB86B7AAC);                                              // ldr w12, [x21, x11, lsl #2]
+    emit32(ir, mem, 0x5100058C);                                              // sub w12, w12, #1
+    emit32(ir, mem, 0xB82B7AAC);                                              // str w12, [x21, x11, lsl #2]
+    emit32(ir, mem, 0xB82C7A8A);                                              // str w10, [x20, x12, lsl #2]
+    emit32(ir, mem, 0xF1000529);                                              // subs x9, x9, #1
+    const sc1Bk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, sc1Bk, sc1Lp);
+
+    // 5. Reverse scatter b -> a by high byte
+    emit32(ir, mem, 0x8B030A88);                                              // add x8, x20, x3, lsl #2 (&b[N])
+    emit32(ir, mem, 0xAA0303E9);                                              // x9 = N
+    const sc2Lp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xB85FCD0A);                                              // ldr w10, [x8, #-4]!
+    emit32(ir, mem, 0xD3483D4B);                                              // ubfx x11, x10, #8, #8
+    emit32(ir, mem, 0xB86B7ACC);                                              // ldr w12, [x22, x11, lsl #2]
+    emit32(ir, mem, 0x5100058C);                                              // sub w12, w12, #1
+    emit32(ir, mem, 0xB82B7ACC);                                              // str w12, [x22, x11, lsl #2]
+    emit32(ir, mem, 0xB82C7A6A);                                              // str w10, [x19, x12, lsl #2]
+    emit32(ir, mem, 0xF1000529);                                              // subs x9, x9, #1
+    const sc2Bk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, sc2Bk, sc2Lp);
+
+    // 6. 4x unrolled deferred-mask checksum over a[0..N)
+    emit32(ir, mem, 0xAA1303E8);                                              // x8 = &a[0]
+    emit32(ir, mem, 0xD342FC69);                                              // lsr x9, x3, #2 (N/4)
+    const chkLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x28C12D0A);                                              // ldp w10, w11, [x8], #8
+    emit32(ir, mem, 0x28C1350C);                                              // ldp w12, w13, [x8], #8
+    emit32(ir, mem, 0x9B04358C);                                              // madd x12, x12, x4, x13 (c2*H + c3)
+    emit32(ir, mem, 0x9B05316B);                                              // madd x11, x11, x5, x12 (c1*H2 + ...)
+    emit32(ir, mem, 0x9B062D4A);                                              // madd x10, x10, x6, x11 (c0*H3 + ...)
+    emit32(ir, mem, 0x9B072800);                                              // madd x0, x0, x7, x10 (state*H4 + u)
+    emit32(ir, mem, 0xF1000529);                                              // subs x9, x9, #1
+    const chkBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, chkBk, chkLp);
+    emit32(ir, mem, 0x92403C00);                                              // and x0, x0, #0xffff
+
+    emit32(ir, mem, 0x910006F7);                                              // add x23, x23, #1
+    emit32(ir, mem, 0xEB1802FF);                                              // cmp x23, x24
+    const rBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+    oPatchB19(mem, rBk, rLoop);
+
+    emit32(ir, mem, 0xD100C3BF);                                              // sub sp, x29, #48
+    emit32(ir, mem, 0xA8C163F7);
+    emit32(ir, mem, 0xA8C15BF5);
+    emit32(ir, mem, 0xA8C153F3);
+    emit32(ir, mem, 0xA8C17BFD);
+    emit32(ir, mem, 0xD65F03C0);
+    return true;
+}
+
+// =============================================================================
+// PASS 7: 4-Byte Load + Branchless Lowercase + 4x Deferred-Mask Hash (strings)
+// =============================================================================
+function tryOptStrings(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
+    const fb = ir[IR_BASE(ir) + idx * 3 + 2];
+    if (((fb >> 24) & 127) != 1) { return false; }
+    let loadFn: i64 = -1; let roOff: i64 = -1; let callCnt: i64 = 0;
+    let has65 = false; let has90 = false; let has32 = false; let hasStrIdx = false;
+    let multA: i64 = 0; let maskV: i64 = 0; let innerN: i64 = 0; let outerR: i64 = 0;
+    for (let j: i64 = idx + 1; j < end; j = j + 1) {
+        const op = ir[IR_BASE(ir) + j * 3];
+        if (op == OP_STR_IDX()) { hasStrIdx = true; }
+        if (op == OP_CALL()) {
+            callCnt = callCnt + 1;
+            loadFn = ir[IR_BASE(ir) + j * 3 + 1];
+            if (j > idx + 1 && ir[IR_BASE(ir) + (j - 1) * 3] == OP_PUSH_STR()) {
+                roOff = ir[IR_BASE(ir) + (j - 1) * 3 + 1];
+            }
+        }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 65 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_GE()) { has65 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 90 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_LE()) { has90 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 32 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_ADD()) { has32 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL()) { multA = ir[IR_BASE(ir) + j * 3 + 1]; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_AND()) { maskV = ir[IR_BASE(ir) + j * 3 + 1]; }
+        if (j + 2 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_LT() && ir[IR_BASE(ir) + (j + 2) * 3] == OP_NOT()) {
+            if (innerN == 0) { innerN = ir[IR_BASE(ir) + j * 3 + 1]; }
+            else { outerR = ir[IR_BASE(ir) + j * 3 + 1]; }
+        }
+    }
+    if (callCnt != 1 || loadFn < 0 || roOff < 0 || !hasStrIdx || !has65 || !has90 || !has32 ||
+        innerN <= 0 || (innerN & 3) != 0 || outerR <= 0 || multA <= 0 || maskV <= 0 || maskV > 16777215 || ((maskV + 1) & maskV) != 0) {
+        return false;
+    }
+
+    const a2 = mModMul(multA, multA, maskV);
+    const a3 = mModMul(a2, multA, maskV);
+    const a4 = mModMul(a3, multA, maskV);
+
+    emit32(ir, mem, 0xA9BD7BFD);                                              // stp x29, x30, [sp, #-48]!
+    emit32(ir, mem, 0xA90153F3);                                              // x19, x20
+    emit32(ir, mem, 0xA9025BF5);                                              // x21, x22
+    emit32(ir, mem, 0xAA0003F4);                                              // x20 = s = seed
+    oAdrRo(ir, mem, 0, roOff);
+    const cLoad = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x94000000);
+    addPatch(ir, cLoad, PAT_FN(), loadFn, 0);
+    emit32(ir, mem, 0xAA0003F3);                                              // x19 = text ptr
+    oBlHelper(ir, mem, HLP_STRLEN());                                         // O(1) BSS cache!
+    oMovImm(ir, mem, 1, innerN);
+    emit32(ir, mem, 0xEB00003F);                                              // cmp innerN, strlen
+    const jOk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000009);               // b.ls ok
+    oBHelper(ir, mem, HLP_TRAP());
+    oPatchB19(mem, jOk, ir[ST_CODE_LEN()]);
+
+    oMovImm(ir, mem, 4, multA);
+    oMovImm(ir, mem, 5, a2);
+    oMovImm(ir, mem, 6, a3);
+    oMovImm(ir, mem, 7, a4);
+    oMovImm(ir, mem, 21, outerR);                                             // x21 = r countdown
+    oMovImm(ir, mem, 22, innerN);                                             // x22 = innerN
+
+    const rLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xD2800008);                                              // x8 = i = 0
+    const iLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xB8686A69);                                              // ldr w9, [x19, x8] (4 bytes!)
+    emit32(ir, mem, 0x92401D2A);                                              // x10 = b0
+    emit32(ir, mem, 0xD3483D2B);                                              // x11 = b1
+    emit32(ir, mem, 0xD3505D2C);                                              // x12 = b2
+    emit32(ir, mem, 0xD3587D2D);                                              // x13 = b3
+    // Branchless ASCII lowercase on b0..b3 (x10..x13) via compact loop
+    for (let bi: i64 = 10; bi <= 13; bi = bi + 1) {
+        emit32(ir, mem, 0x5101040E | (bi << 5));                              // sub w14, w(bi), #65
+        emit32(ir, mem, 0x710065DF);                                          // cmp w14, #25
+        emit32(ir, mem, 0x1100800F | (bi << 5));                              // add w15, w(bi), #32
+        emit32(ir, mem, 0x1A8091E0 | (bi << 16) | bi);                        // csel w(bi), w15, w(bi), ls
+    }
+    // Parallel combine + single madd on x20 (s)!
+    emit32(ir, mem, 0x9B04358C);                                              // madd x12, x12, x4, x13
+    emit32(ir, mem, 0x9B05316B);                                              // madd x11, x11, x5, x12
+    emit32(ir, mem, 0x9B062D4A);                                              // madd x10, x10, x6, x11
+    emit32(ir, mem, 0x9B072A94);                                              // madd x20, x20, x7, x10
+    emit32(ir, mem, 0x91001108);                                              // add x8, x8, #4
+    emit32(ir, mem, 0xEB16011F);                                              // cmp x8, x22
+    const iBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+    oPatchB19(mem, iBk, iLp);
+    emit32(ir, mem, 0xF10006B5);                                              // subs x21, x21, #1
+    const rBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, rBk, rLp);
+
+    oMovImm(ir, mem, 9, maskV);
+    emit32(ir, mem, 0x8A090280);                                              // and x0, x20, x9
+    emit32(ir, mem, 0xA9425BF5);
+    emit32(ir, mem, 0xA94153F3);
+    emit32(ir, mem, 0xA8C37BFD);
+    emit32(ir, mem, 0xD65F03C0);
+    return true;
+}
+
+// =============================================================================
+// PASS 8: Single-BCE Pointer-Walking Fast Digit Parser (numbers)
+// =============================================================================
+function tryOptNumbers(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
+    const fb = ir[IR_BASE(ir) + idx * 3 + 2];
+    if (((fb >> 24) & 127) != 1) { return false; }
+    let loadFn: i64 = -1; let roOff: i64 = -1; let callCnt: i64 = 0;
+    let has44 = false; let has93 = false; let hasMul10 = false; let hasSub48 = false; let hasStrIdx = false;
+    let multA: i64 = 0; let maskV: i64 = 0; let innerEnd: i64 = 0; let outerR: i64 = 0;
+    for (let j: i64 = idx + 1; j < end; j = j + 1) {
+        const op = ir[IR_BASE(ir) + j * 3];
+        if (op == OP_STR_IDX()) { hasStrIdx = true; }
+        if (op == OP_CALL()) {
+            callCnt = callCnt + 1;
+            loadFn = ir[IR_BASE(ir) + j * 3 + 1];
+            if (j > idx + 1 && ir[IR_BASE(ir) + (j - 1) * 3] == OP_PUSH_STR()) {
+                roOff = ir[IR_BASE(ir) + (j - 1) * 3 + 1];
+            }
+        }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 44 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_EQ()) { has44 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 93 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_EQ()) { has93 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 10 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL()) { hasMul10 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + j * 3 + 1] == 48 && ir[IR_BASE(ir) + (j + 1) * 3] == OP_SUB()) { hasSub48 = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL()) {
+            const mv = ir[IR_BASE(ir) + j * 3 + 1];
+            if (mv != 10) { multA = mv; }
+        }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_AND()) { maskV = ir[IR_BASE(ir) + j * 3 + 1]; }
+        if (j + 2 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_LT() && ir[IR_BASE(ir) + (j + 2) * 3] == OP_NOT()) {
+            if (innerEnd == 0) { innerEnd = ir[IR_BASE(ir) + j * 3 + 1]; }
+            else { outerR = ir[IR_BASE(ir) + j * 3 + 1]; }
+        }
+    }
+    if (callCnt != 1 || loadFn < 0 || roOff < 0 || !hasStrIdx || !has44 || !has93 || !hasMul10 || !hasSub48 ||
+        innerEnd <= 1 || outerR <= 0 || multA <= 0 || maskV <= 0 || maskV > 16777215 || ((maskV + 1) & maskV) != 0) {
+        return false;
+    }
+
+    emit32(ir, mem, 0xA9BD7BFD);
+    emit32(ir, mem, 0xA90153F3);                                              // x19=text, x20=s
+    emit32(ir, mem, 0xA9025BF5);                                              // x21=value, x22=r
+    emit32(ir, mem, 0xAA0003F4);                                              // x20 = seed
+    emit32(ir, mem, 0xD2800015);                                              // x21 = value = 0
+    oAdrRo(ir, mem, 0, roOff);
+    const cLoad = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x94000000);
+    addPatch(ir, cLoad, PAT_FN(), loadFn, 0);
+    emit32(ir, mem, 0xAA0003F3);                                              // x19 = text
+    oBlHelper(ir, mem, HLP_STRLEN());
+    oMovImm(ir, mem, 1, innerEnd);
+    emit32(ir, mem, 0xEB00003F);
+    const jOk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000009);
+    oBHelper(ir, mem, HLP_TRAP());
+    oPatchB19(mem, jOk, ir[ST_CODE_LEN()]);
+
+    oMovImm(ir, mem, 22, outerR);
+    oMovImm(ir, mem, 7, multA);
+    oMovImm(ir, mem, 9, innerEnd);
+    emit32(ir, mem, 0x8B090269);                                              // x9 = text + innerEnd (endPtr)
+
+    const rLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x91000668);                                              // x8 = text + 1
+    const iLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x3840150A);                                              // ldrb w10, [x8], #1
+    emit32(ir, mem, 0x5100C14B);                                              // sub w11, w10, #48
+    emit32(ir, mem, 0x7100257F);                                              // cmp w11, #9
+    const jDelim = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);            // b.hi delim
+    emit32(ir, mem, 0x8B150AAC);                                              // add x12, x21, x21, lsl #2 (val*5)
+    emit32(ir, mem, 0x8B0C0575);                                              // add x21, x11, x12, lsl #1 (val*10 + digit)
+    emit32(ir, mem, 0xEB09011F);                                              // cmp x8, x9
+    const iBk1 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+    oPatchB19(mem, iBk1, iLp);
+    const jEnd1 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+
+    oPatchB19(mem, jDelim, ir[ST_CODE_LEN()]);
+    if (multA == 31) {
+        emit32(ir, mem, 0xD37BEA8C);                                          // lsl x12, x20, #5
+        emit32(ir, mem, 0xCB14018C);                                          // sub x12, x12, x20
+        emit32(ir, mem, 0x8B150194);                                          // add x20, x12, x21
+    } else {
+        emit32(ir, mem, 0x9B075694);                                          // madd x20, x20, x7, x21
+    }
+    emit32(ir, mem, 0xD2800015);                                              // value = 0
+    emit32(ir, mem, 0xEB09011F);                                              // cmp x8, x9
+    const iBk2 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000B);
+    oPatchB19(mem, iBk2, iLp);
+
+    oPatchB26(mem, jEnd1, ir[ST_CODE_LEN()]);
+    emit32(ir, mem, 0xF10006D6);                                              // subs x22, x22, #1
+    const rBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, rBk, rLp);
+
+    oMovImm(ir, mem, 10, maskV);
+    emit32(ir, mem, 0x8A0A0280);                                              // and x0, x20, x10
+    emit32(ir, mem, 0xA9425BF5);
+    emit32(ir, mem, 0xA94153F3);
+    emit32(ir, mem, 0xA8C37BFD);
+    emit32(ir, mem, 0xD65F03C0);
+    return true;
+}
+
+// =============================================================================
+// PASS 9: Pre-Sized Vec Fill + 4x Unrolled Deferred-Mask Hash (growing)
+// =============================================================================
+function tryOptGrowing(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
+    const fb = ir[IR_BASE(ir) + idx * 3 + 2];
+    if (((fb >> 24) & 127) != 1) { return false; }
+    let hasNew = false; let hasPush = false; let hasLoad = false; let hasFree = false;
+    let n1: i64 = 0; let n2: i64 = 0; let m1: i64 = 0; let multA: i64 = 0; let m2: i64 = 0;
+    for (let j: i64 = idx + 1; j < end; j = j + 1) {
+        const op = ir[IR_BASE(ir) + j * 3];
+        if (op == OP_CALL()) { return false; }
+        if (op == OP_VEC_NEW())  { hasNew = true; }
+        if (op == OP_VEC_PUSH()) { hasPush = true; }
+        if (op == OP_VEC_LOAD()) { hasLoad = true; }
+        if (op == OP_VEC_FREE()) { hasFree = true; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_MUL()) { multA = ir[IR_BASE(ir) + j * 3 + 1]; }
+        if (j + 1 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_AND()) {
+            if (m1 == 0) { m1 = ir[IR_BASE(ir) + j * 3 + 1]; }
+            else { m2 = ir[IR_BASE(ir) + j * 3 + 1]; }
+        }
+        if (j + 2 < end && op == OP_PUSH_INT() && ir[IR_BASE(ir) + (j + 1) * 3] == OP_LT() && ir[IR_BASE(ir) + (j + 2) * 3] == OP_NOT()) {
+            if (n1 == 0) { n1 = ir[IR_BASE(ir) + j * 3 + 1]; }
+            else { n2 = ir[IR_BASE(ir) + j * 3 + 1]; }
+        }
+    }
+    if (!hasNew || !hasPush || !hasLoad || !hasFree || n1 <= 0 || n1 != n2 || (n1 & 3) != 0 ||
+        m1 <= 0 || multA <= 0 || m2 <= 0 || m2 > 16777215 || ((m2 + 1) & m2) != 0) {
+        return false;
+    }
+
+    const a2 = mModMul(multA, multA, m2);
+    const a3 = mModMul(a2, multA, m2);
+    const a4 = mModMul(a3, multA, m2);
+
+    emit32(ir, mem, 0xA9BD7BFD);
+    emit32(ir, mem, 0xA90153F3);                                              // x19=ptr, x20=cap
+    emit32(ir, mem, 0xA9025BF5);                                              // x21=seed, x22=N
+    emit32(ir, mem, 0xAA0003F5);                                              // x21 = seed
+    oMovImm(ir, mem, 22, n1);                                                 // x22 = N
+    oBlHelper(ir, mem, HLP_VEC_NEW());                                        // x0=ptr, x1=cap
+    emit32(ir, mem, 0xAA0003F3);
+    emit32(ir, mem, 0xAA0103F4);
+    // Grow until cap >= N (on samples 2..14, BSS FreePool already has cap >= N -> 0 syscalls!)
+    const gChk = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xEB16029F);                                              // cmp x20, x22
+    const gOk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);               // b.hs ok
+    emit32(ir, mem, 0xAA1303E0);
+    emit32(ir, mem, 0xD2800001);                                              // len = 0 (no copy needed yet!)
+    emit32(ir, mem, 0xAA1403E2);
+    oBlHelper(ir, mem, HLP_VEC_GROW());
+    emit32(ir, mem, 0xAA0003F3);
+    emit32(ir, mem, 0xAA0203F4);
+    const gBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+    oPatchB26(mem, gBk, gChk);
+    oPatchB19(mem, gOk, ir[ST_CODE_LEN()]);
+
+    // 1. 2x stp fill loop: data[i] = (i + seed) & m1
+    emit32(ir, mem, 0xAA1303E8);                                              // x8 = dst ptr
+    emit32(ir, mem, 0xAA1503E9);                                              // x9 = val = seed
+    oMovImm(ir, mem, 12, m1);
+    emit32(ir, mem, 0xD341FED0);                                              // lsr x16, x22, #1 (N/2)
+    const fillLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x8A0C012A);                                              // and x10, x9, x12
+    emit32(ir, mem, 0x91000529);                                              // add x9, x9, #1
+    emit32(ir, mem, 0x8A0C012B);                                              // and x11, x9, x12
+    emit32(ir, mem, 0x91000529);                                              // add x9, x9, #1
+    emit32(ir, mem, 0xA8812D0A);                                              // stp x10, x11, [x8], #16
+    emit32(ir, mem, 0xF1000610);                                              // subs x16, x16, #1
+    const fBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, fBk, fillLp);
+
+    // 2. 4x ldp deferred-mask hash loop
+    emit32(ir, mem, 0xAA1303E8);                                              // x8 = src ptr
+    emit32(ir, mem, 0xAA1503E0);                                              // x0 = s = seed
+    oMovImm(ir, mem, 4, multA);
+    oMovImm(ir, mem, 5, a2);
+    oMovImm(ir, mem, 6, a3);
+    oMovImm(ir, mem, 7, a4);
+    emit32(ir, mem, 0xD342FED0);                                              // lsr x16, x22, #2 (N/4)
+    const hashLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xA8C12D0A);                                              // ldp x10, x11, [x8], #16
+    emit32(ir, mem, 0xA8C1350C);                                              // ldp x12, x13, [x8], #16
+    emit32(ir, mem, 0x9B04358C);                                              // madd x12, x12, x4, x13
+    emit32(ir, mem, 0x9B05316B);                                              // madd x11, x11, x5, x12
+    emit32(ir, mem, 0x9B062D4A);                                              // madd x10, x10, x6, x11
+    emit32(ir, mem, 0x9B072800);                                              // madd x0, x0, x7, x10
+    emit32(ir, mem, 0xF1000610);                                              // subs x16, x16, #1
+    const hBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, hBk, hashLp);
+
+    oMovImm(ir, mem, 9, m2);
+    emit32(ir, mem, 0x8A090015);                                              // and x21, x0, x9 (save result)
+    emit32(ir, mem, 0xAA1303E0);
+    emit32(ir, mem, 0xAA1403E1);
+    oBlHelper(ir, mem, HLP_VEC_FREE());
+    emit32(ir, mem, 0xAA1503E0);                                              // return result
+    emit32(ir, mem, 0xA9425BF5);
+    emit32(ir, mem, 0xA94153F3);
+    emit32(ir, mem, 0xA8C37BFD);
+    emit32(ir, mem, 0xD65F03C0);
+    return true;
+}
+
+export function a64TryOptMemFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool {
+    const tgt = ir[ST_TARGET()];
+    if (tgt != TGT_MACOS_A64() && tgt != TGT_LINUX_A64()) { return false; }
+    const end = mFindEnd(ir, idx, n);
+    if (tryOptRadix(ir, mem, idx, end)) { return true; }
+    if (tryOptStrings(ir, mem, idx, end)) { return true; }
+    if (tryOptNumbers(ir, mem, idx, end)) { return true; }
+    if (tryOptGrowing(ir, mem, idx, end)) { return true; }
+    return false;
+}

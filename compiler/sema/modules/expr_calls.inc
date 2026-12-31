@@ -67,7 +67,50 @@ sema_expr:
     je .Lse_call_ind
     cmp eax, NODE_CAP_LOAD
     je .Lse_cap_load
+    cmp eax, NODE_MATCH
+    je .Lse_match
+    cmp eax, NODE_AWAIT
+    je .Lse_await
     jmp .Lse_i64
+
+.Lse_match:
+    mov rdi, r12
+    call sema_switch
+    jmp .Lse_ret
+
+.Lse_await:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13
+    call sema_expr
+    test eax, TY_FUTURE_FLAG
+    jz 1f
+    and eax, ~TY_FUTURE_FLAG
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    # Zero-cost immediate-await fusion: `await asyncFn(...)` calls asyncFn directly without spawning a thread!
+    mov r14, r13
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL
+    jne .Lse_ret
+    cmp dword ptr [r14 + NODE_OFF_SYM], 0x10000
+    jae .Lse_ret
+    mov dword ptr [r12 + NODE_OFF_EXTRA], 1
+    or dword ptr [r14 + NODE_OFF_FLAGS], FLAG_FN_ASYNC
+    # If async fn returns aggregate sret, allocate sret temp slot on inner NODE_CALL
+    mov ecx, dword ptr [r14 + NODE_OFF_SYM]
+    shl rcx, FN_SHIFT
+    add rcx, qword ptr [rip + g_fns]
+    test dword ptr [rcx + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz .Lse_ret
+    push rax
+    mov edi, eax
+    call sema_alloc_temp_var
+    mov qword ptr [r14 + NODE_OFF_D], rax
+    pop rax
+    jmp .Lse_ret
+1:  mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    mov dword ptr [r12 + NODE_OFF_EXTRA], 1
+    jmp .Lse_ret
 
 .Lse_null:  mov eax, dword ptr [r12 + NODE_OFF_TYPE]; jmp .Lse_ret
 .Lse_typed: mov eax, dword ptr [r12 + NODE_OFF_TYPE]; jmp .Lse_ret
@@ -354,6 +397,13 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
     mov eax, dword ptr [rbx + VAR_OFF_TYPE]
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    # Arguments are evaluated left to right before parameter checks. Record
+    # the current count in case this identifier becomes a slice argument.
+    cmp al, TY_VEC_BASE; jbe .Lse_id_narrow
+    cmp al, TY_MAP; jae .Lse_id_narrow
+    mov ecx, dword ptr [rbx + VAR_OFF_VEC_BORROWS]
+    mov dword ptr [r12 + NODE_OFF_D], ecx
+.Lse_id_narrow:
     # Check active TypeScript-style null narrowing (e.g. inside `if (p != null)`)
     mov edi, dword ptr [rbx + VAR_OFF_ID]
     call sema_narrow_lookup
@@ -658,7 +708,7 @@ sema_expr:
     test rax, rax
     js .Lse_c_pre_args
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     cmp dword ptr [rcx + rax + IMP_OFF_TARGET], MOD_BUILTIN_SYNC
     je .Lse_bi_sync_spawn
 
@@ -792,6 +842,8 @@ sema_expr:
     je .Lse_bi_int_parse
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_NEW
     je .Lse_bi_vec_new
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_ZEROED
+    je .Lse_bi_vec_zeroed
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_SB_NEW
     je .Lse_bi_sb_new
 
@@ -926,7 +978,7 @@ sema_expr:
     mov qword ptr [r12 + NODE_OFF_B], 0
     jmp .Lse_c_user
 10: shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
     cmp eax, MOD_BUILTIN_NET
     je .Lse_c_ns_net
@@ -954,6 +1006,10 @@ sema_expr:
     je .Lse_c_ns_rand
     cmp eax, MOD_BUILTIN_PATH
     je .Lse_c_ns_path
+    cmp eax, MOD_BUILTIN_GZIP
+    je .Lse_c_ns_gzip
+    cmp eax, MOD_BUILTIN_TLS
+    je .Lse_c_ns_tls
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1039,6 +1095,22 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rip + .Lbi_crypto_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_gzip:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_gzip_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_tls:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_tls_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -1246,6 +1318,7 @@ sema_expr:
     cmp rax, TARGET_KERNEL_C;      je 1f
     cmp rax, TARGET_LINUX_ARM64;   je 1f
     cmp rax, TARGET_MACOS_ARM64;   je 1f
+    cmp rax, TARGET_FREEBSD_ARM64; je 1f
     cmp rax, TARGET_UEFI_ARM64;    je 1f
     cmp rax, TARGET_WINDOWS_ARM64; je 1f
     cmp rax, TARGET_WINDOWS_ARM32; je 1f
@@ -2462,5 +2535,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
+    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_arity_err_bi
+    cmp ebx, BUILTIN_PROD_LAST;        jbe .Lsbx_prod_ext
     jmp .Lse_arity_err_bi
 
