@@ -332,7 +332,7 @@ a64_extend_loop_live:
     lea r8, [rip + a64_var_first]
     lea r9, [rip + a64_var_last]
     xor ecx, ecx
-1:  cmp ecx, A64_MAX_VARS
+1:  cmp ecx, A64_REG_VARS
     jae 2f
     mov eax, dword ptr [r8 + rcx * 4]
     cmp eax, -1; je 3f
@@ -871,11 +871,7 @@ a64_analyze_fn:
 
     mov r12, rdi
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
-    cmp r13d, A64_MAX_VARS
-    jbe 1f
-    mov r13d, A64_MAX_VARS
-1:
-    # Reset per-function tables (only 0..nvars instead of full A64_MAX_VARS!)
+    # Initialize just the slots used by this function.
     test r13d, r13d
     jz .Laaf_tables_done
     lea rdi, [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
@@ -991,6 +987,10 @@ a64_analyze_fn:
     # --- Interval-Coloring Register Allocation: FP (f64) pool ---
     # Picks highest-weight unallocated f64 var and assigns the first pool dReg with no live-interval overlap!
 .Laaf_fp_alloc:
+    # Later variables keep their stack locations. Bound the conflict scans.
+    mov eax, A64_REG_VARS
+    cmp r13d, eax
+    cmova r13d, eax
     cmp qword ptr [rip + a64_fn_is_leaf], 0
     jne .Laaf_fp_leaf
     cmp qword ptr [rip + a64_fn_has_ext], 0
@@ -1131,6 +1131,7 @@ a64_analyze_fn:
 
     # --- Compute save_bytes = (used int pairs + used fp pairs) * 16 ---
 .Laaf_save_calc:
+    movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     xor r14d, r14d                          # pair count
     mov rax, qword ptr [rip + a64_used_int_mask]
     xor ecx, ecx

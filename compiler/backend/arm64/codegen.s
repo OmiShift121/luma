@@ -8,7 +8,10 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ A64_MAX_VARS,          256
+# Every variable ID needs a frame location, including hidden slice lengths.
+# Only the first 256 participate in the quadratic register allocation pass.
+.equ A64_MAX_VARS,          VMETA_CAP / 4
+.equ A64_REG_VARS,          256
 .equ A64_MAX_JUMPS,         256
 .equ A64_MAX_TRAPS,         2048
 

@@ -2947,6 +2947,12 @@ else
     fail "Prefix and suffix comparisons"
 fi
 
+if python3 -B "$ROOT/tests/cli/large_frames.py" "$LUMA"; then
+    ok "x86-64 and ARM64 frame layout handles more than 256 locals"
+else
+    fail "x86-64 and ARM64 frame layout for large functions"
+fi
+
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
     ok "Strings, filesystem operations and Result handling on Linux and PE32 targets"
 else

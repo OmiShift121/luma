@@ -2201,7 +2201,10 @@ export function codegenA64(ir: i64[], mem: u8[]) {
     }
 
     emitA64Helpers(ir, mem, tgt);
+    a64ApplyPatches(ir, mem, tgt);
+}
 
+function a64ApplyPatches(ir: i64[], mem: u8[], tgt: i64) {
     const codeLen = ir[ST_CODE_LEN()];
     const roLen = ir[ST_RO_LEN()];
     let textVA: i64 = 0x400000 + 176;                                         // Linux ARM64 ELF64

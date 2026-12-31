@@ -42,7 +42,8 @@ cg_cnt_offs:         .space 1024
 cg_cnt_depths:       .space 1024
 
 # Current function register allocation & frame state
-cg_var_loc:          .space CG_MAX_VARS * 4  # i32: >=0 reg_id (0..8), <0 [rbp + off]
+# All variable IDs need a location. CG_MAX_VARS only bounds optimization tables.
+cg_var_loc:          .space VMETA_CAP        # i32: >=0 reg_id (0..8), <0 [rbp + off]
 cg_used_callee_mask: .quad 0        # bits 0..4 => rbx(4), r12(5), r13(6), r14(7), r15(8)
 cg_has_frame:        .quad 0        # 1 if any variable spilled to [rbp - off]
 cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<T>/StringBuilder

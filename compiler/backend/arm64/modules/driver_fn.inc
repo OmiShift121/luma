@@ -375,10 +375,7 @@ a64_emit_epilogue:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     movzx r12d, word ptr [rax + FN_OFF_NVARS]
-    cmp r12d, A64_MAX_VARS
-    jbe 1f
-    mov r12d, A64_MAX_VARS
-1:  xor r13d, r13d
+    xor r13d, r13d
 2:  cmp r13d, r12d
     jae 4f
     mov rcx, qword ptr [rip + a64_cur_vmeta]
@@ -861,10 +858,7 @@ a64_emit_fn:
     cmp qword ptr [rip + a64_cur_fn_has_drop], 0
     je .Laf_zvec_done
     movzx r14d, word ptr [r12 + FN_OFF_NVARS]
-    cmp r14d, A64_MAX_VARS
-    jbe 1f
-    mov r14d, A64_MAX_VARS
-1:  xor ebx, ebx
+    xor ebx, ebx
 2:  cmp ebx, r14d
     jae .Laf_zvec_done
     mov rcx, qword ptr [rip + a64_cur_vmeta]
