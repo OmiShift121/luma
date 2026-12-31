@@ -1,6 +1,7 @@
 // compiler_selfhost/src/backend_arm.lm - Direct ARM64 (Linux, macOS, Windows ARM64) & ARM32 (Linux ARMv7-A) Backends
+import { hostDefaultTarget } from "./host_target.lm";
 import {
-    TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32,
+    TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32, isTarget64,
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_H_DIVMOD, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
@@ -34,10 +35,14 @@ function a64MovImm(ir: i64[], mem: u8[], rd: i64, val: i64) {
         emit32(ir, mem, 0x92800000 | ((inv & 65535) << 5) | rd);
         return;
     }
+    // Shift by one halfword at a time. A 32-bit host cannot shift by
+    // 32 or 48, and arithmetic shifts sign-extend its upper halfwords.
+    const upper = val >> 16;
+    const high = upper >> 16;
     const w0 = val & 65535;
-    const w1 = (val >> 16) & 65535;
-    const w2 = (val >> 32) & 65535;
-    const w3 = (val >> 48) & 65535;
+    const w1 = upper & 65535;
+    const w2 = high & 65535;
+    const w3 = (high >> 16) & 65535;
     emit32(ir, mem, 0xD2800000 | (w0 << 5) | rd);
     if (w1 != 0) { emit32(ir, mem, 0xF2A00000 | (w1 << 5) | rd); }
     if (w2 != 0) { emit32(ir, mem, 0xF2C00000 | (w2 << 5) | rd); }
@@ -125,7 +130,7 @@ function vsMatAny(ir: i64[], mem: u8[], idx: i64, fallbackReg: i64): i64 {
 
 function a64BitmaskBits(k: i64): i64 {
     if (k <= 0) { return 0; }
-    if (((k + 1) & k) != 0) { return 0; }
+    if (((k +% 1) & k) != 0) { return 0; }
     let bits: i64 = 0;
     let t = k;
     while (t > 0 && bits < 63) {
@@ -238,9 +243,11 @@ function a64EmitMagicImm(ir: i64[], mem: u8[], rd: i64, d: i64): i64 {
 }
 
 function a64FoldConst(op: i64, a: i64, b: i64): i64 {
-    if (op == OP_ADD()) { return a + b; }
-    if (op == OP_SUB()) { return a - b; }
-    if (op == OP_MUL()) { return a * b; }
+    // The bootstrap emits word operations, including for +%, -% and *%.
+    // Folding them must not trigger an overflow in the compiler itself.
+    if (op == OP_ADD()) { return a +% b; }
+    if (op == OP_SUB()) { return a -% b; }
+    if (op == OP_MUL()) { return a *% b; }
     if (op == OP_AND()) { return a & b; }
     if (op == OP_OR())  { return a | b; }
     if (op == OP_XOR()) { return a ^ b; }
@@ -747,6 +754,7 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
 
 export function codegenA64(ir: i64[], mem: u8[]) {
     const tgt = ir[ST_TARGET()];
+    const host64 = isTarget64(hostDefaultTarget());
     ir[ST_CODE_LEN()] = 0;
     ir[ST_PATCH_CNT()] = 0;
 
@@ -1013,7 +1021,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const sp = ir[ST_VSP()];
             const k0 = ir[VS_BASE() + (sp - 1) * 2];
             const v0 = ir[VS_BASE() + (sp - 1) * 2 + 1];
-            if (k0 == VK_IMM()) {
+            if (k0 == VK_IMM() && (host64 || op != OP_NEG())) {
                 if (op == OP_NEG())         { ir[VS_BASE() + (sp - 1) * 2 + 1] = 0 - v0; }
                 else if (op == OP_BITNOT()) { ir[VS_BASE() + (sp - 1) * 2 + 1] = -1 - v0; }
                 else if (op == OP_NOT())    { if (v0 == 0) { ir[VS_BASE() + (sp - 1) * 2 + 1] = 1; } else { ir[VS_BASE() + (sp - 1) * 2 + 1] = 0; } }
@@ -1049,8 +1057,9 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const rk = ir[VS_BASE() + (sp - 1) * 2];
             const rv = ir[VS_BASE() + (sp - 1) * 2 + 1];
 
-            // Compile-time constant folding!
-            if (lk == VK_IMM() && rk == VK_IMM() && !((op == OP_DIV() || op == OP_MOD()) && rv == 0)) {
+            // Only fold on hosts that can represent the ARM64 intermediate.
+            // Otherwise emit the operation and let the target evaluate it.
+            if (host64 && lk == VK_IMM() && rk == VK_IMM() && !((op == OP_DIV() || op == OP_MOD()) && rv == 0)) {
                 ir[ST_VSP()] = sp - 2;
                 vsPush(ir, VK_IMM(), a64FoldConst(op, lv, rv));
                 prevOp = op;

@@ -3277,7 +3277,8 @@ for fname, chk in [
 ]:
     assert chk(open(os.path.join(dist, fname), "rb").read()), f"host binary check failed: {fname}"
 PY
-if [ "$SH_OK" -eq 1 ] && python3 -B tests/cli/selfhost_test.py --luma "$LUMA" --dist "$TMP/dist"; then
+if [ "$SH_OK" -eq 1 ] && python3 -B tests/cli/selfhost_test.py --luma "$LUMA" --dist "$TMP/dist" &&
+        python3 -B tests/cli/selfhost_arm64.py "$TMP/dist"; then
     ok "The self-hosted compiler builds for 12 platforms and reproduces itself on Linux"
 else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
