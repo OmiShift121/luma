@@ -141,6 +141,14 @@ else
     fail "Standard library extensions"
 fi
 
+if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&
+   ld -nostdlib -static -z noexecstack -o "$TMP/rand_initial" "$TMP/rand_initial.o" &&
+   "$TMP/rand_initial"; then
+    ok "Auto-seeded x86-64 random reductions preserve their initial accumulator"
+else
+    fail "Auto-seeded x86-64 random reduction"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else

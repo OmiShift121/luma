@@ -238,6 +238,7 @@ Lxe_rand_f64_leaf:
 .p2align 4
 Lxe_rand_reduce_xor_leaf:
     push rbx; push r12; push r13; push r14; push r15
+    mov r9, rdx                     # save acc before auto-seeding clobbers edx
     mov r8, qword ptr [r10]
     test r8, r8
     jnz Lxrrx_go
@@ -245,7 +246,6 @@ Lxe_rand_reduce_xor_leaf:
     mov r8, 0xcafedeadbeeffeed; xor r8, rax; or r8, 1
 Lxrrx_go:
     mov rcx, rsi                    # rem
-    mov r9, rdx                     # acc
     mov r11, 0xa0761d6478bd642f     # C
     mov r12, 0xe7037ed1a0b428db     # C2
     lea r13, [r11 + r11]            # 2C
@@ -285,6 +285,7 @@ Lxrrx_done:
 .p2align 4
 Lxe_rand_reduce_add_leaf:
     push rbx; push r12; push r13; push r14; push r15
+    mov r9, rdx                     # save acc before auto-seeding clobbers edx
     mov r8, qword ptr [r10]
     test r8, r8
     jnz Lxrra_go
@@ -292,7 +293,6 @@ Lxe_rand_reduce_add_leaf:
     mov r8, 0xcafedeadbeeffeed; xor r8, rax; or r8, 1
 Lxrra_go:
     mov rcx, rsi
-    mov r9, rdx
     mov r11, 0xa0761d6478bd642f
     mov r12, 0xe7037ed1a0b428db
     lea r13, [r11 + r11]
