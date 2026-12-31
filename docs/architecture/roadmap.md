@@ -203,7 +203,7 @@ flowchart LR
     Q --> R["v0.10.9 Library catalog, tags and branches (done)"]
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
     S --> T["v0.10.11 Native symbol visibility (done)"]
-    T --> U["v0.10.12 Checked loops and native builds (in review)"]
+    T --> U["v0.10.12 Checked loops and native builds (done)"]
     U --> V["v0.11.0 Linux service"]
     V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
@@ -233,7 +233,7 @@ flowchart LR
 | **[v0.10.9 Package selection](../releases/v0.10.9.md)** | Catalog names, exact versions, Git tags and branches resolve to pinned commits |
 | **[v0.10.10 Temporary strings](../releases/v0.10.10.md)** | Nested loop cleanup, scalar helpers and continuous Healthcheck monitoring |
 | **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
-| **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** in review | Checked arithmetic, desktop targets, native linking and kernel tests |
+| **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** | Checked arithmetic, error recovery, container copies, desktop targets, native linking and kernel tests |
 
 ## 4. Target architectures
 
