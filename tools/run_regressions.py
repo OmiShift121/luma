@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SUFFIX = ".exe" if os.name == "nt" else ""
 PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct", "math",
-            "radix_sort", "net_strings", "slice_fold", "mask_width",
+            "radix_sort", "rand_reduction", "net_strings", "slice_fold", "mask_width",
             "index_updates", "range_folds", "checked_loops", "ascii_case", "vec_append",
             "vec_sum", "vec_slice_args", "opt_edge_cases", "str_reclaim", "optional_length",
             "template_strings", "struct_methods", "generics", "functional", "vec_opt_agg",
@@ -19,7 +19,7 @@ PROGRAMS = ("string_lifetime", "string_scan", "reduction_order", "float_struct",
 TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "index_mask_large", "index_mask_mut", "overflow_mask", "overflow_nested_range",
          "index_scatter", "index_counter", "index_dot", "index_reverse", "index_wide_store",
-         "overflow_counter", "overflow_fold", "overflow_fold_add",
+          "overflow_counter", "overflow_fold", "overflow_fold_add", "overflow_rand_sum",
          "index_local_string", "index_string_range", "index_string_alias",
          "index_vec_rhs", "index_vec_slice", "overflow_shift_product", "overflow_decimal", "overflow_adjusted_rhs",
          "index_vec_sum", "index_vec_store", "overflow_vec_sum", "overflow_vec_sum32", "overflow_vec_append",
