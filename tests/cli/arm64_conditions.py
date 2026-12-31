@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from x64_to_arm64 import Preprocessor
+from x64_to_arm64 import Preprocessor, Translator
 
 
 def expand(source, darwin=0, windows=0, arm64=0):
@@ -15,6 +15,16 @@ def expand(source, darwin=0, windows=0, arm64=0):
 
 
 class HostConditions(unittest.TestCase):
+    def test_host_instructions_aligned_after_embedded_bytes(self):
+        for host, text, data in (
+            ("linux", ".text", ".section .rodata"),
+            ("darwin", ".section __TEXT,__text,regular,pure_instructions", ".section __TEXT,__const"),
+        ):
+            with self.subTest(host=host):
+                lines = [text, ".byte 0, 1, 2, 6, 7", data, ".byte 1", text, "resume:", "ret"]
+                result = Translator(host, {}, {}).translate_lines(lines)
+                self.assertIn(f"{text}\n    .p2align 2\nresume:", result)
+
     def test_x86_runtime_macros(self):
         source = r""".macro read_file is_mac
 .if !\is_mac

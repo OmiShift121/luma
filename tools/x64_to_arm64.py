@@ -1371,8 +1371,10 @@ class Translator:
             if it[0] == "dir":
                 dl = it[1].split()[0].lower()
                 if dl in (".section", ".text"):
+                    # An extracted x86 template can switch to rodata between
+                    # inline bytes and the next host instruction. Returning
+                    # to text resumes at the old, possibly unaligned offset.
                     in_text = ("__text" in it[1]) or dl == ".text" or it[1].split()[1].startswith(".text")
-                    data_run = False
                 elif dl in (".byte", ".word", ".long", ".quad", ".ascii", ".asciz", ".space", ".fill", ".zero", ".double") and in_text:
                     data_run = True
             elif in_text and data_run and (it[0] == "insn" or (it[0] == "label" and not re.match(r"^\d+$", it[1]))):
