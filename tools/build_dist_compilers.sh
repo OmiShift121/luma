@@ -74,5 +74,11 @@ EOF
     (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname")
 done
 
+# Keep the notices with standalone builds as well as release assets.
+mkdir -p "$DIST/LICENSES" "$DIST/docs"
+cp "$ROOT/docs/licensing.md" "$DIST/docs/"
+cp "$ROOT"/{LICENSE,NOTICE,AUTHORS.md,ADDITIONAL_TERMS.md,TRADEMARK.md} "$DIST/"
+cp "$ROOT"/LICENSES/*.txt "$DIST/LICENSES/"
+
 echo "All 12 native host compiler binaries built in $DIST:"
 ls -lh "$DIST"

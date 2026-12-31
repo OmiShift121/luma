@@ -123,7 +123,7 @@ import { lumaAdd } from "geometry";
 println(lumaAdd(20, 22));
 ```
 
-Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma.mindhas403.dev/learn/libraries/#local) for custom entry files and aliases.
+Run `../build/luma run` to print `42`. The app compiles the library from its directory each time. See [local dependencies](https://luma-lang.org/learn/libraries/#local) for custom entry files and aliases.
 
 With Git installed, try `luma install sqlite` in your project. Luma looks up the default release in its library catalog. To choose a particular version, use `luma install sqlite@0.1.0`. See the [SQLite installation guide](https://github.com/luma-lang/library/tree/main/database/sqlite#installation) for the Linux requirements and native library settings.
 

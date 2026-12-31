@@ -1,0 +1,113 @@
+import std.env.{args}
+import std.fs.{read}
+
+fn advance(state: i64) -> i64 {
+    return (state * 1664525 + 1013904223) & 4294967295
+}
+
+fn gcd_sum(seed: i64) -> i64 {
+    var state = seed
+    var total = 0i64
+    for _ in 0..500000 {
+        state = advance(state)
+        var a = state & 65535
+        var b = state >> 16
+        while b != 0 {
+            let r = a % b
+            a = b
+            b = r
+        }
+        total += a
+    }
+    return total
+}
+
+fn search(seed: i64) -> i64 {
+    var state = seed
+    var last = 0i64
+    var keys: [i64; 32768] = [0; 32768]
+    for i in 0usize..keys.len() {
+        state = advance(state)
+        last += state >> 29
+        keys[i] = last
+    }
+
+    var total = 0i64
+    for _ in 0..250000 {
+        state = advance(state)
+        let target = state >> 15
+        var lo = 0usize
+        var hi = keys.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if keys[mid] < target {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        total += i64.wrap(lo)
+    }
+    return total
+}
+
+// The driver supplies only ASCII status,bytes rows terminated by LF.
+fn logs(argv: List<String>, fixed: bool) {
+    var requests = 0i64
+    var errors = 0i64
+    var bytes = 0i64
+    for arg in 1usize..argv.len() {
+        let data = read(argv[arg])!
+        // Each row is ddd,ddddd followed by LF. Only the first digit decides status >= 500.
+        if fixed {
+            let rows = data.len() / 10
+            requests += i64.wrap(rows)
+            for row in 0usize..rows {
+                let i = row * 10
+                if data[i] >= 53 { errors += 1 }
+                let a = i64(data[i + 4]) - 48
+                let b = i64(data[i + 5]) - 48
+                let c = i64(data[i + 6]) - 48
+                let d = i64(data[i + 7]) - 48
+                let e = i64(data[i + 8]) - 48
+                bytes += a * 10000 + b * 1000 + c * 100 + d * 10 + e
+            }
+            continue
+        }
+        var field = 0i64
+        for byte in data {
+            let c = i64(byte)
+            if c == 44 {
+                if field >= 500 {
+                    errors += 1
+                }
+                field = 0
+            } else if c == 10 {
+                requests += 1
+                bytes += field
+                field = 0
+            } else {
+                field = field * 10 + c - 48
+            }
+        }
+    }
+    println("{requests}")
+    println("{errors}")
+    println("{bytes}")
+}
+
+fn main() {
+    let argv = args()
+    if argv[0] == "logs" or argv[0] == "logs-fixed" {
+        logs(argv, argv[0] == "logs-fixed")
+        return
+    }
+    let seed = i64.parse(argv[1])!
+    if argv[0] == "gcd" {
+        println("{gcd_sum(seed)}")
+    } else if argv[0] == "search" {
+        println("{search(seed)}")
+    } else {
+        panic("unknown workload")
+    }
+}
