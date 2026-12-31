@@ -30,8 +30,9 @@ def main():
         for args in ((), ("other",), ("list", "extra")):
             run("targets", *args, status=2, error="targets list")
         rows = run("targets", "list").splitlines()[1:]
-        assert len({row.split()[0] for row in rows}) == 19
-        assert {"x86_64", "windows-arm64", "linux-kernel", "linux-kernel-c", "uefi-arm64"} <= {
+        assert len({row.split()[0] for row in rows}) == 21
+        assert {"x86_64", "windows-arm64", "freebsd-x86_64", "freebsd-arm64",
+                "linux-kernel", "linux-kernel-c", "uefi-arm64"} <= {
             row.split()[0] for row in rows}
         run("new", "portable")
         root = root / "portable"
@@ -62,7 +63,8 @@ def main():
         selected = {
             "x86_64": "linux-x86_64", "linux-x86": "linux-x86",
             "linux-arm32": "linux-arm32", "riscv32": "linux-riscv32",
-            "riscv64": "linux-riscv64", "windows-x86": "windows-x86.exe",
+            "riscv64": "linux-riscv64", "freebsd-x86_64": "freebsd-x86_64",
+            "freebsd-arm64": "freebsd-arm64", "windows-x86": "windows-x86.exe",
             "windows-arm32": "windows-arm32.exe",
         }
         names = ", ".join(f'"{name}"' for name in selected)
