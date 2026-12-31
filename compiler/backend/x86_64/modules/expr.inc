@@ -2664,6 +2664,25 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_UEFI_TIME_H;     je .Lcc_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_MI;    je .Lcc_uefi_time_q
     cmp ebx, BUILTIN_UEFI_TIME_S;     je .Lcc_uefi_time_q
+    cmp ebx, BUILTIN_UEFI_WRITEFILE;  je .Lcc_uefi_writefile
+    cmp ebx, BUILTIN_UEFI_REMOVEFILE; je .Lcc_uefi_removefile
+    cmp ebx, BUILTIN_UEFI_MKDIR;      je .Lcc_uefi_mkdir
+    cmp ebx, BUILTIN_UEFI_LISTDIR;    je .Lcc_uefi_listdir
+    cmp ebx, BUILTIN_UEFI_READ_BYTES; je .Lcc_uefi_read_bytes
+    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lcc_uefi_write_bytes
+    cmp ebx, BUILTIN_UEFI_CON_COLS;   je .Lcc_uefi_con_cols
+    cmp ebx, BUILTIN_UEFI_CON_ROWS;   je .Lcc_uefi_con_rows
+    cmp ebx, BUILTIN_UEFI_GOP_MCNT;   je .Lcc_uefi_gop_mcnt
+    cmp ebx, BUILTIN_UEFI_GOP_MODE;   je .Lcc_uefi_gop_mode
+    cmp ebx, BUILTIN_UEFI_GOP_MW;     je .Lcc_uefi_gop_mw
+    cmp ebx, BUILTIN_UEFI_GOP_MH;     je .Lcc_uefi_gop_mh
+    cmp ebx, BUILTIN_UEFI_GOP_SETM;   je .Lcc_uefi_gop_setm
+    cmp ebx, BUILTIN_UEFI_GETVAR;     je .Lcc_uefi_getvar
+    cmp ebx, BUILTIN_UEFI_SETVAR;     je .Lcc_uefi_setvar
+    cmp ebx, BUILTIN_UEFI_DELVAR;     je .Lcc_uefi_delvar
+    cmp ebx, BUILTIN_UEFI_SECBOOT;    je .Lcc_uefi_secboot
+    cmp ebx, BUILTIN_UEFI_CFGTAB;     je .Lcc_uefi_cfgtab
+    cmp ebx, BUILTIN_UEFI_WATCHDOG;   je .Lcc_uefi_watchdog
     cmp ebx, BUILTIN_FS_MKDIR;        je .Lcc_fs_mkdir
     cmp ebx, BUILTIN_FS_RMDIR;        je .Lcc_fs_rmdir
     cmp ebx, BUILTIN_FS_IS_DIR;       je .Lcc_fs_is_dir

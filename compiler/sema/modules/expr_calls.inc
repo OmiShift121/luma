@@ -2329,6 +2329,25 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_UEFI_TIME_H;    je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_WRITEFILE; je .Lsbu_bool_2str
+    cmp ebx, BUILTIN_UEFI_REMOVEFILE;je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_MKDIR;     je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_LISTDIR;   je .Lsbu_list_dir
+    cmp ebx, BUILTIN_UEFI_READ_BYTES;je .Lsbu_read_bytes
+    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lsbu_write_bytes
+    cmp ebx, BUILTIN_UEFI_CON_COLS;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_CON_ROWS;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MCNT;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MODE;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MW;    je .Lsbu_i64_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MH;    je .Lsbu_i64_i64
+    cmp ebx, BUILTIN_UEFI_GOP_SETM;  je .Lsbu_bool_i64
+    cmp ebx, BUILTIN_UEFI_GETVAR;    je .Lsbu_optstr_str
+    cmp ebx, BUILTIN_UEFI_SETVAR;    je .Lsbu_bool_2str
+    cmp ebx, BUILTIN_UEFI_DELVAR;    je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_SECBOOT;   je .Lsbu_bool_0
+    cmp ebx, BUILTIN_UEFI_CFGTAB;    je .Lsbu_unsafe_i64_2i64
+    cmp ebx, BUILTIN_UEFI_WATCHDOG;  je .Lsbu_bool_i64
     cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
     cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_fork
     cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
