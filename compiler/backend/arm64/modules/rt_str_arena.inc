@@ -112,6 +112,8 @@
     jnc .Lash_concat
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
+    cmp qword ptr [rip + cg_str_may_change], 0
+    jne .Lash_len_scan
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc .Lash_len_scan
     cmp qword ptr [rip + g_bss_size], 0x61000

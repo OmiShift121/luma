@@ -953,6 +953,7 @@ a64_safe_str_set:
     push r13
     mov qword ptr [rip + a64_safe_str_var], 0
     mov qword ptr [rip + a64_safe_idx_var], 0
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lasss_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lasss_no      # inclusive: i+1 can reach len
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz .Lasss_no # `let i` may be reassigned
     mov rbx, qword ptr [r12 + NODE_OFF_A]

@@ -850,10 +850,13 @@ a64_emit_stdlib_ext:
     cmp qword ptr [rip + g_bss_size], 0x61000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x61000
-1:  # Align BEFORE trampoline so trampoline (4B) + 6 wrapper insns (24B) = 28B lands
-    # _luma_a64_stdlib_ext_start on an EXACT 64-byte boundary with ZERO runtime NOPs!
+1:  # Align the payload after the trampoline, wrapper and optional cache reset.
 8:  mov rax, qword ptr [rip + g_code_len]
     add rax, 28
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je 10f
+    add rax, 8 * 4
+10:
     test rax, 63
     jz 9f
     mov edi, 0xD503201F; call a64_emit32    # nop (cold padding before entry!)
@@ -879,6 +882,15 @@ a64_emit_stdlib_ext:
     mov edi, 0xD2800010; jmp 7f             # mov x16, #0 (single-threaded: direct bump alloc safe!)
 6:  mov edi, 0xD2800030                     # mov x16, #1 (multi-threaded: use locked HELPER_STR_ALLOC)
 7:  call a64_emit32
+    # Clear only the pointer keys. Lengths and path offsets are ignored
+    # on a miss, and the allocator and random state must survive the call.
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je 10f
+    .irp offset, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0
+    mov edi, 0xF90000DF | (\offset << 7)    # str xzr, [x6, #offset]
+    call a64_emit32
+    .endr
+10:
     lea rbx, [rip + .La64_stdlib_ext_blob]
     lea r12, [rip + .La64_stdlib_ext_blob_end]
 2:  cmp rbx, r12; jae 3f

@@ -60,6 +60,8 @@ cg_avx2_bss_off:     .quad 0        # BSS offset of cached runtime CPUID AVX2 fl
 cg_se_bss_off:       .quad 0        # BSS offset of 256B stdlib_ext state + O(1) str-len/path cache, or -1
 cg_prog_is_mt:       .quad 0        # 1 if any parallel loop/accept/slice-dc/export-C exists in program
 cg_prog_has_unsafe:  .quad 0        # 1 if any unsafe block exists in program
+.global cg_str_may_change
+cg_str_may_change:   .quad 0        # same pointer can have a different length
 cg_str_arena_bss_off:.quad 0        # BSS offset of HELPER_STR_ALLOC arena (shared with HELPER_STR_SCOPE)
 cg_str_mark_slots:   .quad 0        # max simultaneously active marks in this function
 cg_str_mark_off:     .quad 0        # negative rbp offset of 24B arena mark slot, or 0

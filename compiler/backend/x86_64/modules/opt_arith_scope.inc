@@ -1023,6 +1023,10 @@ cg_clear_length_cache:
 # --- Scoped String Arena Reclamation (non-escaping loops in single-threaded programs) ---
 .global cg_detect_prog_mt
 cg_detect_prog_mt:
+    # Network receives reuse buffers. A write through an alias can also
+    # change the first NUL without changing any of the string bindings.
+    mov rax, qword ptr [rip + g_recv_used]
+    mov qword ptr [rip + cg_str_may_change], rax
     mov qword ptr [rip + cg_prog_is_mt], 0
     mov qword ptr [rip + cg_prog_has_unsafe], 0
     mov qword ptr [rip + cg_str_arena_bss_off], -1
@@ -1030,6 +1034,10 @@ cg_detect_prog_mt:
     mov rax, qword ptr [rip + g_fns]
     xor edx, edx
 1:  cmp rdx, rcx; jae 2f
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
+    jz .Ldmt_check_export
+    mov qword ptr [rip + cg_str_may_change], 1
+.Ldmt_check_export:
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C
     jnz .Ldmt_fn_mt
     cmp qword ptr [rip + g_single_core], 0
@@ -1050,8 +1058,19 @@ cg_detect_prog_mt:
     mov qword ptr [rip + cg_prog_has_unsafe], 1
     jmp 5f
 31: cmp r8d, NODE_CALL; jne 32f
-    cmp dword ptr [rax + NODE_OFF_SYM], BUILTIN_SYNC_SPAWN
-    jne 5f
+    mov r9d, dword ptr [rax + NODE_OFF_SYM]
+    cmp r9d, BUILTIN_MEM_WRITE; je .Ldmt_write
+    cmp r9d, BUILTIN_ASM; je .Ldmt_write
+    cmp r9d, BUILTIN_OS_PTR_TO_STR; je .Ldmt_write
+    cmp r9d, BUILTIN_OS_STR_REWIND; je .Ldmt_write
+    cmp r9d, BUILTIN_SYNC_SPAWN; je .Ldmt_spawn
+    sub r9d, BUILTIN_MEM_WRITE8
+    cmp r9d, BUILTIN_MEM_WRITE32 - BUILTIN_MEM_WRITE8
+    ja 5f
+.Ldmt_write:
+    mov qword ptr [rip + cg_str_may_change], 1
+    jmp 5f
+.Ldmt_spawn:
     mov qword ptr [rip + cg_prog_is_mt], 1
     jmp 5f
 32: cmp qword ptr [rip + g_single_core], 0
@@ -2855,7 +2874,7 @@ cg_mark_var_reads:
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lmvr_a
     cmp r13d, 1; jbe .Lmvr_a
-    cmp qword ptr [rip + g_recv_used], 0; jne .Lmvr_a
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lmvr_a
     lea rcx, [rip + cg_var_init]
     cmp qword ptr [rcx + rax * 8], 0; je .Lmvr_a
     lea rcx, [rip + cg_local_len]
@@ -3023,7 +3042,7 @@ cg_mark_var_reads:
     mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     cmp r13d, 1; jbe .Lmvr_ret
-    cmp qword ptr [rip + g_recv_used], 0; jne .Lmvr_ret
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Lmvr_ret
     lea rcx, [rip + cg_var_init]
     mov rcx, qword ptr [rcx + rax * 8]
     test rcx, rcx; jz .Lmvr_ret

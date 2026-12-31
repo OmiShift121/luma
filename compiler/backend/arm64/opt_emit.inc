@@ -1162,13 +1162,15 @@ a64_analyze_fn:
     mov qword ptr [rip + a64_str_cache_off], 0
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_STR_INDEX
     jz 1f
-    cmp qword ptr [rip + g_recv_used], 0
+    cmp qword ptr [rip + cg_str_may_change], 0
     jne 1f
     mov r9d, 16
     lea rax, [r14 + 16]
     mov qword ptr [rip + a64_str_cache_off], rax
 1:
-    # Reserve 8-byte shadow length slots (within 1-insn [-255..-1] ldur/stur range) for single-assignment stdlib str locals!
+    # A single assignment does not guarantee that the bytes stay unchanged.
+    cmp qword ptr [rip + cg_str_may_change], 0
+    jne .Laaf_klen_done
     xor r8d, r8d
 .Laaf_klen_loop:
     cmp r8d, r13d; jae .Laaf_klen_done

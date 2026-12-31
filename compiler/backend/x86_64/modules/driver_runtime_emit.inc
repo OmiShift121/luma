@@ -1107,6 +1107,8 @@ x86_64_codegen:
     jnc .Lcg_ch_scat
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], r13
+    cmp qword ptr [rip + cg_str_may_change], 0
+    jne .Lcg_ch_slen_body
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc .Lcg_ch_slen_body
     lea rdi, [rip + .Lx64_slen_cache_start]
@@ -2254,11 +2256,14 @@ x86_64_codegen:
     jnc 2205f
     call cg_get_se_bss_off
     mov r14, rax
-    # Pad BEFORE trampoline so trampoline (5B) + wrapper (20B) = 25B lands
-    # _luma_x64_stdlib_ext_start on an EXACT 16-byte boundary (required for movdqa, 0 runtime NOPs!)
+    # Align the payload for movdqa after the trampoline and wrapper.
 22040:
     mov rax, qword ptr [rip + g_code_len]
     add rax, 25
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je 1f
+    add rax, .Lx64_path_reset_end - .Lx64_path_reset_start
+1:
     test rax, 15
     jz 22042f
     mov edi, 0x90; call emit_u8
@@ -2282,6 +2287,12 @@ x86_64_codegen:
     jne 22041f
     mov edi, 1
 22041: call emit_u32
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je 1f
+    lea rdi, [rip + .Lx64_path_reset_start]
+    mov esi, .Lx64_path_reset_end - .Lx64_path_reset_start
+    call emit_bytes
+1:
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
     call emit_bytes

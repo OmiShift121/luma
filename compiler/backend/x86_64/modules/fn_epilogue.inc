@@ -657,7 +657,7 @@ cg_emit_fn:
 .Lcf_after_pushes:
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_STR_INDEX
     jz .Lcf_frame
-    cmp qword ptr [rip + g_recv_used], 0
+    cmp qword ptr [rip + cg_str_may_change], 0
     jne .Lcf_frame
     add r9d, 16
     mov eax, r9d

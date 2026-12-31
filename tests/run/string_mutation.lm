@@ -1,0 +1,29 @@
+import * as path from "path";
+
+function shorten(text: str) {
+    unsafe { memWrite8(addrOf(text[1]), 0); }
+}
+
+function read(text: str) {
+    const alias = text;
+    println(text.len());
+    println(text[2]);
+    shorten(alias);
+    println(text.len());
+}
+
+function main() {
+    read("abc".toUpper());
+
+    // Exercise both a cached path result and a reused input pointer.
+    const name = path.join("foo", "bar");
+    println(name.len());
+    shorten(name);
+    println(name.len());
+    println(path.dirname(name));
+
+    const source = "abcdef".toUpper();
+    println(path.join(source, "z"));
+    shorten(source);
+    println(path.join(source, "z"));
+}
