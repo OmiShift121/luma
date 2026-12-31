@@ -233,9 +233,32 @@ parse_unary:
     je .Lpu_op
     cmp eax, TOK_TILDE
     je .Lpu_op
-    cmp eax, TOK_AWAIT
-    je .Lpu_await
-    pop r12
+    cmp eax, TOK_IDENT
+    jne 2f
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_await]
+    call slice_eq_cstr
+    test eax, eax
+    jz 2f
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_IDENT;    je .Lpu_await
+    cmp eax, TOK_LPAREN;   je .Lpu_await
+    cmp eax, TOK_INT;      je .Lpu_await
+    cmp eax, TOK_FLOAT;    je .Lpu_await
+    cmp eax, TOK_STRING;   je .Lpu_await
+    cmp eax, TOK_TPL_STR;  je .Lpu_await
+    cmp eax, TOK_TPL_HEAD; je .Lpu_await
+    cmp eax, TOK_TRUE;     je .Lpu_await
+    cmp eax, TOK_FALSE;    je .Lpu_await
+    cmp eax, TOK_BANG;     je .Lpu_await
+    cmp eax, TOK_TILDE;    je .Lpu_await
+    cmp eax, TOK_LBRACKET; je .Lpu_await
+2:  pop r12
     pop rbx
     jmp parse_primary
 .Lpu_await:
@@ -333,8 +356,6 @@ parse_primary:
     je .Lpp_paren
     cmp eax, TOK_LBRACKET
     je .Lpp_array
-    cmp eax, TOK_MATCH
-    je .Lpp_match
 
     # Unexpected expression token -> E0002
     mov rdi, qword ptr [rip + p_pos]
@@ -517,6 +538,52 @@ parse_primary:
     jmp .Lpp_postfix
 
 .Lpp_ident:
+    # Contextual keyword `match`: `match (expr) { ... }` or `match expr { ... }`
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_match]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lpp_ident_plain
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_LPAREN
+    je .Lpp_chk_match_paren
+    cmp eax, TOK_IDENT;    je .Lpp_match
+    cmp eax, TOK_INT;      je .Lpp_match
+    cmp eax, TOK_FLOAT;    je .Lpp_match
+    cmp eax, TOK_STRING;   je .Lpp_match
+    cmp eax, TOK_TRUE;     je .Lpp_match
+    cmp eax, TOK_FALSE;    je .Lpp_match
+    cmp eax, TOK_MINUS;    je .Lpp_match
+    cmp eax, TOK_LBRACKET; je .Lpp_match
+    jmp .Lpp_ident_plain
+.Lpp_chk_match_paren:
+    mov rbx, 1
+    mov r12d, 0
+1:  mov edi, ebx
+    call peek_kind_n
+    cmp eax, TOK_EOF
+    je .Lpp_ident_plain
+    cmp eax, TOK_LPAREN
+    jne 2f
+    inc r12d
+    jmp 3f
+2:  cmp eax, TOK_RPAREN
+    jne 3f
+    dec r12d
+    jz 4f
+3:  inc rbx
+    jmp 1b
+4:  inc rbx
+    mov edi, ebx
+    call peek_kind_n
+    cmp eax, TOK_LBRACE
+    je .Lpp_match
+.Lpp_ident_plain:
     call advance
     mov rbx, rax            # ident tok idx
     call peek_kind

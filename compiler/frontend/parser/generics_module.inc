@@ -617,9 +617,22 @@ parser_module:
     # Function: [extern ["C"] | export ["C"]] [unsafe] [async] fn ...
     cmp eax, TOK_FN
     je .Ltop_fn
-    cmp eax, TOK_ASYNC
-    je .Ltop_fn
-    cmp eax, TOK_EXPORT
+    cmp eax, TOK_IDENT
+    jne 15f
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_FN
+    jne 14f
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_async]
+    call slice_eq_cstr
+    test eax, eax
+    jnz .Ltop_fn
+14: call peek_kind
+15: cmp eax, TOK_EXPORT
     jne 2f
     mov edi, 1
     call peek_kind_n
@@ -652,11 +665,25 @@ parser_module:
     je .Ltop_fn
     cmp eax, TOK_UNSAFE
     jne .Ltop_stmt
-    # Check if next token is TOK_FN (otherwise unsafe let / unsafe { } script stmt)
+    # Check if next token is TOK_FN or contextual `async fn` (otherwise unsafe let / unsafe { } script stmt)
     mov edi, 1
     call peek_kind_n
     cmp eax, TOK_FN
     je .Ltop_fn
+    cmp eax, TOK_IDENT
+    jne .Ltop_stmt
+    mov edi, 2
+    call peek_kind_n
+    cmp eax, TOK_FN
+    jne .Ltop_stmt
+    mov rax, qword ptr [rip + p_pos]
+    inc rax; shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_async]
+    call slice_eq_cstr
+    test eax, eax
+    jnz .Ltop_fn
     jmp .Ltop_stmt
 
 .Ltop_at:

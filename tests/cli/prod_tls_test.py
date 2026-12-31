@@ -54,7 +54,11 @@ function main(): i64 {
     const r = Rect { w: 7, h: 6 };
     const f1 = work(2);
     const f2 = work(9);
-    const sum = measure(r) + (await f1) + (await f2);
+    let match = r.w == 7;
+    let async = 0;
+    let await = 0;
+    if (match) { match = true; }
+    const sum = measure(r) + (await f1) + (await f2) + async + await;
     println(sum);
     return 0;
 }

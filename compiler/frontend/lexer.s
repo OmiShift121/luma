@@ -132,24 +132,9 @@ lex_keyword:
     je .Lret_break
     jmp .Lkw_ident
 4:  cmp ecx, 0x63746163         # "catc"
-    jne 5f
+    jne .Lkw_ident
     cmp edx, 'h'
     je .Lret_catch
-    jmp .Lkw_ident
-5:  cmp ecx, 0x6374616D         # "matc"
-    jne 6f
-    cmp edx, 'h'
-    je .Lret_match
-    jmp .Lkw_ident
-6:  cmp ecx, 0x6E797361         # "asyn"
-    jne 7f
-    cmp edx, 'c'
-    je .Lret_async
-    jmp .Lkw_ident
-7:  cmp ecx, 0x69617761         # "awai"
-    jne .Lkw_ident
-    cmp edx, 't'
-    je .Lret_await
     jmp .Lkw_ident
 
 .Lkw_len6:

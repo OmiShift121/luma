@@ -1342,8 +1342,21 @@ parse_fn:
     call advance
     call peek_kind
 .Lpfn_chk_async:
-    cmp eax, TOK_ASYNC
+    cmp eax, TOK_IDENT
     jne .Lpfn_kw
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_FN
+    jne .Lpfn_kw
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_async]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lpfn_kw
     or r12d, FLAG_FN_ASYNC
     call advance
 .Lpfn_kw:
