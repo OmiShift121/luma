@@ -6,7 +6,13 @@
     jnc .Lash_len
     bts rbx, HELPER_VEC_GROW
     bts qword ptr [rip + g_used_helpers], HELPER_VEC_GROW
-    cmp qword ptr [rip + g_bss_size], 0x170000
+    cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
+    jne 2f
+    cmp qword ptr [rip + g_bss_size], 0x60000
+    jae 1f
+    mov qword ptr [rip + g_bss_size], 0x60000
+    jmp 1f
+2:  cmp qword ptr [rip + g_bss_size], 0x170000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x170000
 1:  mov rax, qword ptr [rip + g_code_len]
@@ -41,9 +47,14 @@
 .Lash_claim:
     mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8] (cursor, remaining)
     mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax
-    mov edi, 0x91418109; call a64_emit32    # add x9, x8, #0x60, lsl #12 (bss+0x70000, 1MB lazy BSS slab!)
+    cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
+    jne 2f
+    mov edi, 0x91010109; call a64_emit32    # add x9, x8, #64 (UEFI compact 320KB slab)
+    mov edi, 10; mov esi, 0x50000 - 64; call a64_mov_imm64
+    jmp 3f
+2:  mov edi, 0x91418109; call a64_emit32    # add x9, x8, #0x60, lsl #12 (bss+0x70000, 1MB lazy BSS slab!)
     mov edi, 10; mov esi, 0x100000; call a64_mov_imm64
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+3:  mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xEB00015F; call a64_emit32    # cmp x10, x0
     mov edi, 3; call a64_emit_bcond_ph; mov r14, rax # b.lo extend
     mov r15, qword ptr [rip + g_code_len]
