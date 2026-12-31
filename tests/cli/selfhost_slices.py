@@ -51,7 +51,7 @@ def invalid_cases():
         ("let a: u8[2] = [0; 2]; fill(a.len());", "E0401"),
         ("fill(missing);", "E0301"),
         ("let a: u8[0] = [0; 0];", "E0002"),
-        ("let a: u8[65536] = [0; 1];", "E0002"),
+        ("let a: u8[16777216] = [0; 1];", "E0002"),
     ):
         yield sink + "function main() {" + body + "}", code
     for literal in ("[1]", "[1,]", "[1, 2, 3]", "[1; 1]", "[1; 3]", "[1; 0]", "[1; 65536]"):

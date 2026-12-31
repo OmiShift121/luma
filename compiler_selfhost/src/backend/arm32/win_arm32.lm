@@ -14,7 +14,7 @@ import {
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_TRAP,
-    emit16, addPatch, addRodataStr, alignUp, getHelperOff
+    emit16, addPatch, addRodataStr, alignUp, getHelperOff, compilerLimit
 } from "../../common/defs.lm";
 
 // Thumb-2 32-bit instruction emitter (hw1 at +0, hw2 at +2)
@@ -446,6 +446,11 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
             t2PopReg(ir, mem, 0); t2BHelper(ir, mem, HLP_EXIT());
         } else if (op == OP_TRAP()) {
             t2BHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on windows-arm32 target");
+            return;
         }
     }
 

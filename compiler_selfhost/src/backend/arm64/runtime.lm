@@ -7,14 +7,14 @@ import {
     ST_HYB_CNT, ST_HYB_SAVE, ST_USE_REG,
     IR_BASE, VS_BASE, HS_BASE,
     PAT_LBL, PAT_RO, PAT_HELPER, PAT_BSS,
-    HLP_PSTR, HLP_PNL, HLP_TRAP, HLP_EXIT,
+    HLP_PSTR, HLP_PNL, HLP_TRAP, HLP_EXIT, HLP_ALLOC,
     HLP_READFILE, HLP_VEC_NEW, HLP_VEC_GROW, HLP_VEC_FREE, HLP_MEMZERO, HLP_OS_EXEC, HLP_VEC_Z,
     OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_LABEL,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
-    OP_SB_APP_BYTE, OP_SB_TO_STR,
-    emit32, patchCode32, readCode32, addPatch, alignUp, usesHelper
+    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_F64_CMP,
+    emit32, patchCode32, readCode32, addPatch, alignUp, usesHelper, compilerLimit
 } from "../../common/defs.lm";
 
 export function oMovImm(ir: i64[], mem: u8[], rd: i64, val: i64) {
@@ -84,6 +84,11 @@ export function oPatchB19(mem: u8[], insnOff: i64, destOff: i64) {
 // Virtual stack mirror helpers (must match backend_arm.lm VK_* constants: 0=IMM, 1=REG, 2=TMP, 3=STK)
 function oVsPush(ir: i64[], kind: i64, val: i64) {
     const sp = ir[ST_VSP()];
+    const vsMax = (HS_BASE(ir) - VS_BASE(ir)) >> 1;
+    if (sp >= vsMax || VS_BASE(ir) + sp * 2 + 1 >= (ir.len() as i64)) {
+        compilerLimit(ir, "expression depth");
+        return;
+    }
     ir[VS_BASE(ir) + sp * 2] = kind;
     ir[VS_BASE(ir) + sp * 2 + 1] = val;
     ir[ST_VSP()] = sp + 1;
@@ -364,6 +369,12 @@ function emitReadfileHelper(ir: i64[], mem: u8[], tgt: i64) {
     emit32(ir, mem, 0x8B1602B5);                                              // x21 = dst
     emit32(ir, mem, 0xD280000E);                                              // x14 = total
     const rfLp = ir[ST_CODE_LEN()];
+    // Guard against ring overflow (>256 KB or >4 MB file): switch to dedicated mmap!
+    emit32(ir, mem, 0x8B0E02C9);                                              // add x9, x22, x14
+    emit32(ir, mem, 0x91404129);                                              // add x9, x9, #65536
+    emit32(ir, mem, 0xD2A0080A);                                              // mov x10, #4194304
+    emit32(ir, mem, 0xEB0A013F);                                              // cmp x9, x10
+    const rfToLarge = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);         // b.hi rfLarge
     emit32(ir, mem, 0xAA1303E0);
     emit32(ir, mem, 0x8B0E02A1);
     oMovImm(ir, mem, 2, 65536);
@@ -396,9 +407,56 @@ function emitReadfileHelper(ir: i64[], mem: u8[], tgt: i64) {
     emit32(ir, mem, 0xF9000E8E);                                              // cache last_str_len
     emit32(ir, mem, 0xAA1503E0);
     const rfRet = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+    // Dedicated mmap path for large files (>256 KB / >4 MB) via lseek(SEEK_END)
+    oPatchB19(mem, rfToLarge, ir[ST_CODE_LEN()]);
+    emit32(ir, mem, 0xAA1303E0); emit32(ir, mem, 0xD2800001); emit32(ir, mem, 0xD2800042);
+    if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 199); }
+    else { oMovImm(ir, mem, 8, 62); emit32(ir, mem, 0xD4000001); }
+    emit32(ir, mem, 0xAA0003F6);                                              // x22 = fileSz
+    emit32(ir, mem, 0xAA1303E0); emit32(ir, mem, 0xD2800001); emit32(ir, mem, 0xD2800002);
+    if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 199); }
+    else { oMovImm(ir, mem, 8, 62); emit32(ir, mem, 0xD4000001); }
+    emit32(ir, mem, 0x910042C1);                                              // x1 = fileSz + 16
+    emit32(ir, mem, 0x91400C21); emit32(ir, mem, 0x913FFC21); emit32(ir, mem, 0x9272C421); // alignUp 16K
+    emit32(ir, mem, 0xD2800000); emit32(ir, mem, 0xD2800062);
+    if (tgt == TGT_MACOS_A64()) { oMovImm(ir, mem, 3, 0x1002); } else { oMovImm(ir, mem, 3, 0x22); }
+    emit32(ir, mem, 0x92800004); emit32(ir, mem, 0xD2800005);
+    if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 197); }
+    else { oMovImm(ir, mem, 8, 222); emit32(ir, mem, 0xD4000001); }
+    emit32(ir, mem, 0xAA0003F5);                                              // x21 = large buf
+    emit32(ir, mem, 0xD280000E);                                              // x14 = total = 0
+    const rfLgLp = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0xCB0E02C2);                                              // sub x2, x22, x14
+    const rfLgEnd0 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000002);          // cbz x2, rfLgDone
+    emit32(ir, mem, 0xAA1303E0); emit32(ir, mem, 0x8B0E02A1);
+    let rfLgCs: i64 = -1;
+    if (tgt == TGT_MACOS_A64()) {
+        oMacSvc(ir, mem, 396);
+        rfLgCs = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);
+    } else {
+        emit32(ir, mem, 0xD28007E8); emit32(ir, mem, 0xD4000001);
+    }
+    emit32(ir, mem, 0xF100001F);
+    const rfLgEof = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000D);
+    emit32(ir, mem, 0x8B0001CE);
+    const rfLgBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+    oPatchB26(mem, rfLgBk, rfLgLp);
+    const rfLgDone = ir[ST_CODE_LEN()];
+    oPatchB19(mem, rfLgEnd0, rfLgDone);
+    oPatchB19(mem, rfLgEof, rfLgDone);
+    if (rfLgCs >= 0) { oPatchB19(mem, rfLgCs, rfLgDone); }
+    emit32(ir, mem, 0x382E6ABF);                                              // NUL terminator
+    emit32(ir, mem, 0xAA1303E0);
+    if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 399); }
+    else { emit32(ir, mem, 0xD2800728); emit32(ir, mem, 0xD4000001); }
+    emit32(ir, mem, 0xF9000A95);
+    emit32(ir, mem, 0xF9000E8E);
+    emit32(ir, mem, 0xAA1503E0);
+    const rfLgRet = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
     oPatchB19(mem, rfErr, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xD2800000);
     oPatchB26(mem, rfRet, ir[ST_CODE_LEN()]);
+    oPatchB26(mem, rfLgRet, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xA9425BF5);
     emit32(ir, mem, 0xA94153F3);
     emit32(ir, mem, 0xA8C37BFD);
@@ -629,9 +687,11 @@ export function a64EmitExtHelpers(ir: i64[], mem: u8[], tgt: i64) {
 
 // --- Extension IR Opcodes (MEMZERO, READFILE, PANIC, TRY_UNWRAP, VEC_*, F64_*) ---
 
-function emitVecOp(ir: i64[], mem: u8[], opB: i64, a: i64) {
-    const op = opB >> 32;
-    const b = opB & 0xFFFFFFFF;
+function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
+    const p = IR_BASE(ir) + opIdx * 3;
+    const op = ir[p + 0];
+    const a = ir[p + 1];
+    const b = ir[p + 2];
     const rP = a64SlotReg(ir, a);
     const rL = a64SlotReg(ir, a + 1);
     const rC = a64SlotReg(ir, a + 2);
@@ -738,6 +798,8 @@ function emitVecOp(ir: i64[], mem: u8[], opB: i64, a: i64) {
         if (rC != 0) { emit32(ir, mem, 0xAA0003E1 | (rC << 16)); } else { a64LoadStack(ir, mem, 1, a + 2); }
         oMovImm(ir, mem, 2, b);                                               // x2 = elemShift (0=u8, 3=i64)
         oBlHelper(ir, mem, HLP_VEC_FREE());
+        if (rP != 0) { emit32(ir, mem, 0xD2800000 | rP); }
+        else { emit32(ir, mem, 0xD2800000); a64StoreStack(ir, mem, 0, a); }
     }
 }
 
@@ -787,13 +849,16 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         return;
     }
     if (op == OP_SB_TO_STR()) {
+        oVsFlushPrefix(ir, mem, ir[ST_VSP()]);
         const rP = a64SlotReg(ir, a);
         const rL = a64SlotReg(ir, a + 1);
+        if (rL != 0) { emit32(ir, mem, 0x91000400 | (rL << 5)); }             // add x0, rL, #1
+        else { a64LoadStack(ir, mem, 0, a + 1); emit32(ir, mem, 0x91000400); }
+        oBlHelper(ir, mem, HLP_ALLOC());                                      // x0 = fresh heap copy!
+        emit32(ir, mem, 0xAA0003E3);                                          // x3 = dst
         let pReg = rP; let lReg = rL;
         if (pReg == 0) { a64LoadStack(ir, mem, 1, a); pReg = 1; }
         if (lReg == 0) { a64LoadStack(ir, mem, 2, a + 1); lReg = 2; }
-        // Copy len bytes from pReg into bss+0x800 (2048B static path/string scratch) + NUL
-        oAdrpBss(ir, mem, 3, 2048);                                           // x3 = bss+0x800
         emit32(ir, mem, 0xD2800004);                                          // x4 = 0
         const cpTop = ir[ST_CODE_LEN()];
         emit32(ir, mem, 0xEB00009F | (lReg << 16));                           // cmp x4, lReg
@@ -830,7 +895,7 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         return;
     }
     if ((op >= OP_VEC_NEW() && op <= OP_VEC_FREE()) || op == OP_VEC_ZEROED()) {
-        emitVecOp(ir, mem, (op << 32) | (b & 0xFFFFFFFF), a);
+        emitVecOp(ir, mem, opIdx);
         return;
     }
     if (op == OP_FS_EXISTS() || op == OP_FS_MKDIR() || op == OP_FS_REMOVE() || op == OP_OS_CHDIR() || op == OP_OS_EXEC()) {
@@ -885,47 +950,21 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         oVsPush(ir, 2, t);
         return;
     }
-    if (op == OP_SB_APP_BYTE()) {
+    if (op == OP_F64_CMP()) {
         const sp = ir[ST_VSP()];
-        oVsMatTo(ir, mem, sp - 1, 0);                                         // x0 = byte
-        ir[ST_VSP()] = sp - 1;
-        const rP = a64SlotReg(ir, a);
-        const rL = a64SlotReg(ir, a + 1);
-        const rC = a64SlotReg(ir, a + 2);
-        let pReg = rP; let lReg = rL; let cReg = rC;
-        if (pReg == 0) { a64LoadStack(ir, mem, 1, a); pReg = 1; }
-        if (lReg == 0) { a64LoadStack(ir, mem, 2, a + 1); lReg = 2; }
-        if (cReg == 0) { a64LoadStack(ir, mem, 3, a + 2); cReg = 3; }
-        emit32(ir, mem, 0x91000404 | (lReg << 5));                            // add x4, lReg, #1
-        emit32(ir, mem, 0xEB00009F | (cReg << 16));                           // cmp x4, cReg
-        const sbFull = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);        // b.hs full
-        emit32(ir, mem, 0x38206800 | (lReg << 16) | (pReg << 5));             // strb w0, [pReg, lReg]
-        emit32(ir, mem, 0x91000400 | (lReg << 5) | lReg);                     // add lReg, lReg, #1
-        if (rL == 0) { a64StoreStack(ir, mem, lReg, a + 1); }
-        oPatchB19(mem, sbFull, ir[ST_CODE_LEN()]);
-        return;
-    }
-    if (op == OP_SB_TO_STR()) {
-        const rP = a64SlotReg(ir, a);
-        const rL = a64SlotReg(ir, a + 1);
-        let pReg = rP; let lReg = rL;
-        if (pReg == 0) { a64LoadStack(ir, mem, 1, a); pReg = 1; }
-        if (lReg == 0) { a64LoadStack(ir, mem, 2, a + 1); lReg = 2; }
-        // Copy len bytes from pReg into bss+0x800 (2048B static path/string scratch) + NUL
-        oAdrpBss(ir, mem, 3, 2048);                                           // x3 = bss+0x800
-        emit32(ir, mem, 0xD2800004);                                          // x4 = 0
-        const cpTop = ir[ST_CODE_LEN()];
-        emit32(ir, mem, 0xEB00009F | (lReg << 16));                           // cmp x4, lReg
-        const cpDone = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);        // b.hs done
-        emit32(ir, mem, 0x38646805 | (pReg << 5));                            // ldrb w5, [pReg, x4]
-        emit32(ir, mem, 0x38246865);                                          // strb w5, [x3, x4]
-        emit32(ir, mem, 0x91000484);                                          // add x4, x4, #1
-        const cpBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
-        oPatchB26(mem, cpBk, cpTop);
-        oPatchB19(mem, cpDone, ir[ST_CODE_LEN()]);
-        emit32(ir, mem, 0x3824687F);                                          // strb wzr, [x3, x4]
+        const rm = oVsMatAny(ir, mem, sp - 1, 1);
+        const rn = oVsMatAny(ir, mem, sp - 2, 0);
+        ir[ST_VSP()] = sp - 2;
+        emit32(ir, mem, 0x9E670000 | (rn << 5));                              // fmov d0, rn
+        emit32(ir, mem, 0x9E670001 | (rm << 5));                              // fmov d1, rm
+        emit32(ir, mem, 0x1E612000);                                          // fcmp d0, d1
         const t = oVsAllocTmp(ir, mem);
-        emit32(ir, mem, 0xAA0303E0 | t);                                      // mov xt, x3
+        if (a == 0)      { emit32(ir, mem, 0x9A9F17E0 | t); }                 // cset xt, eq
+        else if (a == 1) { emit32(ir, mem, 0x9A9F07E0 | t); }                 // cset xt, ne
+        else if (a == 2) { emit32(ir, mem, 0x9A9F57E0 | t); }                 // cset xt, mi (<)
+        else if (a == 3) { emit32(ir, mem, 0x9A9F87E0 | t); }                 // cset xt, ls (<=)
+        else if (a == 4) { emit32(ir, mem, 0x9A9FD7E0 | t); }                 // cset xt, gt (>)
+        else             { emit32(ir, mem, 0x9A9FB7E0 | t); }                 // cset xt, ge (>=)
         oVsPush(ir, 2, t);
         return;
     }

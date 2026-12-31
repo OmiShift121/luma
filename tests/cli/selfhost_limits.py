@@ -59,7 +59,7 @@ def main():
         if large:
             reject("string data", 'println("' + "x" * 2097200 + '");')
             reject("symbols", "".join(f"let x{i}=1;" for i in range(8189)))
-            reject("stack slots", "let values: i64[65535] = [0; 65535];")
+            reject("stack slots", "let values: i64[1100000] = [0; 1100000];")
             reject("functions", "".join(f"function f{i}(){{}}" for i in range(4097)), declarations=True)
             reject("structs", "".join(f"struct S{i}{{n:i64;}}" for i in range(513)), declarations=True)
             reject("fields", "struct S{" + "".join(f"f{i}:i64;" for i in range(2049)) + "}", declarations=True)

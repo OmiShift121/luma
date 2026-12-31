@@ -17,7 +17,7 @@ import {
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
-    emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
+    emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode, compilerLimit
 } from "../../common/defs.lm";
 
 // RISC-V registers: zero=0, ra=1, sp=2, t0=5, t1=6, t2=7, s0=8, s1=9, a0=10, a1=11, a2=12, a3=13, a7=17, t3=28, t4=29
@@ -583,6 +583,11 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
             rvJalHelper(ir, mem, HLP_FS_WRITE()); rvPushA0(ir, mem, wsf3);
         } else if (op == OP_TRAP()) {
             rvJHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on riscv target");
+            return;
         }
     }
 

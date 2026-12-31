@@ -2370,6 +2370,11 @@ export function codegenA32(ir: i64[], mem: u8[]) {
             a32BlHelper(ir, mem, HLP_FS_WRITE()); emit32(ir, mem, 0xE52D0004);
         } else if (op == OP_TRAP()) {
             a32BHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on arm32 target");
+            return;
         }
     }
 

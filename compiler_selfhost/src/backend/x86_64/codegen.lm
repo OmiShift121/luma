@@ -23,7 +23,7 @@ import {
     OP_FS_READ, OP_FS_WRITE, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
     OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
     OP_VEC_ZEROED, OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
-    emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
+    emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode, compilerLimit
 } from "../../common/defs.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
@@ -1008,6 +1008,11 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             }
         } else if (op == OP_TRAP()) {
             x64JmpHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on x86_64 target");
+            return;
         }
     }
 
@@ -1450,6 +1455,11 @@ export function codegenX32(ir: i64[], mem: u8[]) {
             emit8(ir, mem, 0x50);
         } else if (op == OP_TRAP()) {
             x32JmpHelper(ir, mem, HLP_TRAP());
+        } else if (op == OP_ENDFUNC()) {
+            // function end marker
+        } else {
+            compilerLimit(ir, "unsupported operation on x86 target");
+            return;
         }
     }
 

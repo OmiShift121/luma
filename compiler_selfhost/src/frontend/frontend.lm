@@ -4,7 +4,7 @@ import {
     MEM_SRC, MEM_RO, RO_MAX,
     ST_SRC_LEN, ST_TOK_CNT, ST_TOK_POS, ST_FN_CNT, ST_SYM_CNT, ST_ERR_CNT,
     ST_RO_LEN, ST_TARGET, ST_IR_CNT, ST_LBL_CNT, ST_IN_UNSAFE, ST_CUR_FN, ST_LOOP_DEP,
-    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT,
+    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_DECL_ARR_LEN,
     ST_CATCH_LBL, ST_VEC_CNT, ST_VEC_SLOT0,
     TOK_BASE, FN_BASE, SYM_BASE, STRUCT_BASE, FIELD_BASE, IR_BASE,
     TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX,
@@ -20,7 +20,7 @@ import {
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
-    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
+    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP,
     srcEqStr, srcEqSrc, emitIR, newLabel, compilerLimit
 } from "../common/defs.lm";
 
@@ -180,13 +180,15 @@ function isDigit(c: i64): bool {
 
 function addTok(ir: i64[], kind: i64, pos: i64, len: i64, line: i64) {
     const n = ir[ST_TOK_CNT()];
-    if (n < TOK_MAX(ir)) {
+    if (n < TOK_MAX(ir) - 1 || (kind == TK_EOF() && n < TOK_MAX(ir))) {
         const b = TOK_BASE() + n * 4;
         ir[b + 0] = kind;
         ir[b + 1] = pos;
         ir[b + 2] = len;
         ir[b + 3] = line;
         ir[ST_TOK_CNT()] = n + 1;
+    } else {
+        compilerLimit(ir, "tokens");
     }
 }
 
@@ -196,7 +198,7 @@ export function lexSource(ir: i64[], mem: u8[]) {
     let line: i64 = 1;
     ir[ST_TOK_CNT()] = 0;
 
-    while (i < n) {
+    while (i < n && ir[ST_ERR_CNT()] == 0) {
         const c = mem[MEM_SRC() + i] as i64;
         if (c == 32 || c == 9 || c == 13) { i = i + 1; continue; }
         if (c == 10) { line = line + 1; i = i + 1; continue; }
@@ -210,14 +212,21 @@ export function lexSource(ir: i64[], mem: u8[]) {
                 continue;
             }
             if (c2 == 42) {
+                const cLine = line;
+                let closed = false;
                 i = i + 2;
                 while (i + 1 < n) {
                     if ((mem[MEM_SRC() + i] as i64) == 10) { line = line + 1; }
                     if ((mem[MEM_SRC() + i] as i64) == 42 && (mem[MEM_SRC() + i + 1] as i64) == 47) {
                         i = i + 2;
+                        closed = true;
                         break;
                     }
                     i = i + 1;
+                }
+                if (!closed) {
+                    reportErr(ir, "E0001", "unterminated block comment", "close the comment with '*/'", cLine);
+                    break;
                 }
                 continue;
             }
@@ -296,13 +305,19 @@ export function lexSource(ir: i64[], mem: u8[]) {
         // String literal
         if (c == 34) {
             const start = i + 1;
+            const sLine = line;
             i = i + 1;
             while (i < n && (mem[MEM_SRC() + i] as i64) != 34) {
+                if ((mem[MEM_SRC() + i] as i64) == 10) { line = line + 1; }
                 if ((mem[MEM_SRC() + i] as i64) == 92 && i + 1 < n) { i = i + 2; continue; }
                 i = i + 1;
             }
-            addTok(ir, TK_STR(), start, i - start, line);
-            if (i < n) { i = i + 1; }
+            if (i >= n) {
+                reportErr(ir, "E0001", "unterminated string literal", "close the string with '\"'", sLine);
+                break;
+            }
+            addTok(ir, TK_STR(), start, i - start, sLine);
+            i = i + 1;
             continue;
         }
 
@@ -564,8 +579,9 @@ function parseBaseType(ir: i64[], mem: u8[]): i64 {
 }
 
 // Parse `: Type` or `: Type[]` or `: Type[N]` -> returns packed:
-// low 8 bits = baseType, bit 8 = isSlice, bits 16..31 = arrLen (>0 if fixed array)
+// low 8 bits = baseType, bit 8 = isSlice, bit 9 = readonly; full arrLen saved in ST_DECL_ARR_LEN
 function parseTypeSpec(ir: i64[], mem: u8[]): i64 {
+    ir[ST_DECL_ARR_LEN()] = 0;
     if (peekK(ir) != TK_COLON()) { return TY_VOID(); }
     adv(ir);
     let roFlag: i64 = 0;
@@ -585,12 +601,13 @@ function parseTypeSpec(ir: i64[], mem: u8[]): i64 {
             n = parseIntVal(ir, mem, false);
             adv(ir);
         }
-        if (n < 1 || n > 65535) {
-            reportErr(ir, "E0002", "expected an array length between 1 and 65535", "use a positive integer length", peekLine(ir));
+        if (n < 1 || n > 16777215) {
+            reportErr(ir, "E0002", "expected an array length between 1 and 16777215", "use a positive integer length (or Vec<T> for very large buffers)", peekLine(ir));
             n = 1;
         }
         if (peekK(ir) == TK_RBRACK()) { adv(ir); }
-        return baseTy | (n << 16); // fixed array T[N]
+        ir[ST_DECL_ARR_LEN()] = n;
+        return baseTy | ((n & 65535) << 16); // fixed array T[N]
     }
     return baseTy;
 }
@@ -636,8 +653,8 @@ function findSym(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
 
 function allocSlots(ir: i64[], n: i64): i64 {
     const s = ir[ST_SLOT_NEXT()];
-    if (s + n > 65535) {
-        compilerLimit(ir, "stack slots");
+    if (s + n > 786432) {
+        compilerLimit(ir, "stack slots (>6 MiB; use Vec<T>.zeroed(n) for large arrays)");
         return 0;
     }
     ir[ST_SLOT_NEXT()] = s + n;
@@ -1561,6 +1578,14 @@ function parseCmp(ir: i64[], mem: u8[]): i64 {
             let neg: i64 = 0;
             if (op == TK_NEQ()) { neg = 1; }
             emitIR(ir, OP_STR_EQ(), neg, 0);
+        } else if (t == TY_F64() || rt == TY_F64()) {
+            let fsub: i64 = 0;
+            if (op == TK_NEQ())      { fsub = 1; }
+            else if (op == TK_LT())  { fsub = 2; }
+            else if (op == TK_LE())  { fsub = 3; }
+            else if (op == TK_GT())  { fsub = 4; }
+            else if (op == TK_GE())  { fsub = 5; }
+            emitIR(ir, OP_F64_CMP(), fsub, 0);
         } else if (op == TK_EQ())  { emitIR(ir, OP_EQ(), 0, 0); }
         else if (op == TK_NEQ()) { emitIR(ir, OP_NEQ(), 0, 0); }
         else if (op == TK_LT())  { emitIR(ir, OP_LT(), 0, 0); }
@@ -1631,11 +1656,20 @@ function parseExpr(ir: i64[], mem: u8[]): i64 {
 }
 
 function parseBlock(ir: i64[], mem: u8[]) {
+    const savedSymCnt = ir[ST_SYM_CNT()];
+    const savedVecCnt = ir[ST_VEC_CNT()];
     if (peekK(ir) == TK_LBRACE()) { adv(ir); }
     while (peekK(ir) != TK_RBRACE() && peekK(ir) != TK_EOF()) {
         parseStmt(ir, mem);
     }
     if (peekK(ir) == TK_RBRACE()) { adv(ir); }
+    const curVecCnt = ir[ST_VEC_CNT()];
+    for (let vi: i64 = savedVecCnt; vi < curVecCnt; vi = vi + 1) {
+        const vd = ir[ST_VEC_SLOT0() + vi];
+        emitIR(ir, OP_VEC_FREE(), vd & 0xFFFFFF, vd >> 24);
+    }
+    ir[ST_VEC_CNT()] = savedVecCnt;
+    ir[ST_SYM_CNT()] = savedSymCnt;
 }
 
 function parseArrayInit(ir: i64[], mem: u8[], sb: i64, declLen: i64) {
@@ -1666,8 +1700,8 @@ function parseArrayInit(ir: i64[], mem: u8[], sb: i64, declLen: i64) {
             return;
         }
         adv(ir);
-        if (cnt < 1 || cnt > 65535) {
-            reportErr(ir, "E0401", "array length must be between 1 and 65535", "use a positive integer length", line);
+        if (cnt < 1 || cnt > 16777215) {
+            reportErr(ir, "E0401", "array length must be between 1 and 16777215", "use a positive integer length (or Vec<T> for very large buffers)", line);
             return;
         }
         if (declLen != 0 && declLen != cnt) {
@@ -1808,11 +1842,12 @@ function parseVarDecl(ir: i64[], mem: u8[], isMutIn: i64, isUnsafe: i64) {
     adv(ir);
 
     let spec: i64 = TY_VOID();
+    ir[ST_DECL_ARR_LEN()] = 0;
     if (peekK(ir) == TK_COLON()) {
         spec = parseTypeSpec(ir, mem);
     }
     const annBase = spec & 255;
-    const annArrLen = (spec >> 16) & 65535;
+    const annArrLen = ir[ST_DECL_ARR_LEN()];
 
     if (peekK(ir) == TK_ASSIGN()) { adv(ir); }
 
@@ -2000,6 +2035,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
     if (k == TK_UNSAFE()) {
         adv(ir);
         if (peekK(ir) == TK_LET() || peekK(ir) == TK_CONST()) {
+            const forSymSaved = ir[ST_SYM_CNT()];
             let isMut: i64 = 0;
             if (peekK(ir) == TK_LET()) { isMut = 1; }
             adv(ir);
@@ -2120,6 +2156,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
         adv(ir);
         if (peekK(ir) == TK_LPAREN()) { adv(ir); }
         if (peekK(ir) == TK_LET() || peekK(ir) == TK_CONST()) {
+            const forSymSaved = ir[ST_SYM_CNT()];
             let isMut: i64 = 0;
             if (peekK(ir) == TK_LET()) { isMut = 1; }
             adv(ir);
@@ -2331,8 +2368,66 @@ function parseStmt(ir: i64[], mem: u8[]) {
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;
             ir[ST_BRK_LBL()] = prevBrk;
             ir[ST_CNT_LBL()] = prevCnt;
+            ir[ST_SYM_CNT()] = forSymSaved;
             return;
         }
+        // C-style `for (init; cond; step)` without `let`/`const`
+        if (peekK(ir) != TK_SEMI()) {
+            parseStmt(ir, mem);
+        } else {
+            adv(ir);
+        }
+        const lCond2 = newLabel(ir);
+        const lStep2 = newLabel(ir);
+        const lEnd2 = newLabel(ir);
+        const cStart2 = ir[ST_IR_CNT()];
+        let hasC2 = false;
+        if (peekK(ir) != TK_SEMI()) { hasC2 = true; parseExpr(ir, mem); }
+        const cCnt2 = ir[ST_IR_CNT()] - cStart2;
+        let cBuf2: i64[96] = [0; 96];
+        if (hasC2 && cCnt2 <= 32) {
+            for (let ci: i64 = 0; ci < cCnt2; ci = ci + 1) {
+                const cp0 = IR_BASE(ir) + (cStart2 + ci) * 3;
+                cBuf2[ci * 3 + 0] = ir[cp0 + 0]; cBuf2[ci * 3 + 1] = ir[cp0 + 1]; cBuf2[ci * 3 + 2] = ir[cp0 + 2];
+            }
+            ir[ST_IR_CNT()] = cStart2;
+        }
+        if (peekK(ir) == TK_SEMI()) { adv(ir); }
+        const sStart2 = ir[ST_IR_CNT()];
+        if (peekK(ir) != TK_RPAREN()) { parseStmt(ir, mem); }
+        const sCnt2 = ir[ST_IR_CNT()] - sStart2;
+        let sBuf2: i64[192] = [0; 192];
+        if (sCnt2 <= 64) {
+            for (let si: i64 = 0; si < sCnt2; si = si + 1) {
+                const sp0 = IR_BASE(ir) + (sStart2 + si) * 3;
+                sBuf2[si * 3 + 0] = ir[sp0 + 0]; sBuf2[si * 3 + 1] = ir[sp0 + 1]; sBuf2[si * 3 + 2] = ir[sp0 + 2];
+            }
+            ir[ST_IR_CNT()] = sStart2;
+        }
+        if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+        const pBrk2 = ir[ST_BRK_LBL()]; const pCnt2 = ir[ST_CNT_LBL()];
+        ir[ST_BRK_LBL()] = lEnd2; ir[ST_CNT_LBL()] = lStep2;
+        ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] + 1;
+        emitIR(ir, OP_LABEL(), lCond2, 0);
+        if (hasC2 && cCnt2 <= 32) {
+            for (let ci: i64 = 0; ci < cCnt2; ci = ci + 1) {
+                emitIR(ir, cBuf2[ci * 3 + 0], cBuf2[ci * 3 + 1], cBuf2[ci * 3 + 2]);
+            }
+            emitIR(ir, OP_JZ(), lEnd2, 0);
+        } else if (hasC2) {
+            emitIR(ir, OP_JZ(), lEnd2, 0);
+        }
+        parseBlock(ir, mem);
+        emitIR(ir, OP_LABEL(), lStep2, 0);
+        if (sCnt2 <= 64) {
+            for (let si: i64 = 0; si < sCnt2; si = si + 1) {
+                emitIR(ir, sBuf2[si * 3 + 0], sBuf2[si * 3 + 1], sBuf2[si * 3 + 2]);
+            }
+        }
+        emitIR(ir, OP_JMP(), lCond2, 0);
+        emitIR(ir, OP_LABEL(), lEnd2, 0);
+        ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;
+        ir[ST_BRK_LBL()] = pBrk2; ir[ST_CNT_LBL()] = pCnt2;
         return;
     }
 
@@ -2839,7 +2934,10 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
                     }
                     emitIR(ir, OP_RET(), 0, 0);
                     emitIR(ir, OP_ENDFUNC(), mfid, 0);
-                    ir[IR_BASE(ir) + mfuncIR * 3 + 2] = (mpw << 24) | (ir[ST_SLOT_NEXT()] & 0xFFFFFF);
+                    if (ir[ST_SLOT_NEXT()] > 786432) {
+                compilerLimit(ir, "stack frame exceeds 6 MiB (use Vec<T>.zeroed(n) for large arrays)");
+            }
+            ir[IR_BASE(ir) + mfuncIR * 3 + 2] = (mpw << 24) | (ir[ST_SLOT_NEXT()] & 0xFFFFFF);
                     ir[ST_IN_UNSAFE()] = mprevU;
                 } else {
                     adv(ir);
@@ -2913,6 +3011,9 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
             }
             emitIR(ir, OP_RET(), 0, 0);
             emitIR(ir, OP_ENDFUNC(), fid, 0);
+            if (ir[ST_SLOT_NEXT()] > 786432) {
+                compilerLimit(ir, "stack frame exceeds 6 MiB (use Vec<T>.zeroed(n) for large arrays)");
+            }
             ir[IR_BASE(ir) + funcIRIdx * 3 + 2] = (paramWords << 24) | (ir[ST_SLOT_NEXT()] & 0xFFFFFF);
             ir[ST_IN_UNSAFE()] = prevU;
             continue;
@@ -2943,6 +3044,9 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
             }
             emitIR(ir, OP_RET(), 0, 0);
             emitIR(ir, OP_ENDFUNC(), fid, 0);
+            if (ir[ST_SLOT_NEXT()] > 786432) {
+                compilerLimit(ir, "stack frame exceeds 6 MiB (use Vec<T>.zeroed(n) for large arrays)");
+            }
             ir[IR_BASE(ir) + funcIRIdx * 3 + 2] = ir[ST_SLOT_NEXT()] & 0xFFFFFF;
         } else {
             parseStmt(ir, mem);

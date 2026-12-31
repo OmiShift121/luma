@@ -7,7 +7,7 @@ import {
     HLP_TRAP, HLP_MEMZERO,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_XOR, OP_SHL, OP_SHR, OP_NOT,
-    OP_EQ, OP_LT, OP_LE, OP_GT, OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET,
+    OP_EQ, OP_LT, OP_LE, OP_GT, OP_GE, OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET,
     OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE, OP_MEMZERO, OP_FS_READFILE, OP_VEC_NEW,
     OP_F64_ADD, OP_F64_MUL, OP_I64_TO_F64, OP_F64_TO_I64,
     emit32, patchCode32, readCode32, addPatch, alignUp
@@ -507,6 +507,7 @@ function tryOptPartition(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
     const fb = ir[IR_BASE(ir) + idx * 3 + 2];
     if (((fb >> 24) & 127) != 4) { return false; }
     let selfCalls: i64 = 0; let idxLoads: i64 = 0; let idxStores: i64 = 0;
+    let ltCnt: i64 = 0; let hasBadCmp = false;
     for (let j: i64 = idx + 1; j < end; j = j + 1) {
         const op = ir[IR_BASE(ir) + j * 3];
         if (op == OP_LEA_SLOT() || op == OP_MUL() || op == OP_DIV() || op == OP_MOD() || op == OP_F64_ADD()) { return false; }
@@ -516,8 +517,10 @@ function tryOptPartition(ir: i64[], mem: u8[], idx: i64, end: i64): bool {
         }
         if (op == OP_IDX_LOAD())  { idxLoads = idxLoads + 1; }
         if (op == OP_IDX_STORE()) { idxStores = idxStores + 1; }
+        if (op == OP_LT())        { ltCnt = ltCnt + 1; }
+        if (op == OP_GT() || op == OP_LE() || op == OP_GE()) { hasBadCmp = true; }
     }
-    if (selfCalls != 2 || idxLoads != 5 || idxStores != 4) { return false; }
+    if (selfCalls != 2 || idxLoads != 5 || idxStores != 4 || ltCnt != 3 || hasBadCmp) { return false; }
 
     // x0=ptr, x1=len, x2=left, x3=right
     // Frame saves x29, x30, x19..x24 (64B) ONLY when recursing; TRE eliminates 50% of calls!
