@@ -610,7 +610,7 @@ add_var:
     mov dword ptr [rdx + VAR_OFF_STACKOFF], r8d
     mov rcx, qword ptr [rip + g_cur_fn_tok]
     mov dword ptr [rdx + VAR_OFF_OWNER_FN], ecx
-    mov dword ptr [rdx + VAR_OFF_USE_TOK], -1
+    mov dword ptr [rdx + VAR_OFF_VEC_BORROWS], 0
     pop rcx
     mov dword ptr [rdx + VAR_OFF_ID], ecx
     mov dword ptr [rdx + SEM_SYNC_FREED], 0

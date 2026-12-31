@@ -885,15 +885,14 @@ cg_emit_try:
     push r13
     push r14
     push r15
-    sub rsp, 312
+    sub rsp, 56
     # Frame at rsp:
     #   [rsp+0]  = prev cg_try_frame
     #   [rsp+8]  = err_var_id (-1 if _)
     #   [rsp+16] = err_ty
-    #   [rsp+24] = patch_cnt (0..64)
-    #   [rsp+32..287] = u32 patch_offs[64]
-    #   [rsp+288] = saved cg_fact_n
-    #   [rsp+296] = end_jmp_off
+    #   [rsp+24] = head of pending catch rel32 offsets (zero ends the chain)
+    #   [rsp+32] = saved cg_fact_n
+    #   [rsp+40] = end_jmp_off
     mov r12, rdi
     mov rax, qword ptr [rip + cg_try_frame]
     mov qword ptr [rsp + 0], rax
@@ -903,7 +902,7 @@ cg_emit_try:
     mov qword ptr [rsp + 16], rax
     mov qword ptr [rsp + 24], 0
     mov rax, qword ptr [rip + cg_fact_n]
-    mov qword ptr [rsp + 288], rax
+    mov qword ptr [rsp + 32], rax
     mov qword ptr [rip + cg_try_frame], rsp
 
     call cg_bchk_clear
@@ -918,24 +917,20 @@ cg_emit_try:
     # jmp try_end (E9 <rel32>)
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [rsp + 296], rax
+    mov qword ptr [rsp + 40], rax
     xor edi, edi; call emit_u32
 
-    # Patch all `?` jump offsets to catch start
-    mov r13, qword ptr [rip + g_code_len]
-    mov r14, qword ptr [rip + g_code_buf]
-    xor rbx, rbx
-1:  cmp rbx, qword ptr [rsp + 24]
-    jae 2f
-    mov edx, dword ptr [rsp + 32 + rbx * 4]
-    mov rax, r13
-    sub rax, rdx
-    sub rax, 4
-    mov dword ptr [r14 + rdx], eax
-    inc rbx
-    jmp 1b
-2:
-    mov rdi, qword ptr [rsp + 288]
+    mov edi, dword ptr [rsp + 24]
+    test edi, edi
+    jz 2f
+    call cg_patch_guard
+    # A failing `?` can skip pops for earlier operands. The error payload
+    # and all enclosing loop string marks live in the fixed frame.
+    mov edi, 4                              # lea rsp, [rbp - frame_bytes]
+    mov esi, dword ptr [rip + cg_frame_bytes]
+    neg esi
+    call cg_emit_lea_rbp
+2:  mov rdi, qword ptr [rsp + 32]
     call cg_fact_undo
     call cg_bchk_clear
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -944,14 +939,14 @@ cg_emit_try:
 
     # Patch try_end jmp
     mov rax, qword ptr [rip + g_code_len]
-    mov rdx, qword ptr [rsp + 296]
+    mov rdx, qword ptr [rsp + 40]
     sub rax, rdx
     sub rax, 4
     mov rcx, qword ptr [rip + g_code_buf]
     mov dword ptr [rcx + rdx], eax
 
     # Undo/kill facts for variables assigned in try or catch
-    mov rdi, qword ptr [rsp + 288]
+    mov rdi, qword ptr [rsp + 32]
     call cg_fact_undo
     mov rax, qword ptr [rip + cg_js_top]
     push rax
@@ -971,7 +966,7 @@ cg_emit_try:
     inc rbx
     jmp 3b
 4:  call cg_bchk_clear
-    add rsp, 312
+    add rsp, 56
     pop r15
     pop r14
     pop r13
@@ -1459,7 +1454,7 @@ cg_fn_scan_str_scope:
     cmp eax, NODE_FOR; je .Lfss_d
     cmp eax, NODE_FOR_RANGE; je .Lfss_c
     cmp eax, NODE_FOR_EACH; je .Lfss_c
-    cmp eax, NODE_TRY; je .Lfss_ab
+    cmp eax, NODE_TRY; je .Lfss_try
     cmp eax, NODE_SWITCH; je .Lfss_sw
     jmp .Lfss_done
 .Lfss_blk:
@@ -1473,7 +1468,8 @@ cg_fn_scan_str_scope:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cg_fn_scan_str_scope
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call cg_fn_scan_str_scope
     jmp .Lfss_done
-.Lfss_ab:
+.Lfss_try:
+    mov qword ptr [rip + cg_has_frame], 1
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_fn_scan_str_scope
 .Lfss_b:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cg_fn_scan_str_scope
@@ -1968,7 +1964,7 @@ cg_emit_slice_bchk_reg:
     pop rbx
     ret
 
-# cg_node_has_call(rdi=node_idx) -> eax (1 if subtree contains any NODE_CALL or FLAG_PAR_LOOP)
+# cg_node_has_call(rdi=node_idx) -> eax (1 if the subtree can clobber caller registers)
 cg_node_has_call:
     cmp rdi, -1
     jne 1f
@@ -2046,9 +2042,9 @@ cg_node_has_call:
     xor eax, eax
     jmp .Lnhc_ret
 23: cmp eax, NODE_LET
-    je .Lnhc_a
+    je .Lnhc_binding
     cmp eax, NODE_ASSIGN
-    je .Lnhc_a
+    je .Lnhc_binding
     cmp eax, NODE_RETURN
     je .Lnhc_a
     cmp eax, NODE_EXPR_STMT
@@ -2073,6 +2069,13 @@ cg_node_has_call:
     je .Lnhc_a
     xor eax, eax
     jmp .Lnhc_ret
+.Lnhc_binding:
+    # Copying a borrowed container can call a helper for an identifier RHS.
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jb .Lnhc_yes
+    jmp .Lnhc_a
 .Lnhc_list_a:
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 .Lnhc_ll:

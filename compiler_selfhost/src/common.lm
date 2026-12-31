@@ -76,12 +76,12 @@ export function ST_H_FS_WRITE(): i64 { return 37; }
 export function ST_H_ARG_STR(): i64  { return 38; }
 export function ST_RO_TRAP(): i64    { return 39; }
 export function ST_RO_EMPTY(): i64   { return 40; }
-export function ST_NEED_EXTRA(): i64 { return 41; } // bit0=fs, bit1=argv, bit2=str
+export function ST_USED_HELPERS(): i64 { return 41; } // bit per HLP_* referenced by a call or branch
 export function ST_H_FS_RLINE(): i64 { return 42; }
 export function ST_H_NET_LSTN(): i64 { return 43; }
 export function ST_H_NET_SEND(): i64 { return 44; }
 export function ST_VSP(): i64        { return 45; }
-export function VS_BASE(): i64       { return 65240; } // 64 * 2 = 128 slots -> 65368
+export function VS_BASE(): i64       { return 65240; } // ARM64 operand pairs up to the end of ir[]
 
 // Table base indices inside ir: i64[65535]
 export function TOK_BASE(): i64    { return 64; }     // 6144 * 4 = 24576 -> 24640
@@ -91,7 +91,7 @@ export function STRUCT_BASE(): i64 { return 30016; }  // 64 * 4   = 256   -> 302
 export function FIELD_BASE(): i64  { return 30272; }  // 256 * 4  = 1024  -> 31296
 export function PAT_BASE(): i64    { return 31296; }  // 2048 * 4 = 8192  -> 39488
 export function LBL_BASE(): i64    { return 39488; }  // 2048 * 1 = 2048  -> 41536
-export function IR_BASE(): i64     { return 41536; }  // 7990 * 3 = 23970 -> 65506
+export function IR_BASE(): i64     { return 41536; }  // 7900 * 3 = 23700 -> 65236
 
 export function TOK_MAX(): i64     { return 6140; }
 export function FN_MAX(): i64      { return 380; }
@@ -101,6 +101,16 @@ export function FIELD_MAX(): i64   { return 250; }
 export function PAT_MAX(): i64     { return 2044; }
 export function LBL_MAX(): i64     { return 2044; }
 export function IR_MAX(): i64      { return 7900; }
+
+// Report once per input. A batch checker must still accept the next file.
+export function compilerLimit(ir: i64[], area: str) {
+    if (ir[ST_ERR_CNT()] == 0) {
+        ir[ST_ERR_CNT()] = 1;
+        print("error[E0501]: self-hosted compiler limit exceeded: ");
+        println(area);
+        println("  help: reduce the input size or use the full compiler");
+    }
+}
 
 // Patch kinds
 export function PAT_FN(): i64     { return 1; }
@@ -130,7 +140,7 @@ export function HLP_NET_SEND(): i64  { return 14; }
 // Linear IR opcodes
 export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<16)|nSlots
 export function OP_ENDFUNC(): i64    { return 2; }
-export function OP_PUSH_INT(): i64   { return 3; }   // a=val
+export function OP_PUSH_INT(): i64   { return 3; }   // a=val, b=1 for an adaptable source literal
 export function OP_PUSH_STR(): i64   { return 4; }   // a=roOff
 export function OP_LOAD(): i64       { return 5; }   // a=slot
 export function OP_STORE(): i64      { return 6; }   // a=slot
@@ -177,7 +187,7 @@ export function OP_FS_READ(): i64    { return 46; }  // pops bufLen, bufPtr, pat
 export function OP_FS_WRITE(): i64     { return 47; }  // a=0 0644, a=1 0755; pops wlen, bufLen, bufPtr, path -> pushes nwritten
 export function OP_TRAP(): i64         { return 48; }
 export function OP_FS_READ_LINE(): i64 { return 49; }  // reads 1 line from stdin -> pushes len
-export function OP_NET_LISTEN(): i64   { return 50; }  // pops port, ip -> pushes srv_fd
+export function OP_NET_LISTEN(): i64   { return 50; }  // a=argc, pops port and optional ip -> fd or error
 export function OP_NET_ACCEPT(): i64   { return 51; }  // pops srv_fd -> pushes cli_fd
 export function OP_NET_RECV_B(): i64   { return 52; }  // pops bufLen, bufPtr, fd -> pushes nread
 export function OP_NET_SEND_B(): i64   { return 53; }  // pops wlen, bufLen, bufPtr, fd -> pushes nwritten
@@ -190,7 +200,7 @@ export function emit8(ir: i64[], mem: u8[], b: i64) {
     if (n < CODE_MAX()) {
         mem[MEM_CODE() + n] = (b & 255) as u8;
         ir[ST_CODE_LEN()] = n + 1;
-    }
+    } else { compilerLimit(ir, "machine code"); }
 }
 
 export function emit16(ir: i64[], mem: u8[], v: i64) {
@@ -222,22 +232,32 @@ export function readCode32(mem: u8[], off: i64): i64 {
     return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
 }
 
+export function usesHelper(ir: i64[], id: i64): bool {
+    return (ir[ST_USED_HELPERS()] & (1 << id)) != 0;
+}
+
 export function addPatch(ir: i64[], codeOff: i64, kind: i64, target: i64, extra: i64) {
     const idx = ir[ST_PATCH_CNT()];
     if (idx < PAT_MAX()) {
+        if (kind == PAT_HELPER()) {
+            ir[ST_USED_HELPERS()] = ir[ST_USED_HELPERS()] | (1 << target);
+        }
         const b = PAT_BASE() + idx * 4;
         ir[b + 0] = codeOff;
         ir[b + 1] = kind;
         ir[b + 2] = target;
         ir[b + 3] = extra;
         ir[ST_PATCH_CNT()] = idx + 1;
-    }
+    } else { compilerLimit(ir, "patches"); }
 }
 
 export function addRodataStr(ir: i64[], mem: u8[], s: str): i64 {
     const off = ir[ST_RO_LEN()];
     const sl = s.len() as i64;
-    if (off + sl + 1 >= RO_MAX()) { return 0; }
+    if (off + sl + 1 > RO_MAX()) {
+        compilerLimit(ir, "string data");
+        return 0;
+    }
     for (let i: i64 = 0; i < sl; i = i + 1) {
         mem[MEM_RO() + off + i] = s[i];
     }
@@ -304,14 +324,14 @@ export function emitIR(ir: i64[], op: i64, a: i64, b: i64) {
         ir[p + 1] = a;
         ir[p + 2] = b;
         ir[ST_IR_CNT()] = n + 1;
-    }
+    } else { compilerLimit(ir, "instructions"); }
 }
 
 export function newLabel(ir: i64[]): i64 {
     const id = ir[ST_LBL_CNT()];
     if (id < LBL_MAX()) {
         ir[ST_LBL_CNT()] = id + 1;
-    }
+    } else { compilerLimit(ir, "labels"); }
     return id;
 }
 

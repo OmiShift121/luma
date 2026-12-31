@@ -18,6 +18,7 @@ Every Luma compiler error prints:
 | `E0202` | Scope | Duplicate variable or function name in same scope, or an imported name that clashes in the importing file | Rename binding or remove duplicate; `import { f as g }` |
 | `E0203` | Control Flow | `break` or `continue` used outside a loop | Move inside a `for`/`while` loop or use `return` |
 | `E0204` | Handle lifetime | A sync operation reuses a freed handle or immutable alias | Release the handle once, after its last use |
+| `E0205` | Vector borrow | A mutable vector argument overlaps a slice of the same binding | Finish the mutation before passing the slice, or use another buffer |
 | `E0301` | Resolution | Undeclared variable | Declare with `const` or `let` before use |
 | `E0302` | Resolution | Undeclared function | Define `function <name>(...)` or fix typo |
 | `E0303` | Call | Wrong number of arguments to function | Match parameter count of target function |

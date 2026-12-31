@@ -469,7 +469,12 @@ a64_scan_node:
 .Lasn_la_slice:
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
-    cmp eax, TY_SLICE_BASE; jb .Lasn_a
+    cmp eax, TY_SB; jb .Lasn_a
+    cmp eax, TY_SLICE_BASE; jae 1f
+    # Assigning through a borrowed parameter can call free/clone.
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+    jmp .Lasn_a
+1:
     cmp eax, TY_ARRAY_BASE; jae .Lasn_a
     inc edi; mov esi, r13d; call a64_add_weight # slice len var (sym + 1)!
 .Lasn_a:
@@ -682,6 +687,8 @@ a64_scan_node:
     jmp .Lasn_ret
 
 .Lasn_try:
+    # A leaf can unwrap a Result parameter without local spills.
+    mov qword ptr [rip + a64_has_frame], 1
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, -1
     je 1f
@@ -896,6 +903,7 @@ a64_analyze_fn:
     mov qword ptr [rip + a64_div2_num], -1
     mov qword ptr [rip + a64_div2_den], -1
     mov qword ptr [rip + a64_fn_is_leaf], 1
+    mov qword ptr [rip + a64_has_frame], 0
     mov qword ptr [rip + a64_fn_has_ext], 0
     mov qword ptr [rip + a64_used_int_mask], 0
     mov qword ptr [rip + a64_used_fp_mask], 0
@@ -911,6 +919,13 @@ a64_analyze_fn:
 .Laaf_ext:
     mov qword ptr [rip + a64_fn_has_ext], 1
 .Laaf_chk_drop:
+    # A generated clone on return also needs a saved link register.
+    movzx eax, byte ptr [r12 + FN_OFF_RET_TYPE]
+    sub eax, TY_SB
+    cmp eax, TY_SLICE_BASE - TY_SB
+    jae 1f
+    mov qword ptr [rip + a64_fn_is_leaf], 0
+1:
     # Detect owned Vec/SB/Map/Set locals requiring drop in epilogue
     xor ebx, ebx
 .Laaf_dloop:
@@ -1274,7 +1289,9 @@ a64_analyze_fn:
     and r9d, -16
     mov qword ptr [rip + a64_frame_sz], r9
 
-    # Zero-frame leaf if leaf && frame_sz == 0 && save_bytes == 0
+    # Only leaves without handlers, locals or saved registers can omit x29.
+    cmp qword ptr [rip + a64_has_frame], 0
+    jne 9f
     mov qword ptr [rip + a64_has_frame], 1
     cmp qword ptr [rip + a64_fn_is_leaf], 0
     je 9f

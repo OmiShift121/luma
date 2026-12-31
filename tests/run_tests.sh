@@ -120,6 +120,35 @@ else
     fail "x86-64 ASCII range checks"
 fi
 
+RC=0
+ERR_BORROW="$("$LUMA" check "$ROOT/tests/diagnostics/vec_borrow_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0205]:' <<< "$ERR_BORROW")" -eq 4 ] &&
+        grep -Fq "defined at: $ROOT/tests/diagnostics/vec_borrow_fail.lm:11:22" <<< "$ERR_BORROW"; then
+    ok "A mutable Vec and a slice of the same binding cannot overlap in a call"
+else
+    fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
+fi
+
+if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
+    ok "Nested catches discard pending operands and handle more than 64 error sites"
+else
+    fail "Catch stack or error branch targets"
+fi
+
+if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
+    ok "Standard library hashes, HMAC and byte counts"
+else
+    fail "Standard library extensions"
+fi
+
+if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&
+   ld -nostdlib -static -z noexecstack -o "$TMP/rand_initial" "$TMP/rand_initial.o" &&
+   "$TMP/rand_initial"; then
+    ok "Auto-seeded x86-64 random reductions preserve their initial accumulator"
+else
+    fail "Auto-seeded x86-64 random reduction"
+fi
+
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
     ok "Benchmark measurements survive missing process memory statistics"
 else
@@ -2499,16 +2528,24 @@ fi
 "$LUMA" build --target macos-arm64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_mac_x64" >/dev/null
 "$LUMA" build --target windows-x86_64 "$TMP/readline_rt.lm" -o "$TMP/readline_win.exe" >/dev/null
-python3 - "$TMP/readline_mac_a64" <<'PYEOF' || RL_OK=0
+if [ "$RL_OK" -eq 1 ]; then
+    ok "Linux fs.readLine() handles CRLF, long lines and EOF; macOS and Windows builds succeeded"
+else
+    fail "Linux fs.readLine() mismatch: x64=[$RL_X64] arm64=[${RL_A64:-not run}]"
+fi
+
+if python3 - "$TMP/readline_mac_a64" <<'PYEOF'
 # Both Darwin read error (carry set) and EOF (zero bytes) must
 # reach the same pending-line check, even when cross-compiling.
 from pathlib import Path
 import struct, sys
 
 data = Path(sys.argv[1]).read_bytes()
-sig_nc = struct.pack("<II", 0xd2803190, 0xd4001001)  # read_nocancel, svc #0x80
-sig_rd = struct.pack("<II", 0xd2800070, 0xd4001001)  # read, svc #0x80
-read = data.index(sig_nc) if sig_nc in data else data.index(sig_rd)
+# XNU read (3) and read_nocancel (396) have the same carry/EOF contract.
+calls = {struct.pack("<II", 0xd2800010 | (n << 5), 0xd4001001) for n in (3, 396)}
+matches = [i for i in range(0, len(data) - 7, 4) if data[i:i + 8] in calls]
+assert len(matches) == 1, f"expected one Darwin ARM64 stdin read, found {matches}"
+read = matches[0]
 def target(offset, condition):
     word, = struct.unpack_from("<I", data, offset)
     assert word & 0xff00001f == 0x54000000 | condition
@@ -2516,13 +2553,15 @@ def target(offset, condition):
     return offset + 4 * ((imm ^ 0x40000) - 0x40000)
 
 error = target(read + 8, 2)   # b.hs
+assert struct.unpack_from("<I", data, read + 12)[0] == 0xf100041f  # cmp x0, #1
 eof = target(read + 16, 1)    # b.ne
-assert error == eof and eof > read, (read, error, eof)
+assert error == eof and read + 16 < eof < len(data), (read, error, eof)
+assert struct.unpack_from("<I", data, eof)[0] & 0xff00001f == 0xb5000014  # cbnz x20, finish
 PYEOF
-if [ "$RL_OK" -eq 1 ]; then
-    ok "fs.readLine() strips CRLF/LF and returns null at EOF on x86_64, qemu-aarch64, macOS, and Windows"
+then
+    ok "macOS ARM64 fs.readLine() branches to the pending-line check on error and EOF"
 else
-    fail "fs.readLine() mismatch: x64=[$RL_X64]"
+    fail "macOS ARM64 fs.readLine() error/EOF code generation"
 fi
 
 cat > "$TMP/vec_oob.lm" <<'EOF'
@@ -3552,10 +3591,34 @@ for fname, chk in [
 ]:
     assert chk(open(os.path.join(dist, fname), "rb").read()), f"host binary check failed: {fname}"
 PY
-if [ "$SH_OK" -eq 1 ]; then
+if [ "$SH_OK" -eq 1 ] && python3 -B tests/cli/selfhost_test.py --luma "$LUMA" --dist "$TMP/dist" &&
+        python3 -B tests/cli/selfhost_arm64.py "$TMP/dist"; then
     ok "The self-hosted compiler builds for 12 platforms and reproduces itself on Linux"
 else
     fail "self-hosted compiler 12-platform dist/bootstrap verification failed"
+fi
+
+BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+for suite in selfhost_builtins selfhost_limits; do
+    if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
+        ok "Bootstrap compiler: $suite"
+    else
+        fail "Bootstrap compiler: $suite"
+    fi
+done
+SH_SLICE_ARGS=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$BOOTSTRAP"; then
+        ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
+    else
+        fail "Bootstrap ARM64 listener creation or error handling"
+    fi
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Array lengths and forwarded slice arguments agree across compilers"
+else
+    fail "Bootstrap slice parameters and array lengths"
 fi
 
 # Verify print (no newline) + all string escapes + full example suite + Windows PE32+ static IAT/BSS integrity
@@ -3632,10 +3695,11 @@ fi
 
 # v0.9 Concurrency ("sync": OS threads, Atomics, futex Mutex, bounded MPMC Channel)
 SYNC_OK=1
+SYNC_OUT="build failed"
+SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
 "$LUMA" build --release tests/sync/sync_conc.lm -o "$TMP/sync_conc" >/dev/null 2>&1 || SYNC_OK=0
 if [ "$SYNC_OK" -eq 1 ]; then
-    SYNC_OUT="$("$TMP/sync_conc" 2>&1)" || SYNC_OK=0
-    SYNC_EXP="$(printf 'atomic=80000,ret=80000\ncas=20000\nmutex=40000\nchan=125500,closed_send=false')"
+    SYNC_OUT="$(timeout -k 2s 30s "$TMP/sync_conc" 2>&1 | head -c 1024)" || SYNC_OK=0
     [ "$SYNC_OUT" = "$SYNC_EXP" ] || SYNC_OK=0
 fi
 # Freestanding linux-kernel must reject "sync" with E0501
@@ -3689,9 +3753,10 @@ fi
 # v0.10 Linux ARM64 "sync" concurrency & epoll parity (verified under qemu-aarch64)
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     A64_SYNC_OK=1
+    A64_SYNC_OUT="build failed"
     "$LUMA" build --release --target linux-arm64 tests/sync/sync_conc.lm -o "$TMP/sync_a64" >/dev/null 2>&1 || A64_SYNC_OK=0
     if [ "$A64_SYNC_OK" -eq 1 ]; then
-        A64_SYNC_OUT="$(qemu-aarch64 "$TMP/sync_a64" 2>&1)" || A64_SYNC_OK=0
+        A64_SYNC_OUT="$(timeout -k 2s 30s qemu-aarch64 "$TMP/sync_a64" 2>&1 | head -c 1024)" || A64_SYNC_OK=0
         [ "$A64_SYNC_OUT" = "$SYNC_EXP" ] || A64_SYNC_OK=0
     fi
     if [ "$A64_SYNC_OK" -eq 1 ]; then
