@@ -4825,9 +4825,9 @@ a64_emit_try:
     push r13
     push r14
     push r15
-    sub rsp, 312
+    sub rsp, 40
     # [rsp+0]=prev a64_try_frame, [rsp+8]=err_var, [rsp+16]=err_ty,
-    # [rsp+24]=patch_cnt, [rsp+32..287]=u32 patch_offs[64], [rsp+288]=end_b_off
+    # [rsp+24]=pending catch branch head (zero ends the chain), [rsp+32]=end_b_off
     mov r12, rdi
     mov rax, qword ptr [rip + a64_try_frame]
     mov qword ptr [rsp + 0], rax
@@ -4845,26 +4845,47 @@ a64_emit_try:
     mov qword ptr [rip + a64_try_frame], rax
 
     call a64_emit_b_ph                      # b try_end
-    mov qword ptr [rsp + 288], rax
+    mov qword ptr [rsp + 32], rax
 
-    # Patch all `?` error jumps to catch handler
+    # Each pending branch word holds the previous byte offset. Restore B
+    # before patching imm26, since a64_patch_b26 preserves the opcode.
     mov r13, qword ptr [rip + g_code_len]
-    xor ebx, ebx
-1:  cmp rbx, qword ptr [rsp + 24]
-    jae 2f
-    mov edi, dword ptr [rsp + 32 + rbx * 4]
+    mov r14, qword ptr [rip + g_code_buf]
+    mov ebx, dword ptr [rsp + 24]
+1:  test ebx, ebx
+    jz 2f
+    mov edi, ebx
+    mov ebx, dword ptr [r14 + rdi]
+    mov dword ptr [r14 + rdi], 0x14000000
     mov rsi, r13
     call a64_patch_b26
-    inc rbx
     jmp 1b
-2:  mov rdi, qword ptr [r12 + NODE_OFF_B]
+2:  # Discard partial expressions, retaining saved registers, locals and
+    # the 32-byte marks of loops enclosing this handler.
+    mov rsi, qword ptr [rip + a64_str_active]
+    shl rsi, 5
+    add rsi, qword ptr [rip + a64_save_bytes]
+    add rsi, qword ptr [rip + a64_frame_sz]
+    cmp rsi, 4095
+    ja .Latry_large
+    mov edi, esi
+    shl edi, 10
+    or edi, 0xD10003BF                      # sub sp, x29, #bytes
+    call a64_emit32
+    jmp .Latry_catch
+.Latry_large:
+    mov edi, 9
+    call a64_mov_imm64
+    mov edi, 0xCB2963BF; call a64_emit32    # sub sp, x29, x9, uxtx
+.Latry_catch:
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
     call a64_emit_block
 
-    mov edi, dword ptr [rsp + 288]
+    mov edi, dword ptr [rsp + 32]
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b26
 
-    add rsp, 312
+    add rsp, 40
     pop r15
     pop r14
     pop r13
@@ -5615,12 +5636,10 @@ a64_emit_expr:
     pop rdi
     call a64_emit_agg_copy
 .Lae_to_jmp:
-    call a64_emit_b_ph                      # b catch_handler
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae .Lae_to_ok
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
+    mov eax, dword ptr [rip + g_code_len]
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call a64_emit32
 
 .Lae_to_ok:
     mov edi, r13d

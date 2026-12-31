@@ -44,7 +44,7 @@ cg_cnt_depths:       .space 1024
 # Current function register allocation & frame state
 cg_var_loc:          .space CG_MAX_VARS * 4  # i32: >=0 reg_id (0..8), <0 [rbp + off]
 cg_used_callee_mask: .quad 0        # bits 0..4 => rbx(4), r12(5), r13(6), r14(7), r15(8)
-cg_has_frame:        .quad 0        # 1 if any variable spilled to [rbp - off]
+cg_has_frame:        .quad 0        # fixed frame for spills or catch handlers
 cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<T>/StringBuilder
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
@@ -10179,15 +10179,14 @@ cg_emit_try:
     push r13
     push r14
     push r15
-    sub rsp, 312
+    sub rsp, 56
     # Frame at rsp:
     #   [rsp+0]  = prev cg_try_frame
     #   [rsp+8]  = err_var_id (-1 if _)
     #   [rsp+16] = err_ty
-    #   [rsp+24] = patch_cnt (0..64)
-    #   [rsp+32..287] = u32 patch_offs[64]
-    #   [rsp+288] = saved cg_fact_n
-    #   [rsp+296] = end_jmp_off
+    #   [rsp+24] = head of pending catch rel32 offsets (zero ends the chain)
+    #   [rsp+32] = saved cg_fact_n
+    #   [rsp+40] = end_jmp_off
     mov r12, rdi
     mov rax, qword ptr [rip + cg_try_frame]
     mov qword ptr [rsp + 0], rax
@@ -10197,7 +10196,7 @@ cg_emit_try:
     mov qword ptr [rsp + 16], rax
     mov qword ptr [rsp + 24], 0
     mov rax, qword ptr [rip + cg_fact_n]
-    mov qword ptr [rsp + 288], rax
+    mov qword ptr [rsp + 32], rax
     mov qword ptr [rip + cg_try_frame], rsp
 
     call cg_bchk_clear
@@ -10212,24 +10211,21 @@ cg_emit_try:
     # jmp try_end (E9 <rel32>)
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [rsp + 296], rax
+    mov qword ptr [rsp + 40], rax
     xor edi, edi; call emit_u32
 
-    # Patch all `?` jump offsets to catch start
-    mov r13, qword ptr [rip + g_code_len]
-    mov r14, qword ptr [rip + g_code_buf]
-    xor rbx, rbx
-1:  cmp rbx, qword ptr [rsp + 24]
-    jae 2f
-    mov edx, dword ptr [rsp + 32 + rbx * 4]
-    mov rax, r13
-    sub rax, rdx
-    sub rax, 4
-    mov dword ptr [r14 + rdx], eax
-    inc rbx
-    jmp 1b
+    mov edi, dword ptr [rsp + 24]
+    test edi, edi
+    jz 2f
+    call cg_patch_guard
 2:
-    mov rdi, qword ptr [rsp + 288]
+    # A failing `?` can skip pops for earlier operands. All loop string
+    # marks live in the fixed frame, along with the bound error payload.
+    mov edi, 4                              # lea rsp, [rbp - frame_bytes]
+    mov esi, dword ptr [rip + cg_frame_bytes]
+    neg esi
+    call cg_emit_lea_rbp
+    mov rdi, qword ptr [rsp + 32]
     call cg_fact_undo
     call cg_bchk_clear
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -10238,14 +10234,14 @@ cg_emit_try:
 
     # Patch try_end jmp
     mov rax, qword ptr [rip + g_code_len]
-    mov rdx, qword ptr [rsp + 296]
+    mov rdx, qword ptr [rsp + 40]
     sub rax, rdx
     sub rax, 4
     mov rcx, qword ptr [rip + g_code_buf]
     mov dword ptr [rcx + rdx], eax
 
     # Undo/kill facts for variables assigned in try or catch
-    mov rdi, qword ptr [rsp + 288]
+    mov rdi, qword ptr [rsp + 32]
     call cg_fact_undo
     mov rax, qword ptr [rip + cg_js_top]
     push rax
@@ -10265,7 +10261,7 @@ cg_emit_try:
     inc rbx
     jmp 3b
 4:  call cg_bchk_clear
-    add rsp, 312
+    add rsp, 56
     pop r15
     pop r14
     pop r13
@@ -10753,7 +10749,7 @@ cg_fn_scan_str_scope:
     cmp eax, NODE_FOR; je .Lfss_d
     cmp eax, NODE_FOR_RANGE; je .Lfss_c
     cmp eax, NODE_FOR_EACH; je .Lfss_c
-    cmp eax, NODE_TRY; je .Lfss_ab
+    cmp eax, NODE_TRY; je .Lfss_try
     cmp eax, NODE_SWITCH; je .Lfss_sw
     jmp .Lfss_done
 .Lfss_blk:
@@ -10767,7 +10763,9 @@ cg_fn_scan_str_scope:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cg_fn_scan_str_scope
     mov rdi, qword ptr [r12 + NODE_OFF_C]; call cg_fn_scan_str_scope
     jmp .Lfss_done
-.Lfss_ab:
+.Lfss_try:
+    # Even a leaf unwrapping a Result parameter needs a stable catch base.
+    mov qword ptr [rip + cg_has_frame], 1
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_fn_scan_str_scope
 .Lfss_b:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cg_fn_scan_str_scope
@@ -16236,9 +16234,12 @@ cg_emit_fn:
     imul eax, dword ptr [rip + cg_str_mark_slots], 24
     add r9d, eax
 1:
-    # Emit stack frame only if spill_bytes (r9d) > 0
+    # A catch can need rbp even with no spills.
     test r9d, r9d
+    jnz .Lcf_need_frame
+    cmp qword ptr [rip + cg_has_frame], 0
     jz .Lcf_no_frame
+.Lcf_need_frame:
     mov qword ptr [rip + cg_has_frame], 1
     # push rbp (55); mov rbp, rsp (48 89 E5)
     push r9
@@ -22149,15 +22150,12 @@ cg_emit_expr:
     mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
     pop rdi; call cg_emit_rep_movsq
 .Lce_to_jmp:
-    # jmp catch_handler (E9 <rel32>)
+    # Keep the previous link in E9's rel32 until the handler is emitted.
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae 4f
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
-4:  xor edi, edi; call emit_u32
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call emit_u32
 
 .Lce_to_ok:
     # Patch je -> .ok (rax still holds res_ptr)

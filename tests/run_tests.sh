@@ -235,6 +235,12 @@ else
     fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
 fi
 
+if python3 -B "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
+    ok "Nested catch handlers discard unfinished expressions on a bounded stack"
+else
+    fail "Stack growth during caught error propagation"
+fi
+
 # 11d. Output must be identical with default multi-core and --single-core
 for SRC in "$ROOT"/tests/run/*.lm; do
     NAME="$(basename "$SRC" .lm)"
