@@ -727,7 +727,7 @@ r32_emit_strings:
     RV32_SB R32_A1, R32_SP, 32                    # appendByte(u8)
     RV32_ADDI R32_A1, R32_SP, 32
     RV32_SW R32_A1, R32_SP, 8
-    RV32_B 0, R32_ZERO, R32_ZERO, 16
+    RV32_B 0, R32_ZERO, R32_ZERO, 20
     RV32_ADDI R32_A0, R32_A1, 0
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper
     RV32_ADDI R32_A2, R32_A0, 0

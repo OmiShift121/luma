@@ -14,7 +14,7 @@ import {
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
     OP_SB_APP_BYTE, OP_SB_TO_STR,
-    emit32, patchCode32, readCode32, addPatch, alignUp
+    emit32, patchCode32, readCode32, addPatch, alignUp, usesHelper
 } from "../../common/defs.lm";
 
 export function oMovImm(ir: i64[], mem: u8[], rd: i64, val: i64) {
@@ -27,10 +27,12 @@ export function oMovImm(ir: i64[], mem: u8[], rd: i64, val: i64) {
         emit32(ir, mem, 0x92800000 | ((inv & 65535) << 5) | rd);
         return;
     }
+    const upper = val >> 16;
+    const high = upper >> 16;
     const w0 = val & 65535;
-    const w1 = (val >> 16) & 65535;
-    const w2 = (val >> 32) & 65535;
-    const w3 = (val >> 48) & 65535;
+    const w1 = upper & 65535;
+    const w2 = high & 65535;
+    const w3 = (high >> 16) & 65535;
     emit32(ir, mem, 0xD2800000 | (w0 << 5) | rd);
     if (w1 != 0) { emit32(ir, mem, 0xF2A00000 | (w1 << 5) | rd); }
     if (w2 != 0) { emit32(ir, mem, 0xF2C00000 | (w2 << 5) | rd); }
@@ -616,9 +618,13 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
 }
 
 export function a64EmitExtHelpers(ir: i64[], mem: u8[], tgt: i64) {
-    emitMemzeroHelper(ir, mem);
-    emitReadfileHelper(ir, mem, tgt);
-    emitVecHelpers(ir, mem, tgt);
+    if (usesHelper(ir, HLP_MEMZERO())) { emitMemzeroHelper(ir, mem); }
+    if (usesHelper(ir, HLP_READFILE())) { emitReadfileHelper(ir, mem, tgt); }
+    if (usesHelper(ir, HLP_VEC_NEW()) || usesHelper(ir, HLP_VEC_GROW()) ||
+        usesHelper(ir, HLP_VEC_FREE()) || usesHelper(ir, HLP_VEC_Z()) ||
+        usesHelper(ir, HLP_OS_EXEC())) {
+        emitVecHelpers(ir, mem, tgt);
+    }
 }
 
 // --- Extension IR Opcodes (MEMZERO, READFILE, PANIC, TRY_UNWRAP, VEC_*, F64_*) ---

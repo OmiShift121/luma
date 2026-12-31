@@ -2,7 +2,7 @@
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
-    isTargetWin,
+    isTargetWin, compilerLimit,
     MEM_CODE, MEM_RO,
     ST_CODE_LEN, ST_RO_LEN, ST_OUT_LEN, ST_TARGET, ST_COPY_DST,
     outPut16, outPut32, outPut32BE, outPut64, outPutStr, alignUp
@@ -27,6 +27,7 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 176;                                                     // 64B ehdr + 2*56B phdrs
     const total = hdr + cl + rl;
+    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 62;     // EM_X86_64
@@ -78,6 +79,7 @@ function emitELF32(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 116;                                                     // 52B ehdr + 2*32B phdrs
     const total = hdr + cl + rl;
+    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 3;      // EM_386
@@ -212,6 +214,7 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
     const leSize = 16 + csLen;
     const leVmSz = alignUp(leSize, pageSz);
     const totalFile = textSize + leSize;
+    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "Mach-O output"); return; }
     zeroOut(out, totalFile);
 
     // mach_header_64 (32 bytes at 0x00)
@@ -369,6 +372,7 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     const idataRva = 4096 + alignUp(textVSize, 4096);
     const idataRawOff = 512 + textRaw;
     const totalFile = idataRawOff + 512;
+    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "PE output"); return; }
     zeroOut(out, totalFile);
 
     // DOS + PE signature
@@ -471,7 +475,8 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     outPutStr(out, id + 0xF2,  "CreateFileA");     // +0xF0 (14B -> 0xFE -> 0x100)
     outPutStr(out, id + 0x102, "ReadFile");        // +0x100 (11B -> 0x10B -> 0x110)
     outPutStr(out, id + 0x112, "CloseHandle");     // +0x110 (14B -> 0x11E -> 0x120)
-    outPutStr(out, id + 0x122, "GetCommandLineA"); // +0x120 (18B -> 0x132 -> 0x134)
+    if (tgt == TGT_WIN_X64()) { outPutStr(out, id + 0x122, "GetLastError"); }
+    else { outPutStr(out, id + 0x122, "GetCommandLineA"); }
 
     let ts: i64 = 4;
     if (is64) { ts = 8; }
@@ -498,6 +503,7 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
 
 // --- 512-byte Flat MBR Boot Sector ---
 function emitMBR(ir: i64[], mem: u8[], out: u8[]) {
+    if (ir[ST_CODE_LEN()] + ir[ST_RO_LEN()] > 510) { compilerLimit(ir, "boot sector"); return; }
     zeroOut(out, 512);
     ir[ST_COPY_DST()] = 0;
     copyCodeAndRo(ir, mem, out);

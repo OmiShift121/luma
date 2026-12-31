@@ -2,11 +2,11 @@ import * as fs from "fs";
 import { runDriverWithArenas } from "./entry/driver.lm";
 
 export function hostDefaultTarget(): i64 {
-    return 6;
+    return 0;
 }
 
 export function hostTargetName(): str {
-    return "macos-arm64";
+    return "linux-x86_64";
 }
 
 export function hostReadLine(): str {

@@ -3,20 +3,17 @@ import {
     TGT_WIN_A32, MEM_CODE,
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
-    ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
-    ST_RO_TRAP, ST_RO_EMPTY,
+    ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_RO_TRAP,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
-    HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
-    OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_FS_READ, OP_FS_WRITE, OP_TRAP,
+    OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_TRAP,
     emit16, addPatch, addRodataStr, alignUp, getHelperOff
 } from "../../common/defs.lm";
 
@@ -152,7 +149,6 @@ function emitWA32Helpers(ir: i64[], mem: u8[]) {
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
     ir[ST_RO_TRAP()]  = addRodataStr(ir, mem, "luma runtime error: bounds/div0 trap\n");
-    ir[ST_RO_EMPTY()] = addRodataStr(ir, mem, "");
 
     // HLP_EXIT(r0 = code)
     ir[ST_H_EXIT()] = ir[ST_CODE_LEN()];
@@ -267,14 +263,6 @@ function emitWA32Helpers(ir: i64[], mem: u8[]) {
     t2WinWriteBuf(ir, mem);
     t2Emit(ir, mem, 0xF10D, 0x0D20);                                          // add.w sp, sp, #32
     t2Emit(ir, mem, 0xE8BD, 0x80F0);                                          // pop.w {r4..r7, pc}
-
-    // HLP_ARG_STR / HLP_FS_READ / HLP_FS_WRITE stubs (safe fallback)
-    ir[ST_H_ARG_STR()] = ir[ST_CODE_LEN()];
-    t2MovRo(ir, mem, 0, ir[ST_RO_EMPTY()]); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
-    ir[ST_H_FS_READ()] = ir[ST_CODE_LEN()];
-    t2MovImm32(ir, mem, 0, -1); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
-    ir[ST_H_FS_WRITE()] = ir[ST_CODE_LEN()];
-    t2MovImm32(ir, mem, 0, -1); emit16(ir, mem, 0x4770); emit16(ir, mem, 0xBF00);
 }
 
 export function codegenWA32(ir: i64[], mem: u8[]) {
@@ -456,16 +444,6 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
             t2PushR0(ir, mem);
         } else if (op == OP_OS_EXIT()) {
             t2PopReg(ir, mem, 0); t2BHelper(ir, mem, HLP_EXIT());
-        } else if (op == OP_OS_ARGC()) {
-            t2Emit(ir, mem, 0xF04F, 0x0001); t2PushR0(ir, mem);
-        } else if (op == OP_OS_ARG_STR()) {
-            t2PopReg(ir, mem, 0); t2BlHelper(ir, mem, HLP_ARG_STR()); t2PushR0(ir, mem);
-        } else if (op == OP_FS_READ()) {
-            t2PopReg(ir, mem, 2); t2PopReg(ir, mem, 1); t2PopReg(ir, mem, 0);
-            t2BlHelper(ir, mem, HLP_FS_READ()); t2PushR0(ir, mem);
-        } else if (op == OP_FS_WRITE()) {
-            t2PopReg(ir, mem, 2); t2Emit(ir, mem, 0xF10D, 0x0D04); t2PopReg(ir, mem, 1); t2PopReg(ir, mem, 0);
-            t2BlHelper(ir, mem, HLP_FS_WRITE()); t2PushR0(ir, mem);
         } else if (op == OP_TRAP()) {
             t2BHelper(ir, mem, HLP_TRAP());
         }

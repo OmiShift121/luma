@@ -23,7 +23,11 @@ VER_PATCH    := $(word 3,$(VER_PARTS))
 LUMA_EDITION := $(shell if [ "$(VER_MAJOR)" -eq 0 ] && [ "$(VER_MINOR)" -lt 11 ]; then echo 2026; else echo 2027; fi)
 LUMA_COMMIT      := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 LUMA_COMMIT_FULL := $(shell git rev-parse HEAD 2>/dev/null)
+ifeq ($(HOST_OS),Darwin)
+LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -r $(SOURCE_DATE_EPOCH)) +%F)
+else
 LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -d @$(SOURCE_DATE_EPOCH)) +%F)
+endif
 
 ASM_COMMON_SRCS := \
 	compiler/entry/main.s \

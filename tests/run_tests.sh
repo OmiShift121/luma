@@ -2799,7 +2799,7 @@ def fmt(*args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
     return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=5, **kwargs)
 
-limit = 2 * 1024 * 1024
+limit = 8 * 1024 * 1024
 source = b"//" + b"x" * (limit - 3)
 ok = fmt("--stdin", input=source)
 assert ok.returncode == 0 and ok.stdout == source + b"\n"
@@ -2811,7 +2811,7 @@ path = Path(sys.argv[2]) / "fmt_expand.lm"
 path.write_bytes(source)
 file_ok = fmt(path, "--stdout")
 assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
-for data in (source, b"function main(){\n" + b"//a\n" * 270000 + b"}\n"):
+for data in (source, b"function main(){\n" + b"//a\n" * 1050000 + b"}\n"):
     path.write_bytes(data)
     rejected = fmt(path)
     assert rejected.returncode == 1 and b"too large" in rejected.stderr
@@ -2821,7 +2821,7 @@ assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
 assert fmt("--check", path).returncode == 0
 subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
 assert fmt(path.parent, "--check").returncode == 1
-original = b"{\n" * 1300
+original = b"{\n" * 2600
 path.write_bytes(original)
 expanded = fmt(path)
 assert expanded.returncode == 1 and b"too large" in expanded.stderr

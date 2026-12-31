@@ -389,7 +389,7 @@
 .equ FLAG_PAR_ACCEPT,       16384 # NODE_WHILE flag: pure infinite net.tcpAccept server loop
 .equ FLAG_FN_SRET,          32768 # FnSym flag: returns aggregate via hidden first pointer param
 .equ FLAG_EXPORT_C,         65536 # FnSym flag: export "C" function (System V xmm float params/return)
-.equ FLAG_FN_ASYNC,         131072 # FnSym flag: async function (returns Future<T>)
+.equ FLAG_FN_ASYNC,         2097152 # FnSym flag: async function (returns Future<T>)
 .equ FLAG_FN_STR_INDEX,     262144 # string subscript or loop length read
 .equ FLAG_TEST,             131072 # FnSym/NODE_FN flag: @test unit test function
 .equ FLAG_GENERIC,          524288 # NODE_FN flag: generic function template (monomorphized on call)

@@ -76,7 +76,8 @@ export function ST_H_FS_WRITE(): i64 { return 37; }
 export function ST_H_ARG_STR(): i64  { return 38; }
 export function ST_RO_TRAP(): i64    { return 39; }
 export function ST_RO_EMPTY(): i64   { return 40; }
-export function ST_NEED_EXTRA(): i64 { return 41; } // bit0=fs, bit1=argv, bit2=str
+export function ST_USED_HELPERS(): i64 { return 41; } // bit per HLP_* referenced by a call or branch
+export function ST_NEED_EXTRA(): i64 { return 41; }
 export function ST_H_FS_RLINE(): i64 { return 42; }
 export function ST_H_NET_LSTN(): i64 { return 43; }
 export function ST_H_NET_SEND(): i64 { return 44; }
@@ -116,7 +117,7 @@ export function initArenaLayout(ir: i64[], isLarge: i64) {
         ir[73] = 2601024;  // HS_BASE (512 VS slots)
         ir[74] = 250000;   // TOK_MAX
         ir[75] = 2048;     // FN_MAX
-        ir[76] = 4096;     // SYM_MAX
+        ir[76] = 4092;     // SYM_MAX (4 spare slots before STRUCT_BASE)
         ir[77] = 256;      // STRUCT_MAX
         ir[78] = 1024;     // FIELD_MAX
         ir[79] = 100000;   // PAT_MAX
@@ -166,6 +167,20 @@ export function FIELD_MAX(ir: i64[]): i64  { return ir[78]; }
 export function PAT_MAX(ir: i64[]): i64    { return ir[79]; }
 export function LBL_MAX(ir: i64[]): i64    { return ir[80]; }
 export function IR_MAX(ir: i64[]): i64     { return ir[81]; }
+
+// Report once per input. A batch checker must still accept the next file.
+export function compilerLimit(ir: i64[], area: str) {
+    if (ir[ST_ERR_CNT()] == 0) {
+        ir[ST_ERR_CNT()] = 1;
+        print("error[E0501]: self-hosted compiler limit exceeded: ");
+        println(area);
+        println("  help: reduce the input size or use the full compiler");
+    }
+}
+
+export function usesHelper(ir: i64[], id: i64): bool {
+    return (ir[ST_USED_HELPERS()] & (1 << id)) != 0;
+}
 
 // Patch kinds
 export function PAT_FN(): i64     { return 1; }
@@ -291,7 +306,7 @@ export function emit8(ir: i64[], mem: u8[], b: i64) {
     if (n < CODE_MAX(ir)) {
         mem[MEM_CODE() + n] = (b & 255) as u8;
         ir[ST_CODE_LEN()] = n + 1;
-    }
+    } else { compilerLimit(ir, "machine code"); }
 }
 
 export function emit16(ir: i64[], mem: u8[], v: i64) {
@@ -326,19 +341,25 @@ export function readCode32(mem: u8[], off: i64): i64 {
 export function addPatch(ir: i64[], codeOff: i64, kind: i64, target: i64, extra: i64) {
     const idx = ir[ST_PATCH_CNT()];
     if (idx < PAT_MAX(ir)) {
+        if (kind == PAT_HELPER()) {
+            ir[ST_USED_HELPERS()] = ir[ST_USED_HELPERS()] | (1 << target);
+        }
         const b = PAT_BASE(ir) + idx * 4;
         ir[b + 0] = codeOff;
         ir[b + 1] = kind;
         ir[b + 2] = target;
         ir[b + 3] = extra;
         ir[ST_PATCH_CNT()] = idx + 1;
-    }
+    } else { compilerLimit(ir, "patches"); }
 }
 
 export function addRodataStr(ir: i64[], mem: u8[], s: str): i64 {
     const off = ir[ST_RO_LEN()];
     const sl = s.len() as i64;
-    if (off + sl + 1 >= RO_MAX(ir)) { return 0; }
+    if (off + sl + 1 > RO_MAX(ir)) {
+        compilerLimit(ir, "string data");
+        return 0;
+    }
     for (let i: i64 = 0; i < sl; i = i + 1) {
         mem[MEM_RO(ir) + off + i] = s[i];
     }
@@ -405,14 +426,14 @@ export function emitIR(ir: i64[], op: i64, a: i64, b: i64) {
         ir[p + 1] = a;
         ir[p + 2] = b;
         ir[ST_IR_CNT()] = n + 1;
-    }
+    } else { compilerLimit(ir, "instructions"); }
 }
 
 export function newLabel(ir: i64[]): i64 {
     const id = ir[ST_LBL_CNT()];
     if (id < LBL_MAX(ir)) {
         ir[ST_LBL_CNT()] = id + 1;
-    }
+    } else { compilerLimit(ir, "labels"); }
     return id;
 }
 
