@@ -457,15 +457,18 @@
     mov edi, 8; call a64_emit_bcond_ph; push rax # [9] b.hi miss
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     # Hit! Claim slot, unlock, update x22 = cached_sz
-    # Fast path: elem_size <= 8 (Vec<scalar> / StringBuilder) -> zero only byte 0!
+    # Fast path: elem_size <= 8 (Vec<scalar> / StringBuilder) -> zero only byte 0 unless vec.len != 0 (Vec.zeroed)!
     mov edi, 0xF900051F; call a64_emit32    # str xzr, [x8, #8]
     mov edi, 0xF900091F; call a64_emit32    # str xzr, [x8, #16]
     mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
     mov edi, 0xAA0903F6; call a64_emit32    # mov x22, x9
+    mov edi, 0xF940066A; call a64_emit32    # ldr x10, [x19, #8] (nonzero if Vec.zeroed)
+    mov edi, 10; call a64_emit_cbnz_ph; push rax # cbnz x10, full_zero
     mov edi, 0xF100229F; call a64_emit32    # cmp x20, #8
     mov edi, 8; call a64_emit_bcond_ph; mov r15, rax # b.hi full_zero
     mov edi, 0x3900401F; call a64_emit32    # strb wzr, [x0, #16]
     call a64_emit_b_ph; mov r14, rax        # b zero_done
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # full_zero:
     mov edi, 0x91004009; call a64_emit32    # add x9, x0, #16
     mov edi, 0x8B16000A; call a64_emit32    # add x10, x0, x22
@@ -2139,8 +2142,11 @@
     jz 49f
     call a64_emit_regex_op
 49: bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
-    jnc 5f
+    jnc 50f
     call a64_emit_stdlib_ext
+50: bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    jnc 5f
+    call a64_emit_prod_ext
 5:  pop r15
     pop r14
     pop r13

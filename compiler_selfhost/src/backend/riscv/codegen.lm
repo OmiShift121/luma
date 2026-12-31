@@ -18,7 +18,7 @@ import {
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
-} from "./common.lm";
+} from "../../common/defs.lm";
 
 // RISC-V registers: zero=0, ra=1, sp=2, t0=5, t1=6, t2=7, s0=8, s1=9, a0=10, a1=11, a2=12, a3=13, a7=17, t3=28, t4=29
 
@@ -345,15 +345,15 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
 
     const n = ir[ST_IR_CNT()];
     for (let i: i64 = 0; i < n; i = i + 1) {
-        const p = IR_BASE() + i * 3;
+        const p = IR_BASE(ir) + i * 3;
         const op = ir[p + 0];
         const a  = ir[p + 1];
         const b  = ir[p + 2];
 
         if (op == OP_FUNC()) {
-            ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
-            const np = (b >> 16) & 65535;
-            const nl = b & 65535;
+            ir[FN_BASE(ir) + a * 6 + 5] = ir[ST_CODE_LEN()];
+            const np = (b >> 24) & 127;
+            const nl = b & 0xFFFFFF;
             const frame = alignUp((nl + 2) * ws, 16);
             rvAddi(ir, mem, (2 << 5) | 2, -16);
             rvS(ir, mem, (f3 << 10) | (2 << 5) | 1, 16 - ws);
@@ -486,7 +486,7 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
             else if (op == OP_GE())  { rvR(ir, mem, 2, r10_11); rvI(ir, mem, (0x13 << 20) | (4 << 12) | (10 << 5) | 10, 1); }
             rvPushA0(ir, mem, wsf3);
         } else if (op == OP_LABEL()) {
-            ir[LBL_BASE() + a] = ir[ST_CODE_LEN()];
+            ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
         } else if (op == OP_JMP()) {
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x0000006F);
             addPatch(ir, po, PAT_LBL(), a, 0);
@@ -566,7 +566,7 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
     const bssRel = calcBssRelCode(ir[ST_TARGET()], codeLen, roLen);
     const pcnt = ir[ST_PATCH_CNT()];
     for (let i: i64 = 0; i < pcnt; i = i + 1) {
-        const pb = PAT_BASE() + i * 4;
+        const pb = PAT_BASE(ir) + i * 4;
         const coff = ir[pb + 0];
         const kind = ir[pb + 1];
         const targ = ir[pb + 2];
@@ -575,9 +575,9 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
         } else if (kind == PAT_BSS()) {
             rvPatchAuipc(mem, coff, bssRel + targ);
         } else if (kind == PAT_LBL()) {
-            rvPatchJ(mem, coff, ir[LBL_BASE() + targ]);
+            rvPatchJ(mem, coff, ir[LBL_BASE(ir) + targ]);
         } else if (kind == PAT_FN()) {
-            rvPatchJ(mem, coff, ir[FN_BASE() + targ * 6 + 5]);
+            rvPatchJ(mem, coff, ir[FN_BASE(ir) + targ * 6 + 5]);
         } else if (kind == PAT_HELPER()) {
             rvPatchJ(mem, coff, getHelperOff(ir, targ));
         }

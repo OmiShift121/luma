@@ -107,6 +107,7 @@
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx; call patch_add
+    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8 # xor ecx, ecx (single-arg)
     mov edi, 0x31; call emit_u8; mov edi, 0xFF; call emit_u8 # xor edi, edi (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret

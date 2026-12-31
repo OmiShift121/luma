@@ -25,15 +25,15 @@ export function isTargetWin(tgt: i64): bool {
     return tgt == TGT_WIN_X64() || tgt == TGT_WIN_X86() || tgt == TGT_WIN_A64() || tgt == TGT_WIN_A32();
 }
 
-// Byte arena (mem: u8[65535]) regions:
-// Phase 1 (frontend): MEM_SRC = 0..57343 (56 KB source), MEM_RO = 57344..65534 (8 KB rodata)
-// Phase 2 (backend):  MEM_CODE = 0..57343 (56 KB machine code, reuses MEM_SRC after frontend finishes)
-export function MEM_SRC(): i64  { return 0; }
-export function MEM_CODE(): i64 { return 0; }
-export function MEM_RO(): i64   { return 57344; }
-export function SRC_MAX(): i64  { return 57340; }
-export function CODE_MAX(): i64 { return 57340; }
-export function RO_MAX(): i64   { return 8184; }
+// Byte arena regions (dynamic via ir[60..81] initialized by initArenaLayout):
+// Compact (32-bit hosts): 64 KB mem (56 KB src/code + 8 KB rodata), 65535 i64 ir
+// Large   (64-bit hosts): 4 MB mem (3 MB src/code + 1 MB rodata), 2.62M i64 ir (20 MB lazy mmap)
+export function MEM_SRC(): i64       { return 0; }
+export function MEM_CODE(): i64      { return 0; }
+export function MEM_RO(ir: i64[]): i64   { return ir[61]; }
+export function SRC_MAX(ir: i64[]): i64  { return ir[62]; }
+export function CODE_MAX(ir: i64[]): i64 { return ir[63]; }
+export function RO_MAX(ir: i64[]): i64   { return ir[64]; }
 
 // State header slots in ir[0..63]
 export function ST_SRC_LEN(): i64    { return 0; }
@@ -81,26 +81,91 @@ export function ST_H_FS_RLINE(): i64 { return 42; }
 export function ST_H_NET_LSTN(): i64 { return 43; }
 export function ST_H_NET_SEND(): i64 { return 44; }
 export function ST_VSP(): i64        { return 45; }
-export function VS_BASE(): i64       { return 65240; } // 64 * 2 = 128 slots -> 65368
+export function ST_H_READFILE(): i64 { return 46; }
+export function ST_H_VEC_NEW(): i64  { return 47; }
+export function ST_H_VEC_GROW(): i64 { return 48; }
+export function ST_H_VEC_FREE(): i64 { return 49; }
+export function ST_H_MEMZERO(): i64  { return 50; }
+export function ST_CATCH_LBL(): i64  { return 51; }
+export function ST_VEC_CNT(): i64    { return 52; }
+export function ST_H_OS_EXEC(): i64  { return 53; }
+export function ST_H_VEC_Z(): i64    { return 54; }
+export function ST_H_PROD_EXT(): i64 { return 55; }
+export function ST_H_ALLOC(): i64    { return 56; }
+export function ST_HYB_CNT(): i64    { return 57; }
+export function ST_HYB_SAVE(): i64   { return 58; }
+export function ST_USE_REG(): i64    { return 59; }
+export function ST_LARGE(): i64      { return 60; }
+export function ST_VEC_SLOT0(): i64  { return 82; } // 82..95 (up to 14 Vecs per fn)
 
-// Table base indices inside ir: i64[65535]
-export function TOK_BASE(): i64    { return 64; }     // 6144 * 4 = 24576 -> 24640
-export function FN_BASE(): i64     { return 24640; }  // 384 * 6  = 2304  -> 26944
-export function SYM_BASE(): i64    { return 26944; }  // 384 * 8  = 3072  -> 30016
-export function STRUCT_BASE(): i64 { return 30016; }  // 64 * 4   = 256   -> 30272
-export function FIELD_BASE(): i64  { return 30272; }  // 256 * 4  = 1024  -> 31296
-export function PAT_BASE(): i64    { return 31296; }  // 2048 * 4 = 8192  -> 39488
-export function LBL_BASE(): i64    { return 39488; }  // 2048 * 1 = 2048  -> 41536
-export function IR_BASE(): i64     { return 41536; }  // 7990 * 3 = 23970 -> 65506
+export function initArenaLayout(ir: i64[], isLarge: i64) {
+    ir[60] = isLarge;
+    if (isLarge != 0) {
+        ir[61] = 3145728;  // MEM_RO (3 MB code/src, 1 MB rodata)
+        ir[62] = 3145700;  // SRC_MAX
+        ir[63] = 3145700;  // CODE_MAX
+        ir[64] = 1048500;  // RO_MAX
+        ir[65] = 1000128;  // FN_BASE (TOK 96..1000096 = 250K tokens)
+        ir[66] = 1012416;  // SYM_BASE (2048 fns * 6 = 12288)
+        ir[67] = 1045184;  // STRUCT_BASE (4096 syms * 8 = 32768)
+        ir[68] = 1046208;  // FIELD_BASE (256 structs * 4 = 1024)
+        ir[69] = 1050304;  // PAT_BASE (1024 fields * 4 = 4096)
+        ir[70] = 1450304;  // LBL_BASE (100000 patches * 4 = 400000)
+        ir[71] = 1515840;  // IR_BASE (65536 labels)
+        ir[72] = 2600000;  // VS_BASE (360000 IR * 3 = 1080000 -> 2595840)
+        ir[73] = 2601024;  // HS_BASE (512 VS slots)
+        ir[74] = 250000;   // TOK_MAX
+        ir[75] = 2048;     // FN_MAX
+        ir[76] = 4096;     // SYM_MAX
+        ir[77] = 256;      // STRUCT_MAX
+        ir[78] = 1024;     // FIELD_MAX
+        ir[79] = 100000;   // PAT_MAX
+        ir[80] = 65536;    // LBL_MAX
+        ir[81] = 360000;   // IR_MAX
+    } else {
+        ir[61] = 57344;    // MEM_RO
+        ir[62] = 57340;    // SRC_MAX
+        ir[63] = 57340;    // CODE_MAX
+        ir[64] = 8184;     // RO_MAX
+        ir[65] = 24640;    // FN_BASE
+        ir[66] = 26944;    // SYM_BASE
+        ir[67] = 30016;    // STRUCT_BASE
+        ir[68] = 30272;    // FIELD_BASE
+        ir[69] = 31296;    // PAT_BASE
+        ir[70] = 39488;    // LBL_BASE
+        ir[71] = 41536;    // IR_BASE
+        ir[72] = 65240;    // VS_BASE
+        ir[73] = 65370;    // HS_BASE
+        ir[74] = 6130;     // TOK_MAX (96 + 6130*4 = 24616 < 24640)
+        ir[75] = 380;      // FN_MAX
+        ir[76] = 380;      // SYM_MAX
+        ir[77] = 60;       // STRUCT_MAX
+        ir[78] = 250;      // FIELD_MAX
+        ir[79] = 2044;     // PAT_MAX
+        ir[80] = 2044;     // LBL_MAX
+        ir[81] = 7900;     // IR_MAX
+    }
+}
 
-export function TOK_MAX(): i64     { return 6140; }
-export function FN_MAX(): i64      { return 380; }
-export function SYM_MAX(): i64     { return 380; }
-export function STRUCT_MAX(): i64  { return 60; }
-export function FIELD_MAX(): i64   { return 250; }
-export function PAT_MAX(): i64     { return 2044; }
-export function LBL_MAX(): i64     { return 2044; }
-export function IR_MAX(): i64      { return 7900; }
+export function TOK_BASE(): i64            { return 96; }
+export function FN_BASE(ir: i64[]): i64    { return ir[65]; }
+export function SYM_BASE(ir: i64[]): i64   { return ir[66]; }
+export function STRUCT_BASE(ir: i64[]): i64{ return ir[67]; }
+export function FIELD_BASE(ir: i64[]): i64 { return ir[68]; }
+export function PAT_BASE(ir: i64[]): i64   { return ir[69]; }
+export function LBL_BASE(ir: i64[]): i64   { return ir[70]; }
+export function IR_BASE(ir: i64[]): i64    { return ir[71]; }
+export function VS_BASE(ir: i64[]): i64    { return ir[72]; }
+export function HS_BASE(ir: i64[]): i64    { return ir[73]; }
+
+export function TOK_MAX(ir: i64[]): i64    { return ir[74]; }
+export function FN_MAX(ir: i64[]): i64     { return ir[75]; }
+export function SYM_MAX(ir: i64[]): i64    { return ir[76]; }
+export function STRUCT_MAX(ir: i64[]): i64 { return ir[77]; }
+export function FIELD_MAX(ir: i64[]): i64  { return ir[78]; }
+export function PAT_MAX(ir: i64[]): i64    { return ir[79]; }
+export function LBL_MAX(ir: i64[]): i64    { return ir[80]; }
+export function IR_MAX(ir: i64[]): i64     { return ir[81]; }
 
 // Patch kinds
 export function PAT_FN(): i64     { return 1; }
@@ -126,9 +191,18 @@ export function HLP_ARG_STR(): i64   { return 11; }
 export function HLP_FS_RLINE(): i64  { return 12; }
 export function HLP_NET_LSTN(): i64  { return 13; }
 export function HLP_NET_SEND(): i64  { return 14; }
+export function HLP_READFILE(): i64  { return 15; }
+export function HLP_VEC_NEW(): i64   { return 16; }
+export function HLP_VEC_GROW(): i64  { return 17; }
+export function HLP_VEC_FREE(): i64  { return 18; }
+export function HLP_MEMZERO(): i64   { return 19; }
+export function HLP_OS_EXEC(): i64   { return 20; }
+export function HLP_VEC_Z(): i64     { return 21; }
+export function HLP_PROD_EXT(): i64  { return 22; }
+export function HLP_ALLOC(): i64     { return 23; }
 
 // Linear IR opcodes
-export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<16)|nSlots
+export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<24)|(nSlots&0xFFFFFF)
 export function OP_ENDFUNC(): i64    { return 2; }
 export function OP_PUSH_INT(): i64   { return 3; }   // a=val
 export function OP_PUSH_STR(): i64   { return 4; }   // a=roOff
@@ -183,11 +257,38 @@ export function OP_NET_RECV_B(): i64   { return 52; }  // pops bufLen, bufPtr, f
 export function OP_NET_SEND_B(): i64   { return 53; }  // pops wlen, bufLen, bufPtr, fd -> pushes nwritten
 export function OP_NET_SEND(): i64     { return 54; }  // pops cstr, fd -> pushes nwritten
 export function OP_NET_CLOSE(): i64    { return 55; }  // pops fd -> pushes rc
+export function OP_MEMZERO(): i64      { return 56; }  // a=endSlot, b=byteLen
+export function OP_FS_READFILE(): i64  { return 57; }  // pops path -> pushes cstr (0 on err)
+export function OP_PANIC(): i64        { return 58; }  // pops msg -> prints + exits 101
+export function OP_VEC_NEW(): i64      { return 59; }  // a=vecSlot (3 consecutive slots: ptr, len, cap)
+export function OP_VEC_PUSH(): i64     { return 60; }  // a=vecSlot; pops val
+export function OP_VEC_LOAD(): i64     { return 61; }  // a=vecSlot; pops idx -> pushes val
+export function OP_VEC_STORE(): i64    { return 62; }  // a=vecSlot; pops val, idx
+export function OP_VEC_LEN(): i64      { return 63; }  // a=vecSlot -> pushes len
+export function OP_VEC_FREE(): i64     { return 64; }  // a=vecSlot -> unmaps ptr if non-null
+export function OP_F64_ADD(): i64      { return 65; }
+export function OP_F64_SUB(): i64      { return 66; }
+export function OP_F64_MUL(): i64      { return 67; }
+export function OP_F64_DIV(): i64      { return 68; }
+export function OP_I64_TO_F64(): i64   { return 69; }
+export function OP_F64_TO_I64(): i64   { return 70; }
+export function OP_F64_NEG(): i64      { return 71; }
+export function OP_TRY_UNWRAP(): i64   { return 72; }  // a=catchLbl; pops val -> if 0 jmp catchLbl else keep val
+export function OP_FS_EXISTS(): i64    { return 73; }  // pops path -> pushes bool (0/1)
+export function OP_FS_MKDIR(): i64     { return 74; }  // pops path -> pushes rc
+export function OP_FS_REMOVE(): i64    { return 75; }  // pops path -> pushes rc
+export function OP_OS_CHDIR(): i64     { return 76; }  // pops path -> pushes rc
+export function OP_OS_EXEC(): i64      { return 77; }  // pops cmd -> pushes exit_code
+export function OP_VEC_ZEROED(): i64   { return 78; }  // a=vecSlot, b=elemShift (0=u8, 3=i64); pops len
+export function OP_SB_APP_BYTE(): i64  { return 79; }  // a=sbSlot; pops byte
+export function OP_SB_TO_STR(): i64    { return 80; }  // a=sbSlot -> pushes cstr (copied to bss+0x800)
+export function OP_PROD_EXT(): i64     { return 81; }  // a=op(0..46), b=argc(0..6); pops argc*{val,len} pairs -> pushes rax/x0
+export function OP_SYNC_OP(): i64      { return 82; }  // a=subop(0..10) for sync.* mutex/atomic/chan
 
 // Code emission helpers (into mem[MEM_CODE + codeLen])
 export function emit8(ir: i64[], mem: u8[], b: i64) {
     const n = ir[ST_CODE_LEN()];
-    if (n < CODE_MAX()) {
+    if (n < CODE_MAX(ir)) {
         mem[MEM_CODE() + n] = (b & 255) as u8;
         ir[ST_CODE_LEN()] = n + 1;
     }
@@ -224,8 +325,8 @@ export function readCode32(mem: u8[], off: i64): i64 {
 
 export function addPatch(ir: i64[], codeOff: i64, kind: i64, target: i64, extra: i64) {
     const idx = ir[ST_PATCH_CNT()];
-    if (idx < PAT_MAX()) {
-        const b = PAT_BASE() + idx * 4;
+    if (idx < PAT_MAX(ir)) {
+        const b = PAT_BASE(ir) + idx * 4;
         ir[b + 0] = codeOff;
         ir[b + 1] = kind;
         ir[b + 2] = target;
@@ -237,11 +338,11 @@ export function addPatch(ir: i64[], codeOff: i64, kind: i64, target: i64, extra:
 export function addRodataStr(ir: i64[], mem: u8[], s: str): i64 {
     const off = ir[ST_RO_LEN()];
     const sl = s.len() as i64;
-    if (off + sl + 1 >= RO_MAX()) { return 0; }
+    if (off + sl + 1 >= RO_MAX(ir)) { return 0; }
     for (let i: i64 = 0; i < sl; i = i + 1) {
-        mem[MEM_RO() + off + i] = s[i];
+        mem[MEM_RO(ir) + off + i] = s[i];
     }
-    mem[MEM_RO() + off + sl] = 0;
+    mem[MEM_RO(ir) + off + sl] = 0;
     ir[ST_RO_LEN()] = off + sl + 1;
     return off;
 }
@@ -298,8 +399,8 @@ export function srcEqSrc(mem: u8[], p1: i64, l1: i64, p2: i64, l2: i64): bool {
 
 export function emitIR(ir: i64[], op: i64, a: i64, b: i64) {
     const n = ir[ST_IR_CNT()];
-    if (n < IR_MAX()) {
-        const p = IR_BASE() + n * 3;
+    if (n < IR_MAX(ir)) {
+        const p = IR_BASE(ir) + n * 3;
         ir[p + 0] = op;
         ir[p + 1] = a;
         ir[p + 2] = b;
@@ -309,7 +410,7 @@ export function emitIR(ir: i64[], op: i64, a: i64, b: i64) {
 
 export function newLabel(ir: i64[]): i64 {
     const id = ir[ST_LBL_CNT()];
-    if (id < LBL_MAX()) {
+    if (id < LBL_MAX(ir)) {
         ir[ST_LBL_CNT()] = id + 1;
     }
     return id;
@@ -335,6 +436,15 @@ export function getHelperOff(ir: i64[], hid: i64): i64 {
     if (hid == HLP_FS_RLINE()) { return ir[ST_H_FS_RLINE()]; }
     if (hid == HLP_NET_LSTN()) { return ir[ST_H_NET_LSTN()]; }
     if (hid == HLP_NET_SEND()) { return ir[ST_H_NET_SEND()]; }
+    if (hid == HLP_READFILE()) { return ir[ST_H_READFILE()]; }
+    if (hid == HLP_VEC_NEW())  { return ir[ST_H_VEC_NEW()]; }
+    if (hid == HLP_VEC_GROW()) { return ir[ST_H_VEC_GROW()]; }
+    if (hid == HLP_VEC_FREE()) { return ir[ST_H_VEC_FREE()]; }
+    if (hid == HLP_MEMZERO())  { return ir[ST_H_MEMZERO()]; }
+    if (hid == HLP_OS_EXEC())  { return ir[ST_H_OS_EXEC()]; }
+    if (hid == HLP_VEC_Z())    { return ir[ST_H_VEC_Z()]; }
+    if (hid == HLP_PROD_EXT()) { return ir[ST_H_PROD_EXT()]; }
+    if (hid == HLP_ALLOC())    { return ir[ST_H_ALLOC()]; }
     return ir[ST_H_PNL()];
 }
 

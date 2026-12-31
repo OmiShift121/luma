@@ -32,8 +32,10 @@
     push rbx
     push r12
     push r13
+    push r14
     mov r12, rsi                            # fn_ptr
     mov r13, rdx                            # arg
+    mov r14, rcx                            # extra_args_ptr or 0
     xor edi, edi
     mov esi, 0x100000                       # 1 MiB stack + TCB
     mov edx, 3                              # PROT_RW
@@ -46,7 +48,15 @@
     mov qword ptr [rbx + 8], r12            # fn_ptr
     mov qword ptr [rbx + 16], r13           # arg
     mov qword ptr [rbx + 24], 0             # ret_val
-    lea rsi, [rbx + 0x100000 - 16]          # 16B-aligned child stack
+    test r14, r14; jz 1f
+    mov qword ptr [rbx + 344], 1
+    mov rax, qword ptr [r14 + 0];  mov qword ptr [rbx + 352], rax
+    mov rax, qword ptr [r14 + 8];  mov qword ptr [rbx + 360], rax
+    mov rax, qword ptr [r14 + 16]; mov qword ptr [rbx + 368], rax
+    mov rax, qword ptr [r14 + 24]; mov qword ptr [rbx + 376], rax
+    mov rax, qword ptr [r14 + 32]; mov qword ptr [rbx + 384], rax
+    mov rax, qword ptr [r14 + 40]; mov qword ptr [rbx + 392], rax
+1:  lea rsi, [rbx + 0x100000 - 16]          # 16B-aligned child stack
     mov qword ptr [rsi], rbx                # pass TCB base on child stack
     mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
     xor edx, edx                            # ptid = NULL
@@ -57,12 +67,19 @@
     jz .Lso_child
     js .Lso_sp_unmap
     mov rax, rbx                            # parent returns handle
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 .Lso_child:
     mov r12, qword ptr [rsp]
     add rsp, 16                             # rsp % 16 == 0 before call!
     mov rdi, qword ptr [r12 + 16]
-    call qword ptr [r12 + 8]
+    cmp qword ptr [r12 + 344], 0; je 2f
+    mov rdi, qword ptr [r12 + 352]
+    mov rsi, qword ptr [r12 + 360]
+    mov rdx, qword ptr [r12 + 368]
+    mov rcx, qword ptr [r12 + 376]
+    mov r8,  qword ptr [r12 + 384]
+    mov r9,  qword ptr [r12 + 392]
+2:  call qword ptr [r12 + 8]
     mov qword ptr [r12 + 24], rax
     mfence
     xor edi, edi
@@ -71,7 +88,7 @@
     mov rdi, rbx; mov esi, 0x100000; mov eax, 11; syscall
 .Lso_sp_fail:
     xor eax, eax
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 
 # Thread join(rsi=handle) -> rax=ret_val
 .Lso_join:
@@ -282,10 +299,10 @@
     xor eax, eax
     ret
 
-# spawn(rsi=fn_ptr, rdx=arg) -> rax=tcb handle (TCB[0]=fn, [8]=arg, [16]=ret, [24]=pthread_t)
+# spawn(rsi=fn_ptr, rdx=arg, rcx=extra_args_ptr_or_0) -> rax=tcb handle (TCB[0]=fn, [8]=arg, [16]=ret, [24]=pthread_t)
 .Lms_spawn:
-    push rbx; push r12; push r13
-    mov r12, rsi; mov r13, rdx
+    push rbx; push r12; push r13; push r14
+    mov r12, rsi; mov r13, rdx; mov r14, rcx
     xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x1002
     mov r8, -1; xor r9d, r9d
     mov eax, 0x20000C5; syscall             # Darwin SYS_mmap
@@ -295,7 +312,15 @@
     mov qword ptr [rbx + 8], r13
     mov qword ptr [rbx + 16], 0
     mov qword ptr [rbx + 24], 0
-    lea rdi, [rbx + 24]                     # &tcb.pthread_t
+    test r14, r14; jz 1f
+    mov qword ptr [rbx + 344], 1
+    mov rax, qword ptr [r14 + 0];  mov qword ptr [rbx + 352], rax
+    mov rax, qword ptr [r14 + 8];  mov qword ptr [rbx + 360], rax
+    mov rax, qword ptr [r14 + 16]; mov qword ptr [rbx + 368], rax
+    mov rax, qword ptr [r14 + 24]; mov qword ptr [rbx + 376], rax
+    mov rax, qword ptr [r14 + 32]; mov qword ptr [rbx + 384], rax
+    mov rax, qword ptr [r14 + 40]; mov qword ptr [rbx + 392], rax
+1:  lea rdi, [rbx + 24]                     # &tcb.pthread_t
     xor esi, esi                            # attr = NULL
     lea rdx, [rip + .Lms_tramp]             # start_routine
     mov rcx, rbx                            # arg = tcb
@@ -303,12 +328,19 @@
 .Lms_pcreate_end:
     test eax, eax; jnz .Lms_sp_unmap
     mov rax, rbx
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 .Lms_tramp:
     push rbx
     mov rbx, rdi
     mov rdi, qword ptr [rbx + 8]
-    call qword ptr [rbx + 0]
+    cmp qword ptr [rbx + 344], 0; je 2f
+    mov rdi, qword ptr [rbx + 352]
+    mov rsi, qword ptr [rbx + 360]
+    mov rdx, qword ptr [rbx + 368]
+    mov rcx, qword ptr [rbx + 376]
+    mov r8,  qword ptr [rbx + 384]
+    mov r9,  qword ptr [rbx + 392]
+2:  call qword ptr [rbx + 0]
     mov qword ptr [rbx + 16], rax
     pop rbx
     ret
@@ -316,7 +348,7 @@
     mov rdi, rbx; mov esi, 4096; mov eax, 0x2000049; syscall
 .Lms_sp_fail:
     xor eax, eax
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 
 # join(rsi=tcb) -> rax=ret_val
 .Lms_join:

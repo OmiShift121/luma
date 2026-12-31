@@ -428,7 +428,8 @@ r32_emit_expr:
 4:  test r13d, r13d; jz 5f
     dec r13d; lea edi, [r13d + R32_A0]; call r32_pop; jmp 4b
 5:  mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call r32_emit32
+    mov edi, 0x00000F97; call r32_emit32
+    mov edi, 0x000F80E7; call r32_emit32
     mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     jmp .Lr32e_ret
 

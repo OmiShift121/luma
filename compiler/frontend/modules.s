@@ -378,6 +378,18 @@ mod_import:
     lea rdx, [rip + .Lmd_path2];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_path
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_path3];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_path
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_gzip1];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_gzip
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_gzip2];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_gzip
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_gzip3];  call slice_eq_cstr; test eax, eax; jnz .Lmi_is_gzip
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_tls1];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_tls2];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_tls3];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
     # Bare "json" / "regex": honor explicit [dependencies] in luma.toml before falling back to builtin
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_json
@@ -487,6 +499,14 @@ mod_import:
 .Lmi_is_path:
     add rsp, 24
     mov eax, MOD_BUILTIN_PATH
+    jmp .Lmi_ret
+.Lmi_is_gzip:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_GZIP
+    jmp .Lmi_ret
+.Lmi_is_tls:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_TLS
     jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
@@ -752,3 +772,9 @@ SEC_RODATA
 .Lmd_path1:     .asciz "path"
 .Lmd_path2:     .asciz "std/path"
 .Lmd_path3:     .asciz "luma/path"
+.Lmd_gzip1:     .asciz "gzip"
+.Lmd_gzip2:     .asciz "std/gzip"
+.Lmd_gzip3:     .asciz "luma/gzip"
+.Lmd_tls1:      .asciz "tls"
+.Lmd_tls2:      .asciz "std/tls"
+.Lmd_tls3:      .asciz "luma/tls"

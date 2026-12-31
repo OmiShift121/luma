@@ -14,7 +14,7 @@ if [[ "$LUMA" == */* && "$LUMA" != /* ]]; then LUMA="$PWD/$LUMA"; fi
 # processes must never change the tracked compiler sources.
 src="$(mktemp -d "${TMPDIR:-/tmp}/luma-host.XXXXXXXX")"
 trap 'rm -rf "$src"' EXIT
-cp "$ROOT"/compiler_selfhost/src/*.lm "$src/"
+cp -R "$ROOT"/compiler_selfhost/src/. "$src/"
 HOST_FILE="$src/host_target.lm"
 
 # Format: <build_target>|<host_default_id>|<host_name>|<output_filename>
@@ -39,6 +39,7 @@ for entry in "${PLATFORMS[@]}"; do
         x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64)
             cat > "$HOST_FILE" <<EOF
 import * as fs from "fs";
+import { runDriverWithArenas } from "./entry/driver.lm";
 
 export function hostDefaultTarget(): i64 {
     return $tid;
@@ -51,10 +52,27 @@ export function hostTargetName(): str {
 export function hostReadLine(): str {
     return fs.readLine() ?? "";
 }
+
+export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
+    let sb = StringBuilder.new();
+    for (let i: i64 = 0; i < len; i = i + 1) {
+        sb.appendByte(buf[off + i]);
+    }
+    return sb.toString();
+}
+
+export function hostRun() {
+    let ir = Vec<i64>.zeroed(2621440);
+    let mem = Vec<u8>.zeroed(4194304);
+    let out = Vec<u8>.zeroed(4194304);
+    runDriverWithArenas(ir, mem, out);
+}
 EOF
             ;;
         *)
             cat > "$HOST_FILE" <<EOF
+import { runDriverWithArenas } from "./entry/driver.lm";
+
 export function hostDefaultTarget(): i64 {
     return $tid;
 }
@@ -66,11 +84,32 @@ export function hostTargetName(): str {
 export function hostReadLine(): str {
     return "";
 }
+
+export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
+    return "";
+}
+
+export function hostRun() {
+    let ir: i64[65535] = [0; 65535];
+    let mem: u8[65535] = [0; 65535];
+    let out: u8[65535] = [0; 65535];
+    runDriverWithArenas(ir, mem, out);
+}
 EOF
             ;;
     esac
+    # RISC-V jal has a signed +-1MB direct call range; keep ARM64 NEON loop opts on all
+    # other hosts while stubbing them in the temporary copy for riscv64/riscv32 hosts.
+    if [[ "$tgt" == "riscv64" || "$tgt" == "riscv32" ]]; then
+        printf 'export function a64TryOptComputeFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt.lm"
+        printf 'export function a64TryOptMemFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt_mem.lm"
+    else
+        cp "$ROOT/compiler_selfhost/src/backend/arm64/opt.lm" "$src/backend/arm64/opt.lm"
+        cp "$ROOT/compiler_selfhost/src/backend/arm64/opt_mem.lm" "$src/backend/arm64/opt_mem.lm"
+    fi
     # Diagnostics embed the source name. Keep the random directory out
     # of the binary and the macOS signature that covers it.
+    rm -f "$DIST/$outname"
     (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname")
 done
 

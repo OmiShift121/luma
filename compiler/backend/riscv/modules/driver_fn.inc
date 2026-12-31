@@ -63,7 +63,8 @@ riscv64_codegen:
 
 .Lrv_start_call:
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call rv_emit32         # jal ra, main
+    mov edi, 0x00000F97; call rv_emit32         # auipc t6, 0
+    mov edi, 0x000F80E7; call rv_emit32         # jalr ra, t6, 0
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
 
     # exit_group(0): a0=0, a7=94, ecall
@@ -133,6 +134,11 @@ riscv64_codegen:
 .Lrvp_helper:
     lea rax, [rip + g_helper_offs]
     mov rsi, qword ptr [rax + rdx * 8]
+    mov r8, qword ptr [rip + g_code_buf]
+    mov eax, dword ptr [r8 + rcx]
+    and eax, 0x7F
+    cmp eax, 0x17
+    je .Lrvp_auipc_target
     mov edi, ecx
     call rv_patch_j
     jmp .Lrvp_next

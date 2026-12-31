@@ -128,6 +128,7 @@ sema_clone_ast:
     cmp eax, NODE_STRUCT_LIT;   je .Lsca_list_a
     cmp eax, NODE_ENUM_VAL;     je .Lsca_list_a
     cmp eax, NODE_SWITCH;       je .Lsca_sw
+    cmp eax, NODE_MATCH;        je .Lsca_sw
     cmp eax, NODE_CASE;         je .Lsca_case
     cmp eax, NODE_IF;           je .Lsca_abc
     cmp eax, NODE_FOR_RANGE;    je .Lsca_abc
@@ -151,6 +152,7 @@ sema_clone_ast:
     cmp eax, NODE_RES_OK;       je .Lsca_a
     cmp eax, NODE_RES_ERR;      je .Lsca_a
     cmp eax, NODE_TRY_OP;       je .Lsca_a
+    cmp eax, NODE_AWAIT;        je .Lsca_a
     jmp .Lsca_done
 
 .Lsca_fn:
@@ -343,6 +345,55 @@ sema_call_gfn:
     jmp 6b
 
 .Lscg_have_targs:
+    # 1b. Enforce generic trait bounds `<T: Trait1 + Trait2>`
+    mov eax, dword ptr [r12 + 0]            # template NODE_FN idx
+    xor rbx, rbx
+.Lscg_bfind:
+    cmp rbx, qword ptr [rip + g_gfn_bound_cnt]
+    jae .Lscg_bcheck_done
+    imul rcx, rbx, 40
+    lea r8, [rip + g_gfn_bounds]; add r8, rcx
+    cmp dword ptr [r8 + 0], eax
+    jne .Lscg_bnext
+    # Found bounds entry in r8! Check each type param k = 0..r14d-1
+    xor ecx, ecx
+.Lscg_bparam:
+    cmp ecx, r14d; jae .Lscg_bcheck_done
+    mov r9, qword ptr [r8 + 8 + rcx * 8]    # trait bitmask for param k
+    test r9, r9; jz .Lscg_bp_next
+    mov r10d, dword ptr [rsp + rcx * 4]     # concrete type_id for param k
+    xor r11d, r11d                          # trait_id 0..63
+.Lscg_bbit:
+    test r9, r9; jz .Lscg_bp_next
+    test r9, 1; jz .Lscg_bbit_sh
+    cmp r10d, 256; jae .Lscg_bfail
+    mov rax, r11; shl rax, 8; add rax, r10
+    lea rdx, [rip + g_trait_impls]
+    cmp byte ptr [rdx + rax], 0
+    jne .Lscg_bbit_sh
+.Lscg_bfail:
+    push rcx; push r8; push r9; push r10; push r11
+    mov edi, dword ptr [r13 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_tbound_code]
+    lea rdx, [rip + .Le_tbound_title]
+    lea rcx, [rip + .Le_tbound_cause]
+    lea r8, [rip + .Le_tbound_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+    pop r11; pop r10; pop r9; pop r8; pop rcx
+.Lscg_bbit_sh:
+    shr r9, 1
+    inc r11d
+    jmp .Lscg_bbit
+.Lscg_bp_next:
+    inc ecx
+    jmp .Lscg_bparam
+.Lscg_bnext:
+    inc rbx
+    jmp .Lscg_bfind
+.Lscg_bcheck_done:
     # 2. Check monomorphization cache s_gfn_insts
     mov r15d, dword ptr [rsp + 16]          # gfn_idx
     xor ebx, ebx
@@ -668,7 +719,12 @@ sema_find_struct_method:
 
 .Lse_cu_ret:
     mov eax, dword ptr [rbx + FN_OFF_RET_TYPE]
+    test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_ASYNC
+    jz 10f
+    or eax, TY_FUTURE_FLAG
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    jmp .Lse_ret
+10: mov dword ptr [r12 + NODE_OFF_TYPE], eax
     test dword ptr [rbx + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Lse_ret
     push rax
@@ -2335,6 +2391,7 @@ sema_scan_captures:
     cmp eax, NODE_FOR;          je .Lscap_for
     cmp eax, NODE_TRY;          je .Lscap_try
     cmp eax, NODE_SWITCH;       je .Lscap_switch
+    cmp eax, NODE_MATCH;        je .Lscap_switch
     cmp eax, NODE_CASE;         je .Lscap_case
     cmp eax, NODE_CLOSURE;      je .Lscap_closure
     cmp eax, NODE_CALL;         je .Lscap_call
@@ -2358,6 +2415,7 @@ sema_scan_captures:
     cmp eax, NODE_RES_OK;       je .Lscap_a
     cmp eax, NODE_RES_ERR;      je .Lscap_a
     cmp eax, NODE_TRY_OP;       je .Lscap_a
+    cmp eax, NODE_AWAIT;        je .Lscap_a
     jmp .Lscap_ret
 
 .Lscap_tok:

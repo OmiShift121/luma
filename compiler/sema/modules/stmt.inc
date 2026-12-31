@@ -1103,7 +1103,7 @@ sema_switch:
     call diag_report_tok
     add rsp, 8
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
     jmp .Lsw_case_next
 .Lsw_res_ok_arm:
     xor ecx, ecx                            # tag 0 = ok
@@ -1171,7 +1171,7 @@ sema_switch:
     add rsp, 8
 .Lsw_rb_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
     dec qword ptr [rip + g_scope_depth]
     pop qword ptr [rip + g_var_count]
     add rsp, 8                              # drop payload type
@@ -1191,7 +1191,7 @@ sema_switch:
     call diag_report_tok
     add rsp, 8
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
     jmp .Lsw_case_next
 
 .Lsw_enum_qual:
@@ -1239,7 +1239,7 @@ sema_switch:
     call diag_report_tok
     add rsp, 8
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
     jmp .Lsw_case_next
 
 .Lsw_enum_found:
@@ -1316,7 +1316,7 @@ sema_switch:
 
 .Lsw_bind_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
     dec qword ptr [rip + g_scope_depth]
     pop qword ptr [rip + g_var_count]
     jmp .Lsw_case_next
@@ -1354,7 +1354,7 @@ sema_switch:
     add rsp, 8
 .Lsw_sc_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
-    call sema_block
+    call .Lsw_arm_body
 
 .Lsw_case_next:
     mov r15, qword ptr [rsp + 0]
@@ -1368,8 +1368,36 @@ sema_switch:
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     cmp rdi, -1
     je .Lsw_chk_exhaust
-    call sema_block
+    call .Lsw_arm_body
     jmp .Lsw_ret
+
+# Helper: check switch arm block OR match arm expression (unifying match result type in r12->TYPE)
+.Lsw_arm_body:
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne sema_block
+    push rdi
+    call sema_expr
+    mov ecx, dword ptr [r12 + NODE_OFF_TYPE]
+    cmp ecx, TY_UNKNOWN
+    jne 1f
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    pop rdi
+    ret
+1:  pop rdi
+    mov esi, ecx
+    call sema_coerce
+    cmp eax, -1
+    jne 2f
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_ty_arg_title]
+    lea rcx, [rip + .Le_ty_arg_cause]
+    lea r8, [rip + .Le_ty_arg_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+2:  ret
 
 .Lsw_chk_exhaust:
     cmp r13d, TY_ENUM_BASE
@@ -1377,11 +1405,15 @@ sema_switch:
     cmp r13d, TY_FN_BASE
     jb .Lsw_exh_enum
 10: cmp r13d, TY_RES_BASE
-    jb .Lsw_ret
+    jb 11f
     cmp r13d, TY_STRUCT_BASE
-    jae .Lsw_ret
+    jae 11f
     mov rax, 3                              # Result<T, E> requires both ok(0) and err(1)
     jmp .Lsw_exh_cmp
+11: cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne .Lsw_ret
+    # Non-enum/non-Result match expression without wildcard `_ => ...` is non-exhaustive!
+    jmp .Lsw_exh_err
 .Lsw_exh_enum:
     mov eax, r13d
     sub eax, TY_ENUM_BASE
@@ -1399,7 +1431,8 @@ sema_switch:
     and rdx, rax
     cmp rdx, rax
     je .Lsw_ret
-    # Non-exhaustive enum switch -> E0404
+.Lsw_exh_err:
+    # Non-exhaustive enum/match -> E0404
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_exh_code]
     lea rdx, [rip + .Le_exh_title]
@@ -1411,6 +1444,24 @@ sema_switch:
     add rsp, 8
 
 .Lsw_ret:
+    xor eax, eax
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne .Lsw_done_ret
+    mov eax, dword ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_UNKNOWN
+    jne 1f
+    mov eax, TY_VOID
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+1:  push rax
+    mov edi, eax
+    call ty_agg_size
+    test eax, eax
+    jz 2f
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+2:  pop rax
+.Lsw_done_ret:
     add rsp, 24
     pop r15
     pop r14

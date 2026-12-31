@@ -67,7 +67,50 @@ sema_expr:
     je .Lse_call_ind
     cmp eax, NODE_CAP_LOAD
     je .Lse_cap_load
+    cmp eax, NODE_MATCH
+    je .Lse_match
+    cmp eax, NODE_AWAIT
+    je .Lse_await
     jmp .Lse_i64
+
+.Lse_match:
+    mov rdi, r12
+    call sema_switch
+    jmp .Lse_ret
+
+.Lse_await:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rdi, r13
+    call sema_expr
+    test eax, TY_FUTURE_FLAG
+    jz 1f
+    and eax, ~TY_FUTURE_FLAG
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    # Zero-cost immediate-await fusion: `await asyncFn(...)` calls asyncFn directly without spawning a thread!
+    mov r14, r13
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL
+    jne .Lse_ret
+    cmp dword ptr [r14 + NODE_OFF_SYM], 0x10000
+    jae .Lse_ret
+    mov dword ptr [r12 + NODE_OFF_EXTRA], 1
+    or dword ptr [r14 + NODE_OFF_FLAGS], FLAG_FN_ASYNC
+    # If async fn returns aggregate sret, allocate sret temp slot on inner NODE_CALL
+    mov ecx, dword ptr [r14 + NODE_OFF_SYM]
+    shl rcx, FN_SHIFT
+    add rcx, qword ptr [rip + g_fns]
+    test dword ptr [rcx + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz .Lse_ret
+    push rax
+    mov edi, eax
+    call sema_alloc_temp_var
+    mov qword ptr [r14 + NODE_OFF_D], rax
+    pop rax
+    jmp .Lse_ret
+1:  mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    mov dword ptr [r12 + NODE_OFF_EXTRA], 1
+    jmp .Lse_ret
 
 .Lse_null:  mov eax, dword ptr [r12 + NODE_OFF_TYPE]; jmp .Lse_ret
 .Lse_typed: mov eax, dword ptr [r12 + NODE_OFF_TYPE]; jmp .Lse_ret
@@ -792,6 +835,8 @@ sema_expr:
     je .Lse_bi_int_parse
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_NEW
     je .Lse_bi_vec_new
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_VEC_ZEROED
+    je .Lse_bi_vec_zeroed
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_SB_NEW
     je .Lse_bi_sb_new
 
@@ -954,6 +999,10 @@ sema_expr:
     je .Lse_c_ns_rand
     cmp eax, MOD_BUILTIN_PATH
     je .Lse_c_ns_path
+    cmp eax, MOD_BUILTIN_GZIP
+    je .Lse_c_ns_gzip
+    cmp eax, MOD_BUILTIN_TLS
+    je .Lse_c_ns_tls
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1039,6 +1088,22 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rip + .Lbi_crypto_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_gzip:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_gzip_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_tls:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_tls_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -2441,5 +2506,7 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
+    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_arity_err_bi
+    cmp ebx, BUILTIN_PROD_LAST;        jbe .Lsbx_prod_ext
     jmp .Lse_arity_err_bi
 

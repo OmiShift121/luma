@@ -89,7 +89,7 @@ SEC_RELRO
     .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
     .quad .Lbi_json_tab, .Lbi_regex_tab
     .quad .Lbi_crypto_tab, .Lbi_encoding_tab, .Lbi_time_tab
-    .quad .Lbi_rand_tab, .Lbi_path_tab
+    .quad .Lbi_rand_tab, .Lbi_path_tab, .Lbi_gzip_tab, .Lbi_tls_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
     .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
@@ -123,6 +123,13 @@ SEC_RELRO
     .quad .Lbi_net_epw;      .long BUILTIN_NET_EPOLL_WAIT,   0
     .quad .Lbi_net_pip4;     .long BUILTIN_NET_PEER_IPV4,    0
     .quad .Lbi_net_shut;     .long BUILTIN_NET_SHUTDOWN,     0
+    .quad .Lbi_net_res;      .long BUILTIN_NET_RESOLVE,      0
+    .quad .Lbi_net_res6;     .long BUILTIN_NET_RESOLVE6,     0
+    .quad .Lbi_net_tl6;      .long BUILTIN_NET_TCP_LISTEN6,  0
+    .quad .Lbi_net_tc6;      .long BUILTIN_NET_TCP_CONNECT6, 0
+    .quad .Lbi_net_ub6;      .long BUILTIN_NET_UDP_BIND6,    0
+    .quad .Lbi_net_us6;      .long BUILTIN_NET_UDP_SENDTO6,  0
+    .quad .Lbi_net_ur6;      .long BUILTIN_NET_UDP_RECV6,    0
     .quad 0, 0
 .Lbi_sync_tab:
     .quad .Lbi_sync_sp;      .long BUILTIN_SYNC_SPAWN,       0
@@ -293,12 +300,56 @@ SEC_RELRO
     .quad .Lbi_r_split; .long BUILTIN_REGEX_SPLIT,        0
     .quad 0, 0
 .Lbi_crypto_tab:
-    .quad .Lbi_c_sha;   .long BUILTIN_CRYPTO_SHA256,      0
-    .quad .Lbi_c_shab;  .long BUILTIN_CRYPTO_SHA256_B,    0
-    .quad .Lbi_c_hmac;  .long BUILTIN_CRYPTO_HMAC256,     0
-    .quad .Lbi_c_randb; .long BUILTIN_CRYPTO_RAND_B,      0
-    .quad .Lbi_c_md5;   .long BUILTIN_CRYPTO_MD5,         0
-    .quad .Lbi_c_md5b;  .long BUILTIN_CRYPTO_MD5_B,       0
+    .quad .Lbi_c_sha;    .long BUILTIN_CRYPTO_SHA256,        0
+    .quad .Lbi_c_shab;   .long BUILTIN_CRYPTO_SHA256_B,      0
+    .quad .Lbi_c_hmac;   .long BUILTIN_CRYPTO_HMAC256,       0
+    .quad .Lbi_c_randb;  .long BUILTIN_CRYPTO_RAND_B,        0
+    .quad .Lbi_c_md5;    .long BUILTIN_CRYPTO_MD5,           0
+    .quad .Lbi_c_md5b;   .long BUILTIN_CRYPTO_MD5_B,         0
+    .quad .Lbi_c_sha1;   .long BUILTIN_CRYPTO_SHA1,          0
+    .quad .Lbi_c_sha384; .long BUILTIN_CRYPTO_SHA384,        0
+    .quad .Lbi_c_sha512; .long BUILTIN_CRYPTO_SHA512,        0
+    .quad .Lbi_c_hm384;  .long BUILTIN_CRYPTO_HMAC384,       0
+    .quad .Lbi_c_hm512;  .long BUILTIN_CRYPTO_HMAC512,       0
+    .quad .Lbi_c_hkext;  .long BUILTIN_CRYPTO_HKDF_EXT,      0
+    .quad .Lbi_c_hkexp;  .long BUILTIN_CRYPTO_HKDF_EXP,      0
+    .quad .Lbi_c_a128e;  .long BUILTIN_CRYPTO_AES128_GCM_ENC,0
+    .quad .Lbi_c_a128d;  .long BUILTIN_CRYPTO_AES128_GCM_DEC,0
+    .quad .Lbi_c_a256e;  .long BUILTIN_CRYPTO_AES256_GCM_ENC,0
+    .quad .Lbi_c_a256d;  .long BUILTIN_CRYPTO_AES256_GCM_DEC,0
+    .quad .Lbi_c_cce;    .long BUILTIN_CRYPTO_CHACHA_ENC,    0
+    .quad .Lbi_c_ccd;    .long BUILTIN_CRYPTO_CHACHA_DEC,    0
+    .quad .Lbi_c_xpub;   .long BUILTIN_CRYPTO_X25519_PUB,    0
+    .quad .Lbi_c_xshr;   .long BUILTIN_CRYPTO_X25519_SHARED, 0
+    .quad .Lbi_c_edpub;  .long BUILTIN_CRYPTO_ED25519_PUB,   0
+    .quad .Lbi_c_edsig;  .long BUILTIN_CRYPTO_ED25519_SIGN,  0
+    .quad .Lbi_c_edver;  .long BUILTIN_CRYPTO_ED25519_VERIFY,0
+    .quad .Lbi_c_p2pub;  .long BUILTIN_CRYPTO_P256_PUB,      0
+    .quad .Lbi_c_p2shr;  .long BUILTIN_CRYPTO_P256_SHARED,   0
+    .quad 0, 0
+.Lbi_gzip_tab:
+    .quad .Lbi_gz_comp;  .long BUILTIN_GZIP_COMPRESS,        0
+    .quad .Lbi_gz_dec;   .long BUILTIN_GZIP_DECOMPRESS,      0
+    .quad .Lbi_gz_def;   .long BUILTIN_GZIP_DEFLATE,         0
+    .quad .Lbi_gz_inf;   .long BUILTIN_GZIP_INFLATE,         0
+    .quad .Lbi_gz_crc;   .long BUILTIN_GZIP_CRC32,           0
+    .quad 0, 0
+.Lbi_tls_tab:
+    .quad .Lbi_t_conn;   .long BUILTIN_TLS_CONNECT,          0
+    .quad .Lbi_t_connv;  .long BUILTIN_TLS_CONNECT_VER,      0
+    .quad .Lbi_t_lstn;   .long BUILTIN_TLS_LISTEN,           0
+    .quad .Lbi_t_lstnv;  .long BUILTIN_TLS_LISTEN_VER,       0
+    .quad .Lbi_t_acc;    .long BUILTIN_TLS_ACCEPT,           0
+    .quad .Lbi_t_snd;    .long BUILTIN_TLS_SEND,             0
+    .quad .Lbi_t_sndb;   .long BUILTIN_TLS_SEND_BYTES,       0
+    .quad .Lbi_t_rcv;    .long BUILTIN_TLS_RECV,             0
+    .quad .Lbi_t_rcvb;   .long BUILTIN_TLS_RECV_BYTES,       0
+    .quad .Lbi_t_ver;    .long BUILTIN_TLS_VERSION,          0
+    .quad .Lbi_t_cls;    .long BUILTIN_TLS_CLOSE,            0
+    .quad .Lbi_t_dconn;  .long BUILTIN_TLS_DTLS_CONNECT,     0
+    .quad .Lbi_t_dlstn;  .long BUILTIN_TLS_DTLS_LISTEN,      0
+    .quad .Lbi_t_dacc;   .long BUILTIN_TLS_DTLS_ACCEPT,      0
+    .quad .Lbi_t_wrap;   .long BUILTIN_TLS_WRAP_FD,          0
     .quad 0, 0
 .Lbi_encoding_tab:
     .quad .Lbi_e_b64e;  .long BUILTIN_ENC_B64_ENC,        0
@@ -333,6 +384,53 @@ SEC_RELRO
 .Lbi_os_kill:  .asciz "kill"
 .Lbi_os_tmp:   .asciz "tempDir"
 .Lbi_c_sha:    .asciz "sha256"
+.Lbi_c_sha1:   .asciz "sha1"
+.Lbi_c_sha384: .asciz "sha384"
+.Lbi_c_sha512: .asciz "sha512"
+.Lbi_c_hm384:  .asciz "hmacSha384"
+.Lbi_c_hm512:  .asciz "hmacSha512"
+.Lbi_c_hkext:  .asciz "hkdfExtract"
+.Lbi_c_hkexp:  .asciz "hkdfExpand"
+.Lbi_c_a128e:  .asciz "aes128GcmEncrypt"
+.Lbi_c_a128d:  .asciz "aes128GcmDecrypt"
+.Lbi_c_a256e:  .asciz "aes256GcmEncrypt"
+.Lbi_c_a256d:  .asciz "aes256GcmDecrypt"
+.Lbi_c_cce:    .asciz "chacha20Poly1305Encrypt"
+.Lbi_c_ccd:    .asciz "chacha20Poly1305Decrypt"
+.Lbi_c_xpub:   .asciz "x25519Public"
+.Lbi_c_xshr:   .asciz "x25519Shared"
+.Lbi_c_edpub:  .asciz "ed25519Public"
+.Lbi_c_edsig:  .asciz "ed25519Sign"
+.Lbi_c_edver:  .asciz "ed25519Verify"
+.Lbi_c_p2pub:  .asciz "p256Public"
+.Lbi_c_p2shr:  .asciz "p256Shared"
+.Lbi_gz_comp:  .asciz "compress"
+.Lbi_gz_dec:   .asciz "decompress"
+.Lbi_gz_def:   .asciz "deflate"
+.Lbi_gz_inf:   .asciz "inflate"
+.Lbi_gz_crc:   .asciz "crc32"
+.Lbi_net_res:  .asciz "resolve"
+.Lbi_net_res6: .asciz "resolve6"
+.Lbi_net_tl6:  .asciz "tcpListen6"
+.Lbi_net_tc6:  .asciz "tcpConnect6"
+.Lbi_net_ub6:  .asciz "udpBind6"
+.Lbi_net_us6:  .asciz "udpSendTo6"
+.Lbi_net_ur6:  .asciz "udpRecvFrom6"
+.Lbi_t_conn:   .asciz "connect"
+.Lbi_t_connv:  .asciz "connectVersion"
+.Lbi_t_lstn:   .asciz "listen"
+.Lbi_t_lstnv:  .asciz "listenVersion"
+.Lbi_t_acc:    .asciz "accept"
+.Lbi_t_snd:    .asciz "send"
+.Lbi_t_sndb:   .asciz "sendBytes"
+.Lbi_t_rcv:    .asciz "recv"
+.Lbi_t_rcvb:   .asciz "recvBytes"
+.Lbi_t_ver:    .asciz "protocolVersion"
+.Lbi_t_cls:    .asciz "close"
+.Lbi_t_dconn:  .asciz "dtlsConnect"
+.Lbi_t_dlstn:  .asciz "dtlsListen"
+.Lbi_t_dacc:   .asciz "dtlsAccept"
+.Lbi_t_wrap:   .asciz "wrapFd"
 .Lbi_c_shab:   .asciz "sha256Bytes"
 .Lbi_c_hmac:   .asciz "hmacSha256"
 .Lbi_c_randb:  .asciz "randomBytes"
@@ -593,6 +691,10 @@ SEC_RODATA
 .Le_ver_cause:       .asciz "the '@luma(\"...\")' minimum version requirement is newer than this compiler (check 'luma --version')"
 .Le_ver_help:        .asciz "upgrade the Luma compiler or lower the '@luma(\"...\")' version requirement if compatible"
 .Le_exh_code:        .asciz "E0404"
+.Le_tbound_code:     .asciz "E0405"
+.Le_tbound_title:    .asciz "type does not satisfy required trait bound"
+.Le_tbound_cause:    .asciz "a generic type argument must implement every trait listed in its bound"
+.Le_tbound_help:     .asciz "add 'impl TraitName for TypeName { ... }' for this type"
 .Le_exh_title:       .asciz "non-exhaustive switch on enum"
 .Le_exh_cause:       .asciz "not all variants of this enum are handled and there is no 'default:' arm"
 .Le_exh_help:        .asciz "add a 'case' for every missing variant, or add a 'default:' arm"

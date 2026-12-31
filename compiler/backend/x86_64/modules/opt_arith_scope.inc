@@ -796,7 +796,7 @@ cg_emit_switch:
     mov rdi, qword ptr [rsp + 528]
     call cg_fact_undo
     mov rdi, qword ptr [r15 + NODE_OFF_C]
-    call cg_emit_block
+    call .Lcsw_emit_arm
     call cg_bchk_clear
 
     # jmp switch_end (E9 <rel32>)
@@ -828,7 +828,7 @@ cg_emit_switch:
     mov rdi, qword ptr [rsp + 528]
     call cg_fact_undo
     mov rdi, qword ptr [r12 + NODE_OFF_C]
-    call cg_emit_block
+    call .Lcsw_emit_arm
     call cg_bchk_clear
 
 .Lcsw_patch_ends:
@@ -867,7 +867,18 @@ cg_emit_switch:
     inc rbx
     jmp 2b
 3:  call cg_bchk_clear
-    add rsp, 552
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne 4f
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 4f
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax
+    xor edi, edi
+    call cg_emit_lea_rbp                    # rax = &result_slot
+4:  add rsp, 552
     pop r15
     pop r14
     pop r13
@@ -875,6 +886,25 @@ cg_emit_switch:
     pop rbx
     leave
     ret
+
+.Lcsw_emit_arm:
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne cg_emit_block
+    call cg_emit_expr
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 1f
+    push rax
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    call cg_get_var_loc
+    mov esi, eax
+    mov edi, 7                              # rdi = &dst
+    call cg_emit_lea_rbp
+    pop rdi
+    call cg_emit_rep_movsq
+1:  ret
 
 # cg_emit_try(rdi=NODE_TRY ptr)
 cg_emit_try:
@@ -1030,7 +1060,7 @@ cg_detect_prog_mt:
     mov rax, qword ptr [rip + g_fns]
     xor edx, edx
 1:  cmp rdx, rcx; jae 2f
-    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C | FLAG_FN_ASYNC
     jnz .Ldmt_fn_mt
     cmp qword ptr [rip + g_single_core], 0
     jne 11f
@@ -1294,6 +1324,7 @@ cg_lstr_walk:
     cmp eax, NODE_METHOD; je .Llsw_meth
     cmp eax, NODE_CALL_IND; je .Llsw_meth
     cmp eax, NODE_SWITCH; je .Llsw_sw
+    cmp eax, NODE_MATCH;  je .Llsw_sw
     cmp eax, NODE_IF; je .Llsw_abc
     cmp eax, NODE_FOR; je .Llsw_abcd
     cmp eax, NODE_FOR_RANGE; je .Llsw_abc
@@ -1317,6 +1348,7 @@ cg_lstr_walk:
     cmp eax, NODE_RES_OK; je .Llsw_a
     cmp eax, NODE_RES_ERR; je .Llsw_a
     cmp eax, NODE_TRY_OP; je .Llsw_a
+    cmp eax, NODE_AWAIT; je .Llsw_a
     jmp .Llsw_done
 .Llsw_meth:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_lstr_walk
@@ -1461,6 +1493,7 @@ cg_fn_scan_str_scope:
     cmp eax, NODE_FOR_EACH; je .Lfss_c
     cmp eax, NODE_TRY; je .Lfss_ab
     cmp eax, NODE_SWITCH; je .Lfss_sw
+    cmp eax, NODE_MATCH;  je .Lfss_sw
     jmp .Lfss_done
 .Lfss_blk:
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -1928,6 +1961,8 @@ cg_node_has_call:
     je .Lnhc_list_a
     cmp eax, NODE_SWITCH
     je .Lnhc_switch
+    cmp eax, NODE_MATCH
+    je .Lnhc_switch
     cmp eax, NODE_CASE
     je .Lnhc_case
     cmp eax, NODE_IF
@@ -2297,6 +2332,8 @@ cg_mark_subtree_cl:
     cmp eax, NODE_ENUM_VAL
     je .Lmsc_list_a
     cmp eax, NODE_SWITCH
+    je .Lmsc_switch
+    cmp eax, NODE_MATCH
     je .Lmsc_switch
     cmp eax, NODE_CASE
     je .Lmsc_case
@@ -2704,6 +2741,7 @@ cg_mark_var_reads:
     cmp eax, NODE_CALL;         je .Lmvr_call
     cmp eax, NODE_ENUM_VAL;     je .Lmvr_list
     cmp eax, NODE_SWITCH;       je .Lmvr_switch
+    cmp eax, NODE_MATCH;        je .Lmvr_switch
     cmp eax, NODE_CASE;         je .Lmvr_case
     cmp eax, NODE_LET;          je .Lmvr_write
     cmp eax, NODE_ASSIGN;       je .Lmvr_write
@@ -2717,6 +2755,7 @@ cg_mark_var_reads:
     cmp eax, NODE_RES_OK;       je .Lmvr_a
     cmp eax, NODE_RES_ERR;      je .Lmvr_a
     cmp eax, NODE_TRY_OP;       je .Lmvr_a
+    cmp eax, NODE_AWAIT;        je .Lmvr_await
     cmp eax, NODE_BINARY;       je .Lmvr_binary
     cmp eax, NODE_FIELD_ASSIGN; je .Lmvr_ab
     cmp eax, NODE_TRY;          je .Lmvr_ab
@@ -2863,6 +2902,9 @@ cg_mark_var_reads:
     lea rcx, [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
 1:  call .Lmvr_add_w                        # weight only; dead 0-read non-byref vars stay cg_var_read=0
+    jmp .Lmvr_a
+.Lmvr_await:
+    inc qword ptr [rip + cg_body_calls]
     jmp .Lmvr_a
 .Lmvr_call:
     inc qword ptr [rip + cg_body_calls]

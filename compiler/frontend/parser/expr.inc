@@ -233,9 +233,25 @@ parse_unary:
     je .Lpu_op
     cmp eax, TOK_TILDE
     je .Lpu_op
+    cmp eax, TOK_AWAIT
+    je .Lpu_await
     pop r12
     pop rbx
     jmp parse_primary
+.Lpu_await:
+    call advance
+    mov rbx, rax
+    call parse_unary
+    cmp rax, -1
+    je .Lpu_ret
+    push rax
+    mov edi, NODE_AWAIT
+    mov esi, ebx
+    call node_alloc
+    pop rcx
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov dword ptr [rdx + NODE_OFF_EXTRA], 0
+    jmp .Lpu_ret
 .Lpu_op:
     mov r12d, eax
     call advance
@@ -317,6 +333,8 @@ parse_primary:
     je .Lpp_paren
     cmp eax, TOK_LBRACKET
     je .Lpp_array
+    cmp eax, TOK_MATCH
+    je .Lpp_match
 
     # Unexpected expression token -> E0002
     mov rdi, qword ptr [rip + p_pos]
@@ -493,6 +511,10 @@ parse_primary:
     mov dword ptr [rdx + NODE_OFF_TYPE], TY_NULL
     mov dword ptr [rdx + NODE_OFF_SYM], -1
     jmp .Lpp_ret
+
+.Lpp_match:
+    call parse_match_expr
+    jmp .Lpp_postfix
 
 .Lpp_ident:
     call advance
@@ -790,9 +812,38 @@ parse_primary:
     mov edi, TOK_IDENT
     lea rsi, [rip + .Lerr_exp_ident]
     call expect
+    mov r15d, eax           # save method name tok
     mov edi, TOK_LPAREN
     lea rsi, [rip + .Lerr_exp_lparen]
     call expect
+    cmp r14d, TY_SB
+    je .Lpp_vec_new_plain
+    cmp r15d, -1
+    je .Lpp_vec_new_plain
+    mov rax, r15
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lstr_zeroed]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lpp_vec_new_plain
+    call parse_expr
+    mov r15, rax            # length expr
+    mov edi, TOK_RPAREN
+    lea rsi, [rip + .Lerr_exp_rparen]
+    call expect
+    mov edi, NODE_CALL
+    mov esi, ebx
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r15
+    mov qword ptr [rdx + NODE_OFF_B], 0
+    mov dword ptr [rdx + NODE_OFF_EXTRA], 1
+    mov dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_ZEROED
+    mov dword ptr [rdx + NODE_OFF_AUX], r14d
+    jmp .Lpp_postfix
+.Lpp_vec_new_plain:
     mov edi, TOK_RPAREN
     lea rsi, [rip + .Lerr_exp_rparen]
     call expect

@@ -1,16 +1,29 @@
-// Default target ID for this native compiler binary (overridden by `make dist-compilers` per host)
-// 0=linux-x86_64, 1=linux-arm64, 2=linux-arm32, 3=linux-x86, 4=riscv64, 5=riscv32,
-// 6=macos-arm64, 7=macos-x86_64, 8=windows-x86_64, 9=windows-x86, 10=windows-arm64, 11=windows-arm32
 import * as fs from "fs";
+import { runDriverWithArenas } from "./entry/driver.lm";
 
 export function hostDefaultTarget(): i64 {
-    return 0;
+    return 6;
 }
 
 export function hostTargetName(): str {
-    return "linux-x86_64";
+    return "macos-arm64";
 }
 
 export function hostReadLine(): str {
     return fs.readLine() ?? "";
+}
+
+export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
+    let sb = StringBuilder.new();
+    for (let i: i64 = 0; i < len; i = i + 1) {
+        sb.appendByte(buf[off + i]);
+    }
+    return sb.toString();
+}
+
+export function hostRun() {
+    let ir = Vec<i64>.zeroed(2621440);
+    let mem = Vec<u8>.zeroed(4194304);
+    let out = Vec<u8>.zeroed(4194304);
+    runDriverWithArenas(ir, mem, out);
 }

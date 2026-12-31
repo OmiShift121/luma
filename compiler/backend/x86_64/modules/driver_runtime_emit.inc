@@ -2253,6 +2253,37 @@ x86_64_codegen:
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
     call emit_bytes
 2205:
+    bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    jnc 2206f
+    # Allocate 4096B 64-byte aligned BSS block for prod_ext state (TLS conns, etc.)
+    mov rax, qword ptr [rip + g_bss_size]
+    add rax, 63; and rax, -64
+    mov r14, rax
+    add rax, 4096
+    mov qword ptr [rip + g_bss_size], rax
+    # Trampoline `jmp HELPER_STR_ALLOC` (5B) right before entry
+    mov edi, 0xE9; call emit_u8
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
+    lea rdi, [rip + .Lx64_tramp_json]       # lea r9, [rip - 12] (&tramp_alloc)
+    mov esi, 7; call emit_bytes
+    mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (bss_ptr)
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
+    xor edi, edi
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    jne 22051f
+    mov edi, 1
+22051: call emit_u32
+    lea rdi, [rip + .Lx64_prod_ext_blob]
+    mov esi, .Lx64_prod_ext_blob_end - .Lx64_prod_ext_blob
+    call emit_bytes
+2206:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f
     mov rax, qword ptr [rip + g_code_len]

@@ -887,6 +887,35 @@ a64_emit_stdlib_ext:
 3:  pop r12; pop rbx
     ret
 
+# --- Pure ARM64 Assembly Production Runtime Engine (prod_ext_blob.inc) ---
+a64_emit_prod_ext:
+    push rbx; push r12
+    cmp qword ptr [rip + g_bss_size], 0x174000
+    jae 1f
+    mov qword ptr [rip + g_bss_size], 0x174000
+1:  mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x14000000; call a64_emit32    # b HELPER_STR_ALLOC (+0)
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
+    mov edi, 0x10FFFFE5; call a64_emit32    # adr x5, -4 (&tramp_alloc)
+    mov r8, qword ptr [rip + g_code_len]
+    mov edi, 0x90000006; call a64_emit32    # adrp x6, bss_page
+    mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x9145C0C6; call a64_emit32    # add x6, x6, #0x170, lsl #12 (bss + 0x170000)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 4f
+    mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
+4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS)
+5:  call a64_emit32
+    lea rbx, [rip + .La64_prod_ext_blob]
+    lea r12, [rip + .La64_prod_ext_blob_end]
+2:  cmp rbx, r12; jae 3f
+    mov edi, dword ptr [rbx]; call a64_emit32
+    add rbx, 4; jmp 2b
+3:  pop r12; pop rbx
+    ret
+
 SEC_RODATA
 .La64_s_darwin:  .asciz "darwin"
 .La64_s_linux:   .asciz "linux"
@@ -909,3 +938,7 @@ SEC_RODATA
 .La64_stdlib_ext_blob:
 .include "compiler/backend/arm64/stdlib_ext_blob.inc"
 .La64_stdlib_ext_blob_end:
+.p2align 3
+.La64_prod_ext_blob:
+.include "compiler/backend/arm64/prod_ext_blob.inc"
+.La64_prod_ext_blob_end:

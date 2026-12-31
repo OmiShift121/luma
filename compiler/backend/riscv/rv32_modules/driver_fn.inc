@@ -40,9 +40,10 @@ riscv32_codegen:
     mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T1; xor r8d, r8d; call r32_s
     mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T2; mov r8d, 4;   call r32_s
 .Lr32_start_call:
-    # _start: jal ra, main; li a0, 0; li a7, 94; ecall
+    # _start: call main; li a0, 0; li a7, 94; ecall
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0x000000EF; call r32_emit32
+    mov edi, 0x00000F97; call r32_emit32
+    mov edi, 0x000F80E7; call r32_emit32
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
     mov edi, 0x13; xor esi, esi; mov edx, R32_A7; xor ecx, ecx; mov r8d, 94;  call r32_i
@@ -91,6 +92,9 @@ riscv32_codegen:
     mov edi, ecx; call r32_patch_j; jmp .Lr32p_next
 .Lr32p_helper:
     lea rax, [rip + g_helper_offs]; mov rsi, qword ptr [rax + rdx * 8]
+    mov r8, qword ptr [rip + g_code_buf]
+    mov eax, dword ptr [r8 + rcx]; and eax, 0x7F
+    cmp eax, 0x17; je .Lr32p_auipc
     mov edi, ecx; call r32_patch_j; jmp .Lr32p_next
 .Lr32p_rodata:
     lea rsi, [r14 + rdx]; jmp .Lr32p_auipc

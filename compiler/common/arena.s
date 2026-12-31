@@ -217,7 +217,7 @@ arena_reset:
 # Results, structs & data-carrying enums; 0 for scalars, unit enums, slices, arrays, and VMETA_BYREF params.
 .global ty_agg_size
 ty_agg_size:
-    test edi, VMETA_BYREF
+    test edi, VMETA_BYREF | TY_FUTURE_FLAG
     jnz .Ltas_zero
     movzx ecx, dil
     cmp ecx, TY_SB

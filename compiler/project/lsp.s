@@ -1442,6 +1442,7 @@ lsp_receiver_type:
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_STRUCT_LIT; je .Lrecv_type
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_CALL; jne .Lrecv_unknown
     cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_NEW; je .Lrecv_aux
+    cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_VEC_ZEROED; je .Lrecv_aux
     cmp dword ptr [rdx + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .Lrecv_unknown
 .Lrecv_aux:
     mov eax, dword ptr [rdx + NODE_OFF_AUX]; ret

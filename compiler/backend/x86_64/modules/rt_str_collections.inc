@@ -709,6 +709,15 @@
     sub qword ptr [r8 + 8], r9
     mov dword ptr [r8], 0
     mov r14, r9
+    cmp qword ptr [r12 + 8], 0
+    je .Lvg_have_mem
+    push rax
+    lea rdi, [rax + LIN_VEC_HEADER]
+    lea rcx, [r14 - LIN_VEC_HEADER]
+    shr rcx, 3
+    xor eax, eax
+    rep stosq
+    pop rax
     jmp .Lvg_have_mem
 .Lvg_cache_miss:
     mov dword ptr [r8], 0

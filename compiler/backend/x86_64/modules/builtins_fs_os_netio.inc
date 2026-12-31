@@ -18,6 +18,35 @@
     mov edi, HELPER_VEC_FREE; xor esi, esi; call emit_call_helper
     mov esi, r13d; xor edi, edi; call cg_emit_lea_rbp # rax = &temp_slot
     jmp .Lce_ret
+.Lcc_vec_zeroed:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr # rax = len
+    # clamp < 0 to 0: xor ecx, ecx; test rax, rax; cmovs rax, rcx
+    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8
+    mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xC0; call emit_u8
+    mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8; mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8
+    mov edi, 0x50; call emit_u8             # push rax (len)
+    mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_get_var_loc
+    mov r13d, eax
+    mov esi, r13d; mov edi, 7; call cg_emit_lea_rbp # rdi = &temp_slot
+    mov edi, HELPER_VEC_FREE; xor esi, esi; call emit_call_helper
+    mov edi, 0x5E; call emit_u8             # pop rsi (len)
+    mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xF6; call emit_u8 # test rsi, rsi
+    mov edi, 0x0F; call emit_u8; mov edi, 0x84; call emit_u8 # jz done
+    mov r14, qword ptr [rip + g_code_len]; xor edi, edi; call emit_u32
+    mov esi, r13d; mov edi, 7; call cg_emit_lea_rbp # rdi = &temp_slot
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x77; call emit_u8; mov edi, 8; call emit_u8 # mov [rdi+8], rsi
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call ty_vec_elem
+    mov r15d, eax
+    mov edi, r15d; call ty_agg_size
+    test eax, eax
+    jnz 1f
+    mov edi, r15d; call ty_elem_stride
+1:  mov edi, 0xBA; call emit_u8; mov edi, eax; call emit_u32 # mov edx, elem_size
+    mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
+    mov rax, qword ptr [rip + g_code_len]; sub rax, r14; sub rax, 4
+    mov rcx, qword ptr [rip + g_code_buf]; mov dword ptr [rcx + r14], eax
+    mov esi, r13d; xor edi, edi; call cg_emit_lea_rbp # rax = &temp_slot
+    jmp .Lce_ret
 .Lcc_os_arg:
     mov r14d, HELPER_OS_ARG
     jmp .Lcc_fo_1arg_sret

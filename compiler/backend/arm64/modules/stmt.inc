@@ -2316,7 +2316,7 @@ a64_emit_switch:
 
 .Lasw_body:
     mov rdi, qword ptr [r15 + NODE_OFF_C]
-    call a64_emit_block
+    call .Lasw_emit_arm
     call a64_emit_b_ph                      # b switch_end
     mov rcx, qword ptr [rsp + 512]
     cmp rcx, 128
@@ -2334,7 +2334,7 @@ a64_emit_switch:
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     cmp rdi, -1
     je .Lasw_patch
-    call a64_emit_block
+    call .Lasw_emit_arm
 
 .Lasw_patch:
     mov r13, qword ptr [rip + g_code_len]
@@ -2349,7 +2349,16 @@ a64_emit_switch:
     jmp .Lasw_ploop
 
 .Lasw_done:
-    add rsp, 552
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne 9f
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 9f
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    xor esi, esi
+    call a64_lea_var
+9:  add rsp, 552
     pop r15
     pop r14
     pop r13
@@ -2357,6 +2366,23 @@ a64_emit_switch:
     pop rbx
     leave
     ret
+
+.Lasw_emit_arm:
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
+    jne a64_emit_block
+    call a64_emit_expr
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call ty_agg_size
+    test eax, eax
+    jz 1f
+    push rax
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (src)
+    mov edi, dword ptr [r12 + NODE_OFF_D]
+    mov esi, 2
+    call a64_lea_var                        # x2 = &dst
+    pop rdi
+    call a64_emit_agg_copy
+1:  ret
 
 # a64_emit_try(rdi=NODE_TRY ptr)
 a64_emit_try:

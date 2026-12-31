@@ -207,6 +207,7 @@ cg_collect_asg:
     cmp eax, NODE_FOR_RANGE; je .Lca_loopvar
     cmp eax, NODE_FOR_EACH;  je .Lca_loopvar
     cmp eax, NODE_SWITCH;    je .Lca_switch
+    cmp eax, NODE_MATCH;     je .Lca_switch
     cmp eax, NODE_CASE;      je .Lca_case
     cmp eax, NODE_TRY;       je .Lca_try
     jmp 9f
@@ -313,8 +314,10 @@ cg_scan_bc:
     or r13d, eax
     jmp 9f
 4:  cmp eax, NODE_SWITCH
+    je 40f
+    cmp eax, NODE_MATCH
     jne 6f
-    mov rbx, qword ptr [r12 + NODE_OFF_B]
+40: mov rbx, qword ptr [r12 + NODE_OFF_B]
 7:  cmp rbx, -1; je 8f
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     push rax
@@ -914,6 +917,7 @@ cg_fix_walk:
     cmp eax, NODE_FOR_RANGE; je .Lfw_loopvar
     cmp eax, NODE_FOR_EACH;  je .Lfw_loopvar
     cmp eax, NODE_SWITCH;    je .Lfw_switch
+    cmp eax, NODE_MATCH;     je .Lfw_switch
     cmp eax, NODE_CASE;      je .Lfw_case
     cmp eax, NODE_TRY;       je .Lfw_try
     jmp 9f

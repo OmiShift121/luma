@@ -100,7 +100,9 @@ r32_emit_call_helper:
     or qword ptr [rip + g_used_helpers2], rax
 2:  mov rax, qword ptr [rip + g_code_len]
     push rax
-    mov edi, 0x000000EF                         # jal ra, 0
+    mov edi, 0x00000F97                         # auipc t6, 0
+    call r32_emit32
+    mov edi, 0x000F80E7                         # jalr ra, t6, 0
     call r32_emit32
     pop rdi
     mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx

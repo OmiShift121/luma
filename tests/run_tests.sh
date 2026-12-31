@@ -3456,6 +3456,12 @@ for test in lsp_test lsp_completion_test; do
     fi
 done
 
+if timeout 60s python3 -B "$ROOT/tests/cli/prod_tls_test.py" "$LUMA"; then
+    ok "Phase 2/3/4: match, trait/impl, async/await, crypto/gzip/DNS/IPv6, 9-version SSL/TLS/DTLS + OpenSSL interop"
+else
+    fail "prod_tls_test"
+fi
+
 # Functional programming compile-time memory safety & formatter checks
 FP_OK=1
 cat << 'EOF' > "$TMP/fp_mut_cap.lm"

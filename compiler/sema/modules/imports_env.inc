@@ -285,7 +285,7 @@ sema_find_ns_import:
 sema_builtin_module:
     xor edx, edx
     sub eax, MOD_BUILTIN_NET
-    cmp eax, MOD_BUILTIN_PATH - MOD_BUILTIN_NET
+    cmp eax, MOD_BUILTIN_TLS - MOD_BUILTIN_NET
     ja 1f
     lea rdx, [rip + .Lbi_modules]
     mov rdx, qword ptr [rdx + rax * 8]

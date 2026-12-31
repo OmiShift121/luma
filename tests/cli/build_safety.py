@@ -63,7 +63,7 @@ def check_new(compiler, root, failures):
 def check_module_sizes(compiler, root):
     # Each file fits, but the formatter's final newline fills the shared
     # source buffer before the imported module's terminator.
-    limit = 2 * 1024 * 1024
+    limit = 8 * 1024 * 1024
     header = b'import { answer } from "./helper.lm";\nprintln(answer());\n//'
     module = b'export function answer(): i64 { return 42; }\n'
     main = root / "main.lm"

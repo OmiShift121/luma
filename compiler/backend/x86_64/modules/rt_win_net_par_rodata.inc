@@ -2602,6 +2602,10 @@ SEC_RODATA
 .Lx64_stdlib_ext_blob:
 .include "compiler/backend/x86_64/stdlib_ext_blob.inc"
 .Lx64_stdlib_ext_blob_end:
+.p2align 3
+.Lx64_prod_ext_blob:
+.include "compiler/backend/x86_64/prod_ext_blob.inc"
+.Lx64_prod_ext_blob_end:
 .Lx64_s_darwin:  .asciz "darwin"
 .Lx64_s_linux:   .asciz "linux"
 .Lx64_s_windows: .asciz "windows"

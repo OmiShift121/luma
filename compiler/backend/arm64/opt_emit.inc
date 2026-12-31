@@ -387,6 +387,7 @@ a64_scan_node:
     cmp eax, NODE_RES_OK;      je .Lasn_a
     cmp eax, NODE_RES_ERR;     je .Lasn_a
     cmp eax, NODE_TRY_OP;      je .Lasn_a
+    cmp eax, NODE_AWAIT;       je .Lasn_await
     cmp eax, NODE_FIELD;       je .Lasn_a
     cmp eax, NODE_FIELD_INIT;  je .Lasn_a
     cmp eax, NODE_FIELD_ASSIGN;je .Lasn_ab
@@ -398,6 +399,7 @@ a64_scan_node:
     cmp eax, NODE_FOR_RANGE;   je .Lasn_for_range
     cmp eax, NODE_FOR_EACH;    je .Lasn_for_each
     cmp eax, NODE_SWITCH;      je .Lasn_switch
+    cmp eax, NODE_MATCH;       je .Lasn_switch
     cmp eax, NODE_TRY;         je .Lasn_try
     cmp eax, NODE_CALL;        je .Lasn_call
     cmp eax, NODE_METHOD;      je .Lasn_method
@@ -472,6 +474,8 @@ a64_scan_node:
     cmp eax, TY_SLICE_BASE; jb .Lasn_a
     cmp eax, TY_ARRAY_BASE; jae .Lasn_a
     inc edi; mov esi, r13d; call a64_add_weight # slice len var (sym + 1)!
+.Lasn_await:
+    mov qword ptr [rip + a64_fn_is_leaf], 0
 .Lasn_a:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov esi, r13d
@@ -4045,6 +4049,7 @@ a64_nrvo_scan:
     cmp eax, NODE_FOR_RANGE; je .Lanrs_c
     cmp eax, NODE_FOR_EACH;  je .Lanrs_c
     cmp eax, NODE_SWITCH; je .Lanrs_sw
+    cmp eax, NODE_MATCH;  je .Lanrs_sw
     cmp eax, NODE_TRY;    je .Lanrs_ab
     jmp .Lanrs_done
 .Lanrs_ret:

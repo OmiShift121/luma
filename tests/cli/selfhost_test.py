@@ -18,14 +18,31 @@ def build_selfhost_macos():
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
-        for p in (ROOT / "compiler_selfhost/src").glob("*.lm"):
-            (tdp / p.name).write_bytes(p.read_bytes())
+        for p in (ROOT / "compiler_selfhost/src").rglob("*.lm"):
+            rel = p.relative_to(ROOT / "compiler_selfhost/src")
+            dst = tdp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(p.read_bytes())
         (tdp / "host_target.lm").write_text(
             'import * as fs from "fs";\n'
+            'import { runDriverWithArenas } from "./entry/driver.lm";\n'
             'export function hostDefaultTarget(): i64 { return 6; }\n'
             'export function hostTargetName(): str { return "macos-arm64"; }\n'
             'export function hostReadLine(): str { return fs.readLine() ?? ""; }\n'
+            'export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {\n'
+            '    let sb = StringBuilder.new();\n'
+            '    for (let i: i64 = 0; i < len; i = i + 1) { sb.appendByte(buf[off + i]); }\n'
+            '    return sb.toString();\n'
+            '}\n'
+            'export function hostRun() {\n'
+            '    let ir = Vec<i64>.zeroed(2621440);\n'
+            '    let mem = Vec<u8>.zeroed(4194304);\n'
+            '    let out = Vec<u8>.zeroed(4194304);\n'
+            '    runDriverWithArenas(ir, mem, out);\n'
+            '}\n'
         )
+        if Path(SELFHOST).exists():
+            Path(SELFHOST).unlink()
         subprocess.run(
             [LUMA, "build", "--release", "--single-core", "--target", "macos-arm64", "main.lm", "-o", SELFHOST],
             cwd=tdp,
@@ -154,6 +171,47 @@ function main() {
             subprocess.run([SELFHOST, "build", str(src_ok), "-o", str(sh_bin)], check=True, stdout=subprocess.DEVNULL)
             if i >= 2: bld_ts.append((time.perf_counter() - t0) * 1000.0)
         print(f"[BENCH] selfhost cold check = {statistics.median(chk_ts):.2f} ms, cold build = {statistics.median(bld_ts):.2f} ms, bin = {sh_bin.stat().st_size} bytes")
+
+    # 7. True Stage-1 -> Stage-2 -> Stage-3 bit-identical fixed-point self-hosting bootstrap!
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        for p in (ROOT / "compiler_selfhost/src").rglob("*.lm"):
+            rel = p.relative_to(ROOT / "compiler_selfhost/src")
+            dst = tdp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(p.read_bytes())
+        (tdp / "host_target.lm").write_text(
+            'import * as fs from "fs";\n'
+            'import { runDriverWithArenas } from "./entry/driver.lm";\n'
+            'export function hostDefaultTarget(): i64 { return 6; }\n'
+            'export function hostTargetName(): str { return "macos-arm64"; }\n'
+            'export function hostReadLine(): str { return fs.readLine() ?? ""; }\n'
+            'export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {\n'
+            '    let sb = StringBuilder.new();\n'
+            '    for (let i: i64 = 0; i < len; i = i + 1) { sb.appendByte(buf[off + i]); }\n'
+            '    return sb.toString();\n'
+            '}\n'
+            'export function hostRun() {\n'
+            '    let ir = Vec<i64>.zeroed(2621440);\n'
+            '    let mem = Vec<u8>.zeroed(4194304);\n'
+            '    let out = Vec<u8>.zeroed(4194304);\n'
+            '    runDriverWithArenas(ir, mem, out);\n'
+            '}\n'
+        )
+        s2 = tdp / "luma_s2"
+        s3 = tdp / "luma_s3"
+        t0 = time.perf_counter()
+        subprocess.run([SELFHOST, "build", "main.lm", "-o", str(s2)], cwd=tdp, check=True, stdout=subprocess.DEVNULL)
+        t_s1 = (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        subprocess.run([str(s2), "build", "main.lm", "-o", str(s3)], cwd=tdp, check=True, stdout=subprocess.DEVNULL)
+        t_s2 = (time.perf_counter() - t0) * 1000.0
+        b2 = s2.read_bytes()
+        b3 = s3.read_bytes()
+        assert b2 == b3, f"Stage-2 ({len(b2)}B) != Stage-3 ({len(b3)}B) bootstrap mismatch!"
+        v3 = subprocess.run([str(s3), "--version"], capture_output=True, text=True, check=True).stdout.strip()
+        assert "native self-hosted" in v3, v3
+        print(f"[PASS] True Self-Hosting Stage-1->2 ({t_s1:.1f} ms) -> Stage-2->3 ({t_s2:.1f} ms): BIT-IDENTICAL ({len(b2)} bytes)!")
 
 
 if __name__ == "__main__":

@@ -568,6 +568,7 @@ a64_dce_walk:
     cmp ebx, NODE_RES_OK; je .Ladw_a
     cmp ebx, NODE_RES_ERR; je .Ladw_a
     cmp ebx, NODE_TRY_OP; je .Ladw_a
+    cmp ebx, NODE_AWAIT; je .Ladw_a
     cmp ebx, NODE_ASSIGN; je .Ladw_a
     cmp ebx, NODE_LET; je .Ladw_a
 
@@ -591,6 +592,7 @@ a64_dce_walk:
     cmp ebx, NODE_IF; je .Ladw_abc
     cmp ebx, NODE_FOR_RANGE; je .Ladw_abc
     cmp ebx, NODE_SWITCH; je .Ladw_abc
+    cmp ebx, NODE_MATCH;  je .Ladw_abc
     cmp ebx, NODE_CASE; je .Ladw_abc
 
     # Four-child A + B + C + D (NODE_FOR: init, cond, step, body)

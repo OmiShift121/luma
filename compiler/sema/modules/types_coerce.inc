@@ -133,12 +133,14 @@ sema_coerce:
     je .Lco_res_ctor
     cmp eax, NODE_RES_ERR
     je .Lco_res_ctor
-    # Contextual `Vec.new()` / `Map.new()` / `Set.new()` constructor: adopt expected collection type
+    # Contextual `Vec.new()` / `Vec.zeroed(n)` / `Map.new()` / `Set.new()` constructor: adopt expected collection type
     cmp eax, NODE_CALL
     jne .Lco_not_vnew
     cmp dword ptr [rbx + NODE_OFF_SYM], BUILTIN_VEC_NEW
+    je 1f
+    cmp dword ptr [rbx + NODE_OFF_SYM], BUILTIN_VEC_ZEROED
     jne .Lco_not_vnew
-    cmp dword ptr [rbx + NODE_OFF_TYPE], TY_UNKNOWN
+1:  cmp dword ptr [rbx + NODE_OFF_TYPE], TY_UNKNOWN
     jne .Lco_not_vnew
     movzx ecx, r12b
     cmp ecx, TY_VEC_BASE + 1

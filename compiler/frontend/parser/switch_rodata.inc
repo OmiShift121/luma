@@ -314,6 +314,248 @@ parse_switch:
     leave
     ret
 
+# parse_match_expr() -> rax (NODE_MATCH idx or -1)
+# Syntax: match (scrut) { Pat => expr, ... , _ => expr }  (parentheses around scrut are optional)
+parse_match_expr:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    # [rsp+0]  = match tok
+    # [rsp+8]  = scrutinee expr node idx
+    # [rsp+16] = case head (-1)
+    # [rsp+24] = case tail (-1)
+    # [rsp+32] = default expr idx (-1)
+
+    call advance                            # consume 'match'
+    mov qword ptr [rsp + 0], rax
+    call peek_kind
+    cmp eax, TOK_LPAREN
+    jne .Lpm_no_paren
+    call advance                            # consume '('
+    call parse_expr
+    mov qword ptr [rsp + 8], rax
+    mov edi, TOK_RPAREN
+    lea rsi, [rip + .Lerr_exp_rparen]
+    call expect
+    jmp .Lpm_lbrace
+.Lpm_no_paren:
+    call parse_expr
+    mov qword ptr [rsp + 8], rax
+.Lpm_lbrace:
+    mov edi, TOK_LBRACE
+    lea rsi, [rip + .Lerr_exp_lbrace]
+    call expect
+    cmp eax, -1
+    je .Lpm_err
+
+    mov qword ptr [rsp + 16], -1
+    mov qword ptr [rsp + 24], -1
+    mov qword ptr [rsp + 32], -1
+
+.Lpm_loop:
+    call peek_kind
+    cmp eax, TOK_RBRACE
+    je .Lpm_close
+    cmp eax, TOK_EOF
+    je .Lpm_close
+    cmp eax, TOK_DEFAULT
+    je .Lpm_default
+    # Check wildcard `_` followed by `=>`
+    cmp eax, TOK_IDENT
+    jne .Lpm_chk_lit
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    cmp dword ptr [rax + TOK_OFF_LEN], 1
+    jne .Lpm_enum_pat
+    mov rcx, qword ptr [rax + TOK_OFF_PTR]
+    cmp byte ptr [rcx], 95                  # '_'
+    je .Lpm_default
+    jmp .Lpm_enum_pat
+
+.Lpm_default:
+    call advance                            # consume '_' or 'default'
+    mov edi, TOK_FAT_ARROW
+    lea rsi, [rip + .Lerr_exp_arrow]
+    call expect
+    call parse_expr
+    mov qword ptr [rsp + 32], rax
+    call peek_kind
+    cmp eax, TOK_COMMA
+    je 1f
+    cmp eax, TOK_SEMI
+    jne .Lpm_loop
+1:  call advance
+    jmp .Lpm_loop
+
+.Lpm_chk_lit:
+    cmp eax, TOK_INT
+    je .Lpm_lit
+    cmp eax, TOK_MINUS
+    je .Lpm_lit
+    cmp eax, TOK_TRUE
+    je .Lpm_lit
+    cmp eax, TOK_FALSE
+    je .Lpm_lit
+    mov rdi, qword ptr [rip + p_pos]
+    lea rsi, [rip + .Lerr_p_code]
+    lea rdx, [rip + .Lerr_exp_case_pat]
+    lea rcx, [rip + .Lerr_p_cause]
+    lea r8, [rip + .Lerr_case_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    call advance
+    jmp .Lpm_loop
+
+.Lpm_lit:
+    mov rbx, qword ptr [rip + p_pos]
+    call parse_unary
+    mov r12, rax
+    mov edi, TOK_FAT_ARROW
+    lea rsi, [rip + .Lerr_exp_arrow]
+    call expect
+    call parse_expr
+    mov r13, rax
+    mov edi, NODE_CASE
+    mov esi, ebx
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], 0
+    mov qword ptr [rdx + NODE_OFF_A], r12
+    mov qword ptr [rdx + NODE_OFF_B], -1
+    mov qword ptr [rdx + NODE_OFF_C], r13
+    mov qword ptr [rdx + NODE_OFF_D], -1
+    jmp .Lpm_append
+
+.Lpm_enum_pat:
+    call advance
+    mov rbx, rax
+    mov r14, -1
+    call peek_kind
+    cmp eax, TOK_DOT
+    jne .Lpm_ep_args
+    mov r14, rbx
+    call advance
+    mov edi, TOK_IDENT
+    lea rsi, [rip + .Lerr_exp_ident]
+    call expect
+    cmp eax, -1
+    je .Lpm_err
+    mov rbx, rax
+.Lpm_ep_args:
+    mov r12, -1
+    mov r13, -1
+    call peek_kind
+    cmp eax, TOK_LPAREN
+    jne .Lpm_ep_arrow
+    call advance
+    call peek_kind
+    cmp eax, TOK_RPAREN
+    je .Lpm_ep_rparen
+.Lpm_ep_bloop:
+    mov edi, TOK_IDENT
+    lea rsi, [rip + .Lerr_exp_ident]
+    call expect
+    cmp eax, -1
+    je .Lpm_ep_rparen
+    mov esi, eax
+    mov edi, NODE_IDENT
+    call node_alloc
+    cmp r12, -1
+    jne .Lpm_ep_btail
+    mov r12, rax
+    mov r13, rax
+    jmp .Lpm_ep_bnext
+.Lpm_ep_btail:
+    mov rcx, r13
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov r13, rax
+.Lpm_ep_bnext:
+    call peek_kind
+    cmp eax, TOK_COMMA
+    jne .Lpm_ep_rparen
+    call advance
+    jmp .Lpm_ep_bloop
+.Lpm_ep_rparen:
+    mov edi, TOK_RPAREN
+    lea rsi, [rip + .Lerr_exp_rparen]
+    call expect
+.Lpm_ep_arrow:
+    mov edi, TOK_FAT_ARROW
+    lea rsi, [rip + .Lerr_exp_arrow]
+    call expect
+    call parse_expr
+    mov r15, rax
+    mov edi, NODE_CASE
+    mov esi, ebx
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_CASE_ENUM
+    mov qword ptr [rdx + NODE_OFF_A], -1
+    mov qword ptr [rdx + NODE_OFF_B], r12
+    mov qword ptr [rdx + NODE_OFF_C], r15
+    mov qword ptr [rdx + NODE_OFF_D], r14
+
+.Lpm_append:
+    cmp qword ptr [rsp + 16], -1
+    jne .Lpm_app_tail
+    mov qword ptr [rsp + 16], rax
+    mov qword ptr [rsp + 24], rax
+    jmp .Lpm_opt_comma
+.Lpm_app_tail:
+    mov rcx, qword ptr [rsp + 24]
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov qword ptr [rsp + 24], rax
+.Lpm_opt_comma:
+    call peek_kind
+    cmp eax, TOK_COMMA
+    je 1f
+    cmp eax, TOK_SEMI
+    jne .Lpm_loop
+1:  call advance
+    jmp .Lpm_loop
+
+.Lpm_close:
+    mov edi, TOK_RBRACE
+    lea rsi, [rip + .Lerr_exp_rbrace]
+    call expect
+    mov edi, NODE_MATCH
+    mov esi, dword ptr [rsp + 0]
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_TYPE], TY_UNKNOWN
+    mov rax, qword ptr [rsp + 8]
+    mov qword ptr [rdx + NODE_OFF_A], rax
+    mov rax, qword ptr [rsp + 16]
+    mov qword ptr [rdx + NODE_OFF_B], rax
+    mov rax, qword ptr [rsp + 32]
+    mov qword ptr [rdx + NODE_OFF_C], rax
+    mov qword ptr [rdx + NODE_OFF_D], -1
+    sub rdx, qword ptr [rip + g_nodes]
+    shr rdx, NODE_SHIFT
+    mov rax, rdx
+    jmp .Lpm_ret
+
+.Lpm_err:
+    mov rax, -1
+.Lpm_ret:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
 SEC_RODATA
 .Lstr_main:     .asciz "main"
 .Lstr_from:     .asciz "from"
@@ -322,6 +564,7 @@ SEC_RODATA
 .Lstr_min:      .asciz "MIN"
 .Lstr_size:     .asciz "SIZE"
 .Lstr_impl:     .asciz "impl"
+.Lstr_trait:    .asciz "trait"
 .Lstr_self:     .asciz "self"
 .Lstr_packed:   .asciz "packed"
 .Lstr_test:     .asciz "test"
@@ -460,3 +703,9 @@ SEC_RODATA
 .Lerr_exp_catch:        .asciz "expected 'catch' after 'try { ... }' block"
 .Lstr_map:              .asciz "Map"
 .Lstr_set:              .asciz "Set"
+.Lstr_zeroed:           .asciz "zeroed"
+.Lerr_exp_arrow:        .asciz "expected '=>' after match arm pattern"
+.Lerr_trait_code:       .asciz "E0405"
+.Lerr_trait_undef:      .asciz "unknown trait name"
+.Lerr_trait_miss:       .asciz "missing required trait method in impl block"
+.Lerr_trait_help:       .asciz "declare the trait first with 'trait Name { ... }' and implement every required method"

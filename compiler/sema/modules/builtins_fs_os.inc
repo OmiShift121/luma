@@ -243,6 +243,27 @@
 1:  mov eax, r15d
     jmp .Lse_ret
 
+# Vec<T>.zeroed(len: i64): Vec<T>
+.Lse_bi_vec_zeroed:
+    call .Lsbf_check_alloc
+    mov r15d, dword ptr [r12 + NODE_OFF_AUX]
+    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, TY_I64
+    call sema_coerce
+    cmp eax, -1
+    jne 1f
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
+    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
+    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  cmp r15d, TY_UNKNOWN
+    je 2f
+    mov edi, r15d; call sema_alloc_temp_var
+    mov qword ptr [r12 + NODE_OFF_D], rax
+2:  mov eax, r15d
+    jmp .Lse_ret
+
 # StringBuilder.new()
 .Lse_bi_sb_new:
     call .Lsbf_check_alloc

@@ -41,6 +41,23 @@ cg_emit_expr:
     cmp eax, NODE_CLOSURE; je .Lce_closure
     cmp eax, NODE_CAP_LOAD; je .Lce_cap_load
     cmp eax, NODE_CALL_IND; je .Lce_call_ind
+    cmp eax, NODE_MATCH;    je .Lce_match
+    cmp eax, NODE_AWAIT;    je .Lce_await
+    jmp .Lce_ret
+
+.Lce_match:
+    mov rdi, r12
+    call cg_emit_switch
+    jmp .Lce_ret
+
+.Lce_await:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_emit_expr
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0
+    jne .Lce_ret                            # fused direct call: result already in rax!
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
+    mov edi, 0xBF; call emit_u8; mov edi, 1; call emit_u32 # mov edi, 1 (op=1: join)
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 
 .Lce_index:
@@ -2618,6 +2635,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lcc_fs_write_bytes
     cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lcc_fs_write_exec
     cmp ebx, BUILTIN_VEC_NEW;         je .Lcc_vec_new
+    cmp ebx, BUILTIN_VEC_ZEROED;      je .Lcc_vec_zeroed
     cmp ebx, BUILTIN_SB_NEW;          je .Lcc_vec_new
     cmp ebx, BUILTIN_OS_ARGC;         je .Lcc_os_argc
     cmp ebx, BUILTIN_OS_ARG;          je .Lcc_os_arg
@@ -2774,11 +2792,59 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_PATH_BASENAME;   je .Lcc_se_1arg
     cmp ebx, BUILTIN_PATH_DIRNAME;    je .Lcc_se_1arg
     cmp ebx, BUILTIN_PATH_EXT;        je .Lcc_se_1arg
+    cmp ebx, BUILTIN_PROD_BASE;       jb .Lcc_not_jr
+    cmp ebx, BUILTIN_PROD_LAST;       jbe .Lcc_prod_ext
 .Lcc_not_jr:
 
     mov rax, rbx
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
+    # Non-fused call to `async function`: spawn concurrent OS task -> Future<T> handle!
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_ASYNC
+    jz .Lcc_sync_user_call
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_FN_ASYNC
+    jnz .Lcc_sync_user_call
+    mov r14d, dword ptr [r12 + NODE_OFF_EXTRA] # argc
+    cmp r14d, 0; je .Lcc_as_0
+    cmp r14d, 1; je .Lcc_as_1
+    # Multi-arg (2..6 args): pack into 48B stack buffer, pass rcx = rsp
+    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xEC; call emit_u8; mov edi, 48; call emit_u8
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r15d, r15d
+.Lcc_as_mloop:
+    cmp r13, -1; je .Lcc_as_mgo
+    cmp r15d, 6; jae .Lcc_as_mgo
+    mov rdi, r13; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x44; call emit_u8; mov edi, 0x24; call emit_u8
+    lea edi, [r15d * 8]; call emit_u8       # mov [rsp + k*8], rax
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    inc r15d
+    jmp .Lcc_as_mloop
+.Lcc_as_mgo:
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x14; call emit_u8; mov edi, 0x24; call emit_u8 # mov rdx, [rsp]
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xE1; call emit_u8 # mov rcx, rsp
+    jmp .Lcc_as_do
+.Lcc_as_0:
+    mov edi, 0x31; call emit_u8; mov edi, 0xD2; call emit_u8 # xor edx, edx
+    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8 # xor ecx, ecx
+    jmp .Lcc_as_do
+.Lcc_as_1:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8 # mov rdx, rax
+    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8 # xor ecx, ecx
+.Lcc_as_do:
+    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x35; call emit_u8 # lea rsi, [rip + fn]
+    mov r13, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, 0x31; call emit_u8; mov edi, 0xFF; call emit_u8 # xor edi, edi (op=0: spawn)
+    mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
+    cmp r14d, 2; jb .Lce_ret
+    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8; mov edi, 48; call emit_u8
+    jmp .Lce_ret
+
+.Lcc_sync_user_call:
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET
     jnz .Lcc_args_sret
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
