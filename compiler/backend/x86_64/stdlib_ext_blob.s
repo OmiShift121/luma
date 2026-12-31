@@ -2001,16 +2001,20 @@ Lxe_time_sleep_us:
     mov rax, qword ptr [rbp - 56]
     test rax, rax; jle Lxsu_d
     sub rsp, 32
-    xor edx, edx; mov rcx, 1000000; div rcx
+    xor edx, edx; mov ecx, 1000000; div rcx
     cmp qword ptr [rbp - 96], 0; jne Lxsu_m
     imul rdx, rdx, 1000
     mov qword ptr [rsp], rax; mov qword ptr [rsp + 8], rdx
-    mov rdi, rsp; xor esi, esi; mov eax, 35; syscall
-    add rsp, 32; jmp Lxsu_d
+    mov rdi, rsp; mov rsi, rsp      # nanosleep writes the remainder over the request
+Lxsu_retry:
+    mov eax, 35; syscall
+    cmp eax, -4; je Lxsu_retry      # -EINTR
+    jmp Lxsu_release
 Lxsu_m:
     mov qword ptr [rsp], rax; mov dword ptr [rsp + 8], edx
     xor edi, edi; xor esi, esi; xor edx, edx; xor r10d, r10d; mov r8, rsp
     mov eax, 0x200005d; syscall
+Lxsu_release:
     add rsp, 32
 Lxsu_d:
     xor eax, eax; jmp Lxe_ret
