@@ -1727,7 +1727,71 @@ cg_try_slice1_info:
     pop rbx
     ret
 
-# emit_sib1_op(edi=kind(0=mov imm8, 1=cmp imm8, 2=movzx eax, 3=store al), esi=imm8, edx=base_hw, ecx=idx_hw)
+# cg_str_record_index(rdi=index node) -> eax=disp8, rsi=base expression,
+# edi=base variable id (-1 for an inline product). Return eax=-1 on failure.
+# For 0 <= i < s.len()/w and 0 <= k < w, i*w+k is in [0, s.len()).
+# Check identities and address-taking after the full variable walk.
+cg_str_record_index:
+    cmp qword ptr [rip + cg_guard], 0; jne .Lsri_no
+    cmp qword ptr [rip + cg_inl_active], 0; jne .Lsri_no
+    mov r9d, dword ptr [rdi + NODE_OFF_SYM]
+    lea r10, [rip + cg_var_addr]
+    cmp byte ptr [r10 + r9], 0; jne .Lsri_no
+    xor r8d, r8d
+    mov rsi, qword ptr [rdi + NODE_OFF_A]
+    mov rax, rsi
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lsri_base
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Lsri_base
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lsri_no
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lsri_no
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lsri_no
+    mov r8, qword ptr [rcx + NODE_OFF_A]
+    cmp r8, 127; ja .Lsri_no
+    mov rsi, qword ptr [rax + NODE_OFF_A]
+    mov rax, rsi
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+.Lsri_base:
+    mov edi, -1
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; je .Lsri_mul
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lsri_no
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Lsri_no
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    cmp edi, CG_MAX_VARS; jae .Lsri_no
+    cmp byte ptr [r10 + rdi], 0; jne .Lsri_no
+    lea rcx, [rip + cg_var_init]
+    mov rax, qword ptr [rcx + rdi * 8]
+    test rax, rax; jz .Lsri_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lsri_no
+.Lsri_mul:
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_STAR; jne .Lsri_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lsri_no
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lsri_no
+    mov ecx, dword ptr [rcx + NODE_OFF_SYM]
+    cmp ecx, CG_MAX_VARS; jae .Lsri_no
+    cmp byte ptr [r10 + rcx], 0; jne .Lsri_no
+    lea rdx, [rip + cg_str_range]
+    inc r9d
+    cmp dword ptr [rdx + rcx * 4], r9d; jne .Lsri_no
+    lea rdx, [rip + cg_str_stride]
+    mov edx, dword ptr [rdx + rcx * 4]
+    cmp r8d, edx; jae .Lsri_no
+    mov rax, qword ptr [rax + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lsri_no
+    test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lsri_no
+    cmp qword ptr [rax + NODE_OFF_A], rdx; jne .Lsri_no
+    mov eax, r8d
+    ret
+.Lsri_no:
+    mov eax, -1
+    ret
+
+# emit_sib1_op(edi=kind(0=mov imm8, 1=cmp imm8, 2=movzx eax, 3=store al), esi=imm8 or load disp8, edx=base_hw, ecx=idx_hw)
 emit_sib1_op:
     push rbx
     push r12
@@ -1753,6 +1817,8 @@ emit_sib1_op:
 8:  mov edi, 0x0F; call emit_u8
     mov edi, 0xB6; call emit_u8
     xor eax, eax                            # /0 (eax)
+    test r12d, r12d; jz 4f
+    mov eax, 0x40                           # mod=01, disp8
     jmp 4f
 2:  mov edi, 0xC6; call emit_u8
     xor eax, eax                            # /0
@@ -1769,12 +1835,14 @@ emit_sib1_op:
     mov edx, r13d; and edx, 7
     or eax, edx
     mov edi, eax; call emit_u8              # SIB (scale=0, *1)
-    mov edx, r13d; and edx, 7
+    cmp ebx, 2; jne 8f
+    test r12d, r12d; jnz 9f
+8:  mov edx, r13d; and edx, 7
     cmp edx, 5
     jne 6f
     xor edi, edi; call emit_u8              # disp8 = 0
 6:  cmp ebx, 2; jae 7f
-    mov edi, r12d; call emit_u8             # imm8
+9:  mov edi, r12d; call emit_u8             # imm8 or disp8
 7:  pop r14
     pop r13
     pop r12
@@ -3049,9 +3117,40 @@ cg_mark_var_reads:
     cmp rcx, qword ptr [rip + cg_body_calls]; jne .Lmvr_ret
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lmvr_ret
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lmvr_ret
+    xor r8d, r8d
     mov rax, qword ptr [r12 + NODE_OFF_B]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; je .Lmvr_fr_len
+    # Accept s.len()/w directly or through an immutable i64. A saved
+    # count may predate a write to the string through an unsafe alias.
+    cmp qword ptr [rip + cg_prog_has_unsafe], 0; jne .Lmvr_ret
+    cmp qword ptr [rip + cg_prog_is_mt], 0; jne .Lmvr_ret
+    mov rcx, qword ptr [rip + cg_cur_fn_node]
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_UNSAFE; jnz .Lmvr_ret
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lmvr_fr_div
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Lmvr_ret
+    mov eax, dword ptr [rax + NODE_OFF_SYM]
+    cmp eax, CG_MAX_VARS; jae .Lmvr_ret
+    lea rcx, [rip + cg_var_addr]
+    cmp byte ptr [rcx + rax], 0; jne .Lmvr_ret
+    lea rcx, [rip + cg_var_init]
+    mov rax, qword ptr [rcx + rax * 8]
+    test rax, rax; jz .Lmvr_ret
+.Lmvr_fr_div:
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lmvr_ret
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_SLASH; jne .Lmvr_ret
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lmvr_ret
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lmvr_ret
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lmvr_ret
+    mov r8, qword ptr [rcx + NODE_OFF_A]
+    test r8, r8; jle .Lmvr_ret
+    cmp r8, 0x7FFFFFFF; ja .Lmvr_ret
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Lmvr_ret
+.Lmvr_fr_len:
     cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Lmvr_ret
     mov edx, dword ptr [rax + NODE_OFF_SYM]
     cmp edx, CG_MAX_VARS; jae .Lmvr_ret
@@ -3066,6 +3165,8 @@ cg_mark_var_reads:
     cmp qword ptr [rcx + rdx * 8], 0; je .Lmvr_ret
 3:  mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
+    lea rcx, [rip + cg_str_stride]
+    mov dword ptr [rcx + rax * 4], r8d
     lea rcx, [rip + cg_str_range]
     inc edx
     mov dword ptr [rcx + rax * 4], edx

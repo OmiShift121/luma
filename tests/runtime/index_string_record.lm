@@ -1,0 +1,13 @@
+// expect-error: index out of bounds (index 6, length 6) at index_string_record.lm:8:
+// expect-release: index out of bounds (index 6, length 6) in function 'scan'
+function scan(s: str): i64 {
+    const rows = s.len() / 3;
+    let sum = 0;
+    for (const i of 0..rows) {
+        const base = i * 3;
+        sum += s[base + 3] as i64;
+    }
+    return sum;
+}
+
+function main() { println(scan("abcdef")); }

@@ -167,6 +167,26 @@ cg_emit_expr:
     cmp edi, CG_MAX_VARS; jae .Lce_str_general
     call cg_get_var_loc
     mov r14d, eax
+    mov rdi, r12
+    call cg_str_record_index
+    test eax, eax; js .Lce_str_plain
+    mov ebx, eax                            # byte displacement
+    test edi, edi; js .Lce_str_expr
+    call cg_get_var_loc
+    test eax, eax; js .Lce_str_expr
+    mov r15d, eax
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    jmp .Lce_str_proven
+.Lce_str_expr:
+    test r14d, r14d; js .Lce_str_general
+    mov rdi, rsi
+    call cg_emit_expr                       # inline product or spilled base -> rax
+    lea r8, [rip + .Lreg_hw]
+    movzx edx, byte ptr [r8 + r14]
+    xor ecx, ecx                            # index = rax
+    jmp .Lce_str_emit
+.Lce_str_plain:
+    xor ebx, ebx
     mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lce_str_general
@@ -188,6 +208,7 @@ cg_emit_expr:
     cmp byte ptr [rcx + rdx], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_guard], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_inl_active], 0; jne .Lce_str_cached
+.Lce_str_proven:
     test r14d, r14d; jns .Lce_str_load
     mov edi, edx; call cg_load_var_rax
     lea r8, [rip + .Lreg_hw]
@@ -238,7 +259,8 @@ cg_emit_expr:
     movzx edx, byte ptr [r8 + r14]
 .Lce_str_load_idx:
     movzx ecx, byte ptr [r8 + r15]
-    mov edi, 2; xor esi, esi; call emit_sib1_op
+.Lce_str_emit:
+    mov edi, 2; mov esi, ebx; call emit_sib1_op
     jmp .Lce_ret
 .Lce_str_general:
     # Bounds-checked UTF-8 byte indexing `s[i] -> u8`: TRAP_INDEX expects rdx=idx, rcx=len
