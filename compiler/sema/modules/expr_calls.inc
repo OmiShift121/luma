@@ -2431,12 +2431,12 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_TIME_UNIX_MS;     je .Lsbo_now_ms
     cmp ebx, BUILTIN_TIME_UNIX_SEC;    je .Lsbo_now_ms
     cmp ebx, BUILTIN_TIME_SLEEP_US;    je .Lsbo_exit
-    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbo_exit
+    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbx_void_1i64
     cmp ebx, BUILTIN_RAND_U64;         je .Lsbx_u64_0
-    cmp ebx, BUILTIN_RAND_I64;         je .Lsbo_now_ms
-    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbn_i64_2
+    cmp ebx, BUILTIN_RAND_I64;         je .Lsbx_i64_0
+    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbx_i64_2
     cmp ebx, BUILTIN_RAND_F64;         je .Lsbm_const
-    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0
+    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0_hosted
     cmp ebx, BUILTIN_PATH_JOIN;        je .Lsbx_str_2str
     cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str

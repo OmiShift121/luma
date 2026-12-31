@@ -12,7 +12,10 @@
 .Lsbn_accept:
     # A parallel accept loop can move the body to a separate worker frame.
     mov qword ptr [rip + g_recv_used], 1
+.Lsbs_i64_1:
 .Lsbn_i64_1:
+    call .Lsbf_check_hosted
+.Lsbn_i64_1_unchecked:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -22,16 +25,13 @@
 
 # net.epollCreate(): i64 / sync.mutexNew(): i64
 .Lsbs_i64_0:
-    call .Lsbf_check_hosted
 .Lsbn_i64_0:
+    call .Lsbf_check_hosted
+.Lsbn_i64_0_unchecked:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 0; jne .Lse_arity_err_bi
     mov eax, TY_I64
     jmp .Lse_ret
-
-.Lsbs_i64_1:
-    call .Lsbf_check_hosted
-    jmp .Lsbn_i64_1
 
 .Lsbn_wait:
     mov rax, qword ptr [rip + g_target]
@@ -54,7 +54,7 @@
     add rsp, 8
 .Lsbn_socket_args:
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
-    jne .Lsbn_i64_2
+    jne .Lsbn_i64_2_unchecked
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -332,8 +332,9 @@
 
 # (a: i64, b: i64) -> i64
 .Lsbs_i64_2:
-    call .Lsbf_check_hosted
 .Lsbn_i64_2:
+    call .Lsbf_check_hosted
+.Lsbn_i64_2_unchecked:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -347,6 +348,7 @@
 
 # (a: i64, b: i64, c: i64) -> i64
 .Lsbn_i64_3:
+    call .Lsbf_check_hosted
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 3; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -496,6 +498,7 @@
 
 # (ip: str, port: i64) -> i64
 .Lsbn_str_i64:
+    call .Lsbf_check_hosted
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_STR; call sema_coerce
@@ -509,6 +512,7 @@
 
 # (fd: i64, data: str) -> i64
 .Lsbn_i64_str:
+    call .Lsbf_check_hosted
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
@@ -522,6 +526,7 @@
 
 # (fd: i64, maxBytes: i64) -> str
 .Lsbn_recv:
+    call .Lsbf_check_hosted
     mov qword ptr [rip + g_recv_used], 1
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 2; jne .Lse_arity_err_bi
@@ -536,6 +541,7 @@
 
 # (fd: i64, ip: str, port: i64, msg: str) -> i64
 .Lsbn_udp_sendto:
+    call .Lsbf_check_hosted
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 4; jne .Lse_arity_err_bi
     mov rdi, r14; mov esi, TY_I64; call sema_coerce
