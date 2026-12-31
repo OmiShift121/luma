@@ -2,18 +2,16 @@
 
 # ⚡ Luma
 
-**A zero-dependency systems programming language with TypeScript-style syntax — compiled directly to native machine code in ~2.7 ms.**
-
-**#1 Overall across 20 Languages** · **Native ARM64 & x86_64 Compiler** · **12+ OS/CPU/Firmware Targets** · **Built-in LSP, Formatter, Package Manager & Self-Hosted Compiler**
+**Luma is a systems programming language with TypeScript-style syntax. Its compiler emits native machine code for desktop, server and embedded targets.**
 
 [![Version](https://img.shields.io/badge/Luma-0.10.12%20(2026%20Edition)-blueviolet?style=flat-square)](https://github.com/luma-lang/luma/releases)
 [![Targets](https://img.shields.io/badge/Targets-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20UEFI%20%7C%20MBR%20%7C%20Kernel-0ea5e9?style=flat-square)](#compilation-targets)
 [![Build Speed](https://img.shields.io/badge/Release%20Build-2.74%20ms-10b981?style=flat-square)](#20-language-benchmark)
-[![Stdlib Benchmark](https://img.shields.io/badge/Stdlib%2020--Langs-%231%20Peak--vs--Peak%20(21.25ms%20%7C%201.22%20AvgRk)-22c55e?style=flat-square)](#20-language-stdlib-benchmark)
+[![Stdlib Benchmark](https://img.shields.io/badge/Standard%20library-7%20of%209%20tests-22c55e?style=flat-square)](#20-language-stdlib-benchmark)
 [![Binary Size](https://img.shields.io/badge/Hello%20Binary-403%20B%20ELF%20%2F%2016%20KB%20Mach--O-f59e0b?style=flat-square)](#20-language-benchmark)
 [![Dependencies](https://img.shields.io/badge/External%20Deps-0%20(No%20LLVM%20%2F%20No%20libc)-ef4444?style=flat-square)](#compiler-architecture)
 
-[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Stdlib #1 (9 Kernels)](#20-language-stdlib-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma.mindhas403.dev)
+[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Standard library tests](#20-language-stdlib-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma.mindhas403.dev)
 
 </div>
 
@@ -21,33 +19,32 @@
 
 ## Why Luma?
 
-**Luma** combines **TypeScript-familiar syntax**, **memory & arithmetic safety by default**, and a **hand-written native compiler with zero LLVM / zero libc / zero GC overhead**:
+The `luma` command runs scripts, builds projects, installs libraries and starts the language server. The compiler targets Linux, macOS, Windows, UEFI, Cortex-M boards and x86 boot sectors.
 
-- ⚡ **#1 Overall Across 20 Languages**: Beats C (`clang -O3 -flto`), Rust (`opt=3 lto=fat`), Zig (`-OReleaseFast`), C++, Blood, Go, Swift, OCaml, Bun, and LuaJIT in overall ranking (`avg rank 3.00`), taking **#1 in Compute (`7.72 ms`)**, **#1 in Build (`2.74 ms`)**, **#1 in Check (`2.27 ms`)**, **#1 in Fix Cycle (`5.34 ms` CLI / `0.218 ms` LSP)**, and **#1 in HTTP (`71.4K rps`)** — plus a **perfect 8/8 #1 clean sweep (`1.00` avg rank, `17.09 ms` total)** across all production stdlib modules (`crypto`, `encoding`, `rand`, `time`, `path`).
-- 🪶 **Sub-Millisecond Feedback & Tiny Binaries**: Compiles release binaries **48× faster than C**, **205× faster than Blood**, **653× faster than Rust**, and **1,676× faster than Zig** — emitting **403-byte** static Linux ELF64 binaries and **16 KB** signed macOS ARM64 Mach-O binaries.
-- 🛡️ **Safe by Default, Bare-Metal When Needed**: Immutable `const` bindings, explicit `T?` optionals with control-flow narrowing, exhaustive `Result<T, E>` & `enum` matching, deterministic auto-drop for `Vec`/`Map`/`Set`/`StringBuilder`, checked overflow & bounds by default, and explicit `unsafe { }` gates for raw memory, inline `asm`, FFI, kernels, and firmware.
-- 🧩 **100% Native Multi-Target Toolchain**: One ~1.2 MB native binary ships the compiler, type checker, formatter (`luma fmt`), test runner (`luma test`), Git package manager (`luma install`), and Language Server (`luma lsp`) — targeting **Linux, macOS, Windows (x64/x86/ARM64/ARM32), RISC-V 64/32, UEFI (x64/ARM64), ARM Cortex-M/Pico UF2, Linux Kernel modules, and 512-byte x86 MBR boot sectors**.
-- 🌐 **Kernel-Speed Web Ecosystem ([Lumora](https://github.com/luma-lang/lumora))**: Express.js-compatible native HTTP/1.1 + HTTP/2 (`h2c`) + HTTP/3 framework hitting **`3.54M rps`** pipelined (faster than Raw C `-O3` `kqueue`), **`218K rps` POST JSON**, **`2.8 ms` cold start**, and **`1.80 MB` RSS** (5.3× less RAM than Rust Axum, 88× less than ElysiaJS).
+- Use `const` for immutable bindings, `let` for variables and `Result<T, E>` for errors. Arithmetic and array accesses are checked by default. Raw memory access and inline assembly require an explicit `unsafe` block.
+- The [20-language comparison](#20-language-benchmark) on Apple Silicon recorded a 2.74 ms release build. Luma had the lowest average rank and led seven of the nine [standard library tests](#20-language-stdlib-benchmark).
+- [Lumora](https://github.com/luma-lang/lumora) is a web framework written in Luma. Its [four-core JSON benchmark](#web-framework-benchmark-lumora) reached 3.20 million responses per second with 16 requests in flight per connection.
 
 ---
 
 ## 20-Language Benchmark
 
-All 20 languages compiled/executed at **maximum optimization** (`clang -O3 -flto`, `rustc -C opt-level=3 -C lto=fat`, `zig -OReleaseFast`, `blood --opt 3 --lto full`, `ocamlopt -O3`, `swiftc -O`, `nim -d:release --opt:speed`, etc.) on **Apple Silicon (macOS ARM64)** using native Luma (`aarch64-apple-darwin`).
-Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/bench20/).
+The [scripts and results](bench/bench20/) cover one Apple Silicon machine running macOS. The score averages seven ranks across compute, checking, the fix cycle, file reads and writes, TCP and HTTP. The table lists release build time separately. Missing measurements are excluded, so Lua, for example, has five scores.
+
+The [HTTP test](bench/bench20/results_io_net.json) used one persistent connection and the median of three rounds. Luma recorded 71,409 responses per second and C recorded 71,369. The difference is less than 0.1%. These measurements alone cannot establish a reliable lead.
 
 ### Overall Ranking — 20 Languages (11 Compute Kernels + Check + Fix + File I/O + TCP + HTTP)
 
-| Rank | Language | Avg Rank ↓ | Compute (11K) | Release Build | Check | Fix Cycle | File Read | File Write | TCP Echo | HTTP |
+| Rank | Language | Avg Rank ↓ | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | File Write | TCP Echo | HTTP |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 🥇 **1** | **Luma (`0.10.12`)** | **`3.00`** | **`7.72 ms` (#1)** | **`2.74 ms` (#1)** | **`2.27 ms` (#1)** | **`5.34 ms` (#1)*** | `8.23 ms` (#2) | `44.27 ms` (#13) | `71.8K` (#2) | **`71.4K` (#1)** |
+| 🥇 **1** | **Luma (`0.10.12`)** | **`3.00`** | **`7.72 ms` (#1)** | **`2.74 ms` (#1)** | **`2.27 ms` (#1)** | **`5.34 ms` (#1)*** | `8.23 ms` (#2) | `44.27 ms` (#13) | `71.8K` (#2) | `71,409` (#1) |
 | 🥈 2 | LuaJIT 2.1 | `6.86` | `18.10 ms` (#15) | — | `3.49 ms` (#3) | `6.71 ms` (#3) | `8.16 ms` (#1) | `40.61 ms` (#7) | `69.7K` (#7) | `64.5K` (#12) |
 | 🥉 3 | Blood 0.0.28 | `7.29` | `11.85 ms` (#6) | `560.9 ms` (#7) | `7.57 ms` (#7) | `25.79 ms` (#9) | `9.03 ms` (#3) | `46.03 ms` (#15) | `70.1K` (#5) | `70.1K` (#6) |
 | 🥉 3 | Zig 0.17 | `7.29` | `10.06 ms` (#4) | `4,592 ms` (#11) | `22.47 ms` (#10) | `45.10 ms` (#10) | `10.35 ms` (#12) | `40.39 ms` (#5) | `70.1K` (#6) | `70.9K` (#4) |
 | 5 | Lua 5.4 | `7.60` | `105.7 ms` (#17) | — | `2.75 ms` (#2) | `6.24 ms` (#2) | `10.34 ms` (#11) | `40.49 ms` (#6) | — | — |
 | 6 | Rust (`lto=fat`) | `7.71` | `10.02 ms` (#3) | `1,788 ms` (#10) | `34.62 ms` (#13) | `70.00 ms` (#13) | `10.57 ms` (#14) | `38.81 ms` (#3) | `74.0K` (#1) | `70.1K` (#7) |
 | 7 | OCaml 5.5 | `8.43` | `14.84 ms` (#12) | `128.7 ms` (#3) | `12.05 ms` (#9) | `20.70 ms` (#8) | `9.06 ms` (#4) | `40.29 ms` (#4) | `64.0K` (#13) | `69.9K` (#9) |
-| 8 | C (`clang -O3 -flto`) | `8.57` | `9.21 ms` (#2) | `132.4 ms` (#4) | `25.87 ms` (#11) | `54.32 ms` (#11) | `10.76 ms` (#15) | `46.84 ms` (#16) | `71.4K` (#3) | `71.4K` (#2) |
+| 8 | C (`clang -O3 -flto`) | `8.57` | `9.21 ms` (#2) | `132.4 ms` (#4) | `25.87 ms` (#11) | `54.32 ms` (#11) | `10.76 ms` (#15) | `46.84 ms` (#16) | `71.4K` (#3) | `71,369` (#2) |
 | 9 | Bun 1.3 | `10.00` | `13.91 ms` (#10) | — | `6.18 ms` (#5) | `12.30 ms` (#5) | `9.22 ms` (#6) | `41.49 ms` (#10) | `53.6K` (#17) | `56.0K` (#17) |
 | 10 | Swift 6.3 | `10.57` | `13.54 ms` (#9) | `764.1 ms` (#8) | `147.7 ms` (#17) | `287.2 ms` (#17) | `9.14 ms` (#5) | `42.05 ms` (#11) | `65.8K` (#10) | `70.2K` (#5) |
 | 11 | C++ (`-O3 -flto`) | `10.86` | `10.63 ms` (#5) | `348.7 ms` (#6) | `257.6 ms` (#19) | `485.1 ms` (#18) | `10.56 ms` (#13) | `44.31 ms` (#14) | `70.8K` (#4) | `71.0K` (#3) |
@@ -67,22 +64,21 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 
 ## 20-Language Stdlib Benchmark
 
-**#1 Overall (`1.22` average rank, `21.25 ms` total — 33% faster than peak-tuned C `28.31 ms`, 40% faster than C++ `29.68 ms`, 56% faster than Rust `33.12 ms`, 70% faster than Zig `36.02 ms`, winning 7 sole #1s + 2 virtual #1 ties within 0.01 ms)** across all **9 zero-dependency stdlib kernels** (`crypto.sha256`, `crypto.md5`, `crypto.hmacSha256`, `encoding.base64Encode/Decode`, `encoding.hexEncode/Decode`, `rand.u64`, `time.nowNs`, `path.*`). Every rival language is maximally hand-optimized (C/C++/Rust with ARM64 NEON `<arm_neon.h>` / `std::arch::aarch64`, Apple `CommonCrypto`, inline `cntvct_el0`, 4× WyRand; PHP OPcache JIT; Ruby `--yjit`; LuaJIT FFI; equal P-core warmup & strictly verified identical checksums — [`bench/bench_stdlib/`](bench/bench_stdlib/)).
+On Apple Silicon, Luma ranked first in seven tests and second in two. Its average rank was 1.22. The nine median times add up to 21.25 ms for Luma, 28.31 ms for C and 33.12 ms for Rust. Deno led MD5 by 0.007 ms and C led Base64 encoding by 0.006 ms. The [recorded results](bench/bench_stdlib/results_stdlib_20langs.json) give medians without the individual samples needed to judge those margins.
 
-- **ARM64 Engine**: ARMv8 hardware `sha256h`/`sha256h2` (single K-table load + 64B-aligned stack buffers + inline NEON hex), register-resident immediate-K 64-round unrolled MD5 (`W[0..15]` in 16 GP regs, `v0.4s` state save, 0 loads inside rounds), exact 64B-aligned 2× NEON `shl+usra` / `tbl`/`tbx` + `ld3`/`st4` Base64 & Hex, 1 MB zero-cost lazy BSS string arena, Dual-Cluster Scalar+NEON 10× WyRand, 2× ping-pong hoisted `cntvct_el0` monotonic clock, known-length SSA tracking & escape-free O(1) inline `path.*` (`basename`/`dirname`/`ext`).
-- **x86_64 Engine (`--target macos-x86_64` / `linux-x86_64`)**: SSSE3 Muła-Lemire Base64 & Hex, unrolled `W[16..63]` + 64-round SHA-256 & MD5, auto-calibrated invariant-TSC `rdtsc` clock, 4× WyRand reduction, O(1) cached `strlen` + zero-copy leaf SSE2 `path.*` — **beats `clang -arch x86_64 -O3 -flto -mssse3` overall (`90.61 ms` vs `100.61 ms`, +11.0% faster, winning 7/9 + 2 dead heats under Rosetta 2)**.
+The [runner](bench/bench_stdlib/bench_stdlib_20langs.py) checks eight outputs against reference values. The random number test measures five million draws using different generators and records the elapsed time without checking the output.
 
 | Rank | Language | Avg Rank ↓ | Total (ms) | SHA-256 (10 MB) | MD5 (10 MB) | HMAC (20K) | B64 Enc (10 MB) | B64 Dec (14 MB) | Hex E+D (22.5 MB) | Rand (5M u64) | Time (2M ns) | Path (800K ops) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 🥇 **1** | **Luma (`--release`)** | **`1.22`** | **`21.25`** | **`3.03` (#1)** | `11.20` (#2, +0.01ms) | **`2.73` (#1)** | `0.39` (#2, tie) | **`0.61` (#1)** | **`0.59` (#1)** | **`0.93` (#1)** | **`0.61` (#1)** | **`1.16` (#1)** |
-| 🥈 2 | C (`clang -O3 -flto` + NEON) | `3.78` | `28.31` | `3.25` (#3) | `11.82` (#7) | `6.28` (#6) | `0.39` (#1) | `0.66` (#2) | `0.74` (#2) | `1.12` (#3) | `0.96` (#2) | `3.10` (#8) |
+| 🥇 **1** | **Luma (`--release`)** | **`1.22`** | **`21.25`** | **`3.03` (#1)** | `11.198` (#2) | **`2.73` (#1)** | `0.393` (#2) | **`0.61` (#1)** | **`0.59` (#1)** | **`0.93` (#1)** | **`0.61` (#1)** | **`1.16` (#1)** |
+| 🥈 2 | C (`clang -O3 -flto` + NEON) | `3.78` | `28.31` | `3.25` (#3) | `11.82` (#7) | `6.28` (#6) | `0.387` (#1) | `0.66` (#2) | `0.74` (#2) | `1.12` (#3) | `0.96` (#2) | `3.10` (#8) |
 | 🥉 3 | C++ (`clang++ -O3 -flto` + NEON) | `5.33` | `29.68` | `3.44` (#6) | `12.57` (#13) | `7.05` (#9) | `0.42` (#3) | `0.71` (#3) | `0.79` (#4) | `1.10` (#2) | `0.98` (#3) | `2.60` (#5) |
 | 4 | Rust (`opt=3 lto=fat` + NEON) | `6.78` | `33.12` | `4.13` (#14) | `12.78` (#14) | `3.47` (#2) | `0.46` (#4) | `0.75` (#5) | `0.77` (#3) | `1.14` (#4) | `1.49` (#6) | `8.14` (#9) |
 | 5 | Swift 6.3 (`-Ounchecked`) | `8.11` | `56.02` | `3.33` (#5) | `12.35` (#9) | `7.35` (#11) | `2.57` (#10) | `2.62` (#10) | `5.16` (#8) | `1.14` (#6) | `18.84` (#8) | `2.66` (#6) |
 | 6 | Zig 0.17 (`-OReleaseFast`) | `8.56` | `36.02` | `3.53` (#8) | `12.98` (#16) | `3.75` (#4) | `3.70` (#17) | `2.80` (#12) | `5.11` (#7) | `1.14` (#5) | `1.01` (#4) | `2.00` (#4) |
 | 7 | Nim 2.4 (`-d:danger -flto`) | `8.67` | `38.11` | `3.48` (#7) | `12.81` (#15) | `7.16` (#10) | `2.59` (#11) | `2.69` (#11) | `5.23` (#9) | `1.18` (#7) | `1.03` (#5) | `1.95` (#3) |
 | 8 | Java 25 (JVM C2) | `9.11` | `56.41` | `3.53` (#9) | `11.77` (#5) | `4.31` (#5) | `3.65` (#16) | `4.47` (#16) | `6.58` (#12) | `1.69` (#8) | `18.91` (#9) | `1.49` (#2) |
-| 9 | Deno | `9.11` | `246.96` | `3.29` (#4) | `11.19` (#1) | `30.07` (#15) | `1.07` (#7) | `1.32` (#7) | `4.00` (#5) | `6.96` (#12) | `138.99` (#17) | `50.07` (#14) |
+| 9 | Deno | `9.11` | `246.96` | `3.29` (#4) | `11.191` (#1) | `30.07` (#15) | `1.07` (#7) | `1.32` (#7) | `4.00` (#5) | `6.96` (#12) | `138.99` (#17) | `50.07` (#14) |
 | 10 | Bun 1.3 | `9.56` | `130.09` | `3.65` (#12) | `12.36` (#10) | `6.96` (#8) | `0.51` (#5) | `0.72` (#4) | `5.00` (#6) | `11.07` (#14) | `37.77` (#12) | `52.04` (#15) |
 | 11 | LuaJIT 2.1 (FFI) | `9.78` | `123.90` | `3.19` (#2) | `11.40` (#3) | `6.82` (#7) | `2.69` (#12) | `3.75` (#15) | `5.64` (#11) | `6.90` (#11) | `39.48` (#14) | `44.03` (#13) |
 | 12 | Go 1.27 | `10.33` | `82.25` | `3.57` (#10) | `11.80` (#6) | `3.51` (#3) | `3.15` (#14) | `3.17` (#14) | `7.96` (#13) | `1.76` (#10) | `25.23` (#11) | `22.10` (#12) |
@@ -97,6 +93,8 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 
 #### x86_64 Head-to-Head (`--target macos-x86_64` vs `clang -arch x86_64 -O3 -flto -mssse3`)
 
+These x86-64 timings were reported under Rosetta 2 on macOS. The repository has no per-run samples for this comparison. The last column divides C time by Luma time. The reported totals differ from the sum of the rounded rows by 0.01 ms.
+
 | Kernel | Luma x86_64 | C x86_64 (`clang -O3 -flto` + SSSE3 + CommonCrypto) | Speedup |
 | --- | ---: | ---: | ---: |
 | `crypto.sha256` (10 MB) | **`24.84 ms`** | `26.07 ms` | **1.05× faster** |
@@ -104,11 +102,11 @@ Reproducible benchmark scripts and raw JSON live in [`bench/bench20/`](bench/ben
 | `crypto.hmacSha256` (20K) | **`25.01 ms`** | `27.46 ms` | **1.10× faster** |
 | `encoding.base64Encode` (10 MB) | **`1.06 ms`** | `1.34 ms` | **1.26× faster** |
 | `encoding.base64Decode` (14 MB) | **`1.72 ms`** | `1.95 ms` | **1.13× faster** |
-| `encoding.hexEncode/Decode` (22.5 MB) | `1.74 ms` | `1.73 ms` | tie (`0.99×`) |
+| `encoding.hexEncode/Decode` (22.5 MB) | `1.74 ms` | `1.73 ms` | `0.99×` |
 | `rand.u64` (5M draws) | **`1.17 ms`** | `1.42 ms` | **1.21× faster** |
 | `time.nowNs` (2M calls) | **`14.19 ms`** | `17.56 ms` | **1.24× faster** |
-| `path.*` (800K ops) | `4.33 ms` | `4.18 ms` | tie (`0.97×`) |
-| **Total (All 9 Kernels)** | **`90.61 ms`** | **`100.61 ms`** | **+11.0% faster overall (7/9 wins + 2 ties)** |
+| `path.*` (800K ops) | `4.33 ms` | `4.18 ms` | `0.97×` |
+| **Total (All 9 Kernels)** | **`90.61 ms`** | **`100.61 ms`** | **1.11× (7 of 9 faster)** |
 
 ---
 
@@ -135,24 +133,22 @@ Luma ships a **pure-Luma self-hosted compiler** ([`compiler_selfhost/`](compiler
 
 ## Web Framework Benchmark ([Lumora](https://github.com/luma-lang/lumora))
 
-Real-world HTTP/1.1 keep-alive & pipelining benchmark (`64` conns, 4-thread native C `kqueue` load generator, `0` errors) comparing **Lumora** (written 100% in Luma) against **Raw C `-O3 -mcpu=native` `kqueue`** and **10 leading web frameworks** ([`bench/bench_frameworks/`](bench/bench_frameworks/)):
+The [HTTP/1.1 benchmark](bench/bench_frameworks/results_frameworks.json) used 64 connections. Each request rate is in responses per second. The last column measures JSON responses with a pipeline depth of 16. The other columns use keep-alive with one request at a time per connection.
 
-| Framework | RSS Memory | Cold Start | `GET /` (Text) | `GET /json` | `GET /:id` | `POST /users` | Pipelined (d=16) |
+| Framework | RSS Memory | Cold Start | `GET /` (Text) | `GET /json` | `GET /api/users/:id` | `POST /api/users` | Pipelined (d=16) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **🥇 Lumora (Luma 4c)** | **`2.58 MB`** | **`2.8 ms`** | `235,576` | `228,821` | `215,028` | **`218,130`** | **`3,537,120`** |
-| **🥈 Lumora (Luma 1c)** | **`1.80 MB`** | **`2.8 ms`** | `199,108` | `198,362` | `207,010` | `216,051` | `2,996,632` |
-| *Raw C `-O3` `kqueue` (1t, 0 routing)* | *`1.34 MB`* | *`2.9 ms`* | *—* | *`243,708`* | *—* | *—* | *`3,216,704`* |
-| *Raw C `-O3` `kqueue` (4t, 0 routing)* | *`1.48 MB`* | *`3.1 ms`* | *—* | *`198,376`* | *—* | *—* | *`2,973,192`* |
-| Rust Axum (Tokio) | `9.5 MB` | `5.5 ms` | `203,502` | `203,237` | `204,016` | `200,374` | `1,394,441` |
-| Go Fiber (v2) | `24.2 MB` | `613.3 ms` | `187,352` | `184,734` | `183,691` | `183,667` | `1,059,280` |
-| Go `net/http` | `27.1 MB` | `392.6 ms` | `178,094` | `176,583` | `173,748` | `166,912` | `390,378` |
-| Go Gin | `36.3 MB` | `424.9 ms` | `178,622` | `171,097` | `174,585` | `172,878` | `425,044` |
-| Bun.serve (Raw) | `45.8 MB` | `13.4 ms` | `260,282` | `237,804` | `217,500` | `163,452` | `514,326` |
-| Hono (Deno) | `58.0 MB` | `133.5 ms` | `218,780` | `212,745` | `196,548` | `139,639` | `339,786` |
-| Hono (Bun) | `73.8 MB` | `23.0 ms` | `218,858` | `192,422` | `169,244` | `133,828` | `43,850` |
-| Fastify (Node 22) | `89.2 MB` | `146.3 ms` | `121,680` | `116,329` | `113,440` | `89,330` | `176,574` |
-| ElysiaJS (Bun) | `159.6 MB` | `46.5 ms` | `191,446` | `183,784` | `165,430` | `120,701` | `44,323` |
-| Express (Node 22) | `194.4 MB` | `117.5 ms` | `23,640` | `23,918` | `23,246` | `20,860` | `27,108` |
+| Lumora (Luma 4c) | 2.78 MB | 2.80 ms | 204,824 | 205,340 | 201,876 | 201,550 | 3,197,872 |
+| Lumora (Luma 1c) | 1.81 MB | 146.56 ms | 229,706 | 226,744 | 200,034 | 172,839 | 2,805,912 |
+| Rust Axum (Tokio) | 9.47 MB | 5.47 ms | 203,502 | 203,237 | 204,016 | 200,374 | 1,394,441 |
+| Go Fiber (v2) | 24.22 MB | 613.33 ms | 187,352 | 184,734 | 183,691 | 183,667 | 1,059,280 |
+| Bun.serve (Raw) | 45.78 MB | 13.45 ms | 260,282 | 237,804 | 217,500 | 163,452 | 514,326 |
+| Go Gin | 36.27 MB | 424.93 ms | 178,622 | 171,097 | 174,585 | 172,878 | 425,044 |
+| Go net/http | 27.06 MB | 392.65 ms | 178,094 | 176,583 | 173,748 | 166,912 | 390,378 |
+| Hono (Deno) | 58.00 MB | 133.46 ms | 218,780 | 212,745 | 196,548 | 139,639 | 339,786 |
+| Fastify (Node 22) | 89.23 MB | 146.31 ms | 121,680 | 116,329 | 113,440 | 89,330 | 176,574 |
+| ElysiaJS (Bun) | 159.62 MB | 46.55 ms | 191,446 | 183,784 | 165,430 | 120,701 | 44,323 |
+| Hono (Bun) | 73.83 MB | 22.98 ms | 218,858 | 192,422 | 169,244 | 133,828 | 43,850 |
+| Express (Node 22) | 194.36 MB | 117.53 ms | 23,640 | 23,918 | 23,246 | 20,860 | 27,108 |
 
 ---
 
@@ -361,7 +357,7 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 
 - **0.10.12 (in development)**:
   - Fixed stack layout for large functions on x86-64 and ARM64. The ARM64 compiler now preserves Linux file reads and error codes when it targets x86. On Linux ARM64, `luma package` reports that archiving requires a Linux x86-64 host.
-  - **Production Standard Library Expansion (30 new builtins across ARM64, x86_64 & LSP)**: added `"crypto"` (HW-accelerated SHA-256 / HMAC-SHA256, immediate-K 64-round register-resident MD5 `md5`/`md5Bytes`, CSPRNG), `"encoding"` (64B-aligned 2× NEON & SSSE3 Base64 & Hex), `"time"` (2× ping-pong hoisted `cntvct_el0` & auto-calibrated `rdtsc` `nowNs`, `unixMs`, `unixSec`, `sleepUs`), `"rand"` (Dual-Cluster Scalar+NEON 10× & x86_64 4× WyRand, `secureU64`), `"path"` (known-length SSA tracking & escape-free O(1) inline `join`/`basename`/`dirname`/`ext`), `"os"` (`cpuCount`, `platform`, `arch`, `kill`, `tempDir`), and `net.shutdown` — achieving **#1 Overall (`1.22` avg rank, `21.25 ms` total — 7 sole #1s + 2 virtual ties) peak-vs-peak across 20 languages on ARM64 and beating `clang -O3 -flto -mssse3` (`90.61 ms` vs `100.61 ms`, +11% faster) on x86_64**.
+  - Added `crypto`, `encoding`, `time`, `rand`, `path`, new `os` functions and `net.shutdown` on ARM64 and x86-64.
   - **100% Native ARM64 host compiler** (`aarch64-apple-darwin` & `linux-arm64`) with zero Rosetta overhead, alongside native x86_64 on Linux/Windows/Intel Mac.
   - **Modularized compiler architecture**: split `parser.s`, `sema.s`, and all 6 backend `codegen.s` files into **71 domain modules** with 0% overhead.
   - Added `os.strMark` / `os.strRewind` / `os.strAlloc` / `os.ptrToStr`, `net.peerIpv4`, and Darwin `read_nocancel` / `write_nocancel` socket syscalls.
