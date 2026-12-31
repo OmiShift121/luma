@@ -2336,6 +2336,25 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_UEFI_TIME_H;    je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
     cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_WRITEFILE; je .Lsbu_bool_2str
+    cmp ebx, BUILTIN_UEFI_REMOVEFILE;je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_MKDIR;     je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_LISTDIR;   je .Lsbu_list_dir
+    cmp ebx, BUILTIN_UEFI_READ_BYTES;je .Lsbu_read_bytes
+    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lsbu_write_bytes
+    cmp ebx, BUILTIN_UEFI_CON_COLS;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_CON_ROWS;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MCNT;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MODE;  je .Lsbu_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MW;    je .Lsbu_i64_i64
+    cmp ebx, BUILTIN_UEFI_GOP_MH;    je .Lsbu_i64_i64
+    cmp ebx, BUILTIN_UEFI_GOP_SETM;  je .Lsbu_bool_i64
+    cmp ebx, BUILTIN_UEFI_GETVAR;    je .Lsbu_optstr_str
+    cmp ebx, BUILTIN_UEFI_SETVAR;    je .Lsbu_bool_2str
+    cmp ebx, BUILTIN_UEFI_DELVAR;    je .Lsbu_bool_str
+    cmp ebx, BUILTIN_UEFI_SECBOOT;   je .Lsbu_bool_0
+    cmp ebx, BUILTIN_UEFI_CFGTAB;    je .Lsbu_unsafe_i64_2i64
+    cmp ebx, BUILTIN_UEFI_WATCHDOG;  je .Lsbu_bool_i64
     cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
     cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_fork
     cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
@@ -2438,12 +2457,12 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_TIME_UNIX_MS;     je .Lsbo_now_ms
     cmp ebx, BUILTIN_TIME_UNIX_SEC;    je .Lsbo_now_ms
     cmp ebx, BUILTIN_TIME_SLEEP_US;    je .Lsbo_exit
-    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbo_exit
+    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbx_void_1i64
     cmp ebx, BUILTIN_RAND_U64;         je .Lsbx_u64_0
-    cmp ebx, BUILTIN_RAND_I64;         je .Lsbo_now_ms
-    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbn_i64_2
+    cmp ebx, BUILTIN_RAND_I64;         je .Lsbx_i64_0
+    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbx_i64_2
     cmp ebx, BUILTIN_RAND_F64;         je .Lsbm_const
-    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0
+    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0_hosted
     cmp ebx, BUILTIN_PATH_JOIN;        je .Lsbx_str_2str
     cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str

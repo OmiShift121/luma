@@ -694,6 +694,8 @@
 .equ HELPER_VEC_SORT,       94
 .equ HELPER_SUM_PREFIX,     95
 .equ HELPER_STDLIB_EXT,     96
+.equ HELPER_UEFI_FS_RW,     97
+.equ HELPER_UEFI_VAR,       98
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -728,6 +730,8 @@
 .equ HBIT2_VEC_SORT,        2147483648
 .equ SUM_PREFIX_BIT,        32             # bit index in g_used_helpers2 for bt/bts
 .equ STDLIB_EXT_BIT,        33             # bit index in g_used_helpers2 for bt/bts
+.equ UEFI_FS_RW_BIT,        34             # bit index in g_used_helpers2 for bt/bts
+.equ UEFI_VAR_BIT,          35             # bit index in g_used_helpers2 for bt/bts
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -1065,3 +1069,22 @@
 .equ BUILTIN_PATH_EXT,         0x10105
 .equ BUILTIN_CRYPTO_MD5,       0x10106
 .equ BUILTIN_CRYPTO_MD5_B,     0x10107
+.equ BUILTIN_UEFI_WRITEFILE,   0x10108
+.equ BUILTIN_UEFI_REMOVEFILE,  0x10109
+.equ BUILTIN_UEFI_MKDIR,       0x1010A
+.equ BUILTIN_UEFI_LISTDIR,     0x1010B
+.equ BUILTIN_UEFI_READ_BYTES,  0x1010C
+.equ BUILTIN_UEFI_WRITE_BYTES, 0x1010D
+.equ BUILTIN_UEFI_CON_COLS,    0x1010E
+.equ BUILTIN_UEFI_CON_ROWS,    0x1010F
+.equ BUILTIN_UEFI_GOP_MCNT,    0x10110
+.equ BUILTIN_UEFI_GOP_MODE,    0x10111
+.equ BUILTIN_UEFI_GOP_MW,      0x10112
+.equ BUILTIN_UEFI_GOP_MH,      0x10113
+.equ BUILTIN_UEFI_GOP_SETM,    0x10114
+.equ BUILTIN_UEFI_GETVAR,      0x10115
+.equ BUILTIN_UEFI_SETVAR,      0x10116
+.equ BUILTIN_UEFI_DELVAR,      0x10117
+.equ BUILTIN_UEFI_SECBOOT,     0x10118
+.equ BUILTIN_UEFI_CFGTAB,      0x10119
+.equ BUILTIN_UEFI_WATCHDOG,    0x1011A

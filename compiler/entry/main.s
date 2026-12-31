@@ -1,4 +1,5 @@
-# compiler/entry/main.s - Luma command-line driver
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Luma compiler. See NOTICE for retained MIT rights and ADDITIONAL_TERMS.md for covered additions.
 # Supports both workflows:
 #   1. Direct script mode (Python/Node style):  luma <file.lm> [flags] [--] [args...]
 #   2. Cargo-style project mode:                luma new | build | run | check

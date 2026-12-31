@@ -107,7 +107,7 @@ else
 OBJS := $(patsubst %.s,$(OBJ_DIR)/%.o,$(ASM_SRCS)) $(OBJ_DIR)/gen/version.o
 endif
 
-.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo dist-compilers site site-deploy help FORCE
+.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo uefi-selftest uefi-arm64-selftest dist-compilers site site-deploy help FORCE
 
 ifeq ($(HOST_OS),Darwin)
 
@@ -176,6 +176,16 @@ uefi-arm64-demo: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
 	$(TARGET) build --target uefi-arm64 examples/uefi_hello/src/main.lm -o $(BUILD_DIR)/uefi_hello_arm64.efi
 	@printf "UEFI ARM64 image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_hello_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_hello_arm64.efi)"
+
+uefi-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest.efi
+	@printf "UEFI selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest.efi)"
+
+uefi-arm64-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
+	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest_arm64.efi)"
 
 else ifeq ($(HOST_WIN64),1)
 
@@ -310,6 +320,16 @@ uefi-arm64-demo: $(TARGET)
 	$(TARGET) build --target uefi-arm64 examples/uefi_hello/src/main.lm -o $(BUILD_DIR)/uefi_hello_arm64.efi
 	@printf "UEFI ARM64 image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_hello_arm64.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_hello_arm64.efi)"
 
+uefi-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest.efi
+	@printf "UEFI selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_selftest.efi)"
+
+uefi-arm64-selftest: $(TARGET)
+	@mkdir -p $(BUILD_DIR)
+	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
+	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -c%s $(BUILD_DIR)/uefi_selftest_arm64.efi)"
+
 endif
 
 # Rebuild the affected emitters when their assembly includes change.
@@ -370,6 +390,8 @@ help:
 	@echo "  make mbr-demo  Compile the 512-byte bootable MBR example"
 	@echo "  make uefi-demo Compile the PE32+ UEFI x86_64 (.efi) example"
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
+	@echo "  make uefi-selftest Compile the full UEFI x86_64 self-test (.efi) example"
+	@echo "  make uefi-arm64-selftest Compile the full UEFI AArch64 self-test (.efi) example"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"

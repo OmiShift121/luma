@@ -770,13 +770,41 @@ x86_64_codegen:
     mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
 .Lcg_uh21:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_BLT
-    jz .Lcg_emit_common_helpers
+    jz .Lcg_uh22
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_UEFI_BLT * 8], r13
     lea rdi, [rip + .Lrt_uefi_blt_start]
     mov esi, .Lrt_uefi_blt_end - .Lrt_uefi_blt_start
     call emit_bytes
     lea edi, [r13 + .Lublt_p_systab - .Lrt_uefi_blt_start - 4]
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+.Lcg_uh22:
+    bt qword ptr [rip + g_used_helpers2], UEFI_FS_RW_BIT
+    jnc .Lcg_uh23
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_UEFI_FS_RW * 8], r13
+    lea rdi, [rip + .Lrt_uefi_fs_rw_start]
+    mov esi, .Lrt_uefi_fs_rw_end - .Lrt_uefi_fs_rw_start
+    call emit_bytes
+    lea edi, [r13 + .Lufsrw_p_vfree - .Lrt_uefi_fs_rw_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lufsrw_p_imgh - .Lrt_uefi_fs_rw_start - 4]
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lufsrw_p_systab - .Lrt_uefi_fs_rw_start - 4]
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lufsrw_p_salloc - .Lrt_uefi_fs_rw_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lufsrw_p_vpush - .Lrt_uefi_fs_rw_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
+.Lcg_uh23:
+    bt qword ptr [rip + g_used_helpers2], UEFI_VAR_BIT
+    jnc .Lcg_emit_common_helpers
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_UEFI_VAR * 8], r13
+    lea rdi, [rip + .Lrt_uefi_var_start]
+    mov esi, .Lrt_uefi_var_end - .Lrt_uefi_var_start
+    call emit_bytes
+    lea edi, [r13 + .Luvr_p_systab - .Lrt_uefi_var_start - 4]
     mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
     jmp .Lcg_emit_common_helpers
 
@@ -976,8 +1004,13 @@ x86_64_codegen:
     bts rbx, HELPER_STR_ALLOC
     bts rbx, HELPER_VEC_PUSH
 851: bt r13, STDLIB_EXT_BIT
+    jnc 852f
+    bts rbx, HELPER_STR_ALLOC
+852: bt r13, UEFI_FS_RW_BIT
     jnc 86f
     bts rbx, HELPER_STR_ALLOC
+    bts rbx, HELPER_VEC_PUSH
+    bts rbx, HELPER_VEC_FREE
 86:
     # Transitive dependencies for Map/Set, Vec<T>, StringBuilder, str.split/trim/replace/case, fs.readLine, and strings
     bt rbx, HELPER_MAP_SET; jnc 9f

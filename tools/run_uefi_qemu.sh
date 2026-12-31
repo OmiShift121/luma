@@ -50,7 +50,7 @@ if [ "$PE_MACH" = "aa64" ]; then
 
     cp "$EFI" "$ESP/EFI/BOOT/BOOTAA64.EFI"
     if [ "$NOGRAPHIC" -eq 1 ]; then
-        DISPLAY_ARGS=(-nographic -serial mon:stdio)
+        DISPLAY_ARGS=(-nographic -device ramfb -serial mon:stdio)
     else
         DISPLAY_ARGS=(-device ramfb -serial stdio)
     fi
@@ -99,6 +99,8 @@ else
     KVM_ARGS=()
     if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
         KVM_ARGS=(-enable-kvm)
+    else
+        KVM_ARGS=(-cpu max)
     fi
 
     echo "Booting $EFI (x86_64) in QEMU + OVMF (close window to quit; pass --nographic for headless)..."

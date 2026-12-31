@@ -422,7 +422,7 @@ Lxsha_blocks:
     jz Lxsb_done
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
-    sub rsp, 288
+    sub rsp, 296
     mov qword ptr [rsp + 256], rdi
     mov qword ptr [rsp + 264], rsi
     mov qword ptr [rsp + 272], rdx
@@ -440,7 +440,6 @@ Lxsb_blk:
     pshufb xmm1, xmm5
     pshufb xmm2, xmm5
     pshufb xmm3, xmm5
-    # The caller may have an odd number of pending expression operands.
     movdqu xmmword ptr [rsp], xmm0
     movdqu xmmword ptr [rsp + 16], xmm1
     movdqu xmmword ptr [rsp + 32], xmm2
@@ -1124,7 +1123,7 @@ Lxsb_blk:
     add qword ptr [rsp + 264], 64
     dec qword ptr [rsp + 272]
     jnz Lxsb_blk
-    add rsp, 288
+    add rsp, 296
     pop r15; pop r14; pop r13; pop r12; pop rbx
     pop rbp
 Lxsb_done:

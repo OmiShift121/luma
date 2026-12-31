@@ -1,4 +1,4 @@
-// compiler_selfhost/src/main.lm - Native Self-Hosted Luma Compiler (All 12 Host Platforms, 13 Targets)
+// SPDX-License-Identifier: GPL-3.0-or-later
 import * as fs from "fs";
 import * as os from "os";
 import { hostDefaultTarget, hostTargetName, hostReadLine } from "./host_target.lm";
@@ -14,7 +14,7 @@ import { codegenA64, codegenA32 } from "./backend_arm.lm";
 import { codegenWA32 } from "./backend_win_arm32.lm";
 import { codegenRiscv } from "./backend_riscv.lm";
 import { emitBinaryFormat } from "./formats.lm";
-
+// See NOTICE for MIT rights in existing code and templates, and ADDITIONAL_TERMS.md for covered additions.
 function parseTarget(name: str): i64 {
     if (name == "x86_64" || name == "linux-x86_64") { return TGT_LINUX_X64(); }
     if (name == "linux-arm64" || name == "aarch64") { return TGT_LINUX_A64(); }

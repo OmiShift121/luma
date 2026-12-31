@@ -904,7 +904,12 @@ cg_get_avx2_bss_off:
     test rax, rax
     jns 1f
     mov rax, qword ptr [rip + g_bss_size]
-    add rax, 7
+    cmp qword ptr [rip + g_target], TARGET_UEFI
+    jne 2f
+    cmp rax, UEFI_DATA_SIZE
+    jae 2f
+    mov eax, UEFI_DATA_SIZE
+2:  add rax, 7
     and rax, -8
     mov qword ptr [rip + cg_avx2_bss_off], rax
     add rax, 8
@@ -918,7 +923,12 @@ cg_get_se_bss_off:
     test rax, rax
     jns 1f
     mov rax, qword ptr [rip + g_bss_size]
-    add rax, 63
+    cmp qword ptr [rip + g_target], TARGET_UEFI
+    jne 2f
+    cmp rax, UEFI_DATA_SIZE
+    jae 2f
+    mov eax, UEFI_DATA_SIZE
+2:  add rax, 63
     and rax, -64
     mov qword ptr [rip + cg_se_bss_off], rax
     add rax, 256

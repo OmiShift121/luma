@@ -1,4 +1,4 @@
-# Measuring Luma against C and Rust
+# Measuring Luma performance
 
 Run these commands from the repository root on Linux x86_64. The full suite also needs GCC, Rust, Go and Python 3. Use a quiet machine and record CPU affinity, compiler versions and flags.
 
@@ -14,6 +14,12 @@ python3 -B bench/compare/sum/run.py --clang clang --rounds 40 --json build/sums.
 ```
 
 ## Results to reproduce
+
+The [Calx and Blood comparison](calx/) measures single-core application
+builds, integer arithmetic, binary search and two log parsers. Run
+`python3 -B bench/compare/calx/check.py` to check the bundled results and
+the current Luma binary against the same inputs without installing the
+other compilers.
 
 - [Checked loops](loops/) ran faster on both measured seeds than the 12 tested C and Rust builds.
 - [Checked vector sums](sum/) compare fixed and runtime inputs with ordered and AVX2 implementations in C and Rust. The comparison needs Linux x86-64 with AVX2.

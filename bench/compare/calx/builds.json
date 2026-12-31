@@ -1,0 +1,202 @@
+{
+  "platform": "Linux-7.4.0-x86_64-with-glibc2.44",
+  "cpu": 5,
+  "rounds": 5,
+  "trials": [
+    {
+      "Luma": {
+        "version": "luma 0.10.12 (92b1d8a 2026-12-31)",
+        "flags": [
+          "build",
+          "--release",
+          "--single-core",
+          "workloads.lm"
+        ],
+        "build_ns": 607893,
+        "rebuild_ns": 556352,
+        "bytes": 5315
+      },
+      "Calx": {
+        "version": "calx 0.1.0-dev (built from source)",
+        "flags": [
+          "build",
+          "--release",
+          "--jobs",
+          "1",
+          "workloads.calx"
+        ],
+        "build_ns": 3684431800,
+        "rebuild_ns": 14325994,
+        "bytes": 242560
+      },
+      "Blood": {
+        "version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+        "flags": [
+          "build",
+          "--release",
+          "--opt",
+          "3"
+        ],
+        "build_ns": 1079209772,
+        "rebuild_ns": 28725240,
+        "bytes": 143360
+      }
+    },
+    {
+      "Calx": {
+        "version": "calx 0.1.0-dev (built from source)",
+        "flags": [
+          "build",
+          "--release",
+          "--jobs",
+          "1",
+          "workloads.calx"
+        ],
+        "build_ns": 3598338448,
+        "rebuild_ns": 14487368,
+        "bytes": 242560
+      },
+      "Blood": {
+        "version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+        "flags": [
+          "build",
+          "--release",
+          "--opt",
+          "3"
+        ],
+        "build_ns": 1071869371,
+        "rebuild_ns": 29083558,
+        "bytes": 143360
+      },
+      "Luma": {
+        "version": "luma 0.10.12 (92b1d8a 2026-12-31)",
+        "flags": [
+          "build",
+          "--release",
+          "--single-core",
+          "workloads.lm"
+        ],
+        "build_ns": 577953,
+        "rebuild_ns": 556742,
+        "bytes": 5315
+      }
+    },
+    {
+      "Blood": {
+        "version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+        "flags": [
+          "build",
+          "--release",
+          "--opt",
+          "3"
+        ],
+        "build_ns": 1055943421,
+        "rebuild_ns": 29693331,
+        "bytes": 143360
+      },
+      "Luma": {
+        "version": "luma 0.10.12 (92b1d8a 2026-12-31)",
+        "flags": [
+          "build",
+          "--release",
+          "--single-core",
+          "workloads.lm"
+        ],
+        "build_ns": 593333,
+        "rebuild_ns": 536662,
+        "bytes": 5315
+      },
+      "Calx": {
+        "version": "calx 0.1.0-dev (built from source)",
+        "flags": [
+          "build",
+          "--release",
+          "--jobs",
+          "1",
+          "workloads.calx"
+        ],
+        "build_ns": 3714388779,
+        "rebuild_ns": 14480847,
+        "bytes": 242552
+      }
+    },
+    {
+      "Luma": {
+        "version": "luma 0.10.12 (92b1d8a 2026-12-31)",
+        "flags": [
+          "build",
+          "--release",
+          "--single-core",
+          "workloads.lm"
+        ],
+        "build_ns": 650134,
+        "rebuild_ns": 654074,
+        "bytes": 5315
+      },
+      "Calx": {
+        "version": "calx 0.1.0-dev (built from source)",
+        "flags": [
+          "build",
+          "--release",
+          "--jobs",
+          "1",
+          "workloads.calx"
+        ],
+        "build_ns": 3787898549,
+        "rebuild_ns": 15809237,
+        "bytes": 242552
+      },
+      "Blood": {
+        "version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+        "flags": [
+          "build",
+          "--release",
+          "--opt",
+          "3"
+        ],
+        "build_ns": 1084172619,
+        "rebuild_ns": 27597975,
+        "bytes": 143360
+      }
+    },
+    {
+      "Calx": {
+        "version": "calx 0.1.0-dev (built from source)",
+        "flags": [
+          "build",
+          "--release",
+          "--jobs",
+          "1",
+          "workloads.calx"
+        ],
+        "build_ns": 3683439755,
+        "rebuild_ns": 15243204,
+        "bytes": 242560
+      },
+      "Blood": {
+        "version": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+        "flags": [
+          "build",
+          "--release",
+          "--opt",
+          "3"
+        ],
+        "build_ns": 1065597361,
+        "rebuild_ns": 27342219,
+        "bytes": 143360
+      },
+      "Luma": {
+        "version": "luma 0.10.12 (92b1d8a 2026-12-31)",
+        "flags": [
+          "build",
+          "--release",
+          "--single-core",
+          "workloads.lm"
+        ],
+        "build_ns": 571602,
+        "rebuild_ns": 533711,
+        "bytes": 5315
+      }
+    }
+  ]
+}

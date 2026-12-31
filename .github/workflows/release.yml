@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to rebuild. Leave blank to use v<VERSION>.'
+        description: 'Unpublished tag to build. Leave blank to use v<VERSION>.'
         required: false
         default: ''
       macos_runner:
@@ -32,7 +32,9 @@ jobs:
       create_tag: ${{ steps.meta.outputs.create_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve release tag & version
         id: meta
@@ -61,6 +63,10 @@ jobs:
               CREATE_TAG=true
             fi
           fi
+          if [[ ! -f tools/distribution.py || ! -f ADDITIONAL_TERMS.md ]]; then
+            echo "This revision predates the license change. Leave its release intact." >&2
+            exit 1
+          fi
           COMMIT=$(git rev-parse HEAD)
           {
             echo "commit=$COMMIT"
@@ -69,6 +75,9 @@ jobs:
             echo "tag=$TAG"
           } >> "$GITHUB_OUTPUT"
           echo "Release tag: ${TAG} (VERSION=${VER}, commit=$COMMIT)"
+
+      - name: Verify license notices and archive the exact source revision
+        run: python3 tools/distribution.py linux_assets
 
       - name: Install toolchain and QEMU emulators
         run: |
@@ -120,7 +129,7 @@ jobs:
           ls -lh linux_assets/
 
       - name: Upload Linux & cross-platform artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-linux
           path: linux_assets/
@@ -132,12 +141,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build-linux.outputs.commit }}
+          persist-credentials: false
 
       - name: Setup MSYS2 UCRT64
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
           update: false
@@ -165,7 +175,7 @@ jobs:
         run: python tools/run_regressions.py --luma .\win_assets\luma-windows-x86_64.exe
 
       - name: Download 32-bit Windows compiler for live smoke test
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-linux
           path: dist
@@ -195,7 +205,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $out32 -ne "LUMA_WIN32_OK`n40") { Fail "win32 exec rc=$LASTEXITCODE out=$out32" }
 
       - name: Upload full Windows x86_64 compiler artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-windows
           path: win_assets/
@@ -207,9 +217,10 @@ jobs:
     runs-on: ${{ inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build-linux.outputs.commit }}
+          persist-credentials: false
 
       - name: Ensure Rosetta 2 is available on Apple Silicon runner
         run: |
@@ -233,7 +244,7 @@ jobs:
           python3 tools/run_regressions.py --luma ./mac_assets/luma-macos-x86_64 --target macos-x86_64
 
       - name: Download native Apple Silicon self-hosted compiler for live smoke test
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-linux
           path: dist
@@ -273,7 +284,7 @@ jobs:
           fi
 
       - name: Upload full macOS compiler artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-macos
           path: mac_assets/
@@ -286,20 +297,20 @@ jobs:
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.build-linux.outputs.commit }}
           sparse-checkout: docs/releases
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-linux
           path: release_assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-windows
           path: release_assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: assets-macos
           path: release_assets
@@ -314,7 +325,9 @@ jobs:
           CREATE_TAG: ${{ needs.build-linux.outputs.create_tag }}
         run: |
           chmod +x release_assets/luma-linux-* release_assets/luma-macos-*
+          # The offline installer parses only compiler entries.
           (cd release_assets && sha256sum luma-* > SHA256SUMS.txt)
+          (cd release_assets && sha256sum "source-$SOURCE_COMMIT.tar.gz" licenses.zip > SOURCE-SHA256SUMS.txt)
           ls -lh release_assets/
           cat release_assets/SHA256SUMS.txt
 
@@ -325,6 +338,15 @@ jobs:
           fi
           cat >> notes.md <<EOF
           Choose the x86_64 compiler for the full language and all compilation targets. On Apple Silicon, this compiler runs under Rosetta and produces ARM64 programs by default. The self-hosted compilers run directly on their listed platforms and support a smaller set of language features.
+
+          ### License and source
+
+          The compiler is distributed under GPL-3.0-or-later. Download
+          \`licenses.zip\` for the licenses, notices and attribution terms.
+          \`source-${SOURCE_COMMIT}.tar.gz\` contains the corresponding
+          source and build scripts for these binaries. Verify both files
+          with \`SOURCE-SHA256SUMS.txt\`. The standard library and runtime
+          are MIT licensed. You can use Luma to build proprietary software.
 
           ### Downloads
 
@@ -366,14 +388,25 @@ jobs:
           EOF
 
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GH_REPO" --title "Luma ${TAG}" --notes-file notes.md
-            gh release upload "$TAG" --repo "$GH_REPO" release_assets/* --clobber
+            echo "A release for $TAG already exists. Refusing to replace published assets." >&2
+            exit 1
           else
-            # An existing tag already identifies the commit. Only specify a
-            # target when a manual run must create a new version tag.
-            target=(--verify-tag)
+            # Resolve annotated and lightweight tags again after the builds.
+            ref="refs/tags/$TAG"
+            remote=$(git ls-remote origin "$ref" "$ref^{}")
             if [[ "$CREATE_TAG" == true ]]; then
+              if [[ -n "$remote" ]]; then
+                echo "The tag appeared during the build. Check the release revision." >&2
+                exit 1
+              fi
               target=(--target "$SOURCE_COMMIT")
+            else
+              commit=$(awk -v ref="$ref" '$2 == ref { tag=$1 } $2 == ref "^{}" { peeled=$1 } END { print peeled ? peeled : tag }' <<< "$remote")
+              if [[ "$commit" != "$SOURCE_COMMIT" ]]; then
+                echo "The tag no longer resolves to the compiled source revision." >&2
+                exit 1
+              fi
+              target=(--verify-tag)
             fi
             gh release create "$TAG" --repo "$GH_REPO" "${target[@]}" release_assets/* \
               --title "Luma ${TAG}" \
