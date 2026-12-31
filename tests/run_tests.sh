@@ -2785,6 +2785,23 @@ EOF
     fi
 fi
 
+# Both RISC-V targets must evaluate an addrOf index once and retain
+# the bounds check on an indexed expression used to compute it.
+for target in riscv32 riscv64; do
+    runner="qemu-$target"
+    if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
+    "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target" >/dev/null
+    "$LUMA" build --target "$target" tests/runtime/index_address.lm -o "$TMP/addr_trap_$target" >/dev/null
+    rc=0
+    msg="$("$runner" "$TMP/addr_trap_$target" 2>&1)" || rc=$?
+    if "$runner" "$TMP/addr_$target" | cmp - tests/run/addr_of.out \
+       && [[ "$rc" == 101 && "$msg" == *"index out of bounds"* ]]; then
+        ok "$target addrOf on elements, slices, strings and fields"
+    else
+        fail "$target addrOf (index trap rc=$rc, message=$msg)"
+    fi
+done
+
 # Native RISC-V 64 (RV64IMFD) Linux ELF64 backend
 "$LUMA" build examples/scripts/hello.lm --target riscv64 -o "$TMP/rv_hello" >/dev/null
 RV_HDR="$(readelf -h "$TMP/rv_hello" 2>&1 || true)"
