@@ -1810,7 +1810,7 @@ cg_case_var:
     call cg_try_vec_append
     test eax, eax; jnz .Lcs_loop_exit
     mov rdi, r14
-    call cg_guard_str_copy
+    call cg_guard_str_bytes
     mov r14, rax
 .Lfr_body:
     call cg_align_loop

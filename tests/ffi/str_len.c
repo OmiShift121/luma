@@ -7,6 +7,7 @@
 
 extern int64_t stringLength(const char *);
 extern void copyText(char *, int64_t, int64_t, const char *);
+extern _Bool equalText(const char *, int64_t, int64_t, const char *);
 
 int main(void) {
     long page = sysconf(_SC_PAGESIZE);
@@ -31,7 +32,10 @@ int main(void) {
         memset(dst + i, 0, len + 1);
         copyText(dst, size, i + 1, s);
         assert(dst[i] == 0 && memcmp(dst + i + 1, s, len) == 0);
+        assert(equalText(dst, size, i + 1, s));
         if (len > 0) {
+            dst[size - 1] = 0;
+            assert(!equalText(dst, size, i + 1, s));
             s[len / 2] = 0;
             assert(stringLength(s) == len / 2);
             s[len / 2] = 'x';

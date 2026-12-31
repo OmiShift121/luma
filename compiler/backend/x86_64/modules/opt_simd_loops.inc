@@ -1515,8 +1515,9 @@ cg_try_vec_append:
 
 # r12 = range after the empty-loop guard, rdi = exit patch chain. Return
 # the updated chain in rax. Leave the ordinary loop as a checked fallback.
-# Match only `for (const i of 0..s.len()) { dst[off + i] = s[i]; }`.
-cg_guard_str_copy:
+# Match `dst[off + i] = s[i]` or `if (src[off + i] != s[i]) { return false; }`
+# as the entire body of a range over 0..s.len().
+cg_guard_str_bytes:
     push rbx
     mov rbx, rdi
     mov r9d, dword ptr [r12 + NODE_OFF_SYM]
@@ -1547,11 +1548,40 @@ cg_guard_str_copy:
     cmp rax, -1; je .Lscpy_no
     shl rax, NODE_SHIFT; add rax, r10
     cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IF; je .Lscpy_if
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX_ASSIGN; jne .Lscpy_no
     cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_ASSIGN; jne .Lscpy_no
     cmp byte ptr [rax + NODE_OFF_AUX], TY_MSLICE_BASE + TY_U8; jne .Lscpy_no
-    mov r11d, dword ptr [rax + NODE_OFF_SYM]
+    xor edi, edi
     mov rdx, qword ptr [rax + NODE_OFF_B]
+    jmp .Lscpy_operands
+.Lscpy_if:
+    cmp qword ptr [rax + NODE_OFF_C], -1; jne .Lscpy_no
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BLOCK; jne .Lscpy_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rdx, -1; je .Lscpy_no
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_NEXT], -1; jne .Lscpy_no
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_RETURN; jne .Lscpy_no
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rdx, -1; je .Lscpy_no
+    shl rdx, NODE_SHIFT; add rdx, r10
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BOOL; jne .Lscpy_no
+    cmp qword ptr [rdx + NODE_OFF_A], 0; jne .Lscpy_no
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lscpy_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_NEQ; jne .Lscpy_no
+    mov rdx, qword ptr [rax + NODE_OFF_B]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, r10
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INDEX; jne .Lscpy_no
+    cmp byte ptr [rax + NODE_OFF_AUX], TY_SLICE_BASE + TY_U8; jne .Lscpy_no
+    mov edi, 1
+.Lscpy_operands:
+    mov r11d, dword ptr [rax + NODE_OFF_SYM]
     shl rdx, NODE_SHIFT; add rdx, r10
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INDEX; jne .Lscpy_no
     cmp dword ptr [rdx + NODE_OFF_AUX], TY_STR; jne .Lscpy_no
@@ -1585,7 +1615,8 @@ cg_guard_str_copy:
     lea eax, [r11 + 1]
     mov dword ptr [rsp + 8], eax            # capacity
     mov dword ptr [rsp + 12], r8d           # source
-    mov dword ptr [rsp + 16], r11d          # destination
+    mov dword ptr [rsp + 16], r11d          # slice base
+    mov dword ptr [rsp + 20], edi           # 0 copy, 1 compare
     lea rdx, [rip + cg_var_loc]
     xor edi, edi
 .Lscpy_loc:
@@ -1607,8 +1638,15 @@ cg_guard_str_copy:
     call emit_rex_op_rm
     inc ebx
     cmp ebx, 5; jb .Lscpy_mov
+    cmp dword ptr [rsp + 20], 0
+    jne .Lscpy_compare
     lea rdi, [rip + .Lscpy_code]
     mov esi, .Lscpy_exit - .Lscpy_code
+    jmp .Lscpy_emit
+.Lscpy_compare:
+    lea rdi, [rip + .Lseq_code]
+    mov esi, .Lseq_exit - .Lseq_code
+.Lscpy_emit:
     call emit_bytes
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, dword ptr [rsp + 24]
@@ -1663,6 +1701,48 @@ cg_guard_str_copy:
 .Lscpy_exit:
     .long 0
 .Lscpy_scalar:
+
+.Lseq_code:
+    # Skip the loop only for complete equality. On any failed guard or
+    # mismatch the scalar loop handles early returns and the first trap.
+    test rax, rax
+    js .Lseq_scalar
+    add rdi, rax
+    add rax, rcx
+    jo .Lseq_scalar
+    cmp rax, rdx
+    jg .Lseq_scalar
+    cmp rcx, 8
+    jb .Lseq_small
+    # Read complete words, then a possibly overlapping word ending
+    # exactly at the boundary. Neither input needs readable padding.
+    sub rcx, 8
+    xor edx, edx
+.Lseq_loop:
+    mov rax, qword ptr [rsi + rdx]
+    cmp rax, qword ptr [rdi + rdx]
+    jne .Lseq_scalar
+    add rdx, 8
+    cmp rdx, rcx
+    jb .Lseq_loop
+    mov rax, qword ptr [rsi + rcx]
+    cmp rax, qword ptr [rdi + rcx]
+    jne .Lseq_scalar
+    jmp .Lseq_done
+.Lseq_small:
+    cmp ecx, 4
+    jb .Lseq_scalar
+    mov eax, dword ptr [rsi]
+    cmp eax, dword ptr [rdi]
+    jne .Lseq_scalar
+    mov eax, dword ptr [rsi + rcx - 4]
+    cmp eax, dword ptr [rdi + rcx - 4]
+    jne .Lseq_scalar
+.Lseq_done:
+    .byte 0xE9
+.Lseq_exit:
+    .long 0
+.Lseq_scalar:
 
 # r12 = range node, BEFORE .Lfr_end_done, for `for (const i of 0..s.len())`.
 # Matches wrapping multiplicative byte hash loops (e.g. FNV-1a), with optional
