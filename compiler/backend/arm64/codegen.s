@@ -7072,10 +7072,13 @@ a64_emit_expr:
     cmp ebx, BUILTIN_OS_CHDIR;        je .Lac_os_chdir
     cmp ebx, BUILTIN_OS_EXEC;         je .Lac_os_exec
     cmp ebx, BUILTIN_OS_EXEC_OUT;     je .Lac_os_exec_out
+    cmp ebx, BUILTIN_OS_STR_MARK;     je .Lac_os_str_mark
+    cmp ebx, BUILTIN_OS_STR_REWIND;   je .Lac_os_str_rewind
     cmp ebx, BUILTIN_ADDR_OF;         je .Lac_addr_of
     cmp ebx, BUILTIN_FN_PTR;          je .Lac_fn_ptr
     cmp ebx, BUILTIN_ASM;             je .Lac_asm
     cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lac_net_set_nb
+    cmp ebx, BUILTIN_NET_PEER_IPV4;    je .Lac_net_peer_ipv4
     cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lac_net_ep_create
     cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lac_net_ep_add
     cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lac_net_ep_mod
@@ -8790,6 +8793,38 @@ a64_parse_mem_addr:
     mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (child)
     jmp .Lae_ret
 
+.Lac_os_str_mark:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lac_load_u8buf_ptr_x0
+    or qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91404108; call a64_emit32    # add x8, x8, #0x10000
+    mov edi, 0xA9402909; call a64_emit32    # ldp x9, x10, [x8]
+    mov edi, 0xA9002809; call a64_emit32    # stp x9, x10, [x0]
+    mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16]
+    mov edi, 0xA9012009; call a64_emit32    # stp x9, x8, [x0, #16]
+    jmp .Lae_ret
+
+.Lac_os_str_rewind:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lac_load_u8buf_ptr_x0
+    mov edi, 0xA9402809; call a64_emit32    # ldp x9, x10, [x0]
+    mov edi, 0xA9BE2BE9; call a64_emit32    # stp x9, x10, [sp, #-32]!
+    mov edi, 0xA9412809; call a64_emit32    # ldp x9, x10, [x0, #16]
+    mov edi, 0xA9012BE9; call a64_emit32    # stp x9, x10, [sp, #16]
+    mov edi, HELPER_STR_SCOPE
+    mov esi, HBIT2_STR_SCOPE
+    call a64_emit_bl_helper2
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    mov edi, dword ptr [rip + a64_str_cache_off]
+    test edi, edi
+    jz 1f
+    shl edi, 10
+    or edi, 0xD10003A9                      # sub x9, x29, #cache_off
+    call a64_emit32
+    mov edi, 0xA9007D3F; call a64_emit32    # stp xzr, xzr, [x9]
+1:  jmp .Lae_ret
+
 .Lac_os_sleep_ms:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xD2800021; call a64_emit32                                  # mov x1, #1
@@ -8889,6 +8924,25 @@ a64_parse_mem_addr:
 # --- Non-blocking epoll networking builtins (ARM64) ---
 .Lac_net_set_nb:
     xor r14d, r14d; jmp .Lac_ep_1
+.Lac_net_peer_ipv4:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr # x0 = fd
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
+    jne 1f
+    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
+    jmp .Lae_ret
+1:  mov edi, 0xD10083FF; call a64_emit32    # sub sp, sp, #32
+    mov edi, 0x52800209; call a64_emit32    # mov w9, #16
+    mov edi, 0xB90013E9; call a64_emit32    # str w9, [sp, #16]
+    mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
+    mov edi, 0x910043E2; call a64_emit32    # add x2, sp, #16
+    mov edi, 205; mov esi, 31; call a64_emit_syscall_checked # getpeername(fd, &sa, &len)
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0x5400006B; call a64_emit32    # b.lt +12 (err)
+    mov edi, 0xB94007E0; call a64_emit32    # ldr w0, [sp, #4] (sin_addr.s_addr)
+    mov edi, 0x14000002; call a64_emit32    # b +8 (done)
+    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
+    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    jmp .Lae_ret
 .Lac_net_ep_create:
     mov edi, 0xD2800020; call a64_emit32    # mov x0, #1
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call a64_emit_bl_helper2

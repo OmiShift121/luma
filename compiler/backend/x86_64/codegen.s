@@ -23944,12 +23944,15 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_OS_CHDIR;        je .Lcc_os_chdir
     cmp ebx, BUILTIN_OS_EXEC;         je .Lcc_os_exec
     cmp ebx, BUILTIN_OS_EXEC_OUT;     je .Lcc_os_exec_out
+    cmp ebx, BUILTIN_OS_STR_MARK;     je .Lcc_os_str_mark
+    cmp ebx, BUILTIN_OS_STR_REWIND;   je .Lcc_os_str_rewind
     cmp ebx, BUILTIN_ADDR_OF;         je .Lcc_addr_of
     cmp ebx, BUILTIN_FN_PTR;          je .Lcc_fn_ptr
     cmp ebx, BUILTIN_INB;             je .Lcc_inb
     cmp ebx, BUILTIN_OUTB;            je .Lcc_outb
     cmp ebx, BUILTIN_ASM;             je .Lcc_asm
     cmp ebx, BUILTIN_NET_SET_NONBLOCK;je .Lcc_net_set_nb
+    cmp ebx, BUILTIN_NET_PEER_IPV4;   je .Lcc_net_peer_ipv4
     cmp ebx, BUILTIN_NET_EPOLL_CREATE;je .Lcc_net_ep_create
     cmp ebx, BUILTIN_NET_EPOLL_ADD;   je .Lcc_net_ep_add
     cmp ebx, BUILTIN_NET_EPOLL_MOD;   je .Lcc_net_ep_mod
@@ -26284,6 +26287,30 @@ emit_u24:
 1:  call emit_bytes
     jmp .Lce_ret
 
+.Lcc_os_str_mark:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lcc_push_u8buf
+    mov edi, 0x59; call emit_u8             # pop rcx (len)
+    mov edi, 0x5F; call emit_u8             # pop rdi (ptr)
+    mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8 # xor esi, esi
+    mov edi, HELPER_STR_SCOPE
+    mov esi, HBIT2_STR_SCOPE
+    call emit_call_helper2
+    jmp .Lce_ret
+
+.Lcc_os_str_rewind:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lcc_push_u8buf
+    mov edi, 0x59; call emit_u8             # pop rcx (len)
+    mov edi, 0x5F; call emit_u8             # pop rdi (ptr)
+    mov edi, 0xBE; call emit_u8; mov edi, 1; call emit_u32   # mov esi, 1
+    mov edi, HELPER_STR_SCOPE
+    mov esi, HBIT2_STR_SCOPE
+    call emit_call_helper2
+    mov edi, dword ptr [rip + cg_str_cache_off]
+    test edi, edi
+    jz 1f
+    call cg_clear_length_cache
+1:  jmp .Lce_ret
+
 .Lcc_os_sleep_ms:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, ms
@@ -26407,6 +26434,38 @@ emit_u24:
 # --- Non-blocking epoll networking builtins ---
 .Lcc_net_set_nb:
     xor r14d, r14d; jmp .Lcc_ep_1
+.Lcc_net_peer_ipv4:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr # rax = fd
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    jne 1f
+    # mov rax, -1 (48 C7 C0 FF FF FF FF)
+    mov edi, 0xC0C748; call emit_u8; mov edi, 0xC7; call emit_u8; mov edi, 0xC0; call emit_u8
+    mov edi, -1; call emit_u32
+    jmp .Lce_ret
+1:  # sub rsp, 32 (48 83 EC 20); mov dword [rsp+16], 16 (C7 44 24 10 10 00 00 00)
+    mov edi, 0x20EC8348; call emit_u32
+    mov edi, 0x102444C7; call emit_u32
+    mov edi, 16; call emit_u32
+    # mov rdi, rax (48 89 C7); mov rsi, rsp (48 89 E6); lea rdx, [rsp+16] (48 8D 54 24 10)
+    mov edi, 0x48C78948; call emit_u32; mov edi, 0x48E689; call emit_u8; mov edi, 0xE6; call emit_u8
+    mov edi, 0x24548D48; call emit_u32; mov edi, 16; call emit_u8
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 2f
+    # Linux: mov eax, 52 (B8 34 00 00 00); syscall (0F 05); test rax, rax (48 85 C0); js +6 (78 06)
+    mov edi, 0xB8; call emit_u8; mov edi, 52; call emit_u32
+    mov edi, 0x050F; call emit_u16
+    mov edi, 0x78C08548; call emit_u32; mov edi, 6; call emit_u8
+    jmp 3f
+2:  # macOS: mov eax, 0x0200001F; syscall; jc +6 (72 06)
+    mov edi, 0xB8; call emit_u8; mov edi, 0x0200001F; call emit_u32
+    mov edi, 0x050F; call emit_u16
+    mov edi, 0x0672; call emit_u16
+3:  # mov eax, dword [rsp+4] (8B 44 24 04); jmp +7 (EB 07); mov rax, -1 (48 C7 C0 FF FF FF FF); add rsp, 32 (48 83 C4 20)
+    mov edi, 0x0424448B; call emit_u32
+    mov edi, 0x07EB; call emit_u16
+    mov edi, 0x48; call emit_u8; mov edi, 0xC7; call emit_u8; mov edi, 0xC0; call emit_u8; mov edi, -1; call emit_u32
+    mov edi, 0x20C48348; call emit_u32
+    jmp .Lce_ret
 .Lcc_net_ep_create:
     mov edi, 0xBF; call emit_u8; mov edi, 1; call emit_u32
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2

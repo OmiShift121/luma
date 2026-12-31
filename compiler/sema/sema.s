@@ -5804,7 +5804,10 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
     cmp ebx, BUILTIN_OS_EXEC;        je .Lsbo_exec
     cmp ebx, BUILTIN_OS_EXEC_OUT;    je .Lsbo_exec_out
+    cmp ebx, BUILTIN_OS_STR_MARK;    je .Lsbo_str_scope
+    cmp ebx, BUILTIN_OS_STR_REWIND;  je .Lsbo_str_scope
     cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lsbn_i64_1
+    cmp ebx, BUILTIN_NET_PEER_IPV4;    je .Lsbn_i64_1
     cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lsbn_i64_0
     cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lsbn_i64_3
     cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lsbn_i64_3
@@ -7350,6 +7353,18 @@ sema_cache_loop_len:
     jmp .Lse_ret
 
 # os.fork(): i64
+# os.strMark(mark: i64[]) / os.strRewind(mark: i64[]): void
+.Lsbo_str_scope:
+    mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
+    cmp r13d, 1; jne .Lse_arity_err_bi
+    mov rdi, r14; call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_MSLICE_BASE + TY_I64; je 1f
+    cmp ecx, TY_ARRAY_BASE + TY_I64; je 1f
+    cmp ecx, TY_VEC_BASE + TY_I64; jne .Lsbn_tyerr
+1:  mov eax, TY_VOID
+    jmp .Lse_ret
+
 .Lsbo_fork:
     mov rax, qword ptr [rip + g_target]
     cmp rax, TARGET_X86_64;      je .Lsbn_i64_0
@@ -11875,6 +11890,7 @@ SEC_RELRO
     .quad .Lbi_net_epm;      .long BUILTIN_NET_EPOLL_MOD,    0
     .quad .Lbi_net_epd;      .long BUILTIN_NET_EPOLL_DEL,    0
     .quad .Lbi_net_epw;      .long BUILTIN_NET_EPOLL_WAIT,   0
+    .quad .Lbi_net_pip4;     .long BUILTIN_NET_PEER_IPV4,    0
     .quad 0, 0
 .Lbi_sync_tab:
     .quad .Lbi_sync_sp;      .long BUILTIN_SYNC_SPAWN,       0
@@ -11932,6 +11948,8 @@ SEC_RELRO
     .quad .Lbi_os_cd;        .long BUILTIN_OS_CHDIR,       0
     .quad .Lbi_os_xc;        .long BUILTIN_OS_EXEC,        0
     .quad .Lbi_os_xo;        .long BUILTIN_OS_EXEC_OUT,    0
+    .quad .Lbi_os_sm;        .long BUILTIN_OS_STR_MARK,    0
+    .quad .Lbi_os_sr;        .long BUILTIN_OS_STR_REWIND,  0
     .quad 0, 0
 .Lbi_sqrt:  .asciz "sqrt"
 .Lbi_abs:   .asciz "abs"
@@ -11959,6 +11977,7 @@ SEC_RELRO
 .Lbi_pi:    .asciz "pi"
 .Lbi_e:     .asciz "e"
 .Lbi_net_snb:  .asciz "setNonBlocking"
+.Lbi_net_pip4: .asciz "peerIpv4"
 .Lbi_net_epc:  .asciz "epollCreate"
 .Lbi_net_epa:  .asciz "epollAdd"
 .Lbi_net_epm:  .asciz "epollMod"
@@ -12377,6 +12396,8 @@ SEC_RODATA
 .Lbi_os_cd:          .asciz "chdir"
 .Lbi_os_xc:          .asciz "exec"
 .Lbi_os_xo:          .asciz "execOutput"
+.Lbi_os_sm:          .asciz "strMark"
+.Lbi_os_sr:          .asciz "strRewind"
 .Le_recv_bytes_title: .asciz "net.recvBytes is unavailable on this target"
 .Le_recv_bytes_cause: .asciz "this backend has no byte socket receiver"
 .Le_wait_title:      .asciz "net.waitReadable is unavailable on this target"
