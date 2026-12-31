@@ -11,7 +11,7 @@
 [![Binary Size](https://img.shields.io/badge/Hello%20Binary-403%20B%20ELF%20%2F%2016%20KB%20Mach--O-f59e0b?style=flat-square)](#20-language-benchmark)
 [![Dependencies](https://img.shields.io/badge/External%20Deps-0%20(No%20LLVM%20%2F%20No%20libc)-ef4444?style=flat-square)](#compiler-architecture)
 
-[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Standard library tests](#20-language-stdlib-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma.mindhas403.dev)
+[Quick Start](#quick-start) · [20-Language Benchmarks](#20-language-benchmark) · [Standard library tests](#20-language-stdlib-benchmark) · [Self-Hosted Compiler](#self-hosted-compiler-benchmark) · [Web Performance (Lumora)](#web-framework-benchmark-lumora) · [Language Tour](#language-tour) · [Architecture](#compiler-architecture) · [Docs](docs/ai/) · [Website](https://luma-lang.org)
 
 </div>
 
@@ -373,6 +373,6 @@ compiler_selfhost/             # Pure-Luma self-hosted compiler (12 targets, 2.4
 
 ## Documentation & Community
 
-- 📖 **Website**: [luma.mindhas403.dev](https://luma.mindhas403.dev) ([source](https://github.com/luma-lang/website))
+- 📖 **Website**: [luma-lang.org](https://luma-lang.org) ([source](https://github.com/luma-lang/website))
 - 📚 **Language Reference**: [`docs/ai/`](docs/ai/) · [Getting Started](docs/human/guide/getting-started.md) · [Memory Safety](docs/human/guide/memory-safety.md) · [FFI Guide](docs/human/guide/ffi.md) · [Roadmap](docs/architecture/roadmap.md)
 - 📦 **Official Libraries**: [luma-lang/library](https://github.com/luma-lang/library) · [Lumora Web Framework](https://github.com/luma-lang/lumora) · [VS Code Extension](https://github.com/luma-lang/luma-vscode)

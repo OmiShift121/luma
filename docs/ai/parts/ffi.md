@@ -6,7 +6,7 @@ Luma cannot import a C header. Match each exported symbol’s argument and retur
 
 The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations. Review its output before calling native code.
 
-On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma.mindhas403.dev/learn/libraries/).
+On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma-lang.org/learn/libraries/).
 
 ## Who releases a native buffer?
 
