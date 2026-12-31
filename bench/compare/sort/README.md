@@ -161,3 +161,35 @@ than native Rust (+5.48% to +13.34%). On the second seed, the fastest
 Clang and Rust builds also used profile-guided optimization. Luma took
 12.07% longer than Clang (+11.09% to +13.76%) and 8.07% longer than
 Rust (+7.04% to +10.98%).
+
+## Slice checks in the verification loop
+
+On x86-64, the compiler can prove that both `xs[i]` and `xs[i - 1]`
+are in bounds for an immutable counter in `1..xs.len()`. It can also
+share return code between branches that return the same boolean.
+This helps the loop that checks whether the result is sorted. The
+radix implementation and input generator stayed the same.
+
+We compared `9faaa30` and `132cc3b` on CPU 5 of the same Ryzen 9 5950X.
+Run [compare_luma.py](compare_luma.py) with the two compiler paths
+and `--rounds 100` to repeat the [five paired runs](slice-paired.csv).
+The times include input generation, sorting and verification.
+
+| Seed | Before (ms) | After (ms) | Paired time change | 95% interval |
+| --- | ---: | ---: | ---: | ---: |
+| 123456789 | 3.274 | 3.196 | −2.74% | −3.52% to −2.11% |
+| 422462129 | 3.319 | 3.226 | −2.68% | −3.65% to −2.02% |
+| 42 | 3.296 | 3.230 | −2.30% | −3.04% to −1.64% |
+| 0 | 3.285 | 3.210 | −2.60% | −3.03% to −1.93% |
+| 2147483647 | 3.289 | 3.207 | −2.25% | −2.90% to −1.62% |
+
+We also ran [all 37 builds](slice-tuned.csv) with `--radix-only --clang
+clang --pgo -n 48` on CPU 5. Other cores were running tests. Each column
+shows the best median in milliseconds for that compiler. Luma's
+executable shrank from 7,056 to 6,906 bytes. Clang with native tuning,
+LTO and PGO finished first on both seeds.
+
+| Seed | Luma | GCC 16.2 | Clang 23.1 | Rust 1.100.1 |
+| --- | ---: | ---: | ---: | ---: |
+| 123456789 | 3.311 | 3.355 | 3.049 | 3.137 |
+| 422462129 | 3.266 | 3.332 | 2.972 | 3.076 |
