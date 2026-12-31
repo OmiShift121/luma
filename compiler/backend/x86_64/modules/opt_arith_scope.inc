@@ -290,7 +290,13 @@ cg_emit_div0_rcx:
 # edi = operator, esi = type. Dividend in rax, nonzero divisor in rcx.
 # Both results are live when the caller has fused a quotient/remainder pair.
 cg_emit_div_rcx:
-    cmp esi, TY_U64
+    cmp esi, TY_U8; jb 0f
+    cmp esi, TY_U32; ja 0f
+    mov edi, 0x31; call emit_u8
+    mov edi, 0xD2; call emit_u8             # xor edx, edx
+    mov edi, 0xF7; call emit_u8
+    mov edi, 0xF1; jmp emit_u8              # div ecx (32-bit unsigned, ~12 cycles!)
+0:  cmp esi, TY_U64
     jne 1f
     mov edi, 0x31; call emit_u8
     mov edi, 0xD2; call emit_u8
@@ -366,7 +372,9 @@ cg_emit_binop_rc:
     call cg_emit_div_rcx
     cmp ebx, TOK_PERCENT
     je .Lg_mod_res
-    mov edi, r15d
+    cmp r15d, TY_U8; jb 1f
+    cmp r15d, TY_U32; jbe .Lbo_ret          # unsigned narrow quotient always fits
+1:  mov edi, r15d
     call cg_emit_norm_check
     jmp .Lbo_ret
 .Lg_mod_res:
@@ -861,7 +869,7 @@ cg_emit_switch:
     mov qword ptr [rip + cg_js_top], rbx
 2:  cmp rbx, r13
     jae 3f
-    lea rcx, [rip + cg_js_var]
+    mov rcx, qword ptr [rip + cg_js_var]
     mov edi, dword ptr [rcx + rbx * 4]
     call cg_fact_kill
     inc rbx
@@ -990,7 +998,7 @@ cg_emit_try:
     mov qword ptr [rip + cg_js_top], rbx
 3:  cmp rbx, r13
     jae 4f
-    lea rcx, [rip + cg_js_var]
+    mov rcx, qword ptr [rip + cg_js_var]
     mov edi, dword ptr [rcx + rbx * 4]
     call cg_fact_kill
     inc rbx
@@ -1201,6 +1209,7 @@ cg_lstr_walk:
 4:  cmp eax, NODE_CLOSURE; jne 40f
     cmp dword ptr [r12 + NODE_OFF_AUX], 0; je .Llsw_kids
     mov qword ptr [rip + cg_lstr_has_alloc], 1
+    mov qword ptr [rip + cg_lstr_no_evac], 1
     jmp .Llsw_kids
 40: cmp eax, NODE_CALL_IND; jne 401f
     mov qword ptr [rip + cg_lstr_has_alloc], 1
@@ -1213,7 +1222,12 @@ cg_lstr_walk:
     cmp edx, BUILTIN_FS_LIST_DIR; je 41f
     cmp edx, BUILTIN_OS_CWD; je 41f
     cmp edx, BUILTIN_TO_STRING; je 41f
-    cmp rdx, qword ptr [rip + g_fn_count]; jae .Llsw_kids
+    cmp edx, 0x10000; jb 402f
+    mov edi, dword ptr [r12 + NODE_OFF_TYPE]
+    call cg_ty_may_hold_str
+    test eax, eax; jnz 41f
+    jmp .Llsw_kids
+402: cmp rdx, qword ptr [rip + g_fn_count]; jae .Llsw_kids
     mov rcx, rdx; shl rcx, FN_SHIFT; add rcx, qword ptr [rip + g_fns]
     mov edi, dword ptr [rcx + FN_OFF_RET_TYPE]
     call cg_ty_may_hold_str
@@ -1264,7 +1278,20 @@ cg_lstr_walk:
     mov rcx, qword ptr [rip + cg_lstr_vmeta]
     mov edi, dword ptr [rcx + rdx * 4]
     call cg_ty_may_hold_str
-    test eax, eax; jnz .Llsw_bad
+    test eax, eax; jz .Llsw_kids
+    mov rcx, qword ptr [rip + cg_lstr_vmeta]
+    cmp dword ptr [rcx + rdx * 4], TY_STR
+    jne .Llsw_bad
+    lea r8, [rip + cg_lstr_evac_vars]
+    mov r9, qword ptr [rip + cg_lstr_evac_cnt]
+    xor eax, eax
+211: cmp rax, r9; jae 212f
+    cmp dword ptr [r8 + rax * 4], edx; je .Llsw_kids
+    inc eax; jmp 211b
+212: cmp r9, 4; jae .Llsw_bad
+    mov dword ptr [r8 + r9 * 4], edx
+    inc r9
+    mov qword ptr [rip + cg_lstr_evac_cnt], r9
     jmp .Llsw_kids
 22: cmp eax, NODE_INDEX_ASSIGN; jne 23f
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
@@ -1429,9 +1456,14 @@ cg_loop_str_reclaim_ok:
     cmp qword ptr [rip + cg_try_frame], 0; jne .Llsr_no
     mov rsi, qword ptr [rip + cg_cur_fn_idx]
     mov rdx, qword ptr [rip + cg_cur_vmeta]
+    call cg_check_str_loop
+    cmp eax, 1
+    je 2f
+    xor eax, eax
+2:  ret
 
 # cg_check_str_loop(rdi=loop, rsi=function index, rdx=variable types)
-# Share the escape checks between backends, including possible thread entry.
+# Returns: 0 = cannot reclaim, 1 = plain rewind, 2 = evacuating rewind (cg_lstr_evac_cnt in 1..4)
 .global cg_check_str_loop
 cg_check_str_loop:
     cmp qword ptr [rip + cg_prog_is_mt], 0; jne .Llsr_no
@@ -1452,11 +1484,17 @@ cg_check_str_loop:
     jmp 4f
 3:  mov rbx, qword ptr [r12 + NODE_OFF_D]
 4:  cmp rbx, -1; je .Llsr_pop_no
-    lea rdi, [rip + cg_lstr_local]
+    mov rax, qword ptr [rip + cg_lstr_fn]
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    movzx esi, word ptr [rax + FN_OFF_NVARS]
+    cmp esi, CG_MAX_VARS; jbe 40f
     mov esi, CG_MAX_VARS
+40: lea rdi, [rip + cg_lstr_local]
     call mem_zero
     mov qword ptr [rip + cg_lstr_seen_n], 0
     mov qword ptr [rip + cg_lstr_has_alloc], 0
+    mov qword ptr [rip + cg_lstr_evac_cnt], 0
+    mov qword ptr [rip + cg_lstr_no_evac], 0
     mov qword ptr [rip + cg_lstr_ok], 1
     mov rdi, rbx; xor esi, esi; call cg_lstr_walk
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_WHILE; jne 50f
@@ -1474,7 +1512,13 @@ cg_check_str_loop:
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, 1; call cg_lstr_walk
     mov rdi, qword ptr [r12 + NODE_OFF_C]; mov esi, 1; call cg_lstr_walk
 6:  mov rax, qword ptr [rip + cg_lstr_ok]
-    pop r12
+    test eax, eax; jz 69f
+    cmp qword ptr [rip + cg_lstr_evac_cnt], 0; je 69f
+    cmp qword ptr [rip + cg_lstr_no_evac], 0; jne 68f
+    mov eax, 2
+    jmp 69f
+68: xor eax, eax
+69: pop r12
     pop rbx
     ret
 .Llsr_pop_no:
@@ -1482,6 +1526,61 @@ cg_check_str_loop:
     pop rbx
 .Llsr_no:
     xor eax, eax
+    ret
+
+# cg_check_str_fn(rdi=fn_idx, rsi=vmeta) -> eax (1 if safe to rewind string arena on every return)
+.global cg_check_str_fn
+cg_check_str_fn:
+    cmp qword ptr [rip + cg_prog_is_mt], 0; jne .Llsr_no
+    cmp qword ptr [rip + cg_prog_has_unsafe], 0; jne .Llsr_no
+    push rbx
+    push r12
+    mov qword ptr [rip + cg_lstr_fn], rdi
+    mov qword ptr [rip + cg_lstr_vmeta], rsi
+    mov r12, rdi
+    shl r12, FN_SHIFT; add r12, qword ptr [rip + g_fns]
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE | FLAG_EXPORT_C | FLAG_FN_SRET | (0xFF << FN_MUT_SHIFT)
+    jnz .Llsr_pop_no
+    mov edi, dword ptr [r12 + FN_OFF_RET_TYPE]
+    call cg_ty_may_hold_str
+    test eax, eax; jnz .Llsr_pop_no
+    # Reject functions taking mutable/pointer/aggregate parameters that could receive a string
+    mov ecx, dword ptr [r12 + FN_OFF_NPARAMS]
+    cmp ecx, 8; ja .Llsr_pop_no
+    xor ebx, ebx
+.Lcsf_pchk:
+    cmp ebx, ecx; jae .Lcsf_pok
+    movzx edi, byte ptr [r12 + FN_OFF_PTYPES + rbx]
+    cmp edi, TY_PTR; je .Llsr_pop_no
+    cmp edi, TY_F64; jbe 1f
+    cmp edi, TY_SLICE_BASE; jb .Llsr_pop_no
+    cmp edi, TY_MSLICE_BASE; jae .Llsr_pop_no
+1:  inc ebx; jmp .Lcsf_pchk
+.Lcsf_pok:
+    mov eax, dword ptr [r12 + FN_OFF_NODE]
+    cmp rax, qword ptr [rip + g_node_count]; jae .Llsr_pop_no
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rbx, qword ptr [rax + NODE_OFF_B]   # body block
+    cmp rbx, -1; je .Llsr_pop_no
+    # Treat all function vars [0..nvars) as local to the function
+    movzx ecx, word ptr [r12 + FN_OFF_NVARS]
+    cmp ecx, CG_MAX_VARS; jae .Llsr_pop_no
+    lea rdi, [rip + cg_lstr_local]
+    xor eax, eax
+2:  cmp eax, ecx; jae 3f
+    mov byte ptr [rdi + rax], 1
+    inc eax; jmp 2b
+3:  mov qword ptr [rip + cg_lstr_seen_n], 0
+    mov qword ptr [rip + cg_lstr_has_alloc], 0
+    mov qword ptr [rip + cg_lstr_evac_cnt], 0
+    mov qword ptr [rip + cg_lstr_no_evac], 0
+    mov qword ptr [rip + cg_lstr_ok], 1
+    mov rdi, rbx; mov esi, 2; call cg_lstr_walk
+    cmp qword ptr [rip + cg_lstr_has_alloc], 0; je .Llsr_pop_no
+    mov rdi, rbx; mov esi, 1; call cg_lstr_walk
+    mov rax, qword ptr [rip + cg_lstr_ok]
+    pop r12
+    pop rbx
     ret
 
 cg_fn_scan_str_scope:
@@ -2082,8 +2181,14 @@ cg_node_has_call:
     add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
     cmp eax, NODE_CALL
-    je .Lnhc_yes
-    cmp eax, NODE_FOR_RANGE
+    jne 20f
+    mov ecx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp ecx, BUILTIN_MEM_READ;   je .Lnhc_list_a
+    cmp ecx, BUILTIN_MEM_READ8;  je .Lnhc_list_a
+    cmp ecx, BUILTIN_MEM_READ16; je .Lnhc_list_a
+    cmp ecx, BUILTIN_MEM_READ32; je .Lnhc_list_a
+    jmp .Lnhc_yes
+20: cmp eax, NODE_FOR_RANGE
     jne 2f
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_PAR_LOOP
     jnz .Lnhc_yes
@@ -2242,6 +2347,87 @@ cg_node_has_call:
 .Lnhc_ret:
     pop r12
     pop rbx
+    ret
+
+# cg_expr_rdi_safe(rdi=node_idx) -> eax (1 if cg_emit_expr is guaranteed never to write rdi
+# when cg_rdi_busy > 0; allows integer arithmetic + memRead* subtrees, zero calls/strings/indices)
+cg_expr_rdi_safe:
+    cmp rdi, -1; je .Lers_no
+    push r12
+    mov r12, rdi
+    shl r12, NODE_SHIFT
+    add r12, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [r12 + NODE_OFF_KIND]
+    cmp eax, NODE_INT;   je .Lers_yes
+    cmp eax, NODE_BOOL;  je .Lers_yes
+    cmp eax, NODE_IDENT; je .Lers_ident
+    cmp eax, NODE_UNARY; je .Lers_unary
+    cmp eax, NODE_CAST;  je .Lers_cast
+    cmp eax, NODE_BINARY; je .Lers_bin
+    cmp eax, NODE_CALL;  je .Lers_call
+    jmp .Lers_no_pop
+.Lers_ident:
+    cmp dword ptr [r12 + NODE_OFF_FLAGS], 0; jne .Lers_no_pop
+    mov eax, dword ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_I64;  je .Lers_yes
+    cmp eax, TY_BOOL; je .Lers_yes
+    cmp eax, TY_I8;   jb .Lers_no_pop
+    cmp eax, TY_U64;  jbe .Lers_yes
+    jmp .Lers_no_pop
+.Lers_unary:
+    mov eax, dword ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_I64;  je 1f
+    cmp eax, TY_BOOL; je 1f
+    cmp eax, TY_I8;   jb .Lers_no_pop
+    cmp eax, TY_U64;  ja .Lers_no_pop
+1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_expr_rdi_safe
+    pop r12
+    ret
+.Lers_cast:
+    mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
+    cmp eax, TY_I64; je 1f
+    cmp eax, TY_I8;  jb .Lers_no_pop
+    cmp eax, TY_U64; ja .Lers_no_pop
+1:  mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    cmp eax, TY_I64; je 2f
+    cmp eax, TY_I8;  jb .Lers_no_pop
+    cmp eax, TY_U64; ja .Lers_no_pop
+2:  mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_expr_rdi_safe
+    pop r12
+    ret
+.Lers_call:
+    mov eax, dword ptr [r12 + NODE_OFF_SYM]
+    cmp eax, BUILTIN_MEM_READ;   je 1f
+    cmp eax, BUILTIN_MEM_READ8;  je 1f
+    cmp eax, BUILTIN_MEM_READ16; je 1f
+    cmp eax, BUILTIN_MEM_READ32; jne .Lers_no_pop
+1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_expr_rdi_safe
+    pop r12
+    ret
+.Lers_bin:
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    cmp eax, TY_I64;  je 1f
+    cmp eax, TY_BOOL; je 1f
+    cmp eax, TY_I8;   jb .Lers_no_pop
+    cmp eax, TY_U64;  ja .Lers_no_pop
+1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_expr_rdi_safe
+    test eax, eax; jz .Lers_no_pop
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call cg_expr_rdi_safe
+    pop r12
+    ret
+.Lers_yes:
+    mov eax, 1
+    pop r12
+    ret
+.Lers_no_pop:
+    pop r12
+.Lers_no:
+    xor eax, eax
     ret
 
 # cg_mark_var_cl(edi=var_id): mark var (and slice len partner) as live across calls (unless 2=call-free inner local)

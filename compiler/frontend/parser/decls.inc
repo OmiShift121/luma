@@ -45,7 +45,7 @@ parse_import:
     call expect
     jmp .Lpi_fail
 1:  shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     add rax, rcx
     mov rcx, qword ptr [rip + p_mod]
     mov dword ptr [rax + IMP_OFF_MOD], ecx
@@ -85,7 +85,7 @@ parse_import:
     jmp .Lpi_fail
 1:
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     add rax, rcx
     mov rcx, qword ptr [rip + p_mod]
     mov dword ptr [rax + IMP_OFF_MOD], ecx
@@ -142,11 +142,11 @@ parse_import:
     js .Lpi_missing
     mov rcx, r12                            # every name of this import comes from that module
     shl rcx, IMP_SHIFT
-    lea rdx, [rip + g_imp_tab]
+    mov rdx, qword ptr [rip + g_imp_tab]
     add rcx, rdx
     mov rdx, qword ptr [rip + g_imp_count]
     shl rdx, IMP_SHIFT
-    lea r8, [rip + g_imp_tab]
+    mov r8, qword ptr [rip + g_imp_tab]
     add rdx, r8
 2:  cmp rcx, rdx
     jae 3f
@@ -1267,6 +1267,7 @@ parse_impl:
     add rax, rcx
     lea rdx, [rip + g_trait_impls]
     mov byte ptr [rdx + rax], 1
+    mov qword ptr [rip + g_trait_impls_dirty], 1
 .Lpim_ok:
     xor eax, eax
     jmp .Lpim_ret

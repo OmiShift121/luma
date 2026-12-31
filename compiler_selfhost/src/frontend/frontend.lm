@@ -7,7 +7,7 @@ import {
     ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_DECL_ARR_LEN,
     ST_CATCH_LBL, ST_VEC_CNT, ST_VEC_SLOT0,
     TOK_BASE, FN_BASE, SYM_BASE, STRUCT_BASE, FIELD_BASE, IR_BASE,
-    TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX,
+    TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX, IR_MAX,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
@@ -20,7 +20,7 @@ import {
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
-    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP,
+    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
     srcEqStr, srcEqSrc, emitIR, newLabel, compilerLimit
 } from "../common/defs.lm";
 
@@ -624,7 +624,7 @@ function findFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
     const cnt = ir[ST_FN_CNT()];
     for (let i: i64 = 0; i < cnt; i = i + 1) {
         const b = FN_BASE(ir) + i * 6;
-        if (ir[b + 5] == 0 && srcEqSrc(mem, ir[b + 0], ir[b + 1], pos, len)) { return i; }
+        if ((ir[b + 5] & 1073741823) == 0 && srcEqSrc(mem, ir[b + 0], ir[b + 1], pos, len)) { return i; }
     }
     return -1;
 }
@@ -635,7 +635,7 @@ function findMethod(ir: i64[], mem: u8[], stidLen: i64, pos: i64): i64 {
     const cnt = ir[ST_FN_CNT()];
     for (let i: i64 = 0; i < cnt; i = i + 1) {
         const b = FN_BASE(ir) + i * 6;
-        if (ir[b + 5] == stid + 1 && srcEqSrc(mem, ir[b + 0], ir[b + 1], pos, len)) { return i; }
+        if ((ir[b + 5] & 1073741823) == stid + 1 && srcEqSrc(mem, ir[b + 0], ir[b + 1], pos, len)) { return i; }
     }
     return -1;
 }
@@ -2329,10 +2329,58 @@ function parseStmt(ir: i64[], mem: u8[]) {
             ir[ST_BRK_LBL()] = lEnd;
             ir[ST_CNT_LBL()] = lStep;
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] + 1;
+            const markSlot = ir[ST_SLOT_NEXT()];
+            const loopIrStart = ir[ST_IR_CNT()];
             if (condBuffered && stepBuffered) {
                 emitIR(ir, OP_JMP(), lCond, 0);
                 emitIR(ir, OP_LABEL(), lBody, 0);
+                const bodyIrStart = ir[ST_IR_CNT()];
                 parseBlock(ir, mem);
+                const bodyIrEnd = ir[ST_IR_CNT()];
+                // If outermost leaf loop allocates via HLP_ALLOC without escaping outer slots/calls/ret, rewind each iter!
+                if (ir[ST_LOOP_DEP()] == 1) {
+                    let hasAlloc = false;
+                    let canRewind = true;
+                    for (let bi = bodyIrStart; bi < bodyIrEnd; bi = bi + 1) {
+                        const bop = ir[IR_BASE(ir) + bi * 3];
+                        const ba = ir[IR_BASE(ir) + bi * 3 + 1];
+                        if (bop == OP_SB_TO_STR() || bop == OP_PROD_EXT()) { hasAlloc = true; }
+                        if (bop == OP_RET()) { canRewind = false; }
+                        if (bop == OP_CALL()) {
+                            if (ba < 0 || ba >= ir[ST_FN_CNT()] || (ir[FN_BASE(ir) + ba * 6 + 5] & 1073741824) == 0) { canRewind = false; }
+                        }
+                        if (bop == OP_STORE() && ba < markSlot) {
+                            // Reject only if storing to an outer str/unknown slot
+                            let isOuterStr = false;
+                            const sc = ir[ST_SYM_CNT()];
+                            for (let si2: i64 = 0; si2 < sc; si2 = si2 + 1) {
+                                const sb2 = SYM_BASE(ir) + si2 * 8;
+                                if (ir[sb2 + 4] == ba && (ir[sb2 + 3] == TY_STR() || ir[sb2 + 3] > TY_F64())) { isOuterStr = true; }
+                            }
+                            if (isOuterStr) { canRewind = false; }
+                        }
+                    }
+                    if (hasAlloc && canRewind) {
+                        // Insert OP_ALLOC_MARK before loopIrStart and OP_ALLOC_REWIND before step + after end
+                        emitIR(ir, OP_ALLOC_REWIND(), 0, 0);
+                        // Shift [loopIrStart .. end) right by 1 to insert OP_ALLOC_MARK at loopIrStart
+                        const endNow = ir[ST_IR_CNT()];
+                        if (endNow < IR_MAX(ir)) {
+                            ir[ST_IR_CNT()] = endNow + 1;
+                            for (let sh = endNow; sh > loopIrStart; sh = sh - 1) {
+                                const dp = IR_BASE(ir) + sh * 3;
+                                const sp = IR_BASE(ir) + (sh - 1) * 3;
+                                ir[dp + 0] = ir[sp + 0];
+                                ir[dp + 1] = ir[sp + 1];
+                                ir[dp + 2] = ir[sp + 2];
+                            }
+                            const mp = IR_BASE(ir) + loopIrStart * 3;
+                            ir[mp + 0] = OP_ALLOC_MARK();
+                            ir[mp + 1] = 0;
+                            ir[mp + 2] = 0;
+                        }
+                    }
+                }
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 for (let si: i64 = 0; si < stepCnt; si = si + 1) {
                     emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
@@ -3010,7 +3058,17 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
                 emitIR(ir, OP_VEC_FREE(), vd & 0xFFFFFF, vd >> 24);
             }
             emitIR(ir, OP_RET(), 0, 0);
+            const fnEndIr = ir[ST_IR_CNT()];
             emitIR(ir, OP_ENDFUNC(), fid, 0);
+            // Mark pure non-allocating leaf functions so callers can safely rewind HLP_ALLOC around calls to them
+            let isPureLeaf = true;
+            for (let fi2 = funcIRIdx + 1; fi2 < fnEndIr; fi2 = fi2 + 1) {
+                const fop = ir[IR_BASE(ir) + fi2 * 3];
+                if (fop == OP_CALL() || fop == OP_SB_TO_STR() || fop == OP_PROD_EXT() || fop == OP_ALLOC_MARK()) {
+                    isPureLeaf = false;
+                }
+            }
+            if (isPureLeaf) { ir[FN_BASE(ir) + fid * 6 + 5] = ir[FN_BASE(ir) + fid * 6 + 5] | 1073741824; }
             if (ir[ST_SLOT_NEXT()] > 786432) {
                 compilerLimit(ir, "stack frame exceeds 6 MiB (use Vec<T>.zeroed(n) for large arrays)");
             }
@@ -3043,7 +3101,17 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
                 emitIR(ir, OP_VEC_FREE(), vd & 0xFFFFFF, vd >> 24);
             }
             emitIR(ir, OP_RET(), 0, 0);
+            const fnEndIr = ir[ST_IR_CNT()];
             emitIR(ir, OP_ENDFUNC(), fid, 0);
+            // Mark pure non-allocating leaf functions so callers can safely rewind HLP_ALLOC around calls to them
+            let isPureLeaf = true;
+            for (let fi2 = funcIRIdx + 1; fi2 < fnEndIr; fi2 = fi2 + 1) {
+                const fop = ir[IR_BASE(ir) + fi2 * 3];
+                if (fop == OP_CALL() || fop == OP_SB_TO_STR() || fop == OP_PROD_EXT() || fop == OP_ALLOC_MARK()) {
+                    isPureLeaf = false;
+                }
+            }
+            if (isPureLeaf) { ir[FN_BASE(ir) + fid * 6 + 5] = ir[FN_BASE(ir) + fid * 6 + 5] | 1073741824; }
             if (ir[ST_SLOT_NEXT()] > 786432) {
                 compilerLimit(ir, "stack frame exceeds 6 MiB (use Vec<T>.zeroed(n) for large arrays)");
             }

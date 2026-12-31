@@ -122,7 +122,7 @@ ifeq ($(NATIVE_ARM64),1)
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	clang -arch arm64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip -x $@ 2>/dev/null || true
+	@strip $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, native macOS ARM64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
@@ -141,7 +141,7 @@ else
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	clang -arch x86_64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip -x $@ 2>/dev/null || true
+	@strip $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, macOS x86_64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s

@@ -1,4 +1,34 @@
 # compiler/backend/x86_64/modules/driver_runtime_emit.inc — x86_64_codegen driver & helper dispatcher
+cg_ensure_bufs:
+    cmp qword ptr [rip + cg_brk_offs], 0
+    jne 1f
+    mov rdi, (16384 * 4) * 4 + (65536 * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
+    call sys_mmap_anon
+    mov qword ptr [rip + cg_brk_offs], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_brk_depths], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_cnt_offs], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_cnt_depths], rax
+    add rax, 16384 * 4
+    mov qword ptr [rip + cg_var_loc], rax
+    add rax, 65536 * 4
+    mov qword ptr [rip + cg_trap_tab], rax
+    add rax, CG_TRAP_CAP * 32
+    mov qword ptr [rip + cg_fact_lo], rax
+    add rax, CG_MAX_VARS * 8
+    mov qword ptr [rip + cg_fact_hi], rax
+    add rax, CG_MAX_VARS * 8
+    mov qword ptr [rip + cg_fact_log], rax
+    add rax, CG_FACT_CAP * 24
+    mov qword ptr [rip + cg_js_var], rax
+    add rax, CG_JS_CAP * 4
+    mov qword ptr [rip + cg_js_lo], rax
+    add rax, CG_JS_CAP * 8
+    mov qword ptr [rip + cg_js_hi], rax
+1:  ret
+
 # x86_64_codegen() -> rax (0 ok, -1 err)
 .global x86_64_codegen
 x86_64_codegen:
@@ -10,6 +40,7 @@ x86_64_codegen:
     push r14
     push r15
 
+    call cg_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -2216,7 +2247,7 @@ x86_64_codegen:
     mov qword ptr [rip + g_helper_offs + HELPER_VEC_SORT * 8], rax
     lea rdi, [rip + .Lx64_simd_str_blob]
     mov esi, .Lx64_simd_str_blob_end - .Lx64_simd_str_blob
-    call emit_bytes
+    call emit_lz_code
 2202:
     test qword ptr [rip + g_used_helpers2], HBIT2_JSON_OP
     jz 2203f
@@ -2231,7 +2262,7 @@ x86_64_codegen:
     call emit_bytes
     lea rdi, [rip + .Lx64_json_blob]
     mov esi, .Lx64_json_blob_end - .Lx64_json_blob
-    call emit_bytes
+    call emit_lz_code
 2203:
     test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
     jz 2204f
@@ -2250,7 +2281,7 @@ x86_64_codegen:
     call emit_bytes
     lea rdi, [rip + .Lx64_regex_blob]
     mov esi, .Lx64_regex_blob_end - .Lx64_regex_blob
-    call emit_bytes
+    call emit_lz_code
 2204:
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc 2205f
@@ -2295,7 +2326,7 @@ x86_64_codegen:
 1:
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
-    call emit_bytes
+    call emit_lz_code
 2205:
     bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     jnc 2206f
@@ -2326,7 +2357,7 @@ x86_64_codegen:
 22051: call emit_u32
     lea rdi, [rip + .Lx64_prod_ext_blob]
     mov esi, .Lx64_prod_ext_blob_end - .Lx64_prod_ext_blob
-    call emit_bytes
+    call emit_lz_code
 2206:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f

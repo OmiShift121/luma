@@ -2287,7 +2287,11 @@ sema_make_fn_thunk:
     lea rdx, [rip + s_fn_thunks]
     lea eax, [ebx + 1]
     mov dword ptr [rdx + rcx * 4], eax
-    mov eax, ebx
+    lea rdx, [rcx + 1]
+    cmp rdx, qword ptr [rip + s_fn_thunks_dirty]
+    jbe 61f
+    mov qword ptr [rip + s_fn_thunks_dirty], rdx
+61: mov eax, ebx
     add rsp, 40
     pop r15; pop r14; pop r13; pop r12; pop rbx
     leave

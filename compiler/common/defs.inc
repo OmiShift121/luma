@@ -707,6 +707,7 @@
 .equ HELPER_UEFI_FS_RW,     97
 .equ HELPER_UEFI_VAR,       98
 .equ HELPER_PROD_EXT,       99
+.equ HELPER_STR_EVAC,       100
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -744,6 +745,7 @@
 .equ UEFI_FS_RW_BIT,        34             # bit index in g_used_helpers2 for bt/bts
 .equ UEFI_VAR_BIT,          35             # bit index in g_used_helpers2 for bt/bts
 .equ PROD_EXT_BIT,          36             # bit index in g_used_helpers2 for HELPER_PROD_EXT
+.equ STR_EVAC_BIT,          37             # bit index in g_used_helpers2 for HELPER_STR_EVAC
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2

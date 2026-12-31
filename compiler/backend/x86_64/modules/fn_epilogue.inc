@@ -407,7 +407,7 @@ cg_emit_fn:
     xor r8d, r8d                            # var_id
     xor r9d, r9d                            # spill_bytes
     xor r11d, r11d                          # live_cnt
-    lea r10, [rip + cg_var_loc]
+    mov r10, qword ptr [rip + cg_var_loc]
     mov esi, dword ptr [r12 + FN_OFF_VMETA]
     shl rsi, 2
     add rsi, qword ptr [rip + g_var_meta]
@@ -547,7 +547,7 @@ cg_emit_fn:
     push r11                                # [rsp + 0] = live_cnt, +16 = caller_idx, +24 = max_caller
     xor r11d, r11d                          # next primary pool reg index
     xor esi, esi                            # order_idx k = 0..live_cnt-1
-    lea r10, [rip + cg_var_loc]
+    mov r10, qword ptr [rip + cg_var_loc]
 .Lcf_av_loop:
     cmp rsi, qword ptr [rsp + 0]
     jae .Lcf_av_done2
@@ -1362,7 +1362,7 @@ cg_try_divmod_pair:
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]
     mov esi, dword ptr [r14 + NODE_OFF_SYM]
     cmp edi, esi; je .Ldmp_no
-    lea rdx, [rip + cg_var_loc]
+    mov rdx, qword ptr [rip + cg_var_loc]
     cmp edi, CG_MAX_VARS; jae .Ldmp_no
     cmp esi, CG_MAX_VARS; jae .Ldmp_no
     cmp dword ptr [rdx + rdi * 4], -0x1000000; je .Ldmp_no
@@ -1665,7 +1665,7 @@ cg_try_trial_div:
     mov edi, r15d; call cg_load_var_rax     # rax = x
     # When the loop or an enclosing branch proves x <= UINT32_MAX,
     # the divisor never exceeds 65536. The negative case exits at x < 4.
-    lea rcx, [rip + cg_fact_hi]
+    mov rcx, qword ptr [rip + cg_fact_hi]
     mov r15, qword ptr [rcx + r15 * 8]
     shr r15, 32
     jz .Ltd_narrow
@@ -2188,7 +2188,7 @@ cg_emit_guard_part:
     cmp dword ptr [r13 + NODE_OFF_EXTRA], TOK_PERCENT
     jne .Lbif_cmp
     cmp qword ptr [rax + NODE_OFF_A], 2
-    jne .Lbif_cmp
+    jne .Lbif_odd_mod
     cmp qword ptr [r14 + NODE_OFF_A], 0
     je 1f
     mov rdi, qword ptr [r13 + NODE_OFF_A]
@@ -2227,6 +2227,67 @@ cg_emit_guard_part:
     mov edi, 0x85; jmp .Lbif_emit_jcc_end   # jnz
 .Lbif_m2_neq:
     mov edi, 0x84; jmp .Lbif_emit_jcc_end   # jz
+
+# Granlund-Montgomery / Lemire divisibility test for odd constant c >= 3 on u32-bounded x:
+#   x % c == 0  <==>  (u32)(x * c^-1 mod 2^32) <= floor((2^32 - 1) / c)
+# Emits 2 instructions (`imul eax, r_x_32, inv; cmp eax, lim`) + 1 branch!
+.Lbif_odd_mod:
+    cmp qword ptr [r14 + NODE_OFF_A], 0; jne .Lbif_cmp
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    cmp rcx, 3; jl .Lbif_cmp
+    cmp rcx, 0x7FFFFFFF; jg .Lbif_cmp
+    test ecx, 1; jz .Lbif_cmp
+    push rcx
+    mov rdi, qword ptr [r13 + NODE_OFF_A]
+    call cg_expr_range
+    pop rcx
+    test rax, rax; js .Lbif_cmp
+    mov r8d, 0xFFFFFFFF
+    cmp rdx, r8; ja .Lbif_cmp
+    # Compute inv = c^-1 mod 2^32 (4 Newton steps: inv *= 2 - c*inv)
+    mov eax, ecx
+    mov r8d, 4
+1:  mov edx, ecx
+    imul edx, eax
+    mov esi, 2
+    sub esi, edx
+    imul eax, esi
+    dec r8d
+    jnz 1b
+    mov r14d, eax                           # r14d = inv
+    mov eax, 0xFFFFFFFF
+    xor edx, edx
+    div ecx
+    push rax                                # [rsp] = lim = floor(0xFFFFFFFF / c)
+    # Direct register operand if inner expr is a reg-allocated NODE_IDENT
+    mov rax, qword ptr [r13 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 2f
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, 0; jl 2f
+    push rax
+    lea rcx, [rip + .Lreg_hi]; movzx edi, byte ptr [rcx + rax]
+    test edi, edi; jz 3f
+    or edi, 0x40; call emit_u8              # REX.B for r8d..r15d
+3:  mov edi, 0x69; call emit_u8             # imul eax, r32, imm32
+    pop rax
+    lea rcx, [rip + .Lreg_r3]; movzx edi, byte ptr [rcx + rax]; or edi, 0xC0; call emit_u8
+    mov edi, r14d; call emit_u32
+    jmp 4f
+2:  mov rdi, qword ptr [r13 + NODE_OFF_A]
+    call cg_emit_expr
+    mov edi, 0x69; call emit_u8             # imul eax, eax, imm32
+    mov edi, 0xC0; call emit_u8
+    mov edi, r14d; call emit_u32
+4:  mov edi, 0x3D; call emit_u8             # cmp eax, lim
+    pop rdi; call emit_u32
+    mov edi, 0x0F; call emit_u8
+    cmp ebx, TOK_EQ
+    mov edi, 0x87                           # ja (false for == 0)
+    je .Lbif_emit_jcc_end
+    mov edi, 0x86                           # jbe (false for != 0)
+    jmp .Lbif_emit_jcc_end
 
 # (x >> k) == 0 iff unsigned(x) <= (1 << k) - 1 for a signed or
 # unsigned 64-bit value. Keep the bound within a sign-extended imm32.
@@ -2600,7 +2661,22 @@ emit_cmp_rax_imm:
     jmp .Lbif_jcc_op
 .Lbif_rhs_push:
     mov r14, qword ptr [r12 + NODE_OFF_B]
-    mov rdi, r13; call cg_emit_expr
+    # Reg-LHS zero-push fast path: if LHS is a reg-allocated local var and RHS has no calls,
+    # evaluate RHS into rax and emit `cmp r_lhs, rax` directly (0 stack memory traffic!).
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 1f
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, 0; jl 1f
+    push rax
+    mov rdi, r14; call cg_node_has_call
+    test eax, eax; jnz 2f
+    mov rdi, r14; call cg_emit_expr
+    pop rsi
+    mov edi, 0x39; xor edx, edx; call emit_rex_op_rm # cmp r_lhs, rax
+    jmp .Lbif_jcc_op
+2:  pop rax
+1:  mov rdi, r13; call cg_emit_expr
     mov edi, 0x50; call emit_u8             # push rax
     mov rdi, r14; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax

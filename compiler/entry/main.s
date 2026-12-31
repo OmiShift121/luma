@@ -1502,6 +1502,7 @@ sema_and_opt_worker:
     call sema_run
     test rax, rax
     jnz .Lsow_done
+    call arena_release_after_sema
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
     cmp qword ptr [rip + g_native_link], 0

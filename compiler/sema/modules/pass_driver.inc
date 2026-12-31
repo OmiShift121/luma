@@ -10,11 +10,14 @@ sema_run:
     mov qword ptr [rip + s_lam_depth], 0
     mov qword ptr [rip + s_comb_cnt], 0
     push rdi
+    mov rsi, qword ptr [rip + s_fn_thunks_dirty]
+    test rsi, rsi
+    jz 1f
+    shl rsi, 2
     lea rdi, [rip + s_fn_thunks]
-    xor eax, eax
-    mov ecx, 32768
-    rep stosq
-    pop rdi
+    call mem_zero
+    mov qword ptr [rip + s_fn_thunks_dirty], 0
+1:  pop rdi
     push rbp
     mov rbp, rsp
     push rbx

@@ -8,8 +8,8 @@ SEC_BSS
 # a64_trap_reg[i]: 0 = normal trap (x1/x2 already set on hot path);
 #   else bit 31 = 1, bits 0..7 = idx_reg (0..31 or 0xFE if already in x1),
 #   bits 8..15 = len_reg (0..31 or 0xFF if const len in a64_trap_clen[i]).
-a64_trap_reg:       .space A64_MAX_TRAPS * 4
-a64_trap_clen:      .space A64_MAX_TRAPS * 4
+a64_trap_reg:       .quad 0
+a64_trap_clen:      .quad 0
 
 SEC_TEXT
 
@@ -33,9 +33,9 @@ a64_record_trap_idx:
     shl r12d, 8
     or ebx, r12d
     or ebx, 0x80000000
-    lea rcx, [rip + a64_trap_reg]
+    mov rcx, qword ptr [rip + a64_trap_reg]
     mov dword ptr [rcx + rax * 4], ebx
-    lea rcx, [rip + a64_trap_clen]
+    mov rcx, qword ptr [rip + a64_trap_clen]
     mov dword ptr [rcx + rax * 4], r13d
 9:  pop r13
     pop r12
@@ -486,7 +486,7 @@ a64_emit_fast_idx_load:
 # a64_var_reg_or_neg(edi=var_id) -> eax = xReg (0..31) if var is in int reg, else -1
 a64_var_reg_or_neg:
     cmp edi, A64_MAX_VARS; jae 1f
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rdi * 4]
     cmp eax, 0; jl 1f
     cmp eax, 31; jge 1f

@@ -40,6 +40,7 @@ export function ST_SRC_LEN(): i64    { return 0; }
 export function ST_TOK_CNT(): i64    { return 1; }
 export function ST_TOK_POS(): i64    { return 2; }
 export function ST_AST_CNT(): i64    { return 3; }
+export function ST_RETRY(): i64      { return 3; } // 1 = tier limit hit, silently retry in larger tier
 export function ST_FN_CNT(): i64     { return 4; }
 export function ST_SYM_CNT(): i64    { return 5; }
 export function ST_ERR_CNT(): i64    { return 6; }
@@ -102,7 +103,54 @@ export function ST_VEC_SLOT0(): i64  { return 82; } // 82..95 (up to 14 Vecs per
 
 export function initArenaLayout(ir: i64[], isLarge: i64) {
     ir[60] = isLarge;
-    if (isLarge != 0) {
+    if (isLarge == 1) {
+        // Tier 1 (64-bit compact small: 512 KiB ir + 128 KiB mem, packs into ~4 pages!)
+        ir[61] = 98304;     // MEM_RO (96 KiB code/src, 32 KiB rodata)
+        ir[62] = 98000;     // SRC_MAX
+        ir[63] = 98000;     // CODE_MAX
+        ir[64] = 32700;     // RO_MAX
+        ir[65] = 24128;     // FN_BASE (TOK 96..24096 = 6000 tokens)
+        ir[66] = 25696;     // SYM_BASE (256 fns * 6 = 1536)
+        ir[67] = 29824;     // STRUCT_BASE (512 syms * 8 = 4096)
+        ir[68] = 30112;     // FIELD_BASE (64 structs * 4 = 256)
+        ir[69] = 31168;     // PAT_BASE (256 fields * 4 = 1024)
+        ir[70] = 39392;     // LBL_BASE (2048 patches * 4 = 8192)
+        ir[71] = 41472;     // IR_BASE (1024 labels * 2 = 2048)
+        ir[72] = 64320;     // VS_BASE (7600 IR * 3 = 22800 -> 64272)
+        ir[73] = 65376;     // HS_BASE (512 VS slots * 2 = 1024)
+        ir[74] = 6000;      // TOK_MAX
+        ir[75] = 256;       // FN_MAX
+        ir[76] = 512;       // SYM_MAX
+        ir[77] = 64;        // STRUCT_MAX
+        ir[78] = 256;       // FIELD_MAX
+        ir[79] = 2048;      // PAT_MAX
+        ir[80] = 1024;      // LBL_MAX
+        ir[81] = 7600;      // IR_MAX
+    } else if (isLarge == 2) {
+        // Tier 2 (64-bit medium: 12 MiB ir + 4 MiB mem, compiles compiler_selfhost itself!)
+        ir[61] = 3145728;   // MEM_RO (3 MiB code/src, 1 MiB rodata)
+        ir[62] = 3145000;   // SRC_MAX
+        ir[63] = 3145000;   // CODE_MAX
+        ir[64] = 1048000;   // RO_MAX
+        ir[65] = 640128;    // FN_BASE (TOK 96..640096 = 160K tokens)
+        ir[66] = 652480;    // SYM_BASE (2048 fns * 6 = 12288)
+        ir[67] = 718080;    // STRUCT_BASE (8192 syms * 8 = 65536)
+        ir[68] = 720192;    // FIELD_BASE (512 structs * 4 = 2048)
+        ir[69] = 728448;    // PAT_BASE (2048 fields * 4 = 8192)
+        ir[70] = 990656;    // LBL_BASE (65536 patches * 4 = 262144)
+        ir[71] = 1023488;   // IR_BASE (16384 labels * 2 = 32768)
+        ir[72] = 1563648;   // VS_BASE (180000 IR * 3 = 540000 -> 1563488)
+        ir[73] = 1571968;   // HS_BASE (4096 VS slots * 2 = 8192)
+        ir[74] = 160000;    // TOK_MAX
+        ir[75] = 2048;      // FN_MAX
+        ir[76] = 8192;      // SYM_MAX
+        ir[77] = 512;       // STRUCT_MAX
+        ir[78] = 2048;      // FIELD_MAX
+        ir[79] = 65536;     // PAT_MAX
+        ir[80] = 16384;     // LBL_MAX
+        ir[81] = 180000;    // IR_MAX
+    } else if (isLarge != 0) {
+        // Tier 3 (64-bit full unlimited: 512 MiB ir + 160 MiB mem)
         ir[61] = 134217728; // MEM_RO (128 MiB code/src, 32 MiB rodata -> 160 MiB mem)
         ir[62] = 134217000; // SRC_MAX
         ir[63] = 134217000; // CODE_MAX
@@ -169,10 +217,15 @@ export function PAT_MAX(ir: i64[]): i64    { return ir[79]; }
 export function LBL_MAX(ir: i64[]): i64    { return ir[80]; }
 export function IR_MAX(ir: i64[]): i64     { return ir[81]; }
 
-// Report once per input. A batch checker must still accept the next file.
+// Report once per input. In Tier 1/2, request silent retry in a larger tier instead of failing!
 export function compilerLimit(ir: i64[], area: str) {
     if (ir[ST_ERR_CNT()] == 0) {
         ir[ST_ERR_CNT()] = 1;
+        const tier = ir[ST_LARGE()];
+        if (tier == 1 || tier == 2) {
+            ir[ST_RETRY()] = 1;
+            return;
+        }
         print("error[E0501]: self-hosted compiler limit exceeded: ");
         println(area);
         println("  help: reduce the input size or use the full compiler");
@@ -301,6 +354,8 @@ export function OP_SB_TO_STR(): i64    { return 80; }  // a=sbSlot -> pushes cst
 export function OP_PROD_EXT(): i64     { return 81; }  // a=op(0..46), b=argc(0..6); pops argc*{val,len} pairs -> pushes rax/x0
 export function OP_SYNC_OP(): i64      { return 82; }  // a=subop(0..10) for sync.* mutex/atomic/chan
 export function OP_F64_CMP(): i64      { return 83; }  // a=0:EQ, 1:NEQ, 2:LT, 3:LE, 4:GT, 5:GE; pops f64 rhs, lhs -> pushes bool
+export function OP_ALLOC_MARK(): i64   { return 84; }  // save HLP_ALLOC state [cur,end,head] -> bss+0x2018
+export function OP_ALLOC_REWIND(): i64 { return 85; }  // rewind HLP_ALLOC + munmap spilled slabs back to bss+0x2018
 
 // Code emission helpers (into mem[MEM_CODE + codeLen])
 export function emit8(ir: i64[], mem: u8[], b: i64) {

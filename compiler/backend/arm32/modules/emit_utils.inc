@@ -128,7 +128,7 @@ a32_emit_b_trap:
     mov ebx, esi
     call a32_emit_b_ph
     mov rcx, qword ptr [rip + a32_trap_cnt]
-    lea rdx, [rip + a32_trap_tab]
+    mov rdx, qword ptr [rip + a32_trap_tab]
     shl rcx, 4
     mov dword ptr [rdx + rcx + 0], eax
     mov dword ptr [rdx + rcx + 4], ebx
@@ -149,7 +149,7 @@ a32_flush_traps:
     xor r13d, r13d
 .La32ft_loop:
     cmp r13, r12; jae .La32ft_done
-    lea rbx, [rip + a32_trap_tab]
+    mov rbx, qword ptr [rip + a32_trap_tab]
     mov rax, r13; shl rax, 4
     mov edi, dword ptr [rbx + rax + 0]
     mov esi, dword ptr [rbx + rax + 4]

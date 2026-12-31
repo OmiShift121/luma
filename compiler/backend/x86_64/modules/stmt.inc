@@ -1128,14 +1128,14 @@ cg_try_construct:
     cmp edx, NODE_BREAK
     jne 1f
     mov rcx, qword ptr [rip + cg_brk_cnt]
-    lea r8, [rip + cg_brk_offs];   mov dword ptr [r8 + rcx * 4], eax
-    lea r8, [rip + cg_brk_depths]; mov r9, qword ptr [rip + cg_loop_depth]
+    mov r8, qword ptr [rip + cg_brk_offs];   mov dword ptr [r8 + rcx * 4], eax
+    mov r8, qword ptr [rip + cg_brk_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
     inc rcx; mov qword ptr [rip + cg_brk_cnt], rcx
     jmp 2f
 1:  mov rcx, qword ptr [rip + cg_cnt_cnt]
-    lea r8, [rip + cg_cnt_offs];   mov dword ptr [r8 + rcx * 4], eax
-    lea r8, [rip + cg_cnt_depths]; mov r9, qword ptr [rip + cg_loop_depth]
+    mov r8, qword ptr [rip + cg_cnt_offs];   mov dword ptr [r8 + rcx * 4], eax
+    mov r8, qword ptr [rip + cg_cnt_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
     inc rcx; mov qword ptr [rip + cg_cnt_cnt], rcx
 2:  mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -1438,16 +1438,16 @@ cg_case_var:
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_block
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     call cg_bchk_clear
     mov rdi, r13
     call cg_emit_jmp_back
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -1490,8 +1490,8 @@ cg_case_var:
 11: mov rdi, qword ptr [r12 + NODE_OFF_B]
     call cg_emit_block
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     call cg_bchk_clear
@@ -1557,8 +1557,8 @@ cg_case_var:
     call cg_bchk_undo
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -1651,8 +1651,8 @@ cg_case_var:
     call cg_fact_undo
 
 1:  mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -1680,8 +1680,8 @@ cg_case_var:
 .Lcs_for_brks:
     push qword ptr [rip + cg_brk_cnt]
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     pop rax
@@ -1810,6 +1810,9 @@ cg_case_var:
     call cg_try_vec_append
     test eax, eax; jnz .Lcs_loop_exit
     mov rdi, r14
+    call cg_guard_vec_sum_loop
+    mov r14, rax
+    mov rdi, r14
     call cg_guard_str_bytes
     mov r14, rax
 .Lfr_body:
@@ -1837,8 +1840,8 @@ cg_case_var:
     call cg_fact_undo
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -2111,8 +2114,8 @@ cg_case_var:
     pop rbx
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
 
@@ -2132,8 +2135,8 @@ cg_case_var:
     mov dword ptr [rdx + r13], r8d
 
     mov rdi, rax
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -2758,8 +2761,8 @@ cg_case_var:
     call cg_fact_undo
     pop rbx
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     mov edi, dword ptr [rsp + 24]
@@ -2877,8 +2880,8 @@ cg_case_var:
     pop rbx
 
     mov rdi, qword ptr [rip + g_code_len]
-    lea rsi, [rip + cg_cnt_offs]
-    lea rdx, [rip + cg_cnt_depths]
+    mov rsi, qword ptr [rip + cg_cnt_offs]
+    mov rdx, qword ptr [rip + cg_cnt_depths]
     lea rcx, [rip + cg_cnt_cnt]
     call cg_patch_loop_jumps
     # idx += 1
@@ -2900,8 +2903,8 @@ cg_case_var:
     mov rdx, qword ptr [rip + g_code_buf]
     mov dword ptr [rdx + r14], r8d
     mov rdi, rax
-    lea rsi, [rip + cg_brk_offs]
-    lea rdx, [rip + cg_brk_depths]
+    mov rsi, qword ptr [rip + cg_brk_offs]
+    mov rdx, qword ptr [rip + cg_brk_depths]
     lea rcx, [rip + cg_brk_cnt]
     call cg_patch_loop_jumps
     dec qword ptr [rip + cg_loop_depth]
@@ -2916,8 +2919,8 @@ cg_case_var:
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_brk_cnt]
-    lea rcx, [rip + cg_brk_offs];   mov dword ptr [rcx + rax * 4], ebx
-    lea rcx, [rip + cg_brk_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
+    mov rcx, qword ptr [rip + cg_brk_offs];   mov dword ptr [rcx + rax * 4], ebx
+    mov rcx, qword ptr [rip + cg_brk_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx
     inc rax; mov qword ptr [rip + cg_brk_cnt], rax
     jmp .Lcs_ret
@@ -2946,8 +2949,8 @@ cg_case_var:
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_cnt_cnt]
-    lea rcx, [rip + cg_cnt_offs];   mov dword ptr [rcx + rax * 4], ebx
-    lea rcx, [rip + cg_cnt_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
+    mov rcx, qword ptr [rip + cg_cnt_offs];   mov dword ptr [rcx + rax * 4], ebx
+    mov rcx, qword ptr [rip + cg_cnt_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx
     inc rax; mov qword ptr [rip + cg_cnt_cnt], rax
     jmp .Lcs_ret

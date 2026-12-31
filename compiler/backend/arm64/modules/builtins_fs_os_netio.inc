@@ -747,7 +747,7 @@
     cmp edx, TY_ARRAY_BASE; jae 9f
     mov edx, dword ptr [rax + NODE_OFF_SYM]
     cmp edx, A64_MAX_VARS; jae 9f
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rdx * 4]
     cmp eax, 1; jl 9f
     cmp eax, 31; jge 9f

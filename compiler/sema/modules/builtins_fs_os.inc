@@ -662,6 +662,7 @@
     cmp rax, TARGET_WINDOWS_ARM64; je 2f
     cmp rax, TARGET_MACOS_X64; je 2f
     cmp rax, TARGET_X86_64; je 2f
+    cmp rax, TARGET_OBJ; je 2f
     cmp rax, TARGET_WINDOWS_X64; je 2f
     cmp rax, TARGET_UEFI; je 2f
     cmp rax, TARGET_UEFI_ARM64; je 2f

@@ -84,7 +84,7 @@
     mov edi, 0x9BCB7C00; call a64_emit32    # umulh x0, x0, x11
     pop r9
     mov rcx, qword ptr [rip + a64_time_cold_cnt]
-    lea rdx, [rip + a64_time_cold_tab]
+    mov rdx, qword ptr [rip + a64_time_cold_tab]
     mov dword ptr [rdx + rcx * 8 + 0], r9d  # cbz_off
     mov r8, qword ptr [rip + g_code_len]
     mov dword ptr [rdx + rcx * 8 + 4], r8d  # resume_off
@@ -104,7 +104,7 @@ a64_flush_time_cold:
     push rbx; push r12; push r13
     xor ebx, ebx
     mov r12, rcx
-    lea r13, [rip + a64_time_cold_tab]
+    mov r13, qword ptr [rip + a64_time_cold_tab]
 .Laftc_loop:
     cmp rbx, r12; jae .Laftc_done
     mov edi, dword ptr [r13 + rbx * 8 + 0]  # bne_off

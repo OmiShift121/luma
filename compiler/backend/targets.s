@@ -7,7 +7,7 @@
 SEC_BSS
 .p2align 3
 .global backend_var_off
-backend_var_off: .space VMETA_CAP
+backend_var_off: .space 65536 * 4
 
 SEC_TEXT
 
@@ -162,6 +162,7 @@ backend_emit_for_target:
     call x86_64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     call elf64_emit
     ret
 
@@ -197,6 +198,7 @@ backend_emit_for_target:
     call x86_64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     xor edi, edi
     call macho64_emit
     ret
@@ -205,6 +207,7 @@ backend_emit_for_target:
     call arm64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     mov edi, 1
     call macho64_emit
     ret
@@ -213,6 +216,7 @@ backend_emit_for_target:
     call arm64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     call elf64_emit
     ret
 
@@ -220,6 +224,7 @@ backend_emit_for_target:
     call x86_64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     call pe32plus_win64_emit
     ret
 
@@ -227,6 +232,7 @@ backend_emit_for_target:
     call arm64_codegen
     test rax, rax
     jnz .Lbe_err
+    call arena_release_after_codegen
     call pe32plus_win64_emit
     ret
 

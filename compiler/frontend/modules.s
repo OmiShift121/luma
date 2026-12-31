@@ -20,22 +20,35 @@ md_path_len:    .quad 0
 .global g_mod_tab
 g_mod_tab:      .space MOD_MAX << MOD_SHIFT
 .global g_imp_tab
-g_imp_tab:      .space IMP_MAX << IMP_SHIFT
+g_imp_tab:      .quad 0
 .global g_mod_last_path
 g_mod_last_path:.quad 0         # resolved path of the last import, for "not found" messages
 md_stat:        .space 144
 md_raw:         .space MD_RAW_CAP
-md_paths:       .space MD_PATH_CAP
+md_paths:       .quad 0
 md_starts:      .space MD_DEPTH_MAX * 4
 md_dotdot:      .space MD_DEPTH_MAX
 
 SEC_TEXT
+
+mod_ensure_bufs:
+    cmp qword ptr [rip + g_imp_tab], 0
+    jne 1f
+    push rdi; push rsi; push rdx; push rcx
+    mov rdi, (IMP_MAX << IMP_SHIFT) + MD_PATH_CAP
+    call sys_mmap_anon
+    mov qword ptr [rip + g_imp_tab], rax
+    add rax, IMP_MAX << IMP_SHIFT
+    mov qword ptr [rip + md_paths], rax
+    pop rcx; pop rdx; pop rsi; pop rdi
+1:  ret
 
 # modules_load(rdi=main file path) -> rax: 0 ok, -1 compile error (reported), -2 main file unreadable
 # Loads the main file, then lexes and parses each module in turn; parsing an `import` adds the
 # imported file to the end of the module list.
 .global modules_load
 modules_load:
+    call mod_ensure_bufs
     push rbx
     push r12
     mov r12, rdi
@@ -109,6 +122,7 @@ modules_load:
 # Loads module 0 from an in-memory buffer (for `luma lsp`) while resolving relative imports normally.
 .global modules_load_mem
 modules_load_mem:
+    call mod_ensure_bufs
     push rbx
     push r12
     push r13
@@ -561,6 +575,7 @@ mod_of_tok:
 # when missing; 0 when the path is empty or too long
 .global mod_resolve
 mod_resolve:
+    call mod_ensure_bufs
     push rbx
     push r12
     push r13
@@ -636,7 +651,7 @@ mod_resolve:
     mov rax, qword ptr [rip + md_path_len]
     cmp rax, MD_PATH_CAP - MD_RAW_CAP - 8
     ja .Lmr_fail
-    lea rbx, [rip + md_paths]
+    mov rbx, qword ptr [rip + md_paths]
     add rbx, rax                            # output
     xor ecx, ecx                            # output length
     xor r8d, r8d                            # components kept

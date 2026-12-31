@@ -81,18 +81,34 @@ rv_trap_loc:      .quad 0
 rv_loop_depth:    .quad 0
 rv_brk_cnt:       .quad 0
 rv_cnt_cnt:       .quad 0
-rv_brk_offs:      .space RV_MAX_JUMPS * 4
-rv_brk_depths:    .space RV_MAX_JUMPS * 4
-rv_cnt_offs:      .space RV_MAX_JUMPS * 4
-rv_cnt_depths:    .space RV_MAX_JUMPS * 4
+rv_brk_offs:      .quad 0
+rv_brk_depths:    .quad 0
+rv_cnt_offs:      .quad 0
+rv_cnt_depths:    .quad 0
 rv_scope_active:  .quad 0                       # current function has a loop mark
 rv_scope_safe:    .quad 0
 rv_scope_locals:  .space RV_SCOPE_VARS          # declared within the active loop
 rv_try_frame:     .quad 0
 rv_trap_cnt:      .quad 0
-rv_trap_tab:      .space RV_MAX_TRAPS * 16      # { jal_off(4), code(4), pad(8) }
+rv_trap_tab:      .quad 0                       # { jal_off(4), code(4), pad(8) }
 
 SEC_TEXT
+
+rv_ensure_bufs:
+    cmp qword ptr [rip + rv_brk_offs], 0
+    jne 1f
+    mov rdi, (RV_MAX_JUMPS * 4) * 4 + (RV_MAX_TRAPS * 16)
+    call sys_mmap_anon
+    mov qword ptr [rip + rv_brk_offs], rax
+    add rax, RV_MAX_JUMPS * 4
+    mov qword ptr [rip + rv_brk_depths], rax
+    add rax, RV_MAX_JUMPS * 4
+    mov qword ptr [rip + rv_cnt_offs], rax
+    add rax, RV_MAX_JUMPS * 4
+    mov qword ptr [rip + rv_cnt_depths], rax
+    add rax, RV_MAX_JUMPS * 4
+    mov qword ptr [rip + rv_trap_tab], rax
+1:  ret
 
 # Modular subsystems (zero-overhead assembler includes)
 .include "compiler/backend/riscv/modules/emit_utils.inc"

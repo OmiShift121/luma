@@ -5,6 +5,7 @@ riscv32_codegen:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
 
+    call r32_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0

@@ -13,7 +13,7 @@ import {
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
-    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_F64_CMP,
+    OP_SB_APP_BYTE, OP_SB_TO_STR, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
     emit32, patchCode32, readCode32, addPatch, alignUp, usesHelper, compilerLimit
 } from "../../common/defs.lm";
 
@@ -491,8 +491,46 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xAA0203F5);
         emit32(ir, mem, 0x8B1502B6);                                          // x22 = old_cap * 2
         const vgNonZ = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB5000016);
-        oMovImm(ir, mem, 22, 4096);
+        oMovImm(ir, mem, 22, 16);                                             // compact initial cap (128B sub-page!)
         oPatchB19(mem, vgNonZ, ir[ST_CODE_LEN()]);
+        emit32(ir, mem, 0xD37DF2C1);                                          // x1 = bytes = x22 << 3
+        // Sub-page small-Vec allocator (128..2048B classes at bss+0x100): packs up to 128 Vecs per 16 KiB page!
+        emit32(ir, mem, 0xF120003F);                                          // cmp x1, #2048
+        const vgBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);         // b.hi do_mmap
+        emit32(ir, mem, 0xDAC00029);                                          // rbit x9, x1
+        emit32(ir, mem, 0xDAC01129);                                          // clz x9, x9
+        emit32(ir, mem, 0xD1001D29);                                          // sub x9, x9, #7 (cls 0..4)
+        oAdrpBss(ir, mem, 10, 0x100);                                         // x10 = &free_head[0]
+        emit32(ir, mem, 0xF8697957);                                          // ldr x23, [x10, x9, lsl #3]
+        const vgSpMiss = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000017);      // cbz x23, try_bump
+        emit32(ir, mem, 0xF94002EB);                                          // ldr x11, [x23] (next)
+        emit32(ir, mem, 0xF829794B);                                          // str x11, [x10, x9, lsl #3]
+        const vgSpHit = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);       // b have_new
+        oPatchB19(mem, vgSpMiss, ir[ST_CODE_LEN()]);
+        emit32(ir, mem, 0xA943314B);                                          // ldp x11, x12, [x10, #0x30] (cur, end)
+        emit32(ir, mem, 0x8B01016D);                                          // add x13, x11, x1
+        emit32(ir, mem, 0xEB0C01BF);                                          // cmp x13, x12
+        const vgSpSlab = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);      // b.hi need_slab
+        emit32(ir, mem, 0xF900194D);                                          // str x13, [x10, #0x30]
+        emit32(ir, mem, 0xAA0B03F7);                                          // mov x23, x11
+        const vgSpBump = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);      // b have_new
+        oPatchB19(mem, vgSpSlab, ir[ST_CODE_LEN()]);
+        emit32(ir, mem, 0xD2800000);                                          // x0 = 0
+        emit32(ir, mem, 0xD2880001);                                          // x1 = 16384
+        emit32(ir, mem, 0xD2800062);                                          // x2 = 3
+        if (tgt == TGT_MACOS_A64()) { oMovImm(ir, mem, 3, 0x1002); } else { oMovImm(ir, mem, 3, 0x22); }
+        emit32(ir, mem, 0x92800004);
+        emit32(ir, mem, 0xD2800005);
+        if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 197); }
+        else { oMovImm(ir, mem, 8, 222); emit32(ir, mem, 0xD4000001); }
+        emit32(ir, mem, 0xAA0003F7);                                          // x23 = new slab
+        oAdrpBss(ir, mem, 10, 0x100);
+        emit32(ir, mem, 0xD37DF2C1);                                          // x1 = x22 << 3
+        emit32(ir, mem, 0x8B0102EB);                                          // add x11, x23, x1 (slab_cur)
+        emit32(ir, mem, 0x914012EC);                                          // add x12, x23, #0x4000 (slab_end)
+        emit32(ir, mem, 0xA903314B);                                          // stp x11, x12, [x10, #0x30]
+        const vgSpNew = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);       // b have_new
+        oPatchB19(mem, vgBig, ir[ST_CODE_LEN()]);
         emit32(ir, mem, 0xD2800000);
         emit32(ir, mem, 0xD37DF2C1);                                          // lsl x1, x22, #3
         emit32(ir, mem, 0xD2800062);
@@ -502,6 +540,10 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 197); }
         else { oMovImm(ir, mem, 8, 222); emit32(ir, mem, 0xD4000001); }
         emit32(ir, mem, 0xAA0003F7);
+        const vgHaveNew = ir[ST_CODE_LEN()];
+        oPatchB26(mem, vgSpHit, vgHaveNew);
+        oPatchB26(mem, vgSpBump, vgHaveNew);
+        oPatchB26(mem, vgSpNew, vgHaveNew);
         const vgNoOld = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000013);
         emit32(ir, mem, 0xAA1703E0);
         emit32(ir, mem, 0xAA1303E1);
@@ -523,10 +565,23 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         const cp8Bk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
         oPatchB26(mem, cp8Bk, cp8Top);
         oPatchB19(mem, cp8Done, ir[ST_CODE_LEN()]);
+        // Free old_ptr: if old_bytes < 4096 return to sub-page free-list, else munmap!
         emit32(ir, mem, 0xAA1303E0);
-        emit32(ir, mem, 0xD37DF2A1);
+        emit32(ir, mem, 0xD37DF2A1);                                          // x1 = old_cap << 3
+        emit32(ir, mem, 0xF140043F);                                          // cmp x1, #4096
+        const vgOldBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);      // b.hs munmap
+        emit32(ir, mem, 0xDAC00029);                                          // rbit x9, x1
+        emit32(ir, mem, 0xDAC01129);                                          // clz x9, x9
+        emit32(ir, mem, 0xD1001D29);                                          // sub x9, x9, #7
+        oAdrpBss(ir, mem, 10, 0x100);
+        emit32(ir, mem, 0xF869794B);                                          // ldr x11, [x10, x9, lsl #3]
+        emit32(ir, mem, 0xF900000B);                                          // str x11, [x0]
+        emit32(ir, mem, 0xF8297940);                                          // str x0, [x10, x9, lsl #3]
+        const vgOldDone = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+        oPatchB19(mem, vgOldBig, ir[ST_CODE_LEN()]);
         if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 73); }
         else { oMovImm(ir, mem, 8, 215); emit32(ir, mem, 0xD4000001); }
+        oPatchB26(mem, vgOldDone, ir[ST_CODE_LEN()]);
         oPatchB19(mem, vgNoOld, ir[ST_CODE_LEN()]);
         emit32(ir, mem, 0xAA1703E0);
         emit32(ir, mem, 0xAA1403E1);
@@ -545,23 +600,44 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
     } else {
         const vfNull = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000000);         // cbz x0, ret
         emit32(ir, mem, 0x9AC22021);                                          // lsl x1, x1, x2 (bytes)
-        // Only cache small i64 vecs (x2 == 3 && bytes <= 65536) in 1-slot bss+48 cache
-        emit32(ir, mem, 0xF1000C5F);                                          // cmp x2, #3
-        const vfNoC1 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);        // b.ne unmap
+        // Cache small mappings (bytes <= 65536): i64 vec (x2==3) in bss+48, u8/SB (x2==0) in bss+64!
         oMovImm(ir, mem, 11, 65536);
         emit32(ir, mem, 0xEB0B003F);                                          // cmp x1, x11
-        const vfNoC2 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);        // b.hi unmap
+        const vfTooBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);      // b.hi unmap
+        emit32(ir, mem, 0xF1000C5F);                                          // cmp x2, #3
+        const vfTryU8 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);       // b.ne try_u8
+        // Sub-page i64 Vec (< 4096B): push to free_head[ctz(bytes)-7] at bss+0x100 (never munmap!)
+        emit32(ir, mem, 0xF140043F);                                          // cmp x1, #4096
+        const vfBig3 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);        // b.hs big_i64
+        emit32(ir, mem, 0xDAC00029);                                          // rbit x9, x1
+        emit32(ir, mem, 0xDAC01129);                                          // clz x9, x9
+        emit32(ir, mem, 0xD1001D29);                                          // sub x9, x9, #7
+        oAdrpBss(ir, mem, 10, 0x100);
+        emit32(ir, mem, 0xF869794B);                                          // ldr x11, [x10, x9, lsl #3]
+        emit32(ir, mem, 0xF900000B);                                          // str x11, [x0]
+        emit32(ir, mem, 0xF8297940);                                          // str x0, [x10, x9, lsl #3]
+        emit32(ir, mem, 0xD65F03C0);                                          // ret
+        oPatchB19(mem, vfBig3, ir[ST_CODE_LEN()]);
         oAdrpBss(ir, mem, 9, 48);
         emit32(ir, mem, 0xF940012A);
-        const vfOcc = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB500000A);
+        const vfOcc3 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB500000A);
         emit32(ir, mem, 0xF9000120);
         emit32(ir, mem, 0xD343FC2A);                                          // lsr x10, x1, #3 (cap)
         emit32(ir, mem, 0xF900052A);
         emit32(ir, mem, 0xD65F03C0);
+        oPatchB19(mem, vfTryU8, ir[ST_CODE_LEN()]);
+        const vfNoC0 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB5000002);        // cbnz x2, unmap
+        oAdrpBss(ir, mem, 9, 64);
+        emit32(ir, mem, 0xF940012A);
+        const vfOcc0 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB500000A);
+        emit32(ir, mem, 0xF9000120);
+        emit32(ir, mem, 0xF9000521);                                          // str x1 (cap in bytes)
+        emit32(ir, mem, 0xD65F03C0);
         const vfUnmap = ir[ST_CODE_LEN()];
-        oPatchB19(mem, vfNoC1, vfUnmap);
-        oPatchB19(mem, vfNoC2, vfUnmap);
-        oPatchB19(mem, vfOcc, vfUnmap);
+        oPatchB19(mem, vfTooBig, vfUnmap);
+        oPatchB19(mem, vfOcc3, vfUnmap);
+        oPatchB19(mem, vfNoC0, vfUnmap);
+        oPatchB19(mem, vfOcc0, vfUnmap);
         // Align bytes up to 16384 for munmap
         oMovImm(ir, mem, 9, 16383);
         emit32(ir, mem, 0x8B090021);                                          // add x1, x1, x9
@@ -580,6 +656,34 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
     } else {
         emit32(ir, mem, 0xF100001F);                                          // cmp x0, #0
         const vzZero = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000D);        // b.le ret_zero
+        // Fast path: reuse cached u8/StringBuilder buffer at bss+64 when x1 == 0 && x0 <= cached_cap!
+        const vzNoC1 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB5000001);        // cbnz x1, do_mmap
+        oAdrpBss(ir, mem, 9, 64);
+        emit32(ir, mem, 0xF940012A);                                          // ldr x10, [x9] (cached_ptr)
+        const vzNoC2 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB400000A);        // cbz x10, do_mmap
+        emit32(ir, mem, 0xF940052B);                                          // ldr x11, [x9, #8] (cached_cap)
+        emit32(ir, mem, 0xEB0B001F);                                          // cmp x0, x11
+        const vzNoC3 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);        // b.hi do_mmap
+        emit32(ir, mem, 0xF900013F);                                          // str xzr, [x9]
+        emit32(ir, mem, 0xF900053F);                                          // str xzr, [x9, #8]
+        // Zero [x10 .. x10 + align16(x0)) so recycled u8/SB buffers are cleanly zeroed
+        emit32(ir, mem, 0xAA0A03EC);                                          // mov x12, x10
+        emit32(ir, mem, 0x91003C0D);                                          // add x13, x0, #15
+        emit32(ir, mem, 0x927CEDAD);                                          // and x13, x13, #-16
+        emit32(ir, mem, 0x8B0D014D);                                          // add x13, x10, x13
+        const vzZLoop = ir[ST_CODE_LEN()];
+        emit32(ir, mem, 0xA8817D9F);                                          // stp xzr, xzr, [x12], #16
+        emit32(ir, mem, 0xEB0D019F);                                          // cmp x12, x13
+        const vzZBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000003);         // b.lo vzZLoop
+        oPatchB19(mem, vzZBk, vzZLoop);
+        emit32(ir, mem, 0xAA0003E1);                                          // mov x1, x0 (count)
+        emit32(ir, mem, 0xAA0B03E2);                                          // mov x2, x11 (cap)
+        emit32(ir, mem, 0xAA0A03E0);                                          // mov x0, x10 (ptr)
+        emit32(ir, mem, 0xD65F03C0);                                          // ret
+        const vzMmap = ir[ST_CODE_LEN()];
+        oPatchB19(mem, vzNoC1, vzMmap);
+        oPatchB19(mem, vzNoC2, vzMmap);
+        oPatchB19(mem, vzNoC3, vzMmap);
         emit32(ir, mem, 0xA9BE7BFD);                                          // stp x29, x30, [sp, #-32]!
         emit32(ir, mem, 0xF9000BF3);                                          // str x19, [sp, #16]
         emit32(ir, mem, 0xAA0003F3);                                          // mov x19, x0 (count)
@@ -595,8 +699,12 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD2800005);                                          // x5 = 0
         if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 197); }
         else { oMovImm(ir, mem, 8, 222); emit32(ir, mem, 0xD4000001); }
-        emit32(ir, mem, 0xAA1303E1);                                          // x1 = count
+        emit32(ir, mem, 0xAA1303E1);                                          // x1 = count (len)
         emit32(ir, mem, 0xAA1303E2);                                          // x2 = count (cap)
+        // Ensure mmap'd i64 Vec.zeroed has cap >= 512 (4096B) so HLP_VEC_FREE always unmaps it (never sub-page!)
+        emit32(ir, mem, 0xD2804009);                                          // mov x9, #512
+        emit32(ir, mem, 0xEB09005F);                                          // cmp x2, x9
+        emit32(ir, mem, 0x9A892042);                                          // csel x2, x2, x9, hs
         emit32(ir, mem, 0xF9400BF3);                                          // ldr x19, [sp, #16]
         emit32(ir, mem, 0xA8C27BFD);                                          // ldp x29, x30, [sp], #32
         emit32(ir, mem, 0xD65F03C0);
@@ -948,6 +1056,68 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         const t = oVsAllocTmp(ir, mem);
         emit32(ir, mem, 0xAA0003E0 | t);
         oVsPush(ir, 2, t);
+        return;
+    }
+    if (op == OP_ALLOC_MARK()) {
+        const tgt = ir[ST_TARGET()];
+        if (tgt != TGT_WIN_A64()) {
+            oAdrpBss(ir, mem, 9, 0x2000);
+            emit32(ir, mem, 0xA9402D2A);                                      // ldp x10, x11, [x9, #0]
+            emit32(ir, mem, 0xF940092C);                                      // ldr x12, [x9, #16]
+            emit32(ir, mem, 0xF9000D2A);                                      // str x10, [x9, #24]
+            emit32(ir, mem, 0xF900112B);                                      // str x11, [x9, #32]
+            emit32(ir, mem, 0xF900152C);                                      // str x12, [x9, #40]
+        }
+        return;
+    }
+    if (op == OP_ALLOC_REWIND()) {
+        const tgt = ir[ST_TARGET()];
+        if (tgt != TGT_WIN_A64()) {
+            oVsFlushPrefix(ir, mem, ir[ST_VSP()]);
+            oAdrpBss(ir, mem, 9, 0x2000);
+            emit32(ir, mem, 0xF9400920);                                      // ldr x0, [x9, #16] (cur_head)
+            emit32(ir, mem, 0xF940152A);                                      // ldr x10, [x9, #40] (saved_head)
+            emit32(ir, mem, 0xEB0A001F);                                      // cmp x0, x10
+            const rwFast = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000000);    // b.eq restore_cur (0 syscalls!)
+            // If saved_head == 0, keep the bottom 16 KiB slab warm as the new mark so subsequent iters do 0 syscalls!
+            const rwHasSaved = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB500000A);// cbnz x10, pop_loop
+            const rwKeepLoop = ir[ST_CODE_LEN()];
+            emit32(ir, mem, 0xA940040B);                                      // ldp x11, x1, [x0] (prev, sz)
+            const rwKeepOne = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB400000B); // cbz x11, keep_bottom
+            emit32(ir, mem, 0xF900092B);                                      // str x11, [x9, #16]
+            if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 73); }
+            else { oMovImm(ir, mem, 8, 215); emit32(ir, mem, 0xD4000001); }
+            oAdrpBss(ir, mem, 9, 0x2000);
+            emit32(ir, mem, 0xF9400920);                                      // ldr x0, [x9, #16]
+            const rwKeepBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+            oPatchB26(mem, rwKeepBk, rwKeepLoop);
+            oPatchB19(mem, rwKeepOne, ir[ST_CODE_LEN()]);
+            // x0 = bottom slab, x1 = slab_sz; set cur=x0+16, end=x0+x1, head=x0 AND update saved mark!
+            emit32(ir, mem, 0x9100400A);                                      // add x10, x0, #16
+            emit32(ir, mem, 0x8B01000B);                                      // add x11, x0, x1
+            emit32(ir, mem, 0xA9002D2A);                                      // stp x10, x11, [x9, #0]
+            emit32(ir, mem, 0xF9000D2A);                                      // str x10, [x9, #24]
+            emit32(ir, mem, 0xF900112B);                                      // str x11, [x9, #32]
+            emit32(ir, mem, 0xF9001520);                                      // str x0,  [x9, #40]
+            const rwKeepDone = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+            const rwPopLoop = ir[ST_CODE_LEN()];
+            oPatchB19(mem, rwHasSaved, rwPopLoop);
+            emit32(ir, mem, 0xA940040B);                                      // ldp x11, x1, [x0]
+            emit32(ir, mem, 0xF900092B);                                      // str x11, [x9, #16]
+            if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 73); }
+            else { oMovImm(ir, mem, 8, 215); emit32(ir, mem, 0xD4000001); }
+            oAdrpBss(ir, mem, 9, 0x2000);
+            emit32(ir, mem, 0xF9400920);                                      // ldr x0, [x9, #16]
+            emit32(ir, mem, 0xF940152A);                                      // ldr x10, [x9, #40]
+            emit32(ir, mem, 0xEB0A001F);                                      // cmp x0, x10
+            const rwPopBk = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);   // b.ne rwPopLoop
+            oPatchB19(mem, rwPopBk, rwPopLoop);
+            oPatchB19(mem, rwFast, ir[ST_CODE_LEN()]);
+            emit32(ir, mem, 0xF9400D2A);                                      // ldr x10, [x9, #24]
+            emit32(ir, mem, 0xF940112B);                                      // ldr x11, [x9, #32]
+            emit32(ir, mem, 0xA9002D2A);                                      // stp x10, x11, [x9, #0]
+            oPatchB26(mem, rwKeepDone, ir[ST_CODE_LEN()]);
+        }
         return;
     }
     if (op == OP_F64_CMP()) {

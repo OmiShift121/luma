@@ -163,7 +163,7 @@ cg_known_binding_len:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_LET; jne .Lcc_net_helper
     mov edx, dword ptr [rax + NODE_OFF_SYM]
     cmp edx, CG_MAX_VARS; jae .Lcc_net_helper
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     cmp dword ptr [rcx + rdx * 4], -0x1000000; jne .Lcc_net_helper
 1:  mov rax, qword ptr [rax + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]

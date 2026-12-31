@@ -7,6 +7,7 @@ arm32_codegen:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
 
+    call a32_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_patch_count], 0
@@ -640,8 +641,8 @@ a32_emit_stmt:
     mov edi, CC_AL; call a32_emit_b_ph
     mov rcx, qword ptr [rip + a32_brk_cnt]
     cmp rcx, A32_MAX_JUMPS; jae .La32s_too_many_jumps
-    lea rdx, [rip + a32_brk_offs];   mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + a32_brk_depths]; mov eax, dword ptr [rip + a32_loop_depth]
+    mov rdx, qword ptr [rip + a32_brk_offs];   mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + a32_brk_depths]; mov eax, dword ptr [rip + a32_loop_depth]
     mov dword ptr [rdx + rcx * 4], eax
     inc qword ptr [rip + a32_brk_cnt]; jmp .La32s_ret
 
@@ -649,8 +650,8 @@ a32_emit_stmt:
     mov edi, CC_AL; call a32_emit_b_ph
     mov rcx, qword ptr [rip + a32_cnt_cnt]
     cmp rcx, A32_MAX_JUMPS; jae .La32s_too_many_jumps
-    lea rdx, [rip + a32_cnt_offs];   mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + a32_cnt_depths]; mov eax, dword ptr [rip + a32_loop_depth]
+    mov rdx, qword ptr [rip + a32_cnt_offs];   mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + a32_cnt_depths]; mov eax, dword ptr [rip + a32_loop_depth]
     mov dword ptr [rdx + rcx * 4], eax
     inc qword ptr [rip + a32_cnt_cnt]; jmp .La32s_ret
 
@@ -709,9 +710,9 @@ a32_patch_breaks:
     mov rbx, qword ptr [rip + a32_brk_cnt]
 1:  test rbx, rbx; jz 2f
     dec rbx
-    lea rax, [rip + a32_brk_depths]
+    mov rax, qword ptr [rip + a32_brk_depths]
     cmp dword ptr [rax + rbx * 4], r13d; jne 2f
-    lea rax, [rip + a32_brk_offs]
+    mov rax, qword ptr [rip + a32_brk_offs]
     mov edi, dword ptr [rax + rbx * 4]; mov esi, r12d; call a32_patch_b
     mov qword ptr [rip + a32_brk_cnt], rbx; jmp 1b
 2:  pop r13; pop r12; pop rbx; ret
@@ -722,9 +723,9 @@ a32_patch_continues:
     mov rbx, qword ptr [rip + a32_cnt_cnt]
 1:  test rbx, rbx; jz 2f
     dec rbx
-    lea rax, [rip + a32_cnt_depths]
+    mov rax, qword ptr [rip + a32_cnt_depths]
     cmp dword ptr [rax + rbx * 4], r13d; jne 2f
-    lea rax, [rip + a32_cnt_offs]
+    mov rax, qword ptr [rip + a32_cnt_offs]
     mov edi, dword ptr [rax + rbx * 4]; mov esi, r12d; call a32_patch_b
     mov qword ptr [rip + a32_cnt_cnt], rbx; jmp 1b
 2:  pop r13; pop r12; pop rbx; ret

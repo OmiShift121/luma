@@ -228,7 +228,7 @@ r32_set_loc_tok:
 r32_record_trap:
     mov rax, qword ptr [rip + r32_trap_cnt]
     mov r8, rax; inc rax; mov qword ptr [rip + r32_trap_cnt], rax
-    shl r8, 4; lea r9, [rip + r32_trap_tab]; add r9, r8
+    shl r8, 4; mov r9, qword ptr [rip + r32_trap_tab]; add r9, r8
     mov dword ptr [r9 + 0], edi
     lea eax, [esi - 1]; shl eax, TRAP_KIND_SHIFT
     cmp qword ptr [rip + g_release], 0; je 1f
@@ -256,7 +256,7 @@ r32_flush_traps:
     xor ebx, ebx
 .Lr32ft_loop:
     cmp rbx, r12; jae .Lr32ft_rst
-    mov rax, rbx; shl rax, 4; lea r13, [rip + r32_trap_tab]; add r13, rax
+    mov rax, rbx; shl rax, 4; mov r13, qword ptr [rip + r32_trap_tab]; add r13, rax
     mov edi, dword ptr [r13 + 0]
     mov rsi, qword ptr [rip + g_code_len]
     call r32_patch_j

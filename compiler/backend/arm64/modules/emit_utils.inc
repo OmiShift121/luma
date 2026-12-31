@@ -374,7 +374,7 @@ a64_lea_var:
     jmp a64_load_var                        # NRVO var lives directly at sret_ptr (var 0)!
 0:  push rbx
     push r12
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov ebx, dword ptr [rcx + rdi * 4]      # positive offset below x29
     mov r12d, esi
     and r12d, 31
@@ -412,7 +412,7 @@ a64_load_var:
     and r12d, 31
     cmp ebx, A64_MAX_VARS
     jae .Lald_stk
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0
     jl .Lald_stk
@@ -433,7 +433,7 @@ a64_load_var:
     call a64_emit32
     jmp .Lald_ret
 .Lald_stk:
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 255
     ja .Lald_big
@@ -468,7 +468,7 @@ a64_store_var:
     and r12d, 31
     cmp ebx, A64_MAX_VARS
     jae .Last_stk
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0
     jl .Last_stk
@@ -489,7 +489,7 @@ a64_store_var:
     call a64_emit32
     jmp .Last_ret
 .Last_stk:
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 255
     ja .Last_big
@@ -545,7 +545,7 @@ a64_record_trap:
     inc rax
     mov qword ptr [rip + a64_trap_cnt], rax
     shl r8, 4
-    lea r9, [rip + a64_trap_tab]
+    mov r9, qword ptr [rip + a64_trap_tab]
     add r9, r8
     mov dword ptr [r9 + 0], edi             # branch_off
     lea eax, [esi - 1]
@@ -563,7 +563,7 @@ a64_record_trap:
     mov dword ptr [r9 + 8], ecx             # is_idx
     mov rax, qword ptr [rip + a64_trap_cnt]
     dec rax
-    lea rcx, [rip + a64_trap_reg]
+    mov rcx, qword ptr [rip + a64_trap_reg]
     mov dword ptr [rcx + rax * 4], 0
 9:  ret
 
@@ -606,31 +606,31 @@ a64_flush_traps:
     jae .Laft_reset
     mov rax, rbx
     shl rax, 4
-    lea r13, [rip + a64_trap_tab]
+    mov r13, qword ptr [rip + a64_trap_tab]
     add r13, rax
 
     # In --release mode, deduplicate identical cold trap stubs within this function!
     cmp qword ptr [rip + g_release], 0
     je .Laft_emit_new
     mov eax, dword ptr [r13 + 4]            # packed trap code
-    lea rcx, [rip + a64_trap_reg]
+    mov rcx, qword ptr [rip + a64_trap_reg]
     mov r14d, dword ptr [rcx + rbx * 4]     # reg fixup descriptor
-    lea rcx, [rip + a64_trap_clen]
+    mov rcx, qword ptr [rip + a64_trap_clen]
     mov r11d, dword ptr [rcx + rbx * 4]     # const len
     xor r8d, r8d
 .Laft_dedup:
     cmp r8, rbx
     jae .Laft_emit_new
     mov r9, r8; shl r9, 4
-    lea r10, [rip + a64_trap_tab]
+    mov r10, qword ptr [rip + a64_trap_tab]
     cmp dword ptr [r10 + r9 + 4], eax
     jne .Laft_dedup_next
-    lea rcx, [rip + a64_trap_reg]
+    mov rcx, qword ptr [rip + a64_trap_reg]
     cmp dword ptr [rcx + r8 * 4], r14d
     jne .Laft_dedup_next
     test r14d, r14d
     jz .Laft_reuse
-    lea rcx, [rip + a64_trap_clen]
+    mov rcx, qword ptr [rip + a64_trap_clen]
     cmp dword ptr [rcx + r8 * 4], r11d
     je .Laft_reuse
 .Laft_dedup_next:
@@ -651,7 +651,7 @@ a64_flush_traps:
     call a64_patch_b19
 
     # Emit cold register moves for fast bounds-check traps (zero hot-path overhead!)
-    lea rcx, [rip + a64_trap_reg]
+    mov rcx, qword ptr [rip + a64_trap_reg]
     mov r14d, dword ptr [rcx + rbx * 4]
     test r14d, r14d
     jz .Laft_no_regfix
@@ -669,7 +669,7 @@ a64_flush_traps:
     mov edi, 1; mov esi, eax; call a64_mov_rr # mov x1, x<idx_reg>
     pop rcx
 51: cmp ecx, 0xFF; jne 52f
-    lea rdx, [rip + a64_trap_clen]
+    mov rdx, qword ptr [rip + a64_trap_clen]
     mov esi, dword ptr [rdx + rbx * 4]
     mov edi, 2; call a64_mov_imm64          # mov x2, #const_len
     jmp .Laft_no_regfix
@@ -1072,6 +1072,16 @@ a64_emit_binop:
     mov edi, eax
     mov esi, TRAP_DIV0
     call a64_record_trap
+    cmp r15d, TY_U8; jb .Lab_div_not_u32
+    cmp r15d, TY_U32; ja .Lab_div_not_u32
+    mov edi, 0x1AC10802; call a64_emit32    # udiv w2, w0, w1 (32-bit unsigned, fast!)
+    cmp ebx, TOK_PERCENT
+    jne 1f
+    mov edi, 0x1B018040; call a64_emit32    # msub w0, w2, w1, w0 (zero-extends to x0)
+    jmp .Lab_ret
+1:  mov edi, 0x2A0203E0; call a64_emit32    # mov w0, w2 (zero-extends to x0)
+    jmp .Lab_ret
+.Lab_div_not_u32:
     cmp r15d, TY_U64
     je .Lab_udiv
     # For signed i64 div, also trap INT64_MIN / -1 as overflow
