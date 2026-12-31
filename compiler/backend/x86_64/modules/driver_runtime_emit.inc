@@ -1107,7 +1107,7 @@ x86_64_codegen:
     jnc .Lcg_ch_scat
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], r13
-    cmp qword ptr [rip + cg_str_may_change], 0
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     jne .Lcg_ch_slen_body
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc .Lcg_ch_slen_body
@@ -2260,7 +2260,7 @@ x86_64_codegen:
 22040:
     mov rax, qword ptr [rip + g_code_len]
     add rax, 25
-    cmp qword ptr [rip + cg_str_may_change], 0
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     je 1f
     add rax, .Lx64_path_reset_end - .Lx64_path_reset_start
 1:
@@ -2287,7 +2287,7 @@ x86_64_codegen:
     jne 22041f
     mov edi, 1
 22041: call emit_u32
-    cmp qword ptr [rip + cg_str_may_change], 0
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     je 1f
     lea rdi, [rip + .Lx64_path_reset_start]
     mov esi, .Lx64_path_reset_end - .Lx64_path_reset_start

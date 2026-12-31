@@ -70,4 +70,14 @@ Implemented for Linux `x86_64` via relocatable ELF64 `.o` output (`luma build --
 
 ## Tested callers
 
-[The shared library example](../../../tests/ffi/bridge.lm) exposes hardware math and a string conversion to [C](../../../tests/ffi/caller.c) and [Rust](../../../tests/ffi/caller.rs). Pass a valid NUL-terminated input. Treat the returned pointer as read-only and owned by the loaded library. Never free it, construct an owning Rust `CString` from it, or use it after unloading the library. Run `make test` on Linux x86_64 with `cc` and `rustc` in PATH to exercise both callers.
+[The shared library example](../../../tests/ffi/bridge.lm) exposes math,
+string and path operations to [C](../../../tests/ffi/caller.c) and
+[Rust](../../../tests/ffi/caller.rs). Pass a valid NUL-terminated input
+and keep its bytes stable for the call. The C example reuses an input
+buffer between calls. A result that points into that buffer, such as a
+basename, is valid only while the caller keeps those bytes intact.
+
+Treat strings allocated by the library as read-only. Never free them,
+construct an owning Rust `CString` from them, or use them after unloading
+the library. Run `make test` on Linux x86_64 with `cc` and `rustc` in
+PATH to exercise both callers.

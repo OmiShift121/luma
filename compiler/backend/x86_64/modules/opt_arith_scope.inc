@@ -1086,6 +1086,14 @@ cg_detect_prog_mt:
     mov qword ptr [rip + cg_prog_is_mt], 1
 5:  add rax, NODE_SIZE; inc rdx; jmp 3b
 .Ldmt_ret:
+    # A native caller can refill the same input array between exported
+    # calls. Only the shared keys outlive the current stack frame.
+    xor eax, eax
+    cmp qword ptr [rip + g_target], TARGET_OBJ
+    sete al
+    or rax, qword ptr [rip + cg_prog_is_mt]
+    or rax, qword ptr [rip + cg_str_may_change]
+    mov qword ptr [rip + cg_str_reset_shared], rax
     ret
 
 # cg_ty_may_hold_str(edi=type_id) -> eax=1 if value of this type could hold/retain a `str` pointer

@@ -1,4 +1,5 @@
 import * as math from "math";
+import * as path from "path";
 
 export "C" function norm(x: f64, y: f64): f64 {
     return math.sqrt(x * x + y * y);
@@ -10,4 +11,20 @@ export "C" function magnitude(x: f32): f32 {
 
 export "C" function upper(s: str): str {
     return s.toUpper();
+}
+
+export "C" function joinSuffix(s: str): str {
+    return path.join(s, "suffix");
+}
+
+export "C" function namePart(s: str): str {
+    return path.basename(s);
+}
+
+export "C" function parentPart(s: str): str {
+    return path.dirname(s);
+}
+
+export "C" function byteCount(s: str): i64 {
+    return s.len();
 }

@@ -853,7 +853,7 @@ a64_emit_stdlib_ext:
 1:  # Align the payload after the trampoline, wrapper and optional cache reset.
 8:  mov rax, qword ptr [rip + g_code_len]
     add rax, 28
-    cmp qword ptr [rip + cg_str_may_change], 0
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     je 10f
     add rax, 8 * 4
 10:
@@ -884,7 +884,7 @@ a64_emit_stdlib_ext:
 7:  call a64_emit32
     # Clear only the pointer keys. Lengths and path offsets are ignored
     # on a miss, and the allocator and random state must survive the call.
-    cmp qword ptr [rip + cg_str_may_change], 0
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     je 10f
     .irp offset, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0
     mov edi, 0xF90000DF | (\offset << 7)    # str xzr, [x6, #offset]
