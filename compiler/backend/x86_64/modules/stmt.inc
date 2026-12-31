@@ -1047,7 +1047,7 @@ cg_try_construct:
     # Reassigning a `mut p: Struct/Vec/StringBuilder` parameter copies or transfers into *p
     mov r14d, ecx
     mov edi, ecx
-    and edi, 0x7FFFFFFF
+    and edi, ~VMETA_BYREF
     call ty_agg_size
     mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]

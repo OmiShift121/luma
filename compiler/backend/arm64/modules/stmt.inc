@@ -384,7 +384,7 @@ a64_emit_vec_assign_body:
 
 .Las_byref_assign:
     mov edi, r14d
-    and edi, 0x7FFFFFFF
+    and edi, ~VMETA_BYREF
     call ty_agg_size
     mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]

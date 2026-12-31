@@ -296,7 +296,8 @@
 .equ TY_STRUCT_BASE,        128  # struct types (128..191, up to 64 structs)
 .equ TY_ENUM_BASE,          192  # enum types   (192..223, up to 32 enums)
 .equ TY_FN_BASE,            224  # closure/fn types (224..253, up to 30 distinct signatures; 16B: fn_ptr+env_ptr)
-.equ VMETA_BYREF,           0x80000000 # g_var_meta bit 31: aggregate param passed as pointer
+# Keep the reference flag between the low-byte type and the 16-bit array length.
+.equ VMETA_BYREF,           0x00008000 # g_var_meta for an aggregate parameter
 .equ TY_TPARAM_FLAG,        0x40000000 # generic type parameter placeholder: bit30 | (wrap<<8) | idx(0..3)
 
 # --- Result Table Constants ---
