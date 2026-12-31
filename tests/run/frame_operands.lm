@@ -12,6 +12,8 @@ function calculate(seed: i64) {
         memWrite(addrOf(pad[19]), seed);
         assert(update(addrOf(near), 5) - near == 4);
         assert(update(addrOf(far), -4) * far == -36);
+        assert(update(addrOf(near), 3) + near * -128 == -375);
+        assert(update(addrOf(far), 4) - far * 128 == -503);
         assert(update(addrOf(near), 128) + near == 137);
         memWrite(addrOf(far), -129);
     }
@@ -31,6 +33,15 @@ function calculate(seed: i64) {
     println(hits);
 }
 
+function weighted(x: i64, y: i64): i64 {
+    assert(7 - x * -129 == 7 + 129 * x);
+    assert(9 - x * 2147483648 == 9 - (x << 31));
+    assert(11 - (x + 1) * 127 == 11 - 127 * (x + 1));
+    return x * 10000 + y * 1000 - x * 100 + y * 10;
+}
+
 function main() {
+    assert(weighted(17, 3) == 171330);
+    assert(weighted(-1, -4) == -13940);
     calculate(17);
 }

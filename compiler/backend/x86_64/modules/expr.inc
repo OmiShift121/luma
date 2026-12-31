@@ -1757,12 +1757,13 @@ cg_emit_expr:
     mov edi, 0xD60C8B48; call emit_u32      # mov rcx, [rsi + rdx*8]
     jmp .Lb_gen_ready
 .Lb_gen_pair:
-    # Form a full-width, nontrapping RHS in rcx without spilling the LHS.
+    # Form a full-width RHS in rcx without spilling the LHS.
     cmp r15d, TY_I64; jne .Lb_gen_push
     cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lb_gen_push
     mov edx, dword ptr [rax + NODE_OFF_EXTRA]
-    cmp edx, TOK_PLUS; je .Lb_gen_disp
-    cmp edx, TOK_MINUS; je .Lb_gen_disp
+    cmp edx, TOK_PLUS; je .Lb_gen_const
+    cmp edx, TOK_MINUS; je .Lb_gen_const
+    cmp edx, TOK_STAR; je .Lb_gen_const
     mov r8d, 0x33
     cmp edx, TOK_CARET; je 1f
     mov r8d, 0x23
@@ -1793,12 +1794,13 @@ cg_emit_expr:
     pop rdi
     mov edx, 1; call emit_rex_op_rm
     jmp .Lb_gen_ready
-.Lb_gen_disp:
+.Lb_gen_const:
     mov rcx, qword ptr [rax + NODE_OFF_B]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lb_gen_push
     test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lb_gen_push
     mov rsi, qword ptr [rcx + NODE_OFF_A]
+    cmp edx, TOK_STAR; je .Lb_gen_scale
     cmp edx, TOK_MINUS; jne 1f
     neg rsi
 1:  push r12
@@ -1811,6 +1813,43 @@ cg_emit_expr:
     mov edi, 1
     call emit_lea_hw
     jmp .Lb_gen_ready
+.Lb_gen_scale:
+    # Read x after lhs in lhs +/- x * c. Check each operator at its own site.
+    cmp ebx, TOK_PLUS; je 1f
+    cmp ebx, TOK_MINUS; jne .Lb_gen_push
+1:  movsxd r13, esi
+    cmp r13, rsi; jne .Lb_gen_push
+    mov rcx, qword ptr [rax + NODE_OFF_A]
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lb_gen_push
+    mov r14, rax
+    mov edi, dword ptr [rcx + NODE_OFF_SYM]
+    call cg_get_var_loc
+    mov edi, 0x69                           # imul rcx, r/m64, imm32
+    movsx ecx, r13b
+    cmp ecx, r13d; jne 2f
+    mov edi, 0x6B                           # imul rcx, r/m64, imm8
+2:  test eax, eax; js 3f
+    mov esi, eax; mov edx, 1; call emit_rex_op_rm
+    jmp 4f
+3:  mov edx, eax; mov esi, 1; call emit_frame_op
+4:  mov edi, r13d
+    movsx ecx, r13b
+    cmp ecx, r13d; jne 5f
+    call emit_u8
+    jmp 6f
+5:  call emit_u32
+6:  mov rdi, r14
+    mov esi, 1
+    mov edx, TY_I64
+    call cg_bin_check
+    mov edi, 0x48; call emit_u8
+    mov edi, 0x01                           # add rax, rcx
+    cmp ebx, TOK_PLUS; je 7f
+    mov edi, 0x29                           # sub rax, rcx
+7:  call emit_u8
+    mov edi, 0xC8; call emit_u8
+    jmp .Lbc_addsub_chk
 .Lb_gen_push:
     mov edi, 0x50; call emit_u8
     mov rdi, r14; call cg_emit_expr
