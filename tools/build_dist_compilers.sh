@@ -62,9 +62,9 @@ export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
 }
 
 export function hostRun() {
-    let ir = Vec<i64>.zeroed(2621440);
-    let mem = Vec<u8>.zeroed(4194304);
-    let out = Vec<u8>.zeroed(4194304);
+    let ir = Vec<i64>.zeroed(4194304);
+    let mem = Vec<u8>.zeroed(10485760);
+    let out = Vec<u8>.zeroed(12582912);
     runDriverWithArenas(ir, mem, out);
 }
 EOF

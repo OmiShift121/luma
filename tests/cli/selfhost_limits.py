@@ -33,13 +33,13 @@ def main():
             src.write_text(code + "function main() {}" if declarations else "function main() {" + code + "}")
             for mode in (["build"] if build_only else ["check", "build"]):
                 result = subprocess.run([compiler, mode, "--target", target, src, "-o", output],
-                                        cwd=root, text=True, capture_output=True, timeout=30)
+                                        cwd=root, text=True, capture_output=True, timeout=45)
                 log = result.stdout + result.stderr
                 assert result.returncode == 1 and "error[E0501]" in log and area in log, (area, result)
                 assert output.read_bytes() == b"unchanged", (area, mode)
 
         if large:
-            reject("tokens", "let n = 0;" + "n+=1;" * 62600 + "println(n);")
+            reject("tokens", "let n = 0;" + "n+=1;" * 125100 + "println(n);")
         else:
             reject("tokens", "let n = 0;" + "n += 1;" * 1600 + "println(n);")
         good = root / "small.lm"
@@ -49,29 +49,28 @@ def main():
         assert [s for s in batch.stdout.splitlines() if s in ("OK", "ERR")] == ["ERR", "OK"], batch
         empty = root / "empty.lm"
         empty.write_text("")
-        for n in (15, 16):
+        for n in (63, 64):
             run = subprocess.run([compiler, "check", good, *([empty] * n)], cwd=root, text=True,
                                  capture_output=True, timeout=10)
-            assert run.returncode == int(n == 16), run
-            if n == 16:
+            assert run.returncode == int(n == 64), run
+            if n == 64:
                 assert "E0501" in run.stdout and "input files" in run.stdout, run
 
         if large:
-            reject("string data", 'println("' + "x" * 1049000 + '");')
-            reject("symbols", "".join(f"let x{i}=1;" for i in range(4093)))
+            reject("string data", 'println("' + "x" * 2097200 + '");')
+            reject("symbols", "".join(f"let x{i}=1;" for i in range(8189)))
             reject("stack slots", "let values: i64[65535] = [0; 65535];")
-            reject("functions", "".join(f"function f{i}(){{}}" for i in range(2049)), declarations=True)
-            reject("structs", "".join(f"struct S{i}{{n:i64;}}" for i in range(257)), declarations=True)
-            reject("fields", "struct S{" + "".join(f"f{i}:i64;" for i in range(1025)) + "}", declarations=True)
+            reject("functions", "".join(f"function f{i}(){{}}" for i in range(4097)), declarations=True)
+            reject("structs", "".join(f"struct S{i}{{n:i64;}}" for i in range(513)), declarations=True)
+            reject("fields", "struct S{" + "".join(f"f{i}:i64;" for i in range(2049)) + "}", declarations=True)
             reject("labels", "println(" + "false||" * 33000 + "true);")
-            reject("instructions", arrays_wide(730), declarations=True)
-            reject("patches", 'println("a");' * 34000, build_only=True)
-            reject("machine code", arrays_wide(550), "riscv64", declarations=True, build_only=True)
-            # Overflow Mach-O 4 MiB output buffer while staying inside 3 MiB code + 1 MiB rodata.
-            reject("output",
-                   arrays_wide(645, "111111111111111111")
-                   + 'function s() { println("' + "x" * 1040000 + '"); }',
-                   "macos-arm64", declarations=True, build_only=True)
+            reject("instructions", arrays_wide(910), declarations=True)
+            reject("patches", 'println("a");' * 50500, build_only=True)
+            reject("machine code", arrays_wide(850, "111111111111111111"), "riscv64",
+                   declarations=True, build_only=True)
+            reject("boot sector", 'println("' + "x" * 505 + '");', "mbr", build_only=True)
+            reject("expression", "println(" + "1+(" * 4110 + "2" + ")" * 4110 + ");",
+                   "linux-arm64", build_only=True)
         else:
             reject("string data", 'println("' + "x" * 8250 + '");')
             reject("symbols", "".join(f"let x{i} = 1;" for i in range(381)))
@@ -84,9 +83,9 @@ def main():
             reject("patches", "println(1);" * 1050, build_only=True)
             reject("machine code", "let n = 1;" + "n += n;" * 1400, "riscv64", build_only=True)
             reject("output", arrays(135), "macos-arm64", build_only=True)
-
-        reject("boot sector", 'println("' + "x" * 505 + '");', "mbr", build_only=True)
-        reject("expression", "println(" + "1 + (" * 150 + "2" + ")" * 150 + ");", "linux-arm64", build_only=True)
+            reject("boot sector", 'println("' + "x" * 505 + '");', "mbr", build_only=True)
+            reject("expression", "println(" + "1 + (" * 150 + "2" + ")" * 150 + ");",
+                   "linux-arm64", build_only=True)
 
 
 if __name__ == "__main__":

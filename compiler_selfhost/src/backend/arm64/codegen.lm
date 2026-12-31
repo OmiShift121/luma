@@ -7,9 +7,9 @@ import {
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
     ST_H_FS_RLINE, ST_H_NET_LSTN, ST_H_NET_SEND, ST_VSP, ST_ERR_CNT, compilerLimit,
     ST_H_PROD_EXT, ST_H_ALLOC, usesHelper,
-    ST_HYB_CNT, ST_HYB_SAVE, ST_USE_REG,
+    ST_HYB_CNT, ST_HYB_SAVE, ST_USE_REG, ST_LARGE,
     ST_RO_TRAP, ST_RO_EMPTY,
-    FN_BASE, PAT_BASE, LBL_BASE, IR_BASE, VS_BASE,
+    FN_BASE, PAT_BASE, LBL_BASE, LBL_MAX, IR_BASE, VS_BASE, HS_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_DIVMOD, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
     HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR, HLP_FS_RLINE, HLP_NET_LSTN, HLP_NET_SEND,
@@ -24,7 +24,7 @@ import {
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_TRY_UNWRAP,
-    OP_FS_EXISTS, OP_PROD_EXT, OP_SYNC_OP,
+    OP_FS_EXISTS, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP,
     emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
 } from "../../common/defs.lm";
 import {
@@ -67,7 +67,8 @@ function VK_STK(): i64 { return 3; }
 
 function vsPush(ir: i64[], kind: i64, val: i64) {
     const sp = ir[ST_VSP()];
-    if (sp >= 128 || VS_BASE(ir) + sp * 2 + 1 >= (ir.len() as i64)) {
+    const vsMax = (HS_BASE(ir) - VS_BASE(ir)) >> 1;
+    if (sp >= vsMax || VS_BASE(ir) + sp * 2 + 1 >= (ir.len() as i64)) {
         compilerLimit(ir, "expression depth");
         return;
     }
@@ -335,10 +336,9 @@ function a64EmitRegAlu(ir: i64[], mem: u8[], op: i64, regs: i64): bool {
     if (op == OP_SHL())      { emit32(ir, mem, 0x9AC02000 | (rm << 16) | (rn << 5) | rd); return true; }
     if (op == OP_SHR())      { emit32(ir, mem, 0x9AC02800 | (rm << 16) | (rn << 5) | rd); return true; }
     if (op == OP_DIV() || op == OP_MOD()) {
-        // Non-taken cbz rm, HLP_TRAP (1 insn, 0 taken branch on hot loop!)
-        const tz = ir[ST_CODE_LEN()];
-        emit32(ir, mem, 0xB4000000 | rm);
-        addPatch(ir, tz, PAT_HELPER(), HLP_TRAP(), 1);
+        // cbnz rm, +8; b HLP_TRAP (±128 MiB safe range for large binaries!)
+        emit32(ir, mem, 0xB5000040 | rm);
+        a64BHelper(ir, mem, HLP_TRAP());
         if (op == OP_DIV()) { emit32(ir, mem, 0x9AC00C00 | (rm << 16) | (rn << 5) | rd); }
         else {
             emit32(ir, mem, 0x9AC00C02 | (rm << 16) | (rn << 5)); // sdiv x2, rn, rm
@@ -438,6 +438,16 @@ function a64WriteSvc(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD2800808);                                          // mov x8, #64
         emit32(ir, mem, 0xD4000001);                                          // svc #0
     }
+}
+
+function a64SetLblVsp(ir: i64[], lblVsp: i64[], lbl: i64, v: i64) {
+    if (ir[ST_LARGE()] != 0) { ir[LBL_BASE(ir) + LBL_MAX(ir) + lbl] = v; }
+    else { lblVsp[lbl & 2047] = v; }
+}
+
+function a64GetLblVsp(ir: i64[], lblVsp: i64[], lbl: i64): i64 {
+    if (ir[ST_LARGE()] != 0) { return ir[LBL_BASE(ir) + LBL_MAX(ir) + lbl]; }
+    return lblVsp[lbl & 2047];
 }
 
 function a64PatchB26(mem: u8[], insnOff: i64, destOff: i64) {
@@ -1050,6 +1060,9 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             for (let c: i64 = 0; c < nCold; c = c + 1) {
                 const stubOff = ir[ST_CODE_LEN()];
                 const d14 = (stubOff - coldBr[c]) >> 2;
+                if (d14 < -8192 || d14 > 8191) {
+                    compilerLimit(ir, "ARM64 tbnz branch range");
+                }
                 patchCode32(mem, coldBr[c], readCode32(mem, coldBr[c]) | ((d14 & 16383) << 5));
                 emit32(ir, mem, 0x9AC00C02 | (coldRm[c] << 16) | (coldRn[c] << 5));
                 const jb = ir[ST_CODE_LEN()];
@@ -1208,7 +1221,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                         const rn = vsMatAny(ir, mem, sp - 2, 0);
                         ir[ST_VSP()] = sp - 2;
                         vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-                        lblVsp[lbl & 2047] = ir[ST_VSP()];
+                        a64SetLblVsp(ir, lblVsp, lbl, ir[ST_VSP()]);
                         const po = ir[ST_CODE_LEN()];
                         let wantNz = (op == OP_EQ());
                         if (fusedJz == 2 || fusedJz == 3) { wantNz = !wantNz; }
@@ -1219,7 +1232,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                         const rn = vsMatAny(ir, mem, sp - 2, 0);
                         ir[ST_VSP()] = sp - 2;
                         vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-                        lblVsp[lbl & 2047] = ir[ST_VSP()];
+                        a64SetLblVsp(ir, lblVsp, lbl, ir[ST_VSP()]);
                         emit32(ir, mem, 0xF100001F | (rv << 10) | (rn << 5));
                         const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000000 | brCond);
                         addPatch(ir, po, PAT_LBL(), lbl, 1);
@@ -1228,7 +1241,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                         const rn = vsMatAny(ir, mem, sp - 2, 0);
                         ir[ST_VSP()] = sp - 2;
                         vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-                        lblVsp[lbl & 2047] = ir[ST_VSP()];
+                        a64SetLblVsp(ir, lblVsp, lbl, ir[ST_VSP()]);
                         emit32(ir, mem, 0xEB00001F | (rm << 16) | (rn << 5));
                         const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000000 | brCond);
                         addPatch(ir, po, PAT_LBL(), lbl, 1);
@@ -1431,7 +1444,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             }
         } else if (op == OP_LABEL()) {
             if (prevOp == OP_JMP() || prevOp == OP_RET()) {
-                const lv = lblVsp[a & 2047];
+                const lv = a64GetLblVsp(ir, lblVsp, a);
                 ir[ST_VSP()] = lv;
                 for (let j: i64 = 0; j < lv; j = j + 1) {
                     ir[VS_BASE(ir) + j * 2] = VK_STK();
@@ -1443,7 +1456,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
         } else if (op == OP_JMP()) {
             vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-            lblVsp[a & 2047] = ir[ST_VSP()];
+            a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()]);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
             addPatch(ir, po, PAT_LBL(), a, 0);
         } else if (op == OP_JZ()) {
@@ -1451,7 +1464,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const rn = vsMatAny(ir, mem, sp - 1, 0);
             ir[ST_VSP()] = sp - 1;
             vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-            lblVsp[a & 2047] = ir[ST_VSP()];
+            a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()]);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000000 | rn);   // cbz rn, lbl
             addPatch(ir, po, PAT_LBL(), a, 1);
         } else if (op == OP_CALL()) {
@@ -1581,8 +1594,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
-        } else if (op >= OP_MEMZERO() && op < OP_PROD_EXT()) {
-            if (op == OP_TRY_UNWRAP()) { lblVsp[a & 2047] = ir[ST_VSP()] - 1; }
+        } else if ((op >= OP_MEMZERO() && op < OP_PROD_EXT()) || op == OP_F64_CMP()) {
+            if (op == OP_TRY_UNWRAP()) { a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()] - 1); }
             a64EmitExtOp(ir, mem, i, 0);
         } else if (op == OP_FS_READ()) {
             const sp = ir[ST_VSP()];
@@ -1924,13 +1937,21 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             if (ext == 1) { a64PatchAdrpPair(mem, coff, textVA + coff, textVA + codeLen + targ, 0); }
             else { a64PatchAdr(mem, coff, codeLen + targ); }
         } else if (kind == PAT_LBL()) {
-            if (ext == 1) { a64PatchB19(mem, coff, ir[LBL_BASE(ir) + targ]); }
-            else { a64PatchB26(mem, coff, ir[LBL_BASE(ir) + targ]); }
+            const destL = ir[LBL_BASE(ir) + targ];
+            if (ext == 1) {
+                const d19 = (destL - coff) >> 2;
+                if (d19 < -262144 || d19 > 262143) { compilerLimit(ir, "ARM64 conditional branch range"); }
+                a64PatchB19(mem, coff, destL);
+            } else { a64PatchB26(mem, coff, destL); }
         } else if (kind == PAT_FN()) {
             a64PatchB26(mem, coff, ir[FN_BASE(ir) + targ * 6 + 5]);
         } else if (kind == PAT_HELPER()) {
-            if (ext == 1) { a64PatchB19(mem, coff, getHelperOff(ir, targ)); }
-            else { a64PatchB26(mem, coff, getHelperOff(ir, targ)); }
+            const destH = getHelperOff(ir, targ);
+            if (ext == 1) {
+                const d19h = (destH - coff) >> 2;
+                if (d19h < -262144 || d19h > 262143) { compilerLimit(ir, "ARM64 helper branch range"); }
+                a64PatchB19(mem, coff, destH);
+            } else { a64PatchB26(mem, coff, destH); }
         } else if (kind == PAT_IAT()) {
             a64PatchAdrpPair(mem, coff, textVA + coff, idataVA + targ * 8, 1);
         } else if (kind == PAT_BSS()) {

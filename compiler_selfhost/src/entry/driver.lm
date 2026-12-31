@@ -192,7 +192,13 @@ function enqueuePath(qBuf: u8[], qMeta: i64[], normBuf: u8[]) {
         if (kl == normLen && bufEq0(qBuf, normBuf, ko, kl)) { return; }
     }
     const qPos = qMeta[128];
-    if (qTail >= 128 || qPos + normLen + 1 >= 8192) { return; }
+    if (qTail >= 128 || qPos + normLen + 1 >= 8192) {
+        if (qMeta[135] == 0) {
+            println("error[E0501]: self-hosted compiler limit exceeded: imported modules (>128 files or >8 KB paths)");
+            qMeta[135] = 1;
+        }
+        return;
+    }
     for (let k: i64 = 0; k < normLen; k = k + 1) {
         qBuf[qPos + k] = normBuf[k];
     }
@@ -354,6 +360,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
         qMeta[132] = curOff;
         qMeta[133] = curLen;
         scanRelativeImports(mem, qBuf, qMeta);
+        if (qMeta[135] != 0) { return -1; }
         totalSrc = nextSrc;
         qHead = qHead + 1;
     }
@@ -387,8 +394,8 @@ function resetCompilerState(ir: i64[]) {
 }
 
 function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
-    const fileCnt = fileArgIdx[16];
-    const maxSrc = fileArgIdx[17];
+    const fileCnt = fileArgIdx[64];
+    const maxSrc = fileArgIdx[65];
     let totalSrc: i64 = 0;
     for (let f: i64 = 0; f < fileCnt; f = f + 1) {
         const fpath = os.argStr(fileArgIdx[f]);
@@ -414,13 +421,10 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
         println("error: missing input .lm file (and no src/main.lm found)");
         return -1;
     }
-    let totalSrc: i64 = 0;
+    let totalSrc: i64 = loadWithImports(mem, scratch, maxAndLarge, "src/main.lm");
+    if (totalSrc < 0) { return -1; }
     if (fs.exists("src/lib.lm")) {
-        totalSrc = appendFileToSrc(mem, scratch, maxSrc, "src/lib.lm");
-        if (totalSrc < 0) { return -1; }
-        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 24) | maxSrc, "src/main.lm");
-    } else {
-        totalSrc = loadWithImports(mem, scratch, maxAndLarge, "src/main.lm");
+        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 24) | maxSrc, "src/lib.lm");
     }
     if (totalSrc < 0) { return -1; }
     return (totalSrc << 8) | (tgt & 255);
@@ -557,7 +561,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     let tgtExplicit = false;
     let batchMode = false;
     let outPath = "";
-    let fileArgIdx: i64[20] = [0; 20];
+    let fileArgIdx: i64[68] = [0; 68];
     let fileCnt: i64 = 0;
     let i = argStart;
     while (i < argc) {
@@ -581,8 +585,8 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
-            if (fileCnt >= 16) {
-                println("error[E0501]: the self-hosted compiler supports at most 16 input files");
+            if (fileCnt >= 64) {
+                println("error[E0501]: the self-hosted compiler supports at most 64 input files");
                 os.exit(1);
             }
             fileArgIdx[fileCnt] = i;
@@ -610,8 +614,8 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         totalSrc = packed >> 8;
         tgt = packed & 255;
     } else {
-        fileArgIdx[16] = fileCnt;
-        fileArgIdx[17] = maxSrc;
+        fileArgIdx[64] = fileCnt;
+        fileArgIdx[65] = maxSrc;
         totalSrc = loadMultiFiles(mem, out, fileArgIdx);
         if (totalSrc < 0) { os.exit(1); }
     }
