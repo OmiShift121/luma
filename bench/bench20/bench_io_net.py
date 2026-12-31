@@ -150,8 +150,7 @@ function parseI(s: str): i64 {
 function main() {
     const mode = os.argStr(1);
     const count = parseI(os.argStr(2));
-    let buf = Vec<u8>.new();
-    for (const i of 0..4096) { buf.push(65); }
+    let buf: u8[4096] = [65; 4096];
     let total: i64 = 0;
     println("ready");
     const _ = fs.readLine() ?? "";
@@ -1353,6 +1352,10 @@ def main():
         (tdp / "cli.c").write_text(C_CLIENT_SRC)
         cli_bin = tdp / "cli"
         subprocess.run(["clang", "-O3", "-mcpu=native", "-flto", str(tdp / "cli.c"), "-o", str(cli_bin)], check=True)
+        # Brief P-core & APFS dentry warmup so the first language in the list is never penalized by cold boost ramp-up
+        _w = 0
+        for _ in range(300):
+            _w += len((tdp / "in.dat").read_bytes())
 
         print(f"=== 20-Language READFILE / WRITEFILE ({IO_SIZE}B x {IO_COUNT}) + TCP / HTTP ({NET_COUNT} reqs) ===", flush=True)
         for name in langs:

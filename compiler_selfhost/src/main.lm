@@ -153,17 +153,54 @@ function resetCompilerState(ir: i64[]) {
     ir[ST_MAIN_FN()] = -1;
 }
 
-function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
+function loadMultiFiles(mem: u8[], fileArgIdx: i64[], fileCnt: i64): i64 {
     let scratch: u8[65535] = [0; 65535];
+    let totalSrc: i64 = 0;
+    for (let f: i64 = 0; f < fileCnt; f = f + 1) {
+        const fpath = os.argStr(fileArgIdx[f]);
+        totalSrc = appendFileToSrc(fpath, mem, scratch, totalSrc);
+        if (totalSrc < 0) { return -1; }
+    }
+    return totalSrc;
+}
+
+function loadProjectFiles(mem: u8[], tgtIn: i64, modeAndExp: i64): i64 {
+    const mode = modeAndExp >> 8;
+    const tgtExplicit = (modeAndExp & 1) != 0;
+    let tgt = tgtIn;
+    let scratch: u8[65535] = [0; 65535];
+    let totalSrc: i64 = 0;
+    if (fs.exists("luma.toml") && !tgtExplicit && mode != 3) {
+        const tn = fs.readBytes("luma.toml", scratch) as i64;
+        if (tn > 0) {
+            const tt = parseTomlTarget(scratch, tn);
+            if (tt >= 0) { tgt = tt; }
+        }
+    }
+    if (fs.exists("src/lib.lm")) {
+        totalSrc = appendFileToSrc("src/lib.lm", mem, scratch, totalSrc);
+        if (totalSrc < 0) { return -1; }
+    }
+    if (!fs.exists("src/main.lm")) {
+        println("error: missing input .lm file (and no src/main.lm found)");
+        return -1;
+    }
+    totalSrc = appendFileToSrc("src/main.lm", mem, scratch, totalSrc);
+    if (totalSrc < 0) { return -1; }
+    return (totalSrc << 8) | (tgt & 255);
+}
+
+function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
     while (true) {
         const path = hostReadLine();
         if (path.len() == 0) { break; }
         resetCompilerState(ir);
-        const n = appendFileToSrc(path, mem, scratch, 0);
-        if (n < 0) {
+        const n = fs.readBytes(path, mem) as i64;
+        if (n < 0 || n >= SRC_MAX()) {
             println("ERR");
         } else {
-            ir[ST_SRC_LEN()] = n;
+            mem[n] = 10;
+            ir[ST_SRC_LEN()] = n + 1;
             ir[ST_TARGET()] = tgt;
             const errs = compileFrontend(ir, mem);
             if (errs == 0) { println("OK"); }
@@ -320,33 +357,33 @@ function main() {
         os.exit(0);
     }
 
-    let scratch: u8[65535] = [0; 65535];
     let totalSrc: i64 = 0;
-    if (fileCnt == 0) {
-        // Cargo-style project discovery via luma.toml / src/main.lm
-        if (fs.exists("luma.toml") && !tgtExplicit && mode != 3) {
-            const tn = fs.readBytes("luma.toml", scratch) as i64;
-            if (tn > 0) {
-                const tt = parseTomlTarget(scratch, tn);
-                if (tt >= 0) { tgt = tt; }
-            }
-        }
-        if (fs.exists("src/lib.lm")) {
-            totalSrc = appendFileToSrc("src/lib.lm", mem, scratch, totalSrc);
-            if (totalSrc < 0) { os.exit(1); }
-        }
-        if (!fs.exists("src/main.lm")) {
-            println("error: missing input .lm file (and no src/main.lm found)");
+    if (fileCnt == 1) {
+        // Fast path: single source file reads directly into mem[] (zero 64 KB scratch alloc or copy!)
+        const fpath = os.argStr(fileArgIdx[0]);
+        const nread = fs.readBytes(fpath, mem) as i64;
+        if (nread < 0) {
+            print("error: cannot read file '");
+            print(fpath);
+            println("'");
             os.exit(1);
         }
-        totalSrc = appendFileToSrc("src/main.lm", mem, scratch, totalSrc);
-        if (totalSrc < 0) { os.exit(1); }
-    } else {
-        for (let f: i64 = 0; f < fileCnt; f = f + 1) {
-            const fpath = os.argStr(fileArgIdx[f]);
-            totalSrc = appendFileToSrc(fpath, mem, scratch, totalSrc);
-            if (totalSrc < 0) { os.exit(1); }
+        if (nread + 2 >= SRC_MAX()) {
+            println("error: combined source exceeds 56 KB self-hosted buffer");
+            os.exit(1);
         }
+        mem[nread] = 10;
+        totalSrc = nread + 1;
+    } else if (fileCnt == 0) {
+        let expFlag: i64 = 0;
+        if (tgtExplicit) { expFlag = 1; }
+        const packed = loadProjectFiles(mem, tgt, (mode << 8) | expFlag);
+        if (packed < 0) { os.exit(1); }
+        totalSrc = packed >> 8;
+        tgt = packed & 255;
+    } else {
+        totalSrc = loadMultiFiles(mem, fileArgIdx, fileCnt);
+        if (totalSrc < 0) { os.exit(1); }
     }
 
     if (mode == 3) {

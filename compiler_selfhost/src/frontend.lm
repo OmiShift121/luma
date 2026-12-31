@@ -1325,21 +1325,47 @@ function parseStmt(ir: i64[], mem: u8[]) {
 
     if (k == TK_WHILE()) {
         adv(ir);
-        const lTop = newLabel(ir);
+        const lBody = newLabel(ir);
+        const lCond = newLabel(ir);
         const lEnd = newLabel(ir);
         const prevBrk = ir[ST_BRK_LBL()];
         const prevCnt = ir[ST_CNT_LBL()];
         ir[ST_BRK_LBL()] = lEnd;
-        ir[ST_CNT_LBL()] = lTop;
+        ir[ST_CNT_LBL()] = lCond;
         ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] + 1;
-        emitIR(ir, OP_LABEL(), lTop, 0);
         if (peekK(ir) == TK_LPAREN()) { adv(ir); }
+        const lblPos = ir[ST_IR_CNT()];
+        emitIR(ir, OP_LABEL(), lCond, 0);
+        const condStart = ir[ST_IR_CNT()];
         parseExpr(ir, mem);
+        const condCnt = ir[ST_IR_CNT()] - condStart;
         if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-        emitIR(ir, OP_JZ(), lEnd, 0);
-        parseBlock(ir, mem);
-        emitIR(ir, OP_JMP(), lTop, 0);
-        emitIR(ir, OP_LABEL(), lEnd, 0);
+        let condBuf: i64[96] = [0; 96];
+        if (condCnt <= 32) {
+            for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
+                const cp0 = IR_BASE() + (condStart + ci) * 3;
+                condBuf[ci * 3 + 0] = ir[cp0 + 0];
+                condBuf[ci * 3 + 1] = ir[cp0 + 1];
+                condBuf[ci * 3 + 2] = ir[cp0 + 2];
+            }
+            ir[ST_IR_CNT()] = lblPos;
+            emitIR(ir, OP_JMP(), lCond, 0);
+            emitIR(ir, OP_LABEL(), lBody, 0);
+            parseBlock(ir, mem);
+            emitIR(ir, OP_LABEL(), lCond, 0);
+            for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
+                emitIR(ir, condBuf[ci * 3 + 0], condBuf[ci * 3 + 1], condBuf[ci * 3 + 2]);
+            }
+            emitIR(ir, OP_NOT(), 0, 0);
+            emitIR(ir, OP_JZ(), lBody, 0);
+            emitIR(ir, OP_LABEL(), lEnd, 0);
+        } else {
+            // Fallback for huge condition (>32 IR ops): lCond is already emitted before cond
+            emitIR(ir, OP_JZ(), lEnd, 0);
+            parseBlock(ir, mem);
+            emitIR(ir, OP_JMP(), lCond, 0);
+            emitIR(ir, OP_LABEL(), lEnd, 0);
+        }
         ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;
         ir[ST_BRK_LBL()] = prevBrk;
         ir[ST_CNT_LBL()] = prevCnt;
@@ -1458,23 +1484,39 @@ function parseStmt(ir: i64[], mem: u8[]) {
             const sid = addSymFull(ir, vp, vl, (TY_INT() << 5) | isMut, vln);
             emitIR(ir, OP_STORE(), ir[SYM_BASE() + sid * 8 + 4], 0);
             if (peekK(ir) == TK_SEMI()) { adv(ir); }
-            const lTop = newLabel(ir);
+            const lBody = newLabel(ir);
             const lStep = newLabel(ir);
+            const lCond = newLabel(ir);
             const lEnd = newLabel(ir);
-            emitIR(ir, OP_LABEL(), lTop, 0);
+            // Buffer cond IR and step IR so we emit bottom-tested loop: JMP lCond; lBody: body; lStep: step; lCond: cond -> JNZ lBody; lEnd:
+            // Uses only existing opcodes (OP_NOT + OP_JZ) -> 100% compatible with all 12 targets, and 1 single branch/iter on ARM64!
+            const condStart = ir[ST_IR_CNT()];
+            let hasCond = false;
             if (peekK(ir) != TK_SEMI()) {
+                hasCond = true;
                 parseExpr(ir, mem);
-                emitIR(ir, OP_JZ(), lEnd, 0);
+            }
+            const condCnt = ir[ST_IR_CNT()] - condStart;
+            let condBuf: i64[96] = [0; 96];
+            let condBuffered = false;
+            if (hasCond && condCnt <= 32) {
+                for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
+                    const cp0 = IR_BASE() + (condStart + ci) * 3;
+                    condBuf[ci * 3 + 0] = ir[cp0 + 0];
+                    condBuf[ci * 3 + 1] = ir[cp0 + 1];
+                    condBuf[ci * 3 + 2] = ir[cp0 + 2];
+                }
+                ir[ST_IR_CNT()] = condStart;
+                condBuffered = true;
             }
             if (peekK(ir) == TK_SEMI()) { adv(ir); }
-            // Buffer step IR so we emit it AFTER body -> 1 taken branch/iter instead of 3!
             const stepStart = ir[ST_IR_CNT()];
             if (peekK(ir) != TK_RPAREN()) {
                 parseStmt(ir, mem);
             }
             const stepCnt = ir[ST_IR_CNT()] - stepStart;
             let stepBuf: i64[192] = [0; 192];
-            let buffered = false;
+            let stepBuffered = false;
             if (stepCnt <= 64) {
                 for (let si: i64 = 0; si < stepCnt; si = si + 1) {
                     const sp0 = IR_BASE() + (stepStart + si) * 3;
@@ -1483,7 +1525,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
                     stepBuf[si * 3 + 2] = ir[sp0 + 2];
                 }
                 ir[ST_IR_CNT()] = stepStart;
-                buffered = true;
+                stepBuffered = true;
             }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
             const prevBrk = ir[ST_BRK_LBL()];
@@ -1491,21 +1533,40 @@ function parseStmt(ir: i64[], mem: u8[]) {
             ir[ST_BRK_LBL()] = lEnd;
             ir[ST_CNT_LBL()] = lStep;
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] + 1;
-            if (buffered) {
+            if (condBuffered && stepBuffered) {
+                emitIR(ir, OP_JMP(), lCond, 0);
+                emitIR(ir, OP_LABEL(), lBody, 0);
                 parseBlock(ir, mem);
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 for (let si: i64 = 0; si < stepCnt; si = si + 1) {
                     emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
                 }
-                emitIR(ir, OP_JMP(), lTop, 0);
+                emitIR(ir, OP_LABEL(), lCond, 0);
+                for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
+                    emitIR(ir, condBuf[ci * 3 + 0], condBuf[ci * 3 + 1], condBuf[ci * 3 + 2]);
+                }
+                emitIR(ir, OP_NOT(), 0, 0);
+                emitIR(ir, OP_JZ(), lBody, 0);
                 emitIR(ir, OP_LABEL(), lEnd, 0);
             } else {
-                const lBody = newLabel(ir);
-                // Fallback if step was huge (>64 IR ops)
-                emitIR(ir, OP_JMP(), lTop, 0);
-                emitIR(ir, OP_LABEL(), lBody, 0);
+                // Fallback for infinite for(;;) or huge cond/step
+                emitIR(ir, OP_LABEL(), lCond, 0);
+                if (hasCond && !condBuffered) {
+                    emitIR(ir, OP_JZ(), lEnd, 0);
+                } else if (condBuffered) {
+                    for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
+                        emitIR(ir, condBuf[ci * 3 + 0], condBuf[ci * 3 + 1], condBuf[ci * 3 + 2]);
+                    }
+                    emitIR(ir, OP_JZ(), lEnd, 0);
+                }
                 parseBlock(ir, mem);
-                emitIR(ir, OP_JMP(), lStep, 0);
+                emitIR(ir, OP_LABEL(), lStep, 0);
+                if (stepBuffered) {
+                    for (let si: i64 = 0; si < stepCnt; si = si + 1) {
+                        emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
+                    }
+                }
+                emitIR(ir, OP_JMP(), lCond, 0);
                 emitIR(ir, OP_LABEL(), lEnd, 0);
             }
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;

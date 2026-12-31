@@ -333,8 +333,16 @@ a64_emit_syscall:
     pop rbx
     ret
 .Laes_mac:
-    # macOS ARM64: movz x16, #macos_num; svc #0x80
+    # macOS ARM64: upgrade hot I/O & net syscalls to XNU *_nocancel fast-path (skips pthread cancel lock!)
     mov ebx, esi
+    cmp ebx, 3;   jne 10f; mov ebx, 396; jmp 19f   # SYS_read      -> SYS_read_nocancel
+10: cmp ebx, 4;   jne 11f; mov ebx, 397; jmp 19f   # SYS_write     -> SYS_write_nocancel
+11: cmp ebx, 5;   jne 12f; mov ebx, 398; jmp 19f   # SYS_open      -> SYS_open_nocancel
+12: cmp ebx, 6;   jne 13f; mov ebx, 399; jmp 19f   # SYS_close     -> SYS_close_nocancel
+13: cmp ebx, 29;  jne 14f; mov ebx, 403; jmp 19f   # SYS_recvfrom  -> SYS_recvfrom_nocancel
+14: cmp ebx, 30;  jne 15f; mov ebx, 404; jmp 19f   # SYS_accept    -> SYS_accept_nocancel
+15: cmp ebx, 133; jne 19f; mov ebx, 413            # SYS_sendto    -> SYS_sendto_nocancel
+19: # movz x16, #macos_num; svc #0x80
     shl ebx, 5
     or ebx, 0xD2800010
     mov edi, ebx
@@ -4930,6 +4938,81 @@ a64_emit_arr_init:
     mov edi, ebx
     mov esi, 3
     call a64_lea_var                        # x3 = dst ptr
+    mov eax, r13d
+    shr eax, 16                             # eax = count N
+    lea rcx, [rip + g_ty_size]
+    movzx edx, byte ptr [rcx + r14]         # edx = elem_size (1, 2, 4, 8)
+    imul rcx, rax, 1
+    imul rcx, rdx                           # rcx = total_bytes = N * elem_size
+    cmp rcx, 64
+    jb .Laai_rep_scalar
+    cmp edx, 1; je .Laai_rep_v1
+    cmp edx, 4; je .Laai_rep_v4
+    cmp edx, 8; je .Laai_rep_v8
+    jmp .Laai_rep_scalar
+.Laai_rep_v1:
+    mov edi, 0x4E010C00; jmp .Laai_rep_vec  # dup v0.16b, w0
+.Laai_rep_v4:
+    mov edi, 0x4E040C00; jmp .Laai_rep_vec  # dup v0.4s, w0
+.Laai_rep_v8:
+    mov edi, 0x4E080C00                     # dup v0.2d, x0
+.Laai_rep_vec:
+    push rcx
+    push rdx
+    call a64_emit32                         # broadcast into v0
+    pop rdx
+    pop rcx
+    # 64-byte NEON loop: stp q0,q0,[x3],#32 x2 (64x faster for u8[65535], 8x for i64[65535]!)
+    push rcx
+    push rdx
+    mov rsi, rcx
+    shr rsi, 6                              # q64 = total_bytes / 64
+    mov edi, 2
+    call a64_mov_imm64                      # x2 = q64
+    mov r15, qword ptr [rip + g_code_len]
+    mov edi, 0xAC810060; call a64_emit32    # stp q0, q0, [x3], #32
+    mov edi, 0xAC810060; call a64_emit32    # stp q0, q0, [x3], #32
+    mov edi, 0xF1000442; call a64_emit32    # subs x2, x2, #1
+    mov edi, 1; call a64_emit_bcond_ph      # b.ne loop
+    mov edi, eax; mov esi, r15d; call a64_patch_b19
+    pop rdx
+    pop rcx
+    and rcx, 63                             # compile-time exact tail bytes (0..63)
+    test rcx, 32
+    jz 1f
+    push rcx; push rdx
+    mov edi, 0xAC810060; call a64_emit32    # stp q0, q0, [x3], #32
+    pop rdx; pop rcx
+1:  test rcx, 16
+    jz 2f
+    push rcx; push rdx
+    mov edi, 0x3C810460; call a64_emit32    # str q0, [x3], #16
+    pop rdx; pop rcx
+2:  test rcx, 8
+    jz 3f
+    push rcx; push rdx
+    mov edi, 0xFC008460; call a64_emit32    # str d0, [x3], #8
+    pop rdx; pop rcx
+3:  and rcx, 7
+    test rcx, rcx
+    jz .Laai_ret
+    # Remaining 1..7 bytes (only happens when elem_size == 1 or 4 and N not multiple of 8/2)
+    mov r15, rcx
+4:  push r15
+    push rdx
+    mov edi, r14d; call a64_store_x3
+    pop rdx
+    push rdx
+    mov edi, edx
+    shl edi, 10
+    or edi, 0x91000063                      # add x3, x3, #elem_size
+    call a64_emit32
+    pop rdx
+    pop r15
+    sub r15, rdx
+    jg 4b
+    jmp .Laai_ret
+.Laai_rep_scalar:
     mov edi, 2
     mov esi, r13d
     shr esi, 16                             # x2 = count N
@@ -7442,13 +7525,14 @@ a64_parse_mem_addr:
 
 .Lac_fs_read_bytes:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push path
+    mov rdi, r13; call a64_emit_expr        # x0 = path / fd
+    mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0 (preserved by .Lac_load_u8buf_x0_x1!)
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    call .Lac_push_u8buf
-    mov edi, 2; call a64_pop                # x2 = cap
-    mov edi, 1; call a64_pop                # x1 = ptr
-    xor edi, edi; call a64_pop              # x0 = path
+    call .Lac_load_u8buf_x0_x1              # x0 = ptr, x1 = cap (zero stack pushes/pops!)
+    mov edi, 0xAA0103E2; call a64_emit32    # mov x2, x1 (cap)
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ptr)
+    mov edi, 0xAA0303E0; call a64_emit32    # mov x0, x3 (path / fd)
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
     je .Lac_net_recv_bytes
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (read)
@@ -7463,7 +7547,7 @@ a64_parse_mem_addr:
     mov edi, 0xB4000069; call a64_emit32    # cbz x9, receive
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1 for invalid descriptors
     call a64_emit_b_ph; mov r14, rax
-    mov edi, 63; mov esi, 3; call a64_emit_syscall_checked    # Linux/macOS read(fd, buf, cap)
+    mov edi, 63; mov esi, 3; call a64_emit_syscall_checked    # Linux/macOS read_nocancel(fd, buf, cap)
     mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     jmp .Lae_ret
@@ -7473,21 +7557,39 @@ a64_parse_mem_addr:
 .Lac_fs_write_exec:
     mov r15d, 0755
 1:  mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r14; call .Lac_push_u8buf
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    call a64_emit_expr                      # x0 = req_len
+    movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
+    # Fast zero-stack path when req_len is a compile-time integer literal!
+    mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT
+    jne 2f
+    push qword ptr [rax + NODE_OFF_A]       # save const req_len
+    mov rdi, r13; call a64_emit_expr        # x0 = path / fd
+    mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
+    mov rdi, r14; call .Lac_load_u8buf_x0_x1 # x0 = ptr, x1 = cap
+    pop rsi
+    test rsi, rsi
+    jns 3f
+    xor esi, esi
+3:  mov edi, 2; call a64_mov_imm64          # x2 = max(0, req_len)
+    mov edi, 0xEB01005F; call a64_emit32    # cmp x2, x1
+    mov edi, 0x9A813042; call a64_emit32    # csel x2, x2, x1, lo
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ptr)
+    mov edi, 0xAA0303E0; call a64_emit32    # mov x0, x3 (path / fd)
+    jmp 4f
+2:  mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    mov rdi, rbx; call a64_emit_expr        # x0 = req_len
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 0x9A9FA000; call a64_emit32    # csel x0, x0, xzr, ge
-    mov edi, 2; call a64_pop                # x2 = cap
-    mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
-    mov edi, 0x9A823002; call a64_emit32    # csel x2, x0, x2, lo
-    mov edi, 1; call a64_pop                # x1 = ptr
+    mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (preserved by .Lac_load_u8buf_x0_x1!)
+    mov rdi, r14; call .Lac_load_u8buf_x0_x1 # x0 = ptr, x1 = cap
+    mov edi, 0xEB01005F; call a64_emit32    # cmp x2, x1
+    mov edi, 0x9A813042; call a64_emit32    # csel x2, x2, x1, lo
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ptr)
     xor edi, edi; call a64_pop              # x0 = path / fd
-    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_SEND_BYTES
+4:  cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_SEND_BYTES
     je .Lac_net_send_bytes
     mov edi, 3; mov esi, r15d; call a64_mov_imm64
     mov edi, HELPER_FS_RAW_IO; xor esi, esi; call a64_emit_bl_helper

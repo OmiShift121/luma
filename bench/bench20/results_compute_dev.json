@@ -463,17 +463,17 @@
   "Luma-Selfhost": {
     "name": "Luma-Selfhost",
     "compiled": true,
-    "build_ms": 2.13,
+    "build_ms": 2.65,
     "bin_bytes": 16673,
-    "startup_ms": 2.0,
-    "check_ms": 2.03,
-    "fix_cycle_ms": 3.65,
-    "batch_fix_cycle_ms": 0.162,
+    "startup_ms": 2.6,
+    "check_ms": 2.51,
+    "fix_cycle_ms": 4.88,
+    "batch_fix_cycle_ms": 0.172,
     "kernels": {
-      "nest": 2.2355,
-      "recursion": 2.4468,
-      "primes": 1.181,
-      "arithmetic": 2.6555
+      "nest": 1.4875,
+      "recursion": 0.0001,
+      "primes": 1.4665,
+      "arithmetic": 2.4465
     },
     "verified": true
   }
