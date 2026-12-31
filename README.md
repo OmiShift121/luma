@@ -28,9 +28,16 @@ projects. Starting with 0.11.0, new projects use
 [Edition 2027](docs/ai/parts/cli.md#project-editions).
 Existing projects can keep their 2026 manifests.
 
+## Built for people and AI
+
 The [lessons](docs/human/learn/) cover language basics and walk through
 a few projects. You can also explore a [health monitor](examples/healthcheck/),
 a [desktop chat client](examples/chat/) or a [small kernel](examples/mini_os/).
+
+If you use a coding assistant, share the [Luma guide](https://luma-lang.org/llms.txt)
+or the [full reference](https://luma-lang.org/llms-full.txt). Run
+`luma check total.lm` to check the example without executing it.
+[See how to read a compiler error](https://luma-lang.org/#clear).
 
 ## Build from source
 
@@ -87,5 +94,7 @@ the [MIT license](LICENSES/MIT.txt). You can use Luma to build and sell
 proprietary software. See [NOTICE](NOTICE) for existing MIT rights,
 exceptions and distribution requirements.
 
-See [authors](AUTHORS.md), [attribution and origin](ADDITIONAL_TERMS.md)
-and [use of the Luma name and logo](TRADEMARK.md).
+[NOTICE](NOTICE) and [AUTHORS.md](AUTHORS.md) list the 2026–2027 copyrights.
+[LICENSES/MIT.txt](LICENSES/MIT.txt) preserves the original 2026 notices.
+See [attribution and origin](ADDITIONAL_TERMS.md) and
+[use of the Luma name and logo](TRADEMARK.md).
