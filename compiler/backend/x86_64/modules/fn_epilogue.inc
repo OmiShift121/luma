@@ -674,9 +674,12 @@ cg_emit_fn:
     imul eax, dword ptr [rip + cg_str_mark_slots], 24
     add r9d, eax
 1:
-    # Emit stack frame only if spill_bytes (r9d) > 0
+    # Catch handlers also need a fixed base when all locals fit in registers.
     test r9d, r9d
+    jnz .Lcf_need_frame
+    cmp qword ptr [rip + cg_has_frame], 0
     jz .Lcf_no_frame
+.Lcf_need_frame:
     mov qword ptr [rip + cg_has_frame], 1
     # push rbp (55); mov rbp, rsp (48 89 E5)
     push r9

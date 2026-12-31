@@ -1,0 +1,63 @@
+struct Counter {
+    calls: i64;
+}
+
+function tick(mut c: Counter): i64 {
+    c.calls += 1;
+    return c.calls;
+}
+
+function pair(a: i64, b: i64): i64 {
+    return a + b;
+}
+
+function value(n: i64): Result<i64, i64> {
+    if (n == 0) { return ok(9); }
+    return err(n);
+}
+
+// A Result parameter can be unwrapped without any calls or local spills.
+function fromParam(r: Result<i64, i64>, n: i64): i64 {
+    try { return n + r?; }
+    catch (e) { return e; }
+}
+
+function main() {
+    const failed: Result<i64, i64> = err(7);
+    assert(fromParam(failed, 10) == 7);
+    // Keep a frame larger than ARM64's unshifted immediate across both catches.
+    let data: i64[1000] = [0; 1000];
+    let c = Counter { calls: 0 };
+    let total = 0;
+    for (const i of 0..50000) {
+        try {
+            try {
+                total += pair(tick(c), value(3)?);
+            } catch (inner) {
+                total += inner;
+                total += tick(c) + value(4)?;
+            }
+        } catch (outer) {
+            data[i % 1000] = outer;
+            total += data[i % 1000];
+        }
+    }
+    // The catch must leave both enclosing loops' string marks intact.
+    let lengths = 0;
+    for (const i of 10..13) {
+        const prefix = i.toString();
+        for (const j of 0..10) {
+            const text = j.toString();
+            try { lengths += text.len() + failed?; }
+            catch (_) { lengths += prefix.len() + text.len(); }
+        }
+    }
+    assert(lengths == 90);
+    try {
+        total += pair(tick(c), value(0)?);
+    } catch (_) {
+        panic("unexpected error");
+    }
+    println(c.calls);
+    println(total);
+}

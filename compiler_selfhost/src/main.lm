@@ -7,7 +7,7 @@ import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
     isTargetWin, MEM_SRC, SRC_MAX,
-    ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN
+    ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "./common.lm";
 import { compileFrontend } from "./frontend.lm";
 import { codegenX64, codegenX32, codegenMBR } from "./backend_x86.lm";
@@ -221,6 +221,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
     const tgt = modeAndTgt & 255;
     let out: u8[65535] = [0; 65535];
     emitBinaryFormat(ir, mem, out);
+    if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     const outLen = ir[ST_OUT_LEN()];
 
     if (mode == 3) {
@@ -231,7 +232,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
             runCmd = ".luma_tmp_run.exe";
         }
         const rw = fs.writeExec(tmpBin, out, outLen);
-        if (rw < 0) {
+        if (rw != outLen) {
             println("error: failed to write temporary executable");
             os.exit(1);
         }
@@ -253,7 +254,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
     } else {
         wrote = fs.writeExec(outPath, out, outLen);
     }
-    if (wrote < 0) {
+    if (wrote != outLen) {
         print("error: failed to write output '");
         print(outPath);
         println("'");
@@ -350,10 +351,12 @@ function main() {
         } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
-            if (fileCnt < 16) {
-                fileArgIdx[fileCnt] = i;
-                fileCnt = fileCnt + 1;
+            if (fileCnt >= fileArgIdx.len()) {
+                println("error[E0501]: the self-hosted compiler supports at most 16 input files");
+                os.exit(1);
             }
+            fileArgIdx[fileCnt] = i;
+            fileCnt = fileCnt + 1;
         }
         i = i + 1;
     }
@@ -434,5 +437,6 @@ function main() {
         codegenMBR(ir, mem);
     }
 
+    if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     emitAndWriteBinary(ir, mem, (mode << 8) | tgt, outPath);
 }

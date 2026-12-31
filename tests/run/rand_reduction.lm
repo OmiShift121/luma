@@ -1,0 +1,46 @@
+import * as rand from "rand";
+
+function empty(start: u64, end: u64) {
+    let i = start;
+    let acc: u64 = 17;
+    while (i < end) {
+        acc = acc ^ rand.u64();
+        i = i + 1;
+    }
+    println(i);
+    println(acc);
+}
+
+function main() {
+    rand.seed(1);
+    const first = rand.i64();
+    assert(first < 0);
+    rand.seed(1);
+    empty(u64.MAX, 3);
+    // The first draw makes the loop bound negative. It must be read again.
+    let limit = 3;
+    let i = 0;
+    while (i < limit) {
+        limit = limit ^ rand.i64();
+        i = i + 1;
+    }
+    println(i);
+    println(limit == (3 ^ first));
+
+    // An invariant bound can still use the unrolled reduction, including its tail.
+    rand.seed(42);
+    let n = 0;
+    let sum: u64 = 7;
+    while (n < 23) {
+        sum = sum ^ rand.u64();
+        n = n + 1;
+    }
+    const next = rand.u64();
+    rand.seed(42);
+    let expected: u64 = 7;
+    for (const j of 0..23) {
+        expected = expected ^ rand.u64();
+    }
+    println(n);
+    println(sum == expected && next == rand.u64());
+}

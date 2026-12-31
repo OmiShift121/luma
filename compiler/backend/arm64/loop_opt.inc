@@ -2139,6 +2139,10 @@ a64_try_rand_while:
     cmp dword ptr [r13 + NODE_OFF_KIND], NODE_ASSIGN; jne .Larw_no
     mov ebx, dword ptr [r13 + NODE_OFF_SYM] # acc_var
     cmp ebx, dword ptr [rsp + 0]; je .Larw_no
+    # A reduction that changes its own bound has no fixed trip count.
+    cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Larw_bound_ok
+    cmp ebx, dword ptr [r10 + NODE_OFF_SYM]; je .Larw_no
+.Larw_bound_ok:
     mov dword ptr [rsp + 4], ebx
     mov rax, qword ptr [r13 + NODE_OFF_A]; cmp rax, -1; je .Larw_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -2147,6 +2151,8 @@ a64_try_rand_while:
     mov dword ptr [rsp + 8], 0
     cmp ecx, TOK_CARET; je 3f
     cmp ecx, TOK_PLUS; jne .Larw_no
+    # The batched helper wraps and cannot report intermediate overflows.
+    cmp qword ptr [rip + g_no_ovf_checks], 0; je .Larw_no
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_U64; jne .Larw_no
     mov dword ptr [rsp + 8], 1
 3:  mov r10, qword ptr [rax + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
@@ -2177,7 +2183,12 @@ a64_try_rand_while:
     mov rdi, qword ptr [rsp + 16]; call a64_emit_expr # x0 = limit
     mov edi, dword ptr [rsp + 0]; mov esi, 12; call a64_load_var # x12 = i
     mov edi, 0xEB0C0001; call a64_emit32    # subs x1, x0, x12 (rem = limit - i)
-    mov edi, 13; call a64_emit_bcond_ph; push rax # [0] b.le done
+    mov edi, 13                              # b.le done (signed)
+    cmp dword ptr [r15 + NODE_OFF_AUX], TY_U64
+    jne .Larw_emit_skip
+    mov edi, 9                               # b.ls done (unsigned)
+.Larw_emit_skip:
+    call a64_emit_bcond_ph; push rax
     # Store i = limit immediately (after loop completes, i == limit!)
     mov edi, dword ptr [rsp + 8]; xor esi, esi; call a64_store_var # i = x0
     # Load acc into x2, op = 22 (xor) or 23 (add) into x0, call HELPER_STDLIB_EXT
