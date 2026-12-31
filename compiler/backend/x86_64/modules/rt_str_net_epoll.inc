@@ -1,0 +1,567 @@
+# compiler/backend/x86_64/modules/rt_str_net_epoll.inc — Runtime: str arena, epoll, SSE2 hdr & UDP
+# --- Pure-ASM String Equality & POSIX Network Runtime Helpers (Linux x86_64 & macOS x86_64) ---
+.Lrt_str_eq_start:
+1:  mov al, byte ptr [rdi]
+    mov dl, byte ptr [rsi]
+    cmp al, dl
+    jne 2f
+    test al, al
+    jz 3f
+    inc rdi
+    inc rsi
+    jmp 1b
+2:  xor eax, eax
+    ret
+3:  mov eax, 1
+    ret
+.Lrt_str_eq_end:
+
+# __rt_str_alloc(rdi=size) -> rax. Immutable strings can escape through
+# containers, returns and slices. Never relocate or recycle live storage.
+# +0 lock, +8 cursor, +16 remaining, +24 Linux refill count.
+# The first slab uses demand-zero BSS.
+.Lrt_str_alloc_start:
+    add rdi, 15
+    jo .Lsa_bad
+    and rdi, -16
+    jle .Lsa_bad
+.Lsa_bss:
+    lea r8, [rip + 0]
+.Lsa_lock:
+    lock bts dword ptr [r8], 0
+    jnc .Lsa_have
+    pause
+    jmp .Lsa_lock
+.Lsa_have:
+    mov rax, qword ptr [r8 + 8]
+    test rax, rax
+    jnz .Lsa_space
+    lea rax, [r8 + 64]
+    mov qword ptr [r8 + 16], 0x50000 - 64
+.Lsa_space:
+    cmp rdi, qword ptr [r8 + 16]
+    jbe .Lsa_claim
+    # Use a fresh byte vector for the next slab. Preserve the helper's
+    # narrower clobber set even on the OS allocation path.
+    push rdi
+    push r8
+    push rsi
+    push rdx
+    push rcx
+    push r9
+    push r10
+    push r11
+    push 0                                  # cap
+    push 0                                  # len
+    push 0                                  # data
+    mov esi, 65536 - 16
+    cmp rsi, rdi
+    cmovb rsi, rdi
+    add rsi, 16                              # link to previous slab, keep 16-byte alignment
+    jo .Lsa_bad
+    mov rdi, rsp
+    mov edx, 1
+    .byte 0xE8; .long 0
+.Lsa_grow:
+    pop rax
+    add rsp, 8
+    pop rdi                                 # actual capacity
+    pop r11
+    pop r10
+    pop r9
+    pop rcx
+    pop rdx
+    pop rsi
+    pop r8
+    sub rdi, 16
+    mov qword ptr [r8 + 16], rdi
+    inc qword ptr [r8 + 24]                 # live overflow slab count
+    mov rdi, qword ptr [r8 + 32]
+    mov qword ptr [rax], rdi
+    mov qword ptr [r8 + 32], rax
+    add rax, 16
+    pop rdi
+.Lsa_claim:
+    sub qword ptr [r8 + 16], rdi
+    add rdi, rax
+    mov qword ptr [r8 + 8], rdi
+    mov dword ptr [r8], 0
+    ret
+.Lsa_bad:
+    ud2
+.Lrt_str_alloc_end:
+
+# __rt_str_scope(rdi=&mark_24b, esi=op: 0=mark, 1=rewind) — preserves ALL registers!
+.Lrt_str_scope_start:
+    push rax
+    push rcx
+    push r8
+.Lss_bss:
+    lea r8, [rip + 0]
+1:  lock bts dword ptr [r8], 0
+    jnc 2f
+    pause
+    jmp 1b
+2:  mov rax, qword ptr [r8 + 8]
+    test rax, rax
+    jnz 3f
+    lea rax, [r8 + 64]
+    mov qword ptr [r8 + 8], rax
+    mov qword ptr [r8 + 16], 0x50000 - 64
+3:  test esi, esi
+    jnz 4f
+    mov qword ptr [rdi], rax
+    mov rcx, qword ptr [r8 + 16]
+    mov qword ptr [rdi + 8], rcx
+    mov rcx, qword ptr [r8 + 32]
+    mov qword ptr [rdi + 16], rcx
+    jmp 6f
+4:  mov rcx, qword ptr [r8 + 32]
+    cmp rcx, qword ptr [rdi + 16]
+    je 5f
+    # Unlink before releasing the slab. The mark can point into the
+    # original BSS arena or an older slab containing live outer strings.
+    mov rax, qword ptr [rcx]
+    mov qword ptr [r8 + 32], rax
+    dec qword ptr [r8 + 24]
+    sub rsp, 16
+    movdqu xmmword ptr [rsp], xmm0          # preserve f64 return across VirtualFree
+    push rdi
+    push rsi
+    push rdx
+    push r9
+    push r10
+    push r11
+    push r8
+    push 0
+    push 0
+    push rcx                                # temporary Vec { data, len, cap }
+    mov rdi, rsp
+    .byte 0xE8; .long 0
+.Lss_free:
+    add rsp, 24
+    pop r8
+    pop r11
+    pop r10
+    pop r9
+    pop rdx
+    pop rsi
+    pop rdi
+    movdqu xmm0, xmmword ptr [rsp]
+    add rsp, 16
+    jmp 4b
+5:  mov rax, qword ptr [rdi]
+    mov qword ptr [r8 + 8], rax
+    mov rcx, qword ptr [rdi + 8]
+    mov qword ptr [r8 + 16], rcx
+6:  mov dword ptr [r8], 0
+    pop r8
+    pop rcx
+    pop rax
+    ret
+.Lrt_str_scope_end:
+
+# --- Linux x86_64 Non-Blocking & Epoll Networking Helper ---
+# HELPER_NET_EPOLL(edi=op, rsi=a1, rdx=a2, rcx=a3, r8=a4) -> rax
+# op: 0=setNonBlocking(fd), 1=epollCreate(), 2=epollAdd(ep,fd,ev),
+#     3=epollMod(ep,fd,ev), 4=epollDel(ep,fd), 5=epollWait(ep,ptr,len,timeout)
+.Lrt_net_epoll_start:
+    cmp edi, 0; je .Lne_snb
+    cmp edi, 1; je .Lne_create
+    cmp edi, 2; je .Lne_add
+    cmp edi, 3; je .Lne_mod
+    cmp edi, 4; je .Lne_del
+    cmp edi, 5; je .Lne_wait
+    mov rax, -1
+    ret
+.Lne_snb:
+    push rbx
+    mov rbx, rsi                            # fd
+    mov rdi, rbx; mov esi, 3; xor edx, edx; mov eax, 72; syscall # fcntl(F_GETFL)
+    test rax, rax; js 1f
+    or rax, 0x800                           # O_NONBLOCK
+    mov rdi, rbx; mov esi, 4; mov rdx, rax; mov eax, 72; syscall # fcntl(F_SETFL)
+1:  pop rbx
+    ret
+.Lne_create:
+    mov edi, 0x80000                        # EPOLL_CLOEXEC
+    mov eax, 291                            # SYS_epoll_create1
+    syscall
+    ret
+.Lne_add:
+    mov r9d, 1                              # EPOLL_CTL_ADD
+    jmp .Lne_ctl
+.Lne_mod:
+    mov r9d, 3                              # EPOLL_CTL_MOD
+.Lne_ctl:
+    sub rsp, 16                             # Linux x86_64 packed epoll_event: [0..3]=u32 events, [4..11]=u64 data
+    test ecx, ecx
+    jnz 2f
+    mov ecx, 1                              # default EPOLLIN
+2:  mov dword ptr [rsp], ecx
+    mov qword ptr [rsp + 4], rdx            # data.u64 = fd
+    mov rdi, rsi                            # epfd
+    mov esi, r9d                            # op
+    # rdx already = fd
+    mov r10, rsp                            # &ev
+    mov eax, 233                            # SYS_epoll_ctl
+    syscall
+    add rsp, 16
+    ret
+.Lne_del:
+    mov rdi, rsi                            # epfd
+    mov esi, 2                              # EPOLL_CTL_DEL
+    xor r10d, r10d
+    mov eax, 233                            # SYS_epoll_ctl
+    syscall
+    ret
+.Lne_wait:
+    # rsi=epfd, rdx=out_fds_ptr, rcx=out_len, r8=timeout_ms
+    push rbx
+    push r12
+    push r13
+    sub rsp, 3088                           # 256 * 12 = 3072 bytes + align
+    mov r12, rdx                            # out_fds_ptr
+    cmp rcx, 0; jle .Lne_w_zero
+    cmp rcx, 256; jbe 3f
+    mov ecx, 256
+3:  mov rbx, rcx                            # maxevents
+    mov r13, r8                             # timeout_ms
+4:  mov rdi, rsi                            # epfd (keep rsi across EINTR retry)
+    push rsi
+    mov rsi, rsp; add rsi, 8                # &events[0]
+    mov rdx, rbx                            # maxevents
+    mov r10, r13                            # timeout_ms
+    mov eax, 232                            # SYS_epoll_wait
+    syscall
+    pop rsi
+    cmp rax, -4; je 4b                      # retry EINTR
+    test rax, rax; jle .Lne_w_ret
+    xor ecx, ecx
+5:  cmp rcx, rax; jae .Lne_w_ret
+    imul r9, rcx, 12
+    mov r10, qword ptr [rsp + r9 + 4]       # packed epoll_event.data.u64
+    mov qword ptr [r12 + rcx * 8], r10
+    inc rcx
+    jmp 5b
+.Lne_w_zero:
+    xor eax, eax
+.Lne_w_ret:
+    add rsp, 3088
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lrt_net_epoll_end:
+
+# --- x86_64 Safe Fast Byte Copy ---
+# HELPER_NET_COPY_BYTES(rdi=dst_ptr, rsi=dst_cap, rdx=dstOff, rcx=src_ptr, r8=src_cap, r9=len) -> rax=dstOff+copied
+.Lrt_net_copy_start:
+    mov rax, rdx
+    test rdx, rdx; js 9f
+    cmp rdx, rsi; jge 9f
+    test r9, r9; jle 9f
+    sub rsi, rdx                            # avail = dst_cap - dstOff
+    cmp r9, rsi; cmova r9, rsi
+    cmp r9, r8; cmova r9, r8
+    add rax, r9                             # ret_val = dstOff + len
+    add rdi, rdx                            # dst += dstOff
+    mov rsi, rcx                            # src
+    mov rcx, r9                             # count
+    cld
+    rep movsb
+9:  ret
+.Lrt_net_copy_end:
+
+# --- x86_64 SSE2 16-Byte SIMD "\r\n\r\n" Scanner ---
+# HELPER_NET_FIND_HDR(rdi=buf_ptr, rsi=buf_cap, rdx=start, rcx=limit) -> rax=end_idx or 0
+.Lrt_net_fhdr_start:
+    xor r8d, r8d
+    test rdx, rdx; cmovs rdx, r8
+    cmp rcx, rsi; cmova rcx, rsi
+    mov r9, rcx; sub r9, rdx
+    cmp r9, 4; jl .Lfh_none
+    lea r8, [rdi + rcx]                     # end
+    lea r9, [rdi + rdx + 3]                 # p = buf + start + 3
+    mov eax, 0x0A0A0A0A
+    movd xmm2, eax
+    pshufd xmm2, xmm2, 0
+    mov r10d, 0x0A0D0A0D
+.Lfh_vec:
+    lea r11, [r9 + 16]
+    cmp r11, r8; ja .Lfh_sc
+    movdqu xmm0, xmmword ptr [r9]
+    pcmpeqb xmm0, xmm2
+    pmovmskb eax, xmm0
+    test eax, eax; jz .Lfh_n16
+.Lfh_hit:
+    bsf ecx, eax
+    cmp dword ptr [r9 + rcx - 3], r10d
+    je .Lfh_found_v
+    btr eax, ecx
+    test eax, eax                           # btr leaves ZF unchanged. Stop at an empty mask.
+    jnz .Lfh_hit
+.Lfh_n16:
+    add r9, 16
+    jmp .Lfh_vec
+.Lfh_sc:
+    cmp r9, r8; jae .Lfh_none
+    cmp byte ptr [r9], 10; jne .Lfh_sc_n
+    cmp dword ptr [r9 - 3], r10d; je .Lfh_found_s
+.Lfh_sc_n:
+    inc r9
+    jmp .Lfh_sc
+.Lfh_found_v:
+    lea rax, [r9 + rcx + 1]
+    sub rax, rdi
+    ret
+.Lfh_found_s:
+    lea rax, [r9 + 1]
+    sub rax, rdi
+    ret
+.Lfh_none:
+    xor eax, eax
+    ret
+.Lrt_net_fhdr_end:
+
+# --- x86_64 Safe Fast Byte-Range Equality ---
+# HELPER_NET_EQ_BYTES(rdi=ptr, rsi=cap, rdx=offA, rcx=offB, r8=len) -> rax=1/0
+.Lrt_net_eqb_start:
+    xor eax, eax
+    test r8, r8; js 9f
+    jz 8f
+    test rdx, rdx; js 9f
+    test rcx, rcx; js 9f
+    lea r9, [rdx + r8]; cmp r9, rsi; ja 9f
+    lea r9, [rcx + r8]; cmp r9, rsi; ja 9f
+    lea rsi, [rdi + rcx]
+    add rdi, rdx
+    mov rcx, r8
+    cld
+    repe cmpsb
+    jne 9f
+8:  mov eax, 1
+9:  ret
+.Lrt_net_eqb_end:
+
+# Inline call-site clampers for x86_64 udpRecvBatch / udpSendBatch -> (rdi=fd|flag, rsi=bufs, rdx=peers, rcx=lens, r8=cnt, r9=stride)
+.Lx64_urb_pre:
+    mov r9, rax                             # r9 = stride
+    pop r8                                  # r8 = lens_cap
+    pop rcx                                 # rcx = lens_ptr
+    pop r10                                 # r10 = peers_cap
+    pop rdx                                 # rdx = peers_ptr
+    pop rax                                 # rax = bufs_cap
+    pop rsi                                 # rsi = bufs_ptr
+    pop rdi                                 # rdi = fd
+    test r9, r9
+    jle 1f
+    push rdx
+    xor edx, edx
+    div r9                                  # rax = bufs_cap / stride
+    pop rdx
+    cmp r8, rax
+    cmova r8, rax
+    shr r10, 4
+    cmp r8, r10
+    cmova r8, r10
+    mov eax, 32
+    cmp r8, rax
+    cmova r8, rax
+    jmp 2f
+1:  xor r8d, r8d
+2:
+.Lx64_urb_pre_end:
+
+.Lx64_usb_pre:
+    mov r9, rax                             # r9 = stride
+    pop r11                                 # r11 = req_count
+    pop r8                                  # r8 = lens_cap
+    pop rcx                                 # rcx = lens_ptr
+    pop r10                                 # r10 = peers_cap
+    pop rdx                                 # rdx = peers_ptr
+    pop rax                                 # rax = bufs_cap
+    pop rsi                                 # rsi = bufs_ptr
+    pop rdi                                 # rdi = fd
+    test r9, r9
+    jle 1f
+    test r11, r11
+    jle 1f
+    cmp r8, r11
+    cmova r8, r11
+    push rdx
+    xor edx, edx
+    div r9
+    pop rdx
+    cmp r8, rax
+    cmova r8, rax
+    shr r10, 4
+    cmp r8, r10
+    cmova r8, r10
+    mov eax, 32
+    cmp r8, rax
+    cmova r8, rax
+    mov rax, 0x100000000
+    or rdi, rax
+    jmp 2f
+1:  xor r8d, r8d
+2:
+.Lx64_usb_pre_end:
+
+# Linux x86_64 Batch UDP Helper: recvmmsg (299) / sendmmsg (307)
+.Lrt_net_ubatch_lin_start:
+    test r8, r8
+    jle 90f
+    mov eax, edi
+    test eax, eax
+    js 91f
+    push rbx; push rbp; push r12; push r13; push r14; push r15
+    sub rsp, 2568                           # 2048B mmsghdr[32] + 512B iovec[32] + align
+    mov r12, rdi                            # fd | (isSend << 32)
+    mov r13, rsi                            # bufs_ptr
+    mov r14, rdx                            # peers_ptr
+    mov r15, rcx                            # lens_ptr
+    mov rbx, r8                             # count
+    mov rbp, r9                             # stride
+    xor ecx, ecx                            # i = 0
+10: cmp rcx, rbx
+    jae 20f
+    mov rax, rcx; shl rax, 6; lea rdx, [rsp + rax]        # &msgs[i] (64B)
+    mov rax, rcx; shl rax, 4; lea r8, [rsp + 2048 + rax]  # &iovs[i]
+    lea r9, [r14 + rax]                                   # &peers[i*16]
+    mov rax, rcx; imul rax, rbp; add rax, r13             # &bufs[i*stride]
+    mov qword ptr [r8], rax
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 11f
+    mov qword ptr [r8 + 8], rbp
+    jmp 12f
+11: mov rax, qword ptr [r15 + rcx * 8]
+    test rax, rax
+    jns 111f
+    xor eax, eax
+111: cmp rax, rbp
+    cmova rax, rbp
+    mov qword ptr [r8 + 8], rax
+12: mov qword ptr [rdx], r9
+    mov qword ptr [rdx + 8], 16
+    mov qword ptr [rdx + 16], r8
+    mov qword ptr [rdx + 24], 1
+    mov qword ptr [rdx + 32], 0
+    mov qword ptr [rdx + 40], 0
+    mov qword ptr [rdx + 48], 0
+    mov qword ptr [rdx + 56], 0
+    inc rcx
+    jmp 10b
+20: mov edi, r12d
+    mov rsi, rsp
+    mov rdx, rbx
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 30f
+    mov r10d, 0x40                          # MSG_DONTWAIT
+    xor r8d, r8d                            # timeout = NULL
+    mov eax, 299                            # SYS_recvmmsg
+    syscall
+    test rax, rax
+    jle 40f
+    xor ecx, ecx
+21: cmp rcx, rax
+    jae 40f
+    mov rdx, rcx; shl rdx, 6
+    mov r8d, dword ptr [rsp + rdx + 56]
+    mov qword ptr [r15 + rcx * 8], r8
+    inc rcx
+    jmp 21b
+30: mov r10d, 0x4000                        # MSG_NOSIGNAL
+    mov eax, 307                            # SYS_sendmmsg
+    syscall
+40: add rsp, 2568
+    pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx
+    ret
+90: xor eax, eax
+    ret
+91: mov rax, -1
+    ret
+.Lrt_net_ubatch_lin_end:
+
+# macOS x86_64 Batch UDP Helper: recvmsg_x (0x20001E0) / sendmsg_x (0x20001E1)
+.Lrt_net_ubatch_mac_start:
+    test r8, r8
+    jle 90f
+    mov eax, edi
+    test eax, eax
+    js 91f
+    push rbx; push rbp; push r12; push r13; push r14; push r15
+    sub rsp, 2568
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    mov rbp, r9
+    xor ecx, ecx
+10: cmp rcx, rbx
+    jae 20f
+    imul rdx, rcx, 56; add rdx, rsp
+    mov rax, rcx; shl rax, 4; lea r8, [rsp + 2048 + rax]
+    lea r9, [r14 + rax]
+    mov rax, rcx; imul rax, rbp; add rax, r13
+    mov qword ptr [r8], rax
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 11f
+    mov qword ptr [r8 + 8], rbp
+    jmp 12f
+11: mov rax, qword ptr [r15 + rcx * 8]
+    test rax, rax
+    jns 111f
+    xor eax, eax
+111: cmp rax, rbp
+    cmova rax, rbp
+    mov qword ptr [r8 + 8], rax
+12: mov qword ptr [rdx], r9
+    mov qword ptr [rdx + 8], 16
+    mov qword ptr [rdx + 16], r8
+    mov qword ptr [rdx + 24], 1
+    mov qword ptr [rdx + 32], 0
+    mov qword ptr [rdx + 40], 0
+    mov qword ptr [rdx + 48], 0
+    inc rcx
+    jmp 10b
+20: mov edi, r12d
+    mov rsi, rsp
+    mov rdx, rbx
+    mov rax, r12; shr rax, 32
+    test eax, eax
+    jnz 30f
+    mov r10d, 0x80                          # Darwin MSG_DONTWAIT
+    mov eax, 0x20001E0                      # SYS_recvmsg_x
+    syscall
+    jnc 205f
+    neg rax
+    jmp 40f
+205: test rax, rax
+    jle 40f
+    xor ecx, ecx
+21: cmp rcx, rax
+    jae 40f
+    imul rdx, rcx, 56
+    mov r8, qword ptr [rsp + rdx + 48]
+    mov qword ptr [r15 + rcx * 8], r8
+    inc rcx
+    jmp 21b
+30: xor r10d, r10d
+    mov eax, 0x20001E1                      # SYS_sendmsg_x
+    syscall
+    jnc 40f
+    neg rax
+40: add rsp, 2568
+    pop r15; pop r14; pop r13; pop r12; pop rbp; pop rbx
+    ret
+90: xor eax, eax
+    ret
+91: mov rax, -1
+    ret
+.Lrt_net_ubatch_mac_end:
+

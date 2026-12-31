@@ -313,10 +313,22 @@ uefi-arm64-demo: $(TARGET)
 endif
 
 # Rebuild the affected emitters when their assembly includes change.
-$(OBJ_DIR)/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc)
-$(OBJ_DIR)/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc)
-$(OBJ_DIR)/arm64/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc)
-$(OBJ_DIR)/arm64/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc)
+$(OBJ_DIR)/compiler/frontend/parser.o: $(wildcard compiler/frontend/parser/*.inc)
+$(OBJ_DIR)/compiler/sema/sema.o: $(wildcard compiler/sema/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc) $(wildcard compiler/backend/arm64/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc) $(wildcard compiler/backend/x86_64/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/riscv/codegen.o: $(wildcard compiler/backend/riscv/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/riscv/rv32_codegen.o: $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
+$(OBJ_DIR)/compiler/backend/x86_32/codegen.o: $(wildcard compiler/backend/x86_32/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/arm32/codegen.o: $(wildcard compiler/backend/arm32/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/frontend/parser.o: $(wildcard compiler/frontend/parser/*.inc)
+$(OBJ_DIR)/arm64/compiler/sema/sema.o: $(wildcard compiler/sema/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc) $(wildcard compiler/backend/arm64/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc) $(wildcard compiler/backend/x86_64/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/riscv/codegen.o: $(wildcard compiler/backend/riscv/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/riscv/rv32_codegen.o: $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/x86_32/codegen.o: $(wildcard compiler/backend/x86_32/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/arm32/codegen.o: $(wildcard compiler/backend/arm32/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/project/packages.o: compiler/project/git.inc compiler/project/selectors.inc
 
 PYTHON ?= python3
