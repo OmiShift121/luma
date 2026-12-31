@@ -3,8 +3,8 @@
 [Get started](https://luma-lang.org/learn/get-started/) · [Language tour](https://luma-lang.org/learn/tour/) · [Reference](docs/ai/) · [Releases](https://github.com/luma-lang/luma/releases)
 
 Luma is a systems programming language with TypeScript-style syntax.
-You can run a single file, build a native application for Linux, macOS or
-Windows, or write [firmware](docs/ai/parts/baremetal.md). This repository
+You can run a single file, build a native application for Linux, FreeBSD,
+macOS or Windows, or write [firmware](docs/ai/parts/baremetal.md). This repository
 contains the compiler, standard library, formatter and language server.
 
 ## Try Luma
@@ -29,7 +29,8 @@ a [desktop chat client](examples/chat/) or a [small kernel](examples/mini_os/).
 
 ## Build from source
 
-On Linux x86-64, install Make and GNU binutils. On macOS, install the
+On Linux x86-64, install Make and GNU binutils. On FreeBSD amd64, install
+`gmake` (base `cc` and `ld` are used automatically). On macOS, install the
 Xcode Command Line Tools. On Windows x64, use the MSYS2 UCRT64 shell
 with Make, binutils and GCC. Linux ARM64 also needs Python 3 and
 `x86_64-linux-gnu-as`.

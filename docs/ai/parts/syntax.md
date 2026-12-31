@@ -198,7 +198,7 @@ for (let i = 0; i < 10; i += 2) { ... }
 - `@packed`: pack struct fields with 1-byte alignment (placed immediately before `struct`).
 - `@test`: mark a zero-argument function as a unit test discovered and executed by `luma test`.
 - `@singleCore`: disable automatic parallelization (`@single_core` still accepted).
-- `@target("x86_64")` (default) / `@target("linux-arm64")` / `@target("linux-arm32")` (`arm32`/`armv7`) / `@target("linux-x86")` (`x86`/`i386`) / `@target("riscv64")` / `@target("riscv32")` / `@target("arm-cortex-m")` (`pico`) / `@target("macos-arm64")` / `@target("macos-x86_64")` / `@target("windows-x86_64")` / `@target("windows-x86")` (`win32`) / `@target("obj")` / `@target("linux-kernel")` / `@target("uefi")` / `@target("mbr")`.
+- `@target("x86_64")` (default) / `@target("linux-arm64")` / `@target("linux-arm32")` (`arm32`/`armv7`) / `@target("linux-x86")` (`x86`/`i386`) / `@target("freebsd-x86_64")` (`freebsd`) / `@target("freebsd-arm64")` / `@target("riscv64")` / `@target("riscv32")` / `@target("arm-cortex-m")` (`pico`) / `@target("macos-arm64")` / `@target("macos-x86_64")` / `@target("windows-x86_64")` / `@target("windows-x86")` (`win32`) / `@target("obj")` / `@target("linux-kernel")` / `@target("uefi")` / `@target("mbr")`.
 
 ## Builtins
 - After `import * as math from "math";`, `"math"` provides pure-Assembly `sqrt`/`abs`/`floor`/`ceil`/`round`/`trunc`/`min`/`max`/`isNaN`/`isInf`/`fmod`/`sin`/`cos`/`tan`/`asin`/`acos`/`atan`/`atan2`/`exp`/`ln`/`log2`/`log10`/`pow`/`pi`/`e` (zero external APIs on x86_64 & ARM64). Precision-preserving functions keep the argument's `f32` or `f64` type.

@@ -10,7 +10,7 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
 - **Project**: Use Cargo-style project mode:
   ```bash
   luma new my_project [--template app|http|lib|mbr|uefi|kernel|embedded]
-  luma build [--release] [--no-overflow-checks] [--lib] [--target x86_64|linux-arm64|linux-arm32|linux-x86|riscv64|riscv32|arm-cortex-m|pico|macos-arm64|macos-x86_64|windows-x86_64|windows-x86|windows-arm64|windows-arm32|obj|linux-kernel|uefi|uefi-arm64|mbr] [--single-core] [-l<lib>] [-L<dir>] [--link <file>]
+  luma build [--release] [--no-overflow-checks] [--lib] [--target x86_64|linux-arm64|linux-arm32|linux-x86|freebsd-x86_64|freebsd-arm64|riscv64|riscv32|arm-cortex-m|pico|macos-arm64|macos-x86_64|windows-x86_64|windows-x86|windows-arm64|windows-arm32|obj|linux-kernel|uefi|uefi-arm64|mbr] [--single-core] [-l<lib>] [-L<dir>] [--link <file>]
   luma run
   luma check
   luma test [file.lm]
