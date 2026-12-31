@@ -398,8 +398,8 @@ export function codegenX64(ir: i64[], mem: u8[]) {
 
         if (op == OP_FUNC()) {
             ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
-            const np = (b >> 24) & 127;
-            const nl = b & 0xFFFFFF;
+            const np = (b >> 16) & 65535;
+            const nl = b & 65535;
             const frame = alignUp((nl + 2) * 8, 16);
             emit8(ir, mem, 0x55);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE5);
@@ -875,8 +875,8 @@ export function codegenX32(ir: i64[], mem: u8[]) {
 
         if (op == OP_FUNC()) {
             ir[FN_BASE() + a * 6 + 5] = ir[ST_CODE_LEN()];
-            const np = (b >> 24) & 127;
-            const nl = b & 0xFFFFFF;
+            const np = (b >> 16) & 65535;
+            const nl = b & 65535;
             const frame = alignUp((nl + 2) * 4, 16);
             emit8(ir, mem, 0x55);
             emit8(ir, mem, 0x89); emit8(ir, mem, 0xE5);
