@@ -2,11 +2,12 @@
 import * as fs from "fs";
 import * as os from "os";
 import { hostDefaultTarget, hostTargetName, hostReadLine } from "./host_target.lm";
+import { parseTarget, targetSlice, skipSpace } from "./targets.lm";
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
     isTargetWin, MEM_SRC, SRC_MAX,
-    ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN
+    ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "./common.lm";
 import { compileFrontend } from "./frontend.lm";
 import { codegenX64, codegenX32, codegenMBR } from "./backend_x86.lm";
@@ -15,22 +16,7 @@ import { codegenWA32 } from "./backend_win_arm32.lm";
 import { codegenRiscv } from "./backend_riscv.lm";
 import { emitBinaryFormat } from "./formats.lm";
 
-function parseTarget(name: str): i64 {
-    if (name == "x86_64" || name == "linux-x86_64") { return TGT_LINUX_X64(); }
-    if (name == "linux-arm64" || name == "aarch64") { return TGT_LINUX_A64(); }
-    if (name == "linux-arm32" || name == "arm32" || name == "armv7") { return TGT_LINUX_A32(); }
-    if (name == "linux-x86" || name == "x86" || name == "i386") { return TGT_LINUX_X86(); }
-    if (name == "riscv64" || name == "linux-riscv64") { return TGT_RISCV64(); }
-    if (name == "riscv32" || name == "linux-riscv32") { return TGT_RISCV32(); }
-    if (name == "macos-arm64") { return TGT_MACOS_A64(); }
-    if (name == "macos-x86_64") { return TGT_MACOS_X64(); }
-    if (name == "windows-x86_64" || name == "win64") { return TGT_WIN_X64(); }
-    if (name == "windows-x86" || name == "win32" || name == "windows-i386") { return TGT_WIN_X86(); }
-    if (name == "windows-arm64" || name == "win-arm64") { return TGT_WIN_A64(); }
-    if (name == "windows-arm32" || name == "win-arm32" || name == "windows-armnt") { return TGT_WIN_A32(); }
-    if (name == "mbr") { return TGT_MBR(); }
-    return -1;
-}
+function compilerVersion(): str { return "0.10.12"; }
 
 function endsWithLm(s: str): bool {
     const n = s.len() as i64;
@@ -54,9 +40,9 @@ function writeTemplateProject(projName: str) {
     let p: i64 = 0;
     p = writeStrToBuf(tmp, p, "[package]\nname = \"");
     p = writeStrToBuf(tmp, p, projName);
-    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nluma_version = \"0.10.11\"\n\n[build]\ntarget = \"");
-    p = writeStrToBuf(tmp, p, hostTargetName());
-    p = writeStrToBuf(tmp, p, "\"\n");
+    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nluma_version = \"");
+    p = writeStrToBuf(tmp, p, compilerVersion());
+    p = writeStrToBuf(tmp, p, "\"\n\n[build]\ntarget = \"native\"\n");
     fs.writeBytes("luma.toml", tmp, p);
 
     // src/main.lm
@@ -67,45 +53,59 @@ function writeTemplateProject(projName: str) {
     fs.writeBytes("src/main.lm", tmp, p);
 }
 
-// Parse `target = "..."` from luma.toml bytes in buf[0..n) -> target ID or -1
-function parseTomlTarget(buf: u8[], n: i64): i64 {
-    let i: i64 = 0;
-    while (i + 7 < n) {
-        if ((buf[i] as i64) == 116 && (buf[i + 1] as i64) == 97 && (buf[i + 2] as i64) == 114 &&
-            (buf[i + 3] as i64) == 103 && (buf[i + 4] as i64) == 101 && (buf[i + 5] as i64) == 116) {
-            let j = i + 6;
-            while (j < n && ((buf[j] as i64) == 32 || (buf[j] as i64) == 61)) { j = j + 1; }
-            if (j < n && (buf[j] as i64) == 34) {
-                j = j + 1;
-                const st = j;
-                while (j < n && (buf[j] as i64) != 34) { j = j + 1; }
-                const l = j - st;
-                if (bufEqStr(buf, st, l, "x86_64") || bufEqStr(buf, st, l, "linux-x86_64")) { return TGT_LINUX_X64(); }
-                if (bufEqStr(buf, st, l, "linux-arm64") || bufEqStr(buf, st, l, "aarch64")) { return TGT_LINUX_A64(); }
-                if (bufEqStr(buf, st, l, "linux-arm32") || bufEqStr(buf, st, l, "arm32")) { return TGT_LINUX_A32(); }
-                if (bufEqStr(buf, st, l, "linux-x86") || bufEqStr(buf, st, l, "x86")) { return TGT_LINUX_X86(); }
-                if (bufEqStr(buf, st, l, "riscv64") || bufEqStr(buf, st, l, "linux-riscv64")) { return TGT_RISCV64(); }
-                if (bufEqStr(buf, st, l, "riscv32") || bufEqStr(buf, st, l, "linux-riscv32")) { return TGT_RISCV32(); }
-                if (bufEqStr(buf, st, l, "macos-arm64")) { return TGT_MACOS_A64(); }
-                if (bufEqStr(buf, st, l, "macos-x86_64")) { return TGT_MACOS_X64(); }
-                if (bufEqStr(buf, st, l, "windows-x86_64") || bufEqStr(buf, st, l, "win64")) { return TGT_WIN_X64(); }
-                if (bufEqStr(buf, st, l, "windows-x86") || bufEqStr(buf, st, l, "win32")) { return TGT_WIN_X86(); }
-                if (bufEqStr(buf, st, l, "windows-arm64")) { return TGT_WIN_A64(); }
-                if (bufEqStr(buf, st, l, "windows-arm32")) { return TGT_WIN_A32(); }
-                if (bufEqStr(buf, st, l, "mbr")) { return TGT_MBR(); }
-            }
-        }
-        i = i + 1;
+// Return the position after a bare or quoted key, or -1 on a mismatch.
+function keyEnd(buf: u8[], start: i64, end: i64, key: str): i64 {
+    let i = start;
+    let quote = 0;
+    if (i < end && (buf[i] == 34 || buf[i] == 39)) {
+        quote = buf[i] as i64;
+        i += 1;
     }
-    return -1;
+    for (const j of 0..key.len()) {
+        if (i >= end || buf[i] != key[j]) { return -1; }
+        i += 1;
+    }
+    if (quote != 0) {
+        if (i >= end || (buf[i] as i64) != quote) { return -1; }
+        i += 1;
+    }
+    return skipSpace(buf, i, end);
 }
 
-function bufEqStr(buf: u8[], pos: i64, len: i64, s: str): bool {
-    if (len != (s.len() as i64)) { return false; }
-    for (let i: i64 = 0; i < len; i = i + 1) {
-        if (buf[pos + i] != s[i]) { return false; }
+// Only top-level and [build] target keys affect the selected output.
+function parseTomlTarget(buf: u8[], n: i64, fallback: i64, tgtExplicit: bool): i64 {
+    let selected = fallback;
+    let start = 0;
+    let active = true;
+    while (start < n) {
+        let end = start;
+        while (end < n && buf[end] != 10) { end += 1; }
+        let i = skipSpace(buf, start, end);
+        start = end + 1;
+        if (i == end || buf[i] == 35) { continue; }
+        if (buf[i] == 91) {
+            i = keyEnd(buf, skipSpace(buf, i + 1, end), end, "build");
+            active = i >= 0 && i < end && buf[i] == 93;
+            continue;
+        }
+        if (!active) { continue; }
+        i = keyEnd(buf, i, end, "target");
+        if (i < 0 || i >= end || buf[i] != 61) { continue; }
+        i = skipSpace(buf, i + 1, end);
+        if (i >= end || (buf[i] != 34 && buf[i] != 39)) { return -1; }
+        const quote = buf[i];
+        i += 1;
+        const valueStart = i;
+        while (i < end && buf[i] != quote) { i += 1; }
+        if (i == end) { return -1; }
+        if (!tgtExplicit) {
+            selected = targetSlice(buf, valueStart, i);
+            if (selected < 0) { return -1; }
+        }
+        i = skipSpace(buf, i + 1, end);
+        if (i < end && buf[i] != 35) { return -1; }
     }
-    return true;
+    return selected;
 }
 
 function appendFileToSrc(path: str, mem: u8[], scratch: u8[], curLen: i64): i64 {
@@ -128,7 +128,9 @@ function appendFileToSrc(path: str, mem: u8[], scratch: u8[], curLen: i64): i64 
 }
 
 function printHelp() {
-    print("luma 0.10.12 (native self-hosted, host: ");
+    print("luma ");
+    print(compilerVersion());
+    print(" (native self-hosted, host: ");
     print(hostTargetName());
     println(")");
     println("This bootstrap compiler implements a subset of the language.");
@@ -140,8 +142,9 @@ function printHelp() {
     println("  luma init                                      Initialize project in current dir");
     println("  luma check [--batch] [file.lm ...]             Type & memory-safety check");
     println("  luma build [--target T] [file.lm ...] [-o out] Compile to native binary");
+    println("  luma targets native                            Print the default output target");
     println("  luma --version                                 Print compiler version");
-    println("Targets: x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
+    println("Targets: native, x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
     println("         macos-arm64, macos-x86_64, windows-x86_64, windows-x86,");
     println("         windows-arm64, windows-arm32, mbr");
 }
@@ -164,17 +167,20 @@ function loadMultiFiles(mem: u8[], fileArgIdx: i64[], fileCnt: i64): i64 {
     return totalSrc;
 }
 
-function loadProjectFiles(mem: u8[], tgtIn: i64, modeAndExp: i64): i64 {
-    const mode = modeAndExp >> 8;
-    const tgtExplicit = (modeAndExp & 1) != 0;
+function loadProjectFiles(mem: u8[], tgtIn: i64, tgtExplicit: bool): i64 {
     let tgt = tgtIn;
     let scratch: u8[65535] = [0; 65535];
     let totalSrc: i64 = 0;
-    if (fs.exists("luma.toml") && !tgtExplicit && mode != 3) {
+    if (fs.exists("luma.toml")) {
         const tn = fs.readBytes("luma.toml", scratch) as i64;
-        if (tn > 0) {
-            const tt = parseTomlTarget(scratch, tn);
-            if (tt >= 0) { tgt = tt; }
+        if (tn < 0 || tn == 65535) {
+            println("error: cannot read complete luma.toml");
+            return -1;
+        }
+        tgt = parseTomlTarget(scratch, tn, tgtIn, tgtExplicit);
+        if (tgt < 0) {
+            println("error[E0501]: invalid target in luma.toml");
+            return -1;
         }
     }
     if (fs.exists("src/lib.lm")) {
@@ -190,7 +196,7 @@ function loadProjectFiles(mem: u8[], tgtIn: i64, modeAndExp: i64): i64 {
     return (totalSrc << 8) | (tgt & 255);
 }
 
-function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
+function runBatchCheck(ir: i64[], mem: u8[], tgt: i64, tgtExplicit: bool) {
     while (true) {
         const path = hostReadLine();
         if (path.len() == 0) { break; }
@@ -202,7 +208,7 @@ function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
             mem[n] = 10;
             ir[ST_SRC_LEN()] = n + 1;
             ir[ST_TARGET()] = tgt;
-            const errs = compileFrontend(ir, mem);
+            const errs = compileFrontend(ir, mem, tgtExplicit);
             if (errs == 0) { println("OK"); }
             else { println("ERR"); }
         }
@@ -214,6 +220,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
     const tgt = modeAndTgt & 255;
     let out: u8[65535] = [0; 65535];
     emitBinaryFormat(ir, mem, out);
+    if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     const outLen = ir[ST_OUT_LEN()];
 
     if (mode == 3) {
@@ -224,7 +231,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
             runCmd = ".luma_tmp_run.exe";
         }
         const rw = fs.writeExec(tmpBin, out, outLen);
-        if (rw < 0) {
+        if (rw != outLen) {
             println("error: failed to write temporary executable");
             os.exit(1);
         }
@@ -246,7 +253,7 @@ function emitAndWriteBinary(ir: i64[], mem: u8[], modeAndTgt: i64, outPathIn: st
     } else {
         wrote = fs.writeExec(outPath, out, outLen);
     }
-    if (wrote < 0) {
+    if (wrote != outLen) {
         print("error: failed to write output '");
         print(outPath);
         println("'");
@@ -269,13 +276,19 @@ function main() {
 
     const cmd = os.argStr(1);
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        print("luma 0.10.12 (");
+        print("luma ");
+        print(compilerVersion());
+        print(" (");
         print(hostTargetName());
         println(", native self-hosted)");
         os.exit(0);
     }
     if (cmd == "--help" || cmd == "-h" || cmd == "help") {
         printHelp();
+        os.exit(0);
+    }
+    if (cmd == "targets" && argc == 3 && os.argStr(2) == "native") {
+        println(hostTargetName());
         os.exit(0);
     }
     if (cmd == "init") {
@@ -322,7 +335,11 @@ function main() {
     let i = argStart;
     while (i < argc) {
         const a = os.argStr(i);
-        if (a == "--target" && i + 1 < argc) {
+        if (a == "--target") {
+            if (i + 1 >= argc) {
+                println("error[E0501]: --target requires a target name");
+                os.exit(1);
+            }
             i = i + 1;
             const parsed = parseTarget(os.argStr(i));
             if (parsed < 0) {
@@ -333,7 +350,11 @@ function main() {
             }
             tgt = parsed;
             tgtExplicit = true;
-        } else if (a == "-o" && i + 1 < argc) {
+        } else if (a == "-o") {
+            if (i + 1 >= argc) {
+                println("error: -o requires an output path");
+                os.exit(1);
+            }
             i = i + 1;
             outPath = os.argStr(i);
         } else if (a == "--batch") {
@@ -341,10 +362,12 @@ function main() {
         } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
-            if (fileCnt < 16) {
-                fileArgIdx[fileCnt] = i;
-                fileCnt = fileCnt + 1;
+            if (fileCnt >= fileArgIdx.len()) {
+                println("error[E0501]: the self-hosted compiler supports at most 16 input files");
+                os.exit(1);
             }
+            fileArgIdx[fileCnt] = i;
+            fileCnt = fileCnt + 1;
         }
         i = i + 1;
     }
@@ -353,7 +376,7 @@ function main() {
     let mem: u8[65535] = [0; 65535];
 
     if (mode == 1 && batchMode) {
-        runBatchCheck(ir, mem, tgt);
+        runBatchCheck(ir, mem, tgt, tgtExplicit);
         os.exit(0);
     }
 
@@ -375,9 +398,7 @@ function main() {
         mem[nread] = 10;
         totalSrc = nread + 1;
     } else if (fileCnt == 0) {
-        let expFlag: i64 = 0;
-        if (tgtExplicit) { expFlag = 1; }
-        const packed = loadProjectFiles(mem, tgt, (mode << 8) | expFlag);
+        const packed = loadProjectFiles(mem, tgt, tgtExplicit);
         if (packed < 0) { os.exit(1); }
         totalSrc = packed >> 8;
         tgt = packed & 255;
@@ -386,16 +407,17 @@ function main() {
         if (totalSrc < 0) { os.exit(1); }
     }
 
-    if (mode == 3) {
-        tgt = hostDefaultTarget();
-    }
-
     ir[ST_SRC_LEN()] = totalSrc;
     ir[ST_TARGET()] = tgt;
-
-    const errs = compileFrontend(ir, mem);
-    if (errs > 0) {
-        os.exit(1);
+    if (compileFrontend(ir, mem, tgtExplicit) > 0) { os.exit(1); }
+    tgt = ir[ST_TARGET()];
+    if (mode == 3 && tgt != hostDefaultTarget()) {
+        const rosetta = hostDefaultTarget() == TGT_MACOS_A64() && tgt == TGT_MACOS_X64();
+        const wow64 = hostDefaultTarget() == TGT_WIN_X64() && tgt == TGT_WIN_X86();
+        if (!rosetta && !wow64) {
+            println("error[E0501]: cannot run this target on the current host; use build to cross-compile");
+            os.exit(1);
+        }
     }
 
     if (mode == 1) {
@@ -425,5 +447,6 @@ function main() {
         codegenMBR(ir, mem);
     }
 
+    if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     emitAndWriteBinary(ir, mem, (mode << 8) | tgt, outPath);
 }

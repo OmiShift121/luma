@@ -84,7 +84,7 @@ endif
 
 OBJS := $(patsubst %.s,$(OBJ_DIR)/%.o,$(ASM_SRCS)) $(OBJ_DIR)/gen/version.o
 
-.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo dist-compilers site site-deploy help FORCE
+.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo selfhost dist-compilers site site-deploy help FORCE
 
 ifeq ($(HOST_OS),Darwin)
 
@@ -247,6 +247,9 @@ endif
 examples: $(TARGET)
 	@$(PYTHON) tools/run_examples.py --luma "$(TARGET)"
 
+selfhost: $(TARGET)
+	@LUMA="$(CURDIR)/$(TARGET)" bash tools/build_dist_compilers.sh --host native
+
 dist-compilers: $(TARGET)
 	@LUMA="$(CURDIR)/$(TARGET)" bash tools/build_dist_compilers.sh
 
@@ -270,6 +273,7 @@ help:
 	@echo "  make mbr-demo  Compile the 512-byte bootable MBR example"
 	@echo "  make uefi-demo Compile the PE32+ UEFI x86_64 (.efi) example"
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
+	@echo "  make selfhost        Build the self-hosted compiler for this computer in build/dist/"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"

@@ -1,4 +1,5 @@
 // compiler_selfhost/src/frontend.lm - Pure-Luma Lexer, Parser, Type/Safety Sema & Linear IR Emitter
+import { targetSlice } from "./targets.lm";
 import {
     isTarget64,
     MEM_SRC, MEM_RO, RO_MAX,
@@ -16,7 +17,7 @@ import {
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
-    srcEqStr, srcEqSrc, emitIR, newLabel
+    srcEqStr, srcEqSrc, emitIR, newLabel, compilerLimit
 } from "./common.lm";
 
 // Token kinds
@@ -88,6 +89,9 @@ function TK_PCTEQ(): i64    { return 64; }
 function TK_STARPCT(): i64  { return 65; }
 function TK_MINUSPCT(): i64 { return 66; }
 
+function TK_AT(): i64       { return 67; }
+function TK_INVALID(): i64  { return 68; }
+
 // Types: 0=void, 1=int, 2=str, 3=bool, 4=u8, >=16=struct(id = ty - 16)
 function TY_VOID(): i64        { return 0; }
 function TY_INT(): i64         { return 1; }
@@ -120,10 +124,71 @@ function addTok(ir: i64[], kind: i64, pos: i64, len: i64, line: i64) {
     }
 }
 
-export function lexSource(ir: i64[], mem: u8[]) {
+// Consume @name or @name(arg) using the lexer's normal whitespace and comment rules.
+function readDirective(ir: i64[], mem: u8[], tgtExplicit: bool) {
+    adv(ir);
+    if (peekK(ir) != TK_IDENT()) {
+        reportErr(ir, "E0002", "expected directive name", "use @name", peekLine(ir));
+        return;
+    }
+    const target = srcEqStr(mem, peekPos(ir), peekLen(ir), "target");
+    adv(ir);
+    if (peekK(ir) != TK_LPAREN()) {
+        if (target) {
+            reportErr(ir, "E0002", "expected '('", "use @target(\"name\")", peekLine(ir));
+        }
+        return;
+    }
+    adv(ir);
+    if (target && peekK(ir) == TK_INVALID()) {
+        reportErr(ir, "E0001", "unexpected character in target", "use @target(\"name\")", peekLine(ir));
+        return;
+    }
+    if (peekK(ir) == TK_RPAREN() || peekNextK(ir) != TK_RPAREN() ||
+        (target && peekK(ir) != TK_IDENT() && peekK(ir) != TK_STR())) {
+        reportErr(ir, "E0002", "expected one directive argument", "use @name(value)", peekLine(ir));
+        return;
+    }
+    if (target && !tgtExplicit) {
+        const start = peekPos(ir);
+        const selected = targetSlice(mem, start, start + peekLen(ir));
+        if (selected < 0) {
+            reportErr(ir, "E0501", "unknown source target", "use a supported target name", peekLine(ir));
+            return;
+        }
+        ir[ST_TARGET()] = selected;
+    }
+    adv(ir);
+    adv(ir);
+}
+
+// Remove directives before declaration scanning, keeping the original token locations.
+function resolveDirectives(ir: i64[], mem: u8[], tgtExplicit: bool) {
+    ir[ST_TOK_POS()] = 0;
+    let kept = 0;
+    while (ir[ST_TOK_POS()] < ir[ST_TOK_CNT()]) {
+        if (peekK(ir) == TK_AT()) {
+            readDirective(ir, mem, tgtExplicit);
+            if (ir[ST_ERR_CNT()] != 0) { return; }
+            continue;
+        }
+        if (peekK(ir) != TK_INVALID()) {
+            const src = TOK_BASE() + ir[ST_TOK_POS()] * 4;
+            const dst = TOK_BASE() + kept * 4;
+            for (const j of 0..4) { ir[dst + j] = ir[src + j]; }
+            kept += 1;
+        }
+        ir[ST_TOK_POS()] += 1;
+    }
+    ir[ST_TOK_CNT()] = kept;
+    ir[ST_TOK_POS()] = 0;
+}
+
+export function lexSource(ir: i64[], mem: u8[], tgtExplicit: bool) {
     const n = ir[ST_SRC_LEN()];
     let i: i64 = 0;
     let line: i64 = 1;
+    let hasDirectives = false;
     ir[ST_TOK_CNT()] = 0;
 
     while (i < n) {
@@ -153,10 +218,10 @@ export function lexSource(ir: i64[], mem: u8[]) {
             }
         }
 
-        // Directives @...
         if (c == 64) {
-            i = i + 1;
-            while (i < n && (mem[MEM_SRC() + i] as i64) != 10) { i = i + 1; }
+            hasDirectives = true;
+            addTok(ir, TK_AT(), i, 1, line);
+            i += 1;
             continue;
         }
 
@@ -275,9 +340,17 @@ export function lexSource(ir: i64[], mem: u8[]) {
         else if (c == 60)  { addTok(ir, TK_LT(), i, 1, line); }
         else if (c == 62)  { addTok(ir, TK_GT(), i, 1, line); }
         else if (c == 33)  { addTok(ir, TK_BANG(), i, 1, line); }
+        // Preserve unknown characters until directive parsing so 'native' cannot become native.
+        else if (hasDirectives) { addTok(ir, TK_INVALID(), i, 1, line); }
         i = i + 1;
     }
+    // Without the EOF token, adv() would stay on the last token forever.
+    if (ir[ST_TOK_CNT()] >= TOK_MAX()) {
+        compilerLimit(ir, "tokens");
+        return;
+    }
     addTok(ir, TK_EOF(), n, 0, line);
+    if (hasDirectives) { resolveDirectives(ir, mem, tgtExplicit); }
 }
 
 // Token cursor helpers
@@ -1900,12 +1973,14 @@ function prescanDecls(ir: i64[], mem: u8[]) {
     }
 }
 
-export function compileFrontend(ir: i64[], mem: u8[]): i64 {
-    lexSource(ir, mem);
+export function compileFrontend(ir: i64[], mem: u8[], tgtExplicit: bool): i64 {
+    ir[ST_ERR_CNT()] = 0;
+    lexSource(ir, mem, tgtExplicit);
+    if (ir[ST_ERR_CNT()] != 0) { return ir[ST_ERR_CNT()]; }
     prescanDecls(ir, mem);
+    if (ir[ST_ERR_CNT()] != 0) { return ir[ST_ERR_CNT()]; }
 
     ir[ST_TOK_POS()] = 0;
-    ir[ST_ERR_CNT()] = 0;
     ir[ST_IR_CNT()] = 0;
     ir[ST_LBL_CNT()] = 0;
     ir[ST_RO_LEN()] = 0;

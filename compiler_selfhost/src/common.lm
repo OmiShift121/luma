@@ -102,6 +102,16 @@ export function PAT_MAX(): i64     { return 2044; }
 export function LBL_MAX(): i64     { return 2044; }
 export function IR_MAX(): i64      { return 7900; }
 
+// Report once per input. A batch checker must still accept the next file.
+export function compilerLimit(ir: i64[], area: str) {
+    if (ir[ST_ERR_CNT()] == 0) {
+        ir[ST_ERR_CNT()] = 1;
+        print("error[E0501]: self-hosted compiler limit exceeded: ");
+        println(area);
+        println("  help: reduce the input size or use the full compiler");
+    }
+}
+
 // Patch kinds
 export function PAT_FN(): i64     { return 1; }
 export function PAT_LBL(): i64    { return 2; }

@@ -1,0 +1,39 @@
+// The CLI, project manifest and source directives share one set of target names.
+import { hostDefaultTarget } from "./host_target.lm";
+import {
+    TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
+    TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR
+} from "./common.lm";
+
+export function parseTarget(name: str): i64 {
+    if (name == "native") { return hostDefaultTarget(); }
+    if (name == "x86_64" || name == "linux-x86_64") { return TGT_LINUX_X64(); }
+    if (name == "linux-arm64" || name == "aarch64") { return TGT_LINUX_A64(); }
+    if (name == "linux-arm32" || name == "arm32" || name == "armv7") { return TGT_LINUX_A32(); }
+    if (name == "linux-x86" || name == "x86" || name == "i386") { return TGT_LINUX_X86(); }
+    if (name == "riscv64" || name == "linux-riscv64") { return TGT_RISCV64(); }
+    if (name == "riscv32" || name == "linux-riscv32") { return TGT_RISCV32(); }
+    if (name == "macos-arm64") { return TGT_MACOS_A64(); }
+    if (name == "macos-x86_64") { return TGT_MACOS_X64(); }
+    if (name == "windows-x86_64" || name == "win64") { return TGT_WIN_X64(); }
+    if (name == "windows-x86" || name == "win32" || name == "windows-i386") { return TGT_WIN_X86(); }
+    if (name == "windows-arm64" || name == "win-arm64") { return TGT_WIN_A64(); }
+    if (name == "windows-arm32" || name == "win-arm32" || name == "windows-armnt") { return TGT_WIN_A32(); }
+    if (name == "mbr") { return TGT_MBR(); }
+    return -1;
+}
+
+export function skipSpace(buf: u8[], start: i64, end: i64): i64 {
+    let i = start;
+    while (i < end && (buf[i] == 32 || buf[i] == 9 || buf[i] == 13)) { i += 1; }
+    return i;
+}
+
+export function targetSlice(buf: u8[], start: i64, end: i64): i64 {
+    let name = StringBuilder.new();
+    for (const i of start..end) {
+        if (buf[i] == 0) { return -1; }
+        name.appendByte(buf[i]);
+    }
+    return parseTarget(name.toString());
+}
