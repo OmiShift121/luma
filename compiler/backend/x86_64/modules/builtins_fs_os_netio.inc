@@ -44,20 +44,35 @@
 .Lcc_stream_open:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
-    mov r14d, 0x80000                       # O_RDONLY | O_CLOEXEC
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcc_so_fbsd
+    mov r14d, 0x80000                       # Linux O_RDONLY | O_CLOEXEC
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_READ; je 1f
-    mov r14d, 0x80241                       # O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+    mov r14d, 0x80241                       # Linux O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_WRITE; je 1f
-    mov r14d, 0x80441                       # O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC
+    mov r14d, 0x80441                       # Linux O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC
 1:  mov edi, 0xBE; call emit_u8; mov edi, r14d; call emit_u32 # mov esi, flags
     lea rdi, [rip + .Lstream_open]; mov esi, .Lstream_open_end - .Lstream_open
+    call emit_bytes
+    jmp .Lce_ret
+.Lcc_so_fbsd:
+    mov r14d, 0x100000                      # FreeBSD O_RDONLY | O_CLOEXEC
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_READ; je 2f
+    mov r14d, 0x100601                      # FreeBSD O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_OPEN_WRITE; je 2f
+    mov r14d, 0x100209                      # FreeBSD O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC
+2:  mov edi, 0xBE; call emit_u8; mov edi, r14d; call emit_u32
+    lea rdi, [rip + .Lfbsd_stream_open]; mov esi, .Lfbsd_stream_open_end - .Lfbsd_stream_open
     call emit_bytes
     jmp .Lce_ret
 
 .Lcc_stream_close:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     lea rdi, [rip + .Lstream_close]; mov esi, .Lstream_close_end - .Lstream_close
-    call emit_bytes
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    jne 1f
+    lea rdi, [rip + .Lfbsd_stream_close]; mov esi, .Lfbsd_stream_close_end - .Lfbsd_stream_close
+1:  call emit_bytes
     jmp .Lce_ret
 
 .Lcc_stream_io:
@@ -76,12 +91,22 @@
     # Scalar argument calls can resize a Vec. Load its current storage only
     # after those calls, so bounds and pointer describe the same live buffer.
     mov rdi, r14; call .Lcc_push_u8buf      # push ptr, capacity
-    mov edi, 0x41; call emit_u8; mov edi, 0xB8; call emit_u8 # mov r8d, syscall (read=0/write=1)
+    mov edi, 0x41; call emit_u8; mov edi, 0xB8; call emit_u8 # mov r8d, syscall
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcc_sio_fbsd
     xor edi, edi
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_READ; je 1f
     mov edi, 1
 1:  call emit_u32
     lea rdi, [rip + .Lstream_io]; mov esi, .Lstream_io_end - .Lstream_io
+    call emit_bytes
+    jmp .Lce_ret
+.Lcc_sio_fbsd:
+    mov edi, 3                              # FreeBSD SYS_read
+    cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_FS_READ; je 2f
+    mov edi, 4                              # FreeBSD SYS_write
+2:  call emit_u32
+    lea rdi, [rip + .Lfbsd_stream_io]; mov esi, .Lfbsd_stream_io_end - .Lfbsd_stream_io
     call emit_bytes
     jmp .Lce_ret
 
@@ -108,8 +133,13 @@
     lea rdi, [rip + .Llin_rvb]
     mov esi, .Llin_rvb_end - .Llin_rvb
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 21f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 2f
-    lea rdi, [rip + .Lmac_rvb]
+    lea rdi, [rip + .Lfbsd_rvb]
+    mov esi, .Lfbsd_rvb_end - .Lfbsd_rvb
+    jmp 2f
+21: lea rdi, [rip + .Lmac_rvb]
     mov esi, .Lmac_rvb_end - .Lmac_rvb
 2:  call emit_bytes
     jmp .Lce_ret
@@ -153,8 +183,13 @@
     lea rdi, [rip + .Llin_snb]
     mov esi, .Llin_snb_end - .Llin_snb
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 21f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 2f
-    lea rdi, [rip + .Lmac_snb]
+    lea rdi, [rip + .Lfbsd_snb]
+    mov esi, .Lfbsd_snb_end - .Lfbsd_snb
+    jmp 2f
+21: lea rdi, [rip + .Lmac_snb]
     mov esi, .Lmac_snb_end - .Lmac_snb
 2:  call emit_bytes
     jmp .Lce_ret
@@ -216,8 +251,13 @@
     lea rdi, [rip + .Llin_urf]
     mov esi, .Llin_urf_end - .Llin_urf
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 21f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 2f
-    lea rdi, [rip + .Lmac_urf]
+    lea rdi, [rip + .Lfbsd_urf]
+    mov esi, .Lfbsd_urf_end - .Lfbsd_urf
+    jmp 2f
+21: lea rdi, [rip + .Lmac_urf]
     mov esi, .Lmac_urf_end - .Lmac_urf
 2:  call emit_bytes
     jmp .Lce_ret
@@ -245,8 +285,13 @@
     lea rdi, [rip + .Llin_usb]
     mov esi, .Llin_usb_end - .Llin_usb
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 21f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 2f
-    lea rdi, [rip + .Lmac_usb]
+    lea rdi, [rip + .Lfbsd_usb]
+    mov esi, .Lfbsd_usb_end - .Lfbsd_usb
+    jmp 2f
+21: lea rdi, [rip + .Lmac_usb]
     mov esi, .Lmac_usb_end - .Lmac_usb
 2:  call emit_bytes
     jmp .Lce_ret

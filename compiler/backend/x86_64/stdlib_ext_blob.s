@@ -2,7 +2,7 @@
 # Pure-Assembly x86_64 SIMD-Accelerated Stdlib Engine (0 relocations, 0 libc, SSE2 + SSSE3)
 #
 # Entry: (rdi=op, rsi=a1, rdx=a2, rcx=a3, r8=out_opt, r9=alloc_fn, r10=bss_ptr, r11=os_flag)
-#   os_flag: 0 = Linux x86_64, 1 = macOS x86_64
+#   os_flag: 0 = Linux x86_64, 1 = macOS x86_64, 2 = FreeBSD x86_64
 #   bss_ptr: 64-byte aligned BSS block: [0..7] = WyRand u64 state
 .intel_syntax noprefix
 .text
@@ -85,11 +85,15 @@ Lxe_now_tsc_scale:
     ret
 Lxe_now_sys:
     sub rsp, 32
-    test r11, r11
-    jnz Lxe_now_mac
-    mov edi, 1                      # CLOCK_MONOTONIC
-    mov rsi, rsp
+    cmp r11, 1
+    je Lxe_now_mac
+    mov edi, 1                      # Linux CLOCK_MONOTONIC
     mov eax, 228                    # Linux SYS_clock_gettime
+    test r11, r11
+    jz 1f
+    mov edi, 4                      # FreeBSD CLOCK_MONOTONIC
+    mov eax, 232                    # FreeBSD SYS_clock_gettime
+1:  mov rsi, rsp
     syscall
     mov rax, qword ptr [rsp]
     imul rax, rax, 1000000000
@@ -1598,12 +1602,23 @@ Lxe_rand_bytes:
     mov r14, r13
 Lxe_rb_l:
     test r14, r14; jz Lxe_rb_d
-    cmp qword ptr [rbp - 96], 0; jne Lxe_rb_mac
+    cmp qword ptr [rbp - 96], 1; je Lxe_rb_mac
+    cmp qword ptr [rbp - 96], 2; je Lxe_rb_fbsd
     mov rdi, r12; mov rsi, r14; xor edx, edx
     mov eax, 318
     syscall
     cmp rax, -4; je Lxe_rb_l
     test rax, rax; jle Lxe_rb_e
+    add r12, rax; sub r14, rax
+    jmp Lxe_rb_l
+Lxe_rb_fbsd:
+    mov rdi, r12; mov rsi, r14; xor edx, edx
+    mov eax, 563                    # FreeBSD SYS_getrandom
+    syscall
+    jnc 1f
+    cmp eax, 4; je Lxe_rb_l
+    jmp Lxe_rb_e
+1:  test rax, rax; jle Lxe_rb_e
     add r12, rax; sub r14, rax
     jmp Lxe_rb_l
 Lxe_rb_mac:
@@ -1624,8 +1639,11 @@ Lxe_rb_e:
 
 Lxe_rand_secure_u64:
     sub rsp, 16
-    cmp qword ptr [rbp - 96], 0; jne Lxe_rsu_m
-    mov rdi, rsp; mov esi, 8; xor edx, edx; mov eax, 318; syscall
+    cmp qword ptr [rbp - 96], 1; je Lxe_rsu_m
+    mov eax, 318                    # Linux getrandom
+    cmp qword ptr [rbp - 96], 2; jne 1f
+    mov eax, 563                    # FreeBSD getrandom
+1:  mov rdi, rsp; mov esi, 8; xor edx, edx; syscall
     jmp Lxe_rsu_d
 Lxe_rsu_m:
     mov rdi, rsp; mov esi, 8; mov eax, 0x20001f4; syscall
@@ -1975,8 +1993,11 @@ Lxhd_l:
 # ============================================================================
 Lxe_time_unix_ms:
     sub rsp, 32
-    cmp qword ptr [rbp - 96], 0; jne Lxtm_m
-    xor edi, edi; mov rsi, rsp; mov eax, 228; syscall
+    cmp qword ptr [rbp - 96], 1; je Lxtm_m
+    mov eax, 228
+    cmp qword ptr [rbp - 96], 2; jne 1f
+    mov eax, 232                    # FreeBSD SYS_clock_gettime
+1:  xor edi, edi; mov rsi, rsp; syscall
     mov rcx, qword ptr [rsp + 8]
     mov rdi, 1000000; mov rax, rcx; xor edx, edx; div rdi
     mov rcx, qword ptr [rsp]; imul rcx, rcx, 1000; add rax, rcx
@@ -1989,8 +2010,11 @@ Lxtm_m:
 
 Lxe_time_unix_sec:
     sub rsp, 32
-    cmp qword ptr [rbp - 96], 0; jne Lxts_m
-    xor edi, edi; mov rsi, rsp; mov eax, 228; syscall
+    cmp qword ptr [rbp - 96], 1; je Lxts_m
+    mov eax, 228
+    cmp qword ptr [rbp - 96], 2; jne 1f
+    mov eax, 232                    # FreeBSD SYS_clock_gettime
+1:  xor edi, edi; mov rsi, rsp; syscall
     mov rax, qword ptr [rsp]; add rsp, 32; jmp Lxe_ret
 Lxts_m:
     mov rdi, rsp; xor esi, esi; xor edx, edx; mov eax, 0x2000074; syscall
@@ -2001,10 +2025,13 @@ Lxe_time_sleep_us:
     test rax, rax; jle Lxsu_d
     sub rsp, 32
     xor edx, edx; mov rcx, 1000000; div rcx
-    cmp qword ptr [rbp - 96], 0; jne Lxsu_m
+    cmp qword ptr [rbp - 96], 1; je Lxsu_m
     imul rdx, rdx, 1000
     mov qword ptr [rsp], rax; mov qword ptr [rsp + 8], rdx
-    mov rdi, rsp; xor esi, esi; mov eax, 35; syscall
+    mov eax, 35                     # Linux nanosleep
+    cmp qword ptr [rbp - 96], 2; jne 1f
+    mov eax, 240                    # FreeBSD nanosleep
+1:  mov rdi, rsp; xor esi, esi; syscall
     add rsp, 32; jmp Lxsu_d
 Lxsu_m:
     mov qword ptr [rsp], rax; mov dword ptr [rsp + 8], edx
@@ -2354,7 +2381,9 @@ Lxcpu_m:
     mov rdi, rsp; mov esi, 2; lea rdx, [rsp + 8]; lea r10, [rsp + 16]
     xor r8d, r8d; xor r9d, r9d
     mov eax, 0x20000ca
-    syscall
+    cmp qword ptr [rbp - 96], 2; jne 1f
+    mov eax, 202                    # FreeBSD SYS___sysctl
+1:  syscall
     mov eax, dword ptr [rsp + 8]
     add rsp, 144; cmp rax, 1; jge Lxe_ret; mov eax, 1; jmp Lxe_ret
 Lxcpu_fb:

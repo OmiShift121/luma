@@ -68,6 +68,8 @@ x86_64_codegen:
     mov qword ptr [rip + g_bss_size], 64
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_os_save_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_os_save_fbsd
     # Linux x86_64 _start stack: [rsp]=argc, rsp+8=argv, argv+argc*8+8=envp
     mov r13, qword ptr [rip + g_code_len]
     lea rdi, [rip + .Lrt_os_save_lin_start]
@@ -76,14 +78,25 @@ x86_64_codegen:
     lea edi, [r13 + .Losl_bss - .Lrt_os_save_lin_start + 3]
     mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     jmp .Lcg_skip_os_save
+.Lcg_os_save_fbsd:
+    # FreeBSD amd64 _start: rdi=&argc, rdi+8=argv, argv+argc*8+8=envp
+    mov r13, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lrt_os_save_fbsd_start]
+    mov esi, .Lrt_os_save_fbsd_end - .Lrt_os_save_fbsd_start
+    call emit_bytes
+    lea edi, [r13 + .Losf_bss - .Lrt_os_save_fbsd_start + 3]
+    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    jmp .Lcg_skip_os_save
 .Lcg_os_save_mac:
     call cg_save_main_args
 .Lcg_skip_os_save:
 
-    # macOS LC_MAIN enters via dyld call (rsp % 16 == 8); align stack before calling main
+    # macOS LC_MAIN & FreeBSD amd64 _start enter with rsp % 16 == 8; align stack before calling main
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-    mov edi, 0x48; call emit_u8
+10: mov edi, 0x48; call emit_u8
     mov edi, 0x83; call emit_u8
     mov edi, 0xE4; call emit_u8
     mov edi, 0xF0; call emit_u8
@@ -1127,6 +1140,8 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 2f
 1:  lea rdi, [rip + .Lhost_str_len]
     mov esi, .Lhost_str_len_end - .Lhost_str_len
@@ -1240,10 +1255,19 @@ x86_64_codegen:
     je .Lcg_fo_rf_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_rf_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_rf_fbsd
     lea rdi, [rip + .Llin_fs_rf_start]; mov esi, .Llin_fs_rf_end - .Llin_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Llin_fs_rf_pa - .Llin_fs_rf_start - 4]
     mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Llin_fs_rf_grow - .Llin_fs_rf_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    jmp .Lcg_fo_wf
+.Lcg_fo_rf_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_rf_start]; mov esi, .Lfbsd_fs_rf_end - .Lfbsd_fs_rf_start; call emit_bytes
+    lea edi, [r13 + .Lfbsd_fs_rf_pa - .Lfbsd_fs_rf_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfbsd_fs_rf_grow - .Lfbsd_fs_rf_start - 4]
     mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_mac:
@@ -1274,7 +1298,12 @@ x86_64_codegen:
     je .Lcg_fo_wf_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_wf_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_wf_fbsd
     lea rdi, [rip + .Llin_fs_wf_start]; mov esi, .Llin_fs_wf_end - .Llin_fs_wf_start; call emit_bytes
+    jmp .Lcg_fo_ex
+.Lcg_fo_wf_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_wf_start]; mov esi, .Lfbsd_fs_wf_end - .Lfbsd_fs_wf_start; call emit_bytes
     jmp .Lcg_fo_ex
 .Lcg_fo_wf_mac:
     lea rdi, [rip + .Lmac_fs_wf_start]; mov esi, .Lmac_fs_wf_end - .Lmac_fs_wf_start; call emit_bytes
@@ -1296,7 +1325,12 @@ x86_64_codegen:
     je .Lcg_fo_ex_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_ex_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_ex_fbsd
     lea rdi, [rip + .Llin_fs_ex_start]; mov esi, .Llin_fs_ex_end - .Llin_fs_ex_start; call emit_bytes
+    jmp .Lcg_fo_rm
+.Lcg_fo_ex_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_ex_start]; mov esi, .Lfbsd_fs_ex_end - .Lfbsd_fs_ex_start; call emit_bytes
     jmp .Lcg_fo_rm
 .Lcg_fo_ex_mac:
     lea rdi, [rip + .Lmac_fs_ex_start]; mov esi, .Lmac_fs_ex_end - .Lmac_fs_ex_start; call emit_bytes
@@ -1315,7 +1349,12 @@ x86_64_codegen:
     je .Lcg_fo_rm_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_rm_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_rm_fbsd
     lea rdi, [rip + .Llin_fs_rm_start]; mov esi, .Llin_fs_rm_end - .Llin_fs_rm_start; call emit_bytes
+    jmp .Lcg_fo_ac
+.Lcg_fo_rm_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_rm_start]; mov esi, .Lfbsd_fs_rm_end - .Lfbsd_fs_rm_start; call emit_bytes
     jmp .Lcg_fo_ac
 .Lcg_fo_rm_mac:
     lea rdi, [rip + .Lmac_fs_rm_start]; mov esi, .Lmac_fs_rm_end - .Lmac_fs_rm_start; call emit_bytes
@@ -1367,7 +1406,12 @@ x86_64_codegen:
     je .Lcg_fo_nm_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_nm_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_nm_fbsd
     lea rdi, [rip + .Llin_os_nm_start]; mov esi, .Llin_os_nm_end - .Llin_os_nm_start; call emit_bytes
+    jmp .Lcg_fo_ex2
+.Lcg_fo_nm_fbsd:
+    lea rdi, [rip + .Lfbsd_os_nm_start]; mov esi, .Lfbsd_os_nm_end - .Lfbsd_os_nm_start; call emit_bytes
     jmp .Lcg_fo_ex2
 .Lcg_fo_nm_mac:
     lea rdi, [rip + .Lmac_os_nm_start]; mov esi, .Lmac_os_nm_end - .Lmac_os_nm_start; call emit_bytes
@@ -1385,7 +1429,12 @@ x86_64_codegen:
     je .Lcg_fo_ex2_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fo_ex2_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fo_ex2_fbsd
     lea rdi, [rip + .Llin_os_ex_start]; mov esi, .Llin_os_ex_end - .Llin_os_ex_start; call emit_bytes
+    jmp .Lcg_ch_vec
+.Lcg_fo_ex2_fbsd:
+    lea rdi, [rip + .Lfbsd_os_ex_start]; mov esi, .Lfbsd_os_ex_end - .Lfbsd_os_ex_start; call emit_bytes
     jmp .Lcg_ch_vec
 .Lcg_fo_ex2_mac:
     lea rdi, [rip + .Lmac_os_ex_start]; mov esi, .Lmac_os_ex_end - .Lmac_os_ex_start; call emit_bytes
@@ -1399,6 +1448,8 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je .Lcg_cv_grow_chk
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je .Lcg_cv_grow_chk
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     je .Lcg_cv_grow_chk
     cmp qword ptr [rip + g_target], TARGET_UEFI
     je .Lcg_cv_grow_chk
@@ -1419,11 +1470,16 @@ x86_64_codegen:
     je .Lcg_cv_grow_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_cv_grow_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_cv_grow_fbsd
     cmp qword ptr [rip + g_target], TARGET_UEFI
     je .Lcg_cv_grow_uefi
     lea rdi, [rip + .Llin_vec_grow_start]; mov esi, .Llin_vec_grow_end - .Llin_vec_grow_start; call emit_bytes
     lea edi, [r13 + .Lvg_vcache - .Llin_vec_grow_start + 3]
     mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; xor ecx, ecx; call patch_add
+    jmp .Lcg_cv_free
+.Lcg_cv_grow_fbsd:
+    lea rdi, [rip + .Lfbsd_vec_grow_start]; mov esi, .Lfbsd_vec_grow_end - .Lfbsd_vec_grow_start; call emit_bytes
     jmp .Lcg_cv_free
 .Lcg_cv_grow_mac:
     lea rdi, [rip + .Lmac_vec_grow_start]; mov esi, .Lmac_vec_grow_end - .Lmac_vec_grow_start; call emit_bytes
@@ -1446,11 +1502,16 @@ x86_64_codegen:
     je .Lcg_cv_free_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_cv_free_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_cv_free_fbsd
     cmp qword ptr [rip + g_target], TARGET_UEFI
     je .Lcg_cv_free_uefi
     lea rdi, [rip + .Llin_vec_free_start]; mov esi, .Llin_vec_free_end - .Llin_vec_free_start; call emit_bytes
     lea edi, [r13 + .Lvf_vcache - .Llin_vec_free_start + 3]
     mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; xor ecx, ecx; call patch_add
+    jmp .Lcg_cv_push
+.Lcg_cv_free_fbsd:
+    lea rdi, [rip + .Lfbsd_vec_free_start]; mov esi, .Lfbsd_vec_free_end - .Lfbsd_vec_free_start; call emit_bytes
     jmp .Lcg_cv_push
 .Lcg_cv_free_mac:
     lea rdi, [rip + .Lmac_vec_free_start]; mov esi, .Lmac_vec_free_end - .Lmac_vec_free_start; call emit_bytes
@@ -1540,6 +1601,8 @@ x86_64_codegen:
     je .Lcg_cv_rl_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_cv_rl_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_cv_rl_fbsd
     # Reserve 4112-byte BSS stdin read buffer (pos, end, 4096B buf) only when fs.readLine is used
     mov rax, qword ptr [rip + g_bss_size]
     add rax, 7
@@ -1560,6 +1623,12 @@ x86_64_codegen:
     lea edi, [r13 + .Lmrl_p_sbb - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lmrl_p_sbt - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lmrl_p_free - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    jmp .Lcg_cv_cln
+.Lcg_cv_rl_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_rl_start]; mov esi, .Lfbsd_fs_rl_end - .Lfbsd_fs_rl_start; call emit_bytes
+    lea edi, [r13 + .Lfrl_p_sbb - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfrl_p_sbt - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfrl_p_free - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
     jmp .Lcg_cv_cln
 .Lcg_cv_rl_win:
     lea rdi, [rip + .Lwin_fs_rl_start]; mov esi, .Lwin_fs_rl_end - .Lwin_fs_rl_start; call emit_bytes
@@ -1653,6 +1722,8 @@ x86_64_codegen:
     je 10f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 10f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     jne 2f
     lea rdi, [rip + .Lcas_vec]
@@ -1678,7 +1749,12 @@ x86_64_codegen:
     je .Lcg_fs_raw_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fs_raw_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fs_raw_fbsd
     lea rdi, [rip + .Llin_fs_raw_start]; mov esi, .Llin_fs_raw_end - .Llin_fs_raw_start; call emit_bytes
+    jmp .Lcg_fs_path_op
+.Lcg_fs_raw_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_raw_start]; mov esi, .Lfbsd_fs_raw_end - .Lfbsd_fs_raw_start; call emit_bytes
     jmp .Lcg_fs_path_op
 .Lcg_fs_raw_mac:
     lea rdi, [rip + .Lmac_fs_raw_start]; mov esi, .Lmac_fs_raw_end - .Lmac_fs_raw_start; call emit_bytes
@@ -1701,7 +1777,12 @@ x86_64_codegen:
     je .Lcg_fpo_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fpo_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fpo_fbsd
     lea rdi, [rip + .Llin_fs_path_start]; mov esi, .Llin_fs_path_end - .Llin_fs_path_start; call emit_bytes
+    jmp .Lcg_fs_stat_op
+.Lcg_fpo_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_path_start]; mov esi, .Lfbsd_fs_path_end - .Lfbsd_fs_path_start; call emit_bytes
     jmp .Lcg_fs_stat_op
 .Lcg_fpo_mac:
     lea rdi, [rip + .Lmac_fs_path_start]; mov esi, .Lmac_fs_path_end - .Lmac_fs_path_start; call emit_bytes
@@ -1725,7 +1806,12 @@ x86_64_codegen:
     je .Lcg_fso_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fso_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fso_fbsd
     lea rdi, [rip + .Llin_fs_stat_start]; mov esi, .Llin_fs_stat_end - .Llin_fs_stat_start; call emit_bytes
+    jmp .Lcg_fs_list_dir
+.Lcg_fso_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_stat_start]; mov esi, .Lfbsd_fs_stat_end - .Lfbsd_fs_stat_start; call emit_bytes
     jmp .Lcg_fs_list_dir
 .Lcg_fso_mac:
     lea rdi, [rip + .Lmac_fs_stat_start]; mov esi, .Lmac_fs_stat_end - .Lmac_fs_stat_start; call emit_bytes
@@ -1748,9 +1834,16 @@ x86_64_codegen:
     je .Lcg_fld_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_fld_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_fld_fbsd
     lea rdi, [rip + .Llin_fs_ld_start]; mov esi, .Llin_fs_ld_end - .Llin_fs_ld_start; call emit_bytes
     lea edi, [r13 + .Llfld_p_sa  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Llfld_p_vp  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
+    jmp .Lcg_os_misc
+.Lcg_fld_fbsd:
+    lea rdi, [rip + .Lfbsd_fs_ld_start]; mov esi, .Lfbsd_fs_ld_end - .Lfbsd_fs_ld_start; call emit_bytes
+    lea edi, [r13 + .Lffld_p_sa  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lffld_p_vp  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
     jmp .Lcg_os_misc
 .Lcg_fld_mac:
     lea rdi, [rip + .Lmac_fs_ld_start]; mov esi, .Lmac_fs_ld_end - .Lmac_fs_ld_start; call emit_bytes
@@ -1776,8 +1869,14 @@ x86_64_codegen:
     je .Lcg_om_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_om_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_om_fbsd
     lea rdi, [rip + .Llin_os_misc_start]; mov esi, .Llin_os_misc_end - .Llin_os_misc_start; call emit_bytes
     lea edi, [r13 + .Llom_p_sa - .Llin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    jmp .Lcg_os_exec
+.Lcg_om_fbsd:
+    lea rdi, [rip + .Lfbsd_os_misc_start]; mov esi, .Lfbsd_os_misc_end - .Lfbsd_os_misc_start; call emit_bytes
+    lea edi, [r13 + .Lfom_p_sa - .Lfbsd_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     jmp .Lcg_os_exec
 .Lcg_om_mac:
     lea rdi, [rip + .Lmac_os_misc_start]; mov esi, .Lmac_os_misc_end - .Lmac_os_misc_start; call emit_bytes
@@ -1800,12 +1899,22 @@ x86_64_codegen:
     je .Lcg_oe_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_oe_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_oe_fbsd
     lea rdi, [rip + .Llin_os_exec_start]; mov esi, .Llin_os_exec_end - .Llin_os_exec_start; call emit_bytes
     lea edi, [r13 + .Lloe_bss   - .Llin_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lloe_p_sba - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lloe_p_sbt - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lloe_p_vf1 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
     lea edi, [r13 + .Lloe_p_vf2 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
+    jmp .Lcg_ch_net
+.Lcg_oe_fbsd:
+    lea rdi, [rip + .Lfbsd_os_exec_start]; mov esi, .Lfbsd_os_exec_end - .Lfbsd_os_exec_start; call emit_bytes
+    lea edi, [r13 + .Lfoe_bss   - .Lfbsd_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfoe_p_sba - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfoe_p_sbt - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfoe_p_vf1 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfoe_p_vf2 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
     jmp .Lcg_ch_net
 .Lcg_oe_mac:
     lea rdi, [rip + .Lmac_os_exec_start]; mov esi, .Lmac_os_exec_end - .Lmac_os_exec_start; call emit_bytes
@@ -1845,6 +1954,8 @@ x86_64_codegen:
     je .Lcg_net_ok
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_net_ok
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je .Lcg_net_ok
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je .Lcg_net_ok
     mov edi, STDERR_FD
@@ -1876,7 +1987,10 @@ x86_64_codegen:
     je .Lcg_nh_tl_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_tl_start]; mov esi, .Llin_tl_end - .Llin_tl_start; jmp 2f
+11: lea rdi, [rip + .Lfbsd_tl_start]; mov esi, .Lfbsd_tl_end - .Lfbsd_tl_start; jmp 2f
 1:  lea rdi, [rip + .Lmac_tl_start]; mov esi, .Lmac_tl_end - .Lmac_tl_start
 2:  call emit_bytes
     jmp .Lcg_nh_ta
@@ -1898,7 +2012,10 @@ x86_64_codegen:
     je .Lcg_nh_ta_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_ta_start]; mov esi, .Llin_ta_end - .Llin_ta_start; jmp 2f
+11: lea rdi, [rip + .Lfbsd_ta_start]; mov esi, .Lfbsd_ta_end - .Lfbsd_ta_start; jmp 2f
 1:  lea rdi, [rip + .Lmac_ta_start]; mov esi, .Lmac_ta_end - .Lmac_ta_start
 2:  call emit_bytes
     jmp .Lcg_nh_tc
@@ -1915,8 +2032,12 @@ x86_64_codegen:
     je .Lcg_nh_tc_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_tc_start]; mov esi, .Llin_tc_end - .Llin_tc_start; call emit_bytes
     lea edi, [r13 + .Llin_tc_p4 - .Llin_tc_start + 1]; jmp 2f
+11: lea rdi, [rip + .Lfbsd_tc_start]; mov esi, .Lfbsd_tc_end - .Lfbsd_tc_start; call emit_bytes
+    lea edi, [r13 + .Lfbsd_tc_p4 - .Lfbsd_tc_start + 1]; jmp 2f
 1:  lea rdi, [rip + .Lmac_tc_start]; mov esi, .Lmac_tc_end - .Lmac_tc_start; call emit_bytes
     lea edi, [r13 + .Lmac_tc_p4 - .Lmac_tc_start + 1]
 2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
@@ -1938,7 +2059,10 @@ x86_64_codegen:
     je .Lcg_nh_sn_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_sn_start]; mov esi, .Llin_sn_end - .Llin_sn_start; jmp 2f
+11: lea rdi, [rip + .Lfbsd_sn_start]; mov esi, .Lfbsd_sn_end - .Lfbsd_sn_start; jmp 2f
 1:  lea rdi, [rip + .Lmac_sn_start]; mov esi, .Lmac_sn_end - .Lmac_sn_start
 2:  call emit_bytes
     jmp .Lcg_nh_rv
@@ -1961,9 +2085,13 @@ x86_64_codegen:
     je .Lcg_nh_rv_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_rv_start]; mov esi, .Llin_rv_end - .Llin_rv_start; call emit_bytes
     mov edi, .Llin_rv_end - .Llin_rv_read; call cg_patch_tcp_read
     lea edi, [r13 + .Llin_rv_bss - .Llin_rv_start + 3]; jmp 2f
+11: lea rdi, [rip + .Lfbsd_rv_start]; mov esi, .Lfbsd_rv_end - .Lfbsd_rv_start; call emit_bytes
+    lea edi, [r13 + .Lfbsd_rv_bss - .Lfbsd_rv_start + 3]; jmp 2f
 1:  lea rdi, [rip + .Lmac_rv_start]; mov esi, .Lmac_rv_end - .Lmac_rv_start; call emit_bytes
     lea edi, [r13 + .Lmac_rv_bss - .Lmac_rv_start + 3]
 2:  mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
@@ -1982,7 +2110,10 @@ x86_64_codegen:
     je .Lcg_nh_cl_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_cl_start]; mov esi, .Llin_cl_end - .Llin_cl_start; jmp 2f
+11: lea rdi, [rip + .Lfbsd_cl_start]; mov esi, .Lfbsd_cl_end - .Lfbsd_cl_start; jmp 2f
 1:  lea rdi, [rip + .Lmac_cl_start]; mov esi, .Lmac_cl_end - .Lmac_cl_start
 2:  call emit_bytes
     jmp .Lcg_nh_ub
@@ -1999,7 +2130,10 @@ x86_64_codegen:
     je .Lcg_nh_ub_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_ub_start]; mov esi, .Llin_ub_end - .Llin_ub_start; jmp 2f
+11: lea rdi, [rip + .Lfbsd_ub_start]; mov esi, .Lfbsd_ub_end - .Lfbsd_ub_start; jmp 2f
 1:  lea rdi, [rip + .Lmac_ub_start]; mov esi, .Lmac_ub_end - .Lmac_ub_start
 2:  call emit_bytes
     jmp .Lcg_nh_us
@@ -2020,8 +2154,12 @@ x86_64_codegen:
     je .Lcg_nh_us_win
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     lea rdi, [rip + .Llin_us_start]; mov esi, .Llin_us_end - .Llin_us_start; call emit_bytes
     lea edi, [r13 + .Llin_us_p4 - .Llin_us_start + 1]; jmp 2f
+11: lea rdi, [rip + .Lfbsd_us_start]; mov esi, .Lfbsd_us_end - .Lfbsd_us_start; call emit_bytes
+    lea edi, [r13 + .Lfbsd_us_p4 - .Lfbsd_us_start + 1]; jmp 2f
 1:  lea rdi, [rip + .Lmac_us_start]; mov esi, .Lmac_us_end - .Lmac_us_start; call emit_bytes
     lea edi, [r13 + .Lmac_us_p4 - .Lmac_us_start + 1]
 2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
@@ -2048,8 +2186,13 @@ x86_64_codegen:
     lea rdi, [rip + .Llin_poll]
     mov esi, .Llin_poll_end - .Llin_poll
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 11f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-    lea rdi, [rip + .Lmac_poll]
+    lea rdi, [rip + .Lfbsd_poll]
+    mov esi, .Lfbsd_poll_end - .Lfbsd_poll
+    jmp 1f
+11: lea rdi, [rip + .Lmac_poll]
     mov esi, .Lmac_poll_end - .Lmac_poll
 1:  call emit_bytes
 .Lcg_poll_done:
@@ -2121,10 +2264,19 @@ x86_64_codegen:
     je 211f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je 212f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 213f
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], rax
     lea rdi, [rip + .Lrt_sync_op_start]
     mov esi, .Lrt_sync_op_end - .Lrt_sync_op_start
+    call emit_bytes
+    jmp 22f
+213:
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8], rax
+    lea rdi, [rip + .Lrt_sync_fbsd_start]
+    mov esi, .Lrt_sync_fbsd_end - .Lrt_sync_fbsd_start
     call emit_bytes
     jmp 22f
 211:
@@ -2279,8 +2431,12 @@ x86_64_codegen:
     mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
     xor edi, edi
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 22043f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 22041f
-    mov edi, 1
+    mov edi, 2
+    jmp 22041f
+22043: mov edi, 1
 22041: call emit_u32
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
@@ -2292,7 +2448,11 @@ x86_64_codegen:
     mov qword ptr [rip + g_helper_offs + HELPER_NET_EPOLL * 8], rax
     lea rdi, [rip + .Lrt_net_epoll_start]
     mov esi, .Lrt_net_epoll_end - .Lrt_net_epoll_start
-    call emit_bytes
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    jne 22051f
+    lea rdi, [rip + .Lrt_net_epoll_fbsd_start]
+    mov esi, .Lrt_net_epoll_fbsd_end - .Lrt_net_epoll_fbsd_start
+22051: call emit_bytes
 221:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_COPY_BYTES
     jz 222f
@@ -2325,7 +2485,13 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_net_ubatch_lin_start]
     mov esi, .Lrt_net_ubatch_lin_end - .Lrt_net_ubatch_lin_start
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 2251f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 225f
+    lea rdi, [rip + .Lrt_net_ubatch_fbsd_start]
+    mov esi, .Lrt_net_ubatch_fbsd_end - .Lrt_net_ubatch_fbsd_start
+    jmp 225f
+2251:
     lea rdi, [rip + .Lrt_net_ubatch_mac_start]
     mov esi, .Lrt_net_ubatch_mac_end - .Lrt_net_ubatch_mac_start
 225:

@@ -3678,7 +3678,8 @@ X64_VEC_PUSH 1, byte, sil
     je .Lcc_p_f32
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_OBJ; je 1f
-    cmp qword ptr [rip + g_target], TARGET_MACOS_X64; jne 2f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; jne 2f
 1:  mov edi, 0xBE; call emit_u8; mov edi, r14d; call emit_u32
     mov edi, HELPER_PRINT_I64; mov esi, HBIT_PRINT_I64; call emit_call_helper
     jmp .Lce_ret
@@ -3695,7 +3696,8 @@ X64_VEC_PUSH 1, byte, sil
 .Lcc_p_u64:
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_OBJ; je 1f
-    cmp qword ptr [rip + g_target], TARGET_MACOS_X64; jne 2f
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; jne 2f
 1:  mov edi, 0xBE; call emit_u8; mov edi, r14d; call emit_u32
     mov edi, HELPER_PRINT_U64; mov esi, HBIT_PRINT_U64; call emit_call_helper
     jmp .Lce_ret

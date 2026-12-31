@@ -595,6 +595,7 @@ cg_pack_tree:
 # rdx = fast exit fixup when the caller must also emit a scalar version.
 cg_try_packed_sum:
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; jne .Lps_no
 1:  cmp qword ptr [rip + cg_par_acc_id], -1; jne .Lps_no
     cmp r13, 64; jb .Lps_no
@@ -1024,6 +1025,7 @@ cg_try_vec_sum:
     jmp 1f
 0:  cmp qword ptr [rip + g_target], TARGET_OBJ; je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; jne .Lvs32_seq
 1:  lea rdi, [rip + .Lvs32_sse]; mov esi, .Lvs32_sse_end - .Lvs32_sse; call emit_bytes
     lea rdi, [rip + .Lvs_tz]; mov esi, .Lvs_tz_end - .Lvs_tz; call emit_bytes
@@ -1968,6 +1970,7 @@ cg_try_signed_dec:
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_OBJ; je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; jne .Lsd_no
 1:  test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lsd_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lsd_no
@@ -3698,6 +3701,7 @@ cg_try_str_hash:
     mov r12, rdi
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; jne .Lsh_no
 1:  test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Lsh_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lsh_no
