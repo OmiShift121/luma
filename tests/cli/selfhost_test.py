@@ -21,8 +21,10 @@ def build_selfhost_macos():
         for p in (ROOT / "compiler_selfhost/src").glob("*.lm"):
             (tdp / p.name).write_bytes(p.read_bytes())
         (tdp / "host_target.lm").write_text(
+            'import * as fs from "fs";\n'
             'export function hostDefaultTarget(): i64 { return 6; }\n'
             'export function hostTargetName(): str { return "macos-arm64"; }\n'
+            'export function hostReadLine(): str { return fs.readLine() ?? ""; }\n'
         )
         subprocess.run(
             [LUMA, "build", "--release", "--single-core", "--target", "macos-arm64", "main.lm", "-o", SELFHOST],

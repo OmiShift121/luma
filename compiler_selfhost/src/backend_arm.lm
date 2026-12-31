@@ -128,8 +128,8 @@ function a64BitmaskBits(k: i64): i64 {
     if (((k + 1) & k) != 0) { return 0; }
     let bits: i64 = 0;
     let t = k;
-    while (t != 0 && bits < 63) {
-        t = (t >> 1) & 0x7FFFFFFFFFFFFFFF;
+    while (t > 0 && bits < 63) {
+        t = t >> 1;
         bits = bits + 1;
     }
     if (bits >= 1 && bits <= 62) { return bits; }

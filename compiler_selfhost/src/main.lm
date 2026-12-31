@@ -1,7 +1,7 @@
 // compiler_selfhost/src/main.lm - Native Self-Hosted Luma Compiler (All 12 Host Platforms, 13 Targets)
 import * as fs from "fs";
 import * as os from "os";
-import { hostDefaultTarget, hostTargetName } from "./host_target.lm";
+import { hostDefaultTarget, hostTargetName, hostReadLine } from "./host_target.lm";
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
@@ -156,7 +156,7 @@ function resetCompilerState(ir: i64[]) {
 function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
     let scratch: u8[65535] = [0; 65535];
     while (true) {
-        const path = fs.readLine() ?? "";
+        const path = hostReadLine();
         if (path.len() == 0) { break; }
         resetCompilerState(ir);
         const n = appendFileToSrc(path, mem, scratch, 0);

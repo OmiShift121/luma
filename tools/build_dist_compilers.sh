@@ -35,7 +35,11 @@ PLATFORMS=(
 
 for entry in "${PLATFORMS[@]}"; do
     IFS='|' read -r tgt tid hname outname <<< "$entry"
-    cat > "$HOST_FILE" <<EOF
+    case "$tgt" in
+        x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64)
+            cat > "$HOST_FILE" <<EOF
+import * as fs from "fs";
+
 export function hostDefaultTarget(): i64 {
     return $tid;
 }
@@ -43,7 +47,28 @@ export function hostDefaultTarget(): i64 {
 export function hostTargetName(): str {
     return "$hname";
 }
+
+export function hostReadLine(): str {
+    return fs.readLine() ?? "";
+}
 EOF
+            ;;
+        *)
+            cat > "$HOST_FILE" <<EOF
+export function hostDefaultTarget(): i64 {
+    return $tid;
+}
+
+export function hostTargetName(): str {
+    return "$hname";
+}
+
+export function hostReadLine(): str {
+    return "";
+}
+EOF
+            ;;
+    esac
     # Diagnostics embed the source name. Keep the random directory out
     # of the binary and the macOS signature that covers it.
     (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname")
