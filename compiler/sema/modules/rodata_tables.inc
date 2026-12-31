@@ -456,6 +456,11 @@ SEC_RODATA
 .Le_sync_lifetime_cause: .asciz "freeing a handle invalidates every alias of that handle"
 .Le_sync_lifetime_help:  .asciz "free the handle once, after its last use"
 
+.Le_borrow_code:     .asciz "E0205"
+.Le_borrow_title:    .asciz "cannot borrow a slice and pass the same vector as a mutable parameter"
+.Le_borrow_cause:    .asciz "growing or replacing the vector can invalidate the slice"
+.Le_borrow_help:     .asciz "finish the mutation first, pass a separate buffer, or remove mut from the vector parameter"
+
 .Le_immut_code:      .asciz "E0201"
 .Le_immut_title:     .asciz "cannot assign to immutable binding"
 .Le_immut_cause:     .asciz "variables declared with 'const' (and function parameters) are immutable"

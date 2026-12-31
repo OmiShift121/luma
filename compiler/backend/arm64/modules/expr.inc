@@ -546,12 +546,11 @@ a64_emit_expr:
     pop rdi
     call a64_emit_agg_copy
 .Lae_to_jmp:
-    call a64_emit_b_ph                      # b catch_handler
-    mov rcx, qword ptr [r15 + 24]
-    cmp rcx, 64
-    jae .Lae_to_ok
-    mov dword ptr [r15 + 32 + rcx * 4], eax
-    inc qword ptr [r15 + 24]
+    # Link pending error branches through the word reserved for each B.
+    mov eax, dword ptr [rip + g_code_len]
+    mov edi, dword ptr [r15 + 24]
+    mov dword ptr [r15 + 24], eax
+    call a64_emit32
 
 .Lae_to_ok:
     mov edi, r13d

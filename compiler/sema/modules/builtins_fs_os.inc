@@ -181,6 +181,7 @@
 .Lsbf_mut_bytes:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+.Lsbf_check_mut_bytes:                       # rdi = destination buffer node index
     push rdi
     call sema_expr
     pop rdi

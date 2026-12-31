@@ -4,7 +4,7 @@ import {
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
-    ST_RO_TRAP, ST_RO_EMPTY,
+    ST_RO_TRAP, ST_RO_EMPTY, usesHelper,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_BSS,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
@@ -55,6 +55,17 @@ function rvAddi(ir: i64[], mem: u8[], rdrs1: i64, imm: i64) {
 function rvLi(ir: i64[], mem: u8[], rd: i64, imm: i64) {
     if (imm >= -2048 && imm <= 2047) {
         rvAddi(ir, mem, rd << 5, imm);
+        return;
+    }
+    const sign = imm >> 31;
+    if (ir[ST_TARGET()] == TGT_RISCV64() && sign != 0 && sign != -1) {
+        // Peel a signed 12-bit ADDI operand, carrying its sign into the prefix.
+        let prefix = imm >> 12;
+        const low = imm & 4095;
+        if (low >= 2048) { prefix += 1; }
+        rvLi(ir, mem, rd, prefix);
+        rvI(ir, mem, (0x13 << 20) | (1 << 12) | (rd << 5) | rd, 12);         // slli rd, rd, 12
+        if (low != 0) { rvAddi(ir, mem, (rd << 5) | rd, low); }
         return;
     }
     // LUI sign-extends bit 31 on RV64. A rounded positive high part of
@@ -131,8 +142,6 @@ function rvPopReg(ir: i64[], mem: u8[], rd: i64, wsf3: i64) {
 }
 
 function emitRvHelpers(ir: i64[], mem: u8[], wsf3: i64) {
-    const ws = wsf3 >> 4;
-    const f3 = wsf3 & 7;
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
     ir[ST_RO_TRAP()]  = addRodataStr(ir, mem, "luma runtime error: bounds/div0 trap\n");
@@ -264,6 +273,14 @@ function emitRvHelpers(ir: i64[], mem: u8[], wsf3: i64) {
     rvAddi(ir, mem, (2 << 5) | 2, 48);
     emit32(ir, mem, 0x00008067);
 
+    if (usesHelper(ir, HLP_ARG_STR())) { rvEmitArgStr(ir, mem, wsf3); }
+    if (usesHelper(ir, HLP_FS_READ())) { rvEmitFileRead(ir, mem); }
+    if (usesHelper(ir, HLP_FS_WRITE())) { rvEmitFileWrite(ir, mem); }
+}
+
+function rvEmitArgStr(ir: i64[], mem: u8[], wsf3: i64) {
+    const ws = wsf3 >> 4;
+    const f3 = wsf3 & 7;
     // HLP_ARG_STR(a0 = idx) -> a0 = cstr
     ir[ST_H_ARG_STR()] = ir[ST_CODE_LEN()];
     rvAuipcBss(ir, mem, 5, 0);
@@ -280,7 +297,9 @@ function emitRvHelpers(ir: i64[], mem: u8[], wsf3: i64) {
     rvPatchJ(mem, aOob, ir[ST_CODE_LEN()]);
     rvAuipcRo(ir, mem, 10, ir[ST_RO_EMPTY()]);
     emit32(ir, mem, 0x00008067);
+}
 
+function rvEmitFileRead(ir: i64[], mem: u8[]) {
     // HLP_FS_READ(a0=path, a1=buf, a2=len) -> a0
     ir[ST_H_FS_READ()] = ir[ST_CODE_LEN()];
     rvAddi(ir, mem, (5 << 5) | 11, 0);                                        // t0 = buf
@@ -300,7 +319,9 @@ function emitRvHelpers(ir: i64[], mem: u8[], wsf3: i64) {
     rvAddi(ir, mem, (10 << 5) | 5, 0); emit32(ir, mem, 0x00008067);
     rvPatchJ(mem, eR, ir[ST_CODE_LEN()]);
     rvAddi(ir, mem, 10 << 5, -1); emit32(ir, mem, 0x00008067);
+}
 
+function rvEmitFileWrite(ir: i64[], mem: u8[]) {
     // HLP_FS_WRITE(a0=path, a1=buf, a2=len, a3=mode) -> a0
     ir[ST_H_FS_WRITE()] = ir[ST_CODE_LEN()];
     rvAddi(ir, mem, (5 << 5) | 11, 0);
@@ -550,7 +571,11 @@ export function codegenRiscv(ir: i64[], mem: u8[]) {
             rvPopReg(ir, mem, 12, wsf3); rvPopReg(ir, mem, 11, wsf3); rvPopReg(ir, mem, 10, wsf3);
             rvJalHelper(ir, mem, HLP_FS_READ()); rvPushA0(ir, mem, wsf3);
         } else if (op == OP_FS_WRITE()) {
-            rvPopReg(ir, mem, 12, wsf3); rvAddi(ir, mem, (2 << 5) | 2, ws);
+            rvPopReg(ir, mem, 12, wsf3); rvPopReg(ir, mem, 13, wsf3);           // a2 = request, a3 = capacity
+            emit32(ir, mem, 0x00065463);                                       // bge a2, zero, +8
+            rvAddi(ir, mem, 12 << 5, 0);
+            emit32(ir, mem, 0x00C6F463);                                       // bgeu a3, a2, +8
+            rvAddi(ir, mem, (12 << 5) | 13, 0);
             rvPopReg(ir, mem, 11, wsf3); rvPopReg(ir, mem, 10, wsf3);
             if (a != 0) { rvLi(ir, mem, 13, 493); } else { rvLi(ir, mem, 13, 420); }
             rvJalHelper(ir, mem, HLP_FS_WRITE()); rvPushA0(ir, mem, wsf3);

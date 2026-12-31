@@ -47,7 +47,7 @@ cg_cnt_depths:       .space 1024
 # All variable IDs need a location. CG_MAX_VARS only bounds optimization tables.
 cg_var_loc:          .space VMETA_CAP        # i32: >=0 reg_id (0..8), <0 [rbp + off]
 cg_used_callee_mask: .quad 0        # bits 0..4 => rbx(4), r12(5), r13(6), r14(7), r15(8)
-cg_has_frame:        .quad 0        # 1 if any variable spilled to [rbp - off]
+cg_has_frame:        .quad 0        # fixed frame for spills or catch handlers
 cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<T>/StringBuilder
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
