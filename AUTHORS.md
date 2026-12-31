@@ -1,9 +1,9 @@
 # Luma authors and contributors
 
-The original license names these copyright holders.
+The current [project notice](NOTICE) lists both copyright holders.
 
-- Copyright (c) 2026 Popsuk Klinmontha
-- Copyright (c) 2026 Phapoom Saksri
+- Copyright (c) 2026–2027 Popsuk Klinmontha
+- Copyright (c) 2026–2027 Phapoom Saksri
 
 The Git history through [92b1d8a](https://github.com/luma-lang/luma/commit/92b1d8aeaca567756205ce077ecbaf3fb53ca506)
 also records contributions under these names, in alphabetical order.
@@ -20,5 +20,5 @@ For the current list, run `git shortlog -sn HEAD`. Corrections and
 missing credits are welcome through the
 [issue tracker](https://github.com/luma-lang/luma/issues).
 
-See [NOTICE](NOTICE) and the [original MIT license](LICENSES/MIT.txt).
+The [original MIT license](LICENSES/MIT.txt) preserves both 2026 notices.
 Third-party notices remain with their components.
