@@ -23,6 +23,10 @@ println(total);
 Run `luma total.lm`. It prints `39`. For a project with a manifest and
 tests, run `luma new hello`, then `cd hello` and `luma run`.
 
+Luma 0.10.12 creates Edition 2026 projects. Starting with 0.11.0,
+new projects use [Edition 2027](docs/ai/parts/cli.md#project-editions).
+Existing projects can keep their 2026 manifests.
+
 The [lessons](docs/human/learn/) cover language basics and walk through
 a few projects. You can also explore a [health monitor](examples/healthcheck/),
 a [desktop chat client](examples/chat/) or a [small kernel](examples/mini_os/).

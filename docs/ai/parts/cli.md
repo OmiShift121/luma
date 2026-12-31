@@ -227,6 +227,23 @@ luma help [COMMAND]                  # short help, or help for one command (same
 - `--no-overflow-checks` explicitly opts out of integer overflow traps (arithmetic wraps on overflow). Array/`Vec` bounds checks, division-by-zero checks and shift-range checks remain enabled.
 - `luma.toml` keys include `target`, `luma_version`, `[lib] entry` and `[dependencies]`, plus `[dependencies.native]` (`libs = [...]`, `paths = [...]`, auto-linked during `luma build` and `luma run`).
 
+## Project editions
+
+`luma new` writes the default edition and the compiler version to
+`luma.toml`. The self-hosted compiler also uses these defaults for
+`luma init`. The release determines the edition, so rebuilding an older
+compiler in a new calendar year keeps the same project defaults.
+
+| Compiler | Default `edition` for new projects |
+| --- | --- |
+| 0.10.x | `"2026"` |
+| 0.11.0 | `"2027"` |
+
+Use `luma -vV` on the full compiler to see its default. Building or
+checking an existing project leaves its manifest unchanged. Both
+editions currently use the same language rules. The full compiler checks
+`luma_version` separately as the minimum compiler version.
+
 ## Host differences
 
 On x86_64, range checks can use either comparison order, including

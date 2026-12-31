@@ -235,6 +235,12 @@ else
     fail "Expected an optional string diagnostic after reassignment: $ERR_LEN"
 fi
 
+if python3 "$ROOT/tests/cli/editions.py"; then
+    ok "Project editions follow compiler releases and preserve 2026 manifests"
+else
+    fail "Project edition defaults and compatibility"
+fi
+
 # 11d. Output must be identical with default multi-core and --single-core
 for SRC in "$ROOT"/tests/run/*.lm; do
     NAME="$(basename "$SRC" .lm)"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import * as fs from "fs";
 import * as os from "os";
+import { compilerVersion, projectEdition } from "./build_info.lm";
 import { hostDefaultTarget, hostTargetName, hostReadLine } from "./host_target.lm";
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
@@ -54,7 +55,11 @@ function writeTemplateProject(projName: str) {
     let p: i64 = 0;
     p = writeStrToBuf(tmp, p, "[package]\nname = \"");
     p = writeStrToBuf(tmp, p, projName);
-    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"2026\"\nluma_version = \"0.10.11\"\n\n[build]\ntarget = \"");
+    p = writeStrToBuf(tmp, p, "\"\nversion = \"0.1.0\"\nedition = \"");
+    p = writeStrToBuf(tmp, p, projectEdition());
+    p = writeStrToBuf(tmp, p, "\"\nluma_version = \"");
+    p = writeStrToBuf(tmp, p, compilerVersion());
+    p = writeStrToBuf(tmp, p, "\"\n\n[build]\ntarget = \"");
     p = writeStrToBuf(tmp, p, hostTargetName());
     p = writeStrToBuf(tmp, p, "\"\n");
     fs.writeBytes("luma.toml", tmp, p);
@@ -128,7 +133,9 @@ function appendFileToSrc(path: str, mem: u8[], scratch: u8[], curLen: i64): i64 
 }
 
 function printHelp() {
-    print("luma 0.10.12 (native self-hosted, host: ");
+    print("luma ");
+    print(compilerVersion());
+    print(" (native self-hosted, host: ");
     print(hostTargetName());
     println(")");
     println("This bootstrap compiler implements a subset of the language.");
@@ -269,7 +276,9 @@ function main() {
 
     const cmd = os.argStr(1);
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
-        print("luma 0.10.12 (");
+        print("luma ");
+        print(compilerVersion());
+        print(" (");
         print(hostTargetName());
         println(", native self-hosted)");
         os.exit(0);
