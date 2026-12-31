@@ -70,6 +70,41 @@ establish a general speed ranking.
 The original [run.py](run.py) remains available for the small two-column
 CSV startup comparison. Its format and workload differ from this study.
 
+## Checked byte loops on x86-64
+
+Use `--baseline-luma` to include a second compiler in every round.
+Both compile the same reporter with the same flags. Each must pass the
+edge cases and match the Python result on every timed run. The runner
+always compares the build passed to `--luma` with the other builds.
+
+```sh
+for seed in 123456789 422462129; do
+  taskset -c 5 python3 -B bench/compare/logs/report.py \
+    --baseline-luma /path/to/older/luma --clang clang --pgo \
+    --seed "$seed" -n 48 --json "logs-$seed.json"
+done
+```
+
+The x86-64 backend can load a byte directly from a checked fixed array,
+increment a private counter without a branch and jump back to the top
+of a range loop from an early `continue`. The reporter source stayed
+the same. Its binary shrank by 19 bytes.
+
+On Linux 7.4.0 on a Ryzen 9 5950X, we compared `560604a` and `9faaa30`
+on 200,000 rows in 48 files. The table shows median milliseconds
+for Luma and the fastest profile of each other compiler. The
+[48 rounds](checked-loops.csv) include all 14 builds. The host also
+ran tests on other cores.
+
+| Seed | Luma before | Luma after | GCC 16.2 | Clang 23.1 | Rust 1.100.1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 123456789 | 7.777 | 6.014 | 5.354 | 6.728 | 6.417 |
+| 422462129 | 7.755 | 5.990 | 5.362 | 6.704 | 6.419 |
+
+The paired median reduction was 22.5% and 22.8%. Luma finished ahead
+of Clang and Rust on both seeds. GCC with native tuning, LTO and PGO
+finished first. Luma took 13.1% and 11.4% longer than that build.
+
 ## Measuring the x86-64 branch change
 
 On a Ryzen 9 5950X running Linux x86-64, the same Luma source took
