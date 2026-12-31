@@ -1809,6 +1809,9 @@ cg_case_var:
     test eax, eax; jnz .Lcs_loop_exit
     call cg_try_vec_append
     test eax, eax; jnz .Lcs_loop_exit
+    mov rdi, r14
+    call cg_guard_str_copy
+    mov r14, rax
 .Lfr_body:
     call cg_align_loop
     mov r13, qword ptr [rip + g_code_len]   # body start
