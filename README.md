@@ -49,17 +49,17 @@ subset. Use `make dist-compilers` to build the latter for all 12 hosts.
 
 See the [command reference](docs/ai/parts/cli.md), [package catalog](https://github.com/luma-lang/library)
 and [VS Code extension](https://github.com/luma-lang/luma-vscode).
-For a bug report, [open an issue](https://github.com/luma-lang/luma/issues/new)
+For a bug report, [open an issue](https://github.com/luma-lang/luma/issues/new/choose)
 with a small example, your operating system, the command you ran and
-the output of `luma -vV`.
+the output of `luma -vV`. For a possible security issue, follow the
+[security policy](.github/SECURITY.md) before sharing details.
 
 ## Contributing
 
-Read the [compiler overview](docs/architecture/overview.md) and
-[roadmap](docs/architecture/roadmap.md). Include a regression test with
-a fix and run `make test` on Linux. For platform-specific changes,
-tell reviewers which hosts and targets you tested. Check the
-[contribution terms](docs/licensing.md#contributing-code) before sending a patch.
+The [contributor guide](.github/CONTRIBUTING.md) explains where to put
+regression tests, how to check a patch and which
+[contribution terms](docs/licensing.md#contributing-code) apply.
+Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Performance
 
