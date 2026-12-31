@@ -1,0 +1,29 @@
+function sum(s: str): i64 {
+    const rows = s.len() / 3;
+    let total = 0;
+    for (const row of 0..rows) {
+        const base = row * 3;
+        if (s[base] == 33) { continue; }
+        if (s[base] == 35) { break; }
+        total += (s[base] as i64) + (s[base + 2] as i64);
+    }
+    return total;
+}
+
+function pairs(a: str, b: str): i64 {
+    let total = 0;
+    for (const i of 1..a.len() / 2) {
+        for (const j of 0..b.len() / 3) {
+            total += (a[i * 2 + 1] as i64) * (b[j * 3] as i64);
+        }
+    }
+    return total;
+}
+
+function main() {
+    println(sum(""));
+    println(sum("ab"));
+    println(sum("a_b!cdC_D#efg_h"));
+    println(sum("éx!abq\0abcd"));
+    println(pairs("aAbBcCd", "1ab2cd3"));
+}

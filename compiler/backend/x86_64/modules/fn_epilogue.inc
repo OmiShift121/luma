@@ -327,7 +327,7 @@ cg_emit_fn:
     call mem_zero
     mov qword ptr [rip + cg_body_calls], 0
     lea rdi, [rip + cg_str_range]
-    mov esi, CG_MAX_VARS * 4
+    mov esi, CG_MAX_VARS * 8                # cg_str_range and cg_str_stride
     call mem_zero
     lea rdi, [rip + cg_var_read]
     mov esi, CG_MAX_VARS

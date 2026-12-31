@@ -1,0 +1,11 @@
+// expect-error: overflow_scaled_product.lm:4:18
+// expect-release: integer overflow in function 'scale'
+function scale(x: i64): i64 {
+    return 1 - x * 2;
+}
+
+function main() {
+    println(scale(0));
+    // The difference would fit, but the product overflows first.
+    println(scale(4611686018427387904));
+}

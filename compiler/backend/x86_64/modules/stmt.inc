@@ -1161,6 +1161,29 @@ cg_try_construct:
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     mov rsi, qword ptr [rsp]
     call cg_collect_asg
+    # Keep consecutive comparisons of the same value together inside a loop.
+    # A nonmatching value falls through every test to the final else.
+    cmp qword ptr [rip + cg_loop_depth], 0
+    je .Lcs_if_pair
+    mov rdi, r12
+    call cg_case_var
+    test eax, eax
+    js .Lcs_if_pair
+    mov r13d, eax
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    call cg_case_var
+    cmp eax, r13d
+    jne .Lcs_if_pair
+    mov rbx, qword ptr [rsp]
+    mov qword ptr [rbp - 48], 0            # head of jumps to a shared join
+    call .Lcs_cases
+    mov rdi, qword ptr [rbp - 48]
+    call cg_patch_guard
+    jmp .Lcs_if_join
+
+.Lcs_if_pair:
     mov rbx, qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_guard
@@ -1235,6 +1258,102 @@ cg_try_construct:
     pop rdi
     call cg_js_apply
     jmp .Lcs_ret
+
+# cg_case_var(rdi=node ptr) -> eax=variable in `if (x == integer) ... else ...`, or -1.
+cg_case_var:
+    mov eax, -1
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_IF
+    jne 9f
+    cmp qword ptr [rdi + NODE_OFF_C], -1
+    je 9f
+    mov rcx, qword ptr [rdi + NODE_OFF_A]
+    cmp rcx, -1
+    je 9f
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BINARY
+    jne 9f
+    cmp dword ptr [rcx + NODE_OFF_EXTRA], TOK_EQ
+    jne 9f
+    mov rdx, qword ptr [rcx + NODE_OFF_B]
+    cmp rdx, -1
+    je 9f
+    shl rdx, NODE_SHIFT
+    add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT
+    jne 9f
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    cmp rcx, -1
+    je 9f
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT
+    jne 9f
+    mov eax, dword ptr [rcx + NODE_OFF_SYM]
+9:  ret
+
+# r12 = current if, r13d = compared variable, rbx = assigned-variable frame.
+# Emit matching arms in reverse order. Each contributes to the same range
+# union and jumps directly to the join, even for a long chain of tests.
+.Lcs_cases:
+    push r12
+    push r14
+    push qword ptr [rip + cg_fact_n]
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call cg_emit_true_guard
+    mov r14, rax
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov esi, 1
+    call cg_fact_cond
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    call cg_case_var
+    cmp eax, r13d
+    jne .Lcs_case_default
+    mov r12, rdi
+    call .Lcs_cases
+    mov r12, qword ptr [rsp + 16]
+    jmp .Lcs_case_match
+
+.Lcs_case_default:
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    call .Lcs_case_arm
+.Lcs_case_match:
+    mov rdi, qword ptr [rsp]
+    call cg_fact_undo
+    call cg_bchk_clear
+    mov edi, 0xE9; call emit_u8             # jmp join
+    mov edi, dword ptr [rbp - 48]
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rbp - 48], rax
+    call emit_u32
+    mov rdi, r14
+    call cg_patch_guard
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    xor esi, esi
+    call cg_fact_cond
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call .Lcs_case_arm
+    mov rdi, qword ptr [rsp]
+    call cg_fact_undo
+    add rsp, 8
+    pop r14
+    pop r12
+    ret
+
+.Lcs_case_arm:
+    push rdi
+    mov qword ptr [rip + cg_rax_end], -1
+    call cg_emit_if_block
+    mov rdi, qword ptr [rsp]
+    call cg_block_exits
+    test eax, eax
+    jnz 1f
+    mov rdi, rbx
+    call cg_js_union
+1:  pop rdi
+    ret
 
 # --- While (rotated: guard once, then the condition sits at the bottom) ---
 .Lcs_while:

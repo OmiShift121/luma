@@ -134,6 +134,7 @@ cg_range_depth:      .quad 0
 cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
 cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
 cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
+cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s.len()/w bound
 cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
 cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
 cg_var_is_param:     .space CG_MAX_VARS
