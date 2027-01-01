@@ -7,9 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Unpublished tag to build. Leave blank to use v<VERSION>.'
+        description: 'Existing tag to build. Leave blank to use v<VERSION>.'
         required: false
         default: ''
+      verify_only:
+        description: Build and test release artifacts without publishing
+        type: boolean
+        default: false
       macos_runner:
         description: Apple Silicon runner
         type: choice
@@ -228,10 +232,13 @@ jobs:
             arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           fi
 
-      - name: Build the macOS compiler
+      - name: Build and verify the Intel macOS compiler on Apple Silicon
         run: |
-          make clean && make
-          ./build/luma -vV
+          make clean
+          make NATIVE_ARM64=0
+          test "$(lipo -archs build/luma)" = x86_64
+          ./build/luma -vV | tee version.txt
+          grep -F "commit-hash: ${{ needs.build-linux.outputs.commit }}" version.txt
           mkdir -p mac_assets
           cp build/luma mac_assets/luma-macos-x86_64
           chmod +x mac_assets/luma-macos-x86_64
@@ -253,7 +260,7 @@ jobs:
         run: |
           set +e
           chmod +x dist/luma-macos-arm64
-          file dist/luma-macos-arm64
+          test "$(lipo -archs dist/luma-macos-arm64)" = arm64
           codesign -dvv dist/luma-macos-arm64 2>&1 || true
           VER_OUT="$(./dist/luma-macos-arm64 --version 2>&1)"; RC=$?
           echo "version rc=$RC out=$VER_OUT"
@@ -291,6 +298,7 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: ${{ !inputs.verify_only }}
     name: Publish GitHub Release
     permissions:
       contents: write
