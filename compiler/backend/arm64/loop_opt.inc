@@ -2309,6 +2309,7 @@ a64_try_trial_div_while:
     push rbx; push r13; push r14; push r15
     sub rsp, 48
     # [0]=xD, [4]=xN, [8]=step(1 or 2), [12]=is_ret0(0=break, 1=return 0), [16]=d_var, [20]=n_var
+    # [24]=effective step, [32..40]=operator tokens for the checked loop
 
     # Condition: `(d * d) <= n`
     mov rax, qword ptr [r12 + NODE_OFF_A]; cmp rax, -1; je .Latd_no
@@ -2319,6 +2320,7 @@ a64_try_trial_div_while:
     mov r8, qword ptr [rax + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Latd_no
     cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_STAR; jne .Latd_no
+    mov ecx, dword ptr [r8 + NODE_OFF_TOK]; mov dword ptr [rbp - 48], ecx
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     mov r10, qword ptr [r8 + NODE_OFF_B]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Latd_no
@@ -2354,6 +2356,7 @@ a64_try_trial_div_while:
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Latd_no
     cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_PERCENT; jne .Latd_no
+    mov ecx, dword ptr [r9 + NODE_OFF_TOK]; mov dword ptr [rbp - 44], ecx
     mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Latd_no
     mov ecx, dword ptr [rsp + 20]; cmp dword ptr [r10 + NODE_OFF_SYM], ecx; jne .Latd_no
@@ -2386,6 +2389,7 @@ a64_try_trial_div_while:
     mov r8, qword ptr [r14 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Latd_no
     cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_PLUS; jne .Latd_no
+    mov ecx, dword ptr [r8 + NODE_OFF_TOK]; mov dword ptr [rbp - 40], ecx
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Latd_no
     cmp dword ptr [r9 + NODE_OFF_SYM], ebx; jne .Latd_no
@@ -2568,9 +2572,11 @@ a64_try_trial_div_while:
     mov edi, r14d; shl edi, 16; mov eax, r14d; shl eax, 5
     or edi, eax; or edi, 0x9B407C03; call a64_emit32
     mov edi, 0xEB82FC7F; call a64_emit32
+    mov edi, dword ptr [rbp - 48]; call a64_set_loc_tok  # d * d
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r15d; shl edi, 16; or edi, 0xEB00005F; call a64_emit32
     mov edi, 12; call a64_emit_bcond_ph; push rax    # [SD] (+0) -> 120 bytes!
+    mov edi, dword ptr [rbp - 44]; call a64_set_loc_tok  # n % d
     mov edi, r14d; call a64_emit_cbz_ph
     mov edi, eax; mov esi, TRAP_DIV0; call a64_record_trap
     mov edi, r14d; shl edi, 16; mov eax, r15d; shl eax, 5
@@ -2580,6 +2586,7 @@ a64_try_trial_div_while:
     mov edi, 2; call a64_emit_cbz_ph; push rax       # [SH]
     mov edi, ebx; shl edi, 10; mov eax, r14d; shl eax, 5
     or edi, eax; or edi, r14d; or edi, 0xB1000000; call a64_emit32
+    mov edi, dword ptr [rbp - 40]; call a64_set_loc_tok  # d + step
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     call a64_emit_b_ph
     mov edi, eax; mov esi, r13d; call a64_patch_b26
