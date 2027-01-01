@@ -439,7 +439,7 @@ rv_emit_runtime_helpers:
     RV_B 0, RV_T1, RV_ZERO, 12 # beq t1, x0, +12
     RV_I 0x13, 0, RV_A2, RV_A2, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     WORDS
     RV_I 0x13, 0, RV_A0, 0, 1 # fd = 1
     RV_I 0x13, 0, RV_A7, 0, 64 # SYS_write
@@ -486,7 +486,7 @@ rv_emit_runtime_helpers:
     RV_S 0x23, 0, RV_A1, RV_T1, 0
     RV_I 0x13, 0, RV_A0, RV_T0, 0
     WORDS_END
-    mov edi, 1; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_A0; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     WORDS
     RV_B 0, RV_T3, RV_ZERO, 16
@@ -520,7 +520,7 @@ rv_emit_runtime_helpers:
     RV_S 0x23, 0, RV_A1, RV_T1, 0
     RV_I 0x13, 0, RV_A0, RV_T0, 0
     WORDS_END
-    mov edi, 1; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_A0; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     WORDS
     RV_I 0x13, 0, RV_A2, RV_SP, 32
@@ -538,7 +538,7 @@ rv_emit_runtime_helpers:
     lea rdi, [rip + .Lrv_s_true];  mov esi, 4; call rv_add_rodata; mov r14d, eax
     lea rdi, [rip + .Lrv_s_false]; mov esi, 5; call rv_add_rodata; mov r15d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_BOOL * 8], rax
-    mov edi, 0; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; mov r13, rax
+    mov edi, 0; mov esi, RV_A0; call rv_branch_zero; mov r13, rax
     mov edi, RV_A1; mov esi, PATCH_RODATA; mov edx, r14d; call rv_emit_adr
     RV_I 0x13, 0, RV_A2, 0, 4
     call rv_emit_j_ph; push rax
@@ -574,7 +574,7 @@ rv_emit_runtime_helpers:
     mov edi, RV_T1; mov esi, 0x7FF; call rv_li
     mov edi, 1; mov esi, RV_T0; mov edx, RV_T1; call rv_emit_b_long; push rax # bne not_special
     RV_I 0x13, 1, RV_T2, RV_A0, 12 # slli t2, a0, 12
-    mov edi, 0; mov esi, RV_T2; mov edx, RV_ZERO; call rv_emit_b_long; push rax # beq is_inf
+    mov edi, 0; mov esi, RV_T2; call rv_branch_zero; push rax # beq is_inf
     # NaN
     WORDS
     RV_I 0x13, 0, RV_T0, 0, 78
@@ -617,7 +617,7 @@ rv_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j # not_special
     # Check +/-0.0: (a0 << 1) == 0 -> emit '0' and write
     RV_I 0x13, 1, RV_T0, RV_A0, 1
-    mov edi, 1; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bne not_zero
+    mov edi, 1; mov esi, RV_T0; call rv_branch_zero; push rax # bne not_zero
     WORDS
     RV_I 0x13, 0, RV_T0, 0, 48
     RV_S 0x23, 0, RV_S1, RV_T0, 0
@@ -642,11 +642,11 @@ rv_emit_runtime_helpers:
     mov edi, RV_T0; mov rsi, 0x430C6BF526340000; call rv_li # 1e15
     RV_R 0x53, 0, 0x79, 11, RV_T0, 0
     RV_R 0x53, 0, 0x51, RV_T0, 11, 10 # fle fa1<=fa0
-    mov edi, 1; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bne do_sci
+    mov edi, 1; mov esi, RV_T0; call rv_branch_zero; push rax # bne do_sci
     mov edi, RV_T0; mov rsi, 0x3F1A36E2EB1C432D; call rv_li # 1e-4
     RV_R 0x53, 0, 0x79, 11, RV_T0, 0
     RV_R 0x53, 1, 0x51, RV_T0, 10, 11 # flt fa0<fa1
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # beq skip_sci
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; push rax # beq skip_sci
     # do_sci: patch first branch here
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     RV_I 0x13, 0, RV_S2, 0, 1 # use_sci = 1
@@ -662,34 +662,34 @@ rv_emit_runtime_helpers:
     # while fa0 >= 1e8: fa0 /= 1e8; s3 += 8
     mov r13, qword ptr [rip + g_code_len]
     RV_R 0x53, 0, 0x51, RV_T0, 13, 10
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; mov r14, rax
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; mov r14, rax
     RV_R 0x53, 0, 0x0D, 10, 10, 13
     RV_I 0x13, 0, RV_S3, RV_S3, 8
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     # while fa0 >= 10.0: fa0 /= 10.0; s3 += 1
     mov r13, qword ptr [rip + g_code_len]
     RV_R 0x53, 0, 0x51, RV_T0, 11, 10
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; mov r14, rax
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; mov r14, rax
     RV_R 0x53, 0, 0x0D, 10, 10, 11
     RV_I 0x13, 0, RV_S3, RV_S3, 1
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     # while fa0 < 1e-8: fa0 *= 1e8; s3 -= 8
     mov r13, qword ptr [rip + g_code_len]
     RV_R 0x53, 1, 0x51, RV_T0, 10, 14
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; mov r14, rax
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; mov r14, rax
     RV_R 0x53, 0, 0x09, 10, 10, 13
     RV_I 0x13, 0, RV_S3, RV_S3, -8
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     # while fa0 < 1.0: fa0 *= 10.0; s3 -= 1
     mov r13, qword ptr [rip + g_code_len]
     RV_R 0x53, 1, 0x51, RV_T0, 10, 12
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; mov r14, rax
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; mov r14, rax
     RV_R 0x53, 0, 0x09, 10, 10, 11
     RV_I 0x13, 0, RV_S3, RV_S3, -1
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     pop r15; pop r14; pop r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j # skip_sci
@@ -714,7 +714,7 @@ rv_emit_runtime_helpers:
     mov edi, 4; mov esi, RV_S5; mov edx, RV_T0; call rv_emit_b_long; push rax # blt no_carry
     RV_R 0x33, 0, 0x20, RV_S5, RV_S5, RV_T0
     RV_I 0x13, 0, RV_S4, RV_S4, 1
-    mov edi, 0; mov esi, RV_S2; mov edx, RV_ZERO; call rv_emit_b_long; push rax # beq not_sci_carry
+    mov edi, 0; mov esi, RV_S2; call rv_branch_zero; push rax # beq not_sci_carry
     RV_I 0x13, 0, RV_T1, 0, 10
     mov edi, 4; mov esi, RV_S4; mov edx, RV_T1; call rv_emit_b_long; push rax # blt s4<10
     WORDS
@@ -738,7 +738,7 @@ rv_emit_runtime_helpers:
     RV_S 0x23, 0, RV_A1, RV_T1, 0
     RV_I 0x13, 0, RV_S4, RV_T0, 0
     WORDS_END
-    mov edi, 1; mov esi, RV_S4; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_S4; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     RV_I 0x13, 0, RV_T2, RV_SP, 64
     mov r13, qword ptr [rip + g_code_len]
@@ -749,9 +749,9 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     RV_I 0x13, 0, RV_S1, RV_S1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     # If s5 (frac_part) != 0, append '.' + trimmed 6 digits
-    mov edi, 0; mov esi, RV_S5; mov edx, RV_ZERO; call rv_emit_b_long; mov r14, rax
+    mov edi, 0; mov esi, RV_S5; call rv_branch_zero; mov r14, rax
     WORDS
     RV_I 0x13, 0, RV_T0, 0, 46
     RV_S 0x23, 0, RV_S1, RV_T0, 0
@@ -769,7 +769,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_S5, RV_T0, 0
     RV_I 0x13, 0, RV_T2, RV_T2, -1
     WORDS_END
-    mov edi, 1; mov esi, RV_T2; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_T2; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     RV_I 0x13, 0, RV_T2, RV_SP, 64
     mov r13, qword ptr [rip + g_code_len]
@@ -779,7 +779,7 @@ rv_emit_runtime_helpers:
     RV_B 1, RV_T0, RV_T1, 12
     RV_I 0x13, 0, RV_T2, RV_T2, -1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov r13, qword ptr [rip + g_code_len]
     WORDS
     RV_B 5, RV_A1, RV_T2, 24
@@ -788,16 +788,16 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     RV_I 0x13, 0, RV_S1, RV_S1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     # If s2 (use_sci) != 0, append 'e' + sign + exp10 (zero-padded to >=2 digits)
-    mov edi, 0; mov esi, RV_S2; mov edx, RV_ZERO; call rv_emit_b_long; mov r15, rax
+    mov edi, 0; mov esi, RV_S2; call rv_branch_zero; mov r15, rax
     WORDS
     RV_I 0x13, 0, RV_T0, 0, 101 # 'e'
     RV_S 0x23, 0, RV_S1, RV_T0, 0
     RV_I 0x13, 0, RV_S1, RV_S1, 1
     WORDS_END
-    mov edi, 5; mov esi, RV_S3; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bge pos_exp
+    mov edi, 5; mov esi, RV_S3; call rv_branch_zero; push rax # bge pos_exp
     WORDS
     RV_I 0x13, 0, RV_T0, 0, 45 # '-'
     RV_S 0x23, 0, RV_S1, RV_T0, 0
@@ -830,7 +830,7 @@ rv_emit_runtime_helpers:
     RV_S 0x23, 0, RV_A1, RV_T1, 0
     RV_I 0x13, 0, RV_S3, RV_T0, 0
     WORDS_END
-    mov edi, 1; mov esi, RV_S3; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_S3; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     RV_I 0x13, 0, RV_T2, RV_SP, 64
     mov r13, qword ptr [rip + g_code_len]
@@ -841,7 +841,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     RV_I 0x13, 0, RV_S1, RV_S1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     pop r15; pop r14; pop r13
     # Patch NaN / Inf / Zero jumps to write syscall
@@ -886,7 +886,7 @@ rv_emit_runtime_helpers:
     RV_B 0, RV_T1, RV_ZERO, 12
     RV_I 0x13, 0, RV_A2, RV_A2, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     WORDS
     RV_I 0x13, 0, RV_A1, RV_S1, 0
     RV_I 0x13, 0, RV_A0, 0, 2
@@ -919,7 +919,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 7, RV_T0, RV_T0, 3
     RV_I 0x13, 0, RV_T1, 0, 1
     WORDS_END
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax  # [0]=ovf
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero; push rax  # [0]=ovf
     mov edi, 0; mov esi, RV_T0; mov edx, RV_T1;   call rv_emit_b_long; push rax  # [1]=idx
     RV_I 0x13, 0, RV_T1, 0, 2
     mov edi, 0; mov esi, RV_T0; mov edx, RV_T1;   call rv_emit_b_long; push rax  # [2]=div
@@ -964,7 +964,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A0, RV_A0, 1
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     WORDS
     RV_I 0x13, 0, RV_A0, 0, 1
     .long 0x00008067
@@ -1041,9 +1041,9 @@ rv_emit_runtime_helpers:
     RV64_LD RV_T2, RV_T0, 0  # next byte
     RV64_LD RV_T3, RV_T0, 8  # remaining bytes
     WORDS_END
-    mov edi, 1; mov esi, RV_T2; xor edx, edx; call rv_emit_b_long; push rax
+    mov edi, 1; mov esi, RV_T2; call rv_branch_zero; push rax
     RV_I 0x13, 7, RV_T4, RV_T0, 32
-    mov edi, 1; mov esi, RV_T4; xor edx, edx; call rv_emit_b_long; push rax
+    mov edi, 1; mov esi, RV_T4; call rv_branch_zero; push rax
     RV64_ADDI RV_T2, RV_T0, 64
     mov edi, RV_T3; mov esi, 0x4ffc0; call rv_li
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
@@ -1094,7 +1094,7 @@ rv_emit_runtime_helpers:
     RV_B 0, RV_T2, RV_ZERO, 12
     RV_I 0x13, 0, RV_T0, RV_T0, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     RV_I 0x13, 0, RV_A0, RV_T0, 0
     mov edi, 0x00008067; call rv_emit32
 
@@ -1121,7 +1121,7 @@ rv_emit_runtime_helpers:
     RV_B 0, RV_T1, RV_ZERO, 12
     RV_I 0x13, 0, RV_S3, RV_S3, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     RV_I 0x13, 0, RV_S4, 0, 0
     mov r13, qword ptr [rip + g_code_len]
     WORDS
@@ -1130,7 +1130,7 @@ rv_emit_runtime_helpers:
     RV_B 0, RV_T1, RV_ZERO, 12
     RV_I 0x13, 0, RV_S4, RV_S4, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     RV_R 0x33, 0, 0, RV_A0, RV_S3, RV_S4
     RV_I 0x13, 0, RV_A0, RV_A0, 1
     mov edi, HELPER_STR_ALLOC; call rv_emit_call_helper
@@ -1146,7 +1146,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_T2, RV_T2, 1
     RV_I 0x13, 0, RV_T3, RV_T3, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     # Copy s2 (s4 bytes)
     RV_I 0x13, 0, RV_T3, 0, 0
     mov r13, qword ptr [rip + g_code_len]
@@ -1158,7 +1158,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_T2, RV_T2, 1
     RV_I 0x13, 0, RV_T3, RV_T3, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     WORDS
     RV_S 0x23, 0, RV_T2, RV_ZERO, 0
     RV_I 0x03, 3, RV_S4, RV_SP, 8
@@ -1203,7 +1203,7 @@ rv_emit_runtime_helpers:
     RV_S 0x23, 0, RV_A1, RV_T1, 0
     RV_I 0x13, 0, RV_S1, RV_T0, 0
     WORDS_END
-    mov edi, 1; mov esi, RV_S1; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 1; mov esi, RV_S1; call rv_branch_zero
     mov edi, eax; mov esi, r13d; call rv_patch_j
     WORDS
     RV_B 0, RV_T3, RV_ZERO, 16
@@ -1220,7 +1220,7 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     RV_I 0x13, 0, RV_T2, RV_T2, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     WORDS
     RV_S 0x23, 0, RV_T2, RV_ZERO, 0
     RV_I 0x03, 3, RV_S1, RV_SP, 32
@@ -1265,7 +1265,7 @@ rv_emit_runtime_helpers:
     bt rbx, HELPER_OS_ARG; jnc .Lrvh_fs_raw
     lea rdi, [rip + .Lrv_empty_s]; xor esi, esi; call rv_add_rodata; mov r14d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_ARG * 8], rax
-    mov edi, 4; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; push rax
+    mov edi, 4; mov esi, RV_A0; call rv_branch_zero; push rax
     mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call rv_emit_adr
     RV_I 0x03, 3, RV_T1, RV_T0, 0 # argc
     mov edi, 5; mov esi, RV_A0; mov edx, RV_T1; call rv_emit_b_long; push rax
@@ -1300,8 +1300,8 @@ rv_emit_runtime_helpers:
     RV_I 0x13, 0, RV_A7, 0, 220
     .long 0x00000073
     WORDS_END
-    mov edi, 4; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # [1] err
-    mov edi, 1; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # [2] parent
+    mov edi, 4; mov esi, RV_A0; call rv_branch_zero; push rax # [1] err
+    mov edi, 1; mov esi, RV_A0; call rv_branch_zero; push rax # [2] parent
     # child: argv at [sp+0..24] = {"/bin/sh", "-c", cmd, NULL}
     lea rdi, [rip + .Lrv_s_sh]; mov esi, 7; call rv_add_rodata
     mov edi, RV_A0; mov esi, PATCH_RODATA; mov edx, eax; call rv_emit_adr

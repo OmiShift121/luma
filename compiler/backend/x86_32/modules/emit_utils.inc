@@ -477,7 +477,7 @@ x32_emit_init_agg:
     movzx r13d, byte ptr [rsi + r15]                # elem_sz
     mov r14, qword ptr [rip + g_code_len]           # loop_top
     mov edi, 0x243C83; call x32_u32  # cmp dword [esp], 0
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax   # je done
+    call x32_je; push rax   # je done
     mov edi, r15d; call x32_store_ecx               # [ecx] = eax (or edx:eax)
     mov edi, 0xC183; call x32_u16; mov edi, r13d; call x32_u8  # add ecx, elem_sz
     mov edi, 0x240CFF; call x32_u24  # dec dword [esp]

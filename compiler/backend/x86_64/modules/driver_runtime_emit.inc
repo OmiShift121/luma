@@ -135,7 +135,7 @@ x86_64_codegen:
     # Linux/macOS _start: call main -> sys_exit
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi;  call emit_u32
+    call emit_zero32
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, r12d
@@ -185,7 +185,7 @@ x86_64_codegen:
     # call main
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi;  call emit_u32
+    call emit_zero32
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, r12d
@@ -220,7 +220,7 @@ x86_64_codegen:
 .Lcg_win_call:
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, r12d; xor ecx, ecx; call patch_add
     mov rax, r12; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
@@ -230,7 +230,7 @@ x86_64_codegen:
 1:  mov edi, 0xC189; call emit_u16  # mov ecx, eax
 2:  mov edi, 0x15FF; call emit_u16  # call qword ptr [rip + IAT_EXIT_PROCESS]
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, ebx; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
 
 .Lcg_emit_fns:
@@ -448,7 +448,7 @@ x86_64_codegen:
     mov dword ptr [rax + rbx * 4], ecx
     mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx
     shl rax, MOD_SHIFT
     lea rcx, [rip + g_mod_tab]
@@ -474,7 +474,7 @@ x86_64_codegen:
     jmp .Lcg_trap_mnext
 1:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 .Lcg_trap_mnext:
     inc rbx
@@ -629,7 +629,7 @@ x86_64_codegen:
     mov dword ptr [rax + rbx * 4], ecx
     mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx
     shl rax, MOD_SHIFT
     lea rcx, [rip + g_mod_tab]
@@ -655,7 +655,7 @@ x86_64_codegen:
     jmp .Lcg_utrap_mnext
 1:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 .Lcg_utrap_mnext:
     inc rbx
@@ -958,7 +958,7 @@ x86_64_codegen:
     mov dword ptr [rax + rbx * 4], ecx
     mov edi, 0xD8D4C; call emit_u24
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]
     mov rdi, qword ptr [rcx + rax + MOD_OFF_DISP]
     push rdi; call cstr_len; mov rsi, rax; pop rdi; call add_rodata_cstr
@@ -2389,9 +2389,9 @@ x86_64_codegen:
     test dword ptr [rip + g_used_helpers2], HBIT2_STR_EXT
     jz 22011f
     # Trampoline: jmp HELPER_STR_ALLOC (5B), then HELPER_STR_EXT: lea r8, [rip - 12]; jmp +5
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_STR_EXT * 8], rax
@@ -2409,9 +2409,9 @@ x86_64_codegen:
 2202:
     test qword ptr [rip + g_used_helpers2], HBIT2_JSON_OP
     jz 2203f
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_JSON_OP * 8], rax
@@ -2424,13 +2424,13 @@ x86_64_codegen:
 2203:
     test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
     jz 2204f
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_REGEX_OP * 8], rax
@@ -2458,9 +2458,9 @@ x86_64_codegen:
     mov edi, 0x90; call emit_u8
     jmp 22040b
 22042:
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_STDLIB_EXT * 8], rax
@@ -2468,7 +2468,7 @@ x86_64_codegen:
     mov esi, 7; call emit_bytes
     mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (rand BSS state)
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
     mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
     xor edi, edi
@@ -2502,9 +2502,9 @@ x86_64_codegen:
     add rax, 4096
     mov qword ptr [rip + g_bss_size], rax
     # Trampoline `jmp HELPER_STR_ALLOC` (5B) right before entry
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
@@ -2512,7 +2512,7 @@ x86_64_codegen:
     mov esi, 7; call emit_bytes
     mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (bss_ptr)
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
     mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
     xor edi, edi

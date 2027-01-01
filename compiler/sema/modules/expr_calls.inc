@@ -266,8 +266,7 @@ sema_expr:
     jmp .Lse_i64
 
 .Lse_cast:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov dword ptr [r12 + NODE_OFF_AUX], r13d    # record source type for float/int codegen
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -436,8 +435,7 @@ sema_expr:
     jmp .Lse_ret
 
 .Lse_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ecx, TOK_BANG
@@ -481,11 +479,9 @@ sema_expr:
     je .Lse_bin_logic
     cmp ecx, TOK_OR
     je .Lse_bin_logic
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax           # lhs type
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax           # rhs type
 
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -621,8 +617,7 @@ sema_expr:
     jmp .Lse_ret
 
 .Lse_bin_logic:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     push qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -645,8 +640,7 @@ sema_expr:
 2:  call sema_narrow_from_false_cond
 1:  push qword ptr [rip + s_narrow_cnt]
     push 0                                  # keep the stack aligned
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax
     mov qword ptr [rip + s_narrow_node], r12
     mov rax, qword ptr [rsp + 8]
@@ -1303,11 +1297,11 @@ sema_expr:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne .Lse_arity_err_bi
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; mov esi, TY_STR; call sema_coerce
+    mov rdi, r13; call sema_want_str
     cmp eax, -1; je .Lse_bse_tyerr
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; mov esi, TY_STR; call sema_coerce
+    mov rdi, r13; call sema_want_str
     cmp eax, -1; jne .Lse_bse_ok
 .Lse_bse_tyerr:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1329,8 +1323,7 @@ sema_expr:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne .Lse_ret_void
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1358,8 +1351,7 @@ sema_expr:
     mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1; jne .Lse_ret_void
 2:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_ty_code]
@@ -1474,13 +1466,10 @@ sema_expr:
     mov esi, TY_STR
     call result_intern
     mov r15d, eax                           # res_ty = Result<T, str>
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d
-    call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax   # hidden Result temp slot
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1510,8 +1499,7 @@ sema_expr:
 # --- Method Call Resolution (`expr.method(args...)`) ---
 .Lse_method:
     # Evaluate receiver FIRST so combinators, optionals, and struct methods can hint closures
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax                           # receiver type
 
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
@@ -1614,8 +1602,7 @@ sema_expr:
     call sema_hint_push
     mov edi, 1; mov esi, TY_UNKNOWN; mov edx, ebx; xor ecx, ecx
     call sema_hint_set
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     call sema_hint_pop
     mov r14d, eax                           # cb_ty
     cmp r14d, TY_FN_BASE; jb .Lse_m_comb_badcb
@@ -1755,8 +1742,7 @@ sema_expr:
 31: call sema_hint_push
     mov edi, 1; mov esi, edx; mov edx, r14d; xor ecx, ecx
     call sema_hint_set
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     call sema_hint_pop
     mov ecx, eax                            # cb_ty
     cmp ecx, TY_FN_BASE; jb .Lse_m_comb_badcb
@@ -1793,7 +1779,7 @@ sema_expr:
     # 1-arg value combinators: includes(10), indexOf(11), lastIndexOf(12) -> arg0: elem_ty
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    call sema_expr_b
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r14d; call sema_coerce
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, ebx; mov esi, r15d; mov edx, r14d
@@ -1805,8 +1791,8 @@ sema_expr:
     # join(sep: str): str
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_STR; call sema_coerce
+    call sema_expr_b
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_want_str
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, 13; mov esi, r15d; mov edx, TY_STR
     mov ecx, dword ptr [r12 + NODE_OFF_TOK]
@@ -1822,10 +1808,10 @@ sema_expr:
     movsxd r9, dword ptr [rax + NODE_OFF_NEXT]
     push r8; push r9
     mov rdi, r8; call sema_expr
-    mov rdi, qword ptr [rsp + 8]; mov esi, TY_I64; call sema_coerce
+    mov rdi, qword ptr [rsp + 8]; call sema_want_i64
     cmp eax, -1; je 1f
     mov rdi, qword ptr [rsp]; call sema_expr
-    mov rdi, qword ptr [rsp]; mov esi, TY_I64; call sema_coerce
+    mov rdi, qword ptr [rsp]; call sema_want_i64
 1:  pop r9; pop r8
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, 14; mov esi, r15d; mov edx, TY_I64
@@ -1837,7 +1823,7 @@ sema_expr:
     # concat(other: Vec<T> | readonly T[] | T[N]): Vec<T>
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    call sema_expr_b
     mov ecx, eax                            # other_ty
     mov edi, ecx; call ty_vec_elem
     test eax, eax; jz 1f
@@ -1965,8 +1951,7 @@ sema_expr:
     jmp 13b
 
 .Lse_method_after_args:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax                           # receiver type
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
     jne 14f
@@ -2264,11 +2249,11 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne .Lse_arity_err_bi
     mov r13, qword ptr [r12 + NODE_OFF_B]
-    mov rdi, r13; mov esi, TY_I64; call sema_coerce
+    mov rdi, r13; call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR
     jmp .Lse_ret
@@ -2287,8 +2272,7 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -2309,8 +2293,7 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
     mov edi, dword ptr [r12 + NODE_OFF_TOK]

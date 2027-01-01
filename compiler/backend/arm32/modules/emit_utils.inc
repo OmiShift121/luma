@@ -152,7 +152,7 @@ a32_emit_b_trap:
     cmp qword ptr [rip + a32_trap_cnt], A32_MAX_TRAPS
     jb 1f
     # Patch this batch before reusing the table. Normal execution skips it.
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
     call a32_flush_traps
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 1:  pop rbx
@@ -405,11 +405,10 @@ a32_emit_memcpy:
     push r12
     mov esi, edi; mov edi, 3; call a32_mov_imm32    # r3 = count
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3530000; call a32_word_b_eq            # cmp r3, #0
+    push rax
     WORD_PAIR 0xE4D10001, 0xE4C20001  # ldrb r0, [r1], #1 ; strb r0, [r2], #1
-    mov edi, 0xE2433001; call a32_emit32  # sub r3, r3, #1
-    mov edi, CC_AL; call a32_emit_b_ph
+    mov edi, 0xE2433001; call a32_word_b_al  # sub r3, r3, #1
     mov edi, eax; mov esi, r12d; call a32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     pop r12
@@ -486,12 +485,11 @@ a32_emit_init_agg:
     lea rsi, [rip + .La32_ty_size]
     movzx r13d, byte ptr [rsi + r15]
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3530000; call a32_word_b_eq            # cmp r3, #0
+    push rax
     mov edi, r15d; call a32_store_r2
     mov edi, 0xE2822000; or edi, r13d; call a32_emit32 # add r2, r2, #elem_sz
-    mov edi, 0xE2433001; call a32_emit32            # sub r3, r3, #1
-    mov edi, CC_AL; call a32_emit_b_ph
+    mov edi, 0xE2433001; call a32_word_b_al            # sub r3, r3, #1
     mov edi, eax; mov esi, r14d; call a32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 .La32ia_ret:

@@ -3,7 +3,7 @@
 .Lac_net_set_nb:
     xor r14d, r14d; jmp .Lac_ep_1
 .Lac_net_peer_ipv4:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr # x0 = fd
+    call a64_expr_a # x0 = fd
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     jne 1f
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
@@ -37,41 +37,41 @@
 .Lac_net_ep_mod:
     mov r14d, 3; jmp .Lac_ep_3
 .Lac_ep_1:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+    call a64_expr_a
+    call a64_mov_x1_x0    # mov x1, x0
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_ep_2:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
-    mov edi, 1; call a64_pop                # x1 = a1
+    call a64_pop_x1                # x1 = a1
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_ep_3:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr
     mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
-    mov edi, 2; call a64_pop                # x2 = a2
-    mov edi, 1; call a64_pop                # x1 = a1
+    call a64_pop_x2                # x2 = a2
+    call a64_pop_x1                # x1 = a1
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_net_ep_wait:
     # (ep: i64, outFds: i64[], timeoutMs: i64) -> HELPER_NET_EPOLL(5, ep, ptr, len, timeoutMs)
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r14; call .Lac_push_u8buf      # pushes ptr, then len
@@ -80,19 +80,19 @@
     call a64_emit_expr
     mov edi, 0xAA0003E4; call a64_emit32    # mov x4, x0 (timeoutMs)
     mov edi, 3; call a64_pop                # x3 = len
-    mov edi, 2; call a64_pop                # x2 = ptr
-    mov edi, 1; call a64_pop                # x1 = ep
+    call a64_pop_x2                # x2 = ptr
+    call a64_pop_x1                # x1 = ep
     mov edi, 0xD28000A0; call a64_emit32    # mov x0, #5
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call a64_emit_bl_helper2
     jmp .Lae_ret
 
 # --- Concurrency ("sync") builtins (ARM64) -> HELPER_SYNC_OP(x0=op, x1=a1, x2=a2, x3=a3) ---
 .Lac_sync_spawn:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_expr_a
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (arg)
     xor edi, edi; mov esi, dword ptr [r12 + NODE_OFF_AUX]; call a64_emit_fn_addr # x0 = worker_fn
     WORD_PAIR 0xAA0003E1, 0xD2800003  # mov x1, x0 (fn_ptr) ; mov x3, #0 (single-arg spawn)
-    mov edi, 0xD2800000; call a64_emit32  # mov x0, #0 (op=0: spawn)
+    call a64_zero_x0  # mov x0, #0 (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_sync_0:
@@ -102,43 +102,43 @@
     jmp .Lae_ret
 .Lac_sync_1:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+    call a64_expr_a
+    call a64_mov_x1_x0    # mov x1, x0
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_sync_2:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
-    mov edi, 1; call a64_pop                # x1 = a1
+    call a64_pop_x1                # x1 = a1
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_sync_3:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0
+    call a64_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr
     mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
-    mov edi, 2; call a64_pop                # x2 = a2
-    mov edi, 1; call a64_pop                # x1 = a1
+    call a64_pop_x2                # x2 = a2
+    call a64_pop_x1                # x1 = a1
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_sync_chan_recv:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ch)
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 2; call a64_lea_var # x2 = &out_opt
+    call a64_expr_a
+    call a64_mov_x1_x0    # mov x1, x0 (ch)
+    mov edi, dword ptr [r12 + NODE_OFF_D]; call a64_lea_var_x2 # x2 = &out_opt
     mov edi, 0xD28001C0; call a64_emit32    # mov x0, #14
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret

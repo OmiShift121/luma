@@ -118,3 +118,4 @@ r32_ensure_bufs:
 .include "compiler/backend/riscv/rv32_modules/stmt.inc"
 .include "compiler/backend/riscv/rv32_modules/expr_builtins.inc"
 .include "compiler/backend/riscv/rv32_modules/runtime.inc"
+.include "compiler/backend/riscv/rv32_modules/short_calls.inc"

@@ -64,7 +64,7 @@ a32_emit_runtime_helpers:
     # push {r4, r5, r6, lr} (0xE92D4070)
     WORD_PAIR 0xE92D4070, 0xE3A04000  # r4 = q_neg = 0
     WORD_PAIR 0xE3A05000, 0xE3520000  # r5 = r_neg = 0 ; cmp r2, #0 (unsigned?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] unsigned -> skip sign
+    call a32_b_ne; push rax    # [1] unsigned -> skip sign
     WORDS
     .long 0xE3500000         # cmp r0, #0
     .long 0xB2600000         # rsblt r0, r0, #0
@@ -80,7 +80,7 @@ a32_emit_runtime_helpers:
     mov edi, 0x31A03000; call a32_emit32  # movlo r3, r0
     mov edi, 3; call a32_emit_b_ph; push rax        # [2] blo done
     WORD_PAIR 0x03A02001, 0x03A03000  # moveq r2, #1 ; moveq r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [3] beq done
+    call a32_b_eq; push rax    # [3] beq done
     WORDS
     .long 0xE3A02000         # r2 = 0 (quot)
     .long 0xE3A06020         # r6 = 32
@@ -109,8 +109,8 @@ a32_emit_runtime_helpers:
     .long 0x22822001         # addhs r2, r2, #1
     .long 0xE2566001         # subs r6, r6, #1
     WORDS_END
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_ne
+    call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [3]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [2]
     WORDS
@@ -128,14 +128,14 @@ a32_emit_runtime_helpers:
     bt rbx, A32_HELPER_MUL64; jnc .La32h_divmod64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + A32_HELPER_MUL64 * 8], rax
     WORD_PAIR 0xE92D41F0, 0xE1A0800C  # push {r4, r5, r6, r7, r8, lr} ; mov r8, r12 (mode)
-    mov edi, 0xE3180003; call a32_emit32  # tst r8, #3 (signed?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] not signed
+    mov edi, 0xE3180003; call a32_word_b_ne  # tst r8, #3 (signed?)
+    push rax    # [1] not signed
     WORD_PAIR 0xE0217003, 0xE3510000  # eor r7, r1, r3 (bit31 = sign) ; cmp r1, #0
     mov edi, CC_GE; call a32_emit_b_ph; push rax
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_GE; call a32_emit_b_ph; push rax
+    mov edi, 0xE3530000; call a32_word_b_ge            # cmp r3, #0
+    push rax
     WORD_PAIR 0xE2722000, 0xE2E33000  # rsbs r2, r2, #0 ; rsc r3, r3, #0
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     # Mark signed mode via bit 0=0, bit 1=0, bit 31=neg_sign, bit 2=1 (signed flag)
@@ -157,34 +157,34 @@ a32_emit_runtime_helpers:
     # Wrapping (r8 == 2)?
     .long 0xE3580002         # cmp r8, #2
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [2] wrap done
+    call a32_b_eq; push rax    # [2] wrap done
     # Checked (unsigned r8==1 or signed r8&4): trap if r7 != 0
-    mov edi, 0xE3570000; call a32_emit32            # cmp r7, #0
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [3] trap
-    mov edi, 0xE3180004; call a32_emit32            # tst r8, #4 (signed?)
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [4] unsigned done
+    mov edi, 0xE3570000; call a32_word_b_ne            # cmp r7, #0
+    push rax    # [3] trap
+    mov edi, 0xE3180004; call a32_word_b_eq            # tst r8, #4 (signed?)
+    push rax    # [4] unsigned done
     # Signed: check neg_sign (bit 31 of r8)
-    mov edi, 0xE3580000; call a32_emit32            # cmp r8, #0
-    mov edi, CC_MI; call a32_emit_b_ph; push rax    # [5] negative result
+    mov edi, 0xE3580000; call a32_word_b_mi            # cmp r8, #0
+    push rax    # [5] negative result
     # Positive signed result: r5 must be < 0x80000000 (non-negative)
-    mov edi, 0xE3550000; call a32_emit32            # cmp r5, #0
-    mov edi, CC_MI; call a32_emit_b_ph; push rax    # [6] trap
-    mov edi, CC_AL; call a32_emit_b_ph; push rax    # [7] done
+    mov edi, 0xE3550000; call a32_word_b_mi            # cmp r5, #0
+    push rax    # [6] trap
+    call a32_b_al; push rax    # [7] done
     # [5] Negative signed result: negate r5:r4; valid iff r5 < 0 || (r4|r5) == 0
     pop r15                                         # [7]
     pop r14                                         # [6]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [5]
     WORD_PAIR 0xE2744000, 0xE2E55000  # rsbs r4, r4, #0 ; rsc r5, r5, #0
-    mov edi, 0xE3550000; call a32_emit32  # cmp r5, #0
-    mov edi, CC_MI; call a32_emit_b_ph; push rax    # [8] done
-    mov edi, 0xE194C005; call a32_emit32            # orrs r12, r4, r5
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [9] done (0)
+    mov edi, 0xE3550000; call a32_word_b_mi  # cmp r5, #0
+    push rax    # [8] done
+    mov edi, 0xE194C005; call a32_word_b_eq            # orrs r12, r4, r5
+    push rax    # [9] done (0)
     # Trap path
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [6]
     mov rax, qword ptr [rsp + 24]                   # [3] (under [9],[8],[4])
     mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
-    mov edi, 0xE3180008; call a32_emit32            # tst r8, #8
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
+    mov edi, 0xE3180008; call a32_word_b_ne            # tst r8, #8
+    push rax
     mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
     mov edi, HELPER_TRAP; call a32_emit_bl_helper
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -206,27 +206,27 @@ a32_emit_runtime_helpers:
     bt rbx, A32_HELPER_DIVMOD64; jnc .La32h_sh64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + A32_HELPER_DIVMOD64 * 8], rax
     WORD_PAIR 0xE92D47F0, 0xE1A0800C  # push {r4, r5, r6, r7, r8, r9, r10, lr} ; mov r8, r12 (flags)
-    mov edi, 0xE1924003; call a32_emit32  # orrs r4, r2, r3
-    mov edi, CC_EQ; call a32_emit_b_ph; mov r14, rax # [trap1: div0]
+    mov edi, 0xE1924003; call a32_word_b_eq  # orrs r4, r2, r3
+    mov r14, rax # [trap1: div0]
     WORD_PAIR 0xE3A09000, 0xE3A0A000  # r9 = q_neg = 0 ; r10 = r_neg = 0
-    mov edi, 0xE3180001; call a32_emit32  # tst r8, #1 (unsigned?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] unsigned
+    mov edi, 0xE3180001; call a32_word_b_ne  # tst r8, #1 (unsigned?)
+    push rax    # [1] unsigned
     # Signed: check i64.MIN / -1 when !(flags & 6)
-    mov edi, 0xE3180006; call a32_emit32            # tst r8, #6
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1b] skip min check
+    mov edi, 0xE3180006; call a32_word_b_ne            # tst r8, #6
+    push rax    # [1b] skip min check
     WORD_PAIR 0xE3500000, 0x03510102  # cmp r0, #0 ; cmpeq r1, #0x80000000
     WORD_PAIR 0x03720001, 0x03730001  # cmneq r2, #1 ; cmneq r3, #1
-    mov edi, CC_EQ; call a32_emit_b_ph; mov r15, rax # [trap2: min/-1]
+    call a32_b_eq; mov r15, rax # [trap2: min/-1]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1b]
     # Negate a if negative
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, CC_GE; call a32_emit_b_ph; push rax
+    mov edi, 0xE3510000; call a32_word_b_ge            # cmp r1, #0
+    push rax
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
     WORD_PAIR 0xE2299001, 0xE3A0A001  # eor r9, r9, #1 ; mov r10, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     # Negate b if negative
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_GE; call a32_emit_b_ph; push rax
+    mov edi, 0xE3530000; call a32_word_b_ge            # cmp r3, #0
+    push rax
     WORD_PAIR 0xE2722000, 0xE2E33000  # rsbs r2, r2, #0 ; rsc r3, r3, #0
     mov edi, 0xE2299001; call a32_emit32  # eor r9, r9, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -250,26 +250,25 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE0544002, 0xE0C55003  # subs r4, r4, r2 ; sbc r5, r5, r3
     mov edi, 0xE3800001; call a32_emit32  # orr r0, r0, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
-    mov edi, 0xE2577001; call a32_emit32            # subs r7, r7, #1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE2577001; call a32_word_b_ne            # subs r7, r7, #1
+    call a32_patch_b_r13
     # Select quot vs rem
-    mov edi, 0xE3180002; call a32_emit32            # tst r8, #2 (want_rem?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [2] want_rem
+    mov edi, 0xE3180002; call a32_word_b_ne            # tst r8, #2 (want_rem?)
+    push rax    # [2] want_rem
     # Return quot in r1:r0 and unsigned rem in r3:r2
     WORD_PAIR 0xE1A02004, 0xE1A03005  # mov r2, r4 ; mov r3, r5
-    mov edi, 0xE3590000; call a32_emit32  # cmp r9, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [3] done
+    mov edi, 0xE3590000; call a32_word_b_eq  # cmp r9, #0
+    push rax    # [3] done
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
-    mov edi, CC_AL; call a32_emit_b_ph; push rax    # [4] done
+    call a32_b_al; push rax    # [4] done
     # [2] want_rem
     pop r13                                         # [4]
     pop rax; push rax                               # keep [3]
     mov rdi, qword ptr [rsp + 8]                    # [2]
     mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE1A00004, 0xE1A01005  # mov r0, r4 ; mov r1, r5
-    mov edi, 0xE35A0000; call a32_emit32  # cmp r10, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # [5] done
+    mov edi, 0xE35A0000; call a32_word_b_eq  # cmp r10, #0
+    push rax    # [5] done
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [5]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [3]
@@ -287,20 +286,20 @@ a32_emit_runtime_helpers:
     bt rbx, A32_HELPER_SH64; jnc .La32h_pnl
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + A32_HELPER_SH64 * 8], rax
     WORD_PAIR 0xE3520000, 0x012FFF1E  # cmp r2, #0 ; bxeq lr
-    mov edi, 0xE35C0000; call a32_emit32  # cmp r12, #0 (shl?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] not shl
-    mov edi, 0xE2723020; call a32_emit32            # rsbs r3, r2, #32
-    mov edi, CC_LE; call a32_emit_b_ph; push rax    # cnt >= 32
+    mov edi, 0xE35C0000; call a32_word_b_ne  # cmp r12, #0 (shl?)
+    push rax    # [1] not shl
+    mov edi, 0xE2723020; call a32_word_b_le            # rsbs r3, r2, #32
+    push rax    # cnt >= 32
     WORD_PAIR 0xE1A01211, 0xE1811330  # lsl r1, r1, r2 ; orr r1, r1, r0, lsr r3
     WORD_PAIR 0xE1A00210, 0xE12FFF1E  # lsl r0, r0, r2 ; bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE2423020, 0xE1A01310  # sub r3, r2, #32 ; lsl r1, r0, r3
     WORD_PAIR 0xE3A00000, 0xE12FFF1E  # mov r0, #0 ; bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1]
-    mov edi, 0xE35C0002; call a32_emit32            # cmp r12, #2 (unsigned shr?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [2] signed sar
-    mov edi, 0xE2723020; call a32_emit32            # rsbs r3, r2, #32
-    mov edi, CC_LE; call a32_emit_b_ph; push rax
+    mov edi, 0xE35C0002; call a32_word_b_ne            # cmp r12, #2 (unsigned shr?)
+    push rax    # [2] signed sar
+    mov edi, 0xE2723020; call a32_word_b_le            # rsbs r3, r2, #32
+    push rax
     WORD_PAIR 0xE1A00230, 0xE1800311  # lsr r0, r0, r2 ; orr r0, r0, r1, lsl r3
     WORD_PAIR 0xE1A01231, 0xE12FFF1E  # lsr r1, r1, r2 ; bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -308,8 +307,8 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE3A01000, 0xE12FFF1E  # mov r1, #0 ; bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [2]
     # signed sar
-    mov edi, 0xE2723020; call a32_emit32            # rsbs r3, r2, #32
-    mov edi, CC_LE; call a32_emit_b_ph; push rax
+    mov edi, 0xE2723020; call a32_word_b_le            # rsbs r3, r2, #32
+    push rax
     WORD_PAIR 0xE1A00230, 0xE1800311  # lsr r0, r0, r2 ; orr r0, r0, r1, lsl r3
     WORD_PAIR 0xE1A01251, 0xE12FFF1E  # asr r1, r1, r2 ; bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -340,12 +339,12 @@ a32_emit_runtime_helpers:
     mov edi, 0xE3A02000; call a32_emit32  # r2 = len = 0
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE7D13002, 0xE3530000  # ldrb r3, [r1, r2]
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
-    mov edi, 0xE2822001; call a32_emit32
-    mov edi, CC_AL; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; push rax
+    mov edi, 0xE2822001; call a32_word_b_al
+    call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
-    mov edi, 0xE3520000; call a32_emit32
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3520000; call a32_word_b_eq
+    push rax
     WORD_PAIR 0xE3A00001, 0xE3A07004
     mov edi, 0xEF000000; call a32_emit32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -359,7 +358,7 @@ a32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_I64 * 8], rax
     mov edi, 0xE3A02000; call a32_emit32            # mov r2, #0 (signed)
     bt rbx, HELPER_PRINT_U64; jnc 3f
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
 2:  mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_U64 * 8], rax
     mov edi, 0xE3A02001; call a32_emit32            # mov r2, #1 (unsigned)
     bt rbx, HELPER_PRINT_I64; jnc 3f
@@ -372,9 +371,9 @@ a32_emit_runtime_helpers:
     .long 0xE3A05000         # r5 = neg = 0
     .long 0xE3520000         # cmp r2, #0 (signed?)
     WORDS_END
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, CC_GE; call a32_emit_b_ph; push rax
+    call a32_b_ne; push rax
+    mov edi, 0xE3510000; call a32_word_b_ge            # cmp r1, #0
+    push rax
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
     mov edi, 0xE3A05001; call a32_emit32  # mov r5, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -384,10 +383,10 @@ a32_emit_runtime_helpers:
     mov edi, 0xE3A0C001; call a32_emit32  # r12 = 1 (unsigned quot, rem in r3:r2)
     mov edi, A32_HELPER_DIVMOD64; call a32_emit_bl_helper
     WORD_PAIR 0xE2822030, 0xE5642001  # add r2, r2, #'0' ; strb r2, [r4, #-1]!
-    mov edi, 0xE190C001; call a32_emit32  # orrs r12, r0, r1
-    mov edi, CC_NE; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
-    mov edi, 0xE3550000; call a32_emit32
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE190C001; call a32_word_b_ne  # orrs r12, r0, r1
+    call a32_patch_b_r13
+    mov edi, 0xE3550000; call a32_word_b_eq
+    push rax
     WORD_PAIR 0xE3A0102D, 0xE5641001  # '-' ; strb r1, [r4, #-1]!
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORDS
@@ -408,10 +407,10 @@ a32_emit_runtime_helpers:
     lea rdi, [rip + .La32_s_false]; mov esi, 5; call a32_add_rodata; mov r14d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_BOOL * 8], rax
     WORD_PAIR 0xE92D4080, 0xE3500000
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    call a32_b_eq; push rax
     mov edi, 1; mov esi, PATCH_RODATA; mov edx, r13d; call a32_mov_abs
-    mov edi, 0xE3A02004; call a32_emit32
-    mov edi, CC_AL; call a32_emit_b_ph; mov r15, rax
+    mov edi, 0xE3A02004; call a32_word_b_al
+    mov r15, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     mov edi, 1; mov esi, PATCH_RODATA; mov edx, r14d; call a32_mov_abs
     mov edi, 0xE3A02005; call a32_emit32
@@ -441,10 +440,10 @@ a32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_EQ * 8], rax
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D02001, 0xE4D13001  # ldrb r2, [r0], #1 ; ldrb r3, [r1], #1
-    mov edi, 0xE1520003; call a32_emit32  # cmp r2, r3
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
-    mov edi, 0xE3520000; call a32_emit32
-    mov edi, CC_NE; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE1520003; call a32_word_b_ne  # cmp r2, r3
+    push rax
+    mov edi, 0xE3520000; call a32_word_b_ne
+    call a32_patch_b_r13
     WORD_PAIR 0xE3A00001, 0xE12FFF1E  # bx lr
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE3A00000, 0xE12FFF1E
@@ -460,7 +459,7 @@ a32_emit_runtime_helpers:
     mov edi, 0xE3A02000; call a32_emit32            # mov r2, #0
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE7D13002, 0xE3530000  # ldrb r3, [r1, r2] ; cmp r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    call a32_b_eq; push rax
     WORDS
     .long 0xE7D03002         # ldrb r3, [r0, r2]
     .long 0xE3530000
@@ -468,12 +467,12 @@ a32_emit_runtime_helpers:
     .long 0x012FFF1E         # bxeq lr
     .long 0xE2822001         # add r2, r2, #1
     WORDS_END
-    mov edi, CC_AL; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_al; call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE7D03002, 0xE3530000  # ldrb r3, [r0, r2]
-    mov edi, 0x12800001; call a32_emit32  # addne r0, r0, #1
-    mov edi, CC_NE; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0x12800001; call a32_word_b_ne  # addne r0, r0, #1
+    call a32_patch_b_r13
 
     # Both paths compare bytes up to the pattern's terminator.
 .La32h_starts:
@@ -486,7 +485,7 @@ a32_emit_runtime_helpers:
     .long 0xE4D02001         # ldrb r2, [r0], #1
     .long 0xE1520003         # cmp r2, r3
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; call a32_patch_b_r13
     WORD_PAIR 0xE3A00000, 0xE12FFF1E  # mov r0, #0 ; bx lr
 
     # --- HELPER_STR_LEN (r0 = s) -> r0 ---
@@ -496,9 +495,9 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE1A01000, 0xE3A00000  # r1 = s ; r0 = 0
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE7D12000, 0xE3520000  # ldrb r2, [r1, r0]
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
-    mov edi, 0xE2800001; call a32_emit32
-    mov edi, CC_AL; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; push rax
+    mov edi, 0xE2800001; call a32_word_b_al
+    call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE3A01000, 0xE12FFF1E  # mov r1, #0 (i64 hi)
 
@@ -516,7 +515,7 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3500000         # cmp r0, #0
     WORDS_END
-    mov edi, CC_NE; call a32_emit_b_ph
+    call a32_b_ne
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     mov edi, 0xE8BD8080; call a32_emit32            # pop {r7, pc}
 
@@ -550,7 +549,7 @@ a32_emit_runtime_helpers:
     .long 0xE3A02000         # mov r2, #0 (signed)
     WORDS_END
     bt rbx, HELPER_I64_TO_STR; jnc .La32h_decimal
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
 .La32h_i2s:
     bt rbx, HELPER_I64_TO_STR; jnc .La32h_sb_write
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_I64_TO_STR * 8], rax
@@ -560,9 +559,9 @@ a32_emit_runtime_helpers:
 .La32h_decimal:
     WORD_PAIR 0xE24DD020, 0xE28D4020  # sub sp, sp, #32 ; add r4, sp, #32
     WORD_PAIR 0xE3A05000, 0xE3520000  # mov r5, #0 (neg) ; cmp r2, #0 (signed?)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, CC_GE; call a32_emit_b_ph; push rax
+    call a32_b_ne; push rax
+    mov edi, 0xE3510000; call a32_word_b_ge            # cmp r1, #0
+    push rax
     WORD_PAIR 0xE2700000, 0xE2E11000  # rsbs r0, r0, #0 ; rsc r1, r1, #0
     mov edi, 0xE3A05001; call a32_emit32  # mov r5, #1
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -572,9 +571,8 @@ a32_emit_runtime_helpers:
     mov edi, 0xE3A0C001; call a32_emit32  # mov r12, #1 (unsigned quot, rem in r3:r2)
     mov edi, A32_HELPER_DIVMOD64; call a32_emit_bl_helper
     WORD_PAIR 0xE2822030, 0xE5642001  # add r2, r2, #48 ; strb r2, [r4, #-1]!
-    mov edi, 0xE190C001; call a32_emit32  # orrs r12, r0, r1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE190C001; call a32_word_b_ne  # orrs r12, r0, r1
+    call a32_patch_b_r13
     WORDS
     .long 0xE3550000         # cmp r5, #0
     .long 0x13A0102D         # movne r1, #45
@@ -584,13 +582,13 @@ a32_emit_runtime_helpers:
     WORDS_END
     bt rbx, HELPER_SB_APPEND_INT; jnc .La32h_decimal_str
     bt rbx, HELPER_I64_TO_STR; jnc 1f
-    mov edi, 0xE3560000; call a32_emit32            # cmp r6, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3560000; call a32_word_b_eq            # cmp r6, #0
+    push rax
 1:
     WORD_PAIR 0xE1A00006, 0xE1A01004  # mov r0, r6 ; mov r1, r4
     mov edi, HELPER_VEC_PUSH; call a32_emit_bl_helper
     bt rbx, HELPER_I64_TO_STR; jnc .La32h_decimal_done
-    mov edi, CC_AL; call a32_emit_b_ph; mov r14, rax
+    call a32_b_al; mov r14, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 .La32h_decimal_str:
     mov edi, 0xE1A00002; call a32_emit32            # mov r0, r2
@@ -598,9 +596,8 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE1A01000, 0xE28D2020  # mov r1, r0 ; add r2, sp, #32
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D43001, 0xE4C13001  # ldrb r3, [r4], #1 ; strb r3, [r1], #1
-    mov edi, 0xE1540002; call a32_emit32  # cmp r4, r2
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE1540002; call a32_word_b_ne  # cmp r4, r2
+    call a32_patch_b_r13
     bt rbx, HELPER_SB_APPEND_INT; jnc .La32h_decimal_done
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 .La32h_decimal_done:
@@ -621,13 +618,13 @@ a32_emit_runtime_helpers:
     .long 0xE5986008         # ldr r6, [r8, #8]
     .long 0xE096C00A         # adds r12, r6, r10
     WORDS_END
-    mov edi, CC_CS; call a32_emit_b_ph
+    call a32_b_hs
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     mov edi, CC_MI; call a32_emit_b_ph
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     WORD_PAIR 0xE5980000, 0xE5981010  # ldr r0, [r8] ; ldr r1, [r8, #16]
-    mov edi, 0xE151000C; call a32_emit32  # cmp r1, r12
-    mov edi, CC_CS; call a32_emit_b_ph; push rax
+    mov edi, 0xE151000C; call a32_word_b_hs  # cmp r1, r12
+    push rax
     WORDS
     .long 0xE1A02081         # mov r2, r1, lsl #1
     .long 0xE3520A01         # cmp r2, #4096
@@ -639,7 +636,7 @@ a32_emit_runtime_helpers:
     .long 0xE1A06002         # mov r6, r2
     .long 0xE3500000         # cmp r0, #0
     WORDS_END
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
+    call a32_b_ne; push rax
     WORDS
     .long 0xE1A01006         # mov r1, r6
     .long 0xE3A02003         # mov r2, #3
@@ -648,16 +645,15 @@ a32_emit_runtime_helpers:
     .long 0xE3A05000         # mov r5, #0
     .long 0xE3A070C0         # mov r7, #192
     WORDS_END
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
     pop r14
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE3A03001, 0xE3A070A3  # MREMAP_MAYMOVE ; SYS_mremap = 163
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xEF000000, 0xE3700A01  # svc #0 ; cmn r0, #4096
-    mov edi, CC_CS; call a32_emit_b_ph
+    call a32_b_hs
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
-    mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
-    mov edi, CC_EQ; call a32_emit_b_ph
+    mov edi, 0xE3500000; call a32_word_b_eq            # cmp r0, #0
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     WORD_PAIR 0xE5880000, 0xE5886010  # str r0, [r8] ; str r6, [r8, #16]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -665,9 +661,8 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE081100A, 0xE5881008  # add r1, r1, r10 ; str r1, [r8, #8]
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D92001, 0xE4C02001  # ldrb r2, [r9], #1 ; strb r2, [r0], #1
-    mov edi, 0xE25AA001; call a32_emit32  # subs r10, r10, #1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE25AA001; call a32_word_b_ne  # subs r10, r10, #1
+    call a32_patch_b_r13
     mov edi, 0xE8BD87F0; call a32_emit32            # pop {r4, r5, r6, r7, r8, r9, r10, pc}
 
     # Allocate a NUL-terminated string of r0 bytes. The first 64 KiB are in
@@ -680,8 +675,7 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE92D41F0, 0xE3500000  # push {r4, r5, r6, r7, r8, lr} ; cmp r0, #0
     mov edi, CC_MI; call a32_emit_b_ph
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
-    mov edi, 0xE2908009; call a32_emit32            # adds r8, r0, #9
-    mov edi, CC_MI; call a32_emit_b_ph
+    mov edi, 0xE2908009; call a32_word_b_mi            # adds r8, r0, #9
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     mov edi, 0xE2488008; call a32_emit32            # sub r8, r8, #8
     mov edi, 6; mov esi, PATCH_BSS; xor edx, edx; call a32_mov_abs
@@ -693,7 +687,7 @@ a32_emit_runtime_helpers:
     .long 0x03A03801         # moveq r3, #65536
     .long 0xE1530008         # cmp r3, r8
     WORDS_END
-    mov edi, CC_CS; call a32_emit_b_ph; push rax
+    call a32_b_hs; push rax
     # mmap2(NULL, max(65536, bytes + 8), PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
     WORDS
     .long 0xE3A00000         # mov r0, #0
@@ -708,10 +702,9 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3700A01         # cmn r0, #4096
     WORDS_END
-    mov edi, CC_CS; call a32_emit_b_ph
+    call a32_b_hs
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
-    mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
-    mov edi, CC_EQ; call a32_emit_b_ph
+    mov edi, 0xE3500000; call a32_word_b_eq            # cmp r0, #0
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     WORDS
     .long 0xE5962000         # ldr r2, [r6]
@@ -740,7 +733,7 @@ a32_emit_runtime_helpers:
     mov edi, 0xE5930000; call a32_emit32  # ldr r0, [r3]
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE59D1010, 0xE1500001  # ldr r1, [sp, #16] ; cmp r0, r1
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    call a32_b_eq; push rax
     WORDS
     .long 0xE5902000         # ldr r2, [r0]
     .long 0xE5901004         # ldr r1, [r0, #4]
@@ -748,11 +741,10 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3500000         # cmp r0, #0
     WORDS_END
-    mov edi, CC_NE; call a32_emit_b_ph
+    call a32_b_ne
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
-    mov edi, 0xE1A00002; call a32_emit32            # mov r0, r2
-    mov edi, CC_AL; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE1A00002; call a32_word_b_al            # mov r0, r2
+    call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE28DC010, 0xE89C0007  # add r12, sp, #16 ; ldm r12, {r0, r1, r2}
     WORD_PAIR 0xE8830007, 0xE8BD8083  # stm r3, {r0, r1, r2} ; pop {r0, r1, r7, pc}
@@ -765,21 +757,18 @@ a32_emit_runtime_helpers:
     mov edi, HELPER_STR_LEN; call a32_emit_bl_helper
     WORD_PAIR 0xE1A06000, 0xE1A00005  # mov r6, r0 ; mov r0, r5
     mov edi, HELPER_STR_LEN; call a32_emit_bl_helper
-    mov edi, 0xE0900006; call a32_emit32            # adds r0, r0, r6
-    mov edi, CC_CS; call a32_emit_b_ph
+    mov edi, 0xE0900006; call a32_word_b_hs            # adds r0, r0, r6
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
     mov edi, HELPER_STR_ALLOC; call a32_emit_bl_helper
     mov edi, 0xE1A01000; call a32_emit32            # mov r1, r0
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D42001, 0xE3520000  # ldrb r2, [r4], #1 ; cmp r2, #0
-    mov edi, 0x14C12001; call a32_emit32  # strbne r2, [r1], #1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0x14C12001; call a32_word_b_ne  # strbne r2, [r1], #1
+    call a32_patch_b_r13
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D52001, 0xE3520000  # ldrb r2, [r5], #1 ; cmp r2, #0
-    mov edi, 0x14C12001; call a32_emit32  # strbne r2, [r1], #1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0x14C12001; call a32_word_b_ne  # strbne r2, [r1], #1
+    call a32_patch_b_r13
     mov edi, 0xE8BD8070; call a32_emit32            # pop {r4, r5, r6, pc}
 
     # slice(s, start, end) checks unsigned start <= end <= s.len().
@@ -795,7 +784,7 @@ a32_emit_runtime_helpers:
     mov edi, 0xE1560000; call a32_emit32            # cmp r6, r0
     mov edi, CC_HI; call a32_emit_b_ph
     mov edi, eax; mov esi, dword ptr [r12 + HELPER_TRAP * 8]; call a32_patch_b
-    mov edi, CC_AL; call a32_emit_b_ph; mov r14, rax
+    call a32_b_al; mov r14, rax
 .La32h_trim:
     bt rbx, HELPER_STR_TRIM; jnc .La32h_copy_str
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_TRIM * 8], rax
@@ -803,8 +792,8 @@ a32_emit_runtime_helpers:
     mov edi, HELPER_STR_LEN; call a32_emit_bl_helper
     mov edi, 0xE1A05000; call a32_emit32            # mov r5, r0
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xE3550000; call a32_emit32            # cmp r5, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3550000; call a32_word_b_eq            # cmp r5, #0
+    push rax
     WORDS
     .long 0xE5D41000         # ldrb r1, [r4]
     .long 0xE3510020         # cmp r1, #32
@@ -814,8 +803,8 @@ a32_emit_runtime_helpers:
     .long 0x02844001         # addeq r4, r4, #1
     .long 0x02455001         # subeq r5, r5, #1
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq
+    call a32_patch_b_r13
     mov r13, qword ptr [rip + g_code_len]
     WORDS
     .long 0xE2451001         # sub r1, r5, #1
@@ -826,8 +815,8 @@ a32_emit_runtime_helpers:
     .long 0x1351000D         # cmpne r1, #13
     .long 0x02455001         # subeq r5, r5, #1
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq
+    call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 
     # Slice, trim and builder snapshots copy r5 bytes from r4.
@@ -836,7 +825,7 @@ a32_emit_runtime_helpers:
     bt rbx, HELPER_STR_TRIM; jc 1f
     bt rbx, HELPER_SB_TO_STR; jnc .La32h_os_ac
 1:  bt rbx, HELPER_SB_TO_STR; jnc 3f
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_SB_TO_STR * 8], rax
     WORD_PAIR 0xE92D4070, 0xE5904000  # push {r4, r5, r6, lr} ; ldr r4, [r0]
     mov edi, 0xE5905008; call a32_emit32  # ldr r5, [r0, #8]
@@ -850,9 +839,8 @@ a32_emit_runtime_helpers:
     mov edi, 0x8BD8070; call a32_emit32  # popeq {r4, r5, r6, pc}
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE4D42001, 0xE4C12001  # ldrb r2, [r4], #1 ; strb r2, [r1], #1
-    mov edi, 0xE2555001; call a32_emit32  # subs r5, r5, #1
-    mov edi, CC_NE; call a32_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, 0xE2555001; call a32_word_b_ne  # subs r5, r5, #1
+    call a32_patch_b_r13
     mov edi, 0xE8BD8070; call a32_emit32            # pop {r4, r5, r6, pc}
 
     # --- HELPER_OS_ARGC() -> r1:r0 ---
@@ -868,8 +856,8 @@ a32_emit_runtime_helpers:
     bt rbx, HELPER_OS_ARG; jnc .La32h_os_now_ms
     lea rdi, [rip + .La32_s_empty]; xor esi, esi; call a32_add_rodata; mov r14d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_ARG * 8], rax
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
+    mov edi, 0xE3510000; call a32_word_b_ne            # cmp r1, #0
+    push rax
     mov edi, 0xE3500000; call a32_emit32
     mov edi, CC_LT; call a32_emit_b_ph; push rax
     mov edi, 1; mov esi, PATCH_BSS; mov edx, 0x60000; call a32_mov_abs
@@ -891,10 +879,10 @@ a32_emit_runtime_helpers:
     WORD_PAIR 0xE3A00000, 0xE1A0100D  # CLOCK_REALTIME = 0 ; r1 = sp (&timespec64)
     mov edi, 7; mov esi, 403; call a32_mov_imm32    # SYS_clock_gettime64 = 403
     WORD_PAIR 0xEF000000, 0xE3500000  # svc #0 ; cmp r0, #0
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] fallback to 32-bit clock_gettime
+    call a32_b_ne; push rax    # [1] fallback to 32-bit clock_gettime
     WORD_PAIR 0xE59D4000, 0xE59D5004  # ldr r4, [sp, #0] (sec_lo) ; ldr r5, [sp, #4] (sec_hi)
-    mov edi, 0xE59D0008; call a32_emit32  # ldr r0, [sp, #8] (nsec)
-    mov edi, CC_AL; call a32_emit_b_ph; mov r14, rax
+    mov edi, 0xE59D0008; call a32_word_b_al  # ldr r0, [sp, #8] (nsec)
+    mov r14, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1]
     WORD_PAIR 0xE3A00000, 0xE1A0100D  # CLOCK_REALTIME = 0 ; r1 = sp (&timespec32)
     mov edi, 7; mov esi, 263; call a32_mov_imm32    # SYS_clock_gettime = 263
@@ -963,13 +951,13 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3700004         # cmn r0, #4
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; call a32_patch_b_r13
     mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
     mov edi, CC_LT; call a32_emit_b_ph; mov r14, rax    # open failed
     WORD_PAIR 0xE1A04000, 0xE3A08000  # r4 = fd ; r8 = total
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xE1580006; call a32_emit32            # cmp r8, r6
-    mov edi, CC_CS; call a32_emit_b_ph; mov r15, rax    # done
+    mov edi, 0xE1580006; call a32_word_b_hs            # cmp r8, r6
+    mov r15, rax    # done
     WORDS
     .long 0xE1A00004         # mov r0, r4
     .long 0xE0851008         # add r1, r5, r8
@@ -978,9 +966,9 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3700004         # cmn r0, #4
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; call a32_patch_b_r13
     WORD_PAIR 0xE3500000, 0xC0888000  # cmp r0, #0 ; addgt r8, r8, r0
-    mov edi, CC_GT; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    mov edi, CC_GT; call a32_emit_b_ph; call a32_patch_b_r13
     # A zero-byte read signals EOF. A zero-byte write with data left is EIO.
     WORD_PAIR 0xB1A08000, 0x03590004  # movlt r8, r0 ; cmpeq r9, #4
     mov edi, 0x3E08004; call a32_emit32  # mvneq r8, #4
@@ -1028,7 +1016,7 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3520000         # cmp r2, #0
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax    # fileSize
+    call a32_b_eq; push rax    # fileSize
     WORDS
     .long 0xE3500000         # cmp r0, #0
     .long 0x059D1010         # ldreq r1, [sp, #16]
@@ -1041,11 +1029,11 @@ a32_emit_runtime_helpers:
     WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     # Full 64-bit st_size on success, or positive errno on failure.
-    mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # error
+    mov edi, 0xE3500000; call a32_word_b_ne            # cmp r0, #0
+    push rax    # error
     WORD_PAIR 0xE59D1030, 0xE59D2034  # ldr r1, [sp, #48] (st_size lo) ; ldr r2, [sp, #52] (st_size hi)
-    mov edi, 0xE3A00000; call a32_emit32  # mov r0, #0 (Ok tag)
-    mov edi, CC_AL; call a32_emit_b_ph; mov r14, rax
+    mov edi, 0xE3A00000; call a32_word_b_al  # mov r0, #0 (Ok tag)
+    mov r14, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE2601000, 0xE3A02000  # rsb r1, r0, #0 (errno) ; mov r2, #0
     mov edi, 0xE3A00001; call a32_emit32  # mov r0, #1 (Err tag)
@@ -1102,16 +1090,16 @@ a32_emit_runtime_helpers:
     .long 0xEF000000         # svc #0
     .long 0xE3700004         # cmn r0, #4 (-EINTR)
     WORDS_END
-    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
-    mov edi, 0xE3700026; call a32_emit32            # cmn r0, #38 (-ENOSYS)
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # done
+    call a32_b_eq; call a32_patch_b_r13
+    mov edi, 0xE3700026; call a32_word_b_ne            # cmn r0, #38 (-ENOSYS)
+    push rax    # done
     # Fallback to 32-bit SYS_nanosleep (162): pack {sec_lo, nsec_lo} at [sp, sp+4]
     WORD_PAIR 0xE59D2008, 0xE58D2004  # ldr r2, [sp, #8] (nsec) ; str r2, [sp, #4]
     mov edi, 0xE3A070A2; call a32_emit32  # SYS_nanosleep = 162
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xE1A0000D, 0xE1A0100D  # req = sp ; rem = sp
     WORD_PAIR 0xEF000000, 0xE3700004  # svc #0 ; cmn r0, #4 (-EINTR)
-    mov edi, CC_EQ; call a32_emit_b_ph; mov edi, eax; mov esi, r13d; call a32_patch_b
+    call a32_b_eq; call a32_patch_b_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     WORD_PAIR 0xE28DD010, 0xE8BD8090  # add sp, sp, #16 ; pop {r4, r7, pc}
 
@@ -1127,7 +1115,7 @@ a32_emit_runtime_helpers:
     .long 0xE3500000
     WORDS_END
     mov edi, CC_LT; call a32_emit_b_ph; push rax    # [1] err
-    mov edi, CC_NE; call a32_emit_b_ph; push rax    # [2] parent
+    call a32_b_ne; push rax    # [2] parent
     # child: argv on stack = {"/bin/sh", "-c", cmd, NULL}
     mov edi, 0xE24DD010; call a32_emit32            # sub sp, sp, #16
     lea rdi, [rip + .La32_s_sh]; mov esi, 7; call a32_add_rodata
@@ -1161,7 +1149,7 @@ a32_emit_runtime_helpers:
     .long 0xE1A00420         # lsr r0, r0, #8
     .long 0xE20000FF         # and r0, r0, #0xFF
     WORDS_END
-    mov edi, CC_AL; call a32_emit_b_ph; mov r15, rax
+    call a32_b_al; mov r15, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1]
     mov edi, 0xE3E00000; call a32_emit32            # mov r0, #-1
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b

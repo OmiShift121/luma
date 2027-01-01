@@ -33,10 +33,10 @@ r32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + R32_HELPER_MUL64 * 8], rax
     RV32_ADDI R32_T5, R32_A4, 0                  # t5 = mode
     RV_I 0x13, 7, R32_T0, R32_T5, 3
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] not signed
+    mov edi, 1; mov esi, R32_T0; call r32_branch_zero; push rax # [1] not signed
     RV_R 0x33, 4, 0, R32_T5, R32_A1, R32_A3 # xor t5, a1, a3
     # abs(a)
-    mov edi, 5; mov esi, R32_A1; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 5; mov esi, R32_A1; call r32_branch_zero; push rax
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A0
@@ -46,7 +46,7 @@ r32_emit_runtime_helpers:
     WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
     # abs(b)
-    mov edi, 5; mov esi, R32_A3; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 5; mov esi, R32_A3; call r32_branch_zero; push rax
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A2
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A2
@@ -83,14 +83,14 @@ r32_emit_runtime_helpers:
     WORDS_END
     mov edi, 0; mov esi, R32_T5; mov edx, R32_T2; call r32_emit_b_long; push rax # [2] wrap done
     # Checked: trap if t4 != 0
-    mov edi, 1; mov esi, R32_T4; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [3] trap
+    mov edi, 1; mov esi, R32_T4; call r32_branch_zero; push rax # [3] trap
     # Unsigned (t5 & 4 == 0)?
     RV_I 0x13, 7, R32_T2, R32_T5, 4
-    mov edi, 0; mov esi, R32_T2; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [4] unsigned done
+    mov edi, 0; mov esi, R32_T2; call r32_branch_zero; push rax # [4] unsigned done
     # Signed: neg_sign (t5 < 0)?
-    mov edi, 4; mov esi, R32_T5; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [5] neg
+    mov edi, 4; mov esi, R32_T5; call r32_branch_zero; push rax # [5] neg
     # Positive signed result: trap if t1 < 0
-    mov edi, 4; mov esi, R32_T1; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [6] trap
+    mov edi, 4; mov esi, R32_T1; call r32_branch_zero; push rax # [6] trap
     call r32_emit_j_ph; push rax                                                  # [7] done
     pop r15; pop r14; pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j # [5]
     # Negative signed result: negate t1:t0; valid iff t1 < 0 || (t0|t1) == 0
@@ -101,14 +101,14 @@ r32_emit_runtime_helpers:
     RV32_SUB R32_T1, R32_T1, R32_T3
     RV32_ADDI R32_T0, R32_T2, 0
     WORDS_END
-    mov edi, 4; mov esi, R32_T1; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [8] done
+    mov edi, 4; mov esi, R32_T1; call r32_branch_zero; push rax # [8] done
     RV_R 0x33, 6, 0, R32_T3, R32_T0, R32_T1
-    mov edi, 0; mov esi, R32_T3; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [9] done (0)
+    mov edi, 0; mov esi, R32_T3; call r32_branch_zero; push rax # [9] done (0)
     # Trap
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j        # [6]
     mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j # [3]
     RV_I 0x13, 7, R32_T0, R32_A4, 8 # saturating?
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 1; mov esi, R32_T0; call r32_branch_zero; push rax
     RV32_ADDI R32_A0, R32_ZERO, 0                # (TRAP_OVERFLOW - 1) << 30
     mov edi, HELPER_TRAP; call r32_emit_call_helper
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
@@ -140,17 +140,17 @@ r32_emit_runtime_helpers:
     bt rbx, R32_HELPER_DIVMOD64; jnc .Lr32h_sh64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + R32_HELPER_DIVMOD64 * 8], rax
     RV_R 0x33, 6, 0, R32_T0, R32_A2, R32_A3
-    mov edi, 0; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; mov r14, rax # [trap_div0]
+    mov edi, 0; mov esi, R32_T0; call r32_branch_zero; mov r14, rax # [trap_div0]
     WORDS
     RV32_ADDI R32_A5, R32_ZERO, 0 # a5 = q_neg
     RV32_ADDI R32_A6, R32_ZERO, 0 # a6 = r_neg
     RV_I 0x13, 7, R32_T0, R32_A4, 1
     WORDS_END
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] unsigned
+    mov edi, 1; mov esi, R32_T0; call r32_branch_zero; push rax # [1] unsigned
     # Signed: check i64.MIN / -1 when !(a4 & 6)
     RV_I 0x13, 7, R32_T0, R32_A4, 6
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1b]
-    mov edi, 1; mov esi, R32_A0; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 1; mov esi, R32_T0; call r32_branch_zero; push rax # [1b]
+    mov edi, 1; mov esi, R32_A0; call r32_branch_zero; push rax
     mov edi, R32_T0; mov esi, 0x80000000; call r32_li
     mov edi, 1; mov esi, R32_A1; mov edx, R32_T0; call r32_emit_b_long; push rax
     RV32_ADDI R32_T0, R32_ZERO, -1
@@ -161,7 +161,7 @@ r32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j # [1b]
     # Negate a if a1 < 0
-    mov edi, 5; mov esi, R32_A1; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 5; mov esi, R32_A1; call r32_branch_zero; push rax
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A0
@@ -173,7 +173,7 @@ r32_emit_runtime_helpers:
     WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
     # Negate b if a3 < 0
-    mov edi, 5; mov esi, R32_A3; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 5; mov esi, R32_A3; call r32_branch_zero; push rax
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A2
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A2
@@ -206,7 +206,7 @@ r32_emit_runtime_helpers:
     RV_I 0x13, 1, R32_A0, R32_A0, 1
     WORDS_END
     # Compare (t2:t1:t0) >=u (0:a3:a2): if t2 != 0 -> ge; else if t1 <u a3 -> skip; else if t1 == a3 && t0 <u a2 -> skip
-    mov edi, 1; mov esi, R32_T2; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [ge1]
+    mov edi, 1; mov esi, R32_T2; call r32_branch_zero; push rax # [ge1]
     mov edi, 6; mov esi, R32_T1; mov edx, R32_A3; call r32_emit_b_long; push rax   # [skip1]
     mov edi, 1; mov esi, R32_T1; mov edx, R32_A3; call r32_emit_b_long; push rax   # [ge2]
     mov edi, 6; mov esi, R32_T0; mov edx, R32_A2; call r32_emit_b_long; push rax   # [skip2]
@@ -227,15 +227,15 @@ r32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j               # [skip2]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j               # [skip1]
     RV32_ADDI R32_T3, R32_T3, -1
-    mov edi, 1; mov esi, R32_T3; mov edx, R32_ZERO; call r32_emit_b_long
+    mov edi, 1; mov esi, R32_T3; call r32_branch_zero
     mov edi, eax; mov esi, r13d; call r32_patch_j
     # Select quot vs rem
     RV_I 0x13, 7, R32_T4, R32_A4, 2
-    mov edi, 1; mov esi, R32_T4; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [2] want_rem
+    mov edi, 1; mov esi, R32_T4; call r32_branch_zero; push rax # [2] want_rem
     # Return quot in a1:a0 and unsigned rem in a3:a2
     RV32_ADDI R32_A2, R32_T0, 0
     RV32_ADDI R32_A3, R32_T1, 0
-    mov edi, 0; mov esi, R32_A5; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [3] done
+    mov edi, 0; mov esi, R32_A5; call r32_branch_zero; push rax # [3] done
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A0
@@ -248,7 +248,7 @@ r32_emit_runtime_helpers:
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j # [2]
     RV32_ADDI R32_A0, R32_T0, 0
     RV32_ADDI R32_A1, R32_T1, 0
-    mov edi, 0; mov esi, R32_A6; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [5] done
+    mov edi, 0; mov esi, R32_A6; call r32_branch_zero; push rax # [5] done
     WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A0
@@ -279,7 +279,7 @@ r32_emit_runtime_helpers:
     .long 0x00008067
     RV32_ADDI R32_T0, R32_ZERO, 32
     WORDS_END
-    mov edi, 1; mov esi, R32_A4; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] not shl
+    mov edi, 1; mov esi, R32_A4; call r32_branch_zero; push rax # [1] not shl
     mov edi, 5; mov esi, R32_A2; mov edx, R32_T0; call r32_emit_b_long; push rax   # cnt >= 32
     WORDS
     RV32_SUB R32_T1, R32_T0, R32_A2 # 32 - cnt
@@ -419,7 +419,7 @@ r32_emit_runtime_helpers:
     RV32_SB R32_A2, R32_S1, 0
     RV_R 0x33, 6, 0, R32_T0, R32_A0, R32_A1
     WORDS_END
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long
+    mov edi, 1; mov esi, R32_T0; call r32_branch_zero
     mov edi, eax; mov esi, r13d; call r32_patch_j
     WORDS
     RV32_B 0, R32_S2, R32_ZERO, 16
@@ -445,7 +445,7 @@ r32_emit_runtime_helpers:
     lea rdi, [rip + .Lr32_s_true];  mov esi, 4; call r32_add_rodata; mov r14d, eax
     lea rdi, [rip + .Lr32_s_false]; mov esi, 5; call r32_add_rodata; mov r15d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_BOOL * 8], rax
-    mov edi, 0; mov esi, R32_A0; mov edx, R32_ZERO; call r32_emit_b_long; mov r13, rax
+    mov edi, 0; mov esi, R32_A0; call r32_branch_zero; mov r13, rax
     mov edi, R32_A1; mov esi, PATCH_RODATA; mov edx, r14d; call r32_emit_adr
     RV_I 0x13, 0, R32_A2, 0, 4
     call r32_emit_j_ph; push rax
@@ -513,7 +513,7 @@ r32_emit_runtime_helpers:
     RV_I 0x13, 7, R32_T0, R32_T0, 3
     RV_I 0x13, 0, R32_T1, 0, 1
     WORDS_END
-    mov edi, 0; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 0; mov esi, R32_T0; call r32_branch_zero; push rax
     mov edi, 0; mov esi, R32_T0; mov edx, R32_T1;   call r32_emit_b_long; push rax
     RV_I 0x13, 0, R32_T1, 0, 2
     mov edi, 0; mov esi, R32_T0; mov edx, R32_T1;   call r32_emit_b_long; push rax
@@ -600,8 +600,8 @@ r32_emit_runtime_helpers:
     bt rbx, HELPER_OS_ARG; jnc .Lr32h_os_now_ms
     lea rdi, [rip + .Lr32_empty_s]; xor esi, esi; call r32_add_rodata; mov r14d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_ARG * 8], rax
-    mov edi, 1; mov esi, R32_A1; mov edx, R32_ZERO; call r32_emit_b_long; push rax
-    mov edi, 4; mov esi, R32_A0; mov edx, R32_ZERO; call r32_emit_b_long; push rax
+    mov edi, 1; mov esi, R32_A1; call r32_branch_zero; push rax
+    mov edi, 4; mov esi, R32_A0; call r32_branch_zero; push rax
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call r32_emit_adr
     RV_I 0x03, 2, R32_T1, R32_T0, 0
     mov edi, 5; mov esi, R32_A0; mov edx, R32_T1; call r32_emit_b_long; push rax
@@ -702,8 +702,8 @@ r32_emit_runtime_helpers:
     RV_I 0x13, 0, R32_A7, 0, 220
     .long 0x00000073
     WORDS_END
-    mov edi, 4; mov esi, R32_A0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] err
-    mov edi, 1; mov esi, R32_A0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [2] parent
+    mov edi, 4; mov esi, R32_A0; call r32_branch_zero; push rax # [1] err
+    mov edi, 1; mov esi, R32_A0; call r32_branch_zero; push rax # [2] parent
     lea rdi, [rip + .Lr32_s_sh]; mov esi, 7; call r32_add_rodata
     mov edi, R32_A0; mov esi, PATCH_RODATA; mov edx, eax; call r32_emit_adr
     RV_S 0x23, 2, R32_SP, R32_A0, 0

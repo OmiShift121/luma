@@ -80,3 +80,4 @@ a64_dce_stack:      .quad 0                     # worklist for transitive DCE
 .include "compiler/backend/arm64/modules/rt_net_epoll_simd.inc"
 .include "compiler/backend/arm64/modules/rt_sync_math_rodata.inc"
 .include "compiler/backend/arm64/modules/rt_str_build.inc"
+.include "compiler/backend/arm64/modules/short_calls.inc"

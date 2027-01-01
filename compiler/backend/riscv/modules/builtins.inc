@@ -128,13 +128,13 @@
     jmp .Lrve_ret
 
 .Lrvc_panic:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_PANIC; call rv_emit_call_helper
     jmp .Lrve_ret
 
 .Lrvc_assert:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, 1; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long
+    call rv_expr_a
+    mov edi, 1; mov esi, RV_A0; call rv_branch_zero
     mov r13, rax
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne 1f
@@ -158,19 +158,19 @@
     jmp .Lrve_ret
 
 .Lrvc_mread64:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 3, RV_A0, RV_A0, 0
     jmp .Lrve_ret
 .Lrvc_mread8:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 4, RV_A0, RV_A0, 0
     jmp .Lrve_ret
 .Lrvc_mread16:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 5, RV_A0, RV_A0, 0
     jmp .Lrve_ret
 .Lrvc_mread32:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 6, RV_A0, RV_A0, 0
     jmp .Lrve_ret
 .Lrvc_mwrite64:
@@ -190,7 +190,7 @@
     jmp .Lrve_ret
 
 .Lrvc_math:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     xor r13d, r13d
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F64
     sete r13b                              # D format sets the low funct7 bit
@@ -209,17 +209,17 @@
     jmp .Lrve_ret
 
 .Lrvc_os_exit:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x13, 0, RV_A7, 0, 94
     mov edi, 0x00000073; call rv_emit32
     jmp .Lrve_ret
 
 .Lrvc_os_exec:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_OS_EXEC; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvc_fs_exists:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_FS_EXISTS; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvc_fs_is_dir:
@@ -229,7 +229,7 @@
 .Lrvc_fs_file_size:
     xor r14d, r14d
 .Lrvc_fs_stat:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     test r14d, r14d; jnz 1f
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_T0; call rv_lea_var
 1:  mov edi, RV_T1; mov esi, r14d; call rv_li
@@ -253,7 +253,7 @@
 .Lrvc_os_chdir:
     mov r14d, 49; xor r15d, r15d
 .Lrvc_fs_one:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
 .Lrvc_fs_path:
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_T0; call rv_lea_var
     mov edi, RV_A2; movsxd rsi, r15d; call rv_li
@@ -263,7 +263,7 @@
 .Lrvc_os_argc:
     mov edi, HELPER_OS_ARGC; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvc_os_arg_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_OS_ARG; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvc_int_parse:
     mov r13d, dword ptr [r12 + NODE_OFF_AUX]
@@ -271,7 +271,7 @@
     cmp r13d, TY_I8; jb .Lrve_unsupported
     cmp r13d, TY_U64; ja .Lrve_unsupported
 1:  cmp dword ptr [r12 + NODE_OFF_D], -1; je .Lrve_unsupported
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     lea rcx, [rip + g_ty_min]; mov rsi, qword ptr [rcx + r13 * 8]; mov edi, RV_A1; call rv_li
     lea rcx, [rip + g_ty_max]; mov rsi, qword ptr [rcx + r13 * 8]; mov edi, RV_A2; call rv_li
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, RV_A3; call rv_lea_var
@@ -305,7 +305,7 @@
     jmp .Lrve_ret
 
 .Lrvc_sleep_ms:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_OS_MISC; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvc_os_pid:
@@ -514,7 +514,7 @@ rv_emit_fs_io:
     mov edi, RV_A0; mov rsi, -100; call rv_li    # AT_FDCWD
     mov edi, 0x00000073; call rv_emit32
     RV_B 0, RV_A0, RV_T6, -8
-    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax # open error
+    mov edi, 4; mov esi, RV_A0; call rv_branch_zero; push rax # open error
     RV_I 0x13, 0, RV_T4, RV_A0, 0
     mov edi, RV_T5; xor esi, esi; call rv_li
 
@@ -593,7 +593,7 @@ riscv_emit_fs_helpers:
     RV_I 0x13, 0, RV_A4, RV_SP, 0
     mov edi, RV_A7; mov esi, 291; call rv_li     # statx
     mov edi, 0x00000073; call rv_emit32
-    xor edi, edi; mov esi, RV_T1; xor edx, edx; call rv_emit_b_long; push rax
+    xor edi, edi; mov esi, RV_T1; call rv_branch_zero; push rax
     # Type predicates return false on failure, otherwise compare S_IFMT.
     WORDS
     RV_B 4, RV_A0, 0, 24
@@ -610,7 +610,7 @@ riscv_emit_fs_helpers:
     # fileSize preserves a negative syscall result until Result construction.
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     cmp r13d, 2; je .Lrvh_fssize_rv32
-    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax
+    mov edi, 4; mov esi, RV_A0; call rv_branch_zero; push rax
     mov edi, 0x03; mov esi, r13d; mov edx, RV_A0; mov ecx, RV_SP; mov r8d, 40; call rv_i # stx_size
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     RV_I 0x13, 0, RV_SP, RV_SP, 256
@@ -618,7 +618,7 @@ riscv_emit_fs_helpers:
     jmp .Lrvh_fspath
 .Lrvh_fssize_rv32:
     # RV32 full 64-bit stx_size (lo at 40(sp), hi at 44(sp)) or positive errno.
-    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax # error
+    mov edi, 4; mov esi, RV_A0; call rv_branch_zero; push rax # error
     RV_I 0x03, 2, RV_A0, RV_SP, 40 # lo
     RV_I 0x03, 2, RV_T2, RV_SP, 44 # hi
     mov edi, RV_T1; xor esi, esi; call rv_li     # tag = 0 (Ok)
@@ -689,7 +689,7 @@ riscv_emit_str_affixes:
     RV_I 0x13, 0, RV_T0, RV_T0, 1
     RV_I 0x13, 0, RV_T1, RV_T1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
 
     # Advance both cursors until t0 reaches NUL. Now a0 points at the tail.
     mov r13, qword ptr [rip + g_code_len]
@@ -699,7 +699,7 @@ riscv_emit_str_affixes:
     RV_I 0x13, 0, RV_T0, RV_T0, 1
     RV_I 0x13, 0, RV_A0, RV_A0, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
 
 .Lrv_affix_compare:
     # startsWith enters here. An empty pattern succeeds before reading text.
@@ -713,7 +713,7 @@ riscv_emit_str_affixes:
     RV_I 0x13, 0, RV_A0, RV_A0, 1
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     WORDS_END
-    call rv_emit_j_ph; mov edi, eax; mov esi, r13d; call rv_patch_j
+    call rv_j_to_r13
     RV_I 0x13, 3, RV_A0, RV_T1, 1 # seqz a0, t1
     mov edi, 0x00008067; call rv_emit32
     pop r13

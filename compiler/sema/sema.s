@@ -34,3 +34,4 @@
 .include "compiler/sema/modules/generics_closures.inc"
 .include "compiler/sema/modules/libc_ext.inc"
 .include "compiler/sema/modules/rodata_tables.inc"
+.include "compiler/sema/modules/short_calls.inc"

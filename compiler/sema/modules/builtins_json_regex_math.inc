@@ -3,67 +3,67 @@
 .Lsbj_bool_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL; jmp .Lse_ret
 .Lsbj_bool_2str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL; jmp .Lse_ret
 .Lsbj_i64_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lse_i64
 .Lsbj_i64_2str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lse_i64
 .Lsbj_i64_3str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 3; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lse_i64
 .Lsbj_str_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR; jmp .Lse_ret
 .Lsbj_str_3str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 3; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR; jmp .Lse_ret
 .Lsbj_optstr_2str:
@@ -75,42 +75,39 @@
 .Lsbj_optbool_2str:
     mov r15d, TY_OPT_BASE + TY_BOOL
 .Lsbj_opt_2str_do:
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d; call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d; jmp .Lse_ret
 .Lsbj_optstr_str_i64:
     mov r15d, TY_OPT_BASE + TY_STR
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d; call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d; jmp .Lse_ret
 .Lsbj_vecstr_2str:
     call .Lsbf_check_alloc
     mov r15d, TY_VEC_BASE + TY_STR
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d; call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    mov rdi, r14; call sema_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d; jmp .Lse_ret
 

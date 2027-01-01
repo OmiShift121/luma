@@ -491,8 +491,7 @@ sema_index_expr:
     push rbx
     push r12
     mov r12, rdi
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov edi, eax
     call ty_is_int
     test eax, eax

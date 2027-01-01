@@ -208,3 +208,4 @@ SEC_TEXT
 .include "compiler/backend/x86_64/modules/rt_sync_math.inc"
 .include "compiler/backend/x86_64/modules/rt_str_collections.inc"
 .include "compiler/backend/x86_64/modules/rt_win_net_par_rodata.inc"
+.include "compiler/backend/x86_64/modules/short_calls.inc"

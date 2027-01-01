@@ -69,3 +69,4 @@ a32_ensure_bufs:
 .include "compiler/backend/arm32/modules/driver_fn_stmt.inc"
 .include "compiler/backend/arm32/modules/expr_builtins.inc"
 .include "compiler/backend/arm32/modules/runtime.inc"
+.include "compiler/backend/arm32/modules/short_calls.inc"

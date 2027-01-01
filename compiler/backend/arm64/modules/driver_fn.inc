@@ -111,7 +111,7 @@ arm64_codegen:
     je .La64_skip_os_save
     mov qword ptr [rip + g_bss_size], 0x61000
     mov rbx, qword ptr [rip + g_code_len]
-    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    call a64_adrp_x8    # adrp x8, bss_page
     mov edi, ebx; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     mov edi, 0x91418108; call a64_emit32    # add x8, x8, #0x60, lsl #12
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
@@ -162,8 +162,7 @@ arm64_codegen:
     add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne 1f
-    mov edi, 0xD2800000                     # movz x0, #0
-    call a64_emit32
+    call a64_zero_x0                     # movz x0, #0
 1:  cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .La64_win_exit
     mov edi, 93                             # Linux SYS_exit_group / SYS_exit
@@ -190,7 +189,7 @@ arm64_codegen:
 
     # Store ImageHandle, SystemTable, SystemTable->ConOut ([x1, #0x40]), and saved sp into .data
     mov rbx, qword ptr [rip + g_code_len]
-    mov edi, 0x90000008; call a64_emit32    # adrp x8, data_page
+    call a64_adrp_x8    # adrp x8, data_page
     mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; xor ecx, ecx; call patch_add
     WORDS
     .long 0xF9000100         # str x0, [x8, #0]   (UEFI_DATA_IMGH)
@@ -208,7 +207,7 @@ arm64_codegen:
     mov rax, r12; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne 2f
-    mov edi, 0xD2800000; call a64_emit32    # movz x0, #0 (EFI_SUCCESS)
+    call a64_zero_x0    # movz x0, #0 (EFI_SUCCESS)
 2:  call a64_emit_uefi_epilogue
 
 .La64_emit_fns:
@@ -538,8 +537,7 @@ a64_emit_epilogue:
     xor esi, esi
     call a64_lea_var                        # x0 = &v
     mov edi, HELPER_VEC_FREE
-    xor esi, esi
-    call a64_emit_bl_helper
+    call a64_helper_direct
 3:  inc r13d
     jmp 2b
 4:  cmp ebx, TY_F64
@@ -554,7 +552,7 @@ a64_emit_epilogue:
 .Laepi_done:
     cmp qword ptr [rip + a64_has_frame], 0
     jne 10f
-    mov edi, 0xD65F03C0; call a64_emit32    # zero-frame leaf ret
+    call a64_ret    # zero-frame leaf ret
     ret
 10: push rbx
     mov rax, qword ptr [rip + a64_save_bytes]
@@ -795,7 +793,7 @@ a64_emit_str_length:
     .long 0x14000004         # b done
     .long 0xF9000060         # miss: str x0, [x3]
     WORDS_END
-    mov edi, HELPER_STR_LEN; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_STR_LEN; call a64_helper_direct
     mov edi, 0xF9000460; call a64_emit32    # str x0, [x3, #8]
     pop rbx
     ret
@@ -828,7 +826,7 @@ a64_emit_entry_guard:
     shl edi, 16
     or edi, 0xAA0003E0                      # mov x0, xC
     call a64_emit32
-4:  mov edi, 0xD65F03C0; call a64_emit32    # ret
+4:  call a64_ret    # ret
     pop rdi
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
@@ -1015,11 +1013,11 @@ a64_emit_fn:
     mov rsi, r9
     call a64_mov_imm64
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xF140053F; call a64_emit32    # cmp x9, #4096
-    mov edi, 9; call a64_emit_bcond_ph; mov r15, rax # b.ls final
+    mov edi, 0xF140053F; call a64_word_b_ls    # cmp x9, #4096
+    mov r15, rax # b.ls final
     WORD_PAIR 0xD14007FF, 0xF90003FF  # sub sp, sp, #4096 ; str xzr, [sp]
-    mov edi, 0xD1400529; call a64_emit32  # sub x9, x9, #4096
-    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    mov edi, 0xD1400529; call a64_word_b  # sub x9, x9, #4096
+    call a64_patch_b26_r14
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xCB2963FF, 0xF90003FF  # sub sp, sp, x9 ; str xzr, [sp]
     jmp .Laf_params
@@ -1184,7 +1182,7 @@ a64_emit_fn:
     test eax, eax; jz .Laf_no_fn_str
     mov qword ptr [rip + a64_tre_eligible], 0
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    call a64_adrp_x8    # adrp x8, bss_page
     mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     WORDS
     .long 0x91404108         # add x8, x8, #0x10000
@@ -1208,7 +1206,7 @@ a64_emit_fn:
     jne 1f
     mov edi, 0x2F00E400; call a64_emit32    # movi d0, #0
     jmp 2f
-1:  mov edi, 0xD2800000; call a64_emit32    # movz x0, #0
+1:  call a64_zero_x0    # movz x0, #0
 2:  call a64_emit_epilogue
     mov qword ptr [rip + a64_str_active], 0
     call a64_flush_traps
@@ -1256,7 +1254,7 @@ a64_mark_loop_strings:
     test byte ptr [r9 + rax], 1; jnz .Lams_zero
     inc edx; jmp 11b
 2:  mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    call a64_adrp_x8    # adrp x8, bss_page
     mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
     WORDS
     .long 0x91404108         # add x8, x8, #0x10000

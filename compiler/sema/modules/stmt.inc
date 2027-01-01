@@ -172,8 +172,7 @@ sema_stmt:
     call sema_hint_push
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]
     call sema_hint_try_type
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+1:  call sema_expr_a
     call sema_hint_pop
     mov r13d, eax           # inferred init type
     movzx ecx, al
@@ -299,8 +298,7 @@ sema_stmt:
     add rax, qword ptr [rip + g_vars]
     mov edi, dword ptr [rax + VAR_OFF_TYPE]
     call sema_hint_try_type
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+1:  call sema_expr_a
     call sema_hint_pop
     mov r13d, eax           # rhs type
 .Lss_as_lookup:
@@ -416,8 +414,7 @@ sema_stmt:
     mov rax, qword ptr [rip + s_cur_ret_type]
     mov edi, eax
     call sema_hint_try_type
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+1:  call sema_expr_a
     call sema_hint_pop
     mov r13d, eax
     mov rax, qword ptr [rip + s_cur_ret_type]
@@ -447,8 +444,7 @@ sema_stmt:
     jmp .Lss_ret
 
 .Lss_if:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13, qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_true_cond
@@ -519,8 +515,7 @@ sema_stmt:
     jmp .Lss_ret
 
 .Lss_while:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     push qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_true_cond
@@ -562,11 +557,9 @@ sema_stmt:
 
 .Lss_for_range:
     # Evaluate start & end bounds in enclosing scope; the loop variable gets their common type
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov ecx, eax
     mov edx, r13d
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -711,8 +704,7 @@ sema_stmt:
     and eax, 15
 10: mov dword ptr [r12 + NODE_OFF_TYPE], eax
     mov r13d, eax                           # element type
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ecx, TOK_ASSIGN
@@ -767,8 +759,7 @@ sema_stmt:
     add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
     jne .Lss_fe_bad
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     movzx ecx, al
     cmp ecx, TY_VEC_BASE + 1
@@ -837,8 +828,7 @@ sema_stmt:
     jmp .Lss_ret
 
 .Lss_expr:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
 
     # Only a standalone free definitely executes. Closing a channel
     # leaves its queued values readable.
@@ -968,8 +958,7 @@ sema_stmt:
     call diag_report_tok
     add rsp, 8
 .Lss_fa_base:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     cmp r13d, TY_STRUCT_BASE
     jb .Lss_fa_nostruct
@@ -992,8 +981,7 @@ sema_stmt:
     mov dword ptr [r12 + NODE_OFF_AUX], edx
     mov r13d, dword ptr [rax + SFIELD_OFF_TYPE]
     mov dword ptr [r12 + NODE_OFF_TYPE], r13d
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ecx, TOK_ASSIGN
@@ -1082,8 +1070,7 @@ sema_switch:
     sub rsp, 24             # [rsp+0]=cur_case_idx, [rsp+8]=ev_ptr, [rsp+16]=nfields
 
     mov r12, rdi
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax           # scrutinee type
     mov dword ptr [r12 + NODE_OFF_AUX], r13d
 

@@ -118,3 +118,4 @@ rv_ensure_bufs:
 .include "compiler/backend/riscv/modules/expr.inc"
 .include "compiler/backend/riscv/modules/builtins.inc"
 .include "compiler/backend/riscv/modules/runtime.inc"
+.include "compiler/backend/riscv/modules/short_calls.inc"

@@ -6,20 +6,20 @@
     mov r14d, HELPER_FS_REMOVE;    jmp .Lac_fo_1arg_sret
 .Lac_fs_read_line:
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &out_opt
-    mov edi, HELPER_FS_READ_LINE; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_FS_READ_LINE; call a64_helper_direct
     jmp .Lae_ret
 .Lac_vec_new:
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
-    mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_VEC_FREE; call a64_helper_direct
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
     jmp .Lae_ret
 .Lac_vec_zeroed:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr # x0 = len
+    call a64_expr_a # x0 = len
     WORD_PAIR 0xF100001F, 0x9A80B3E0  # cmp x0, #0 ; csel x0, xzr, x0, lt (clamp < 0 to 0)
     call a64_push_x0                        # save len on stack
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var
-    mov edi, HELPER_VEC_FREE; xor esi, esi; call a64_emit_bl_helper
-    mov edi, 1; call a64_pop                # x1 = len
+    mov edi, HELPER_VEC_FREE; call a64_helper_direct
+    call a64_pop_x1                # x1 = len
     mov edi, 1; call a64_emit_cbz_ph; mov r13, rax # cbz x1, done
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
     mov edi, 0xF9000401; call a64_emit32    # str x1, [x0, #8] (sets len AND signals zero-fill if vcache hit)
@@ -31,19 +31,19 @@
     mov edi, r14d; call ty_elem_stride
 1:  mov esi, eax
     mov edi, 2; call a64_mov_imm64          # x2 = elem_size
-    mov edi, HELPER_VEC_GROW; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_VEC_GROW; call a64_helper_direct
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call a64_lea_var # x0 = &temp_slot
     jmp .Lae_ret
 .Lac_os_arg:
     mov r14d, HELPER_OS_ARG;       jmp .Lac_fo_1arg_sret
 .Lac_os_arg_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_expr_a
     WORD_PAIR 0xD10043FF, 0x910003E1  # sub sp, sp, #16 ; mov x1, sp
-    mov edi, HELPER_OS_ARG; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_OS_ARG; call a64_helper_direct
     WORD_PAIR 0xF94003E9, 0xF94007E0  # ldr x9, [sp, #0] ; ldr x0, [sp, #8]
-    mov edi, 0x910043FF; call a64_emit32  # add sp, sp, #16
-    mov edi, 9; call a64_emit_cbnz_ph; mov r13, rax
+    mov edi, 0x910043FF; call a64_word_cbnz_x9  # add sp, sp, #16
+    mov r13, rax
     lea rdi, [rip + .La64_empty_s]; xor esi, esi; call a64_add_rodata
     xor edi, edi; mov esi, eax; call a64_emit_adr_rodata
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -71,7 +71,7 @@
 100:
     WORD_PAIR 0xD2800001, 0xD2800002  # mov x1, #0 (O_RDONLY) ; mov x2, #0
     mov edi, 56; mov esi, 5; call a64_emit_syscall # BSD open / Darwin open_nocancel
-    mov edi, 2; call a64_emit_bcond_ph; push rax # [1] b.cs err
+    call a64_b_hs; push rax # [1] b.cs err
     jmp 11f
 10:
     WORDS
@@ -83,10 +83,10 @@
     .long 0xD4000001         # svc #0
     .long 0xF100001F         # cmp x0, #0
     WORDS_END
-    mov edi, 11; call a64_emit_bcond_ph; push rax # [1] b.lt err
+    call a64_b_lt; push rax # [1] b.lt err
 11:
     WORD_PAIR 0xAA0003ED, 0xD280000E  # mov x13, x0 (fd) ; mov x14, #0 (total)
-    mov edi, 12; call a64_emit_cbz_ph; mov r14, rax # cbz x12, close
+    call a64_cbz_x12; mov r14, rax # cbz x12, close
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xAA0D03E0, 0x8B0E0161  # mov x0, x13 (fd) ; add x1, x11, x14
     mov edi, 0xCB0E0182; call a64_emit32  # sub x2, x12, x14
@@ -96,16 +96,16 @@
     jne 12f
 120:
     mov edi, 63; mov esi, 3; call a64_emit_syscall # BSD read / Darwin read_nocancel
-    mov edi, 2; call a64_emit_bcond_ph; push rax # [2] b.cs close
+    call a64_b_hs; push rax # [2] b.cs close
     jmp 13f
 12:
     WORD_PAIR 0xD28007E8, 0xD4000001  # mov x8, #63 (read) ; svc #0
     xor eax, eax; push rax                  # [2] unused
-13: mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r15, rax # b.le close
+13: mov edi, 0xF100001F; call a64_word_b_le    # cmp x0, #0
+    mov r15, rax # b.le close
     WORD_PAIR 0x8B0001CE, 0xEB0C01DF  # add x14, x14, x0 ; cmp x14, x12
-    mov edi, 3; call a64_emit_bcond_ph      # b.lo rd_loop (not taken on single-shot read!)
-    mov edi, eax; mov esi, r13d; call a64_patch_b19
+    call a64_b_lo      # b.lo rd_loop (not taken on single-shot read!)
+    call a64_patch_b19_r13
     pop rax
     test rax, rax; jz 14f
     mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -120,15 +120,15 @@
     jmp .Lae_ret
 .Lac_fs_read_win:
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (read)
-    mov edi, HELPER_FS_RAW_IO; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_FS_RAW_IO; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_net_recv_bytes:
     WORD_PAIR 0xB5000062, 0xD2800000  # cbnz x2, check_fd ; mov x0, #0 for empty buffers
     call a64_emit_b_ph; mov r13, rax
     WORD_PAIR 0xD35FFC09, 0xB4000069  # lsr x9, x0, #31 ; cbz x9, receive
-    mov edi, 0x92800000; call a64_emit32  # mov x0, #-1 for invalid descriptors
-    call a64_emit_b_ph; mov r14, rax
+    mov edi, 0x92800000; call a64_word_b  # mov x0, #-1 for invalid descriptors
+    mov r14, rax
     mov edi, 63; mov esi, 3; call a64_emit_syscall_checked  # Linux read / BSD read (macOS upgrades to 396)
     mov rdi, r13; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     mov rdi, r14; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
@@ -159,13 +159,13 @@
     WORD_PAIR 0xEB01005F, 0x9A813042  # cmp x2, x1 ; csel x2, x2, x1, lo
     WORD_PAIR 0xAA0003E1, 0xAA0303E0  # mov x1, x0 (ptr) ; mov x0, x3 (path / fd)
     jmp 4f
-2:  mov rdi, r13; call a64_emit_expr; call a64_push_x0
+2:  call a64_expr_r13_push
     mov rdi, rbx; call a64_emit_expr        # x0 = req_len
     WORD_PAIR 0xF100001F, 0x9A9FA000  # cmp x0, #0 ; csel x0, x0, xzr, ge
     mov edi, 0xAA0003E2; call a64_emit32  # mov x2, x0 (preserved by .Lac_load_u8buf_x0_x1!)
     mov rdi, r14; call .Lac_load_u8buf_x0_x1 # x0 = ptr, x1 = cap
     WORD_PAIR 0xEB01005F, 0x9A813042  # cmp x2, x1 ; csel x2, x2, x1, lo
-    mov edi, 0xAA0003E1; call a64_emit32  # mov x1, x0 (ptr)
+    call a64_mov_x1_x0  # mov x1, x0 (ptr)
     xor edi, edi; call a64_pop              # x0 = path / fd
 4:  cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_SEND_BYTES
     je .Lac_net_send_bytes
@@ -181,18 +181,18 @@
     mov edi, 1; mov esi, 0x601; call a64_mov_imm64 # O_WRONLY|O_CREAT|O_TRUNC
     mov edi, 2; mov esi, r15d; call a64_mov_imm64  # mode (0644 or 0755)
     mov edi, 56; mov esi, 5; call a64_emit_syscall # BSD open / Darwin open_nocancel
-    mov edi, 2; call a64_emit_bcond_ph; push rax # [1] b.cs err
+    call a64_b_hs; push rax # [1] b.cs err
     jmp 21f
 20:
     WORD_PAIR 0xAA0003E1, 0x92800C60  # mov x1, x0 (path) ; mov x0, #-100 (AT_FDCWD)
     mov edi, 2; mov esi, 0x241; call a64_mov_imm64
     mov edi, 3; mov esi, r15d; call a64_mov_imm64
     WORD_PAIR 0xD2800708, 0xD4000001  # mov x8, #56 (openat) ; svc #0
-    mov edi, 0xF100001F; call a64_emit32  # cmp x0, #0
-    mov edi, 11; call a64_emit_bcond_ph; push rax # [1] b.lt err
+    mov edi, 0xF100001F; call a64_word_b_lt  # cmp x0, #0
+    push rax # [1] b.lt err
 21:
     WORD_PAIR 0xAA0003ED, 0xD280000E  # mov x13, x0 (fd) ; mov x14, #0 (total)
-    mov edi, 12; call a64_emit_cbz_ph; mov r14, rax # cbz x12, wr_close
+    call a64_cbz_x12; mov r14, rax # cbz x12, wr_close
     mov r13, qword ptr [rip + g_code_len]
     WORD_PAIR 0xAA0D03E0, 0x8B0E0161  # mov x0, x13 (fd) ; add x1, x11, x14
     mov edi, 0xCB0E0182; call a64_emit32  # sub x2, x12, x14
@@ -202,21 +202,21 @@
     jne 22f
 220:
     mov edi, 64; mov esi, 4; call a64_emit_syscall # BSD write / Darwin write_nocancel
-    mov edi, 2; call a64_emit_bcond_ph; mov r15, rax # b.cs wr_err
+    call a64_b_hs; mov r15, rax # b.cs wr_err
     jmp 23f
 22:
     WORD_PAIR 0xD2800808, 0xD4000001  # mov x8, #64 (write) ; svc #0
-    mov edi, 0xF100001F; call a64_emit32  # cmp x0, #0
-    mov edi, 11; call a64_emit_bcond_ph; mov r15, rax # b.lt wr_err
+    mov edi, 0xF100001F; call a64_word_b_lt  # cmp x0, #0
+    mov r15, rax # b.lt wr_err
 23:
     WORD_PAIR 0x8B0001CE, 0xEB0C01DF  # add x14, x14, x0 ; cmp x14, x12
-    mov edi, 3; call a64_emit_bcond_ph      # b.lo wr_loop
-    mov edi, eax; mov esi, r13d; call a64_patch_b19
+    call a64_b_lo      # b.lo wr_loop
+    call a64_patch_b19_r13
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0D03E0; call a64_emit32    # mov x0, x13 (fd)
     mov edi, 57; mov esi, 6; call a64_emit_syscall # close / close_nocancel
-25: mov edi, 0xAA0E03E0; call a64_emit32    # mov x0, x14
-    call a64_emit_b_ph; push rax            # [2] b done
+25: mov edi, 0xAA0E03E0; call a64_word_b    # mov x0, x14
+    push rax            # [2] b done
     # wr_err: close fd then return -1
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0D03E0; call a64_emit32
@@ -228,15 +228,15 @@
     jmp .Lae_ret
 .Lac_fs_write_win:
     mov edi, 3; mov esi, r15d; call a64_mov_imm64
-    mov edi, HELPER_FS_RAW_IO; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_FS_RAW_IO; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_net_send_bytes:
     WORD_PAIR 0xB5000062, 0xD2800000  # cbnz x2, check_fd ; mov x0, #0 for empty write
     call a64_emit_b_ph; mov r13, rax
     WORD_PAIR 0xD35FFC09, 0xB4000069  # lsr x9, x0, #31 ; cbz x9, send
-    mov edi, 0x92800000; call a64_emit32  # mov x0, #-1 for invalid fd
-    call a64_emit_b_ph; mov r14, rax
+    mov edi, 0x92800000; call a64_word_b  # mov x0, #-1 for invalid fd
+    mov r14, rax
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
     je 10f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
@@ -257,7 +257,7 @@
     mov rdi, r13; call .Lac_push_u8buf      # push dst_ptr, dst_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push dstOff
+    call a64_expr_r13_push # push dstOff
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lac_push_u8buf      # push src_ptr, src_cap
@@ -267,8 +267,8 @@
     mov edi, 0xAA0003E5; call a64_emit32    # mov x5, x0
     mov edi, 4; call a64_pop                # x4 = src_cap
     mov edi, 3; call a64_pop                # x3 = src_ptr
-    mov edi, 2; call a64_pop                # x2 = dstOff
-    mov edi, 1; call a64_pop                # x1 = dst_cap
+    call a64_pop_x2                # x2 = dstOff
+    call a64_pop_x1                # x1 = dst_cap
     xor edi, edi; call a64_pop              # x0 = dst_ptr
     mov edi, HELPER_NET_COPY_BYTES; mov esi, HBIT2_NET_COPY_BYTES; call a64_emit_bl_helper2
     jmp .Lae_ret
@@ -278,20 +278,20 @@
     mov rdi, r13; call .Lac_push_u8buf      # push buf_ptr, buf_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push start
+    call a64_expr_r13_push # push start
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr                      # x0 = limit
     mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
-    mov edi, 2; call a64_pop                # x2 = start
-    mov edi, 1; call a64_pop                # x1 = buf_cap
+    call a64_pop_x2                # x2 = start
+    call a64_pop_x1                # x1 = buf_cap
     xor edi, edi; call a64_pop              # x0 = buf_ptr
     mov edi, HELPER_NET_FIND_HDR; mov esi, HBIT2_NET_FIND_HDR; call a64_emit_bl_helper2
     jmp .Lae_ret
 
 .Lac_net_udp_recv_from:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push fd
+    call a64_expr_r13_push # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lac_push_u8buf      # push buf_ptr, buf_cap
@@ -300,13 +300,13 @@
     call .Lac_push_u8buf                    # push peer_ptr, peer_cap
     mov edi, 5; call a64_pop                # x5 = peer_cap
     mov edi, 4; call a64_pop                # x4 = peer_ptr
-    mov edi, 2; call a64_pop                # x2 = buf_cap
-    mov edi, 1; call a64_pop                # x1 = buf_ptr
+    call a64_pop_x2                # x2 = buf_cap
+    call a64_pop_x1                # x1 = buf_ptr
     xor edi, edi; call a64_pop              # x0 = fd
-    mov edi, 0xF10040BF; call a64_emit32    # cmp x5, #16
-    mov edi, 2; call a64_emit_bcond_ph; mov r13, rax # b.hs ok
-    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
-    call a64_emit_b_ph; mov r14, rax
+    mov edi, 0xF10040BF; call a64_word_b_hs    # cmp x5, #16
+    mov r13, rax # b.hs ok
+    mov edi, 0x92800000; call a64_word_b    # mov x0, #-1
+    mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORDS
     .long 0xD10043FF         # sub sp, sp, #16
@@ -322,26 +322,26 @@
 
 .Lac_net_udp_send_bytes:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push fd
+    call a64_expr_r13_push # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lac_push_u8buf      # push buf_ptr, buf_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push req_len
+    call a64_expr_r13_push # push req_len
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call .Lac_push_u8buf                    # push peer_ptr, peer_cap
     mov edi, 5; call a64_pop                # x5 = peer_cap
     mov edi, 4; call a64_pop                # x4 = peer_ptr
     mov edi, 3; call a64_pop                # x3 = req_len
-    mov edi, 2; call a64_pop                # x2 = buf_cap
-    mov edi, 1; call a64_pop                # x1 = buf_ptr
+    call a64_pop_x2                # x2 = buf_cap
+    call a64_pop_x1                # x1 = buf_ptr
     xor edi, edi; call a64_pop              # x0 = fd
-    mov edi, 0xF10040BF; call a64_emit32    # cmp x5, #16
-    mov edi, 2; call a64_emit_bcond_ph; mov r13, rax # b.hs ok
-    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
-    call a64_emit_b_ph; mov r14, rax
+    mov edi, 0xF10040BF; call a64_word_b_hs    # cmp x5, #16
+    mov r13, rax # b.hs ok
+    mov edi, 0x92800000; call a64_word_b    # mov x0, #-1
+    mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xF100007F, 0x9A9FA063  # cmp x3, #0 ; csel x3, x3, xzr, ge
     WORD_PAIR 0xEB02007F, 0x9A823062  # cmp x3, x2 ; csel x2, x3, x2, lo (clamped len)
@@ -361,7 +361,7 @@
 
 .Lac_net_udp_recv_batch:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push fd
+    call a64_expr_r13_push # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lac_push_u8buf      # push bufs_ptr, bufs_cap
@@ -378,15 +378,15 @@
     mov edi, 4; call a64_pop                # x4 = lens_cap
     mov edi, 3; call a64_pop                # x3 = lens_ptr
     mov edi, 10; call a64_pop               # x10 = peers_cap
-    mov edi, 2; call a64_pop                # x2 = peers_ptr
+    call a64_pop_x2                # x2 = peers_ptr
     mov edi, 9; call a64_pop                # x9 = bufs_cap
-    mov edi, 1; call a64_pop                # x1 = bufs_ptr
+    call a64_pop_x1                # x1 = bufs_ptr
     xor edi, edi; call a64_pop              # x0 = fd
     # Validate fd >= 0, stride > 0, clamp x4 = min(lens_cap, bufs_cap/stride, peers_cap>>4, 32)
     mov edi, 0xD35FFC0B; call a64_emit32    # lsr x11, x0, #31
     mov edi, 11; call a64_emit_cbnz_ph; mov r13, rax # cbnz x11, bad_fd
-    mov edi, 0xF10000BF; call a64_emit32    # cmp x5, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r14, rax # b.le ret_zero
+    mov edi, 0xF10000BF; call a64_word_b_le    # cmp x5, #0
+    mov r14, rax # b.le ret_zero
     WORDS
     .long 0x9AC50929         # udiv x9, x9, x5 (bufs_cap / stride)
     .long 0xD344FD4A         # lsr x10, x10, #4 (peers_cap / 16)
@@ -402,19 +402,19 @@
     mov edi, HELPER_NET_UDP_BATCH; mov esi, HBIT2_NET_UDP_BATCH; call a64_emit_bl_helper2
     call a64_emit_b_ph; push rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
-    call a64_emit_b_ph; push rax
+    mov edi, 0x92800000; call a64_word_b    # mov x0, #-1
+    push rax
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r14d; call a64_patch_b19
     mov edi, r15d; call a64_patch_b19
-    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
+    call a64_zero_x0    # mov x0, #0
     pop rax; mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     pop rax; mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     jmp .Lae_ret
 
 .Lac_net_udp_send_batch:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push fd
+    call a64_expr_r13_push # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lac_push_u8buf      # push bufs_ptr, bufs_cap
@@ -426,7 +426,7 @@
     mov rdi, r13; call .Lac_push_u8buf      # push lens_ptr, lens_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push req_count
+    call a64_expr_r13_push # push req_count
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr                      # x0 = stride
@@ -435,16 +435,16 @@
     mov edi, 4; call a64_pop                # x4 = lens_cap
     mov edi, 3; call a64_pop                # x3 = lens_ptr
     mov edi, 10; call a64_pop               # x10 = peers_cap
-    mov edi, 2; call a64_pop                # x2 = peers_ptr
+    call a64_pop_x2                # x2 = peers_ptr
     mov edi, 9; call a64_pop                # x9 = bufs_cap
-    mov edi, 1; call a64_pop                # x1 = bufs_ptr
+    call a64_pop_x1                # x1 = bufs_ptr
     xor edi, edi; call a64_pop              # x0 = fd
     mov edi, 0xD35FFC0B; call a64_emit32    # lsr x11, x0, #31
     mov edi, 11; call a64_emit_cbnz_ph; mov r13, rax # cbnz x11, bad_fd
-    mov edi, 0xF10000BF; call a64_emit32    # cmp x5, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r14, rax # b.le ret_zero
-    mov edi, 0xF100019F; call a64_emit32    # cmp x12, #0
-    mov edi, 13; call a64_emit_bcond_ph; push rax # b.le ret_zero
+    mov edi, 0xF10000BF; call a64_word_b_le    # cmp x5, #0
+    mov r14, rax # b.le ret_zero
+    mov edi, 0xF100019F; call a64_word_b_le    # cmp x12, #0
+    push rax # b.le ret_zero
     WORDS
     .long 0xEB0C009F         # cmp x4, x12
     .long 0x9A8C3084         # csel x4, x4, x12, lo
@@ -463,13 +463,13 @@
     mov edi, HELPER_NET_UDP_BATCH; mov esi, HBIT2_NET_UDP_BATCH; call a64_emit_bl_helper2
     call a64_emit_b_ph; push rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
-    call a64_emit_b_ph; push rax
+    mov edi, 0x92800000; call a64_word_b    # mov x0, #-1
+    push rax
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r14d; call a64_patch_b19
     mov edi, r15d; call a64_patch_b19
     mov rax, qword ptr [rsp + 16]; mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
+    call a64_zero_x0    # mov x0, #0
     pop rax; mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     pop rax; mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     add rsp, 8
@@ -493,10 +493,10 @@
     jmp .Lae_ret
 2:  mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (off)
     mov rdi, r13; call .Lac_load_u8buf_x0_x1 # x0 = buf_ptr, x1 = buf_cap (0 pushes!)
-    mov edi, 0xF1001029; call a64_emit32    # subs x9, x1, #4
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax # b.lo oob
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax # b.hi oob
+    mov edi, 0xF1001029; call a64_word_b_lo    # subs x9, x1, #4
+    mov r13, rax # b.lo oob
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax # b.hi oob
     WORD_PAIR 0xB8626800, 0x5AC00800  # ldr w0, [x0, x2] ; rev w0, w0
     call a64_emit_b_ph; mov r15, rax
     mov rsi, qword ptr [rip + g_code_len]
@@ -533,10 +533,10 @@
     jmp .Lae_ret
 2:  mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (off)
     mov rdi, r13; call .Lac_load_u8buf_x0_x1
-    mov edi, 0xF1001029; call a64_emit32    # subs x9, x1, #4
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax
+    mov edi, 0xF1001029; call a64_word_b_lo    # subs x9, x1, #4
+    mov r13, rax
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax
     mov edi, 0xB8226803; call a64_emit32    # str w3, [x0, x2]
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r13d; call a64_patch_b19
@@ -546,17 +546,17 @@
     mov rdi, r14; call a64_emit_expr; call a64_push_x0 # push off
     mov rdi, r15; call a64_emit_expr        # x0 = val
     mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
-    mov edi, 2; call a64_pop                # x2 = off
+    call a64_pop_x2                # x2 = off
     cmp qword ptr [rip + g_no_bounds_checks], 0
     je 1f
     mov rdi, r13; call .Lac_load_u8buf_ptr_x0
     WORD_PAIR 0x5AC00863, 0xB8226803  # rev w3, w3 ; str w3, [x0, x2]
     jmp .Lae_ret
 1:  mov rdi, r13; call .Lac_load_u8buf_x0_x1
-    mov edi, 0xF1001029; call a64_emit32    # subs x9, x1, #4
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax
+    mov edi, 0xF1001029; call a64_word_b_lo    # subs x9, x1, #4
+    mov r13, rax
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax
     WORD_PAIR 0x5AC00863, 0xB8226803  # rev w3, w3 ; str w3, [x0, x2]
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r13d; call a64_patch_b19
@@ -581,10 +581,10 @@
     jmp .Lae_ret
 2:  mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (off)
     mov rdi, r13; call .Lac_load_u8buf_x0_x1 # x0 = ptr, x1 = cap (0 pushes!)
-    mov edi, 0xF1002029; call a64_emit32    # subs x9, x1, #8
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax # b.lo oob
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax # b.hi oob
+    mov edi, 0xF1002029; call a64_word_b_lo    # subs x9, x1, #8
+    mov r13, rax # b.lo oob
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax # b.hi oob
     WORD_PAIR 0xF8626800, 0xDAC00C00  # ldr x0, [x0, x2] ; rev x0, x0
     call a64_emit_b_ph; mov r15, rax
     mov rsi, qword ptr [rip + g_code_len]
@@ -621,10 +621,10 @@
     jmp .Lae_ret
 2:  mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (off)
     mov rdi, r13; call .Lac_load_u8buf_x0_x1
-    mov edi, 0xF1002029; call a64_emit32    # subs x9, x1, #8
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax
+    mov edi, 0xF1002029; call a64_word_b_lo    # subs x9, x1, #8
+    mov r13, rax
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax
     mov edi, 0xF8226803; call a64_emit32    # str x3, [x0, x2]
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r13d; call a64_patch_b19
@@ -634,17 +634,17 @@
     mov rdi, r14; call a64_emit_expr; call a64_push_x0 # push off
     mov rdi, r15; call a64_emit_expr        # x0 = val
     mov edi, 0xAA0003E3; call a64_emit32    # mov x3, x0
-    mov edi, 2; call a64_pop                # x2 = off
+    call a64_pop_x2                # x2 = off
     cmp qword ptr [rip + g_no_bounds_checks], 0
     je 1f
     mov rdi, r13; call .Lac_load_u8buf_ptr_x0
     WORD_PAIR 0xDAC00C63, 0xF8226803  # rev x3, x3 ; str x3, [x0, x2]
     jmp .Lae_ret
 1:  mov rdi, r13; call .Lac_load_u8buf_x0_x1
-    mov edi, 0xF1002029; call a64_emit32    # subs x9, x1, #8
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax
-    mov edi, 0xEB09005F; call a64_emit32    # cmp x2, x9
-    mov edi, 8; call a64_emit_bcond_ph; mov r14, rax
+    mov edi, 0xF1002029; call a64_word_b_lo    # subs x9, x1, #8
+    mov r13, rax
+    mov edi, 0xEB09005F; call a64_word_b_hi    # cmp x2, x9
+    mov r14, rax
     WORD_PAIR 0xDAC00C63, 0xF8226803  # rev x3, x3 ; str x3, [x0, x2]
     mov rsi, qword ptr [rip + g_code_len]
     mov edi, r13d; call a64_patch_b19
@@ -656,17 +656,17 @@
     mov rdi, r13; call .Lac_push_u8buf      # push buf_ptr, buf_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push offA
+    call a64_expr_r13_push # push offA
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0 # push offB
+    call a64_expr_r13_push # push offB
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr                      # x0 = len
     mov edi, 0xAA0003E4; call a64_emit32    # mov x4, x0 (len)
     mov edi, 3; call a64_pop                # x3 = offB
-    mov edi, 2; call a64_pop                # x2 = offA
-    mov edi, 1; call a64_pop                # x1 = buf_cap
+    call a64_pop_x2                # x2 = offA
+    call a64_pop_x1                # x1 = buf_cap
     xor edi, edi; call a64_pop              # x0 = buf_ptr
     mov edi, HELPER_NET_EQ_BYTES; mov esi, HBIT2_NET_EQ_BYTES; call a64_emit_bl_helper2
     jmp .Lae_ret
@@ -714,7 +714,7 @@
     pop r12; pop rbx; ret
 .Lalub_slice:
     mov edi, ebx; xor esi, esi; call a64_load_var # x0 = ptr
-    lea edi, [ebx + 1]; mov esi, 1; call a64_load_var # x1 = len
+    lea edi, [ebx + 1]; call a64_load_var_x1 # x1 = len
     pop r12; pop rbx; ret
 
 # Return slice base register (1..30) if buf is a register-allocated slice, else -1
@@ -766,21 +766,19 @@
 .Lac_os_env:
     mov r14d, HELPER_OS_ENV
 .Lac_fo_1arg_sret:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 1; call a64_lea_var   # x1 = &out_slot
-    mov edi, r14d; xor esi, esi; call a64_emit_bl_helper
+    call a64_expr_a
+    mov edi, dword ptr [r12 + NODE_OFF_D]; call a64_lea_var_x1   # x1 = &out_slot
+    mov edi, r14d; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_fs_write_file:
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0                    # push path
+    call a64_expr_r13_push                    # push path
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    call a64_emit_expr
-    mov edi, 0xAA0003E1; call a64_emit32                                  # mov x1, x0 (data)
-    xor edi, edi; call a64_pop                                            # pop x0 (path)
-    mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 2; call a64_lea_var   # x2 = &out_slot
-    mov edi, HELPER_FS_WRITE_FILE; xor esi, esi; call a64_emit_bl_helper
+    call a64_binary_args  # mov x1, x0 (data) ; pop x0 (path)
+    mov edi, dword ptr [r12 + NODE_OFF_D]; call a64_lea_var_x2   # x2 = &out_slot
+    mov edi, HELPER_FS_WRITE_FILE; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_fs_exists:
@@ -788,15 +786,15 @@
 .Lac_os_exit:
     mov r14d, HELPER_OS_EXIT
 .Lac_fo_1arg_plain:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, r14d; xor esi, esi; call a64_emit_bl_helper
+    call a64_expr_a
+    mov edi, r14d; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_os_argc:
-    mov edi, HELPER_OS_ARGC; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_OS_ARGC; call a64_helper_direct
     jmp .Lae_ret
 
 .Lac_os_now_ms:
-    mov edi, HELPER_OS_NOW_MS; xor esi, esi; call a64_emit_bl_helper
+    mov edi, HELPER_OS_NOW_MS; call a64_helper_direct
     jmp .Lae_ret
 

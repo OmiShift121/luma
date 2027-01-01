@@ -2026,8 +2026,7 @@ cg_try_ifconv:
     xor rax, qword ptr [rip + cg_ic_inv]
     xor eax, 1
 1:  mov qword ptr [rip + cg_guard], rax
-    mov rdi, r13
-    call cg_emit_expr
+    call cg_expr_r13
     mov qword ptr [rip + cg_guard], 0
     mov edi, 7
     call cg_rax_take
@@ -2238,8 +2237,7 @@ cg_try_ifconv2:
     lea eax, [r15d + 0x80]
     xor eax, 1                              # skip trap when !c
     mov qword ptr [rip + cg_guard], rax
-    mov rdi, r13
-    call cg_emit_expr
+    call cg_expr_r13
     mov qword ptr [rip + cg_guard], 0
     mov edi, 7
     call cg_rax_take                        # a -> rdi

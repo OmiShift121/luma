@@ -30,7 +30,7 @@ cg_lx_startup:
     call emit_u32
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov edi, ebx
     mov esi, PATCH_HELPER
     mov edx, HELPER_LIBC_EXT

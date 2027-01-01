@@ -1023,8 +1023,7 @@ sema_find_struct_method:
     jmp .Lse_ret
 
 .Lse_field:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     cmp r13d, TY_STRUCT_BASE
     jb .Lse_f_nostruct
@@ -1074,8 +1073,7 @@ sema_find_struct_method:
     jmp .Lse_i64
 
 .Lse_coalesce:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov edi, r13d
     call ty_opt_inner
@@ -1085,8 +1083,7 @@ sema_find_struct_method:
     mov edi, TY_I64
     call sema_alloc_temp_var
     mov dword ptr [r12 + NODE_OFF_SYM], eax
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax
     # Chaining: `opt1 ?? opt2` (or `opt1 ?? null`) produces T?; `opt ?? fallback` produces T
     cmp r14d, r13d
@@ -1131,8 +1128,7 @@ sema_find_struct_method:
     jmp .Lse_i64
 
 .Lse_try_op:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     cmp r13d, TY_RES_BASE
     jb .Lse_q_notres
@@ -1264,16 +1260,14 @@ sema_find_struct_method:
     mov eax, dword ptr [rsp + 8];  mov dword ptr [rip + s_hint_ptypes + 8], eax
     mov eax, dword ptr [rsp + 12]; mov dword ptr [rip + s_hint_ptypes + 12], eax
     add rsp, 16
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     call sema_hint_pop
     mov r14d, 1                             # args already evaluated
     jmp .Lsci_check_callee
 
 .Lsci_eval_callee:
     call sema_hint_push
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     call sema_hint_pop
     jmp .Lsci_check_callee
 

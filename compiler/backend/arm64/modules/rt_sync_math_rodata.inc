@@ -17,8 +17,7 @@ a64_emit_sync_op:
     xor ebx, ebx
 .Laso_disp:
     cmp ebx, 17; jae .Laso_disp_def
-    mov edi, ebx; shl edi, 10; or edi, 0xF100001F; call a64_emit32 # cmp x0, #ebx
-    xor edi, edi; call a64_emit_bcond_ph    # b.eq op_k
+    mov edi, ebx; shl edi, 10; or edi, 0xF100001F; call a64_word_b_eq # cmp x0, #ebx ; b.eq op_k
     lea rcx, [rbp - 4]
     mov rdx, rbx; neg rdx
     mov dword ptr [rcx + rdx * 4], eax
@@ -32,8 +31,8 @@ a64_emit_sync_op:
     WORD_PAIR 0xAA0103F4, 0xAA0203F5  # mov x20, x1 (fn_ptr) ; mov x21, x2 (arg)
     mov edi, 1; mov esi, 0x100000; call a64_mov_imm64
     call a64_emit_mmap_anon
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r12, rax # b.le sp_fail
+    mov edi, 0xF100001F; call a64_word_b_le    # cmp x0, #0
+    mov r12, rax # b.le sp_fail
     WORDS
     .long 0xAA0003F3         # mov x19, x0 (TCB)
     .long 0x52800029         # mov w9, #1
@@ -52,9 +51,9 @@ a64_emit_sync_op:
     WORD_PAIR 0xD2800002, 0xD2800003  # mov x2, #0 (ptid) ; mov x3, #0 (tls — ARM64 CONFIG_CLONE_BACKWARDS!)
     mov edi, 0xAA1303E4; call a64_emit32  # mov x4, x19 (ctid = &tcb.cleartid)
     mov edi, 220; xor esi, esi; call a64_emit_syscall  # SYS_clone
-    xor edi, edi; call a64_emit_cbz_ph; mov r13, rax   # cbz x0, .child
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 11; call a64_emit_bcond_ph; mov r14, rax  # b.lt sp_unmap
+    call a64_cbz_x0; mov r13, rax   # cbz x0, .child
+    mov edi, 0xF100001F; call a64_word_b_lt    # cmp x0, #0
+    mov r14, rax  # b.lt sp_unmap
     WORD_PAIR 0xAA1303E0, 0xA9417BF5  # mov x0, x19 (handle) ; ldp x21, x30, [sp, #16]
     WORD_PAIR 0xA8C253F3, 0xD65F03C0  # ldp x19, x20, [sp], #32 ; ret
     # .child:
@@ -104,7 +103,7 @@ a64_emit_sync_op:
     WORDS_END
     xor edi, edi; mov esi, 455; call a64_emit_syscall_checked # FreeBSD SYS_thr_new
     WORD_PAIR 0x9101C3FF, 0xF100001F  # add sp, sp, #112 ; cmp x0, #0
-    mov edi, 11; call a64_emit_bcond_ph; mov r14, rax # b.lt sp_unmap
+    call a64_b_lt; mov r14, rax # b.lt sp_unmap
     WORD_PAIR 0xAA1303E0, 0xA9417BF5  # mov x0, x19 (handle)
     WORD_PAIR 0xA8C253F3, 0xD65F03C0
     # .fbsd_child(x0=tcb): patch adr x9 above
@@ -183,7 +182,7 @@ a64_emit_sync_op:
     .long 0xD4001001         # svc #0x80
     .long 0xB9400669         # ldr w9, [x19, #4] (reload kr)
     WORDS_END
-    mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax # cbnz x9, sp_unmap
+    call a64_cbnz_x9; mov r14, rax # cbnz x9, sp_unmap
     # Save returned thr_port from [x19 + 32 + 28 = x19 + 60] into [x19 + 4]
     WORDS
     .long 0xB9403E69         # ldr w9, [x19, #60]
@@ -231,7 +230,7 @@ a64_emit_sync_op:
 .Laso_sp_common_fail:
     # .sp_unmap:
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
+    call a64_mov_x0_x19    # mov x0, x19
     mov edi, 1; mov esi, 0x100000; call a64_mov_imm64
     mov edi, 215; mov esi, 73; call a64_emit_syscall  # SYS_munmap
     # .sp_fail:
@@ -307,11 +306,11 @@ a64_emit_sync_op:
     .long 0xA8C15BF5         # ldp x21, x22, [sp], #16
     WORDS_END
 .Laso_jn_unmap:
-    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
+    call a64_mov_x0_x19    # mov x0, x19
     mov edi, 1; mov esi, 0x100000; call a64_mov_imm64
     mov edi, 215; mov esi, 73; call a64_emit_syscall  # SYS_munmap
     WORD_PAIR 0xAA1403E0, 0xA8C153F3  # mov x0, x20 ; ldp x19, x20, [sp], #16
-    mov edi, 0xD65F03C0; call a64_emit32  # ret
+    call a64_ret  # ret
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xD2800000, 0xD65F03C0
 
@@ -320,23 +319,23 @@ a64_emit_sync_op:
     WORD_PAIR 0xA9BF7FF3, 0xAA0103F3  # stp x19, xzr, [sp, #-16]! ; mov x19, x1
     mov edi, 1; mov esi, 4096; call a64_mov_imm64
     call a64_emit_mmap_anon
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r12, rax
+    mov edi, 0xF100001F; call a64_word_b_le    # cmp x0, #0
+    mov r12, rax
     WORD_PAIR 0xF9000013, 0xA8C17FF3  # str x19, [x0]
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xD2800000, 0xA8C17FF3
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 3: atomicLoad(x1=a)
     mov edi, dword ptr [rbp - 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xD5033BBF, 0xC8DFFC20  # dmb ish ; ldar x0, [x1]
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 4: atomicStore(x1=a, x2=val)
     mov edi, dword ptr [rbp - 20]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xC89FFC22, 0xD5033BBF  # stlr x2, [x1] ; dmb ish
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 5: atomicAdd(x1=a, x2=delta) -> old_val
     mov edi, dword ptr [rbp - 24]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -378,25 +377,25 @@ a64_emit_sync_op:
     mov edi, dword ptr [rbp - 36]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 1; mov esi, 4096; call a64_mov_imm64
     call a64_emit_mmap_anon
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 9: mutexLock(x1=m) — Drepper 3-state futex mutex (saved at [rbp-80] for channel bl!)
     mov rax, qword ptr [rip + g_code_len]
     mov dword ptr [rbp - 80], eax
     mov edi, dword ptr [rbp - 40]; mov rsi, rax; call a64_patch_b19
-    mov edi, 0x885FFC29; call a64_emit32    # ldaxr w9, [x1]
-    mov edi, 9; call a64_emit_cbnz_ph; mov r12, rax # cbnz x9, slow
+    mov edi, 0x885FFC29; call a64_word_cbnz_x9    # ldaxr w9, [x1]
+    mov r12, rax # cbnz x9, slow
     WORD_PAIR 0x5280002B, 0x880AFC2B  # mov w11, #1 ; stlxr w10, w11, [x1]
     WORD_PAIR 0x35FFFF8A, 0xD65F03C0  # cbnz w10, -16 ; ret
     # slow path:
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xD5033F5F, 0xA9BF7FF3  # clrex ; stp x19, xzr, [sp, #-16]!
     WORD_PAIR 0xAA0103F3, 0x7100093F  # mov x19, x1 ; cmp w9, #2
-    xor edi, edi; call a64_emit_bcond_ph; mov r13, rax # b.eq fwait
+    call a64_b_eq; mov r13, rax # b.eq fwait
     mov rbx, qword ptr [rip + g_code_len]   # .xchg:
     WORD_PAIR 0x885FFE69, 0x5280004B  # ldaxr w9, [x19] ; mov w11, #2
     WORD_PAIR 0x880AFE6B, 0x35FFFFAA  # stlxr w10, w11, [x19] ; cbnz w10, -12
-    mov edi, 9; call a64_emit_cbz_ph; mov r14, rax     # cbz x9, got_lock
+    call a64_cbz_x9; mov r14, rax     # cbz x9, got_lock
     # .fwait:
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xAA1303E0, 0xD2800001  # mov x0, x19 ; mov x1, #0 (FUTEX_WAIT)
@@ -418,17 +417,17 @@ a64_emit_sync_op:
     .long 0x35FFFFAA         # cbnz w10, -12
     .long 0x7100053F         # cmp w9, #1
     WORDS_END
-    xor edi, edi; call a64_emit_bcond_ph; mov r12, rax # b.eq fast_ret
+    call a64_b_eq; mov r12, rax # b.eq fast_ret
     WORD_PAIR 0x889FFC3F, 0xAA0103E0  # stlr wzr, [x1] ; mov x0, x1
     WORD_PAIR 0xD2800021, 0xD2800022  # mov x1, #1 (FUTEX_WAKE) ; mov x2, #1
     call a64_emit_futex_sys
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 12: chanNew(x1=cap)
     mov edi, dword ptr [rbp - 52]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xA9BF53F3, 0xF100043F  # stp x19, x20, [sp, #-16]! ; cmp x1, #1
-    mov edi, 10; call a64_emit_bcond_ph; mov r12, rax  # b.ge 1f
+    call a64_b_ge; mov r12, rax  # b.ge 1f
     mov edi, 0xD2800021; call a64_emit32    # mov x1, #1
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0103F3; call a64_emit32    # mov x19, x1 (cap)
@@ -439,13 +438,13 @@ a64_emit_sync_op:
     mov edi, 9; mov rsi, -4096; call a64_mov_imm64
     WORD_PAIR 0x8A090021, 0xAA0103F4  # and x1, x1, x9 ; mov x20, x1 (mapped)
     call a64_emit_mmap_anon
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov r12, rax
+    mov edi, 0xF100001F; call a64_word_b_le    # cmp x0, #0
+    mov r12, rax
     WORD_PAIR 0xF9000813, 0xF9001814  # str x19, [x0, #16] (cap) ; str x20, [x0, #48] (mapped)
     WORD_PAIR 0xA8C153F3, 0xD65F03C0
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORD_PAIR 0xD2800000, 0xA8C153F3
-    mov edi, 0xD65F03C0; call a64_emit32
+    call a64_ret
 
     # op 13: chanSend(x1=ch, x2=val) -> x0=1(sent)|0(closed)
     mov edi, dword ptr [rbp - 56]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -454,11 +453,11 @@ a64_emit_sync_op:
     mov rbx, qword ptr [rip + g_code_len]   # .cs_loop:
     mov edi, 0xAA1303E1; call a64_emit32    # mov x1, x19
     mov edi, dword ptr [rbp - 80]; call a64_emit_bl_to # bl mlock
-    mov edi, 0xB9400669; call a64_emit32    # ldr w9, [x19, #4] (closed)
-    mov edi, 9; call a64_emit_cbnz_ph; mov r12, rax    # cbnz x9, cs_closed
+    mov edi, 0xB9400669; call a64_word_cbnz_x9    # ldr w9, [x19, #4] (closed)
+    mov r12, rax    # cbnz x9, cs_closed
     WORD_PAIR 0xF9400E69, 0xF9400A6A  # ldr x9, [x19, #24] (len) ; ldr x10, [x19, #16] (cap)
-    mov edi, 0xEB0A013F; call a64_emit32  # cmp x9, x10
-    mov edi, 2; call a64_emit_bcond_ph; mov r13, rax   # b.hs cs_full
+    mov edi, 0xEB0A013F; call a64_word_b_hs  # cmp x9, x10
+    mov r13, rax   # b.hs cs_full
     WORDS
     .long 0xF9401669         # ldr x9, [x19, #40] (tail)
     .long 0x9101026A         # add x10, x19, #64 (&ring[0])
@@ -467,7 +466,7 @@ a64_emit_sync_op:
     .long 0xF9400A6A         # ldr x10, [x19, #16] (cap)
     .long 0xEB0A013F         # cmp x9, x10
     WORDS_END
-    mov edi, 3; call a64_emit_bcond_ph; mov r14, rax   # b.lo 1f
+    call a64_b_lo; mov r14, rax   # b.lo 1f
     mov edi, 0xD2800009; call a64_emit32    # mov x9, #0
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORDS
@@ -508,8 +507,8 @@ a64_emit_sync_op:
     mov rbx, qword ptr [rip + g_code_len]   # .cr_loop:
     mov edi, 0xAA1303E1; call a64_emit32
     mov edi, dword ptr [rbp - 80]; call a64_emit_bl_to # bl mlock
-    mov edi, 0xF9400E69; call a64_emit32    # ldr x9, [x19, #24] (len)
-    mov edi, 9; call a64_emit_cbz_ph; mov r12, rax     # cbz x9, cr_empty
+    mov edi, 0xF9400E69; call a64_word_cbz_x9    # ldr x9, [x19, #24] (len)
+    mov r12, rax     # cbz x9, cr_empty
     WORDS
     .long 0xF9401269         # ldr x9, [x19, #32] (head)
     .long 0x9101026A         # add x10, x19, #64 (&ring[0])
@@ -518,7 +517,7 @@ a64_emit_sync_op:
     .long 0xF9400A6A         # ldr x10, [x19, #16] (cap)
     .long 0xEB0A013F         # cmp x9, x10
     WORDS_END
-    mov edi, 3; call a64_emit_bcond_ph; mov r13, rax   # b.lo 1f
+    call a64_b_lo; mov r13, rax   # b.lo 1f
     mov edi, 0xD2800009; call a64_emit32    # mov x9, #0
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     WORDS
@@ -546,8 +545,8 @@ a64_emit_sync_op:
     WORDS_END
     # .cr_empty:
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xB9400669; call a64_emit32    # ldr w9, [x19, #4] (closed)
-    mov edi, 9; call a64_emit_cbnz_ph; mov r14, rax    # cbnz x9, cr_closed
+    mov edi, 0xB9400669; call a64_word_cbnz_x9    # ldr w9, [x19, #4] (closed)
+    mov r14, rax    # cbnz x9, cr_closed
     WORD_PAIR 0xB9400A75, 0xAA1303E1  # ldr w21, [x19, #8] (ne_seq)
     mov edi, dword ptr [rbp - 84]; call a64_emit_bl_to
     WORD_PAIR 0x91002260, 0xD2800001  # add x0, x19, #8 (&ne_seq) ; mov x1, #0 (FUTEX_WAIT)
@@ -635,12 +634,12 @@ a64_emit_memcpy_x0_x1_x2:
     push rbx
     push r12
     # 8-byte word loop while x2 >= 8 (clobbers only x3, advances x0/x1, leaves x2=0, x0=dst+n)
-    mov edi, 0xF100205F; call a64_emit32    # cmp x2, #8
-    mov edi, 3; call a64_emit_bcond_ph; mov r12, rax # b.lo tail
+    mov edi, 0xF100205F; call a64_word_b_lo    # cmp x2, #8
+    mov r12, rax # b.lo tail
     mov rbx, qword ptr [rip + g_code_len]   # word_loop:
     WORD_PAIR 0xF8408423, 0xF8008403  # ldr x3, [x1], #8 ; str x3, [x0], #8
     WORD_PAIR 0xF1002042, 0xF100205F  # subs x2, x2, #8 ; cmp x2, #8
-    mov edi, 2; call a64_emit_bcond_ph      # b.hs word_loop
+    call a64_b_hs      # b.hs word_loop
     mov edi, eax; mov esi, ebx; call a64_patch_b19
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # tail:
     mov edi, 2; call a64_emit_cbz_ph

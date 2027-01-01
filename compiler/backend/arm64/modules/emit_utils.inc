@@ -1089,14 +1089,12 @@ a64_emit_binop:
     cmp r15d, TY_I64
     jne 1f
     mov edi, 6                              # b.vs
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 1:  cmp r15d, TY_U64
     jne 2f
     mov edi, 2                              # b.cs (carry = unsigned add overflow)
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 2:  mov edi, r15d
     call a64_emit_norm_check
@@ -1110,14 +1108,12 @@ a64_emit_binop:
     cmp r15d, TY_I64
     jne 1f
     mov edi, 6                              # b.vs
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 1:  cmp r15d, TY_U64
     jne 2f
     mov edi, 3                              # b.cc (no carry = unsigned borrow/underflow)
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 2:  mov edi, r15d
     call a64_emit_norm_check
@@ -1140,8 +1136,7 @@ a64_emit_binop:
     WORD_PAIR 0x9B017C02, 0x9B417C03  # mul x2, x0, x1 ; smulh x3, x0, x1
     WORD_PAIR 0xEB82FC7F, 0xAA0203E0  # cmp x3, x2, asr #63 ; mov x0, x2
     mov edi, 1                              # b.ne
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 .Lab_mul_u64:
     WORD_PAIR 0x9B017C02, 0x9BC17C03  # mul x2, x0, x1 ; umulh x3, x0, x1
@@ -1178,17 +1173,14 @@ a64_emit_binop:
     jne .Lab_sdiv
     cmp ebx, TOK_SLASH
     jne .Lab_sdiv
-    mov edi, 0xB100043F; call a64_emit32    # cmn x1, #1 (x1 == -1?)
-    mov edi, 1                              # b.ne skip
-    call a64_emit_bcond_ph
+    mov edi, 0xB100043F; call a64_word_b_ne    # cmn x1, #1 (x1 == -1?) ; b.ne skip
     push rax
     mov edi, 2
     mov rsi, 0x8000000000000000
     call a64_mov_imm64
     mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
     mov edi, 0                              # b.eq trap_ovf
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     pop rdi
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
@@ -1304,8 +1296,7 @@ a64_emit_binop:
     .long 0xEB82FC7F         # cmp x3, x2, asr #63
     .long 0xAA0203E0         # mov x0, x2
     WORDS_END
-    mov edi, 0                              # b.eq ok
-    call a64_emit_bcond_ph
+    call a64_b_eq                              # b.eq ok
     push rax
     mov edi, 2
     mov rsi, 0x7FFFFFFFFFFFFFFF
@@ -1414,8 +1405,7 @@ a64_emit_elem_addr:
     call a64_emit_bcond_trap
 .Laea_arr_addr:
     mov edi, ebx
-    mov esi, 3                              # x3 = base addr
-    call a64_lea_var
+    call a64_lea_var_x3                              # x3 = base addr
     jmp .Laea_scale
 
 .Laea_vec:
@@ -1437,16 +1427,14 @@ a64_emit_elem_addr:
     test r13d, r13d
     jz .Laea_slice_ptr
     lea edi, [ebx + 1]                      # length variable
-    mov esi, 2                              # x2 = len
-    call a64_load_var
+    call a64_load_var_x2                              # x2 = len
     WORD_PAIR 0xAA0003E1, 0xEB02001F  # mov x1, x0 (index for trap) ; cmp x0, x2
     mov edi, 2                              # b.hs trap_index
     mov esi, TRAP_INDEX
     call a64_emit_bcond_trap
 .Laea_slice_ptr:
     mov edi, ebx
-    mov esi, 3                              # x3 = ptr
-    call a64_load_var
+    call a64_load_var_x3                              # x3 = ptr
 
 .Laea_scale:
     # x3 = x3 + x0 * elem_size

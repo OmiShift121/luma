@@ -668,12 +668,12 @@ cm_emit_stmt:
     cmp ecx, TY_ARRAY_BASE + 16; jae 1f
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, ebx; mov edx, r14d
     call cm_emit_arr_init; jmp .Lcms_ret
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+1:  call cm_expr_a
     mov edi, ebx; xor esi, esi; call cm_store_var
     jmp .Lcms_ret
 
 .Lcms_idx_assign:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
     call cm_emit_elem_addr                      # r2 = elem addr
     mov edi, 0xB404; call cm_emit16             # push {r2}
@@ -690,7 +690,7 @@ cm_emit_stmt:
     jmp .Lcms_ret
 
 .Lcms_if:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16             # cmp r0, #0
     mov edi, CM_EQ; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_block
@@ -706,7 +706,7 @@ cm_emit_stmt:
 .Lcms_while:
     inc qword ptr [rip + cm_loop_depth]
     mov r13, qword ptr [rip + g_code_len]
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16             # cmp r0, #0
     mov edi, CM_EQ; call cm_emit_bc_long; mov r14, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_block
@@ -740,7 +740,7 @@ cm_emit_stmt:
     jmp .Lcms_ret
 
 .Lcms_for_range:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_store_var
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
@@ -826,7 +826,7 @@ cm_emit_stmt:
 2:  call cm_emit_epilogue; jmp .Lcms_ret
 
 .Lcms_expr:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr; jmp .Lcms_ret
+    call cm_expr_a; jmp .Lcms_ret
 .Lcms_block:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_stmts
 .Lcms_ret:
@@ -877,7 +877,7 @@ cm_emit_arr_init:
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 1b
 .Lcmai_rep:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     call cm_push_r0
     mov edi, r13d; mov esi, 2; call cm_lea_var
     mov edi, 1; mov esi, dword ptr [r12 + NODE_OFF_EXTRA]; call cm_mov_imm
@@ -1026,7 +1026,7 @@ cm_emit_expr:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_load_var; jmp .Lcme_ret
 
 .Lcme_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, TOK_BANG;  je 1f
     cmp eax, TOK_TILDE; je 2f
@@ -1045,7 +1045,7 @@ cm_emit_expr:
     mov ebx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ebx, TOK_AND; je .Lcme_and
     cmp ebx, TOK_OR;  je .Lcme_or
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     call cm_push_r0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
     mov edi, 0x4601; call cm_emit16             # mov r1, r0
@@ -1054,7 +1054,7 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_and:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_EQ; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
@@ -1067,7 +1067,7 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_or:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_NE; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
@@ -1083,11 +1083,11 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_cast:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; call cm_emit_wrap; jmp .Lcme_ret
 
 .Lcme_index:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
     call cm_emit_elem_addr
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call cm_load_r2; jmp .Lcme_ret
@@ -1179,11 +1179,11 @@ cm_emit_expr:
     mov edi, HELPER_PRINT_NL; call cm_emit_bl_helper; jmp .Lcme_ret
 
 .Lcmc_panic:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, HELPER_PANIC; call cm_emit_bl_helper; jmp .Lcme_ret
 
 .Lcmc_assert:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_NE; call cm_emit_bc_long; mov r13, rax
     lea rdi, [rip + .Lcm_s_assert]; mov esi, 16; call cm_add_rodata
@@ -1193,13 +1193,13 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcmc_mread8:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x7800; call cm_emit16; jmp .Lcme_ret # ldrb r0, [r0, #0]
 .Lcmc_mread16:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x8800; call cm_emit16; jmp .Lcme_ret # ldrh r0, [r0, #0]
 .Lcmc_mread32:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x6800; call cm_emit16; jmp .Lcme_ret # ldr r0, [r0, #0]
 .Lcmc_mwrite8:
     mov r14d, 0x7010; jmp 1f                    # strb r0, [r2, #0]
@@ -1481,3 +1481,10 @@ SEC_RELRO
     .quad .Lasm_cm_dmb;   .long 0xF3BF, 0x8F5F
     .quad .Lasm_cm_isb;   .long 0xF3BF, 0x8F6F
     .quad 0;              .long 0, 0
+
+# Calls with the arguments that occur most often
+SEC_TEXT
+
+cm_expr_a:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    jmp cm_emit_expr

@@ -59,7 +59,7 @@ rv_emit_binop:
     RV_R 0x33, 4, 0, RV_T1, RV_A1, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
     WORDS_END
-    mov edi, 5; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bge t0, 0, ok
+    mov edi, 5; mov esi, RV_T0; call rv_branch_zero; push rax # bge t0, 0, ok
     mov edi, RV_T2; mov rsi, 0x7FFFFFFFFFFFFFFF; call rv_li
     RV_I 0x13, 5, RV_T0, RV_A1, 0x43F # srai t0, a1, 63
     RV_R 0x33, 4, 0, RV_T2, RV_T2, RV_T0
@@ -85,7 +85,7 @@ rv_emit_binop:
     RV_R 0x33, 4, 0, RV_T1, RV_A0, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
     WORDS_END
-    mov edi, 5; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bge t0, 0, ok
+    mov edi, 5; mov esi, RV_T0; call rv_branch_zero; push rax # bge t0, 0, ok
     mov edi, RV_T2; mov rsi, 0x7FFFFFFFFFFFFFFF; call rv_li
     WORDS
     RV_I 0x13, 5, RV_T0, RV_A1, 0x43F
@@ -463,7 +463,7 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_field:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, RV_T0; mov esi, dword ptr [r12 + NODE_OFF_EXTRA]; call rv_li
     RV_R 0x33, 0, 0, RV_T2, RV_A0, RV_T0
     mov ebx, dword ptr [r12 + NODE_OFF_TYPE]
@@ -483,7 +483,7 @@ rv_emit_expr:
 
 .Lrve_opt_wrap:
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, r13d; mov esi, RV_T2; call rv_lea_var
     WORDS
     RV_S 0x23, 3, RV_T2, RV_A0, 8
@@ -503,9 +503,9 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_coalesce:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 3, RV_T0, RV_A0, 0
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero
     mov r13, rax
     mov eax, dword ptr [r12 + NODE_OFF_TYPE]
     cmp eax, TY_OPT_BASE; jb 1f
@@ -521,7 +521,7 @@ rv_emit_expr:
     xor r14d, r14d
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_RES_ERR; sete r14b
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov rcx, qword ptr [r12 + NODE_OFF_A]; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     mov edi, dword ptr [rcx + NODE_OFF_TYPE]; call ty_agg_size
     test eax, eax; jnz 1f
@@ -540,9 +540,9 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_try_op:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV_I 0x03, 3, RV_T0, RV_A0, 0
-    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long
+    mov edi, 0; mov esi, RV_T0; call rv_branch_zero
     mov r13, rax                                # ok branch
     mov r14d, dword ptr [r12 + NODE_OFF_AUX]    # err_ty
     cmp dword ptr [r12 + NODE_OFF_SYM], 0
@@ -586,7 +586,7 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, TOK_BANG;  je 1f
     cmp eax, TOK_TILDE; je 2f
@@ -629,7 +629,7 @@ rv_emit_expr:
     cmp ebx, TOK_OR;  je .Lrve_or
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_NULL
     je .Lrve_null_cmp
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV_I 0x13, 0, RV_A1, RV_A0, 0
@@ -649,8 +649,8 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_and:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, 0; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long
+    call rv_expr_a
+    mov edi, 0; mov esi, RV_A0; call rv_branch_zero
     mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV_R 0x33, 3, 0, RV_A0, RV_ZERO, RV_A0
@@ -671,8 +671,8 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_or:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
-    mov edi, 1; mov esi, RV_A0; mov edx, RV_ZERO; call rv_emit_b_long
+    call rv_expr_a
+    mov edi, 1; mov esi, RV_A0; call rv_branch_zero
     mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV_R 0x33, 3, 0, RV_A0, RV_ZERO, RV_A0
@@ -683,7 +683,7 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrve_cast:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov r13d, dword ptr [r12 + NODE_OFF_AUX]
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp r13d, r14d; je .Lrve_ret
@@ -733,7 +733,7 @@ rv_emit_expr:
 .Lrve_index:
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR
     je .Lrve_idx_str
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov rdi, r12; call rv_set_loc
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     mov esi, dword ptr [r12 + NODE_OFF_AUX]
@@ -746,7 +746,7 @@ rv_emit_expr:
 1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call rv_load_t2
     jmp .Lrve_ret
 .Lrve_idx_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     call rv_push_a0
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, RV_A0; call rv_load_var
     call rv_push_a0
@@ -804,7 +804,7 @@ rv_emit_expr:
     cmp ebx, BUILTIN_TO_STRING;    je .Lrvm_to_str
     jmp .Lrve_unsupported
 .Lrvm_affix:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV_I 0x13, 0, RV_A1, RV_A0, 0
@@ -813,7 +813,7 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrvm_split:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr; call rv_push_a0
+    call rv_expr_a; call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV64_ADDI RV_A1, RV_A0, 0
     mov edi, RV_A0; call rv_pop
@@ -821,7 +821,7 @@ rv_emit_expr:
     mov edi, HELPER_STR_SPLIT; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvm_set_add:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr; call rv_push_a0
+    call rv_expr_a; call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     RV64_ADDI RV_A1, RV_A0, 0
     mov edi, RV_A0; call rv_pop
@@ -830,7 +830,7 @@ rv_emit_expr:
     mov edi, HELPER_MAP_SET; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvm_vec_push:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr; call rv_push_a0
+    call rv_expr_a; call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     mov edi, dword ptr [r12 + NODE_OFF_AUX]; call ty_agg_size
     mov r13d, eax
@@ -856,7 +856,7 @@ rv_emit_expr:
     mov edi, HELPER_VEC_PUSH; call rv_emit_call_helper; jmp .Lrve_ret
 
 .Lrvm_sb_append:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr; call rv_push_a0
+    call rv_expr_a; call rv_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call rv_emit_expr
     cmp ebx, BUILTIN_SB_APPEND_INT; jne 1f
     RV64_ADDI RV_A1, RV_ZERO, 0
@@ -868,23 +868,23 @@ rv_emit_expr:
     call rv_emit_growth_owner
     mov edi, HELPER_SB_APPEND; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvm_sb_clear:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV64_SD RV_ZERO, RV_A0, 8
     jmp .Lrve_ret
 .Lrvm_vec_len:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     RV64_LD RV_A0, RV_A0, 8
     cmp ebx, BUILTIN_VEC_IS_EMPTY; jne .Lrve_ret
     RV_I 0x13, 3, RV_A0, RV_A0, 1
     jmp .Lrve_ret
 .Lrvm_sb_to_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_SB_TO_STR; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvm_trim:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_STR_TRIM; call rv_emit_call_helper; jmp .Lrve_ret
 .Lrvm_slice:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr; call rv_push_a0
+    call rv_expr_a; call rv_push_a0
     mov r13, qword ptr [r12 + NODE_OFF_B]
     mov rdi, r13; call rv_emit_expr; call rv_push_a0
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -898,11 +898,11 @@ rv_emit_expr:
     jmp .Lrve_ret
 
 .Lrvm_str_len:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov edi, HELPER_STR_LEN; call rv_emit_call_helper
     jmp .Lrve_ret
 .Lrvm_to_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
+    call rv_expr_a
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
     cmp eax, TY_STR; je .Lrve_ret
     cmp eax, TY_BOOL; je 1f

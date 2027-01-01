@@ -87,8 +87,7 @@ emit_call_helper:
     mov edi, 0xE8
     call emit_u8
     mov r8, qword ptr [rip + g_code_len]
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdx
     mov edi, r8d
     mov esi, PATCH_HELPER
@@ -103,8 +102,7 @@ emit_call_helper2:
     mov edi, 0xE8
     call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdx
     mov edi, ebx
     mov esi, PATCH_HELPER
@@ -493,7 +491,7 @@ emit_lea_rodata:
     pop rdx
     push qword ptr [rip + g_code_len]
     push rdx
-    xor edi, edi; call emit_u32
+    call emit_zero32
     pop rdx
     pop rdi
     mov esi, PATCH_RODATA
@@ -1186,8 +1184,7 @@ cg_trap_call:
     call emit_u8
     mov rdi, qword ptr [rip + g_code_len]
     push rdi
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdi
     mov esi, PATCH_TRAP_MOD
     mov edx, ebx
@@ -1282,7 +1279,7 @@ cg_emit_skip_trap_px:
     mov edi, ebx
     xor edi, 0xF1                           # short ok-jcc 7x -> near trap-jcc 0F 8(x^1)
     call emit_u8
-    xor edi, edi; call emit_u32
+    call emit_zero32
     jmp .Lst_ret
 .Lst_inline:
     cmp qword ptr [rip + cg_guard], 0
@@ -1376,7 +1373,7 @@ cg_flush_traps:
     mov r15, qword ptr [rip + g_code_len]   # the first release stub falls into the shared tail
     mov edi, 0x58D4C; call emit_u24  # lea r8, [rip + name]
     mov r14, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
@@ -1401,7 +1398,7 @@ cg_flush_traps:
     jmp 4f
 3:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 4:  mov eax, r13d
 .Lft_have:
