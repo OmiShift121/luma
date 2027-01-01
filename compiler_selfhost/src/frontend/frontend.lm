@@ -4640,6 +4640,8 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                 const isLn = srcEqStr(mem, p, l, "println");
                 if (peekK(ir) != TK_RPAREN()) {
                     const aty = parseExpr(ir, mem);
+                    // A failed parse can return TY_VOID while requesting a larger arena.
+                    if (ir[ST_ERR_CNT()] != 0) { return TY_VOID(); }
                     if (isResult(aty) || aty == TY_VOID()) {
                         reportErr(ir, "E0401", "print accepts integers, floats, bool and str", "print a value after handling any error", ln);
                     } else if (aty == TY_STR() || aty == TY_OPT_STR()) { emitIR(ir, OP_PRINT_STR(), 0, 0); }
