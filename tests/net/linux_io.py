@@ -19,6 +19,38 @@ def build(cc, root, *flags):
     return exe
 
 
+def check_equal_ranges(cc, root):
+    (root / "receiver.lm").write_text('''import * as net from "net";
+function main() {
+    let data: u8[263] = [0; 263];
+    assert(net.eqBytes(data, 0, 263, 0));
+    assert(!net.eqBytes(data, -1, 0, 1));
+    assert(!net.eqBytes(data, 0, -1, 1));
+    assert(!net.eqBytes(data, 0, 0, -1));
+    assert(!net.eqBytes(data, 248, 0, 16));
+    assert(!net.eqBytes(data, 0, 248, 16));
+    data[0] = 1;
+    for (const n of 1..130) {
+        const end = 263 - n;
+        assert(net.eqBytes(data, 1, 2, n));
+        // Ignore differences immediately before and after the ranges.
+        data[n + 1] = 2;
+        assert(net.eqBytes(data, 1, end, n));
+        data[n + 1] = 0;
+        for (const i of 0..n) {
+            data[end + i] = 255;
+            assert(!net.eqBytes(data, 1, end, n));
+            data[1 + i] = 255;
+            assert(net.eqBytes(data, 1, end, n));
+            data[1 + i] = 0;
+            data[end + i] = 0;
+        }
+    }
+}
+''')
+    subprocess.run([build(cc, root)], check=True, timeout=5)
+
+
 def check_receives(cc, root, attempts):
     with socket.socket() as listener, socket.socket(type=socket.SOCK_DGRAM) as udp:
         listener.bind(("127.0.0.1", 0))
@@ -500,6 +532,7 @@ def main():
                 assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
         for attempts in (0, 1, 64, 128, "auto"):
             check_receives(cc, root, attempts)
+        check_equal_ranges(cc, root)
         check_lengths(cc, root)
         check_direct_lengths(cc, root)
         check_auto(cc, root)
