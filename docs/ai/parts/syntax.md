@@ -167,6 +167,10 @@ function demo() {
 - **`panic("msg")`**: prints `error: panic: <msg>` to stderr and exits with code 101 on hosted targets (writes to `ConOut` and aborts on UEFI; emits `ud2` on `linux-kernel`).
 
 ## Functions
+
+A bare `return;` is valid in a `void` function. In a block lambda, all
+returns must agree on whether the lambda produces a value.
+
 ```ts
 function fib(n: i64): i64 {
     if (n <= 1) { return n; }

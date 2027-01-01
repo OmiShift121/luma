@@ -1,0 +1,14 @@
+// A bare return cannot produce a scalar, optional or hidden aggregate result.
+function scalar(): i64 { return; }
+function maybe(): i64? { return; }
+function owned(): Vec<i64> { return; }
+function result(): Result<i64, i64> { defer println(1); return; }
+
+// Both return orders must agree when the lambda result is inferred.
+const typed: (i64) => i64 = (n: i64) => { return; };
+const bareFirst = (n: i64) => { if (n > 0) { return; } return n; };
+const bareLast = (n: i64) => { if (n > 0) { return n; } return; };
+
+// These are valid and must not introduce diagnostics.
+function done(): void { return; }
+const inferredVoid = (n: i64) => { return; };

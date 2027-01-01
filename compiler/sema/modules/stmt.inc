@@ -650,6 +650,12 @@ sema_stmt:
     add rsp, 8
     jmp .Lss_ret
 .Lss_ret_void:
+    # A bare return constrains inferred block closures to void as well.
+    cmp r13d, TY_VOID
+    je .Lss_ret
+    cmp r13d, TY_UNKNOWN
+    jne .Lss_ret_ty_err
+    mov qword ptr [rip + s_cur_ret_type], TY_VOID
     jmp .Lss_ret
 
 .Lss_if:

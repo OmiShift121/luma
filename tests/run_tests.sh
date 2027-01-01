@@ -259,6 +259,15 @@ else
     fail "Diagnostics check failed:\n$ERR_OUT"
 fi
 
+RC=0
+ERR_RETURN="$("$LUMA" check "$ROOT/tests/diagnostics/bare_return_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0401]:' <<< "$ERR_RETURN")" -eq 7 ] &&
+        [ "$(grep -cF 'error[' <<< "$ERR_RETURN")" -eq 7 ]; then
+    ok "Bare returns require void functions and consistent lambda results"
+else
+    fail "Unexpected bare return diagnostics: $ERR_RETURN"
+fi
+
 # 11b. Safe range for-loop immutability (E0201) & break-outside-loop (E0203)
 ERR_OUT="$("$LUMA" check "$ROOT/tests/safety/for_immut_fail.lm" 2>&1 || true)"
 ERR_BRK="$("$LUMA" check "$ROOT/tests/diagnostics/break_outside_loop_fail.lm" 2>&1 || true)"
