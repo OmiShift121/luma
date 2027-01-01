@@ -72,6 +72,8 @@ jobs:
           python3 tests/cli/selfhost_arm64_pairs.py build/arm64
       - name: Check diagnostics and worker memory on native Linux ARM64
         run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils-x86-64-linux-gnu clang
           make -j2
           python3 tests/cli/selfhost_runtime.py build/arm64 --full build/luma
           python3 tests/sync/request_lifetime.py build/arm64 --selfhost

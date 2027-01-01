@@ -61,19 +61,29 @@ def run(args, work):
         "selfhost": [args.selfhost, "build", "--release", "race.lm"],
         "clang": ["clang", "-O3", "race.c"],
     }
+    if args.rust:
+        Path("race.rs").write_text(build.source("rs"))
+        commands["rust"] = ["rustc", "-O", "race.rs"]
+    if args.go:
+        Path("race.go").write_text(build.source("go"))
+        commands["go"] = ["go", "build", "race.go"]
     for name, cmd in commands.items():
-        version = capture(cmd[0], "--version" if name == "clang" else "-V").splitlines()[0]
-        if name != "clang":
+        is_luma = name in {"full", "selfhost"}
+        flag = "-V" if is_luma else ("version" if name == "go" else "--version")
+        version = capture(cmd[0], flag).splitlines()[0]
+        if is_luma:
             if not version.startswith(f"luma {args.version} (") or ("native self-hosted" in version) != (name == "selfhost"):
                 raise SystemExit(f"Unexpected {name} compiler: {version}")
         binary = work / name
-        subprocess.run([*cmd, "-o", binary], timeout=60, check=True)
+        # Go requires build flags before source files.
+        invocation = [*cmd[:-1], "-o", binary, cmd[-1]] if name == "go" else [*cmd, "-o", binary]
+        subprocess.run(invocation, timeout=120, check=True)
         rows[name] = {"version": version, "flags": cmd[1:], "bytes": binary.stat().st_size, "runs_ms": []}
-        if name != "clang":
+        if is_luma:
             rows[name]["compiler_sha256"] = hashlib.sha256(cmd[0].read_bytes()).hexdigest()
     # Rotate execution order and discard a complete warmup for each entrant.
     names = list(commands)
-    for r in range(7):
+    for r in range(1 + 2 * len(names)):
         start = r % len(names)
         for name in names[start:] + names[:start]:
             t0 = time.perf_counter_ns()
@@ -97,6 +107,8 @@ if __name__ == "__main__":
     parser.add_argument("--luma", type=Path, default=build.ROOT / "build/luma")
     parser.add_argument("--selfhost", type=Path, default=build.ROOT / "build/luma-selfhost")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--rust", action="store_true", help="include rustc -O")
+    parser.add_argument("--go", action="store_true", help="include go build")
     args = parser.parse_args()
     args.luma, args.selfhost = args.luma.resolve(), args.selfhost.resolve()
     args.version = (build.ROOT / "VERSION").read_text().strip()
