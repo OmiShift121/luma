@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
+import platform
 import resource
 import select
 import shutil
@@ -123,7 +124,11 @@ def main():
     if not selfhost:
         check_diagnostics(compiler)
     with tempfile.TemporaryDirectory() as tmp:
-        for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
+        if platform.machine().lower() in {"aarch64", "arm64"}:
+            targets = [("linux-arm64", [])]
+        else:
+            targets = [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]
+        for target, runner in targets:
             if runner and not shutil.which(runner[0]):
                 continue
             if selfhost:

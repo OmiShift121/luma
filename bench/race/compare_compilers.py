@@ -19,6 +19,24 @@ def capture(*cmd):
     return subprocess.check_output(cmd, text=True, timeout=60).strip()
 
 
+def cpu_name():
+    if platform.system() == "Darwin":
+        return capture("sysctl", "-n", "machdep.cpu.brand_string")
+    info = Path("/proc/cpuinfo")
+    if info.exists():
+        fields = {}
+        for line in info.read_text().splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                fields.setdefault(key.strip(), value.strip())
+        if "model name" in fields:
+            return fields["model name"]
+        if "CPU part" in fields:
+            return " ".join(f"{key} {fields[key]}" for key in
+                            ("CPU implementer", "CPU part", "CPU revision") if key in fields)
+    return platform.processor() or platform.machine()
+
+
 def run(args, work):
     kernels.inputs()
     # Both Luma compilers get identical, length-checked fixed buffers, as in
@@ -69,7 +87,7 @@ def run(args, work):
         row["median_ms"] = statistics.median(row["runs_ms"])
         print(f"{name} verified {len(expected)-1} answers per launch, {row['median_ms']:.3f} ms, {row['bytes']} bytes")
     return {"system": platform.platform(), "arch": platform.machine(),
-            "cpu": capture("sysctl", "-n", "machdep.cpu.brand_string") if platform.system() == "Darwin" else platform.processor(),
+            "cpu": cpu_name(),
             "revision": capture("git", "-C", build.ROOT, "rev-parse", "HEAD"),
             "answers": expected[1:], "results": rows}
 
