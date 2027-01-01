@@ -97,12 +97,16 @@ helper with the same name. Named function imports can use `as`.
 On Linux x86-64, the bootstrap handles high-bit `u64` literals, logical
 right shifts, unsigned comparisons and printing, integer saturation,
 decimal exponents and the math functions exercised by `math_full`.
-The bootstrap represents `f32` values as doubles internally. Code that
-depends on single-precision rounding or raw layout still needs the full
-compiler.
 
-The x86-64 backend implements ordered `f64` comparisons and handles NaN
-and signed zero. Explicit `unsafe` code can use `addrOf` on locals and
+On Linux x86-64 and ARM64, `f32` arithmetic rounds after each operation.
+Float literals adapt to `f32` in a typed context. Use `as` to convert a
+typed value between `f32` and `f64`. Arrays, slices, vectors and record
+fields store each `f32` in four bytes. Both backends handle NaN and
+signed zero in comparisons. The shared math helpers and text formatter
+receive values widened to `f64`. Math functions that preserve precision
+convert their result back to the argument type.
+
+Explicit `unsafe` code can use `addrOf` on locals and
 supported indexed values and can read or write 8, 16, 32 or 64 bits.
 An address may point one element past a slice. Accessing the element
 itself still requires an in-range index. Narrow arrays with a different

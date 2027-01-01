@@ -112,7 +112,9 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
     for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
-                 "mapMethod", "inferArguments", "specializeRecord", "specializeFunction"):
+                 "mapMethod", "inferArguments", "specializeRecord", "specializeFunction",
+                 "vectorBuiltin", "chainedValue", "parseNumeric", "parseIntegerResult",
+                 "scanEnum", "enumLiteral", "enumCase", "recordLiteral", "resultCase", "unwrapResult"):
         code, count = re.subn(
             rf"^(function {name}\([^\n]+\): i64 \{{)\n.*?^\}}",
             r'\1\n    compilerLimit(ir, "unsupported in legacy seed"); return TY_VOID();\n}',

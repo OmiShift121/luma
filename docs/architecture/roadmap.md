@@ -16,7 +16,8 @@ version without assembling a new compiler. See the [bootstrap guide](../../compi
 and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
 The 0.12 development branch builds all 12 compiler images from a
 Luma-built seed. The Linux x86-64 and ARM64 compilers pass all 97
-output fixtures in debug and release. The assembly compiler remains
+output fixtures in debug and release, including single-precision rounding
+and four-byte `f32` storage. The assembly compiler remains
 the default for releases while work continues on runtime diagnostics,
 long-running programs, native platform testing and editor tooling.
 

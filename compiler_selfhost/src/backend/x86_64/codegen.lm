@@ -22,7 +22,7 @@ import {
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_IDX_DEST, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_F64_CMP, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG,
+    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST,
     OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
     OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
     OP_VEC_ZEROED, OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
@@ -1518,13 +1518,23 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 }
                 emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
             }
+        } else if (op == OP_FLOAT_CAST()) {
+            if (a == 1) {
+                emit32(ir, mem, 0x045A0FF2); emit8(ir, mem, 0x24); // cvtsd2ss xmm0,[rsp]
+                emit32(ir, mem, 0xC07E0F66); // movd eax,xmm0
+                emit32(ir, mem, 0x24048948); // mov [rsp],rax
+            } else if (a == 2) {
+                emit32(ir, mem, 0x045A0FF3); emit8(ir, mem, 0x24); // cvtss2sd xmm0,[rsp]
+                emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            }
         } else if (op == OP_F64_CMP()) {
             // Reverse operands for < and <= so unordered is false for
             // every relational predicate. Equality also needs a parity test.
             let lhs = 8;
             if (a == 2 || a == 3) { lhs = 0; }
-            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, lhs);
-            emit32(ir, mem, 0x442E0F66); emit8(ir, mem, 0x24); emit8(ir, mem, 8 - lhs); // ucomisd
+            emit32(ir, mem, 0x44100FF2 + b); emit8(ir, mem, 0x24); emit8(ir, mem, lhs);
+            if (b == 0) { emit8(ir, mem, 0x66); } // ucomisd or ucomiss
+            emit32(ir, mem, 0x24442E0F); emit8(ir, mem, 8 - lhs);
             let cc = 0x97; // seta
             if (a == 3 || a == 5) { cc = 0x93; } // setae
             if (a < 2) { cc = 0x94 + a; }
@@ -1537,15 +1547,15 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x59); emit8(ir, mem, 0x59); emit8(ir, mem, 0x50);
         } else if (op >= OP_F64_ADD() && op <= OP_F64_DIV()) {
-            // movsd xmm0,[rsp+8] / op xmm0,[rsp] / pop rhs / store result
+            // F2 selects scalar double, F3 selects scalar single.
             let opcode = 0x58;
             if (op == OP_F64_SUB()) { opcode = 0x5C; }
             if (op == OP_F64_MUL()) { opcode = 0x59; }
             if (op == OP_F64_DIV()) { opcode = 0x5E; }
-            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
-            emit8(ir, mem, 0xF2); emit8(ir, mem, 0x0F); emit8(ir, mem, opcode); emit8(ir, mem, 4); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x44100FF2 + b); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
+            emit8(ir, mem, 0xF2 + b); emit8(ir, mem, 0x0F); emit8(ir, mem, opcode); emit8(ir, mem, 4); emit8(ir, mem, 0x24);
             emit8(ir, mem, 0x58);
-            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x04110FF2 + b); emit8(ir, mem, 0x24);
         } else if (op == OP_I64_TO_F64()) {
             if (a != 0) {
                 // With the high bit set, halve with a sticky low bit before conversion.
@@ -1554,12 +1564,15 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 emit8(ir, mem, 0x79); emit8(ir, mem, 20);
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0xD1); emit8(ir, mem, 0xE8);
                 emit8(ir, mem, 0x73); emit8(ir, mem, 4); emit32(ir, mem, 0x01C88348);
-                emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 0xC0);
-                emit32(ir, mem, 0xC0580FF2);
+                emit32(ir, mem, 0x2A0F48F2 + b); emit8(ir, mem, 0xC0);
+                emit32(ir, mem, 0xC0580FF2 + b);
                 emit8(ir, mem, 0xEB); emit8(ir, mem, 6);
             }
-            emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvtsi2sd
-            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x2A0F48F2 + b); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvtsi2sd or cvtsi2ss
+            if (b == 1) {
+                emit32(ir, mem, 0xC07E0F66); // movd eax,xmm0
+                emit32(ir, mem, 0x24048948);
+            } else { emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24); }
         } else if (op == OP_F64_TO_I64()) {
             emit32(ir, mem, 0x2C0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvttsd2si
             if (a != 0) {
@@ -1577,7 +1590,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             }
             emit32(ir, mem, 0x24048948);
         } else if (op == OP_F64_NEG()) {
-            emit32(ir, mem, 0x07247480); emit8(ir, mem, 0x80); // xor byte [rsp+7],0x80
+            emit32(ir, mem, 0x07247480 - (b << 26)); emit8(ir, mem, 0x80); // xor byte [rsp+7 or +3],0x80
         } else if (op == OP_NEG()) {
             emit8(ir, mem, 0x58);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD8);

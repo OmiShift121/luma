@@ -11,7 +11,7 @@ import {
     HLP_READFILE, HLP_VEC_NEW, HLP_VEC_GROW, HLP_VEC_FREE, HLP_MEMZERO, HLP_OS_EXEC, HLP_VEC_Z,
     OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_LABEL, OP_LEA_SLOT,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
-    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
+    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
     OP_SB_APP_BYTE, OP_SB_TO_STR, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
     emit32, patchCode32, readCode32, addPatch, alignUp
@@ -1202,6 +1202,7 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         }
         return;
     }
+    // Bit 22 selects double over single precision in scalar FP instructions.
     if (op == OP_F64_CMP()) {
         const sp = ir[ST_VSP()];
         const rm = oVsMatAny(ir, mem, sp - 1, 1);
@@ -1209,7 +1210,7 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         ir[ST_VSP()] = sp - 2;
         emit32(ir, mem, 0x9E670000 | (rn << 5));                              // fmov d0, rn
         emit32(ir, mem, 0x9E670001 | (rm << 5));                              // fmov d1, rm
-        emit32(ir, mem, 0x1E612000);                                          // fcmp d0, d1
+        emit32(ir, mem, 0x1E612000 - (b << 22));                              // fcmp d0, d1 or fcmp s0, s1
         const t = oVsAllocTmp(ir, mem);
         if (a == 0)      { emit32(ir, mem, 0x9A9F17E0 | t); }                 // cset xt, eq
         else if (a == 1) { emit32(ir, mem, 0x9A9F07E0 | t); }                 // cset xt, ne
@@ -1227,29 +1228,33 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         ir[ST_VSP()] = sp - 2;
         emit32(ir, mem, 0x9E670000 | (rn << 5));
         emit32(ir, mem, 0x9E670001 | (rm << 5));
-        if (op == OP_F64_ADD())      { emit32(ir, mem, 0x1E612800); }
-        else if (op == OP_F64_SUB()) { emit32(ir, mem, 0x1E613800); }
-        else if (op == OP_F64_MUL()) { emit32(ir, mem, 0x1E610800); }
-        else                         { emit32(ir, mem, 0x1E611800); }
+        let inst = 0x1E611800;
+        if (op == OP_F64_ADD())      { inst = 0x1E612800; }
+        else if (op == OP_F64_SUB()) { inst = 0x1E613800; }
+        else if (op == OP_F64_MUL()) { inst = 0x1E610800; }
+        emit32(ir, mem, inst - (b << 22));
         const t = oVsAllocTmp(ir, mem);
         emit32(ir, mem, 0x9E660000 | t);
         oVsPush(ir, 2, t);
         return;
     }
-    if (op == OP_I64_TO_F64() || op == OP_F64_TO_I64() || op == OP_F64_NEG()) {
+    if (op == OP_FLOAT_CAST() && a == 0) { return; }
+    if (op == OP_I64_TO_F64() || op == OP_F64_TO_I64() || op == OP_F64_NEG() || op == OP_FLOAT_CAST()) {
         const sp = ir[ST_VSP()];
         const rn = oVsMatAny(ir, mem, sp - 1, 0);
         ir[ST_VSP()] = sp - 1;
         const t = oVsAllocTmp(ir, mem);
         if (op == OP_I64_TO_F64()) {
-            emit32(ir, mem, 0x9E620000 | (a << 16) | (rn << 5)); // scvtf or ucvtf
+            emit32(ir, mem, (0x9E620000 - (b << 22)) | (a << 16) | (rn << 5)); // scvtf or ucvtf
             emit32(ir, mem, 0x9E660000 | t);
         } else if (op == OP_F64_TO_I64()) {
             emit32(ir, mem, 0x9E670000 | (rn << 5));
             emit32(ir, mem, 0x9E780000 | (a << 16) | t); // fcvtzs or fcvtzu
         } else {
             emit32(ir, mem, 0x9E670000 | (rn << 5));
-            emit32(ir, mem, 0x1E614000);
+            if (op == OP_F64_NEG()) { emit32(ir, mem, 0x1E614000 - (b << 22)); }
+            else if (a == 1) { emit32(ir, mem, 0x1E624000); } // fcvt s0,d0
+            else { emit32(ir, mem, 0x1E22C000); } // fcvt d0,s0
             emit32(ir, mem, 0x9E660000 | t);
         }
         oVsPush(ir, 2, t);

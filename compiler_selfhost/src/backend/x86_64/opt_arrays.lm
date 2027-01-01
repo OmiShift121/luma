@@ -121,7 +121,8 @@ function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
 export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool {
     if (p + 98 >= end || ir[p - 6] != OP_PUSH_INT() || ir[p - 5] != 0 ||
         ir[p - 3] != OP_STORE() || ir[p + 3] != OP_LABEL() || ir[p + 6] != OP_LOAD() ||
-        ir[p + 57] != OP_F64_MUL() || ir[p + 60] != OP_F64_ADD() || ir[p + 63] != OP_STORE() ||
+        ir[p + 57] != OP_F64_MUL() || ir[p + 59] != 0 || ir[p + 60] != OP_F64_ADD() || ir[p + 62] != 0 ||
+        ir[p + 63] != OP_STORE() ||
         ir[p + 64] != ir[p + 7] || ir[p + 66] != OP_LABEL() || ir[p + 69] != OP_LOAD() ||
         ir[p + 72] != OP_PUSH_INT() || ir[p + 73] != 1 || ir[p + 75] != OP_ADD() ||
         ir[p + 78] != OP_STORE() || ir[p + 81] != OP_LABEL() || ir[p + 82] != ir[p + 1] ||

@@ -350,6 +350,9 @@ export function OP_VEC_LOAD(): i64     { return 61; }  // a=vecSlot; pops idx ->
 export function OP_VEC_STORE(): i64    { return 62; }  // a=vecSlot; pops val, idx
 export function OP_VEC_LEN(): i64      { return 63; }  // a=vecSlot -> pushes len
 export function OP_VEC_FREE(): i64     { return 64; }  // a=vecSlot -> unmaps ptr if non-null
+// Floating-point operations use b=0 for double and b=1 for single precision.
+// Each stack value occupies one word, with f32 bits in its low half.
+export function OP_FLOAT_CAST(): i64   { return 104; } // a=0 literal, 1 f64 -> f32, 2 f32 -> f64
 export function OP_F64_ADD(): i64      { return 65; }
 export function OP_F64_SUB(): i64      { return 66; }
 export function OP_F64_MUL(): i64      { return 67; }
@@ -368,7 +371,7 @@ export function OP_SB_APP_BYTE(): i64  { return 79; }  // a=sbSlot; pops byte
 export function OP_SB_TO_STR(): i64    { return 80; }  // a=sbSlot -> pushes cstr (snapshot)
 export function OP_PROD_EXT(): i64     { return 81; }  // a=op(0..46), b=argc(0..6); pops argc*{val,len} pairs -> pushes rax/x0
 export function OP_SYNC_OP(): i64      { return 82; }  // a=subop(0..10) for sync.* mutex/atomic/chan
-export function OP_F64_CMP(): i64      { return 83; }  // a=0:EQ, 1:NEQ, 2:LT, 3:LE, 4:GT, 5:GE; pops f64 rhs, lhs -> pushes bool
+export function OP_F64_CMP(): i64      { return 83; }  // a=0:EQ, 1:NEQ, 2:LT, 3:LE, 4:GT, 5:GE; pops float rhs, lhs -> pushes bool
 export function OP_MEM_READ(): i64     { return 84; }  // a=width in bytes, unsigned load
 export function OP_MEM_WRITE(): i64    { return 85; }  // a=width in bytes, pops value and pointer
 export function OP_IDX_ADDR(): i64     { return 86; }  // like IDX_LOAD, allows one-past-end

@@ -15,6 +15,14 @@ function scale32(xs: f32[], factor: f32): f32 {
     return total;
 }
 
+function round32(): f32 {
+    return 16777217.0;
+}
+
+function cancel32(x: f32, y: f32): f32 {
+    return (x + y) - x;
+}
+
 function main() {
     const a = 3.5;
     const b = 1.25;
@@ -36,6 +44,25 @@ function main() {
     println(-f);
     println(f as f64);
     println((a as f32) * 2.0);
+
+    // Around 2^24, rounding only on assignment would make cancellation fail.
+    let edge: f32 = 16777217.0;
+    println(edge as i64);
+    println(16777217.0 - edge);
+    println(edge == 16777217.0);
+    println(cancel32(16777216.0, 1.0));
+    edge += 1.0;
+    println(edge as i64);
+    edge = -16777217.0;
+    println(edge as i64);
+    println((round32() as f64) - 16777217.0);
+    println((0.1 as f32) as f64 > 0.1);
+
+    // One above a halfway point. Casting through f64 would lose the low bit.
+    const signed: i64 = 0x40000040000001;
+    const unsigned: u64 = 0x8000008000000001;
+    println((signed as f32) as i64);
+    println((unsigned as f32) as u64);
 
     // IEEE-754 NaN and Infinity comparisons
     const inf = 1.0 / 0.0;

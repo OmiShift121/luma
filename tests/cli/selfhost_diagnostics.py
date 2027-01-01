@@ -78,6 +78,15 @@ function main() {
     println((s ?? "hi").len());
 }""", output=b"0\n4\n3\n3\n3\n2\n")
 
+    check("const x: f32 = 1.0 as f64;", "E0401")
+    check("const x: f32 = 1.0 + 2.0;", "E0401")
+    check("const x: f32 = 1.0; const y = 2.0; println(x + y);", "E0401")
+    check("const x: f32 = 1.0; const y = 2.0; println(y < x);", "E0401")
+    check("let x: f32 = 1.0; const y = 2.0; x += y;", "E0401")
+    check("function f(x: f32) {} function main() { const y = 1.0; f(y); }", "E0401")
+    check("function f(): f32 { return 1.0 as f64; } function main() {}", "E0401")
+    check("const x: f32 = 1.0; const y = 2.0; println((x as f64) + y);", output=b"3\n")
+
     check("const x: u8 = 256; println(x);", "E0402")
     check("const x: i8 = -129; println(x);", "E0402")
     check("const x: u8 = 255; println(x);", output=b"255\n")

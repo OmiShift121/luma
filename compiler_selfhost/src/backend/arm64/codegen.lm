@@ -30,7 +30,7 @@ import {
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_SUM, OP_TRY_UNWRAP,
-    OP_FS_EXISTS, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
+    OP_FS_EXISTS, OP_PROD_EXT, OP_SYNC_OP, OP_FLOAT_CAST, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
     emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
 } from "../../common/defs.lm";
 import {
@@ -2222,7 +2222,7 @@ export function codegenA64(ir: i64[], mem: u8[], release: bool) {
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
-        } else if ((op >= OP_MEMZERO() && op < OP_PROD_EXT()) || op == OP_F64_CMP() || op == OP_ALLOC_MARK() || op == OP_ALLOC_REWIND()) {
+        } else if ((op >= OP_MEMZERO() && op < OP_PROD_EXT()) || op == OP_FLOAT_CAST() || op == OP_F64_CMP() || op == OP_ALLOC_MARK() || op == OP_ALLOC_REWIND()) {
             if (op == OP_TRY_UNWRAP()) { a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()] - 1); }
             a64EmitExtOp(ir, mem, i, 0);
             if (op == OP_ALLOC_REWIND() && tgt == TGT_LINUX_A64()) { a64ForgetLength(ir, mem); }
