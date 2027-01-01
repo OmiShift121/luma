@@ -1464,9 +1464,43 @@ wa32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lwb_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lwb_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lwb_mulw
+    cmp ebx, TOK_PLUS_SAT;   je .Lwb_sat
+    cmp ebx, TOK_MINUS_SAT;  je .Lwb_sat
     cmp ebx, TOK_STAR_SAT;   jne .Lwb_ret
     cmp r12d, TY_U32; je .Lwb_umul
     cmp r12d, TY_U64; je .Lwb_umul
+
+# Align the N-bit value to the top of a 64-bit word, so saturation
+# at either endpoint also gives the N-bit endpoint after shifting back.
+# Scale both add/sub operands, but only one factor for multiplication.
+.Lwb_sat:
+    push r13
+    lea rax, [rip + g_ty_width]
+    movzx ecx, byte ptr [rax + r12]
+    mov r13d, 32
+    sub r13d, ecx
+    shl r13d, 10                                    # Thumb-2 shift of 0, 16 or 24
+    cmp ebx, TOK_STAR_SAT; je 1f
+    mov edi, 0xEA4F; mov esi, 0x0301; or esi, r13d; call wa32_t2 # lsl.w r3, r1, shift
+    mov edi, 2; xor esi, esi; call wa32_movw
+    jmp 3f
+1:  mov edi, 2; mov esi, 1; call wa32_mov_rr
+    cmp r12d, TY_U8; jae 2f
+    mov edi, 0xEA4F; mov esi, 0x73E1; call wa32_t2  # asr.w r3, r1, #31
+    jmp 3f
+2:  mov edi, 3; xor esi, esi; call wa32_movw
+3:  mov edi, 0xEA4F; mov esi, 0x0100; or esi, r13d; call wa32_t2 # lsl.w r1, r0, shift
+    xor edi, edi; xor esi, esi; call wa32_movw
+    mov esi, TY_I64
+    cmp r12d, TY_U8; jb 4f
+    mov esi, TY_U64
+4:  mov edi, ebx; call wa32_emit_binop64
+    mov esi, 1                                      # mov.w r0, r1 if shift is zero
+    test r13d, r13d; jz 5f
+    mov esi, 0x21; cmp r12d, TY_U8; jb 5f           # asr.w r0, r1, shift
+    mov esi, 0x11                                    # lsr.w r0, r1, shift
+5:  mov edi, 0xEA4F; or esi, r13d; call wa32_t2
+    pop r13
     jmp .Lwb_ret
 
 .Lwb_addw:

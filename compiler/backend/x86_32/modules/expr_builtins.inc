@@ -22,12 +22,47 @@ x32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lx32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lx32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lx32b_mulw
+    cmp ebx, TOK_PLUS_SAT;   je .Lx32b_sat
+    cmp ebx, TOK_MINUS_SAT;  je .Lx32b_sat
     cmp ebx, TOK_STAR_SAT;   jne .Lx32b_ret
     cmp r12d, TY_U32; je 1f
-    cmp r12d, TY_U64; jne .Lx32b_ret
+    cmp r12d, TY_U64; jne .Lx32b_sat
 1:  mov edi, 0xE1F7; call x32_u16                   # mul ecx
     mov edi, 0xC919; call x32_u16                   # sbb ecx, ecx (all ones if high word != 0)
     mov edi, 0xC809; call x32_u16                   # or eax, ecx
+    jmp .Lx32b_ret
+
+# Align the N-bit value to the top of a 64-bit word, so saturation
+# at either endpoint also gives the N-bit endpoint after shifting back.
+# Scale both add/sub operands, but only one factor for multiplication.
+.Lx32b_sat:
+    push r13
+    lea rax, [rip + g_ty_width]
+    movzx ecx, byte ptr [rax + r12]
+    mov r13d, 32
+    sub r13d, ecx
+    mov edi, 0xE0C1; call x32_u16; mov edi, r13d; call x32_u8 # shl eax, shift
+    mov edi, 0x50; call x32_u8                      # push lhs_hi
+    mov edi, 0x006A; call x32_u16                    # push 0
+    cmp ebx, TOK_STAR_SAT; je 1f
+    mov edi, 0xCA89; call x32_u16                    # mov edx, ecx
+    mov edi, 0xE2C1; call x32_u16; mov edi, r13d; call x32_u8 # shl edx, shift
+    mov edi, 0xC031; call x32_u16                    # xor eax, eax
+    jmp 3f
+1:  mov edi, 0xC889; call x32_u16                    # mov eax, ecx
+    cmp r12d, TY_U8; jae 2f
+    mov edi, 0x99; call x32_u8                      # cdq
+    jmp 3f
+2:  mov edi, 0xD231; call x32_u16                    # xor edx, edx
+3:  mov esi, TY_I64
+    cmp r12d, TY_U8; jb 4f
+    mov esi, TY_U64
+4:  mov edi, ebx; call x32_emit_binop64
+    mov edi, 0xD089; call x32_u16                    # mov eax, edx
+    mov edi, 0xF8C1; cmp r12d, TY_U8; jb 5f         # sar eax, shift
+    mov edi, 0xE8C1                                 # shr eax, shift
+5:  call x32_u16; mov edi, r13d; call x32_u8
+    pop r13
     jmp .Lx32b_ret
 
 .Lx32b_addw:
