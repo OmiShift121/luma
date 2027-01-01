@@ -1,6 +1,6 @@
 # Luma 0.11.0 development benchmarks on Linux
 
-This page records the baseline. See the [follow-up measurements and fixes](verified/) for the latest results.
+This page records the baseline. See the [follow-up measurements and fixes](verified/) and the [main compiler comparison](assembly/) for later runs.
 
 On 1 January 2027, Luma's assembly compiler produced the fastest combined result in the desktop compute suite. The self-hosted compiler built the benchmark faster, but the programs it produced took longer to run. On the ARM64 device, the assembly compiler led both measurements.
 
