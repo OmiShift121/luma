@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared release passes for the x86-64 and ARM64 backends.
+import {
+    ST_MAIN_FN, ST_IR_CNT, FN_BASE, IR_BASE,
+    OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_PUSH_INT, OP_CALL,
+    OP_CLOSURE, OP_RET, OP_POP, OP_IDX_LOAD
+} from "./defs.lm";
+
+// Internal opcode for a checked constant subscript on a slice pair.
+export function OP_IDX_CONST(): i64 { return 90; }
+
+// A small scalar function may start with a run of constant assignments.
+// Only propagate a value if no later store or address use can change it.
+// Stop at the first control-flow edge to keep every use dominated.
+function foldLocals(ir: i64[], start: i64, end: i64) {
+    let first = start + 3;
+    const args = (ir[start + 2] >> 24) & 127;
+    let assigned = 0;
+    while (first + 5 < end && ir[first] == OP_PUSH_INT() && ir[first + 3] == OP_STORE()) {
+        const slot = ir[first + 4];
+        if (slot >= 30 || slot < args || (assigned & (1 << slot)) != 0) { break; }
+        assigned = assigned | (1 << slot);
+        first += 6;
+    }
+    if (assigned == 0) { return; }
+    for (let q = first; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
+        const op = ir[q];
+        if (op > OP_POP()) { return; }
+        if (op == OP_STORE() && ir[q + 1] < 30) {
+            assigned = assigned & ~(1 << ir[q + 1]);
+            if (assigned == 0) { return; }
+        }
+    }
+    for (let q = first; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
+        if (ir[q] == OP_LOAD() && ir[q + 1] < 30 && (assigned & (1 << ir[q + 1])) != 0) {
+            for (let r = start + 3; r < first; r += 6) {
+                if (ir[r + 4] == ir[q + 1]) {
+                    ir[q] = OP_PUSH_INT();
+                    ir[q + 1] = ir[r + 1];
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// The last argument is on top of the stack just before a direct call.
+// If every caller passes the same positive constant, substitute it in
+// scalar functions where the argument cannot be overwritten or aliased.
+function specializeLast(ir: i64[], start: i64, end: i64, value: i64) {
+    const arg = ((ir[start + 2] >> 24) & 127) - 1;
+    if (arg < 0) { return; }
+    for (let p = start + 3; p < end && ir[p] != OP_ENDFUNC(); p += 3) {
+        if (ir[p] > OP_POP() || (ir[p] == OP_STORE() && ir[p + 1] == arg)) { return; }
+    }
+    for (let p = start + 3; p < end && ir[p] != OP_ENDFUNC(); p += 3) {
+        if (ir[p] == OP_LOAD() && ir[p + 1] == arg) {
+            ir[p] = OP_PUSH_INT();
+            ir[p + 1] = value;
+        }
+    }
+}
+
+// After parsing, reuse the name and code-offset fields for call facts
+// and the entry IR location. An address-taken function can also be called indirectly.
+export function inlineConstants(ir: i64[]) {
+    const start = IR_BASE(ir);
+    const end = start + 3 * ir[ST_IR_CNT()];
+    const base = FN_BASE(ir);
+    for (let p = start; p < end; p += 3) {
+        if (ir[p] == OP_FUNC()) {
+            const slot = base + ir[p + 1] * 6;
+            ir[slot] = 0;
+            ir[slot + 5] = p;
+            if (p + 8 < end && ir[p + 3] == OP_PUSH_INT() && ir[p + 6] == OP_STORE()) {
+                foldLocals(ir, p, end);
+            }
+        }
+    }
+    for (let p = start; p < end; p += 3) {
+        if (ir[p] == OP_CLOSURE()) {
+            ir[base + ir[p + 1] * 6] = -1;
+            continue;
+        }
+        if (ir[p] != OP_CALL()) { continue; }
+        const slot = base + ir[p + 1] * 6;
+        const pos = ir[slot + 5];
+        if (ir[p + 2] == 0) {
+            if (pos + 8 < end && ir[pos + 2] == 0 && ir[pos + 3] == OP_PUSH_INT() &&
+                ir[pos + 6] == OP_RET() && ir[pos + 7] == 1) {
+                ir[p] = OP_PUSH_INT();
+                ir[p + 1] = ir[pos + 4];
+            }
+        } else if (ir[slot] >= 0) {
+            const value = ir[p - 2];
+            if (ir[p - 3] != OP_PUSH_INT() || value <= 0 ||
+                ir[p + 2] != ((ir[pos + 2] >> 24) & 127) ||
+                (ir[slot] != 0 && ir[slot] != value)) { ir[slot] = -1; }
+            else { ir[slot] = value; }
+        }
+    }
+
+    for (let p = start; p < end; p += 3) {
+        if (ir[p] == OP_FUNC()) {
+            const value = ir[base + ir[p + 1] * 6];
+            if (value > 0 && ir[p + 1] != ir[ST_MAIN_FN()]) { specializeLast(ir, p, end, value); }
+        }
+        // Inline return slice[constant] with the same unsigned check.
+        if (ir[p] == OP_CALL() && ir[p + 2] == 2 && ir[p - 6] == OP_LOAD() && ir[p - 3] == OP_LOAD()) {
+            const pos = ir[base + ir[p + 1] * 6 + 5];
+            if (pos + 17 < end && ir[pos + 2] == (2 << 24) + 2 &&
+                ir[pos + 3] == OP_LOAD() && ir[pos + 4] == 0 &&
+                ir[pos + 6] == OP_LOAD() && ir[pos + 7] == 1 && ir[pos + 9] == OP_PUSH_INT() &&
+                ir[pos + 10] >= 0 && ir[pos + 10] <= 127 && ir[pos + 12] == OP_IDX_LOAD() &&
+                ir[pos + 15] == OP_RET() && ir[pos + 16] == 1) {
+                ir[p] = OP_IDX_CONST();
+                ir[p + 1] = ir[pos + 10];
+                ir[p + 2] = ir[pos + 13];
+            }
+        }
+    }
+}

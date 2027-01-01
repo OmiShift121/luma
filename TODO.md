@@ -2,15 +2,15 @@
 
 Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The latest release is [Luma 0.10.12](docs/releases/v0.10.12.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
+The latest release is [Luma 0.11.0](docs/releases/v0.11.0.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
 | 0.10.10 (done) | Run the same workload in flat and nested loops without retaining temporary strings. |
 | 0.10.11 (done) | Link a package that defines `close` without overriding the system function. |
 | 0.10.12 (done) | Recover from errors in loops and return borrowed containers by value on x86-64 and ARM64. |
-| 0.11.0 | Build, profile, test and operate a Linux service with bounded memory. |
-| 0.12.0 | Build the same project for multiple systems and choose how it links native libraries. |
+| 0.11.0 (done) | Build and test Healthcheck with bounded memory in Linux watch mode. |
+| 0.12.0 | Build one project for multiple systems, choose how it links native libraries and extend self-hosted compiler coverage. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
 | 0.14.0 | Install a desktop chat client and recover a session after losing connectivity. |
 | Kernel work in parallel | Boot Linux with a tested Luma component and boot a separate Luma kernel in QEMU. |
@@ -83,8 +83,14 @@ The native `linux-kernel` target emits an x86-64 ELF object. The portable `linux
 The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some proposed workflows below still need implementation.
 
 - [x] Test [fresh Debian and Alpine images](tests/cli/libc-images/) and diagnose incompatible native dependencies. The [Linux linker tests](tests/cli/libc.py) cover standalone builds, dynamic and static linking with each libc and an explicit sysroot. [CLI tests](tests/cli/targets.py) check missing tools.
+- [x] Make the same Linux ARM64 executable run on kernels with 4, 16 and 64 KiB pages. Keep code and writable data on separate pages in both the [assembly compiler](compiler/backend/formats/elf64.s) and the [self-hosted compiler](compiler_selfhost/src/backend/formats/emitters.lm). Match each compiler's generated data addresses to its ELF layout.
+- [x] [Boot Linux ARM64 under QEMU](tests/cli/arm64_pages.py) with each page size and verify the running kernel's page size. Run the same debug and release binaries on all three kernels and check output and exit status. Cover [hello](examples/scripts/hello.lm) from both compilers and the [collections](examples/scripts/collections_and_strings.lm) and [filesystem](examples/scripts/fs_os_demo.lm) examples from the assembly compiler. All eight binaries passed on each kernel.
 - [x] [Cross-build Healthcheck](examples/healthcheck/README.md#cross-build-the-command) for seven 64-bit Linux, Windows and macOS targets. Check executable headers separately from runtime tests.
 - [x] Run the [Healthcheck CLI](examples/healthcheck/tests/integration.py) in four build modes on emulated Linux RISC-V 64. Check [watcher memory, reloads](examples/healthcheck/tests/watch.py), [blocked I/O and rollback](examples/healthcheck/tests/service.py).
+- [x] Compare the first error code and rejection in `check` and `build --release` on all 19 [diagnostic and safety fixtures](tests/cli/selfhost_diagnostics.py). Reject script imports, unguarded optional strings, ordered string comparisons and unsupported versions.
+- [x] Compare checked arithmetic, shifts, division and indexing in [debug and release](tests/cli/selfhost_runtime.py) on Linux x86-64 and emulated ARM64. Check all 17 [native examples](tests/cli/selfhost_libraries.py) on Linux x86-64.
+- [ ] Include source positions, function names, index and length in self-hosted runtime errors. Match the full diagnostics on invalid inputs and test valid synchronization programs, single-precision floats and long-lived allocations.
+- [ ] Bring [Linux ARM64 output coverage](tests/cli/selfhost_arm64_pairs.py) from 66 to all 97 programs. Complete cross-builds of Windows and smaller Linux compiler hosts from a Luma-built seed and verify them on the corresponding hosts.
 - [ ] Bring Healthcheck to Linux and Windows x86 and ARM32 and Linux RISC-V 32. Full 64-bit `i64`/`u64`, `os.nowMs()`, `os.sleepMs()`, [file operations, error propagation](tests/cli/file_results.py) and [text processing](tests/cli/portable_text.lm) work on these targets. Remaining work is verifying parsing, collections and watcher execution on all five targets. [Multi-target builds](docs/ai/parts/cli.md) can now select all 12 platforms. The default set stays at six.
 - [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. The [optional header tool](tools/bindings/) drafts Linux x86-64 declarations.
 - [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
@@ -115,6 +121,8 @@ Keep language semantics, low-level platform primitives and the build tools in th
 
 When a source change speeds up a Luma program, apply the same technique to C and Rust and tune each implementation. Retain faster alternatives in every language. For compiler changes, measure the same Luma source before and after the change.
 
+- [x] Fix the x86-64 ChaCha20-Poly1305 crash, accelerate CRC32 and same-size file writes, and reclaim temporary strings in eligible loops. See the [January Linux measurements](bench/compare/linux-2027-01-01/verified/).
+- [ ] Close the remaining gap between the two compilers’ generated programs. Profile nested loops, prime testing and radix sort on x86-64, then test the same inputs on ARM64. Keep the full output and safety checks in both modes. Repeat the 1,000-write batch on a quiet ext4 filesystem to check whether the self-hosted median stays below 4.50 ms.
 - [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. The [loop](bench/compare/loops/) and [warm file I/O](bench/compare/files/#matched-c-and-rust-builds) studies each cover two seeds and 13 builds. Extend tuned builds and fresh-input repeats to each remaining workload.
 - [x] Port the [adaptive radix sort](bench/compare/sort/) to C and Rust with the same sampling, combined histograms and fallback. Exercise outliers and different sizes alongside the 8-bit and 11-bit variants. The tuned comparisons still show a Luma deficit.
 - [ ] Track end-to-end performance alongside microbenchmarks. Extend the [log processor](bench/compare/logs/), [file I/O](bench/compare/files/) and [dynamic HTTP](bench/compare/service/) comparisons. Publish all results and a reproducible case for each gap. Profile the bottleneck, improve Luma and rerun all three languages.

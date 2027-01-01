@@ -1,0 +1,85 @@
+// The 64 KiB fixture from bench_prod_crypto_gzip_tls.py. All keys here are test data.
+import * as crypto from "crypto";
+import * as os from "os";
+import * as fs from "fs";
+import * as gzip from "gzip";
+import * as time from "time";
+
+function main() {
+    const pat = "Luma-Zero-Dependency-Pure-Assembly-Production-Benchmark-2026!! ";
+    let input = Vec<u8>.new();
+    let text = StringBuilder.new();
+    let gz = Vec<u8>.zeroed(69632);
+    let out = Vec<u8>.zeroed(69632);
+    for (let i = 0; i < 65536; i += 1) {
+        const b = pat[i % pat.len()];
+        input.push(b);
+        text.appendByte(b);
+    }
+    if (os.argc() > 1) {
+        let key32: u8[32] = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32];
+        let iv: u8[12] = [0; 12];
+        let empty = Vec<u8>.new();
+        let n = 0;
+        let start = time.nowNs();
+        for (let i = 0; i < 512; i += 1) {
+            iv[10] = (i >> 8) as u8;
+            iv[11] = (i & 255) as u8;
+            n = crypto.chacha20Poly1305Encrypt(key32, iv, empty, input, out);
+        }
+        let elapsed = time.nowNs() - start;
+        print("chacha "); println(elapsed);
+        fs.writeBytes("chacha", out, n);
+        return;
+    }
+    const data = text.toString();
+    let n = gzip.compress(input, gz);
+    let start = time.nowNs();
+    for (let i = 0; i < 128; i += 1) { n = gzip.compress(input, gz); }
+    let elapsed = time.nowNs() - start;
+    print("gz_enc "); println(elapsed);
+    fs.writeBytes("encoded.gz", gz, n);
+
+    let compressed = Vec<u8>.new();
+    for (let i = 0; i < n; i += 1) { compressed.push(gz[i]); }
+    n = gzip.decompress(compressed, out);
+    start = time.nowNs();
+    for (let i = 0; i < 128; i += 1) { n = gzip.decompress(compressed, out); }
+    elapsed = time.nowNs() - start;
+    print("gz_dec "); println(elapsed);
+    fs.writeBytes("decoded", out, n);
+
+    let sum: i64 = 0;
+    start = time.nowNs();
+    for (let i = 0; i < 4096; i += 1) { sum += gzip.crc32(input); }
+    elapsed = time.nowNs() - start;
+    print("crc32 "); print(elapsed); print(" "); println(sum);
+
+    let key16: u8[16] = [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16];
+    let iv: u8[12] = [0; 12];
+    let empty = Vec<u8>.new();
+    start = time.nowNs();
+    for (let i = 0; i < 1024; i += 1) {
+        iv[10] = (i >> 8) as u8;
+        iv[11] = (i & 255) as u8;
+        n = crypto.aes128GcmEncrypt(key16, iv, empty, input, out);
+    }
+    elapsed = time.nowNs() - start;
+    print("aes_gcm "); println(elapsed);
+    fs.writeBytes("aes_gcm", out, n);
+
+    let seed: u8[32] = [0x77,0x07,0x6d,0x0a,0x73,0x18,0xa5,0x7d,0x3c,0x16,0xc1,0x72,0x51,0xb2,0x66,0x45,
+                        0xdf,0x4c,0x2f,0x87,0xeb,0xc0,0x99,0x2a,0xb1,0x77,0xfb,0xa5,0x1d,0xb9,0x2c,0x2a];
+    let pub: u8[32] = [0; 32];
+    start = time.nowNs();
+    for (let i = 0; i < 1000; i += 1) { crypto.x25519Public(seed, pub); }
+    elapsed = time.nowNs() - start;
+    print("x25519 "); println(elapsed);
+    fs.writeBytes("x25519", pub, 32);
+
+    let digest = "";
+    start = time.nowNs();
+    for (let i = 0; i < 512; i += 1) { digest = crypto.sha384(data); }
+    elapsed = time.nowNs() - start;
+    print("sha384 "); print(elapsed); print(" "); println(digest);
+}

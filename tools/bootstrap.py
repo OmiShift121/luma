@@ -27,7 +27,7 @@ def legacy_source(src, dest):
     shutil.copytree(src, dest)
     config = dest / "host_target.lm"
     # The legacy compiler passes at most six words. Use the fixed-arena
-    # driver for stage 1 since the tiered path passes up to nine words.
+    # driver for the bridge since the tiered path passes up to nine words.
     host = config.read_text()
     helpers, marker, _ = host.partition("function hostLoadTier(")
     if not marker or "export function hostDefaultTarget(" not in helpers:
@@ -54,7 +54,7 @@ import { runDriverWithArenas } from "./entry/driver.lm";
     text, modules = re.subn(r'^import .* from "../backend/(?:arm32|arm64|riscv)/codegen.lm";\n'
                             r'|^import .* from "../backend/arm32/win_arm32.lm";\n',
                             "", before + end + fixed, flags=re.M)
-    text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem\);", "os.exit(1);", text)
+    text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem(?:, release)?\);", "os.exit(1);", text)
     if (modules, calls) != (3, 4):
         raise SystemExit("Unrecognized backend list for 0.10.12")
     # The legacy token arena also needs the 32-bit and boot-sector emitters
@@ -64,14 +64,43 @@ import { runDriverWithArenas } from "./entry/driver.lm";
     text, calls = re.subn(r"codegen(?:X32|MBR)\(ir, mem\);", "os.exit(1);", text)
     if not marker or calls != 2 or "codegenX64, codegenX32, codegenMBR" not in text:
         raise SystemExit("Unrecognized x86 backend layout for 0.10.12")
-    x86.write_text(body)
+    # The release inliner produces OP_IDX_CONST, which only directIndex
+    # can lower. Skip that producer together with its consumer.
+    x86.write_text(body.replace("inlineConstants(ir);", ""))
+    # Skip optional instruction patterns in the bridge. The ordinary lowering
+    # still checks every arithmetic operation and array access. Keep the
+    # signatures from the sources so changes to the calling convention
+    # apply to the seed as well.
+    for filename, first in (("opt_arrays.lm", "fixedIndex"), ("opt.lm", "repeatedStep")):
+        path = x86.with_name(filename)
+        body, marker, rest = path.read_text().partition(f"export function {first}(")
+        if not marker:
+            raise SystemExit(f"Unrecognized optimizer layout in {filename}")
+        patterns = marker + rest
+        for match in re.finditer(r"^export function (\w+)\([^\n]+?\)(: (?:bool|i64))? \{", patterns, re.M):
+            name, result = match.groups()
+            if name == "localImmediate":
+                body += match.group() + patterns[match.end():].split("\n}", 1)[0] + "\n}\n"
+            elif result:
+                fallback = "false" if result == ": bool" else "0"
+                body += match.group() + " return " + fallback + "; }\n"
+            elif name == "markPositiveLoop":
+                body += match.group() + "}\n"
+            else:
+                raise SystemExit(f"Unknown seed optimization {name}")
+        path.write_text(body)
+    # The first seed can also use ordinary string allocation in loops.
+    x86.with_name("text_scope.lm").write_text("""
+export function reusableText(ir: i64[], p: i64, end: i64): bool { return false; }
+export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
+""")
     formats = dest / "backend/formats/emitters.lm"
     elf, marker, _ = formats.read_text().partition("function emitELF32(")
     if not marker or "function emitELF64(" not in elf:
         raise SystemExit("Unrecognized binary format layout for 0.10.12")
     formats.write_text(elf.replace("function emitELF64(", "export function emitBinaryFormat("))
     # The compiler sources use none of these extensions. Keep their
-    # entry points so an accidental use fails explicitly in stage 1.
+    # entry points so an accidental use fails explicitly in the bridge.
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
     for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
@@ -104,8 +133,15 @@ def bootstrap(seed, output, host):
         src = work / "src"
         shutil.copytree(ROOT / "compiler_selfhost/src", src)
         config = src / "host_target.lm"
-        text = config.read_text().replace('return "linux-x86_64";', f'return "{host}";')
-        config.write_text(text.replace("return 0;", f"return {tid};"))
+        text = config.read_text()
+        # Other functions return zero on success, including the check command.
+        for name, old, value in (("hostDefaultTarget", "0", str(tid)),
+                                 ("hostTargetName", '"linux-x86_64"', f'"{host}"')):
+            pattern = rf'(export function {name}\(\): \w+\s*\{{\s*return ){re.escape(old)};'
+            text, count = re.subn(pattern, rf'\g<1>{value};', text)
+            if count != 1:
+                raise SystemExit(f"Expected one {name} definition in {config}")
+        config.write_text(text)
         first = src
         if seed_version.startswith("luma 0.10.12 (") and "native self-hosted" not in seed_version:
             if host != "linux-x86_64":
@@ -121,7 +157,11 @@ def bootstrap(seed, output, host):
             print(f"{stage} built in {(time.perf_counter() - start) * 1000:.1f} ms", flush=True)
             return binary
 
-        one = build(seed, "stage1", first, [])
+        # The compact 0.10.12 bridge has fewer optimizations. Use it to
+        # compile the full stage 1, then require the usual fixed point.
+        if first != src:
+            seed = build(seed, "bridge", first, [])
+        one = build(seed, "stage1", src, [])
         two = build(one, "stage2", src, runner)
         three = build(two, "stage3", src, runner)
         if two.read_bytes() != three.read_bytes():
@@ -130,7 +170,9 @@ def bootstrap(seed, output, host):
         if actual != f"luma {version} ({host}, native self-hosted)":
             raise SystemExit(f"Unexpected bootstrap version or host: {actual}")
         hello = work / "hello"
-        subprocess.run([*runner, three, "build", "--release", ROOT / "examples/scripts/hello.lm",
+        example = ROOT / "examples/scripts/hello.lm"
+        subprocess.run([*runner, three, "check", example], cwd=work, check=True, timeout=30)
+        subprocess.run([*runner, three, "build", "--release", example,
                         "-o", hello], cwd=work, check=True, timeout=30)
         if subprocess.check_output([*runner, hello], cwd=work, timeout=10) != b"Hello from Luma!\nAnswer = 42\n":
             raise SystemExit("Stage 3 compiled an incorrect hello program")

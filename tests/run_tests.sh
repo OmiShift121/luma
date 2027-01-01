@@ -3862,6 +3862,16 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+if timeout 45s python3 tests/fs/loop_strings.py "$LUMA" "$BOOTSTRAP"; then
+    ok "String loops bound temporary memory and retain the last live value"
+else
+    fail "String loop lifetime or memory growth"
+fi
+if python3 tests/cli/arm64_pages.py --luma "$LUMA" --selfhost "$BOOTSTRAP"; then
+    ok "Both compilers separate Linux ARM64 ELF segments for 4, 16 and 64 KiB pages"
+else
+    fail "Linux ARM64 ELF segment alignment or generated output"
+fi
 if python3 tools/bootstrap.py --seed "$LUMA" --output "$TMP/verified" &&
         python3 tools/bootstrap.py --seed "$BOOTSTRAP" --output "$TMP/rebuilt" &&
         cmp "$TMP/verified" "$TMP/rebuilt" &&
@@ -3887,11 +3897,31 @@ done
 SH_SLICE_ARGS=()
 if command -v qemu-aarch64 >/dev/null 2>&1; then
     SH_SLICE_ARGS=(--qemu qemu-aarch64)
+    if python3 -B "$ROOT/tests/cli/selfhost_arm64_pairs.py" "$TMP/rebuilt" --qemu qemu-aarch64; then
+        ok "Self-hosted Linux ARM64 programs match expected output in both profiles"
+    else
+        fail "Self-hosted Linux ARM64 program output"
+    fi
     if python3 -B "$ROOT/tests/cli/selfhost_listen.py" "$BOOTSTRAP"; then
         ok "Bootstrap ARM64 listeners bind the requested address and close failed sockets"
     else
         fail "Bootstrap ARM64 listener creation or error handling"
     fi
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_runtime.py" "$TMP/rebuilt" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
+    ok "Self-hosted runtime traps match the full compiler"
+else
+    fail "Self-hosted runtime traps"
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_diagnostics.py" "$TMP/rebuilt" --full "$LUMA"; then
+    ok "Self-hosted diagnostic and safety error codes match the full compiler"
+else
+    fail "Self-hosted diagnostic and safety errors"
+fi
+if python3 -B "$ROOT/tests/cli/selfhost_libraries.py" "$TMP/rebuilt"; then
+    ok "Self-hosted native examples, files, processes and sockets"
+else
+    fail "Self-hosted Linux libraries"
 fi
 if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
     ok "Array lengths and forwarded slice arguments agree across compilers"

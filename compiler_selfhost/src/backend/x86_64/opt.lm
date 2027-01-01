@@ -1,129 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Scalar release lowering. Keep the ordinary operand stack at every label,
 // call and fallback boundary so mixed functions use the same calling convention.
+import { checkResult, checked } from "./checked.lm";
+import { OP_IDX_CONST } from "../../common/inline.lm";
 import { hostDefaultTarget } from "../../host_target.lm";
 import {
-    isTarget64, ST_MAIN_FN, OP_STORE, OP_ADD, OP_SUB, OP_MUL, OP_MOD, OP_LABEL, OP_JMP, OP_JZ, OP_LT, OP_GT, OP_GE, OP_XOR, OP_NOT, OP_EQ, OP_NEQ, MEM_CODE,
+    isTarget64, OP_STORE, OP_ADD, OP_SUB, OP_MUL, OP_MOD, OP_LABEL, OP_JMP, OP_JZ, OP_LT, OP_GT, OP_GE, OP_XOR, OP_NOT, OP_EQ, OP_NEQ, MEM_CODE,
     ST_CODE_LEN, ST_IR_CNT, LBL_BASE, ST_USE_REG, FN_BASE, IR_BASE,
-    OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_PUSH_INT, OP_CALL, OP_CLOSURE, OP_RET, OP_POP,
+    OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_PUSH_INT, OP_CALL, OP_RET, OP_POP,
     OP_DIV, OP_LEA_SLOT, OP_MEM_WRITE, OP_IDX_LOAD, OP_IDX_STORE, OP_CAST, OP_BITNOT,
-    PAT_LBL, PAT_HELPER, HLP_TRAP, emit8, emit32, addPatch
+    PAT_LBL, PAT_HELPER, HLP_BOUNDS, emit8, emit32, addPatch
 } from "../../common/defs.lm";
-
-// Internal opcode for a checked constant subscript on a slice pair.
-export function OP_IDX_CONST(): i64 { return 90; }
-
-// A small scalar function may start with a run of constant assignments.
-// Only propagate a value if no later store or address use can change it.
-// Stop at the first control-flow edge to keep every use dominated.
-function foldLocals(ir: i64[], start: i64, end: i64) {
-    let first = start + 3;
-    const args = (ir[start + 2] >> 24) & 127;
-    let assigned = 0;
-    while (first + 5 < end && ir[first] == OP_PUSH_INT() && ir[first + 3] == OP_STORE()) {
-        const slot = ir[first + 4];
-        if (slot >= 30 || slot < args || (assigned & (1 << slot)) != 0) { break; }
-        assigned = assigned | (1 << slot);
-        first += 6;
-    }
-    if (assigned == 0) { return; }
-    for (let q = first; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
-        const op = ir[q];
-        if (op > OP_POP()) { return; }
-        if (op == OP_STORE() && ir[q + 1] < 30) {
-            assigned = assigned & ~(1 << ir[q + 1]);
-            if (assigned == 0) { return; }
-        }
-    }
-    for (let q = first; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
-        if (ir[q] == OP_LOAD() && ir[q + 1] < 30 && (assigned & (1 << ir[q + 1])) != 0) {
-            for (let r = start + 3; r < first; r += 6) {
-                if (ir[r + 4] == ir[q + 1]) {
-                    ir[q] = OP_PUSH_INT();
-                    ir[q + 1] = ir[r + 1];
-                    break;
-                }
-            }
-        }
-    }
-}
-
-// The last argument is on top of the stack just before a direct call.
-// If every caller passes the same positive constant, substitute it in
-// scalar functions where the argument cannot be overwritten or aliased.
-function specializeLast(ir: i64[], start: i64, end: i64, value: i64) {
-    const arg = ((ir[start + 2] >> 24) & 127) - 1;
-    if (arg < 0) { return; }
-    for (let p = start + 3; p < end && ir[p] != OP_ENDFUNC(); p += 3) {
-        if (ir[p] > OP_POP() || (ir[p] == OP_STORE() && ir[p + 1] == arg)) { return; }
-    }
-    for (let p = start + 3; p < end && ir[p] != OP_ENDFUNC(); p += 3) {
-        if (ir[p] == OP_LOAD() && ir[p + 1] == arg) {
-            ir[p] = OP_PUSH_INT();
-            ir[p + 1] = value;
-        }
-    }
-}
-
-// After parsing, reuse the name and code-offset fields for call facts
-// and the entry IR location. An address-taken function can also be called indirectly.
-export function inlineConstants(ir: i64[]) {
-    const start = IR_BASE(ir);
-    const end = start + 3 * ir[ST_IR_CNT()];
-    const base = FN_BASE(ir);
-    for (let p = start; p < end; p += 3) {
-        if (ir[p] == OP_FUNC()) {
-            const slot = base + ir[p + 1] * 6;
-            ir[slot] = 0;
-            ir[slot + 5] = p;
-            if (p + 8 < end && ir[p + 3] == OP_PUSH_INT() && ir[p + 6] == OP_STORE()) {
-                foldLocals(ir, p, end);
-            }
-        }
-    }
-    for (let p = start; p < end; p += 3) {
-        if (ir[p] == OP_CLOSURE()) {
-            ir[base + ir[p + 1] * 6] = -1;
-            continue;
-        }
-        if (ir[p] != OP_CALL()) { continue; }
-        const slot = base + ir[p + 1] * 6;
-        const pos = ir[slot + 5];
-        if (ir[p + 2] == 0) {
-            if (pos + 8 < end && ir[pos + 2] == 0 && ir[pos + 3] == OP_PUSH_INT() &&
-                ir[pos + 6] == OP_RET() && ir[pos + 7] == 1) {
-                ir[p] = OP_PUSH_INT();
-                ir[p + 1] = ir[pos + 4];
-            }
-        } else if (ir[slot] >= 0) {
-            const value = ir[p - 2];
-            if (ir[p - 3] != OP_PUSH_INT() || value <= 0 ||
-                ir[p + 2] != ((ir[pos + 2] >> 24) & 127) ||
-                (ir[slot] != 0 && ir[slot] != value)) { ir[slot] = -1; }
-            else { ir[slot] = value; }
-        }
-    }
-
-    for (let p = start; p < end; p += 3) {
-        if (ir[p] == OP_FUNC()) {
-            const value = ir[base + ir[p + 1] * 6];
-            if (value > 0 && ir[p + 1] != ir[ST_MAIN_FN()]) { specializeLast(ir, p, end, value); }
-        }
-        // Inline return slice[constant] with the same unsigned check.
-        if (ir[p] == OP_CALL() && ir[p + 2] == 2 && ir[p - 6] == OP_LOAD() && ir[p - 3] == OP_LOAD()) {
-            const pos = ir[base + ir[p + 1] * 6 + 5];
-            if (pos + 17 < end && ir[pos + 2] == (2 << 24) + 2 &&
-                ir[pos + 3] == OP_LOAD() && ir[pos + 4] == 0 &&
-                ir[pos + 6] == OP_LOAD() && ir[pos + 7] == 1 && ir[pos + 9] == OP_PUSH_INT() &&
-                ir[pos + 10] >= 0 && ir[pos + 10] <= 127 && ir[pos + 12] == OP_IDX_LOAD() &&
-                ir[pos + 15] == OP_RET() && ir[pos + 16] == 1) {
-                ir[p] = OP_IDX_CONST();
-                ir[p + 1] = ir[pos + 10];
-                ir[p + 2] = ir[pos + 13];
-            }
-        }
-    }
-}
 
 // The internal stack calling convention leaves R8..R15 free between
 // calls. A leaf can keep its first eight slots there. Also allow calls
@@ -137,7 +24,14 @@ export function registerCount(ir: i64[], p: i64, end: i64): i64 {
         const op = ir[j];
         if (op == OP_ENDFUNC()) { return count; }
         if (op == OP_CALL()) { tail = true; }
-        if (tail && (op == OP_JMP() || op == OP_JZ() || op == OP_LABEL())) { return 0; }
+        if (tail && op == OP_LABEL()) {
+            // Branches can skip a spill if they join only at a void return
+            // and no later instruction reads locals from the frame.
+            while (j < end && ir[j] == OP_LABEL()) { j += 3; }
+            if (j + 3 < end && ir[j] == OP_RET() && ir[j + 1] == 0 && ir[j + 3] == OP_ENDFUNC()) { return count; }
+            return 0;
+        }
+        if (tail && (op == OP_JMP() || op == OP_JZ())) { return 0; }
         if (op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST() ||
             op == OP_CAST() || op == OP_BITNOT()) { continue; }
         if (op > OP_POP() || op == OP_FUNC()) { return 0; }
@@ -184,6 +78,7 @@ export function recursiveRegisters(ir: i64[], start: i64, end: i64): i64 {
             q -= 3;
             const offset = ir[q] == OP_ADD();
             if (offset) {
+                if (checked(ir[q + 2]) && ir[q + 2] != 64 && ir[q + 2] != -64) { return -1; }
                 if (q < start + 9 || ir[q - 3] != OP_PUSH_INT() || ir[q - 2] < -128 || ir[q - 2] > 127) { return -1; }
                 q -= 6;
             }
@@ -242,6 +137,7 @@ export function recursiveCall(ir: i64[], mem: u8[], first: i64, changes: i64) {
         }
         if (ir[q + 3] == OP_PUSH_INT()) {
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC0 | arg); emit8(ir, mem, ir[q + 4]);
+            checkResult(ir, mem, ir[q + 8]);
             q += 6;
         }
         arg += 1;
@@ -331,18 +227,21 @@ export function jumpFalse(ir: i64[], mem: u8[], cond: i64, label: i64) {
 
 // Use the shared ARM64 pattern guard. The argument is the sole stack
 // parameter. Negative inputs and 0/1 hit the original base case.
-export function emitRecurrence(ir: i64[], mem: u8[]) {
+export function emitRecurrence(ir: i64[], mem: u8[], bits: i64) {
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, 1);
     emit8(ir, mem, 0x7F); emit8(ir, mem, 1); emit8(ir, mem, 0xC3);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1); // rcx = n
-    emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);                       // rax = 0
-    emit8(ir, mem, 0xBA); emit32(ir, mem, 1);                       // rdx = 1
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC9);
+    emit8(ir, mem, 0xBA); emit32(ir, mem, 1); // F(1)
+    emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); // F(0)
     const loop = ir[ST_CODE_LEN()];
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xD0);
+    checkResult(ir, mem, bits);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x92);                      // xchg rax,rdx
     emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC9);
     emit8(ir, mem, 0x75); emit8(ir, mem, loop - ir[ST_CODE_LEN()] - 1);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x92);
     emit8(ir, mem, 0xC3);
 }
 
@@ -352,7 +251,7 @@ export function repeatedStep(ir: i64[], p: i64, end: i64): bool {
     if (p + 32 >= end || ir[p + 12] != OP_JMP() || ir[p + 15] != OP_LABEL() ||
         ir[p + 30] != OP_LABEL() || ir[p + 31] != ir[p + 13]) { return false; }
     for (let k = 0; k < 12; k += 3) {
-        if (ir[p + k] != ir[p + k + 18] || ir[p + k + 1] != ir[p + k + 19]) { return false; }
+        if (ir[p + k] != ir[p + k + 18] || ir[p + k + 1] != ir[p + k + 19] || ir[p + k + 2] != ir[p + k + 20]) { return false; }
     }
     return true;
 }
@@ -397,7 +296,7 @@ function registerIndex(ir: i64[], mem: u8[], p: i64, storeOffset: i64) {
     if (!alreadyChecked(ir, p)) {
         emit8(ir, mem, 0x4D); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC0 | (length << 3) | index);
         emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae trap
-        addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+        addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
         emit32(ir, mem, 0);
     }
     let scale = 0;
@@ -435,6 +334,8 @@ function offsetIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         q += 6;
     }
     if (q + 11 >= end) { return 0; }
+    // Only signed addition can use the negated displacement for subtraction.
+    if (checked(ir[q + 8]) && ir[q + 8] != 64) { return 0; }
     let delta = ir[q + 4];
     if (ir[q + 6] == OP_SUB() && ir[q + 3] == OP_PUSH_INT() && delta > 0 && delta <= 128) {
         delta = -delta;
@@ -456,10 +357,11 @@ function offsetIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     } else if (delta != 0) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC1); emit8(ir, mem, delta);
     }
+    if (ir[q + 3] == OP_LOAD() || delta != 0) { checkResult(ir, mem, ir[q + 8]); }
     loadLocal(ir, mem, ir[p + 4], 2);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     loadLocal(ir, mem, ir[p + 1], 2);
     if (store) {
@@ -492,11 +394,11 @@ function storeRun(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     loadLocal(ir, mem, ir[p + 7], 1);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEA); emit8(ir, mem, n);
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82); // jb trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x87); // ja trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     loadLocal(ir, mem, ir[p + 1], 0);
     emit32(ir, mem, 0xC8148D48); // lea rdx,[rax+rcx*8]
@@ -522,14 +424,16 @@ export function directIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         if (p + 29 < end && ir[p + 9] == OP_LOAD() && ir[p + 10] < count &&
             ir[p + 12] == OP_LOAD() && ir[p + 13] < count && ir[p + 15] == OP_SUB() &&
             ir[p + 18] == OP_PUSH_INT() && ir[p + 19] == 2 && ir[p + 21] == OP_DIV() &&
-            ir[p + 22] == 0 && ir[p + 24] == OP_ADD() && ir[p + 27] == OP_IDX_LOAD() && ir[p + 28] == 0) {
+            ir[p + 22] == 0 && ir[p + 17] == 64 && ir[p + 26] == 64 && ir[p + 24] == OP_ADD() && ir[p + 27] == OP_IDX_LOAD() && ir[p + 28] == 0) {
             loadLocal(ir, mem, ir[p + 10], 0);
             emit8(ir, mem, 0x4C); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC0 | (ir[p + 13] << 3));
+            checkResult(ir, mem, 64);
             dividePow2(ir, mem, OP_DIV(), 2);
             emit8(ir, mem, 0x4C); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC0 | (index << 3));
+            checkResult(ir, mem, 64);
             emit8(ir, mem, 0x4C); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC0 | (ir[p + 4] << 3));
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83);
-            addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
             emit32(ir, mem, 0);
             const base = ir[p + 1];
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x8B);
@@ -561,7 +465,7 @@ export function directIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     if (next == OP_PUSH_INT() && index == 0 && p + 17 < end && ir[p + 12] == OP_ADD() && ir[p + 15] != OP_IDX_LOAD()) {
         return offsetIndex(ir, mem, p, end);
     }
-    if (next == OP_LOAD() && p + 17 < end && (ir[p + 12] == OP_ADD() || ir[p + 12] == OP_SUB())) {
+    if (next == OP_LOAD() && ir[p + 9] != OP_IDX_LOAD() && p + 17 < end && (ir[p + 12] == OP_ADD() || ir[p + 12] == OP_SUB())) {
         if (ir[p + 9] == OP_PUSH_INT() && ir[p + 10] == 0 && ir[p + 15] == OP_LOAD()) {
             const run = storeRun(ir, mem, p, end);
             if (run != 0) { return run; }
@@ -590,7 +494,7 @@ export function directIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xFA); emit8(ir, mem, index);
     }
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x86); // jbe trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     if (width != 0) { emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); }
     else { emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); }
@@ -688,7 +592,8 @@ function halfScale(ir: i64[], p: i64, end: i64): i64 {
 // SAR leaves the original low bit in CF, including for negative inputs.
 export function selectHalf(ir: i64[], mem: u8[], p: i64, end: i64): bool {
     const scale = halfScale(ir, p, end);
-    if (scale == 0) { return false; }
+    // A branchless LEA cannot report overflow on just the odd path.
+    if (scale == 0 || checked(ir[p + 41]) || checked(ir[p + 47])) { return false; }
     const disp = ir[p + 43];
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x4C);
     emit8(ir, mem, scale); emit8(ir, mem, disp); // lea rcx,[rax+rax*scale+disp]
@@ -716,7 +621,7 @@ export function countedHalves(ir: i64[], mem: u8[], start: i64, end: i64): bool 
         ir[p + 76] != 0 || ir[p + 78] != OP_NOT() ||
         ir[p + 81] != OP_JZ() || ir[p + 82] != ir[start + 4]) { return false; }
     const scale = halfScale(ir, p, end);
-    if (scale == 0) { return false; }
+    if (scale == 0 || ir[p + 41] != 64 || ir[p + 47] != 64 || ir[p + 62] != 64) { return false; }
     const slot = ir[p - 2];
     const counter = ir[p + 55];
     loadLocal(ir, mem, slot, 0);
@@ -724,9 +629,15 @@ export function countedHalves(ir: i64[], mem: u8[], start: i64, end: i64): bool 
     emit8(ir, mem, 0xEB);
     const entry = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
     const odd = ir[ST_CODE_LEN()];
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x44);
-    emit8(ir, mem, scale); emit8(ir, mem, ir[p + 43]); // lea rax,[rax+rax*scale+disp]
+    // Check each operation on the taken path. The affine result alone
+    // cannot tell us whether the multiply overflowed before the add.
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x6B); emit8(ir, mem, 0xC0);
+    emit8(ir, mem, (1 << (scale >> 6)) + 1);
+    checkResult(ir, mem, 64);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC0); emit8(ir, mem, ir[p + 43]);
+    checkResult(ir, mem, 64);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC2); // inc rdx
+    checkResult(ir, mem, 64);
     mem[MEM_CODE() + entry] = (ir[ST_CODE_LEN()] - entry - 1) as u8;
     emit32(ir, mem, 0x01F88348); // cmp rax,1
     emit8(ir, mem, 0x7E);
@@ -734,6 +645,7 @@ export function countedHalves(ir: i64[], mem: u8[], start: i64, end: i64): bool 
     emit32(ir, mem, 0xC8BC0F48); // bsf rcx,rax
     emit8(ir, mem, 0x48); emit8(ir, mem, 0xD3); emit8(ir, mem, 0xE8); // shr rax,cl
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xCA); // add rdx,rcx
+    checkResult(ir, mem, 64);
     emit32(ir, mem, 0x01F88348);
     emit8(ir, mem, 0x7F); emit8(ir, mem, odd - ir[ST_CODE_LEN()] - 1);
     mem[MEM_CODE() + exit] = (ir[ST_CODE_LEN()] - exit - 1) as u8;
@@ -746,7 +658,7 @@ export function countedHalves(ir: i64[], mem: u8[], start: i64, end: i64): bool 
 // Mark positive uses in a single-entry while (x > 0) loop. Require a
 // straight-line prefix and suffix, with only forward conditionals in the
 // body. Stop at the first assignment, even on a conditional path.
-// The second operand of DIV/MOD is unused by the frontend.
+// Only a positive constant divisor may replace the result width with a sign fact.
 export function markPositiveLoop(ir: i64[], start: i64, end: i64) {
     let p = start + 3;
     while (p < end && ir[p] != OP_ENDFUNC() && ir[p] != OP_JMP() && ir[p] != OP_JZ()) { p += 3; }
@@ -775,7 +687,7 @@ export function markPositiveLoop(ir: i64[], start: i64, end: i64) {
     for (let q = top + 3; q < p; q += 3) {
         if (ir[q] == OP_STORE() && ir[q + 1] == slot) { return; }
         if (q + 8 < p && ir[q] == OP_LOAD() && ir[q + 1] == slot && ir[q + 3] == OP_PUSH_INT() &&
-            (ir[q + 6] == OP_MOD() || ir[q + 6] == OP_DIV())) { ir[q + 8] = 1; }
+            ir[q + 4] > 0 && (ir[q + 6] == OP_MOD() || ir[q + 6] == OP_DIV())) { ir[q + 8] = 1; }
     }
 }
 
@@ -938,7 +850,7 @@ export function byteCopy(ir: i64[], mem: u8[], p: i64, end: i64): bool {
 
 function trapCarry(ir: i64[], mem: u8[]) {
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82);
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
 }
 

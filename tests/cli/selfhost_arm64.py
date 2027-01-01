@@ -23,7 +23,115 @@ EXPECTED = b"2147483647\n-65537\n10000000000\n1099511627776\ntrue\ntrue\ntrue\n"
 TESTS = Path(__file__).resolve().parents[1]
 
 
+def check_indexing(compiler, work):
+    # Exercise a call below a live value, constant slice accessors, and
+    # both sides of the 12-bit scaled load/store immediate limit.
+    source = work / "index.lm"
+    binary = work / "index"
+    prefix = """function second(a: i64[]): i64 { return a[1]; }
+function byteAt(a: u8[]): u8 { return a[1]; }
+function index(): i64 { return 3; }
+function write(a: i64[], n: i64, v: i64) { a[n] = v; }
+function read(a: i64[], n: i64): i64 { return a[n]; }
+function combine(a: i64[], b: u8[]): i64 { return second(a) + byteAt(b); }
+function main() {
+    let a: i64[4097] = [0; 4097];
+    let b: u8[2] = [0; 2];
+    a[1] = 41;
+    b[1] = 255;
+    a[index()] = 1 + second(a);
+    a[4095] = read(a, 3);
+    a[4096] = a[4095] + second(a);
+    println(combine(a, b));
+    println(a[4095]);
+    println(a[4096]);
+"""
+    for extra in ("", "let tiny: i64[1] = [0; 1]; println(combine(tiny, b));",
+                  "let tiny: u8[1] = [0; 1]; println(combine(a, tiny));",
+                  "write(a, -1, 17);", "println(read(a, 4097));"):
+        source.write_text(prefix + extra + "}\n")
+        for flags in ([], ["--release"]):
+            subprocess.run([compiler, "build", *flags, "--target", "linux-arm64", source, "-o", binary],
+                           check=True, timeout=15, stdout=subprocess.DEVNULL)
+            result = subprocess.run(["qemu-aarch64", binary], capture_output=True, timeout=10)
+            assert result.returncode == (101 if extra else 0), (extra, flags, result)
+            assert result.stdout.splitlines()[:3] == [b"296", b"42", b"83"], (extra, flags, result)
+
+
+def check_arithmetic(compiler, work):
+    source = work / "checked.lm"
+    binary = work / "checked"
+    helpers = """function fib(n: i64): i64 {
+    if (n <= 1) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+function unsignedFib(n: u64): u64 {
+    if (n <= 1) { return n; }
+    return unsignedFib(n - 1) + unsignedFib(n - 2);
+}
+function product(a: i64, b: i64, c: i64): i64 { return a * b + c; }
+function add(a: i64, b: i64, c: i64): i64 { return a *% b + c; }
+function byteShift(x: u8, k: i64): u8 { return x ^ (x >> k); }
+function append(mut bytes: Vec<u8>) {
+    bytes[0] = 42;
+    bytes.push(255);
+}
+"""
+    success = """
+    let words = [0; 2];
+    unsafe {
+        assert(addrOf(words[2]) - addrOf(words) == 16);
+        memWrite16(addrOf(words[0]), 65535);
+        memWrite32(addrOf(words[1]), 4294967295);
+        assert(memRead16(addrOf(words[0])) == 65535);
+        assert(memRead32(addrOf(words[1])) == 4294967295);
+    }
+    let bytes = Vec<u8>.zeroed(514);
+    append(bytes);
+    assert(bytes[0] == 42 && bytes[514] == 255);
+    assert(byteShift(255, 7) == 254);
+    assert(i64.MIN % -1 == 0);
+    assert(u64.MAX / 3 == 6148914691236517205);
+    assert(fib(92) == 7540113804746346429);
+"""
+    overflow = b"integer overflow"
+    shift = b"shift amount out of range"
+    for flags in ([], ["--release"]):
+        def run(src):
+            subprocess.run([compiler, "build", *flags, "--target", "linux-arm64", src, "-o", binary],
+                           check=True, timeout=15, stdout=subprocess.DEVNULL)
+            return subprocess.run(["qemu-aarch64", binary], capture_output=True, timeout=10)
+
+        for case in ("int_types", "unsigned_math", "u64_u8_ops", "rand_reduction", "ascii_case",
+                     "vec_sum", "vec_append"):
+            src = TESTS / "run" / (case + ".lm")
+            result = run(src)
+            assert result.returncode == 0 and result.stdout == src.with_suffix(".out").read_bytes(), (src, flags, result)
+
+        # Both stages of a multiply-add can trap even if one stage wraps.
+        for body, error in (
+            (success, b""),
+            ("println(product(4611686018427387904, 2, -1));", overflow),
+            ("println(add(i64.MAX, 1, 1));", overflow),
+            ("println(fib(93));", overflow),
+            ("println(unsignedFib(u64.MAX));", overflow),
+            ("let x: i8 = -128; println(-x);", overflow),
+            ("let x: i16 = -32768; println(x / -1);", overflow),
+            ("let x: u32 = 65536; x *= x;", overflow),
+            ("let x: u64 = u64.MAX; x *= 2;", overflow),
+            ("println(byteShift(1, 8));", shift),
+            ("println(byteShift(1, -1));", shift),
+            ("let xs = [0; 2]; unsafe { println(addrOf(xs[3])); }", b"index out of bounds"),
+        ):
+            source.write_text(helpers + "function main() {" + body + "}\n")
+            result = run(source)
+            assert result.returncode == (101 if error else 0) and error in result.stderr, (body, flags, result)
+
+
 def check(dist, work):
+    if shutil.which("qemu-aarch64"):
+        check_indexing(dist / "luma-linux-x86_64", work)
+        check_arithmetic(dist / "luma-linux-x86_64", work)
     source = work / "wide.lm"
     source.write_text(PROGRAM)
     hosts = (("x86_64", None), ("arm64", "qemu-aarch64"), ("riscv64", "qemu-riscv64"),

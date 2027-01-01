@@ -63,6 +63,9 @@ def compare(compilers, work, rounds, include_sort=False):
         tasks.append("sort")
     for label in compilers:
         print(label, *(f"{task} {statistics.median(samples[label, task]):.2f}" for task in tasks))
+    print("Minimum milliseconds")
+    for label in compilers:
+        print(label, *(f"{task} {min(samples[label, task]):.2f}" for task in tasks))
 
 
 if __name__ == "__main__":

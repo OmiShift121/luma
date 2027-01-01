@@ -1,0 +1,27 @@
+qc-x86.log
+Compiler size: 2030704 bytes
+Average compile time (fib.lm -> native ELF64): ~743 microseconds (~0.74 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2918 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+qc-arm.log
+Compiler size: 2858912 bytes
+Average compile time (fib.lm -> native ELF64): ~539 microseconds (~0.54 ms)
+Output ELF64 size (hello.lm): 419 bytes
+Output ELF64 size (fib.lm):   1244 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+rebuild-x86.log
+full 700014 byte compiler, 2718 byte math program, 3663 byte sort program
+self 884750 byte compiler, 2638 byte math program, 5601 byte sort program
+Median milliseconds over 30 interleaved runs after two warmups
+full check 39.05 build 49.69 math 41.50 sort 18.47
+self check 34.53 build 46.36 math 40.44 sort 18.14
+
+arm-fixed.log
+full 795526 byte compiler, 4261 byte math program, 5209 byte sort program
+self 865540 byte compiler, 3315 byte math program, 6317 byte sort program
+Median milliseconds over 30 interleaved runs after two warmups
+full check 73.33 build 80.45 math 85.94 sort 48.55
+self check 79.44 build 89.09 math 194.52 sort 55.22

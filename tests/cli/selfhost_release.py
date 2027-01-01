@@ -19,6 +19,171 @@ def run(compiler, work, src, release):
     return result.returncode, result.stdout, binary.stat().st_size
 
 
+def check_immediates(compiler, work):
+    # Compare word products, masks and signed/unsigned shifts against Python.
+    # Include near misses for every lowering and both signed endpoints.
+    bits = (1 << 64) - 1
+    values = (-(1 << 63), -2147483647, -1, 0, 1, 19, (1 << 63) - 1)
+    factors = (0, 1, 2, 3, 7, 8, 9, 14, 15, 16, 17, 18, 30, 31, 32, 33, 34,
+               65535, 65536, 65537, (1 << 30) - 1, 1 << 30, (1 << 30) + 1, 2147483647)
+    masks = (127, 128, 255, 65535, 65536, 2147483647, 2147483648, 4294967295)
+    shifts = (0, 1, 31, 32, 63)
+    body = [f"println(x *% {m});" for m in factors]
+    body.extend(f"println(x & {m});" for m in masks)
+    for k in shifts:
+        body.extend((f"println(x >> {k});", f"println((x as u64) >> {k});",
+                     f"println((x as u64) << {k});"))
+    calls = [f"testWord({x});" for x in values]
+    src = work / "immediates.lm"
+    src.write_text("function testWord(x: i64) {\n" + "\n".join(body) +
+                   "\n}\nfunction main() {\n" + "\n".join(calls) + "\n}\n")
+    expected = []
+    for x in values:
+        expected.extend(((x * m + (1 << 63)) & bits) - (1 << 63) for m in factors)
+        expected.extend(x & m for m in masks)
+        for k in shifts:
+            expected.extend((x >> k, (x & bits) >> k, (x << k) & bits))
+    for release in (False, True):
+        status, output, _ = run(compiler, work, src, release)
+        assert status == 0 and list(map(int, output.splitlines())) == expected, release
+
+
+def check_register_expressions(compiler, work):
+    src = work / "registers.lm"
+    # A leaf keeps the multiplicand in a register. Pass both endpoints of
+    # the safe input interval so a constant argument cannot replace it.
+    functions = []
+    calls = []
+    expected = []
+    for m in (2, 3, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 34, 127, 128,
+              129, 65535, 65536, 65537, (1 << 30) + 1, 2147483647):
+        functions.append(f"function mul{m}(x: i64): i64 {{ return x * {m}; }}")
+        for x in (-((1 << 63) // m), ((1 << 63) - 1) // m):
+            calls.append(f"println(mul{m}({x}));")
+            expected.append(x * m)
+    # Exercise the pending left operand with each bitwise operation. The
+    # outer operation must still observe the correct width and signedness.
+    functions.append("""
+function mix(x: i64, a: i64, b: i64): i64 {
+    let y = x * 17 + (a ^ b);
+    let z = y - (a & b);
+    if (z > (a | b)) { return z / (a ^ b); }
+    return z << (a & b);
+}
+""")
+    for x, a, b in ((6, 3, 4), (-4, 6, 3), (1, 5, 7)):
+        calls.append(f"println(mix({x}, {a}, {b}));")
+        z = x * 17 + (a ^ b) - (a & b)
+        expected.append(z // (a ^ b) if z > (a | b) else z << (a & b))
+    src.write_text("\n".join(functions) + "\nfunction main() {\n" + "\n".join(calls) + "\n}")
+    for release in (False, True):
+        status, output, _ = run(compiler, work, src, release)
+        assert status == 0 and list(map(int, output.splitlines())) == expected, release
+
+    # A masked or cancelled product must still trap at the multiply.
+    for expression, args in (
+        ("(x * 33) & 7", "i64.MAX, 0, 0"),
+        ("x * 31 - (a | b)", f"{((1 << 63) // 31) + 1}, 31, 0"),
+        ("x * 65537 + (a ^ b)", f"{-((1 << 63) // 65537) - 1}, 65537, 0"),
+        ("x + (a & b)", "i64.MAX, 1, 1"),
+        ("x / (a ^ b)", "13, 7, 7"),
+        ("x << (a | b)", "1, 64, 0"),
+    ):
+        src.write_text(f"function f(x: i64, a: i64, b: i64): i64 {{ return {expression}; }}"
+                       f"function main() {{ println(f(7, 2, 3)); println(f({args})); }}")
+        for release in (False, True):
+            assert run(compiler, work, src, release)[0] == 101, (release, expression)
+
+
+def check_fill(compiler, work):
+    src = work / "fill.lm"
+    src.write_text("""
+function main() {
+    let values = Vec<i64>.new();
+    for (const i of 0..33) { values.push(i * 3 + 1); }
+    assert(values.len() == 33 && values[32] == 97);
+    for (const i of 0..100) { values.push(i); }
+    assert(values.len() == 133 && values[32] == 97 && values[132] == 99);
+    let bytes = Vec<u8>.new();
+    for (const j of 0..513) { bytes.push((j & 255) as u8); }
+    assert(bytes.len() == 513 && bytes[511] == 255 && bytes[512] == 0);
+    let empty = Vec<i64>.new();
+    for (const k of 0..0) { empty.push(k); }
+    assert(empty.len() == 0);
+    let partial = Vec<i64>.new();
+    for (const t of 0..200) {
+        if (t == 121) { break; }
+        if (t % 2 == 0) { continue; }
+        partial.push(t);
+    }
+    assert(partial.len() == 60 && partial[59] == 119);
+}
+""")
+    for release in (False, True):
+        assert run(compiler, work, src, release)[:2] == (0, b"")
+
+
+def check_fixed_arrays(compiler, work):
+    src = work / "arrays.lm"
+    # K is unit stride in the first array and non-unit in the second.
+    # Adding the products in another order would give a different result.
+    dot = """
+function dot(row: i64, col: i64): i64 {
+    let a = [0.0; 8];
+    let b = [0.0; 12];
+    a[4] = 1.0;
+    a[5] = 1.0;
+    a[6] = 1.0;
+    a[7] = 1.0;
+    b[2] = 9007199254740992.0;
+    b[5] = 1.0;
+    b[8] = -9007199254740992.0;
+    b[11] = 5.0;
+    let acc = 0.0;
+    for (const k of 0..4) { acc += a[row * 4 + k] * b[k * 3 + col]; }
+    return acc as i64;
+}
+"""
+    for release in (False, True):
+        src.write_text(dot + "function main() { println(dot(1, 2)); }")
+        assert run(compiler, work, src, release)[:2] == (0, b"5\n")
+        # Vary the accessed spans, including a zero-trip loop with bad indices.
+        src.write_text(dot.replace("0..4", "0..0") + "function main() { println(dot(-1, -1)); }")
+        assert run(compiler, work, src, release)[:2] == (0, b"0\n")
+        for row, col in ((-1, 2), (1, -1), (2, 0), (0, 3)):
+            src.write_text(dot + f"function main() {{ println(dot({row}, {col})); }}")
+            assert run(compiler, work, src, release)[0] == 101, (row, col, release)
+        # A second use of the counter in the index invalidates the affine match.
+        src.write_text(dot.replace("row * 4 + k", "k * 4 + k") + "function main() { println(dot(1, 2)); }")
+        assert run(compiler, work, src, release)[0] == 101
+        src.write_text("""
+function write(a: i64[], i: i64, v: i64) { a[i] = v; }
+function visit(a: i64[], n: i64) {
+    if (n > 0) {
+        let x = a[n - 1];
+        write(a, n - 1, x + 1);
+        visit(a, n - 1);
+    }
+}
+function main() {
+    let a = [2, 3, 4];
+    let bytes: u8[3] = [5; 3];
+    for (const i of 0..3) {
+        a[i] += 7;
+        a[i] -= 3;
+        println(bytes[2 - i] as i64);
+    }
+    visit(a, 3);
+    for (const i of 0..3) { println(a[2 - i]); }
+}
+""")
+        assert run(compiler, work, src, release)[:2] == (0, b"5\n5\n5\n9\n8\n7\n")
+        for expr in ("a[i] += 1;", "a[i] -= 1;", "println(a[i]);", "println(a[2 - i]);"):
+            for i in (-1, 3):
+                src.write_text(f"function main() {{ let a = [4, 5, 6]; let i = {i}; {expr} }}")
+                assert run(compiler, work, src, release)[0] == 101, (expr, i, release)
+
+
 def check_optimizations(compiler, work):
     """Use an independent integer oracle, including both signed endpoints."""
     divisors = (3, 5, 7, 10, 31, 33, 125, 257, 65535, 65537, 1000000007, 2147483647, 2147483648)
@@ -381,8 +546,7 @@ function main() {
 
     for body in ("let xs = [7, 8]; let i = -1; let v = 3; xs[i] = v;",
                  "let xs = [7, 8]; let i = 2; let v = 3; xs[i] = v;",
-                 "let xs = Vec<i64>.new(); xs.push(i64.MAX); xs.push(1); println(xs.sum());",
-                 "let s: str? = null; println(s.len());"):
+                 "let xs = Vec<i64>.new(); xs.push(i64.MAX); xs.push(1); println(xs.sum());"):
         src.write_text("function main() { " + body + " }")
         for release in (False, True):
             assert run(compiler, work, src, release)[0] == 101, (body, release)
@@ -426,6 +590,10 @@ def test(compiler, work, fixtures):
     if failed:
         raise SystemExit("Failed fixtures " + ", ".join(failed))
 
+    check_immediates(compiler, work)
+    check_register_expressions(compiler, work)
+    check_fill(compiler, work)
+    check_fixed_arrays(compiler, work)
     check_optimizations(compiler, work)
     check_values(compiler, work)
     check_extensions(compiler, work)

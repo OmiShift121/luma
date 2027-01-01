@@ -7,9 +7,9 @@ import {
     ST_HYB_CNT, ST_HYB_SAVE, ST_USE_REG,
     IR_BASE, VS_BASE, HS_BASE,
     PAT_LBL, PAT_RO, PAT_HELPER, PAT_BSS,
-    HLP_PSTR, HLP_PNL, HLP_TRAP, HLP_EXIT, HLP_ALLOC,
+    HLP_PSTR, HLP_PNL, HLP_TRAP, HLP_EXIT, HLP_ALLOC, HLP_OVERFLOW,
     HLP_READFILE, HLP_VEC_NEW, HLP_VEC_GROW, HLP_VEC_FREE, HLP_MEMZERO, HLP_OS_EXEC, HLP_VEC_Z,
-    OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_LABEL,
+    OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_LABEL, OP_LEA_SLOT,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
@@ -209,6 +209,18 @@ export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
                     candScore[nCand] = sc;
                     nCand = nCand + 1;
                 }
+            }
+        }
+    }
+    // A local whose address escapes must stay in the frame. An unsafe
+    // write through that address must be visible to subsequent loads.
+    for (let j = startIdx; j < n; j += 1) {
+        const p = IR_BASE(ir) + j * 3;
+        if (ir[p] == OP_FUNC() || ir[p] == OP_ENDFUNC()) { break; }
+        if (ir[p] == OP_LEA_SLOT()) {
+            for (let k = 0; k < nCand; k += 1) {
+                const field = candSlot[k] - ir[p + 1];
+                if (field == 0 || (ir[p + 2] == 3 && field > 0 && field < 3)) { candScore[k] = 0; }
             }
         }
     }
@@ -636,11 +648,14 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         oPatchB19(mem, vfOcc3, vfUnmap);
         oPatchB19(mem, vfNoC0, vfUnmap);
         oPatchB19(mem, vfOcc0, vfUnmap);
-        // Align bytes up to 16384 for munmap
-        oMovImm(ir, mem, 9, 16383);
-        emit32(ir, mem, 0x8B090021);                                          // add x1, x1, x9
-        emit32(ir, mem, 0xD34EFC21);                                          // lsr x1, x1, #14
-        emit32(ir, mem, 0xD372C421);                                          // lsl x1, x1, #14
+        // Linux rounds the requested length to the kernel page size.
+        // Rounding a 4 KiB mapping to 16 KiB can unmap a neighboring slab.
+        if (tgt == TGT_MACOS_A64()) {
+            oMovImm(ir, mem, 9, 16383);
+            emit32(ir, mem, 0x8B090021); // add x1, x1, x9
+            emit32(ir, mem, 0xD34EFC21); // lsr x1, x1, #14
+            emit32(ir, mem, 0xD372C421); // lsl x1, x1, #14
+        }
         if (tgt == TGT_MACOS_A64()) { oMacSvc(ir, mem, 73); }
         else { oMovImm(ir, mem, 8, 215); emit32(ir, mem, 0xD4000001); }
         oPatchB19(mem, vfNull, ir[ST_CODE_LEN()]);
@@ -686,10 +701,12 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xF9000BF3);                                          // str x19, [sp, #16]
         emit32(ir, mem, 0xAA0003F3);                                          // mov x19, x0 (count)
         emit32(ir, mem, 0x9AC12001);                                          // lsl x1, x0, x1 (bytes)
-        oMovImm(ir, mem, 9, 16383);
-        emit32(ir, mem, 0x8B090021);                                          // add x1, x1, x9
-        emit32(ir, mem, 0xD34EFC21);                                          // lsr x1, x1, #14
-        emit32(ir, mem, 0xD372C421);                                          // lsl x1, x1, #14
+        if (tgt == TGT_MACOS_A64()) {
+            oMovImm(ir, mem, 9, 16383);
+            emit32(ir, mem, 0x8B090021); // add x1, x1, x9
+            emit32(ir, mem, 0xD34EFC21); // lsr x1, x1, #14
+            emit32(ir, mem, 0xD372C421); // lsl x1, x1, #14
+        }
         emit32(ir, mem, 0xD2800000);                                          // x0 = NULL
         emit32(ir, mem, 0xD2800062);                                          // x2 = PROT_RW (3)
         if (tgt == TGT_MACOS_A64()) { oMovImm(ir, mem, 3, 0x1002); } else { oMovImm(ir, mem, 3, 0x22); }
@@ -789,6 +806,38 @@ export function a64EmitExtHelpers(ir: i64[], mem: u8[], tgt: i64) {
 
 // --- Extension IR Opcodes (MEMZERO, READFILE, PANIC, TRY_UNWRAP, VEC_*, F64_*) ---
 
+// HLP_VEC_GROW copies words. Packed byte buffers grow through the byte
+// allocator and copy only the live bytes, even after Vec.zeroed(n).
+function growArmBytes(ir: i64[], mem: u8[]) {
+    emit32(ir, mem, 0xA9BF07E0); // stp x0, x1, [sp, #-16]!
+    emit32(ir, mem, 0xF81F0FE2); // str x2, [sp, #-16]!
+    emit32(ir, mem, 0xAB020040); // adds x0, x2, x2
+    emit32(ir, mem, 0x54000047); // b.vc +8
+    oBHelper(ir, mem, HLP_OVERFLOW());
+    emit32(ir, mem, 0xD2804004); // mov x4, #512
+    emit32(ir, mem, 0xEB04001F); // cmp x0, x4
+    emit32(ir, mem, 0x9A842000); // csel x0, x0, x4, hs
+    emit32(ir, mem, 0xD2800001); // mov x1, #0
+    oBlHelper(ir, mem, HLP_VEC_Z());
+    emit32(ir, mem, 0xA9BF0BE0); // stp x0, x2, [sp, #-16]!
+    emit32(ir, mem, 0xA94213E3); // ldp x3, x4, [sp, #32]
+    const empty = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000004); // cbz x4, skip
+    const loop = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x38401465); // ldrb w5, [x3], #1
+    emit32(ir, mem, 0x38001405); // strb w5, [x0], #1
+    emit32(ir, mem, 0xF1000484); // subs x4, x4, #1
+    const more = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
+    oPatchB19(mem, more, loop);
+    oPatchB19(mem, empty, ir[ST_CODE_LEN()]);
+    emit32(ir, mem, 0xF94013E0); // ldr x0, [sp, #32]
+    emit32(ir, mem, 0xF9400BE1); // ldr x1, [sp, #16]
+    emit32(ir, mem, 0xD2800002); // mov x2, #0
+    oBlHelper(ir, mem, HLP_VEC_FREE());
+    emit32(ir, mem, 0xA8C10BE0); // ldp x0, x2, [sp], #16
+    emit32(ir, mem, 0xF9400FE1); // ldr x1, [sp, #24]
+    emit32(ir, mem, 0x910083FF); // add sp, sp, #32
+}
+
 function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
     const p = IR_BASE(ir) + opIdx * 3;
     const op = ir[p + 0];
@@ -817,7 +866,8 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
         if (rC != 0) { emit32(ir, mem, 0xAA0203E0 | rC); } else { a64StoreStack(ir, mem, 2, a + 2); }
         return;
     }
-    if (op == OP_VEC_PUSH()) {
+    if (op == OP_VEC_PUSH() || op == OP_SB_APP_BYTE()) {
+        const bytes = b == 0 && ir[ST_TARGET()] == TGT_LINUX_A64();
         const sp = ir[ST_VSP()];
         oVsFlushPrefix(ir, mem, sp - 1);
         oVsMatTo(ir, mem, sp - 1, 3);
@@ -829,12 +879,13 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
             emit32(ir, mem, 0xAA0003E0 | (rP << 16));
             emit32(ir, mem, 0xAA0003E1 | (rL << 16));
             emit32(ir, mem, 0xAA0003E2 | (rC << 16));
-            oBlHelper(ir, mem, HLP_VEC_GROW());
+            if (bytes) { growArmBytes(ir, mem); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
             emit32(ir, mem, 0xAA0003E0 | rP);
             emit32(ir, mem, 0xAA0203E0 | rC);
             emit32(ir, mem, 0xF84107E3);
             oPatchB19(mem, jFast, ir[ST_CODE_LEN()]);
-            emit32(ir, mem, 0xF8207803 | (rL << 16) | (rP << 5));
+            if (bytes) { emit32(ir, mem, 0x38206803 | (rL << 16) | (rP << 5)); }
+            else { emit32(ir, mem, 0xF8207803 | (rL << 16) | (rP << 5)); }
             emit32(ir, mem, 0x91000400 | (rL << 5) | rL);
         } else {
             if (rP != 0) { emit32(ir, mem, 0xAA0003E0 | (rP << 16)); } else { a64LoadStack(ir, mem, 0, a); }
@@ -843,12 +894,12 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
             emit32(ir, mem, 0xEB02003F);
             const jFastS = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000003);
             emit32(ir, mem, 0xF81F0FE3);
-            oBlHelper(ir, mem, HLP_VEC_GROW());
+            if (bytes) { growArmBytes(ir, mem); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
             if (rP != 0) { emit32(ir, mem, 0xAA0003E0 | rP); } else { a64StoreStack(ir, mem, 0, a); }
             if (rC != 0) { emit32(ir, mem, 0xAA0203E0 | rC); } else { a64StoreStack(ir, mem, 2, a + 2); }
             emit32(ir, mem, 0xF84107E3);
             oPatchB19(mem, jFastS, ir[ST_CODE_LEN()]);
-            emit32(ir, mem, 0xF8217803);
+            if (bytes) { emit32(ir, mem, 0x38216803); } else { emit32(ir, mem, 0xF8217803); }
             emit32(ir, mem, 0x91000421);
             if (rL != 0) { emit32(ir, mem, 0xAA0103E0 | rL); } else { a64StoreStack(ir, mem, 1, a + 1); }
         }
@@ -928,6 +979,10 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         const t = oVsAllocTmp(ir, mem);
         emit32(ir, mem, 0xAA0003E0 | t);
         oVsPush(ir, 2, t);
+        return;
+    }
+    if (op == OP_SB_APP_BYTE() && ir[ST_TARGET()] == TGT_LINUX_A64()) {
+        emitVecOp(ir, mem, opIdx);
         return;
     }
     if (op == OP_SB_APP_BYTE()) {

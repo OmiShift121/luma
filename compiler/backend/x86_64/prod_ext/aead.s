@@ -461,7 +461,10 @@ xpe_poly_final:
 xpe_chacha_poly_raw:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
-    sub rsp, 152
+    # Direct builtin calls and TLS records can reach this helper with
+    # different stack alignment. Keep the XOR block aligned for SSE2 pxor.
+    sub rsp, 144
+    and rsp, -16
     # [rsp+0..63]: otk64, [rsp+64..127]: poly_st64, [rsp+128..143]: ctag16
     mov rbx, rdi; mov r12, rsi; mov r13, rdx; mov r14, rcx
     xor esi, esi; mov rdx, r12; mov rcx, rsp; call xpe_chacha20_block
@@ -491,7 +494,7 @@ xpe_chacha_poly_raw:
     mov rcx, qword ptr [rbp + 16]; mov r8, qword ptr [rbp + 32]; mov r9, qword ptr [rbp + 24]
     call xpe_chacha20_xor
     mov rax, qword ptr [rbp + 24]
-9:  add rsp, 152
+9:  lea rsp, [rbp - 40]
     pop r15; pop r14; pop r13; pop r12; pop rbx; pop rbp; ret
 
 # ============================================================================

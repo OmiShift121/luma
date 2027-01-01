@@ -1,0 +1,108 @@
+quick-arm.log
+Measuring compile time and binary size
+Compiler size: 2861736 bytes
+Average compile time (fib.lm -> native ELF64): ~507 microseconds (~0.51 ms)
+Output ELF64 size (hello.lm): 419 bytes
+Output ELF64 size (fib.lm):   1245 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+quick-current.log
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~837 microseconds (~0.84 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2915 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+quick-final.log
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~782 microseconds (~0.78 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~784 microseconds (~0.78 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~782 microseconds (~0.78 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~800 microseconds (~0.80 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~816 microseconds (~0.82 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+quick-rested.log
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~1550 microseconds (~1.55 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2915 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+quick-x86.log
+Measuring compile time and binary size
+Compiler size: 2031616 bytes
+Average compile time (fib.lm -> native ELF64): ~15896 microseconds (~15.90 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2915 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+
+rebuild-arm-final.log
+full 814643 byte compiler, 4262 byte math program, 5210 byte sort program
+self 743838 byte compiler, 3427 byte math program, 5809 byte sort program
+previous 887966 byte compiler, 3315 byte math program, 6317 byte sort program
+Median milliseconds over 30 interleaved runs after two warmups
+full check 69.57 build 74.75 math 82.32 sort 48.04
+self check 60.04 build 70.82 math 162.28 sort 52.98
+previous check 71.78 build 88.08 math 191.26 sort 54.12
+
+rebuild-arm.log
+full 813274 byte compiler, 4262 byte math program, 5210 byte sort program
+self 742229 byte compiler, 3427 byte math program, 5809 byte sort program
+previous 886169 byte compiler, 3315 byte math program, 6317 byte sort program
+Median milliseconds over 30 interleaved runs after two warmups
+full check 70.62 build 75.05 math 83.01 sort 48.00
+self check 61.88 build 69.16 math 161.07 sort 52.14
+previous check 75.86 build 90.69 math 191.76 sort 56.00
+
+rebuild-current.log
+full 715363 byte compiler, 2718 byte math program, 3663 byte sort program
+self 905810 byte compiler, 2638 byte math program, 5599 byte sort program
+previous 906405 byte compiler, 2638 byte math program, 5601 byte sort program
+Median milliseconds over 40 interleaved runs after two warmups
+full check 41.97 build 53.04 math 40.78 sort 18.22
+self check 32.26 build 43.89 math 39.98 sort 17.92
+previous check 35.52 build 48.53 math 39.81 sort 17.96
+
+rebuild-final.log
+full 715363 byte compiler, 2707 byte math program, 3652 byte sort program
+self 900573 byte compiler, 2638 byte math program, 5599 byte sort program
+previous 906405 byte compiler, 2638 byte math program, 5601 byte sort program
+Median milliseconds over 40 interleaved runs after two warmups
+full check 39.69 build 50.38 math 40.02 sort 17.85
+self check 31.39 build 42.80 math 39.18 sort 17.48
+previous check 34.57 build 46.69 math 39.27 sort 17.50
+
+rebuild-x86.log
+full 713986 byte compiler, 2718 byte math program, 3663 byte sort program
+self 903774 byte compiler, 2638 byte math program, 5599 byte sort program
+previous 904369 byte compiler, 2638 byte math program, 5601 byte sort program
+Median milliseconds over 40 interleaved runs after two warmups
+full check 41.50 build 52.72 math 41.30 sort 18.41
+self check 31.70 build 43.79 math 40.25 sort 18.13
+previous check 36.16 build 48.32 math 40.27 sort 18.19

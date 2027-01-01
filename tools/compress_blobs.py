@@ -4,10 +4,17 @@
 Produces 100% bit-identical output when decoded at compile time by:
   - Main compiler: emit_lz_code() in compiler/common/arena.s
   - Selfhost compiler: emitLzB91() in compiler_selfhost/src/backend/*/prod_ext_blob.lm
+
+After editing x86-64 prod_ext assembly, run this script with --x86-prod
+using GNU binutils to rebuild the shared runtime for both compilers.
 """
+import argparse
 import base64
 import hashlib
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,7 +193,32 @@ def write_byte_inc(path: Path, raw_len: int, comp: bytes, sha: str) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+def build_x86_prod() -> bytes:
+    """Assemble one relocation-free runtime for both x86-64 emitters."""
+    src = ROOT / "compiler/backend/x86_64/prod_ext/entry.s"
+    with tempfile.TemporaryDirectory() as tmp:
+        obj = Path(tmp) / "prod.o"
+        binary = Path(tmp) / "prod.bin"
+        subprocess.run(["as", "--64", "-o", obj, src], cwd=ROOT, check=True)
+        relocations = subprocess.check_output(["readelf", "-r", obj], text=True,
+                                              env={**os.environ, "LC_ALL": "C"})
+        if "There are no relocations" not in relocations:
+            raise SystemExit(f"Runtime requires relocations:\n{relocations}")
+        subprocess.run(["objcopy", "-j", ".text", "-O", "binary", obj, binary], check=True)
+        raw = binary.read_bytes()
+    lines = [f"# Generated from pure x86_64 assembly entry.s ({len(raw)} bytes, 0 relocations)"]
+    for off in range(0, len(raw), 16):
+        lines.append("    .byte " + ", ".join(f"0x{b:02x}" for b in raw[off:off + 16]))
+    (src.parents[1] / "prod_ext_blob.inc").write_text("\n".join(lines) + "\n")
+    return raw
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--x86-prod", action="store_true",
+                        help="rebuild only the x86-64 production blobs using GNU binutils")
+    args = parser.parse_args()
+    prod = build_x86_prod() if args.x86_prod else None
     asm_blobs = [
         "compiler/backend/arm64/stdlib_ext_blob.inc",
         "compiler/backend/arm64/prod_ext_blob.inc",
@@ -202,6 +234,8 @@ def main():
     tot_raw = 0
     tot_lz = 0
     for rel in asm_blobs:
+        if args.x86_prod and rel != "compiler/backend/x86_64/prod_ext_blob.inc":
+            continue
         src = ROOT / rel
         raw = parse_inc_bytes(src)
         lz = lz_compress(raw)
@@ -219,13 +253,18 @@ def main():
         ("compiler_selfhost/src/backend/x86_64/prod_ext_blob.lm", "emitProdExtX64"),
     ]
     for rel, fn_name in lm_blobs:
+        if args.x86_prod and fn_name != "emitProdExtX64":
+            continue
         src = ROOT / rel
         txt = src.read_text()
-        chunks = re.findall(r'emitB64Chunk\([^,]+,\s*[^,]+,\s*"([^"]+)"\)', txt)
-        if not chunks:
-            print(f"  SKIP {rel} (already compressed)")
-            continue
-        raw = b"".join(base64.b64decode(c) for c in chunks)
+        if prod is not None:
+            raw = prod
+        else:
+            chunks = re.findall(r'emitB64Chunk\([^,]+,\s*[^,]+,\s*"([^"]+)"\)', txt)
+            if not chunks:
+                print(f"  SKIP {rel} (already compressed)")
+                continue
+            raw = b"".join(base64.b64decode(c) for c in chunks)
         lz = lz_compress(raw)
         enc = b91_encode(lz)
         assert b91_lz_decode(enc, len(lz)) == raw, f"b91 roundtrip failed for {rel}"
@@ -284,7 +323,7 @@ export function {fn_name}(ir: i64[], mem: u8[]) {{
 }}
 """
         src.write_text(code)
-        print(f"  {rel}: {len(txt):6d}B -> {len(code):6d}B (raw={len(raw)}B, sha={sha}, saves {len(txt)-len(code):,}B)")
+        print(f"  {rel}: {len(txt):6d}B -> {len(code):6d}B (raw={len(raw)}B, sha={sha})")
 
 
 if __name__ == "__main__":

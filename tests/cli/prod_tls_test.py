@@ -9,16 +9,17 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LUMA = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "luma")
 
 
-def build_and_run(td: str, name: str, src: str, args=None) -> str:
+def build_and_run(td: str, name: str, src: str, args=None, *, flags=()) -> str:
     lm = os.path.join(td, f"{name}.lm")
     exe = os.path.join(td, f"{name}.bin")
     open(lm, "w").write(src)
-    subprocess.check_call([LUMA, "build", lm, "-o", exe], stdout=subprocess.DEVNULL)
+    subprocess.check_call([LUMA, "build", *flags, lm, "-o", exe], stdout=subprocess.DEVNULL)
     r = subprocess.run([exe] + (args or []), capture_output=True, text=True, timeout=10)
     assert r.returncode == 0, f"{name} rc={r.returncode}: {r.stdout} {r.stderr}"
     return r.stdout
@@ -128,6 +129,65 @@ function main(): i64 {{
     assert lines[6] == "127.0.0.1" and lines[7] == "::1", lines
     assert gzip.decompress(open(gz_file, "rb").read()) == b"123456789"
     print("[PASS] Phase 3: SHA-1/384, NIST AES-GCM TC1/TC2, RFC 7748 X25519, HW CRC32, GZIP interop, DNS/IPv6")
+
+
+def test_chacha_blocks(td: str):
+    # Independent Node/OpenSSL chacha20-poly1305 output for this 65-byte
+    # message. The first 64 bytes and final byte take different XOR paths.
+    sealed = bytes.fromhex(
+        "18b94032a9e3a0d61b68566aa34e4028e8a0e1e6f5b84d4bf4e1e60936286b43"
+        "52292a4ef5cb1a7ab5a8720f48232e13ab91c46dea686ff9351370440da864f202"
+        "2ccbe3b886762618e1a90a504d9c0331"
+    )
+    src = """
+import * as crypto from "crypto";
+function main() {
+    let key: u8[32] = [0; 32];
+    let iv: u8[12] = [0; 12];
+    let aad: u8[3] = [1, 2, 3];
+    let msg: u8[65] = [0; 65];
+    let sealed: u8[81] = [0; 81];
+    let plain: u8[65] = [0; 65];
+    for (let i = 0; i < 32; i += 1) { key[i] = i as u8; }
+    for (let i = 0; i < 65; i += 1) { msg[i] = i as u8; }
+    const n = crypto.chacha20Poly1305Encrypt(key, iv, aad, msg, sealed);
+    println(n);
+    for (let i = 0; i < n; i += 1) { println(sealed[i] as i64); }
+    const m = crypto.chacha20Poly1305Decrypt(key, iv, aad, sealed, plain);
+    println(m);
+    for (let i = 0; i < m; i += 1) { println(plain[i] as i64); }
+}
+"""
+    for flags in ([], ["--release", "--single-core"]):
+        out = build_and_run(td, "chacha_blocks", src, flags=flags)
+        assert list(map(int, out.splitlines())) == [81, *sealed, 65, *range(65)], out
+    print("[PASS] ChaCha20-Poly1305 full block and tail match OpenSSL")
+
+
+def test_crc32_lengths(td: str):
+    # Include empty, scalar, SIMD and merge boundaries plus every byte tail.
+    src = """
+import * as gzip from "gzip";
+function main() {
+    let buf = Vec<u8>.new();
+    for (let i = 0; i <= 513; i += 1) {
+        println(gzip.crc32(buf));
+        buf.push(((i * 17 + 5) & 255) as u8);
+    }
+}
+"""
+    data = bytes((i * 17 + 5) & 255 for i in range(513))
+    expected = [zlib.crc32(data[:n]) for n in range(514)]
+    for flags in ([], ["--release", "--single-core"]):
+        out = build_and_run(td, "crc32_lengths", src, flags=flags)
+        assert list(map(int, out.splitlines())) == expected, out
+    if sys.platform == "linux" and os.uname().machine == "x86_64" and shutil.which("qemu-x86_64"):
+        # Exercise the portable paths on hosts that normally use AVX2.
+        for cpu in ("qemu64", "Westmere"):
+            cmd = ["qemu-x86_64", "-cpu", cpu, os.path.join(td, "crc32_lengths.bin")]
+            out = subprocess.check_output(cmd, text=True, timeout=10)
+            assert list(map(int, out.splitlines())) == expected, (cpu, out)
+    print("[PASS] CRC32 lengths 0 through 513 match zlib")
 
 
 def test_phase4_tls_9versions(td: str):
@@ -242,6 +302,8 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         test_core_language(td)
         test_phase3_stdlib(td)
+        test_chacha_blocks(td)
+        test_crc32_lengths(td)
         test_phase4_tls_9versions(td)
 
 

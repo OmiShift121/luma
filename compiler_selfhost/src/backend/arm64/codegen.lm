@@ -1,4 +1,5 @@
 // compiler_selfhost/src/backend_arm.lm - Direct ARM64 (Linux, macOS, Windows ARM64) & ARM32 (Linux ARMv7-A) Backends
+import { inlineConstants, OP_IDX_CONST } from "../../common/inline.lm";
 import { hostDefaultTarget } from "../../host_target.lm";
 import {
     TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32, isTarget64,
@@ -14,17 +15,18 @@ import {
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_DIVMOD, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
     HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR, HLP_FS_RLINE, HLP_NET_LSTN, HLP_NET_SEND,
-    HLP_PROD_EXT, HLP_ALLOC,
+    HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_ZERO, HLP_SHIFT, arithmeticSlot,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
-    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
+    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE, OP_IDX_ADDR, OP_MEM_READ, OP_MEM_WRITE,
+    OP_ASCII_CASE, OP_NUMERIC, OP_SAT,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
-    OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_TRY_UNWRAP,
+    OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_SUM, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
     emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
 } from "../../common/defs.lm";
@@ -144,6 +146,93 @@ function vsMatAny(ir: i64[], mem: u8[], idx: i64, fallbackReg: i64): i64 {
     return fallbackReg;
 }
 
+// Keep slice operands in their assigned registers. Materialize spilled
+// operands in stack order before allocating a destination register.
+function a64Index(ir: i64[], mem: u8[], op: i64, a: i64, b: i64) {
+    let sp = ir[ST_VSP()];
+    const store = op == OP_IDX_STORE();
+    let reg = 0;
+    if (store) {
+        sp -= 1;
+        reg = vsMatAny(ir, mem, sp, 0);
+    }
+    let index = a;
+    let width = b;
+    let indexReg = 0;
+    if (op != OP_IDX_CONST()) {
+        sp -= 1;
+        width = a;
+        const slot = VS_BASE(ir) + sp * 2;
+        index = ir[slot + 1];
+        if (op == OP_IDX_ADDR() || ir[slot] != VK_IMM() || index < 0 || index > 4095) {
+            indexReg = vsMatAny(ir, mem, sp, 1);
+        }
+    }
+    const length = vsMatAny(ir, mem, sp - 1, 2);
+    const ptr = vsMatAny(ir, mem, sp - 2, 3);
+    ir[ST_VSP()] = sp - 2;
+
+    if (op == OP_IDX_ADDR()) {
+        // An address may be one element past the end. Loads and stores
+        // below still require a strictly smaller index.
+        emit32(ir, mem, 0xEB00001F | (length << 16) | (indexReg << 5));
+        a64Require(ir, mem, 9, HLP_TRAP()); // ls
+        const rd = vsAllocTmp(ir, mem);
+        let shift = 0;
+        if (width == 0) { shift = 3; }
+        emit32(ir, mem, 0x8B000000 | (indexReg << 16) | (shift << 10) | (ptr << 5) | rd);
+        vsPush(ir, VK_TMP(), rd);
+        return;
+    }
+
+    // Immediate addressing scales by the element size for both u8 and i64.
+    let insn = 0;
+    if (indexReg == 0) {
+        emit32(ir, mem, 0xF100001F | (index << 10) | (length << 5));           // cmp length, #index
+        emit32(ir, mem, 0x54000048);                                         // b.hi +8
+        insn = 0x39000000 | (index << 10);
+        if (width == 0) { insn = 0xF9000000 | (index << 10); }
+    } else {
+        emit32(ir, mem, 0xEB00001F | (length << 16) | (indexReg << 5));       // cmp index, length
+        emit32(ir, mem, 0x54000043);                                         // b.lo +8
+        insn = 0x38206800 | (indexReg << 16);
+        if (width == 0) { insn = 0xF8207800 | (indexReg << 16); }
+    }
+    a64BHelper(ir, mem, HLP_TRAP());
+    if (!store) {
+        insn = insn | 0x00400000;                                             // LDR instead of STR
+        reg = vsAllocTmp(ir, mem);
+        vsPush(ir, VK_TMP(), reg);
+    }
+    emit32(ir, mem, insn | (ptr << 5) | reg);
+}
+
+function a64Memory(ir: i64[], mem: u8[], op: i64, width: i64) {
+    let sp = ir[ST_VSP()];
+    let value = 0;
+    if (op == OP_MEM_WRITE()) {
+        sp -= 1;
+        value = vsMatAny(ir, mem, sp, 0);
+    }
+    const address = vsMatAny(ir, mem, sp - 1, 1);
+    ir[ST_VSP()] = sp - 1;
+    let insn = 0x39000000;
+    if (width == 2) { insn = 0x79000000; }
+    else if (width == 4) { insn = 0xB9000000; }
+    else if (width == 8) { insn = 0xF9000000; }
+    if (op == OP_MEM_READ()) {
+        value = vsAllocTmp(ir, mem);
+        insn = insn | 0x00400000; // unsigned load
+        vsPush(ir, VK_TMP(), value);
+    }
+    emit32(ir, mem, insn | (address << 5) | value);
+    if (op == OP_MEM_WRITE()) {
+        // A byte store can shorten the cached fs.readFile string.
+        a64AdrpBss(ir, mem, 2, 32);
+        emit32(ir, mem, 0xF900005F); // str xzr, [x2]
+    }
+}
+
 function a64BitmaskBits(k: i64): i64 {
     if (k <= 0) { return 0; }
     if (((k +% 1) & k) != 0) { return 0; }
@@ -179,19 +268,24 @@ function a64Pow2Minus1(k: i64): i64 {
     return a64Pow2Shift(k +% 1);
 }
 
-// Emit O(n) iterative register loop for exact Fibonacci (0 stack frame, 0 spills, exact for all i64!)
-function a64EmitFastFib(ir: i64[], mem: u8[]) {
+// The loop must preserve the checked or wrapping addition of the recurrence.
+function a64EmitFastFib(ir: i64[], mem: u8[], bits: i64, unsigned: i64) {
     emit32(ir, mem, 0xF100041F); // cmp  x0, #1
-    emit32(ir, mem, 0x5400014D); // b.le +40 (ret)
+    const base = ir[ST_CODE_LEN()];
+    if (unsigned != 0) { emit32(ir, mem, 0x54000009); } // b.ls ret
+    else { emit32(ir, mem, 0x5400000D); } // b.le ret
     emit32(ir, mem, 0xD2800009); // mov  x9, #0
     emit32(ir, mem, 0xD280002A); // mov  x10, #1
     emit32(ir, mem, 0xD100040B); // sub  x11, x0, #1
-    emit32(ir, mem, 0x8B0A012C); // add  x12, x9, x10
+    const loop = ir[ST_CODE_LEN()];
+    a64AddSub(ir, mem, 0x8B0A012C, bits); // add x12, x9, x10
     emit32(ir, mem, 0xAA0A03E9); // mov  x9, x10
     emit32(ir, mem, 0xAA0C03EA); // mov  x10, x12
     emit32(ir, mem, 0xF100056B); // subs x11, x11, #1
-    emit32(ir, mem, 0x54FFFF81); // b.ne -16
+    const more = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001); // b.ne loop
+    a64PatchB19(mem, more, loop);
     emit32(ir, mem, 0xAA0A03E0); // mov  x0, x10
+    a64PatchB19(mem, base, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xD65F03C0); // ret
 }
 
@@ -295,34 +389,236 @@ function a64IsLeafFn(ir: i64[], startIdx: i64, n: i64): bool {
     return true;
 }
 
-// Emit direct register-to-register ALU op: rd = op(rn, rm) with packed regs = (rd<<16)|(rn<<8)|rm
-function a64EmitRegAlu(ir: i64[], mem: u8[], op: i64, regs: i64): bool {
+function a64Checked(bits: i64): bool { return bits < 0 || bits > 1; }
+
+function a64Width(bits: i64): i64 {
+    if (bits < 0) { return -bits; }
+    if (bits > 1) { return bits; }
+    return 64;
+}
+
+// Keep the conditional branch local. A distant helper can be out of
+// range of B.cond (1 MiB) but reachable by B (128 MiB).
+function a64Require(ir: i64[], mem: u8[], cond: i64, helper: i64) {
+    emit32(ir, mem, 0x54000040 | cond); // b.cond +8
+    a64BHelper(ir, mem, helper);
+}
+
+// Narrow operands are already extended to X registers. Compare the full
+// result with its sign- or zero-extended low part before truncation.
+function a64CheckNarrow(ir: i64[], mem: u8[], rd: i64, bits: i64) {
+    const width = a64Width(bits);
+    if (width == 64) { return; }
+    let ext = 0;
+    if (width == 16) { ext = 1; }
+    else if (width == 32) { ext = 2; }
+    if (bits > 0) { ext += 4; }
+    emit32(ir, mem, 0xEB20001F | (rd << 16) | (ext << 13) | (rd << 5)); // cmp Xd, Wd, ext
+    a64Require(ir, mem, 0, HLP_OVERFLOW()); // eq
+}
+
+function a64AddSub(ir: i64[], mem: u8[], insn: i64, bits: i64) {
+    if (bits == 64 || bits == -64) {
+        emit32(ir, mem, insn | 0x20000000); // adds, subs or negs
+        let cond = 7; // vc for signed arithmetic
+        if (bits < 0) {
+            cond = 3; // lo: no carry from addition
+            if ((insn & 0x40000000) != 0) { cond = 2; } // hs: no borrow
+        }
+        a64Require(ir, mem, cond, HLP_OVERFLOW());
+    } else {
+        emit32(ir, mem, insn);
+        if (a64Checked(bits)) { a64CheckNarrow(ir, mem, insn & 31, bits); }
+    }
+}
+
+// Registers packed as (rd << 16) | (rn << 8) | rm. x2 is scratch.
+function a64EmitRegAlu(ir: i64[], mem: u8[], op: i64, regs: i64, bits: i64) {
     const rd = (regs >> 16) & 31;
     const rn = (regs >> 8) & 31;
     const rm = regs & 31;
-    if (op == OP_ADD())      { emit32(ir, mem, 0x8B000000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_SUB())      { emit32(ir, mem, 0xCB000000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_MUL())      { emit32(ir, mem, 0x9B007C00 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_AND())      { emit32(ir, mem, 0x8A000000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_OR())       { emit32(ir, mem, 0xAA000000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_XOR())      { emit32(ir, mem, 0xCA000000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_SHL())      { emit32(ir, mem, 0x9AC02000 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_SHR())      { emit32(ir, mem, 0x9AC02800 | (rm << 16) | (rn << 5) | rd); return true; }
-    if (op == OP_DIV() || op == OP_MOD()) {
-        // cbnz rm, +8; b HLP_TRAP (±128 MiB safe range for large binaries!)
-        emit32(ir, mem, 0xB5000040 | rm);
-        a64BHelper(ir, mem, HLP_TRAP());
-        if (op == OP_DIV()) { emit32(ir, mem, 0x9AC00C00 | (rm << 16) | (rn << 5) | rd); }
-        else {
-            emit32(ir, mem, 0x9AC00C02 | (rm << 16) | (rn << 5)); // sdiv x2, rn, rm
+    const src = (rm << 16) | (rn << 5);
+    if (op == OP_ADD()) { a64AddSub(ir, mem, 0x8B000000 | src | rd, bits); }
+    else if (op == OP_SUB()) { a64AddSub(ir, mem, 0xCB000000 | src | rd, bits); }
+    else if (op == OP_MUL()) {
+        // Read both inputs before MUL overwrites a possible aliased source.
+        if (bits == 64) { emit32(ir, mem, 0x9B407C02 | src); } // smulh x2, rn, rm
+        if (bits == -64) { emit32(ir, mem, 0x9BC07C02 | src); } // umulh x2, rn, rm
+        emit32(ir, mem, 0x9B007C00 | src | rd);
+        if (bits == 64 || bits == -64) {
+            if (bits == 64) { emit32(ir, mem, 0xEB80FC5F | (rd << 16)); } // cmp x2, rd, asr #63
+            else { emit32(ir, mem, 0xF100005F); } // cmp x2, #0
+            a64Require(ir, mem, 0, HLP_OVERFLOW());
+        } else if (a64Checked(bits)) { a64CheckNarrow(ir, mem, rd, bits); }
+    } else if (op == OP_AND()) { emit32(ir, mem, 0x8A000000 | src | rd); }
+    else if (op == OP_OR()) { emit32(ir, mem, 0xAA000000 | src | rd); }
+    else if (op == OP_XOR()) { emit32(ir, mem, 0xCA000000 | src | rd); }
+    else if (op == OP_SHL() || op == OP_SHR()) {
+        if (a64Checked(bits)) {
+            emit32(ir, mem, 0xF100001F | (a64Width(bits) << 10) | (rm << 5));
+            a64Require(ir, mem, 3, HLP_SHIFT()); // unsigned lo also rejects negative counts
+        }
+        if (op == OP_SHL()) { emit32(ir, mem, 0x9AC02000 | src | rd); }
+        else if (bits < 0) { emit32(ir, mem, 0x9AC02400 | src | rd); } // lsrv
+        else { emit32(ir, mem, 0x9AC02800 | src | rd); } // asrv
+    } else if (op == OP_DIV() || op == OP_MOD()) {
+        emit32(ir, mem, 0xB5000040 | rm); // cbnz rm, +8
+        a64BHelper(ir, mem, HLP_ZERO());
+        if (op == OP_DIV() && bits == 64) {
+            // Only MIN / -1 overflows. MIN % -1 is exactly zero.
+            emit32(ir, mem, 0xEB0003FF | (rn << 16)); // cmp xzr, rn
+            emit32(ir, mem, 0xBA416800 | (rm << 5)); // ccmn rm, #1, #0, vs
+            a64Require(ir, mem, 1, HLP_OVERFLOW()); // ne
+        }
+        let div = 0x9AC00C00; // sdiv
+        if (bits < 0) { div = 0x9AC00800; } // udiv
+        if (op == OP_DIV()) {
+            emit32(ir, mem, div | src | rd);
+            if (bits > 1 && bits < 64) { a64CheckNarrow(ir, mem, rd, bits); }
+        } else {
+            emit32(ir, mem, div | src | 2);
             emit32(ir, mem, 0x9B008040 | (rm << 16) | (rn << 10) | rd); // msub rd, x2, rm, rn
         }
-        return true;
     }
-    return false;
 }
 
-function a64CmpInvCond(op: i64): i64 {
+// Saturation selects the appropriate endpoint instead of branching to a
+// trap. The exact product of two u32 operands fits in an unsigned X register.
+function a64Saturate(ir: i64[], mem: u8[], op: i64, bits: i64) {
+    const sp = ir[ST_VSP()];
+    vsMatTo(ir, mem, sp - 1, 1);
+    vsMatTo(ir, mem, sp - 2, 2);
+    ir[ST_VSP()] = sp - 2;
+    const rd = vsAllocTmp(ir, mem);
+    const same = (rd << 5) | rd;
+    if (op == OP_ADD()) { emit32(ir, mem, 0xAB010040 | rd); } // adds rd, x2, x1
+    else if (op == OP_SUB()) { emit32(ir, mem, 0xEB010040 | rd); } // subs
+    else { emit32(ir, mem, 0x9B017C40 | rd); } // mul
+    if (bits < 0 && op == OP_SUB()) {
+        emit32(ir, mem, 0x9A9F2000 | same); // csel rd, rd, xzr, hs
+    } else if (bits == -64) {
+        if (op == OP_MUL()) {
+            emit32(ir, mem, 0x9BC17C44); // umulh x4, x2, x1
+            emit32(ir, mem, 0xF100009F); // cmp x4, #0
+            emit32(ir, mem, 0xDA9F0000 | same); // csinv rd, rd, xzr, eq
+        } else { emit32(ir, mem, 0xDA9F3000 | same); } // csinv rd, rd, xzr, lo
+    } else if (bits == 64) {
+        // In an overflowing add/sub the left operand determines the sign.
+        let cond = 7; // vc
+        if (op == OP_MUL()) {
+            emit32(ir, mem, 0x9B417C44); // smulh x4, x2, x1
+            emit32(ir, mem, 0xEB80FC9F | (rd << 16)); // cmp x4, rd, asr #63
+            emit32(ir, mem, 0xCA010043); // eor x3, x2, x1
+            cond = 0; // eq
+        } else { emit32(ir, mem, 0xAA0203E3); } // mov x3, x2
+        emit32(ir, mem, 0x937FFC63); // asr x3, x3, #63
+        emit32(ir, mem, 0xD240F863); // eor x3, x3, #i64.MAX
+        emit32(ir, mem, 0x9A830000 | (cond << 12) | same); // csel rd, rd, x3, cond
+    } else {
+        let shift = 64 - a64Width(bits);
+        if (bits > 0) { shift += 1; }
+        emit32(ir, mem, 0x92800003); // mov x3, #-1
+        emit32(ir, mem, 0xD340FC63 | (shift << 16)); // lsr x3, x3, #shift
+        emit32(ir, mem, 0xEB03001F | (rd << 5)); // cmp rd, x3
+        if (bits < 0) { emit32(ir, mem, 0x9A839000 | same); } // csel rd, rd, x3, ls
+        else {
+            emit32(ir, mem, 0x9A83D000 | same); // csel rd, rd, x3, le
+            emit32(ir, mem, 0xAA2303E3); // mvn x3, x3
+            emit32(ir, mem, 0xEB03001F | (rd << 5));
+            emit32(ir, mem, 0x9A83A000 | same); // csel rd, rd, x3, ge
+        }
+    }
+    vsPush(ir, VK_TMP(), rd);
+}
+
+// Check every prefix in source order, including toReversed().sum().
+function a64VecSum(ir: i64[], mem: u8[], unsigned: i64, reverse: i64) {
+    const sp = ir[ST_VSP()];
+    vsMatTo(ir, mem, sp - 1, 1); // count
+    vsMatTo(ir, mem, sp - 2, 2); // data
+    ir[ST_VSP()] = sp - 2;
+    const rd = vsAllocTmp(ir, mem);
+    a64MovImm(ir, mem, rd, 0);
+    const empty = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000001); // cbz x1, done
+    if (reverse != 0) { emit32(ir, mem, 0x8B010C42); } // add x2, x2, x1, lsl #3
+    const loop = ir[ST_CODE_LEN()];
+    if (reverse != 0) { emit32(ir, mem, 0xF85F8C43); } // ldr x3, [x2, #-8]!
+    else { emit32(ir, mem, 0xF8408443); } // ldr x3, [x2], #8
+    let bits = 64;
+    if (unsigned != 0) { bits = -64; }
+    a64AddSub(ir, mem, 0x8B030000 | (rd << 5) | rd, bits);
+    emit32(ir, mem, 0xF1000421); // subs x1, x1, #1
+    const next = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001); // b.ne loop
+    a64PatchB19(mem, next, loop);
+    a64PatchB19(mem, empty, ir[ST_CODE_LEN()]);
+    vsPush(ir, VK_TMP(), rd);
+}
+
+// Match the standard ARM64 WyRand stream. State at bss+80 is separate
+// from the file reader and the two cached vector buffers. Emit each
+// halfword explicitly so a 32-bit compiler can build this 64-bit code.
+function a64Random(ir: i64[], mem: u8[], id: i64) {
+    const sp = ir[ST_VSP()];
+    if (id == 26) {
+        vsMatTo(ir, mem, sp - 1, 1);
+        ir[ST_VSP()] = sp - 1;
+        a64AdrpBss(ir, mem, 0, 80);
+        emit32(ir, mem, 0xB2400021); // orr x1, x1, #1
+        emit32(ir, mem, 0xF9000001); // str x1, [x0]
+        return;
+    }
+    const rd = vsAllocTmp(ir, mem);
+    a64AdrpBss(ir, mem, 0, 80);
+    emit32(ir, mem, 0xF9400001); // ldr x1, [x0]
+    emit32(ir, mem, 0xB5000061); // cbnz x1, step
+    emit32(ir, mem, 0xD53BE041); // mrs x1, cntvct_el0
+    emit32(ir, mem, 0xB2400021); // orr x1, x1, #1
+    // x2 = 0xa0761d6478bd642f
+    emit32(ir, mem, 0xD28C85E2); emit32(ir, mem, 0xF2AF17A2);
+    emit32(ir, mem, 0xF2C3AC82); emit32(ir, mem, 0xF2F40EC2);
+    emit32(ir, mem, 0x8B020021); // add x1, x1, x2
+    emit32(ir, mem, 0xF9000001); // str x1, [x0]
+    // x2 = 0xe7037ed1a0b428db
+    emit32(ir, mem, 0xD2851B62); emit32(ir, mem, 0xF2B41682);
+    emit32(ir, mem, 0xF2CFDA22); emit32(ir, mem, 0xF2FCE062);
+    emit32(ir, mem, 0xCA020022); // eor x2, x1, x2
+    emit32(ir, mem, 0x9B027C23); // mul x3, x1, x2
+    emit32(ir, mem, 0x9BC27C22); // umulh x2, x1, x2
+    emit32(ir, mem, 0xCA030040 | rd); // eor rd, x2, x3
+    vsPush(ir, VK_TMP(), rd);
+}
+
+// Copy through the terminator and change only bytes in [first, first+25].
+function a64AsciiCase(ir: i64[], mem: u8[], first: i64) {
+    const sp = ir[ST_VSP()];
+    vsFlushPrefix(ir, mem, sp);
+    emit32(ir, mem, 0xF94003E0); // ldr x0, [sp]
+    a64BlHelper(ir, mem, HLP_STRLEN());
+    emit32(ir, mem, 0x91000400); // add x0, x0, #1
+    a64BlHelper(ir, mem, HLP_ALLOC());
+    emit32(ir, mem, 0xF84107E1); // ldr x1, [sp], #16
+    ir[ST_VSP()] = sp - 1;
+    const rd = vsAllocTmp(ir, mem);
+    emit32(ir, mem, 0xAA0003E0 | rd);
+    const loop = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x38401422); // ldrb w2, [x1], #1
+    emit32(ir, mem, 0x51000043 | (first << 10)); // sub w3, w2, #first
+    emit32(ir, mem, 0x7100647F); // cmp w3, #25
+    emit32(ir, mem, 0x54000048); // b.hi +8
+    emit32(ir, mem, 0x521B0042); // eor w2, w2, #32
+    emit32(ir, mem, 0x38001402); // strb w2, [x0], #1
+    const next = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x35000002); // cbnz w2, loop
+    a64PatchB19(mem, next, loop);
+    vsPush(ir, VK_TMP(), rd);
+}
+
+function a64CmpInvCond(op: i64, unsigned: i64): i64 {
+    if (unsigned != 0) {
+        if (op == OP_LT()) { return 2; } // hs
+        if (op == OP_LE()) { return 8; } // hi
+        if (op == OP_GT()) { return 9; } // ls
+        if (op == OP_GE()) { return 3; } // lo
+    }
     if (op == OP_EQ())  { return 1; }  // ne
     if (op == OP_NEQ()) { return 0; }  // eq
     if (op == OP_LT())  { return 10; } // ge
@@ -388,13 +684,13 @@ function a64BHelper(ir: i64[], mem: u8[], hid: i64) {
     addPatch(ir, off, PAT_HELPER(), hid, 0);
 }
 
-function a64WriteSvc(ir: i64[], mem: u8[], tgt: i64) {
+function a64WriteSvc(ir: i64[], mem: u8[], tgt: i64, fd: i64) {
     // Input: x1 = buf, x2 = len
     if (tgt == TGT_WIN_A64()) {
         emit32(ir, mem, 0xA9BE7BFD);                                          // stp x29, x30, [sp, #-32]!
         emit32(ir, mem, 0xA9010BE1);                                          // stp x1, x2, [sp, #16]
-        emit32(ir, mem, 0x92800140);                                          // mov x0, #-11
-        a64WinIatCall(ir, mem, 1);                                            // GetStdHandle(-11)
+        a64MovImm(ir, mem, 0, -10 - fd);                                      // stdout (-11) or stderr (-12)
+        a64WinIatCall(ir, mem, 1);                                            // GetStdHandle
         emit32(ir, mem, 0xA9410BE1);                                          // ldp x1, x2, [sp, #16]
         emit32(ir, mem, 0xD10043FF);                                          // sub sp, sp, #16
         emit32(ir, mem, 0x910003E3);                                          // mov x3, sp (&written)
@@ -404,7 +700,7 @@ function a64WriteSvc(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xA8C27BFD);                                          // ldp x29, x30, [sp], #32
         return;
     }
-    emit32(ir, mem, 0xD2800020);                                              // mov x0, #1
+    a64MovImm(ir, mem, 0, fd);
     if (tgt == TGT_MACOS_A64()) {
         a64MacSvc(ir, mem, 397);                                              // write_nocancel
     } else {
@@ -502,10 +798,20 @@ function emitA64ListenAddress(ir: i64[], mem: u8[]) {
     a64PatchB19(mem, any, ir[ST_CODE_LEN()]);
 }
 
+function a64ErrorStub(ir: i64[], mem: u8[], helper: i64, msg: str): i64 {
+    if (helper >= 0 && !usesHelper(ir, helper)) { return 0; }
+    const off = ir[ST_CODE_LEN()];
+    a64AdrRo(ir, mem, 1, addRodataStr(ir, mem, msg));
+    a64MovImm(ir, mem, 2, msg.len() as i64);
+    a64WriteSvc(ir, mem, ir[ST_TARGET()], 2);
+    a64MovImm(ir, mem, 0, 101);
+    a64BHelper(ir, mem, HLP_EXIT());
+    return off;
+}
+
 function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
-    ir[ST_RO_TRAP()]  = addRodataStr(ir, mem, "luma runtime error: bounds/div0 trap\n");
     ir[ST_RO_EMPTY()] = addRodataStr(ir, mem, "");
 
     // HLP_EXIT(x0 = code)
@@ -519,14 +825,6 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD2800BC8);                                          // mov x8, #94
         emit32(ir, mem, 0xD4000001);
     }
-
-    // HLP_TRAP
-    ir[ST_H_TRAP()] = ir[ST_CODE_LEN()];
-    a64AdrRo(ir, mem, 1, ir[ST_RO_TRAP()]);
-    emit32(ir, mem, 0xD28004A2);                                              // mov x2, #37
-    a64WriteSvc(ir, mem, tgt);
-    emit32(ir, mem, 0xD2800CA0);                                              // mov x0, #101
-    a64BHelper(ir, mem, HLP_EXIT());
 
     // HLP_STRLEN(x0 = cstr) -> x0 = len (O(1) BSS cache hit for fs.readFile!)
     ir[ST_H_STRLEN()] = ir[ST_CODE_LEN()];
@@ -573,7 +871,7 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     emit32(ir, mem, 0xF81F0FE9);
     emit32(ir, mem, 0x910003E1);
     emit32(ir, mem, 0xD2800022);
-    a64WriteSvc(ir, mem, tgt);
+    a64WriteSvc(ir, mem, tgt, 1);
     emit32(ir, mem, 0x910043FF);
     emit32(ir, mem, 0xA8C17BFD);
     emit32(ir, mem, 0xD65F03C0);
@@ -589,7 +887,7 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     emit32(ir, mem, 0x91000442);
     const sBack = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
     a64PatchB26(mem, sBack, sTop); a64PatchB19(mem, sJz, ir[ST_CODE_LEN()]);
-    a64WriteSvc(ir, mem, tgt);
+    a64WriteSvc(ir, mem, tgt, 1);
     emit32(ir, mem, 0xA8C17BFD);
     emit32(ir, mem, 0xD65F03C0);
 
@@ -604,22 +902,24 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     a64AdrRo(ir, mem, 1, ir[ST_RO_FALSE()]);
     emit32(ir, mem, 0xD28000A2);
     a64PatchB26(mem, bEnd, ir[ST_CODE_LEN()]);
-    a64WriteSvc(ir, mem, tgt);
+    a64WriteSvc(ir, mem, tgt, 1);
     emit32(ir, mem, 0xA8C17BFD);
     emit32(ir, mem, 0xD65F03C0);
 
-    // HLP_PINT(x0 = signed i64)
+    // HLP_PINT(x0 = value, x1 = unsigned)
     ir[ST_H_PINT()] = ir[ST_CODE_LEN()];
     emit32(ir, mem, 0xA9BF7BFD);
     emit32(ir, mem, 0xD100C3FF);
     emit32(ir, mem, 0x9100BFE9);
     emit32(ir, mem, 0xAA0903EA);
     emit32(ir, mem, 0xD280000B);
+    const pUnsigned = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB5000001); // cbnz x1, digits
     emit32(ir, mem, 0xF100001F);
     const pPos = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000A);
     emit32(ir, mem, 0xD280002B);
     emit32(ir, mem, 0xCB0003E0);
     a64PatchB19(mem, pPos, ir[ST_CODE_LEN()]);
+    a64PatchB19(mem, pUnsigned, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xD280014C);
     const dTop = ir[ST_CODE_LEN()];
     emit32(ir, mem, 0x9ACC080D);
@@ -635,7 +935,7 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     a64PatchB19(mem, pNoNeg, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xAA0903E1);
     emit32(ir, mem, 0xCB090142);
-    a64WriteSvc(ir, mem, tgt);
+    a64WriteSvc(ir, mem, tgt, 1);
     emit32(ir, mem, 0x9100C3FF);
     emit32(ir, mem, 0xA8C17BFD);
     emit32(ir, mem, 0xD65F03C0);
@@ -840,6 +1140,11 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     }
     a64EmitExtHelpers(ir, mem, tgt);
 
+    ir[ST_H_TRAP()] = a64ErrorStub(ir, mem, HLP_TRAP(), "error: index out of bounds\n");
+    ir[arithmeticSlot(HLP_OVERFLOW())] = a64ErrorStub(ir, mem, HLP_OVERFLOW(), "error: integer overflow\n");
+    ir[arithmeticSlot(HLP_ZERO())] = a64ErrorStub(ir, mem, HLP_ZERO(), "error: division by zero\n");
+    ir[arithmeticSlot(HLP_SHIFT())] = a64ErrorStub(ir, mem, HLP_SHIFT(), "error: shift amount out of range\n");
+
     // HLP_ALLOC(x0 = sz) -> x0 = 16B-aligned zeroed ptr (uses bss+0x2000 [cur, end] + mmap refill)
     if ((ir[ST_NEED_EXTRA()] & 24) != 0 || usesHelper(ir, HLP_ALLOC())) {
         ir[ST_H_ALLOC()] = ir[ST_CODE_LEN()];
@@ -910,7 +1215,8 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     }
 }
 
-export function codegenA64(ir: i64[], mem: u8[]) {
+export function codegenA64(ir: i64[], mem: u8[], release: bool) {
+    if (release) { inlineConstants(ir); }
     const tgt = ir[ST_TARGET()];
     const host64 = isTarget64(hostDefaultTarget());
     ir[ST_CODE_LEN()] = 0;
@@ -934,6 +1240,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
     a64BHelper(ir, mem, HLP_EXIT());
 
     const n = ir[ST_IR_CNT()];
+    let checkFailure = 0;
     let useRegLocals = false;
     let isLeaf = false;
     let regPairs: i64 = 0;
@@ -966,7 +1273,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             nCold = 0;
             // Replace a function only after matching its control flow and operands.
             if (isFibonacciRecurrence(ir, i, n, a)) {
-                a64EmitFastFib(ir, mem);
+                a64EmitFastFib(ir, mem, ir[p + 50], ir[p + 10]);
                 while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i = i + 1; }
                 prevOp = OP_ENDFUNC();
                 continue;
@@ -1111,31 +1418,18 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 emit32(ir, mem, 0xCB0003A0 | t);
             }
             vsPush(ir, VK_TMP(), t);
-        } else if (op == OP_IDX_LOAD()) {
-            const sp = ir[ST_VSP()];
-            vsMatTo(ir, mem, sp - 1, 1);                                      // x1 = idx
-            vsMatTo(ir, mem, sp - 2, 2);                                      // x2 = len
-            vsMatTo(ir, mem, sp - 3, 3);                                      // x3 = ptr
-            ir[ST_VSP()] = sp - 3;
-            emit32(ir, mem, 0xEB02003F);                                      // cmp x1, x2
-            emit32(ir, mem, 0x54000043);                                      // b.lo +8
-            a64BHelper(ir, mem, HLP_TRAP());
-            const t = vsAllocTmp(ir, mem);
-            if (a != 0) { emit32(ir, mem, 0x38616860 | t); }                  // ldrb wt, [x3, x1]
-            else { emit32(ir, mem, 0xF8617860 | t); }                         // ldr xt, [x3, x1, lsl #3]
-            vsPush(ir, VK_TMP(), t);
-        } else if (op == OP_IDX_STORE()) {
-            const sp = ir[ST_VSP()];
-            vsMatTo(ir, mem, sp - 1, 0);                                      // x0 = val
-            vsMatTo(ir, mem, sp - 2, 1);                                      // x1 = idx
-            vsMatTo(ir, mem, sp - 3, 2);                                      // x2 = len
-            vsMatTo(ir, mem, sp - 4, 3);                                      // x3 = ptr
-            ir[ST_VSP()] = sp - 4;
-            emit32(ir, mem, 0xEB02003F);
-            emit32(ir, mem, 0x54000043);
-            a64BHelper(ir, mem, HLP_TRAP());
-            if (a != 0) { emit32(ir, mem, 0x38216860); }                      // strb w0, [x3, x1]
-            else { emit32(ir, mem, 0xF8217860); }                             // str x0, [x3, x1, lsl #3]
+        } else if (op == OP_MEM_READ() || op == OP_MEM_WRITE()) {
+            a64Memory(ir, mem, op, a);
+        } else if (op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST() || op == OP_IDX_ADDR()) {
+            a64Index(ir, mem, op, a, b);
+        } else if (op == OP_ASCII_CASE()) {
+            a64AsciiCase(ir, mem, a);
+        } else if (op == OP_NUMERIC() && a >= 26 && a <= 28) {
+            a64Random(ir, mem, a);
+        } else if (op == OP_SAT()) {
+            a64Saturate(ir, mem, a, b);
+        } else if (op == OP_VEC_SUM()) {
+            a64VecSum(ir, mem, a, b);
         } else if (op == OP_POP()) {
             const sp = ir[ST_VSP()];
             if (sp > 0) {
@@ -1148,7 +1442,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const sp = ir[ST_VSP()];
             const k0 = ir[VS_BASE(ir) + (sp - 1) * 2];
             const v0 = ir[VS_BASE(ir) + (sp - 1) * 2 + 1];
-            if (k0 == VK_IMM() && (host64 || op != OP_NEG())) {
+            if (k0 == VK_IMM() && (op != OP_NEG() || (host64 && !a64Checked(b)))) {
                 if (op == OP_NEG())         { ir[VS_BASE(ir) + (sp - 1) * 2 + 1] = 0 -% v0; }
                 else if (op == OP_BITNOT()) { ir[VS_BASE(ir) + (sp - 1) * 2 + 1] = -1 - v0; }
                 else if (op == OP_NOT())    { if (v0 == 0) { ir[VS_BASE(ir) + (sp - 1) * 2 + 1] = 1; } else { ir[VS_BASE(ir) + (sp - 1) * 2 + 1] = 0; } }
@@ -1166,7 +1460,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 const rn = vsMatAny(ir, mem, sp - 1, 0);
                 ir[ST_VSP()] = sp - 1;
                 const t = vsAllocTmp(ir, mem);
-                if (op == OP_NEG())         { emit32(ir, mem, 0xCB0003E0 | (rn << 16) | t); }
+                if (op == OP_NEG())         { a64AddSub(ir, mem, 0xCB0003E0 | (rn << 16) | t, b); }
                 else if (op == OP_BITNOT()) { emit32(ir, mem, 0xAA2003E0 | (rn << 16) | t); }
                 else if (op == OP_NOT())    { emit32(ir, mem, 0xF100001F | (rn << 5)); emit32(ir, mem, 0x9A9F17E0 | t); }
                 else if (op == OP_CAST()) {
@@ -1185,8 +1479,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const rv = ir[VS_BASE(ir) + (sp - 1) * 2 + 1];
 
             // A 32-bit compiler cannot represent all intermediate ARM64 values.
-            // Leave exceptional divisors and shift counts to the target as well.
-            if (host64 && lk == VK_IMM() && rk == VK_IMM() &&
+            // Preserve checked instructions, including after inlineConstants.
+            if (host64 && !a64Checked(b) && a == 0 && lk == VK_IMM() && rk == VK_IMM() &&
                 !((op == OP_DIV() || op == OP_MOD()) && (rv == 0 || rv == -1)) &&
                 !((op == OP_SHL() || op == OP_SHR()) && (rv < 0 || rv >= 64))) {
                 ir[ST_VSP()] = sp - 2;
@@ -1212,7 +1506,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                     fusedJz = 2;
                     lbl = ir[IR_BASE(ir) + (i + 2) * 3 + 1];
                 }
-                const inv = a64CmpInvCond(op);
+                const inv = a64CmpInvCond(op, a);
                 let brCond = inv;
                 if (fusedJz == 2 || fusedJz == 3) { brCond = inv ^ 1; }
                 if (fusedJz != 0) {
@@ -1272,7 +1566,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 }
             } else {
                 // Fusion: `a ^ (b >> k)` -> single 1-cycle `eor rd, rn, rm, asr #k`!
-                if (op == OP_SHR() && rk == VK_IMM() && rv >= 1 && rv <= 63 && sp >= 3 &&
+                if (op == OP_SHR() && rk == VK_IMM() && rv >= 1 && rv < a64Width(b) && sp >= 3 &&
                     i + 1 < n && ir[IR_BASE(ir) + (i + 1) * 3] == OP_XOR()) {
                     const rm = vsMatAny(ir, mem, sp - 2, 1);
                     const rn = vsMatAny(ir, mem, sp - 3, 0);
@@ -1287,7 +1581,9 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                     } else {
                         rd = vsAllocTmp(ir, mem);
                     }
-                    emit32(ir, mem, 0xCA800000 | (rm << 16) | (rv << 10) | (rn << 5) | rd); // eor rd, rn, rm, asr #k
+                    let eor = 0xCA800000; // asr
+                    if (a != 0) { eor = 0xCA400000; } // lsr
+                    emit32(ir, mem, eor | (rm << 16) | (rv << 10) | (rn << 5) | rd);
                     if (directXorStore) { i = i + 2; }
                     else { vsPush(ir, VK_TMP(), rd); i = i + 1; }
                     prevOp = OP_XOR();
@@ -1297,8 +1593,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 // ALU op: check direct-store lookahead (zero extra mov!) & MADD fusion!
                 let maddKind: i64 = 0; // 1 = +IMM, 2 = +LOAD(reg)
                 let maddVal: i64 = 0;
-                if (op == OP_MUL() && !(rk == VK_IMM() && (a64Pow2Shift(rv) > 0 || a64Pow2Plus1(rv) > 0 || a64Pow2Minus1(rv) > 0 || rv == 10 || rv == 96)) &&
-                    i + 2 < n && ir[IR_BASE(ir) + (i + 2) * 3] == OP_ADD()) {
+                if (op == OP_MUL() && !a64Checked(b) && !(rk == VK_IMM() && (a64Pow2Shift(rv) > 0 || a64Pow2Plus1(rv) > 0 || a64Pow2Minus1(rv) > 0 || rv == 10 || rv == 96)) &&
+                    i + 2 < n && ir[p + 6] == OP_ADD() && !a64Checked(ir[p + 8])) {
                     const nxOp = ir[IR_BASE(ir) + (i + 1) * 3];
                     if (nxOp == OP_PUSH_INT()) {
                         maddKind = 1;
@@ -1330,17 +1626,16 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                     const p2m1 = a64Pow2Minus1(rv);
                     if ((op == OP_ADD() || op == OP_SUB()) && rv >= 0 && rv <= 4095) { useImm = true; }
                     else if (op == OP_AND() && bm > 0) { useImm = true; }
-                    else if (op == OP_SHL() && rv >= 1 && rv <= 63) { useImm = true; }
-                    else if (op == OP_SHR() && rv >= 1 && rv <= 63) { useImm = true; }
-                    else if (op == OP_MUL() && (p2 > 0 || p2p1 > 0 || p2m1 > 0 || rv == 10 || rv == 96)) { useImm = true; }
+                    else if ((op == OP_SHL() || op == OP_SHR()) && rv >= 1 && rv < a64Width(b)) { useImm = true; }
+                    else if (op == OP_MUL() && !a64Checked(b) && (p2 > 0 || p2p1 > 0 || p2m1 > 0 || rv == 10 || rv == 96)) { useImm = true; }
                 }
                 // Check if divisor is a known non-zero hoisted constant (and whether we hoisted its umulh magic multiplier!)
                 let knownNonZeroDiv = false;
                 let divMagReg: i64 = 0;
                 let divMagSh: i64 = 0;
-                if ((op == OP_DIV() || op == OP_MOD()) && rk == VK_REG() && nHoist > 0) {
+                if ((op == OP_DIV() || op == OP_MOD()) && a == 0 && rk == VK_REG() && nHoist > 0) {
                     for (let h: i64 = 0; h < nHoist; h = h + 1) {
-                        if (hoistReg[h] == rv && hoistVal[h] != 0) {
+                        if (hoistReg[h] == rv && hoistVal[h] != 0 && hoistVal[h] != -1) {
                             knownNonZeroDiv = true;
                             divMagReg = hoistMagReg[h];
                             divMagSh = hoistMagSh[h];
@@ -1377,15 +1672,17 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                     emit32(ir, mem, 0x9B000000 | (rm << 16) | (ra << 10) | (rn << 5) | rd); // madd rd, rn, rm, ra
                     i = i + 2;
                 } else if (useImm) {
-                    if (op == OP_ADD())      { emit32(ir, mem, 0x91000000 | (rv << 10) | (rn << 5) | rd); }
-                    else if (op == OP_SUB()) { emit32(ir, mem, 0xD1000000 | (rv << 10) | (rn << 5) | rd); }
+                    if (op == OP_ADD())      { a64AddSub(ir, mem, 0x91000000 | (rv << 10) | (rn << 5) | rd, b); }
+                    else if (op == OP_SUB()) { a64AddSub(ir, mem, 0xD1000000 | (rv << 10) | (rn << 5) | rd, b); }
                     else if (op == OP_AND()) {
                         const bm = a64BitmaskBits(rv);
                         emit32(ir, mem, 0x92400000 | ((bm - 1) << 10) | (rn << 5) | rd);
                     } else if (op == OP_SHL()) {
                         emit32(ir, mem, 0xD3400000 | (((64 - rv) & 63) << 16) | ((63 - rv) << 10) | (rn << 5) | rd);
                     } else if (op == OP_SHR()) {
-                        emit32(ir, mem, 0x9340FC00 | (rv << 16) | (rn << 5) | rd);
+                        let shiftOp = 0x9340FC00; // asr
+                        if (a != 0) { shiftOp = 0xD340FC00; } // lsr
+                        emit32(ir, mem, shiftOp | (rv << 16) | (rn << 5) | rd);
                     } else if (op == OP_MUL()) {
                         const p2 = a64Pow2Shift(rv);
                         const p2p1 = a64Pow2Plus1(rv);
@@ -1432,7 +1729,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                         emit32(ir, mem, 0x9B008040 | (rm << 16) | (rn << 10) | rd);
                     }
                 } else {
-                    a64EmitRegAlu(ir, mem, op, (rd << 16) | (rn << 8) | rm);
+                    a64EmitRegAlu(ir, mem, op, (rd << 16) | (rn << 8) | rm, b);
                 }
 
                 if (directStore) {
@@ -1534,7 +1831,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             vsFlushPrefix(ir, mem, sp - 1);
             vsMatTo(ir, mem, sp - 1, 0);
             ir[ST_VSP()] = sp - 1;
-            if (op == OP_PRINT_INT())       { a64BlHelper(ir, mem, HLP_PINT()); }
+            if (op == OP_PRINT_INT())       { a64MovImm(ir, mem, 1, a); a64BlHelper(ir, mem, HLP_PINT()); }
             else if (op == OP_PRINT_STR())  { a64BlHelper(ir, mem, HLP_PSTR()); }
             else                            { a64BlHelper(ir, mem, HLP_PBOOL()); }
         } else if (op == OP_PRINT_NL()) {
@@ -1910,7 +2207,12 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 emit32(ir, mem, 0xF9001001);                                  // str x1, [x0, #32]
             }
         } else if (op == OP_TRAP()) {
-            a64BHelper(ir, mem, HLP_TRAP());
+            if (checkFailure == 0) {
+                checkFailure = a64ErrorStub(ir, mem, -1, "error: runtime check failed\n");
+            } else {
+                const site = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);
+                a64PatchB26(mem, site, checkFailure);
+            }
         }
         prevOp = op;
     }

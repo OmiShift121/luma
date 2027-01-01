@@ -383,18 +383,23 @@ arm64_codegen:
     jmp .La64_pb_enc
 
 .La64_p_bss:
-    # Patch `adrp xd, page_delta` to the 4 KiB-aligned RW .data/.bss base address
+    # ADRP always counts 4 KiB units, even when the OS maps larger pages.
     cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
     je .La64_pb_uefi
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .La64_pb_uefi
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .La64_pb_mac
-    # Linux ARM64 ELF64 (2 phdrs -> code at 0x400000 + 176, bss at 0x400000 + align_up_4k(176+code+ro))
+    # ELF64 with two headers. Match the RW segment alignment in elf64_emit.
     lea rax, [r15 + 176]
     add rax, qword ptr [rip + g_rodata_len]
-    add rax, 0xFFF
-    and rax, -0x1000
+    mov edx, 4096
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 1f
+    mov edx, LINUX_ARM64_ELF_ALIGN
+1:  lea rax, [rax + rdx - 1]
+    neg rdx
+    and rax, rdx
     add rax, 0x400000                       # bss_va
     lea r9, [rcx + 0x400000 + 176]          # pc_va
     jmp .La64_pb_enc

@@ -288,12 +288,7 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curAndMax: i64, path: str): i
     const curLen = curAndMax >> 28;
     const maxSrc = curAndMax & 0xFFFFFFF;
     const nread = fs.readBytes(path, scratch) as i64;
-    if (nread < 0) {
-        print("error: could not read file '");
-        print(path);
-        println("'");
-        return -1;
-    }
+    if (nread < 0) { return -1; }
     if (curLen + nread + 2 > maxSrc) {
         return -2;
     }
@@ -360,6 +355,11 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
             nextSrc = nr + 1;
         } else {
             nextSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, pstr);
+            if (nextSrc == -1) {
+                print("error[E0305]: cannot find the imported file '");
+                print(pstr);
+                println("'");
+            }
             if (nextSrc < 0) { return nextSrc; }
         }
         if (nextSrc >= maxSrc) {
@@ -417,6 +417,11 @@ function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
     for (let f: i64 = 0; f < fileCnt; f = f + 1) {
         const fpath = os.argStr(fileArgIdx[f]);
         totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, fpath);
+        if (totalSrc == -1) {
+            print("error: could not read file '");
+            print(fpath);
+            println("'");
+        }
         if (totalSrc < 0) { return totalSrc; }
     }
     return totalSrc;
@@ -442,6 +447,7 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
     if (totalSrc < 0) { return totalSrc; }
     if (fs.exists("src/lib.lm")) {
         totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, "src/lib.lm");
+        if (totalSrc == -1) { println("error: could not read file 'src/lib.lm'"); }
     }
     if (totalSrc < 0) { return totalSrc; }
     return (totalSrc << 8) | (tgt & 255);
@@ -521,7 +527,7 @@ function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
     } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
         codegenX32(ir, mem);
     } else if (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64() || tgt == TGT_WIN_A64()) {
-        codegenA64(ir, mem);
+        codegenA64(ir, mem, release);
     } else if (tgt == TGT_LINUX_A32()) {
         codegenA32(ir, mem);
     } else if (tgt == TGT_WIN_A32()) {

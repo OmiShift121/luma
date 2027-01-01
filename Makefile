@@ -403,7 +403,7 @@ help:
 	@echo "  make uefi-selftest Compile the full UEFI x86_64 self-test (.efi) example"
 	@echo "  make uefi-arm64-selftest Compile the full UEFI AArch64 self-test (.efi) example"
 	@echo "  make bootstrap       Rebuild and verify build/luma-selfhost (optional BOOTSTRAP_SEED=path)"
-	@echo "  make selfhost-parity Check the self-built compiler against every tests/run output"
+	@echo "  make selfhost-parity Check self-hosted output, runtime traps, diagnostics and libraries"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"
@@ -417,5 +417,12 @@ BOOTSTRAP_SEED ?= $(if $(wildcard $(SELFHOST)),$(SELFHOST),$(TARGET))
 bootstrap: $(SELFHOST_INFO) $(if $(filter $(TARGET),$(BOOTSTRAP_SEED)),$(TARGET))
 	@$(PYTHON) tools/bootstrap.py --seed "$(BOOTSTRAP_SEED)" --output "$(SELFHOST)"
 
+# Keep a bootstrap from an existing compiler independent of the assembler.
+# A normal build also compares diagnostics and traps with the full compiler.
+SELFHOST_REFERENCE = $(if $(wildcard $(TARGET)),--full "$(TARGET)")
 selfhost-parity: bootstrap
 	@$(PYTHON) tests/cli/selfhost_release.py "$(SELFHOST)" --all
+	@$(PYTHON) tests/cli/selfhost_runtime.py "$(SELFHOST)" $(SELFHOST_REFERENCE) $(if $(shell command -v qemu-aarch64),--qemu qemu-aarch64)
+	@$(PYTHON) tests/cli/selfhost_diagnostics.py "$(SELFHOST)" $(SELFHOST_REFERENCE)
+	@$(PYTHON) -B tests/cli/selfhost_libraries.py "$(SELFHOST)"
+	@if command -v qemu-aarch64 >/dev/null; then $(PYTHON) tests/cli/selfhost_arm64_pairs.py "$(SELFHOST)" --qemu qemu-aarch64; fi

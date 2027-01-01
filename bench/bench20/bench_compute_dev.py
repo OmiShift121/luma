@@ -4,6 +4,7 @@
 Includes Blood (https://github.com/anomalyco/blood), LuaJIT, Nim, OCaml, and Luma's pure-Luma native ARM64 selfhost compiler!
 """
 
+from contextlib import contextmanager
 import json
 import os
 import statistics
@@ -982,13 +983,17 @@ def run_selfhost_bench(tdp, ref_vals):
     }
 
 
-def main():
+@contextmanager
+def compute_cases():
+    """Create shared inputs and language commands for the benchmark runners."""
     with tempfile.TemporaryDirectory(prefix="luma_bench20_") as td:
         tdp = Path(td)
         cwd0 = os.getcwd()
-        os.chdir(tdp)
-        kernels.inputs()
-        os.chdir(cwd0)
+        try:
+            os.chdir(tdp)
+            kernels.inputs()
+        finally:
+            os.chdir(cwd0)
 
         blood_env = os.environ.copy()
         blood_env["BLOOD_CPU"] = "native"
@@ -1192,6 +1197,11 @@ def main():
             },
         ]
 
+        yield tdp, langs, make_bad
+
+
+def main():
+    with compute_cases() as (tdp, langs, make_bad):
         results = {}
         ref_vals = None
         print("=== 20-Language + Blood + Luma-Selfhost Benchmark (Compute, Build, Check, Fix Loop) ===", flush=True)

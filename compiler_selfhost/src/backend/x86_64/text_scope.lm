@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import {
+    OP_JMP, OP_LABEL, OP_JZ, OP_STORE, OP_LOAD, OP_PUSH_INT, OP_PUSH_STR,
+    OP_ADD, OP_SHR, OP_NEG, OP_NOT, OP_EQ, OP_GE, OP_CAST, OP_STR_LEN, OP_TEXT,
+    ST_NEED_EXTRA, LINK_TEXT_SLABS, ST_CODE_LEN, PAT_BSS, emit8, emit16, emit32, addPatch
+} from "../../common/defs.lm";
+
+// Recognize a bottom-tested loop with a straight-line body, step and
+// condition. Track temporary string pointers on the stack and in locals.
+// No local that holds a new pointer may carry it into the next iteration.
+// Refuse calls, indirect stores and branches, including break and continue.
+export function reusableText(ir: i64[], p: i64, end: i64): bool {
+    if (p + 8 >= end || ir[p] != OP_JMP() || ir[p + 3] != OP_LABEL()) { return false; }
+    let liveIn = 0;
+    let strings = 0;
+    let stack = 0;
+    let depth = 0;
+    let labels = 0;
+    let allocates = false;
+    for (let q = p + 6; q < end && q < p + 384; q += 3) {
+        const op = ir[q];
+        const a = ir[q + 1];
+        if (op == OP_LABEL()) {
+            if (depth != 0 || labels >= 2) { return false; }
+            labels += 1;
+            if (labels == 2 && a != ir[p + 1]) { return false; }
+        } else if (op == OP_JZ()) {
+            return labels == 2 && a == ir[p + 4] && depth == 1 && stack == 0 && allocates;
+        } else if (op == OP_LOAD() || op == OP_STORE()) {
+            if (a < 0 || a >= 30) { return false; }
+            const bit = 1 << a;
+            if (op == OP_LOAD()) {
+                stack = stack << 1;
+                depth += 1;
+                if ((strings & bit) != 0) { stack = stack | 1; }
+                else { liveIn = liveIn | bit; }
+            } else {
+                if (depth != 1 || labels == 2) { return false; }
+                if (stack != 0) {
+                    if ((liveIn & bit) != 0 || labels != 0) { return false; }
+                    strings = strings | bit;
+                } else if ((strings & bit) != 0) { return false; }
+                depth = 0;
+                stack = 0;
+            }
+        } else if (op == OP_PUSH_INT() || op == OP_PUSH_STR()) {
+            depth += 1;
+            stack = stack << 1;
+        } else if (op == OP_TEXT()) {
+            if (a < 0 || a > 3 || labels != 0) { return false; }
+            if (a == 0) { depth -= 1; stack = stack >> 1; }
+            if (depth < 1) { return false; }
+            allocates = true;
+            stack = stack | 1;
+        } else if (op == OP_STR_LEN()) {
+            if (depth < 1) { return false; }
+            stack = stack & (0 - 2);
+        } else if ((op >= OP_ADD() && op <= OP_SHR()) || (op >= OP_EQ() && op <= OP_GE())) {
+            if (depth < 2 || (stack & 3) != 0) { return false; }
+            depth -= 1;
+            stack = stack >> 1;
+        } else if (op == OP_NEG() || op == OP_NOT() || op == OP_CAST()) {
+            if (depth < 1 || (stack & 1) != 0) { return false; }
+        } else { return false; }
+        if (depth > 30) { return false; }
+    }
+    return false;
+}
+
+// Use the two spare words below the locals for the allocator cursor
+// and slab end. A new slab was allocated entirely by the loop, so rewind
+// to its base. Never rewind after the last iteration. Clear reused bytes
+// because the allocator promises zeroed storage to subsequent callers.
+export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_BSS(), 0x2000, 0);
+    emit32(ir, mem, 0);                                     // lea rdx,[rip+allocator]
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0xB5);
+    emit32(ir, mem, -(slots + 2) * 8);                     // lea rsi,[rbp+mark]
+    if (rewind) {
+        if ((ir[ST_NEED_EXTRA()] & LINK_TEXT_SLABS()) != 0) {
+            // Unmap slabs newer than the mark in reverse order, keeping
+            // the first slab if the arena was initially empty. Mark the
+            // previous slab full so the rewind below clears all used bytes.
+            emit32(ir, mem, 0x08428B48);                   // again: mov rax,[rdx+8]
+            emit32(ir, mem, 0x08463B48);                   // cmp rax,[rsi+8]
+            emit16(ir, mem, 0x2D74);                       // je done
+            emit32(ir, mem, 0x107A8B48);                   // mov rdi,[rdx+16]
+            emit32(ir, mem, 0x10EF8348);                   // sub rdi,16
+            emit16(ir, mem, 0x8B48); emit8(ir, mem, 15);   // mov rcx,[rdi]
+            emit16(ir, mem, 0x8548); emit8(ir, mem, 0xC9); // test rcx,rcx
+            emit16(ir, mem, 0x1D74);                       // je done
+            emit32(ir, mem, 0x076F0FF3);                   // movdqu xmm0,[rdi]
+            emit32(ir, mem, 0x427F0FF3); emit8(ir, mem, 8); // movdqu [rdx+8],xmm0
+            emit16(ir, mem, 0x8948); emit8(ir, mem, 10);   // mov [rdx],rcx
+            emit8(ir, mem, 0x56);                          // push rsi
+            emit16(ir, mem, 0x2948); emit8(ir, mem, 0xF8); // sub rax,rdi
+            emit16(ir, mem, 0x8948); emit8(ir, mem, 0xC6); // mov rsi,rax
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 11);     // munmap
+            emit16(ir, mem, 0x050F); emit8(ir, mem, 0x5E); // syscall, pop rsi
+            emit16(ir, mem, 0xC9EB);                       // jmp again
+        }
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x0A); // mov rcx,[rdx]
+        emit32(ir, mem, 0x08428B48);                       // mov rax,[rdx+8]
+        emit32(ir, mem, 0x08463B48);                       // cmp rax,[rsi+8]
+        emit8(ir, mem, 0x74); emit8(ir, mem, 11);           // je rewind
+        emit32(ir, mem, 0x08468948);                       // mov [rsi+8],rax
+        emit32(ir, mem, 0x107A8B48);                       // mov rdi,[rdx+16]
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x3E); // mov [rsi],rdi
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x3E); // mov rdi,[rsi]
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x3A); // mov [rdx],rdi
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xF9); // sub rcx,rdi
+        emit32(ir, mem, 0xAAF3C031);                       // xor eax,eax; rep stosb
+        return;
+    }
+    emit32(ir, mem, 0x026F0FF3);                           // save: movdqu xmm0,[rdx]
+    emit32(ir, mem, 0x067F0FF3);                           // movdqu [rsi],xmm0
+}

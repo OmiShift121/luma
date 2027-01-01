@@ -1693,8 +1693,9 @@ cg_case_var:
     jne 2f                                  # normal while with 0 breaks -> keep loop-cond bchk facts!
 1:  call cg_bchk_clear
 2:  cmp dword ptr [rbp - 40], 0; je 3f
+    cmp dword ptr [rbp - 40], 2; je 4f      # keep last iteration's live string
     mov edi, 1; call cg_emit_str_scope_op
-    dec qword ptr [rip + cg_str_active]
+4:  dec qword ptr [rip + cg_str_active]
 3:  dec qword ptr [rip + cg_loop_depth]
     mov rdi, r12
     mov rsi, rbx

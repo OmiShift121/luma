@@ -1,9 +1,4 @@
-# compiler/backend/formats/elf64.s - Minimal Direct Linux x86_64 ELF64 Emitter
-# Produces a tiny, zero-bloat static Linux x86_64 ELF64 executable:
-#   - 64-byte Elf64_Ehdr
-#   - 56-byte Elf64_Phdr (single PT_LOAD PF_R|PF_X at vaddr 0x400000)
-#   - Raw .text (g_code_buf) + .rodata (g_rodata_buf) right at file offset 120
-# Typical output size for "Hello, Luma": ~190-240 bytes total
+# compiler/backend/formats/elf64.s - Static ELF64 with RX text and optional zero-filled RW data
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
@@ -97,23 +92,28 @@ elf64_emit:
     mov qword ptr [r12 + 64 + 24], rax  # p_paddr = 0x400000
     mov qword ptr [r12 + 64 + 32], rbx  # p_filesz = total
     mov qword ptr [r12 + 64 + 40], rbx  # p_memsz = total
-    mov qword ptr [r12 + 64 + 48], 0x1000 # p_align = 4096
+    mov edx, 4096
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 1f
+    mov edx, LINUX_ARM64_ELF_ALIGN
+1:  mov qword ptr [r12 + 64 + 48], rdx  # p_align
 
     # --- Optional Elf64_Phdr 1 (56 bytes at offset 120): PF_R | PF_W (.bss) ---
     mov rcx, qword ptr [rip + g_bss_size]
     test rcx, rcx
     jz .Le64_copy
-    lea rax, [rbx + 0xFFF]
-    and rax, -0x1000
+    mov qword ptr [r12 + 120 + 48], rdx # same p_align for both segments
+    lea rax, [rbx + rdx - 1]
+    neg rdx
+    and rax, rdx
     add rax, ELF_BASE_VADDR             # page-aligned RW vaddr
     mov dword ptr [r12 + 120 + 0],  1   # PT_LOAD
     mov dword ptr [r12 + 120 + 4],  6   # PF_R | PF_W
-    mov qword ptr [r12 + 120 + 8],  0   # p_offset = 0 (aligned mod 0x1000 == p_vaddr mod 0x1000)
+    mov qword ptr [r12 + 120 + 8],  0   # p_offset = 0, no padding in the file
     mov qword ptr [r12 + 120 + 16], rax # p_vaddr
     mov qword ptr [r12 + 120 + 24], rax # p_paddr
     mov qword ptr [r12 + 120 + 32], 0   # p_filesz = 0 (zero-filled)
     mov qword ptr [r12 + 120 + 40], rcx # p_memsz = g_bss_size
-    mov qword ptr [r12 + 120 + 48], 0x1000
 
 .Le64_copy:
     # Copy .text machine code at offset hdr_total

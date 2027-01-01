@@ -1,4 +1,6 @@
 // print (no automatic newline) vs println, plus string escape sequences.
+// On Windows too, "\n" writes a line feed and "/n" prints literally.
+// Use "\r\n" when the output needs CRLF line endings.
 // Run directly: ./build/luma examples/scripts/print_and_escapes.lm
 
 function main() {

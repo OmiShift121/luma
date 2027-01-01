@@ -1169,6 +1169,8 @@ cg_lstr_walk:
     mov r13d, esi
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
+    cmp r13d, 3
+    je .Llsw_overwrite
     cmp r13d, 1
     je .Llsw_p2
     # Pass 2 follows scalar-returning helpers for allocations only. Their
@@ -1254,6 +1256,41 @@ cg_lstr_walk:
     call cg_lstr_walk
     jmp .Llsw_kids
 41: mov qword ptr [rip + cg_lstr_has_alloc], 1
+    jmp .Llsw_kids
+
+# A straight-line loop can keep its final iteration and discard all
+# earlier ones if the outer string is always replaced and never read.
+# Whitelist scalar expressions only. Reject branches, partial stores,
+# calls, aliases and control transfers that could skip the replacement.
+.Llsw_overwrite:
+    cmp eax, NODE_BLOCK; je .Llsw_kids
+    cmp eax, NODE_LET; je .Llsw_local_store
+    cmp eax, NODE_ASSIGN; je .Llsw_local_store
+    cmp eax, NODE_BINARY; je .Llsw_kids
+    cmp eax, NODE_CAST; je .Llsw_kids
+    cmp eax, NODE_UNARY; je .Llsw_kids
+    cmp eax, NODE_INT; je .Llsw_done
+    cmp eax, NODE_STR; je .Llsw_done
+    cmp eax, NODE_BOOL; je .Llsw_done
+    cmp eax, NODE_METHOD; je .Llsw_simple_method
+    cmp eax, NODE_LEN; je .Llsw_scalar_read
+    cmp eax, NODE_IDENT; jne .Llsw_bad
+.Llsw_scalar_read:
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp edx, dword ptr [rip + cg_lstr_evac_vars]; je .Llsw_bad
+    jmp .Llsw_scalar
+.Llsw_simple_method:
+    cmp qword ptr [r12 + NODE_OFF_B], -1; jne .Llsw_bad
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp edx, BUILTIN_STR_LEN; je .Llsw_kids
+    cmp edx, BUILTIN_TO_STRING; je .Llsw_kids
+    jmp .Llsw_bad
+.Llsw_local_store:
+    mov edx, dword ptr [r12 + NODE_OFF_SYM]
+.Llsw_scalar:
+    cmp edx, CG_MAX_VARS; jae .Llsw_bad
+    mov rcx, qword ptr [rip + cg_lstr_vmeta]
+    cmp dword ptr [rcx + rdx * 4], TY_F64; ja .Llsw_bad
     jmp .Llsw_kids
 
 .Llsw_p2:
@@ -1457,11 +1494,34 @@ cg_loop_str_reclaim_ok:
     cmp qword ptr [rip + cg_try_frame], 0; jne .Llsr_no
     mov rsi, qword ptr [rip + cg_cur_fn_idx]
     mov rdx, qword ptr [rip + cg_cur_vmeta]
+    push rdi
     call cg_check_str_loop
-    cmp eax, 1
-    je 2f
-    xor eax, eax
-2:  ret
+    pop rdi
+    cmp eax, 2
+    jne .Llsr_done
+    cmp qword ptr [rip + cg_lstr_evac_cnt], 1; jne .Llsr_no
+    cmp qword ptr [rip + cg_prog_has_unsafe], 0; jne .Llsr_no
+    cmp qword ptr [rip + cg_str_may_change], 0; jne .Llsr_no
+    push r12
+    mov r12, rdi
+    mov eax, dword ptr [r12 + NODE_OFF_KIND]
+    cmp eax, NODE_WHILE; je .Llsr_while
+    cmp eax, NODE_FOR_RANGE; je .Llsr_range
+    mov rdi, qword ptr [r12 + NODE_OFF_D]; mov esi, 3; call cg_lstr_walk
+    jmp .Llsr_cond
+.Llsr_while:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, 3; call cg_lstr_walk
+.Llsr_cond:
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, 3; call cg_lstr_walk
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_WHILE; je .Llsr_result
+.Llsr_range:
+    mov rdi, qword ptr [r12 + NODE_OFF_C]; mov esi, 3; call cg_lstr_walk
+.Llsr_result:
+    pop r12
+    mov eax, dword ptr [rip + cg_lstr_ok]
+    add eax, eax                            # 2 = rewind only on body entry
+.Llsr_done:
+    ret
 
 # cg_check_str_loop(rdi=loop, rsi=function index, rdx=variable types)
 # Returns: 0 = cannot reclaim, 1 = plain rewind, 2 = evacuating rewind (cg_lstr_evac_cnt in 1..4)
@@ -1666,9 +1726,10 @@ cg_begin_str_scope:
     test eax, eax
     jz 1f
     inc qword ptr [rip + cg_str_active]
+    push rax
     xor edi, edi
     call cg_emit_str_scope_op
-    mov eax, 1
+    pop rax
     ret
 1:  xor eax, eax
     ret

@@ -1,0 +1,118 @@
+{
+  "system": "Linux-7.4.0-x86_64-with-glibc2.44",
+  "affinity": [
+    8
+  ],
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "command": "bench/bench_stdlib/run_linux.py --suite stdlib --only Swift --rounds 5 --json {work}/stdlib-swift.json",
+  "versions": {
+    "Luma": "luma 0.11.0 (f5211f6 2027-01-01)",
+    "GCC": "gcc (GCC) 16.2.0",
+    "Clang": "clang version 23.1.7",
+    "G++": "g++ (GCC) 16.2.0",
+    "Rust": "rustc 1.100.1 (20ddd0171 2026-11-25) (built from a source tarball)",
+    "Go": "go version go1.27.5 linux/amd64",
+    "Java": "openjdk version \"21.0.13.1\" 2026-11-17",
+    "Node": "v22.24.0",
+    "Bun": "1.5.0",
+    "Deno": "deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)",
+    "Python": "Python 3.14.11",
+    "Ruby": "ruby 3.4.13 (2026-11-19 revision 48857d6f2e) +PRISM [x86_64-linux]",
+    "Perl": "This is perl 5, version 42, subversion 3 (v5.42.3) built for x86_64-linux-thread-multi",
+    "PHP": "PHP 8.5.14 (cli) (built: Dec 15 2026 22:01:04) (NTS)",
+    "Zig": "0.15.2",
+    "OCaml": "5.5.2",
+    "Lua": "Lua 5.4.9  Copyright (C) 1994-2026 Lua.org, PUC-Rio",
+    "LuaJIT": "LuaJIT 2.1.1791890110 -- Copyright (C) 2005-2026 Mike Pall. https://luajit.org/",
+    "Nim": "Nim Compiler Version 2.2.12 [Linux: amd64]",
+    "Blood": "blood 0.0.30 (#b47e811c, store vintage #0a10e4f8)",
+    "Swift": "Swift version 6.4.2 (swift-6.4.2-RELEASE)",
+    "OpenSSL, zlib": [
+      "3.5.10",
+      "1.4"
+    ]
+  },
+  "builds": [
+    "swiftc -O -whole-module-optimization -I{packages}/openssl-3.5.10-dev/include -I{packages}/zlib-1.4-dev/include -import-objc-header {root}/bench/bench_stdlib/linux/swift.h {work}/standard.swift -L{packages}/openssl-3.5.10/lib -L{packages}/zlib-1.4/lib -lcrypto -o {work}/swift-std"
+  ],
+  "gzip_bytes": {},
+  "failures": {},
+  "samples_ms": {
+    "stdlib": {
+      "Swift": [
+        {
+          "sha256": 5.629831,
+          "md5": 10.75227,
+          "hmac": 21.004988,
+          "b64_enc": 4.788951,
+          "b64_dec": 5.377835,
+          "hex_ed": 7.490169,
+          "rand": 3.110938,
+          "time": 46.537361,
+          "path": 5.684493
+        },
+        {
+          "sha256": 5.601852,
+          "md5": 10.817362,
+          "hmac": 21.405139,
+          "b64_enc": 5.448357,
+          "b64_dec": 4.77665,
+          "hex_ed": 7.491689,
+          "rand": 3.411206,
+          "time": 46.11631,
+          "path": 6.173866
+        },
+        {
+          "sha256": 5.712533,
+          "md5": 10.807122,
+          "hmac": 22.515697,
+          "b64_enc": 5.18306,
+          "b64_dec": 5.190571,
+          "hex_ed": 8.280178,
+          "rand": 3.120359,
+          "time": 46.249324,
+          "path": 5.667572
+        },
+        {
+          "sha256": 5.784126,
+          "md5": 10.981516,
+          "hmac": 21.257305,
+          "b64_enc": 4.902264,
+          "b64_dec": 5.599621,
+          "hex_ed": 7.458197,
+          "rand": 3.101929,
+          "time": 47.268239,
+          "path": 5.54742
+        },
+        {
+          "sha256": 5.671132,
+          "md5": 10.919765,
+          "hmac": 21.329107,
+          "b64_enc": 5.598471,
+          "b64_dec": 4.819221,
+          "hex_ed": 7.908899,
+          "rand": 3.316303,
+          "time": 46.476879,
+          "path": 5.935589
+        }
+      ]
+    },
+    "production": {}
+  },
+  "medians_ms": {
+    "stdlib": {
+      "Swift": {
+        "sha256": 5.671132,
+        "md5": 10.817362,
+        "hmac": 21.329107,
+        "b64_enc": 5.18306,
+        "b64_dec": 5.190571,
+        "hex_ed": 7.491689,
+        "rand": 3.120359,
+        "time": 46.476879,
+        "path": 5.684493
+      }
+    },
+    "production": {}
+  }
+}

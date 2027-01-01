@@ -19,15 +19,18 @@ works in a clean checkout without building the assembly compiler.
 
 ```sh
 make bootstrap BOOTSTRAP_SEED=/path/to/luma
+make selfhost-parity
 ```
 
 The Linux x86-64 release of 0.10.12 predates `Vec.zeroed` and has a smaller
 parser arena. For that release, the bootstrap tool builds a temporary
-Linux x86-64 first stage with fixed arenas and explicit vector initialization.
+Linux x86-64 compiler with fixed arenas and explicit vector initialization.
 This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
-do not need, including lambdas and generic specialization. Stages 2 and 3
-use the complete, unmodified sources. All temporary sources live
+do not need, including lambdas and generic specialization. It skips optional
+instruction selection and temporary string optimizations to fit the legacy
+parser. It then builds stage 1. All three numbered stages use the complete
+sources. All temporary sources live
 in an isolated directory. To start over with the current full compiler,
 run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 
@@ -37,7 +40,7 @@ run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 2. Stage 1 builds stage 2 with `--release`. Stage 2 builds stage 3 from
    the same sources with the same flags.
 3. The tool compares stages 2 and 3 byte for byte, verifies the compiler
-   version and host, then builds and runs the hello example with stage 3.
+   version and host, then checks, builds and runs the hello example with stage 3.
 4. It installs stage 3 as `build/luma-selfhost` with an atomic rename.
 
 This checks that the compiler can reproduce itself. Language support and
@@ -50,6 +53,31 @@ server.
 The Linux x86-64 bootstrap passes all 97 paired programs in `tests/run`
 in both debug and release. The default suite discovers every `.out`
 fixture. Use `make selfhost-parity` to run those checks separately.
+
+On Linux x86-64, the compiler checks and builds all 17 native examples
+in [the example runner](../tools/run_examples.py). Tests run the 11
+runnable examples, including a TCP/UDP variant with local test ports.
+Additional tests cover file and directory operations, process output,
+HTTP requests split across reads and Healthcheck in watch mode.
+
+The x86-64 and ARM64 Linux backends check arithmetic overflow, division
+by zero, shifts and indexing in both profiles. Explicit wrapping operators
+retain their wrapping behavior. The [runtime tests](../tests/cli/selfhost_runtime.py)
+check exit status 101 and the error category for 215 debug and release
+cases. Errors still lack the full compiler's source locations and bounds
+details. The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
+the first error code on 19 invalid programs in both `check` and release builds.
+They also test valid programs near those error cases.
+
+Linux ARM64 currently runs 66 of the 97 output fixtures in both profiles.
+The [ARM64 runner](../tests/cli/selfhost_arm64_pairs.py) reports unsupported
+fixtures by compiler error and fails if a previously working program
+regresses. To test an ARM64 compiler on an x86-64 Linux machine, run
+
+```sh
+python3 tools/bootstrap.py --seed build/luma-selfhost --host linux-arm64 --output build/luma-arm64
+python3 tests/cli/selfhost_arm64_pairs.py build/luma-arm64 --compiler-runner qemu-aarch64
+```
 
 These tests cover generic records and functions, captured callbacks,
 vectors of records, optional values, results, maps, sets, JSON, regular
@@ -81,29 +109,46 @@ stride in the bootstrap and full compiler cannot expose raw addresses.
 On Linux and macOS x86-64, `StringBuilder` supports `append`, `appendInt`,
 `appendByte` and independent `toString()` snapshots. Template strings can
 include expressions and nested templates. ASCII case
-conversion preserves non-ASCII bytes. The runtime retains allocated
+conversion preserves non-ASCII bytes. The runtime generally retains allocated
 snapshots, boxed values and converted strings for the process lifetime.
+On Linux x86-64, release builds can reuse temporary storage in straight-line
+loops when each iteration replaces its string values before reading them.
+The final iteration stays live. Selected `while` loops can also reclaim
+temporary strings across calls and branches when all references stay
+local to the iteration. For example, Healthcheck can run repeated probes
+and keep the status file up to date without retaining every earlier
+report. Calls with mutable slice arguments or callbacks exclude this
+optimization. Other allocation patterns can still grow over time.
 
 Integer vectors support mutable parameters, including nested pushes that
 grow the backing buffer. Word-vector sums check each addition in source
 order. A reversed sum walks the buffer backward without a temporary copy.
 
 The standalone x86-64 compiler embeds selected runtime routines from
-`compiler/backend/x86_64` and the map and socket routines in
+`compiler/backend/x86_64` and map, file, process and socket routines in
 `compiler_selfhost/src/backend/x86_64`. After changing those routines, regenerate
 `src/backend/x86_64/numeric_blob.lm` from the repository root with
 `python3 tools/selfhost_numeric.py` and Clang. The generator checks that
 the assembled code has no relocations. Normal bootstrap builds use the
 checked-in source and need no runtime code generator.
 
+The x86-64 production routines have a separate generator.
+Run `python3 tools/compress_blobs.py --x86-prod` after editing the assembly
+in `compiler/backend/x86_64/prod_ext/`.
+
 ## Testing and benchmarks
 
 - `make test` compares Linux x86-64 bootstraps from two starting compilers,
   runs every paired example in debug and release modes, and checks
   Linux ARM64 self-compilation when `qemu-aarch64` is installed.
-- `make selfhost-parity` runs every paired source and expected-output
-  fixture in `tests/run` on Linux x86-64. A failure lists the affected
-  programs and profiles.
+- `make selfhost-parity` rebuilds the compiler and checks output, runtime
+  errors, diagnostics and libraries on Linux x86-64. When `build/luma`
+  is available, it also compares runtime stdout and diagnostic codes
+  with the full compiler. With `qemu-aarch64` installed, it also checks
+  generated Linux ARM64 programs.
+- [Compiler rebuild measurements](../bench/compare/linux-2027-01-01/selfhost/)
+  compare Luma and TinyCC building their own compilers. The same report
+  measures programs generated by several compilers on shared workloads.
 - `make dist-compilers` cross-compiles 12 host images using the full
   compiler. A cross-build alone does not verify native self-compilation.
 - `make && make bootstrap && python3 bench/selfhost.py --rounds 40`
@@ -144,3 +189,11 @@ and handles an odd final element separately. Checked vector sums retain
 their original order. Comparisons of indexed words can use a memory
 operand after a bounds check. Recursive procedures with an immediate
 return guard can test that guard before saving registers for the call.
+
+On ARM64 and x86-64, release builds share constant propagation.
+The ARM64 backend also uses checked register offsets for indexing.
+On x86-64, eligible fixed-array dot products check both spans and
+retain the source order of floating-point additions. A counted loop
+that fills a new vector can reserve capacity up front on Linux x86-64.
+See the [Linux benchmark results](../bench/compare/linux-2027-01-01/verified/)
+for timings of compiler rebuilds and the programs they generate.

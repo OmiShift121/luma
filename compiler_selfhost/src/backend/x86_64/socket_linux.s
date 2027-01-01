@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Linux x86-64. rdi/rsi are arguments, edx selects the operation,
+# Linux x86-64. rdi/rsi/rcx/r8 are arguments, edx selects the operation,
 # r11 points at the generated program's string allocator.
     cmp edx, 2
     jb .Lopen
@@ -10,6 +10,14 @@
     je .Lrecv
     cmp edx, 5
     je .Lclose
+    cmp edx, 8
+    je .Lopen
+    cmp edx, 9
+    je .Lsendto
+    cmp edx, 10
+    je .Lrecvbytes
+    cmp edx, 11
+    je .Lsendbytes
 
     # poll a single descriptor. Negative timeouts mean an infinite wait
     # to Linux, which isn't part of waitReadable's contract.
@@ -40,15 +48,36 @@
     mov eax, 3
     syscall
     ret
-.Lsend:
-    xor edx, edx
-1:  cmp byte ptr [rsi+rdx], 0
-    je 2f
-    inc rdx
-    jmp 1b
-2:  mov r10d, 0x4000  # MSG_NOSIGNAL
+.Lrecvbytes:
+    mov rdx, rcx
+.LrecvBuffer:
+    xor r10d, r10d
     xor r8d, r8d
     xor r9d, r9d
+    mov eax, 45
+    syscall
+    ret
+.Lsendbytes:
+    # Clamp the requested count to [0, capacity].
+    xor edx, edx
+    test r8, r8
+    cmovns rdx, r8
+    cmp rdx, rcx
+    cmova rdx, rcx
+    xor r8d, r8d
+    xor r9d, r9d
+    jmp .LsendPayload
+.Lsend:
+    xor r8d, r8d
+    xor r9d, r9d
+.LsendText:
+    xor edx, edx
+1:  cmp byte ptr [rsi+rdx], 0
+    je .LsendPayload
+    inc rdx
+    jmp 1b
+.LsendPayload:
+    mov r10d, 0x4000                        # MSG_NOSIGNAL
     mov eax, 44
     syscall
     ret
@@ -66,11 +95,7 @@
     test rax, rax
     jz .Lempty
     mov rsi, rax
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 45
-    syscall
+    call .LrecvBuffer
     test rax, rax
     js .Lempty
     mov byte ptr [rsi+rax], 0
@@ -83,6 +108,15 @@
     .byte 0
 .Lerror:
     mov rax, -1
+    ret
+.Lsendto:
+    # Save message and fd while parsing the address.
+    mov r11, r8
+    push rdi
+    mov rdi, rsi
+    mov rsi, rcx
+    call .Lopen
+    pop rcx
     ret
 .Lopen:
     cmp rsi, 65535
@@ -130,16 +164,24 @@
     rol si, 8
     mov [rsp+2], si
     mov [rsp+4], r8d
+    cmp edx, 9
+    je .Ldatagram
     mov edi, 2
     mov esi, 1
+    cmp edx, 8
+    jne 1f
+    inc esi                                 # SOCK_DGRAM
+1:
     xor edx, edx
     mov eax, 41
     syscall
     test rax, rax
     js .Ldone
     mov rdi, rax
-    cmp dword ptr [rsp+16], 0
-    jne .Lconnect
+    cmp dword ptr [rsp+16], 1
+    je .Lconnect
+    cmp dword ptr [rsp+16], 8
+    je .Lbind
     push 1
     mov r10, rsp
     mov r8d, 4
@@ -148,12 +190,15 @@
     mov eax, 54
     syscall
     add rsp, 8
+.Lbind:
     mov rsi, rsp
     mov edx, 16
     mov eax, 49
     syscall
     test rax, rax
     js .Lfail
+    cmp dword ptr [rsp+16], 8
+    je .Lcheck
     mov esi, 128
     mov eax, 50
     syscall
@@ -174,4 +219,12 @@
     push rax
     call .Lclose
     pop rax
+    jmp .Ldone
+
+.Ldatagram:
+    mov rdi, [rsp+32]                       # fd saved by .Lsendto
+    mov rsi, r11
+    mov r8, rsp
+    mov r9d, 16
+    call .LsendText
     jmp .Ldone
