@@ -3209,6 +3209,12 @@ else
     fail "Map/Set diagnostics or cross-compile failed"
 fi
 
+if python3 "$ROOT/tests/ffi/narrow_parameters.py" "$LUMA"; then
+    ok "C callers pass narrow arguments through registers and the stack"
+else
+    fail "Narrow System V arguments to exported Luma functions"
+fi
+
 if python3 "$ROOT/tests/ffi/visibility.py" "$LUMA"; then
     ok "Luma module exports cannot replace libc functions in native links"
 else

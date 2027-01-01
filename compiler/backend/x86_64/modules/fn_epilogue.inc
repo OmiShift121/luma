@@ -805,6 +805,25 @@ cg_emit_fn:
 .Lcf_ploop_int:
     cmp ebx, 6
     jae .Lcf_ploop_spill
+    # System V C callers need only supply the declared low bits. In
+    # particular, a negative short in edi can have a zero high dword.
+    # Normalize before using the value as a full-width Luma integer.
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz .Lcf_ploop_copy
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_BOOL; je .Lcf_ploop_narrow
+    cmp ecx, TY_I8; jb .Lcf_ploop_copy
+    cmp ecx, TY_U32; ja .Lcf_ploop_copy
+.Lcf_ploop_narrow:
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_ploop_w1_done
+    lea rax, [rip + .Labi_hw]
+    movzx edi, byte ptr [rax + rbx]
+    call cg_rax_from_hw
+    jmp .Lcf_ploop_normalize
+.Lcf_ploop_copy:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, ebx
     call cg_copy_abi_param
@@ -818,6 +837,16 @@ cg_emit_fn:
     mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
     lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
     call emit_u32
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz .Lcf_ploop_store
+.Lcf_ploop_normalize:
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_TYPE]
+    cmp edi, TY_BOOL
+    jne 1f
+    mov edi, TY_U8
+1:  call cg_emit_wrap
+.Lcf_ploop_store:
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
