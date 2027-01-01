@@ -16,8 +16,9 @@
     ret
 .Lrt_str_eq_end:
 
-# __rt_str_alloc(rdi=size) -> rax. Immutable strings can escape through
-# containers, returns and slices. Never relocate or recycle live storage.
+# __rt_str_alloc(rdi=size) -> rax=start, rdi=end (exclusive), clobbers r8.
+# Immutable strings can escape through containers, returns and slices.
+# Never relocate or recycle live storage.
 # +0 lock, +8 cursor, +16 remaining, +24 Linux refill count.
 # The first slab uses demand-zero BSS.
 .Lrt_str_alloc_start:
