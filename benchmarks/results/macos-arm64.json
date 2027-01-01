@@ -11,7 +11,7 @@
  },
  "languages": {
   "Luma": {
-   "version": "luma 0.12.0 (68575bf 2027-01-02)",
+   "version": "luma 0.12.0 (5813af4 2027-01-02)",
    "path": "./build/luma",
    "flags": "build --release {s} -o {o}",
    "link": "static, no libc",
@@ -20,7 +20,7 @@
   },
   "Luma (before)": {
    "version": "luma 0.11.0 (2027-01-01)",
-   "path": "/private/tmp/claude-501/s/721294393089/scratchpad/p5/before/build/luma",
+   "path": "./before/build/luma",
    "flags": "build --release {s} -o {o}",
    "link": "static, no libc",
    "executable": 1336920,
@@ -107,7 +107,7 @@
    "installed_kb": 254384
   },
   "Java (HotSpot)": {
-   "version": "?",
+   "version": "openjdk version \"27\" 2026-09-15",
    "path": "/opt/homebrew/opt/openjdk/bin/java",
    "flags": "-",
    "link": "JIT runtime",
@@ -211,7 +211,7 @@
    "installed_kb": null
   },
   "awk": {
-   "version": "?",
+   "version": "awk version 20200816",
    "path": "/usr/bin/awk",
    "flags": "-",
    "link": "interpreter",

@@ -206,7 +206,7 @@ def inventory():
         r = sh("echo 'puts [info patchlevel]' | tclsh") if l.name == "Tcl" else sh([l.tool, l.version])
         text = (r.stdout + r.stderr).strip()
         home = toolchain_dir(l)
-        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d|^openjdk \d", x)), "?")[:90], "path": str(l.tool).replace(str(ROOT), ".").replace(os.path.expanduser("~"), "~"),
+        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d|version .\d", x)), "?")[:90], "path": str(l.tool).replace(str(ROOT), ".").replace(os.path.expanduser("~"), "~"),
                          "flags": l.flags or "-", "link": l.link, "executable": os.path.getsize(os.path.realpath(l.tool)),
                          "installed_kb": tree_kb(home) if home and home.exists() else None}
     save("hardware", hw)

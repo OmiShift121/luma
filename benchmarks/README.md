@@ -46,4 +46,4 @@ docker run --rm --platform linux/amd64 -v "$PWD":/w -v DIR:/d IMAGE python3 /w/b
 - SHA-1 and Base64 use what each language offers: its library, or portable code when it has none. They compare what a user gets, not how well compilers translate one source.
 - Luma programs are static and contain no C library. C programs use the system's shared one, which is not counted in their size. The static C rows do count it.
 - A JIT language pays for its start once. The kernels do not include it, `startup` does.
-- "Toolchain installed" is the whole folder, which for some languages includes documentation or several compilers. "One file" means only the executable could be told apart from the system.
+- "Toolchain installed" is the whole folder, which for some languages includes documentation or several compilers. "One file" means the whole toolchain is one executable. A dash means its files are spread over system folders and were not measured.
