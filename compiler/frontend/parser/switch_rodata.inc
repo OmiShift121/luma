@@ -605,13 +605,17 @@ SEC_RODATA
 
 # Indexed by token kind minus TOK_PLUS. Zero stops binary parsing.
 .Lbinary_precedence:
-    .byte 9, 9, 10, 10, 10      # + - * / %
-    .byte 3, 3, 4, 4, 4, 4      # == != < <= > >=
-    .byte 2, 1                  # && ||
+    .byte 11, 11, 12, 12, 12     # + - * / %
+    .byte 5, 5, 6, 6, 6, 6       # == != < <= > >=
+    .byte 4, 3                   # && ||
     .space TOK_AMP - TOK_BANG
-    .byte 7, 5, 6, 0, 8, 8      # & | ^ ~ << >>
+    .byte 9, 7, 8, 0, 10, 10    # & | ^ ~ << >>
     .space TOK_PLUS_WRAP - TOK_PERCENTEQ
-    .byte 9, 9, 10, 9, 9, 10    # +% -% *% +| -| *|
+    .byte 11, 11, 12, 11, 11, 12 # +% -% *% +| -| *|
+    .space TOK_QQ - TOK_SWITCH
+    .byte 2                      # ??
+    .space TOK_PIPE_GT - TOK_TPL_STR
+    .byte 1                      # |>
 
 .Lcompound_tab:
     .byte TOK_PLUSEQ, TOK_PLUS, TOK_MINUSEQ, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH
