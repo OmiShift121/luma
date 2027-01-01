@@ -26,6 +26,7 @@ emit_u64:
     mov qword ptr [rip + g_code_len], rax
     ret
 
+.global emit_bytes
 emit_bytes:
     push rbx
     mov rbx, rsi

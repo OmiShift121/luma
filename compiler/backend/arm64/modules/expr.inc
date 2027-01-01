@@ -1180,6 +1180,49 @@ a64_emit_expr:
     # Zero-stack fast paths when RHS is NODE_STR / xReg or LHS is xReg
     mov r14, qword ptr [r12 + NODE_OFF_B]
     shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
+    # text + integer.toString(): the helper for the integer also copies the text
+    cmp ebx, TOK_PLUS; jne .Lae_str_two
+    cmp dword ptr [r14 + NODE_OFF_KIND], NODE_METHOD; jne .Lae_str_two
+    cmp dword ptr [r14 + NODE_OFF_SYM], BUILTIN_TO_STRING; jne .Lae_str_two
+    mov eax, dword ptr [r14 + NODE_OFF_AUX]
+    cmp eax, TY_STR;  je .Lae_str_two
+    cmp eax, TY_BOOL; je .Lae_str_two
+    cmp eax, TY_F32;  je .Lae_str_two
+    cmp eax, TY_F64;  je .Lae_str_two
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_STR; jne 2f
+    mov rdi, qword ptr [r13 + NODE_OFF_A]   # a zero byte would end the text early
+    mov rcx, qword ptr [r13 + NODE_OFF_B]
+1:  dec rcx; js 1f
+    cmp byte ptr [rdi + rcx], 0; jne 1b
+    jmp 2f
+1:  mov rdi, qword ptr [r14 + NODE_OFF_A]; call a64_emit_expr
+    mov rdi, qword ptr [r13 + NODE_OFF_A]
+    mov rsi, qword ptr [r13 + NODE_OFF_B]
+    call a64_add_rodata
+    mov edi, 1; mov esi, eax; call a64_emit_adr_rodata # adr x1, text
+    mov rsi, qword ptr [r13 + NODE_OFF_B]
+    mov edi, 2; call a64_mov_imm64          # x2 = length
+    jmp 4f
+2:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_try_ireg
+    cmp eax, 0; jl 3f
+    mov r13d, eax
+    mov rdi, qword ptr [r14 + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 1; mov esi, r13d; call a64_mov_rr
+    mov edi, 0x92800002; call a64_emit32    # mov x2, #-1 (length not known)
+    jmp 4f
+3:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_push_x0
+    mov rdi, qword ptr [r14 + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 1; call a64_pop                # x1 = text
+    mov edi, 0x92800002; call a64_emit32    # mov x2, #-1
+4:  mov edi, HELPER_I64_TO_STR
+    cmp dword ptr [r14 + NODE_OFF_AUX], TY_U64; jne 5f
+    mov edi, HELPER_U64_TO_STR
+5:  xor esi, esi; call a64_emit_bl_helper
+    jmp .Lae_ret
+.Lae_str_two:
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_STR
     jne .Lae_str_chk_rreg
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
@@ -1765,9 +1808,11 @@ a64_try_klen_off:
     cmp r13d, TY_U64;  je .Lam_ts_u64
     cmp r13d, TY_F32;  je .Lam_ts_f32
     cmp r13d, TY_F64;  je .Lam_ts_f64
+    mov edi, 0xD2800002; call a64_emit32    # mov x2, #0 (no text in front)
     mov edi, HELPER_I64_TO_STR; xor esi, esi; call a64_emit_bl_helper
     jmp .Lae_ret
 .Lam_ts_u64:
+    mov edi, 0xD2800002; call a64_emit32    # mov x2, #0
     mov edi, HELPER_U64_TO_STR; xor esi, esi; call a64_emit_bl_helper
     jmp .Lae_ret
 .Lam_ts_f32:

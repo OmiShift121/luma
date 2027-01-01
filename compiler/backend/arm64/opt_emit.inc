@@ -3310,6 +3310,10 @@ a64_emit_user_call:
     call a64_try_inline_body
     test eax, eax
     jnz .Laeuc_done
+    mov edi, ebx
+    call a64_emit_guarded_call
+    test eax, eax
+    jnz .Laeuc_done
 
     mov r8, qword ptr [rip + g_code_len]
     mov edi, 0x94000000

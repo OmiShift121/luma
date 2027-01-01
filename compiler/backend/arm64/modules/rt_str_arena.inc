@@ -69,6 +69,18 @@
     mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
     mov edi, 0xD65F03C0; call a64_emit32
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    # Take a block that an earlier loop round has finished with.
+    test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
+    jz 1f
+    .irp word, 0xF9401509, 0xB4000209, 0x529FFE0A, 0x72A001EA, 0xEB0A001F, 0x54000188, 0xF85F812A, 0xF900150A, 0xF940190A, 0xD100054A, 0xF900190A, 0xF940090A, 0xF81F812A, 0xF9000909, 0x529FFE0A, 0x72A001EA
+    mov edi, \word; call a64_emit32
+    .endr
+    # ldr x9, [x8, #40]; cbz x9, 1f; mov w10, #0xfff0; movk w10, #0xf, lsl #16
+    # cmp x0, x10; b.hi 1f; ldur x10, [x9, #-8]; str x10, [x8, #40]
+    # ldr x10, [x8, #48]; sub x10, x10, #1; str x10, [x8, #48]
+    # ldr x10, [x8, #16]; stur x10, [x9, #-8]; str x9, [x8, #16]; mov x10, #0xffff0
+    call a64_emit_b_ph; mov edi, eax; mov esi, r15d; call a64_patch_b26
+1:
     # The fast path clobbers x8..x10. Keep the same contract on refill.
     mov edi, 0xA9BF7BE0; call a64_emit32    # stp x0, x30, [sp, #-16]!
     mov edi, 0xA9BF0BE1; call a64_emit32    # stp x1, x2, [sp, #-16]!
@@ -81,7 +93,11 @@
     mov edi, 0xA9BF7FF1; call a64_emit32    # stp x17, xzr, [sp, #-16]!
     mov edi, 0xA9BE7FFF; call a64_emit32    # stp xzr, xzr, [sp, #-32]!
     mov edi, 0xF9000BFF; call a64_emit32    # str xzr, [sp, #16]
-    mov edi, 1; mov esi, 65536 - 16; call a64_mov_imm64
+    mov esi, 0x100000 - 16                  # untouched pages of a block cost nothing
+    cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
+    jne 1f
+    mov esi, 65536 - 16
+1:  mov edi, 1; call a64_mov_imm64
     mov edi, 0xEB01001F; call a64_emit32    # cmp x0, x1
     mov edi, 0x9A812001; call a64_emit32    # csel x1, x0, x1, hs
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
@@ -112,6 +128,19 @@
     jnc .Lash_concat
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
+    # Most strings end within 16 bytes. Look there before the saved lengths.
+    mov edi, 0x92402C02; call a64_emit32    # and x2, x0, #0xfff
+    mov edi, 0xF13FC05F; call a64_emit32    # cmp x2, #0xff0
+    mov edi, 0x54000148; call a64_emit32    # b.hi longer
+    mov edi, 0x3DC00000; call a64_emit32    # ldr q0, [x0]
+    mov edi, 0x4E209800; call a64_emit32    # cmeq v0.16b, v0.16b, #0
+    mov edi, 0x0F0C8400; call a64_emit32    # shrn v0.8b, v0.8h, #4
+    mov edi, 0x9E660002; call a64_emit32    # fmov x2, d0
+    mov edi, 0xB40000A2; call a64_emit32    # cbz x2, longer
+    mov edi, 0xDAC00042; call a64_emit32    # rbit x2, x2
+    mov edi, 0xDAC01042; call a64_emit32    # clz x2, x2
+    mov edi, 0xD342FC40; call a64_emit32    # lsr x0, x2, #2
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
     cmp qword ptr [rip + cg_str_reset_shared], 0
     jne .Lash_len_scan
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
@@ -188,17 +217,23 @@
     mov edi, 0x91010021; call a64_emit32    # add x1, x1, #64
     call a64_emit_b_ph
     mov edi, eax; mov esi, r13d; call a64_patch_b26
-    # 16-byte aligned NEON tail loop
+    # 16-byte steps up to the zero byte, or until x1 is 64-byte aligned. An aligned
+    # 64-byte read never crosses a page, so the loop above then runs to the end.
+    push r13
     mov r13, qword ptr [rip + g_code_len]
-    pop rdi; mov rsi, r13; call a64_patch_b19 # [6]
-    pop rdi; mov rsi, r13; call a64_patch_b19 # [5]
+    mov rdi, qword ptr [rsp + 8]; mov rsi, r13; call a64_patch_b19 # [6]
+    mov rdi, qword ptr [rsp + 16]; mov rsi, r13; call a64_patch_b19 # [5]
     mov edi, 0x3DC00020; call a64_emit32    # ldr q0, [x1]
     mov edi, 0x6E31A801; call a64_emit32    # uminv b1, v0.16b
     mov edi, 0x0E013C22; call a64_emit32    # umov w2, v1.b[0]
     mov edi, 2; call a64_emit_cbz_ph; mov r14, rax # cbz x2, found_nul
     mov edi, 0x91004021; call a64_emit32    # add x1, x1, #16
+    mov edi, 0xF240143F; call a64_emit32    # tst x1, #63
+    mov edi, 1; call a64_emit_bcond_ph
+    mov edi, eax; mov esi, r13d; call a64_patch_b19
     call a64_emit_b_ph
-    mov edi, eax; mov esi, r13d; call a64_patch_b26
+    pop rsi; mov edi, eax; call a64_patch_b26
+    add rsp, 16                             # discard [6], [5]
     # found_nul: branchless exact first-NUL byte offset via 4-bit nibble mask
     mov r13, qword ptr [rip + g_code_len]
     mov edi, r14d; mov rsi, r13; call a64_patch_b19
@@ -216,46 +251,9 @@
     mov edi, 0xD65F03C0; call a64_emit32    # ret
 
 .Lash_concat:
-    # --- HELPER_STR_CONCAT(x0=s1, x1=s2) -> x0=new_str ---
     bt rbx, HELPER_STR_CONCAT
     jnc .Lash_slice
-    mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [r12 + HELPER_STR_CONCAT * 8], rax
-    call a64_emit_net_pro
-    mov edi, 0xAA0003F3; call a64_emit32    # x19 = s1
-    mov edi, 0xAA0103F4; call a64_emit32    # x20 = s2
-    mov edi, 0xD2800015; call a64_emit32    # x21 = 0 (len1)
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x38756A69; call a64_emit32    # ldrb w9, [x19, x21]
-    mov edi, 9; call a64_emit_cbz_ph; mov r14, rax
-    mov edi, 0x910006B5; call a64_emit32    # add x21, x21, #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD2800016; call a64_emit32    # x22 = 0 (len2)
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x38766A89; call a64_emit32    # ldrb w9, [x20, x22]
-    mov edi, 9; call a64_emit_cbz_ph; mov r14, rax
-    mov edi, 0x910006D6; call a64_emit32    # add x22, x22, #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x8B1602A0; call a64_emit32    # add x0, x21, x22
-    mov edi, 0x91000400; call a64_emit32    # add x0, x0, #1
-    mov edi, HELPER_STR_ALLOC; xor esi, esi; call a64_emit_bl_helper
-    mov edi, 0xAA0003E1; call a64_emit32    # x1 = dst cursor (x0 saved as return)
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x38401669; call a64_emit32    # ldrb w9, [x19], #1
-    mov edi, 9; call a64_emit_cbz_ph; mov r14, rax
-    mov edi, 0x38001429; call a64_emit32    # strb w9, [x1], #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x38401689; call a64_emit32    # ldrb w9, [x20], #1
-    mov edi, 9; call a64_emit_cbz_ph; mov r14, rax
-    mov edi, 0x38001429; call a64_emit32    # strb w9, [x1], #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x3900003F; call a64_emit32    # strb wzr, [x1]
-    call a64_emit_net_epi
+    call a64_emit_concat_helper
 
 .Lash_slice:
     # --- HELPER_STR_SLICE(x0=s, x1=start, x2=end) -> x0=str (or 0 with x1=bad_idx, x2=len) ---
@@ -361,76 +359,11 @@
     # Emitted via a64_emit_simd_str (16-byte NEON SIMD indexOf + str_ext + O(n) MSB Radix Sort)
 
 .Lash_i2s:
-    # --- HELPER_I64_TO_STR(x0=val) -> x0=str ---
     bt rbx, HELPER_I64_TO_STR
-    jnc .Lash_u2s
-    mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [r12 + HELPER_I64_TO_STR * 8], rax
-    call a64_emit_net_pro
-    mov edi, 0xAA0003F3; call a64_emit32    # x19 = val
-    mov edi, 0xD2800300; call a64_emit32    # mov x0, #24
-    mov edi, HELPER_STR_ALLOC; xor esi, esi; call a64_emit_bl_helper
-    mov edi, 0xAA0003F4; call a64_emit32    # x20 = buf base (return)
-    mov edi, 0xAA0003E1; call a64_emit32    # x1 = dst cursor
-    mov edi, 0xF100027F; call a64_emit32    # cmp x19, #0
-    mov edi, 10; call a64_emit_bcond_ph; mov r14, rax # b.ge pos
-    mov edi, 0xD28005A2; call a64_emit32    # mov x2, #45 ('-')
-    mov edi, 0x38001422; call a64_emit32    # strb w2, [x1], #1
-    mov edi, 0xCB1303F3; call a64_emit32    # neg x19, x19
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x910083E2; call a64_emit32    # add x2, sp, #32 (rev scratch cursor)
-    mov edi, 0xD2800146; call a64_emit32    # mov x6, #10
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x9AC60A63; call a64_emit32    # udiv x3, x19, x6
-    mov edi, 0x9B06CC64; call a64_emit32    # msub x4, x3, x6, x19
-    mov edi, 0x9100C084; call a64_emit32    # add x4, x4, #'0'
-    mov edi, 0x381FFC44; call a64_emit32    # strb w4, [x2, #-1]!
-    mov edi, 0xAA0303F3; call a64_emit32    # mov x19, x3
-    mov edi, 19; call a64_emit_cbnz_ph; mov edi, eax; mov esi, r13d; call a64_patch_b19
-    mov edi, 0x910083E5; call a64_emit32    # add x5, sp, #32
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xEB05005F; call a64_emit32    # cmp x2, x5
-    mov edi, 10; call a64_emit_bcond_ph; mov r14, rax
-    mov edi, 0x38401444; call a64_emit32    # ldrb w4, [x2], #1
-    mov edi, 0x38001424; call a64_emit32    # strb w4, [x1], #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x3900003F; call a64_emit32    # strb wzr, [x1]
-    mov edi, 0xAA1403E0; call a64_emit32    # mov x0, x20
-    call a64_emit_net_epi
-
-.Lash_u2s:
-    # --- HELPER_U64_TO_STR(x0=val) -> x0=str ---
+    jc 1f
     bt rbx, HELPER_U64_TO_STR
     jnc .Lash_f2s
-    mov rax, qword ptr [rip + g_code_len]
-    mov qword ptr [r12 + HELPER_U64_TO_STR * 8], rax
-    call a64_emit_net_pro
-    mov edi, 0xAA0003F3; call a64_emit32    # x19 = val
-    mov edi, 0xD2800300; call a64_emit32    # mov x0, #24
-    mov edi, HELPER_STR_ALLOC; xor esi, esi; call a64_emit_bl_helper
-    mov edi, 0xAA0003F4; call a64_emit32    # x20 = buf base
-    mov edi, 0xAA0003E1; call a64_emit32    # x1 = dst cursor
-    mov edi, 0x910083E2; call a64_emit32    # add x2, sp, #32
-    mov edi, 0xD2800146; call a64_emit32    # mov x6, #10
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x9AC60A63; call a64_emit32    # udiv x3, x19, x6
-    mov edi, 0x9B06CC64; call a64_emit32    # msub x4, x3, x6, x19
-    mov edi, 0x9100C084; call a64_emit32    # add x4, x4, #'0'
-    mov edi, 0x381FFC44; call a64_emit32    # strb w4, [x2, #-1]!
-    mov edi, 0xAA0303F3; call a64_emit32    # mov x19, x3
-    mov edi, 19; call a64_emit_cbnz_ph; mov edi, eax; mov esi, r13d; call a64_patch_b19
-    mov edi, 0x910083E5; call a64_emit32    # add x5, sp, #32
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xEB05005F; call a64_emit32    # cmp x2, x5
-    mov edi, 10; call a64_emit_bcond_ph; mov r14, rax
-    mov edi, 0x38401444; call a64_emit32    # ldrb w4, [x2], #1
-    mov edi, 0x38001424; call a64_emit32    # strb w4, [x1], #1
-    call a64_emit_b_ph; mov edi, eax; mov esi, r13d; call a64_patch_b26
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x3900003F; call a64_emit32    # strb wzr, [x1]
-    mov edi, 0xAA1403E0; call a64_emit32    # mov x0, x20
-    call a64_emit_net_epi
+1:  call a64_emit_number_helpers
 
 .Lash_f2s:
     # --- HELPER_F64_TO_STR(x0=f64_bits) -> x0=str ---

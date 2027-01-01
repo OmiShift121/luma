@@ -27,6 +27,8 @@ a64_frame_sz:       .quad 0
 a64_cur_fn_has_drop:.quad 0
 a64_cur_vmeta:      .quad 0
 a64_cur_fn_idx:     .quad 0
+a64_guard_fn:       .quad 0                 # function with a test before its prologue, or -1
+a64_guard_body:     .quad 0                 # where its prologue starts
 a64_trap_loc:       .quad 0
 a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
@@ -77,3 +79,4 @@ a64_dce_stack:      .quad 0                     # worklist for transitive DCE
 .include "compiler/backend/arm64/modules/rt_fs_os_collections.inc"
 .include "compiler/backend/arm64/modules/rt_net_epoll_simd.inc"
 .include "compiler/backend/arm64/modules/rt_sync_math_rodata.inc"
+.include "compiler/backend/arm64/modules/rt_str_build.inc"

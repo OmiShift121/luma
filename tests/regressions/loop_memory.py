@@ -7,6 +7,7 @@ until the program ended: reading a 60 KB file 20,000 times took 1.2 GB on ARM64.
 Usage: loop_memory.py COMPILER
 """
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,24 @@ FLAT = {
     "text in try": (f'function g(n: i64): Result<i64, i64> {{ if (n < 0) {{ return err(1); }} return ok(n); }} function main() {{ {PAD} try {{ {LOOP} {TEXT} t += g(0)?; }} println(t); }} catch (e) {{ println("error"); }} }}', TEXTS),
     "text in main": (f"function main() {{ {PAD} {LOOP} {TEXT} }} println(t); }}", TEXTS),
 }
+
+# Each round makes 10 MB of text and looks at all of it again.
+def rounds(keep, after):
+    return f"""function main() {{ {PAD} let bad: i64 = 0; let keep: str = "first";
+        for (let r: i64 = 0; r < 60; r += 1) {{
+            let all = Vec<str>.new(); const mark = "round " + r.toString();
+            for (let i: i64 = 0; i < 1200; i += 1) {{ all.push(pad + (r * 10000 + i).toString()); }}
+            const big = pad.repeat(300) + mark;
+            for (let i: i64 = 0; i < 1200; i += 1) {{ if (all[i] != pad + (r * 10000 + i).toString()) {{ bad += 1; }} t += all[i].len() as i64; }}
+            if (!big.endsWith(mark)) {{ bad += 1; }} {keep}
+        }} println(t * 10 + bad); if (keep != "{after}") {{ println(keep); }} }}""".replace("\n", " ")
+
+
+ALL = 10 * sum(4096 + len(str(r * 10000 + i)) for r in range(60) for i in range(1200))
+FLAT["many blocks in a round"] = (rounds("", "first"), ALL)
+# x86-64 gives the memory of such a loop back only when the program ends.
+if platform.machine() in ("arm64", "aarch64"):
+    FLAT["many blocks and a string that stays"] = (rounds("keep = keep.slice(0, 5) + mark;", "firstround 59"), ALL)
 KEEP = '''
 function fail(i: i64, at: i64): Result<i64, str> { if (i == at) { return err("stop at " + i.toString()); } return ok(i); }
 function number(i: i64, at: i64): Result<i64, i64> { if (i == at) { return err(i); } return ok(i); }

@@ -583,9 +583,11 @@
     mov edi, 0xF9400909; call a64_emit32    # ldr x9, [x8, #16] (cached_sz)
     mov edi, 0xEB16013F; call a64_emit32    # cmp x9, x22
     mov edi, 3; call a64_emit_bcond_ph; push rax # [8] b.lo miss
-    # For scalar Vec (elem_size <= 8), accept any cached_sz >= x22 (no zero-fill needed!)
-    # For Map/struct (elem_size > 8), keep 4x cap so we don't zero-fill huge buffers.
+    # A Vec of scalars takes any block of up to 256 KiB, because it needs no zero fill.
+    # Everything else takes at most four times what it asked for.
+    mov edi, 0xD2A0008A; call a64_emit32    # mov x10, #262144
     mov edi, 0xF100229F; call a64_emit32    # cmp x20, #8
+    mov edi, 0xFA4A9122; call a64_emit32    # ccmp x9, x10, #2, ls
     mov edi, 9; call a64_emit_bcond_ph; mov r15, rax # b.ls accept_any
     mov edi, 0xEB16093F; call a64_emit32    # cmp x9, x22, lsl #2
     mov edi, 8; call a64_emit_bcond_ph; push rax # [9] b.hi miss
@@ -823,8 +825,8 @@
     mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
     call a64_emit_b_ph; push rax            # [VF2] b free_done
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [VF0]
-    mov edi, 9; mov esi, 262144; call a64_mov_imm64
-    mov edi, 0xEB09003F; call a64_emit32    # cmp x1, #262144 (256 KiB 1-slot cache; larger buffers unmap immediately!)
+    mov edi, 0xD2A00809; call a64_emit32    # mov x9, #4194304 (larger blocks go back to the system at once)
+    mov edi, 0xEB09003F; call a64_emit32    # cmp x1, x9
     mov edi, 8; call a64_emit_bcond_ph; push rax # [1] b.hi munmap
     mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
@@ -840,18 +842,20 @@
     mov edi, 0xD503203F; call a64_emit32    # yield
     call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [2] acquired
-    mov edi, 0xF9400509; call a64_emit32    # ldr x9, [x8, #8]
-    mov edi, 9; call a64_emit_cbnz_ph; push rax # [3] full -> unlock & munmap
-    mov edi, 0xF9000500; call a64_emit32    # str x0, [x8, #8]
-    mov edi, 0xF9000901; call a64_emit32    # str x1, [x8, #16]
+    # Keep the larger of the two blocks. An empty slot has the size zero.
+    mov edi, 0xA940A909; call a64_emit32    # ldp x9, x10, [x8, #8]
+    mov edi, 0xEB01015F; call a64_emit32    # cmp x10, x1
+    mov edi, 0x54000082; call a64_emit32    # b.hs +16
+    mov edi, 0xA9008500; call a64_emit32    # stp x0, x1, [x8, #8]
+    mov edi, 0xAA0903E0; call a64_emit32    # mov x0, x9
+    mov edi, 0xAA0A03E1; call a64_emit32    # mov x1, x10
     mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
-    call a64_emit_b_ph; push rax            # [4] b free_done
-    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [3]
-    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
-    mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1]
+    xor edi, edi; call a64_emit_cbz_ph; push rax # [4] cbz x0, free_done
+    mov rdi, qword ptr [rsp + 8]
+    mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1]
     mov edi, 215; mov esi, 73; call a64_emit_syscall
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [4]
-    add rsp, 16                             # discard [3],[1]
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [4]
+    add rsp, 8                              # discard [1]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [VF2]
     add rsp, 8                              # discard [VF0]
     jmp .Lavh_free_done

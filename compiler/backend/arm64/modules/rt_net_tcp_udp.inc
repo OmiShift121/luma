@@ -590,6 +590,9 @@ a64_emit_str_helpers:
     jmp 2f
 1:  bts rbx, HELPER_STR_ALLOC
 2:  bt rbx, HELPER_STR_SLICE;    jc 3f
+    bt rbx, HELPER_STR_CONCAT;   jc 3f
+    bt rbx, HELPER_I64_TO_STR;   jc 3f
+    bt rbx, HELPER_U64_TO_STR;   jc 3f
     bt rbx, HELPER_STR_ENDS;     jc 3f
     bt rbx, HELPER_FS_WRITE_FILE;jnc 4f
 3:  bts rbx, HELPER_STR_LEN
@@ -619,6 +622,33 @@ a64_emit_str_helpers:
     xor edi, edi; call a64_emit_bcond_ph; mov r14, rax
     mov edi, 0xF85F812A; call a64_emit32    # ldur x10, [x9, #-8]
     mov edi, 0xF900090A; call a64_emit32    # str x10, [x8, #16]
+    # Forget the saved lengths of input strings that lie in this slab.
+    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
+    jnc 7f
+    mov edi, 0xF85F012B; call a64_emit32    # ldur x11, [x9, #-16] (size)
+    mov edi, 0x91414110; call a64_emit32    # add x16, x8, #0x50, lsl #12 (bss+0x60000)
+    mov edi, 0x91040210; call a64_emit32    # add x16, x16, #0x100 (bss+0x60100)
+    .irp off, 0x80, 0x90
+    mov edi, 0xF940020A | (\off << 7); call a64_emit32 # ldr x10, [x16, #off]
+    mov edi, 0xCB09014A; call a64_emit32    # sub x10, x10, x9
+    mov edi, 0xEB0B015F; call a64_emit32    # cmp x10, x11
+    mov edi, 0x54000042; call a64_emit32    # b.hs +8
+    mov edi, 0xF900021F | (\off << 7); call a64_emit32 # str xzr, [x16, #off]
+    .endr
+7:
+    # Keep up to 16 blocks of 1 MiB for the next refill, so that a loop that builds
+    # strings does not get the same memory from the system again and again.
+    mov edi, 0xF85F012B; call a64_emit32    # ldur x11, [x9, #-16] (size)
+    mov edi, 0xF144017F; call a64_emit32    # cmp x11, #0x100, lsl #12
+    mov edi, 0x54000101; call a64_emit32    # b.ne +32
+    mov edi, 0xA942AD0A; call a64_emit32    # ldp x10, x11, [x8, #40] (first kept block, number of them)
+    mov edi, 0xF100417F; call a64_emit32    # cmp x11, #16
+    mov edi, 0x540000A2; call a64_emit32    # b.hs +20
+    mov edi, 0xF81F812A; call a64_emit32    # stur x10, [x9, #-8]
+    mov edi, 0x9100056B; call a64_emit32    # add x11, x11, #1
+    mov edi, 0xA902AD09; call a64_emit32    # stp x9, x11, [x8, #40]
+    call a64_emit_b_ph
+    mov rdi, rax; mov rsi, r13; call a64_patch_b26
     mov edi, 0xA9BF7BE0; call a64_emit32    # stp x0, x30, [sp, #-16]!
     mov edi, 0xF81E0FE9; call a64_emit32    # str x9, [sp, #-32]!
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
@@ -632,11 +662,21 @@ a64_emit_str_helpers:
     mov edi, 0xA9002909; call a64_emit32    # stp x9, x10, [x8]
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jnc 6f
-    mov edi, 0x91414109; call a64_emit32    # add x9, x8, #0x50, lsl #12 (bss+0x60000)
-    mov edi, 0x91040129; call a64_emit32    # add x9, x9, #0x100 (bss+0x60100)
-    .irp off, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xA0, 0xB0
-    mov edi, 0xF900013F | (\off << 7)       # str xzr, [x9, #off]
+    mov edi, 0x91414110; call a64_emit32    # add x16, x8, #0x50, lsl #12 (bss+0x60000)
+    mov edi, 0x91040210; call a64_emit32    # add x16, x16, #0x100 (bss+0x60100)
+    .irp off, 0x40, 0x50, 0x60, 0x70, 0xA0, 0xB0
+    mov edi, 0xF900021F | (\off << 7)       # str xzr, [x16, #off]
     call a64_emit32
+    .endr
+    # An input string keeps its length unless it lies in the memory to be reused.
+    # A mark of zero comes from before the first string and says nothing about that.
+    .irp off, 0x80, 0x90
+    mov edi, 0xF940020B | (\off << 7); call a64_emit32 # ldr x11, [x16, #off]
+    mov edi, 0xCB09016B; call a64_emit32    # sub x11, x11, x9
+    mov edi, 0xEB0A017F; call a64_emit32    # cmp x11, x10
+    mov edi, 0xFA402924; call a64_emit32    # ccmp x9, #0, #4, hs
+    mov edi, 0x54000041; call a64_emit32    # b.ne +8
+    mov edi, 0xF900021F | (\off << 7); call a64_emit32 # str xzr, [x16, #off]
     .endr
 6:  mov edi, 0xD65F03C0; call a64_emit32    # ret
 

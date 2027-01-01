@@ -797,25 +797,14 @@ a64_emit_str_length:
 
 # Return from a simple base case before the prologue (r12 = function)
 a64_emit_entry_guard:
+    mov qword ptr [rip + a64_guard_fn], -1
     mov rdi, r12
     call entry_guard
     test eax, eax
     jz 9f
-    mov edi, dword ptr [rip + eg_lhs + 8]
-    shl edi, 5
-    mov eax, dword ptr [rip + eg_rhs + 8]
-    cmp qword ptr [rip + eg_rhs], 1
-    je 1f
-    shl eax, 10
-    or eax, 0xF100001F                      # cmp xA, #imm
-    jmp 2f
-1:  shl eax, 16
-    or eax, 0xEB00001F                      # cmp xA, xB
-2:  or edi, eax
-    call a64_emit32
-    mov ecx, dword ptr [rip + eg_op]
-    lea rax, [rip + .Laeg_inverse]
-    movzx edi, byte ptr [rax + rcx - TOK_EQ]
+    call a64_emit_guard_cmp
+    xor eax, 1
+    mov edi, eax
     call a64_emit_bcond_ph
     push rax
     mov rsi, qword ptr [rip + eg_ret + 8]
@@ -834,9 +823,77 @@ a64_emit_entry_guard:
     pop rdi
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
+    mov rax, qword ptr [rip + a64_cur_fn_idx]
+    mov qword ptr [rip + a64_guard_fn], rax
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + a64_guard_body], rax
+9:  ret
+
+# Compare as entry_guard found -> eax = condition code for the base case
+a64_emit_guard_cmp:
+    mov edi, dword ptr [rip + eg_lhs + 8]
+    shl edi, 5
+    mov eax, dword ptr [rip + eg_rhs + 8]
+    cmp qword ptr [rip + eg_rhs], 1
+    je 1f
+    shl eax, 10
+    or eax, 0xF100001F                      # cmp xA, #imm
+    jmp 2f
+1:  shl eax, 16
+    or eax, 0xEB00001F                      # cmp xA, xB
+2:  or edi, eax
+    call a64_emit32
+    mov ecx, dword ptr [rip + eg_op]
+    lea rax, [rip + .Laeg_cond]
+    movzx eax, byte ptr [rax + rcx - TOK_EQ]
+    ret
+
+# a64_emit_guarded_call(edi = function) -> eax = 1 when the call was emitted here.
+# The arguments are in their registers. A function that calls itself tests the base case
+# first, which for most recursive functions saves more than half of the calls.
+.global a64_emit_guarded_call
+a64_emit_guarded_call:
+    xor eax, eax
+    mov edi, edi
+    cmp rdi, qword ptr [rip + a64_guard_fn]
+    jne 9f
+    mov ecx, dword ptr [rip + eg_ret + 8]
+    cmp qword ptr [rip + eg_ret], 1
+    je 1f
+    test ecx, ecx
+    jnz 9f
+    mov ecx, 31                             # the constant 0
+1:  push rbx
+    push r12
+    mov r12d, ecx
+    call a64_emit_guard_cmp
+    mov ebx, eax
+    test r12d, r12d
+    jz 2f
+    mov edi, r12d
+    shl edi, 5
+    mov eax, ebx
+    shl eax, 12
+    or edi, eax
+    or edi, 0x9A800000                      # csel x0, xC, x0, cond
+    call a64_emit32
+2:  mov edi, ebx
+    call a64_emit_bcond_ph
+    mov r12, rax
+    mov rbx, qword ptr [rip + g_code_len]
+    mov edi, 0x94000000; call a64_emit32    # bl past the test
+    mov edi, ebx
+    mov rsi, qword ptr [rip + a64_guard_body]
+    call a64_patch_b26
+    mov rdi, r12
+    mov rsi, qword ptr [rip + g_code_len]
+    call a64_patch_b19
+    mov eax, 1
+    pop r12
+    pop rbx
 9:  ret
 SEC_RODATA
-.Laeg_inverse: .byte 1, 0, 10, 12, 13, 11   # ne, eq, ge, gt, le, lt
+.Laeg_cond: .byte 0, 1, 11, 13, 12, 10      # eq, ne, lt, le, gt, ge
 SEC_TEXT
 
 a64_emit_fn:
