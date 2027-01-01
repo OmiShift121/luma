@@ -69,7 +69,7 @@ SSL_set1_host(ssl, host);                             // the name the certificat
 - `localtime_r` ignores the leap seconds of the `right/` zones.
 - `luma_snprintf` takes its values as 64-bit slots and has no floating point.
 - `LUMA_MALLOC_GUARD=1` puts each block next to an unmapped page, to find overruns.
-  It is slow and uses much more memory.
+  It is slow and uses much more memory. Programs built with `--release` ignore it.
 
 ## Differences from glibc
 
