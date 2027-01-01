@@ -44,6 +44,22 @@ def main():
             ("defer println(x); let x = 3;", "E0301"),
             ("let x = 1; defer println(x); let x = 2;", "E0202"),
             ("let x: i64? = 6; if (x != null) { defer println(x + 1); x = null; }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { { x = null; } println(x + 1); }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { { defer { x = null; } } println(x + 1); }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { if (x == 6) { defer { x = null; } } "
+             "else { println(x + 1); } println(x + 1); }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { if (x == 5) { println(x); } "
+             "else { x = null; } defer println(x + 1); }", "E0401"),
+            ("let x: i64? = 6; if (x == null) { return; } while (true) { "
+             "if (x == 6) { defer { x = null; } break; } } println(x + 1);", "E0401"),
+            ("let x: i64? = 6; if (x == null) { return; } let run = true; while (run) { "
+             "if (x == 6) { run = false; x = null; continue; } } println(x + 1);", "E0401"),
+            ("let x: i64? = 6; if (x == null) { return; } for (const i of 0..2) { "
+             "defer { x = null; } println(x + 1); }", "E0401"),
+            ("let x: i64? = 6; if (x == null) { return; } while (x > 0) { "
+             "if (x == 6) { x = null; continue; } break; }", "E0401"),
+            ("let x: i64? = 6; if (x == null) { return; } try { if (x == 6) { x = null; "
+             'const y = i64.parse("bad")?; return; } } catch (e) { println(e); } println(x + 1);', "E0401"),
             ("let x: i64? = 6; if (x != null) { defer println(x + 1); defer { x = null; } }", "E0401"),
             ("let x: i64? = 6; if (x != null) { defer println(x + 1); "
              "if (x == 6) { x = null; return; } }", "E0401"),

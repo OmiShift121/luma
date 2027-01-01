@@ -2726,8 +2726,7 @@ sema_lam_save_state:
     push rbx; push r12; push r13
     mov rbx, qword ptr [rip + s_lam_depth]
     inc qword ptr [rip + s_lam_depth]
-    mov r12, rbx
-    shl r12, 7                              # depth * 128
+    imul r12, rbx, LAM_HDR_SIZE
     lea r13, [rip + s_lam_hdr]
     add r13, r12
     mov rax, qword ptr [rip + s_cur_ret_type];  mov qword ptr [r13 + 0], rax
@@ -2746,6 +2745,9 @@ sema_lam_save_state:
     mov rax, qword ptr [rip + s_closure_hint];  mov qword ptr [r13 + 104], rax
     mov rax, qword ptr [rip + s_cur_env_vid];   mov qword ptr [r13 + 112], rax
     mov rax, qword ptr [rip + s_defer_writes];  mov qword ptr [r13 + 120], rax
+    mov rax, qword ptr [rip + s_narrow_invalid]; mov qword ptr [r13 + 128], rax
+    mov rax, qword ptr [rip + s_loop_reads];    mov qword ptr [r13 + 136], rax
+    mov rax, qword ptr [rip + s_loop_again];    mov qword ptr [r13 + 144], rax
     # Copy g_vars[0..min(g_var_count,256)]
     mov rcx, qword ptr [rip + g_var_count]
     cmp rcx, 256; jbe 1f; mov rcx, 256
@@ -2784,8 +2786,7 @@ sema_lam_restore_state:
     push rbx; push r12; push r13
     dec qword ptr [rip + s_lam_depth]
     mov rbx, qword ptr [rip + s_lam_depth]
-    mov r12, rbx
-    shl r12, 7
+    imul r12, rbx, LAM_HDR_SIZE
     lea r13, [rip + s_lam_hdr]
     add r13, r12
     mov rax, qword ptr [r13 + 0];   mov qword ptr [rip + s_cur_ret_type], rax
@@ -2803,6 +2804,9 @@ sema_lam_restore_state:
     mov rax, qword ptr [r13 + 104]; mov qword ptr [rip + s_closure_hint], rax
     mov rax, qword ptr [r13 + 112]; mov qword ptr [rip + s_cur_env_vid], rax
     mov rax, qword ptr [r13 + 120]; mov qword ptr [rip + s_defer_writes], rax
+    mov rax, qword ptr [r13 + 128]; mov qword ptr [rip + s_narrow_invalid], rax
+    mov rax, qword ptr [r13 + 136]; mov qword ptr [rip + s_loop_reads], rax
+    mov rax, qword ptr [r13 + 144]; mov qword ptr [rip + s_loop_again], rax
     # Restore g_vars
     mov rcx, qword ptr [rip + g_var_count]
     cmp rcx, 256; jbe 1f; mov rcx, 256
@@ -3992,11 +3996,13 @@ sema_comb_wrap_for:
     pop r14; pop r13; pop r12; pop rbx
     ret
 
-# sema_narrow_push(edi=var_id, esi=inner_ty or 0 to invalidate)
+# sema_narrow_push(edi=var_id, esi=inner_ty)
 sema_narrow_push:
     mov rax, qword ptr [rip + s_narrow_cnt]
     cmp rax, 64
     jae 9f
+    # A new check reuses a slot that may have been invalidated in an inner scope.
+    btr qword ptr [rip + s_narrow_invalid], rax
     lea rcx, [rip + s_narrow_id]
     mov dword ptr [rcx + rax * 4], edi
     lea rcx, [rip + s_narrow_ty]
@@ -4015,6 +4021,9 @@ sema_narrow_lookup:
     dec rcx
     cmp dword ptr [r8 + rcx * 4], edi
     jne 1b
+    bt qword ptr [rip + s_narrow_invalid], rcx
+    jc 2f
+    bts qword ptr [rip + s_loop_reads], rcx
     mov eax, dword ptr [r9 + rcx * 4]
     ret
 2:  xor eax, eax
@@ -4147,7 +4156,12 @@ sema_block_exits:
 2:  mov r8d, dword ptr [rdx + NODE_OFF_KIND]
     cmp r8d, NODE_RETURN;   je 3f
     cmp r8d, NODE_BREAK;    je 3f
-    cmp r8d, NODE_CONTINUE; je 3f
+    cmp r8d, NODE_CONTINUE; jne 6f
+    # A continue arm bypasses its branch join but reaches the next iteration.
+    mov rax, qword ptr [rip + s_narrow_invalid]
+    or qword ptr [rip + s_loop_again], rax
+    jmp 3f
+6:
     cmp r8d, NODE_EXPR_STMT; jne 9f
     mov rcx, qword ptr [rdx + NODE_OFF_A]
     cmp rcx, -1; je 9f

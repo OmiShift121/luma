@@ -243,7 +243,7 @@ flowchart LR
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
     U --> V["v0.11.0 Edition 2027 and Linux services (done)"]
-    V --> W["v0.12.0 Language features and ESP32-S3 components"]
+    V --> W["v0.12.0 Language features and ESP32-S3 components (done)"]
     W --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 

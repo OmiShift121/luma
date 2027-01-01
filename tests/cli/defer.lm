@@ -100,8 +100,51 @@ function catchValue(r: Result<i64, i64>): i64 {
 // Existing programs can still call a function named defer.
 function defer(n: i64): i64 { return n + 1; }
 
+function cleanupBranch(stop: bool): i64 {
+    let x: i64? = 6;
+    if (x == null) { return 0; }
+    if (stop) {
+        defer { x = null; }
+        return 1;
+    } else {
+        assert(x + 1 == 7);
+    }
+    if (!stop) {
+        assert(x + 1 == 7);
+    } else {
+        x = null;
+        return 2;
+    }
+    if (stop) { x = null; return 3; }
+    const earlier = x + 1;
+    { defer { x = 8; } }
+    if (x != null) { return earlier + x; }
+    return 0;
+}
+
+function cleanupLoop(): i64 {
+    let x: i64? = 6;
+    let count = 0;
+    while (x != null) {
+        defer { x = null; }
+        count += x;
+    }
+    let y: i64? = 7;
+    if (y == null) { return 0; }
+    for (const i of 0..2) {
+        count += y;
+        if (i == 1) {
+            defer { y = null; }
+            break;
+        }
+    }
+    return count;
+}
+
 function main() {
     defer println("last");
+    assert(cleanupBranch(true) == 1 && cleanupBranch(false) == 15);
+    assert(cleanupLoop() == 20);
     let x: i64? = 6;
     let y: i64? = 7;
     if (x != null && y != null) {

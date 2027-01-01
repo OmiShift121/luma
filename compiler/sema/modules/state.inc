@@ -13,7 +13,10 @@ s_fn_meta_base:  .quad 0    # this function's first entry in g_var_meta
 s_narrow_cnt:    .quad 0    # active null-narrowing stack depth
 s_narrow_id:     .space 64 * 4
 s_narrow_ty:     .space 64 * 4
+s_narrow_invalid: .quad 0   # reassignments on paths reaching the current statement
 s_defer_writes:  .quad 0    # active narrowings assigned in the guarded remainder
+s_loop_reads:    .quad 0    # narrowings used by a loop condition or body
+s_loop_again:    .quad 0    # invalidations on explicit continue paths
 s_try_depth:     .quad 0    # nesting depth of try { ... } blocks
 s_try_err_ty:    .quad 0    # inferred error type E for current try block
 s_gfn_count:     .quad 0    # generic function templates (up to 1024)
@@ -27,7 +30,8 @@ s_hint_stk:      .space 16 * 40  # 16 frames x 40B (active,nparams,ret,ptypes[4]
 s_cur_env_vid:   .quad 0    # var_id of __env param in current lambda (0 or 1 if sret)
 s_fn_thunks_dirty: .quad 0         # high-water mark of written s_fn_thunks entries (0 on fresh BSS)
 s_lam_depth:     .quad 0    # active nested lambda sema depth (0..3)
-s_lam_hdr:       .space 4 * 128   # saved outer scalar sema globals per depth
+.equ LAM_HDR_SIZE, 152
+s_lam_hdr:       .space 4 * LAM_HDR_SIZE   # saved outer scalar sema globals per depth
 s_lam_vars:      .space 4 * 256 * 64   # saved outer g_vars per depth
 s_lam_vmeta:     .space 4 * 512 * 4    # saved outer g_var_meta types per depth
 s_lam_vimm:      .space 4 * 512        # saved outer g_var_meta imm flags per depth
