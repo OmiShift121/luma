@@ -50,7 +50,9 @@ build_one() {
     case "$tgt" in
         x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64)
             # Keep the driver and arena sizes identical to the normal bootstrap.
-            sed -e "/^export function hostDefaultTarget()/,/^}/s/return 0;/return $tid;/" \
+            local editor_script=""
+            if [[ "$tgt" != x86_64 ]]; then editor_script='/runEditor/d'; fi
+            sed -e "$editor_script" -e "/^export function hostDefaultTarget()/,/^}/s/return 0;/return $tid;/" \
                 -e "s/return \"linux-x86_64\";/return \"$hname\";/" \
                 "$tmp_root/base/host_target.lm" > "$HOST_FILE"
             ;;

@@ -41,6 +41,13 @@ function main() {
     ok = ok && math.isNaN(nan) && !math.isInf(nan);
     ok = ok && math.isInf(inf) && !math.isNaN(inf);
     ok = ok && !math.isNaN(1.0) && !math.isInf(1.0);
+    const two: f32 = 2.0;
+    const root: f32 = math.sqrt(two);
+    const singleNaN = math.sqrt(-two);
+    ok = ok && (root as f64 != math.sqrt(2.0));
+    ok = ok && math.isInf(f32.MAX * two) && math.isNaN(singleNaN);
+    ok = ok && singleNaN != singleNaN && !(singleNaN <= singleNaN);
+    ok = ok && math.pow(two, two) == 4.0;
     if (ok) {
         println("MATH_OK");
     } else {

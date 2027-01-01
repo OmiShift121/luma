@@ -7,9 +7,10 @@ import { hostDefaultTarget, hostTargetName, hostReadLine, hostBytesToStr } from 
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
-    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
+    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, patchCode32, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
     ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "../common/defs.lm";
+import { rememberFile, printSite, reserveFiles, prepareLocations } from "../common/locations.lm";
 import { compileFrontend } from "../frontend/frontend.lm";
 import { codegenX64, codegenX32, codegenMBR } from "../backend/x86_64/codegen.lm";
 import { codegenA64, codegenA32 } from "../backend/arm64/codegen.lm";
@@ -132,7 +133,7 @@ function normalizeRelPath(dst: u8[], relBuf: u8[], baseLen: i64, relPacked: i64)
     for (let i: i64 = 0; i < baseLen; i = i + 1) {
         if ((dst[i] as i64) == 47) { dirEnd = i; }
     }
-    if (dirEnd >= 0) {
+    if (dirEnd >= 0 && (relLen == 0 || relBuf[relOff] != 47)) {
         for (let i: i64 = 0; i <= dirEnd && rlen < 510; i = i + 1) {
             raw[rlen] = dst[i];
             rlen = rlen + 1;
@@ -184,6 +185,7 @@ function normalizeRelPath(dst: u8[], relBuf: u8[], baseLen: i64, relPacked: i64)
 }
 
 // qMeta[0..127] = (off<<20)|len, qMeta[128]=qPos, qMeta[129]=qTail, qMeta[130]=srcStart, qMeta[131]=srcLen, qMeta[132]=curOff, qMeta[133]=curLen
+// qMeta[136..263] holds the opening quote of the first import for each path.
 function enqueuePath(qBuf: u8[], qMeta: i64[], normBuf: u8[]) {
     const normLen = qMeta[134];
     const qTail = qMeta[129];
@@ -208,7 +210,7 @@ function enqueuePath(qBuf: u8[], qMeta: i64[], normBuf: u8[]) {
     qMeta[129] = qTail + 1;
 }
 
-function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
+function scanFileImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
     const srcStart = qMeta[130];
     const srcLen = qMeta[131];
     const curOff = qMeta[132];
@@ -255,7 +257,8 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
             if (prevOk && (nc == 32 || nc == 9)) {
                 let j = i + 4;
                 while (j < srcLen && ((mem[srcStart + j] as i64) == 32 || (mem[srcStart + j] as i64) == 9)) { j = j + 1; }
-                if (j + 4 < srcLen && (mem[srcStart + j] as i64) == 34 && (mem[srcStart + j + 1] as i64) == 46) {
+                if (j + 4 < srcLen && (mem[srcStart + j] as i64) == 34 &&
+                    (mem[srcStart + j + 1] == 46 || mem[srcStart + j + 1] == 47)) {
                     j = j + 1;
                     const st = j;
                     while (j < srcLen && (mem[srcStart + j] as i64) != 34 && (mem[srcStart + j] as i64) != 10) { j = j + 1; }
@@ -273,7 +276,9 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
                             normBuf[nlen + 2] = 109;
                             qMeta[134] = nlen + 3;
                         }
+                        const tail = qMeta[129];
                         enqueuePath(qBuf, qMeta, normBuf);
+                        if (qMeta[129] > tail) { qMeta[136 + tail] = srcStart + st - 1; }
                     }
                     i = j + 1;
                     continue;
@@ -300,7 +305,7 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 
     return curLen + nread + 1;
 }
 
-// Load entry file + all transitively imported relative `.lm` modules via BFS
+// Load entry file + all transitively imported `.lm` modules via BFS
 // Returns >=0 totalSrc, -1 fatal error, -2 buffer overflow (retry in larger tier)
 function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: str): i64 {
     const maxSrc = maxAndLarge >> 1;
@@ -322,7 +327,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
     }
 
     let qBuf: u8[8192] = [0; 8192];
-    let qMeta: i64[140] = [0; 140];
+    let qMeta: i64[264] = [0; 264];
     let norm0: u8[512] = [0; 512];
     const elen = entryPath.len() as i64;
     for (let k: i64 = 0; k < elen && k < 510; k = k + 1) { norm0[k] = entryPath[k]; }
@@ -356,13 +361,14 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
         } else {
             nextSrc = appendFileToSrc(mem, scratch, totalSrc, pstr);
             if (nextSrc == -1) {
-                print("error[E0305]: cannot find the imported file '");
-                print(pstr);
-                println("'");
+                println("error[E0305]: cannot find the imported file");
+                printSite(mem, maxSrc, qMeta[136 + qHead]);
+                print("  caused by: could not read "); println(pstr);
             }
             if (nextSrc < 0) { return nextSrc; }
         }
         if (nextSrc >= maxSrc) { return -2; }
+        if (!rememberFile(mem, maxSrc, nextSrc, pstr)) { return -2; }
         // Each dynamic tier reserves at least 513 bytes between source and rodata.
         // Store up to 128 exclusive module ends there until parsing finishes.
         for (let j = 0; j < 4; j += 1) {
@@ -373,7 +379,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
         qMeta[131] = nextSrc - totalSrc;
         qMeta[132] = curOff;
         qMeta[133] = curLen;
-        scanRelativeImports(mem, qBuf, qMeta);
+        scanFileImports(mem, qBuf, qMeta);
         if (qMeta[135] != 0) { return -1; }
         totalSrc = nextSrc;
         qHead = qHead + 1;
@@ -394,6 +400,11 @@ function printHelp() {
     println("  luma init                                      Initialize project in current dir");
     println("  luma check [--batch] [file.lm ...]             Type & memory-safety check");
     println("  luma build [--release] [--target T] [file.lm ...] [-o out] Compile to native binary");
+    if (hostDefaultTarget() == TGT_LINUX_X64()) {
+        println("  luma fmt [--check | --stdout] [file.lm ...]    Format source files");
+        println("  luma fmt --stdin                               Format standard input");
+        println("  luma lsp                                       Start the companion language server");
+    }
     println("  luma --version                                 Print compiler version");
     println("Targets: x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
     println("         macos-arm64, macos-x86_64, windows-x86_64, windows-x86,");
@@ -421,6 +432,7 @@ function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
             println("'");
         }
         if (totalSrc < 0) { return totalSrc; }
+        if (!rememberFile(mem, maxSrc, totalSrc, fpath)) { return -2; }
     }
     return totalSrc;
 }
@@ -447,6 +459,7 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
         totalSrc = appendFileToSrc(mem, scratch, totalSrc, "src/lib.lm");
         if (totalSrc >= maxSrc) { return -2; }
         if (totalSrc == -1) { println("error: could not read file 'src/lib.lm'"); }
+        if (totalSrc >= 0 && !rememberFile(mem, maxSrc, totalSrc, "src/lib.lm")) { return -2; }
     }
     if (totalSrc < 0) { return totalSrc; }
     return (totalSrc << 8) | (tgt & 255);
@@ -462,6 +475,15 @@ function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
             println("ERR");
         } else {
             mem[n] = 10;
+            if (ir[ST_LARGE()] != 0) {
+                // Each request reuses the same arenas. Discard the previous
+                // file table before reserving room for this request's path.
+                const limit = SRC_MAX(ir);
+                mem[limit] = 0;
+                patchCode32(mem, limit + 513, 0);
+                if (!rememberFile(mem, limit, n + 1, path)) { println("ERR"); continue; }
+                reserveFiles(ir, mem);
+            }
             ir[ST_SRC_LEN()] = n + 1;
             ir[ST_TARGET()] = tgt;
             const errs = compileFrontend(ir, mem);
@@ -521,6 +543,8 @@ function writeBinaryOutput(out: u8[], outLen: i64, modeAndTgt: i64, outPathIn: s
 }
 
 function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
+    prepareLocations(ir, mem, release);
+    if (ir[ST_ERR_CNT()] != 0) { return; }
     if (tgt == TGT_LINUX_X64() || tgt == TGT_MACOS_X64() || tgt == TGT_WIN_X64()) {
         codegenX64(ir, mem, release);
     } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
@@ -675,6 +699,7 @@ export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loa
     ir[ST_SRC_LEN()] = totalSrc;
     ir[ST_TARGET()] = tgt;
 
+    reserveFiles(ir, mem);
     const errs = compileFrontend(ir, mem);
     if (ir[ST_RETRY()] != 0) { return 2; }
     if (errs > 0) { return 1; }
@@ -824,6 +849,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     ir[ST_SRC_LEN()] = totalSrc;
     ir[ST_TARGET()] = tgt;
 
+    reserveFiles(ir, mem);
     const errs = compileFrontend(ir, mem);
     if (errs > 0) {
         os.exit(1);

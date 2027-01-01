@@ -59,6 +59,13 @@ subset. On Linux x86-64, run `make bootstrap` to build and verify
 `build/luma-selfhost`. Later builds use that compiler to compile newer
 Luma sources. Use `make dist-compilers` to cross-compile all 12 host images.
 
+## Calling Luma from C and Rust
+
+The [bindings guide](tools/bindings/) shows how to pass a byte buffer,
+fill a record and call back into Luma. The full compiler can build native
+Linux x86-64 objects or emit a portable component for a C toolchain.
+The examples run on Linux x86-64, ARM64 and RISC-V 64.
+
 ## Getting help
 
 See the [command reference](docs/ai/parts/cli.md), [package catalog](https://github.com/luma-lang/library)

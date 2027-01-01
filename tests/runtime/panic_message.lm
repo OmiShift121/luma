@@ -1,0 +1,9 @@
+// expect-error: error: panic: stopped
+// expect-release: error: panic: stopped
+function fail(message: str) {
+    panic(message);
+}
+
+function main() {
+    fail("stopped");
+}

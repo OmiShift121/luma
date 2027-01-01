@@ -4,7 +4,7 @@ import {
     OP_LEA_SLOT, OP_PUSH_INT, OP_LOAD, OP_STORE, OP_ADD, OP_SUB, OP_MUL,
     OP_IDX_LOAD, OP_IDX_STORE, OP_LABEL, OP_LT, OP_NOT, OP_JZ, OP_F64_MUL, OP_F64_ADD,
     OP_JMP, OP_VEC_PUSH, OP_AND, OP_OR, OP_XOR, OP_CAST,
-    OP_IDX_DEST, OP_MEM_WRITE, OP_GE, OP_DIV, OP_MOD, ST_USE_REG, MEM_CODE, ST_CODE_LEN, PAT_HELPER, HLP_BOUNDS, emit8, emit32, addPatch
+    OP_IDX_DEST, OP_MEM_WRITE, OP_GE, OP_DIV, OP_MOD, ST_USE_REG, MEM_CODE, ST_CODE_LEN, emit8, emit32, patchCode32
 } from "../../common/defs.lm";
 import { checkResult, checked, indexGuard } from "./checked.lm";
 import { loadLocal, storeLocal } from "./opt.lm";
@@ -89,17 +89,8 @@ function dotStride(ir: i64[], p: i64, k: i64, sum: i64, count: i64): i64 {
     return stride;
 }
 
-// Load the first index, then check it unsigned against the length minus
-// the last offset. This covers negative starts and the last element too.
-function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
-    const k = ir[loop - 2];
-    const count = ir[loop + 88];
-    let p = loop + 9;
-    let dst = 0;
-    if (right) { p = loop + 33; dst = 2; }
-    let stride = 1;
+function dotStart(ir: i64[], mem: u8[], p: i64, k: i64, dst: i64) {
     if (ir[p + 7] == k) {
-        stride = ir[p + 10];
         loadLocal(ir, mem, ir[p + 16], dst);
     } else {
         loadLocal(ir, mem, ir[p + 7], dst);
@@ -107,11 +98,30 @@ function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
         emit32(ir, mem, ir[p + 10]); // imul reg, reg, scale
         checkResult(ir, mem, 64);
     }
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF8 | dst);
-    emit32(ir, mem, ir[p + 4] - (count - 1) * stride);
-    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
-    emit32(ir, mem, 0);
+}
+
+// If either span fails, replay just the two index sequences, in order,
+// until the first invalid access. Both strides are positive and the last
+// offset is at most length - 1, so the failing iteration must be reached.
+function dotFailure(ir: i64[], mem: u8[], p: i64, left: i64, right: i64) {
+    const k = ir[p - 2];
+    const lenA = ir[p + 13];
+    const lenB = ir[p + 37];
+    dotStart(ir, mem, p + 9, k, 1);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, lenA);
+    indexGuard(ir, mem, 1, -1 - lenA);
+    dotStart(ir, mem, p + 33, k, 2);
+    const loop = ir[ST_CODE_LEN()];
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xFA); emit32(ir, mem, lenB);
+    indexGuard(ir, mem, 2, -1 - lenB);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC1); emit32(ir, mem, left);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC2); emit32(ir, mem, right);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, lenA);
+    indexGuard(ir, mem, 1, -1 - lenA);
+    emit8(ir, mem, 0xEB); emit8(ir, mem, loop - ir[ST_CODE_LEN()] - 1);
+}
+
+function dotBase(ir: i64[], mem: u8[], p: i64, dst: i64) {
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x84 | (dst << 3));
     emit8(ir, mem, 0xC5 | (dst << 3)); emit32(ir, mem, -(ir[p + 1] + 1) * 8);
 }
@@ -121,7 +131,8 @@ function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
 export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool {
     if (p + 98 >= end || ir[p - 6] != OP_PUSH_INT() || ir[p - 5] != 0 ||
         ir[p - 3] != OP_STORE() || ir[p + 3] != OP_LABEL() || ir[p + 6] != OP_LOAD() ||
-        ir[p + 57] != OP_F64_MUL() || ir[p + 60] != OP_F64_ADD() || ir[p + 63] != OP_STORE() ||
+        ir[p + 57] != OP_F64_MUL() || ir[p + 59] != 0 || ir[p + 60] != OP_F64_ADD() || ir[p + 62] != 0 ||
+        ir[p + 63] != OP_STORE() ||
         ir[p + 64] != ir[p + 7] || ir[p + 66] != OP_LABEL() || ir[p + 69] != OP_LOAD() ||
         ir[p + 72] != OP_PUSH_INT() || ir[p + 73] != 1 || ir[p + 75] != OP_ADD() ||
         ir[p + 78] != OP_STORE() || ir[p + 81] != OP_LABEL() || ir[p + 82] != ir[p + 1] ||
@@ -138,8 +149,21 @@ export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool {
     if (left == 0 || right == 0) { return false; }
     loadLocal(ir, mem, sum, 0);
     emit32(ir, mem, 0x6E0F4866); emit8(ir, mem, 0xC0); // movq xmm0,rax
-    dotPointer(ir, mem, p, false);
-    dotPointer(ir, mem, p, true);
+    // Compare each starting index unsigned against length - last offset.
+    dotStart(ir, mem, p + 9, k, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x3D); emit32(ir, mem, ir[p + 13] - (count - 1) * left);
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae failed
+    const failed = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
+    dotStart(ir, mem, p + 33, k, 2);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xFA);
+    emit32(ir, mem, ir[p + 37] - (count - 1) * right);
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82); // jb fits
+    const fits = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
+    patchCode32(mem, failed, ir[ST_CODE_LEN()] - failed - 4);
+    dotFailure(ir, mem, p, left, right);
+    patchCode32(mem, fits, ir[ST_CODE_LEN()] - fits - 4);
+    dotBase(ir, mem, p + 9, 0);
+    dotBase(ir, mem, p + 33, 2);
     emit8(ir, mem, 0xB9); emit32(ir, mem, count);
     const loop = ir[ST_CODE_LEN()];
     emit32(ir, mem, 0x08100FF2); // movsd xmm1,[rax]

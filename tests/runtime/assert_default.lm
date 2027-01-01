@@ -1,0 +1,5 @@
+// expect-error: error: panic: assertion failed
+// expect-release: error: panic: assertion failed
+function main() {
+    assert(false);
+}

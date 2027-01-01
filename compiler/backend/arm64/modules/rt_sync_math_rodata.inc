@@ -370,6 +370,8 @@ a64_emit_sync_op:
     mov edi, dword ptr [rbp - 36]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 1; mov esi, 4096; call a64_mov_imm64
     call a64_emit_mmap_anon
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0x9A9FC000; call a64_emit32    # csel x0, x0, xzr, gt (zero on allocation failure)
     mov edi, 0xD65F03C0; call a64_emit32
 
     # op 9: mutexLock(x1=m) — Drepper 3-state futex mutex (saved at [rbp-80] for channel bl!)
@@ -433,6 +435,9 @@ a64_emit_sync_op:
     mov edi, 0xD2800021; call a64_emit32    # mov x1, #1
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xAA0103F3; call a64_emit32    # mov x19, x1 (cap)
+    # Reject capacities too large to map before multiplying or rounding.
+    mov edi, 0xD37CFC29; call a64_emit32    # lsr x9, x1, #60
+    mov edi, 9; call a64_emit_cbnz_ph; mov r13, rax
     # mapped = (cap * 8 + 64 + 4095) & -4096
     mov edi, 0xD37DF021; call a64_emit32    # lsl x1, x1, #3 (cap * 8)
     mov edi, 9; mov esi, 64 + 4095; call a64_mov_imm64
@@ -448,6 +453,7 @@ a64_emit_sync_op:
     mov edi, 0xA8C153F3; call a64_emit32
     mov edi, 0xD65F03C0; call a64_emit32
     mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, 0xD2800000; call a64_emit32
     mov edi, 0xA8C153F3; call a64_emit32
     mov edi, 0xD65F03C0; call a64_emit32

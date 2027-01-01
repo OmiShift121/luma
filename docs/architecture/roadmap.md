@@ -16,9 +16,15 @@ version without assembling a new compiler. See the [bootstrap guide](../../compi
 and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
 The 0.12 development branch builds all 12 compiler images from a
 Luma-built seed. The Linux x86-64 and ARM64 compilers pass all 97
-output fixtures in debug and release. The assembly compiler remains
-the default for releases while work continues on runtime diagnostics,
-long-running programs, native platform testing and editor tooling.
+output fixtures in debug and release, including single-precision rounding
+and four-byte `f32` storage. The Linux tests compare runtime messages
+and exercise worker cleanup after repeated requests. Apple Silicon CI
+rebuilds the ARM64 and Intel macOS images, using Rosetta for Intel.
+
+On Linux x86-64 the formatter runs in Luma. The language server still
+requires the full compiler beside it. The assembly compiler remains the
+release default while command coverage, diagnostics and platform support
+differ. Windows ARM32 execution needs a host that can run ARM32 programs.
 
 ### Language and platform changes
 
@@ -37,6 +43,7 @@ The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and S
 
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
+- The full compiler supports `fnPtr` in portable components. [C and Rust callers](../../tools/bindings/#portable-components) check buffers, field offsets and callbacks on Linux x86-64, ARM64 and RISC-V 64. The macOS and Windows checks cover linking.
 - The [HTTP package](../../std/http/README.md#local-handlers) supports GET, HEAD, POST and OPTIONS requests in version 0.2.0. Install it with `luma install http` and write the routes in a single handler.
 - The x86-64 and ARM64 backends [test functions with more than 256 locals](../../tests/cli/large_frames.py). Later variables have stack slots and participate in cleanup when the function returns.
 - The Linux x86-64 driver can [build and package](../ai/parts/cli.md) standalone projects for 12 Linux, Windows and macOS targets. Six require an explicit entry in `[build] targets`.

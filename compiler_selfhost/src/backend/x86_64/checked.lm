@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {
-    ST_CODE_LEN, ST_TARGET, TGT_LINUX_X64, PAT_BASE, PAT_INDEX, ST_PATCH_CNT, ST_USED_HELPERS, arithmeticSlot, HLP_BOUNDS, HLP_INDEX_DETAIL, PAT_HELPER, HLP_OVERFLOW, HLP_SHIFT, emit8, emit32, addPatch
+    ST_CODE_LEN, ST_TARGET, TGT_LINUX_X64, PAT_INDEX, ST_USED_HELPERS, HLP_BOUNDS, HLP_INDEX_DETAIL, PAT_HELPER, HLP_OVERFLOW, HLP_SHIFT, emit8, emit32, addPatch
 } from "../../common/defs.lm";
 
 export function checked(bits: i64): bool {
@@ -40,18 +40,6 @@ export function checkShift(ir: i64[], mem: u8[], bits: i64) {
     trapIf(ir, mem, 0x83, HLP_SHIFT());
 }
 
-// Materialize arguments only on the failing branch. Negative operands
-// encode small nonnegative constants as -1 - value.
-function errorArg(ir: i64[], mem: u8[], dst: i64, src: i64) {
-    if (dst == src) { return; }
-    if (src < 0) {
-        emit8(ir, mem, 0xB8 + dst); emit32(ir, mem, -1 - src);
-    } else {
-        emit8(ir, mem, 0x48 | ((src >> 3) << 2)); emit8(ir, mem, 0x89);
-        emit8(ir, mem, 0xC0 | ((src & 7) << 3) | dst);
-    }
-}
-
 // The caller has already compared the index and length unsigned.
 // The length must reside outside rcx when moving the index there.
 export function indexGuard(ir: i64[], mem: u8[], index: i64, length: i64) {
@@ -73,30 +61,12 @@ export function indexGuard(ir: i64[], mem: u8[], index: i64, length: i64) {
     emit32(ir, mem, 0);
 }
 
-// Put diagnostic setup after the helpers. Successful accesses fall through
-// a single conditional branch, with a shared failure stub for each pair of
-// register or constant operands. A cache collision just emits another stub.
-export function emitIndexStubs(ir: i64[], mem: u8[]) {
-    let lastIndex: i64[128] = [0; 128];
-    let lastLength: i64[128] = [0; 128];
-    let offsets: i64[128] = [0; 128];
-    const handler = ir[arithmeticSlot(HLP_INDEX_DETAIL())];
-    const base = PAT_BASE(ir);
-    const end = base + ir[ST_PATCH_CNT()] * 4;
-    for (let p = base; p < end; p += 4) {
-        if (ir[p + 1] != PAT_INDEX()) { continue; }
-        const index = ir[p + 2];
-        const length = ir[p + 3];
-        const key = ((index << 3) ^ length) & 127;
-        if (offsets[key] == 0 || lastIndex[key] != index || lastLength[key] != length) {
-            offsets[key] = ir[ST_CODE_LEN()];
-            lastIndex[key] = index;
-            lastLength[key] = length;
-            errorArg(ir, mem, 1, index);
-            errorArg(ir, mem, 2, length);
-            emit8(ir, mem, 0xE9);
-            emit32(ir, mem, handler - ir[ST_CODE_LEN()] - 4);
-        }
-        ir[p + 2] = offsets[key];
-    }
+// A scalar check or a failed span check has materialized the original
+// failing index in RCX and its length in RDX.
+export function jumpIndexError(ir: i64[], mem: u8[]) {
+    let helper = HLP_BOUNDS();
+    if (ir[ST_TARGET()] == TGT_LINUX_X64()) { helper = HLP_INDEX_DETAIL(); }
+    emit8(ir, mem, 0xE9);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), helper, 0);
+    emit32(ir, mem, 0);
 }

@@ -1,0 +1,25 @@
+// Serialize stdin reads, keeping the first result live while main reads again.
+import * as fs from "fs";
+import * as sync from "sync";
+
+function worker(gate: i64): i64 {
+    const first = fs.readLine() ?? "";
+    sync.atomicStore(gate, 1);
+    while (sync.atomicLoad(gate) == 1) {}
+    if (first == "apple") { return 1; }
+    return 0;
+}
+
+function main() {
+    const gate = sync.atomicNew(0);
+    assert(gate != 0);
+    const thread = sync.spawn(worker, gate);
+    assert(thread != 0);
+    while (sync.atomicLoad(gate) == 0) {}
+    const second = fs.readLine() ?? "";
+    sync.atomicStore(gate, 2);
+    assert(sync.join(thread) == 1);
+    assert(second == "peach");
+    sync.atomicFree(gate);
+    println("ok");
+}

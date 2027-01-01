@@ -4,9 +4,24 @@
 
 Luma cannot import a C header. Match each exported symbol’s argument and return types in an external declaration. For a macro or a `static inline` function, include the header in a C file and expose a wrapper with an external symbol. Keep calls inside `unsafe` and check pointer lifetimes and ownership against the native API.
 
-The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations. Review its output before calling native code.
+The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations by default. Use `--portable linux-arm64` for an ARM64 component. Review each declaration before calling native code.
 
 On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma-lang.org/learn/libraries/).
+
+## Portable components
+
+The full compiler's `linux-kernel-c` target emits freestanding GNU C.
+Compile it with the target C compiler and link the object into a C or
+Rust application. Use scalar integers and booleans at the boundary. Keep
+arrays and slices inside Luma. This path excludes floats, strings,
+collections, struct values and the hosted runtime.
+
+The [packet example](../../../tests/ffi/packet/) takes two borrowed addresses
+and their byte counts. Inside `unsafe`, `fnPtr(adjust)` supplies the address of
+a defined Luma function. Both callers invoke that callback synchronously
+with the same C signature. The caller owns the output record and verifies
+its field offsets. See the [build and test commands](../../../tools/bindings/#portable-components)
+for Linux x86-64, ARM64 and RISC-V 64, and link checks for macOS and Windows.
 
 ## Who releases a native buffer?
 

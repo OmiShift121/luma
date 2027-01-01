@@ -66,7 +66,11 @@ import { runDriverWithArenas } from "./entry/driver.lm";
         raise SystemExit("Unrecognized x86 backend layout for 0.10.12")
     # The release inliner produces OP_IDX_CONST, which only directIndex
     # can lower. Skip that producer together with its consumer.
-    x86.write_text(body.replace("inlineConstants(ir);", ""))
+    x86.write_text(body)
+    (dest / "common/inline.lm").write_text("""
+export function inlineConstants(ir: i64[]) {}
+export function OP_IDX_CONST(): i64 { return 90; }
+""")
     # Skip optional instruction patterns in the bridge. The ordinary lowering
     # still checks every arithmetic operation and array access. Keep the
     # signatures from the sources so changes to the calling convention
@@ -88,20 +92,25 @@ import { runDriverWithArenas } from "./entry/driver.lm";
                 body += match.group() + "}\n"
             else:
                 raise SystemExit(f"Unknown seed optimization {name}")
-        path.write_text(body.replace("checked, indexGuard }", "checked }"))
-    # Only the optimized indexing patterns generate deferred argument
-    # stubs. The bridge omits those patterns above and still checks each
-    # individual access through the scalar lowering.
-    checked = x86.with_name("checked.lm")
-    scalar, marker, stubs = checked.read_text().partition("function errorArg(")
-    if not marker or "export function emitIndexStubs(" not in stubs:
-        raise SystemExit("Unrecognized index guard layout for 0.10.12")
-    checked.write_text(scalar + "export function emitIndexStubs(ir: i64[], mem: u8[]) {}\n")
+        path.write_text(body)
+    # The location formatter takes more than six words. Keep the checks
+    # and trap handlers in the temporary bridge, without source metadata.
+    (dest / "common/locations.lm").write_text("""
+export function rememberFile(mem: u8[], limit: i64, end: i64, path: str): bool { return true; }
+export function printSite(mem: u8[], limit: i64, pos: i64) {}
+export function reserveFiles(ir: i64[], mem: u8[]) {}
+export function locate(ir: i64[], token: i64) {}
+export function prepareLocations(ir: i64[], mem: u8[], release: bool) {}
+""")
     # The first seed can also use ordinary string allocation in loops.
     x86.with_name("text_scope.lm").write_text("""
 export function reusableText(ir: i64[], p: i64, end: i64): bool { return false; }
 export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
 """)
+    # The bridge only builds the compiler core. Its frontend rejects
+    # stream calls and inline assembly, so it needs no stream emitter.
+    x86.with_name("streams.lm").write_text(
+        "export function emitStream(ir: i64[], mem: u8[], op: i64) {}\n")
     formats = dest / "backend/formats/emitters.lm"
     elf, marker, _ = formats.read_text().partition("function emitELF32(")
     if not marker or "function emitELF64(" not in elf:
@@ -111,8 +120,11 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
     # entry points so an accidental use fails explicitly in the bridge.
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
-    for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
-                 "mapMethod", "inferArguments", "specializeRecord", "specializeFunction"):
+    for name in ("parseStream", "parseInlineBytes", "popVector", "cloneVector",
+                 "parseLambda", "functionalCall", "parseLibrary", "parseSocket", "parseSync",
+                 "mapMethod", "inferArguments", "specializeRecord", "specializeFunction",
+                 "vectorBuiltin", "chainedValue", "parseNumeric", "parseIntegerResult",
+                 "scanEnum", "enumLiteral", "enumCase", "recordLiteral", "resultCase", "unwrapResult"):
         code, count = re.subn(
             rf"^(function {name}\([^\n]+\): i64 \{{)\n.*?^\}}",
             r'\1\n    compilerLimit(ir, "unsupported in legacy seed"); return TY_VOID();\n}',
@@ -122,6 +134,23 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
             raise SystemExit(f"Unrecognized legacy frontend function {name}")
     frontend.write_text(code)
     driver.write_text(text.replace("codegenX64, codegenX32, codegenMBR", "codegenX64"))
+
+
+def without_editor(config):
+    """Drop Linux x86-64 editor imports and dispatch from a host configuration."""
+    text, count = re.subn(r"^.*runEditor.*\n", "", config, flags=re.M)
+    if count != 2:
+        raise SystemExit("Unrecognized editor host configuration")
+    return text
+
+
+def supports_editor(seed, work):
+    """Older seeds can build the compiler core without the editor commands."""
+    source = work / "editor-probe.lm"
+    source.write_text('import * as fs from "fs"; function main() { '
+                      'let b: u8[1] = [0]; fs.read(0, b, 0, 1); unsafe { asm(".byte 0x90"); } }')
+    return subprocess.run([seed, "check", source], cwd=work, timeout=10,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def bootstrap(seed, output, host):
@@ -152,6 +181,8 @@ def bootstrap(seed, output, host):
             text, count = re.subn(pattern, rf'\g<1>{value};', text)
             if count != 1:
                 raise SystemExit(f"Expected one {name} definition in {config}")
+        if host != "linux-x86_64":
+            text = without_editor(text)
         config.write_text(text)
         first = src
         if seed_version.startswith("luma 0.10.12 (") and "native self-hosted" not in seed_version:
@@ -168,11 +199,17 @@ def bootstrap(seed, output, host):
             print(f"{stage} built in {(time.perf_counter() - start) * 1000:.1f} ms", flush=True)
             return binary
 
-        # The compact 0.10.12 bridge has fewer optimizations. Use it to
-        # compile the full stage 1, then require the usual fixed point.
+        # The compact 0.10.12 bridge only builds the stage 1 compiler core.
         if first != src:
             seed = build(seed, "bridge", first, [])
-        one = build(seed, "stage1", src, [])
+        # Earlier self-hosted seeds do not support descriptor I/O or
+        # inline assembly. They can compile the compiler core first.
+        stage1 = src
+        if first != src or (host == "linux-x86_64" and not supports_editor(seed, work)):
+            stage1 = work / "core"
+            shutil.copytree(src, stage1)
+            (stage1 / "host_target.lm").write_text(without_editor(text))
+        one = build(seed, "stage1", stage1, [])
         two = build(one, "stage2", src, runner)
         three = build(two, "stage3", src, runner)
         if two.read_bytes() != three.read_bytes():

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared release passes for the x86-64 and ARM64 backends.
 import {
-    ST_MAIN_FN, ST_IR_CNT, FN_BASE, IR_BASE,
+    ST_MAIN_FN, ST_IR_CNT, FN_BASE, IR_BASE, TOK_BASE,
     OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_STORE, OP_PUSH_INT, OP_CALL,
     OP_CLOSURE, OP_RET, OP_POP, OP_IDX_LOAD
 } from "./defs.lm";
@@ -113,6 +113,7 @@ export function inlineConstants(ir: i64[]) {
                 ir[pos + 6] == OP_LOAD() && ir[pos + 7] == 1 && ir[pos + 9] == OP_PUSH_INT() &&
                 ir[pos + 10] >= 0 && ir[pos + 10] <= 127 && ir[pos + 12] == OP_IDX_LOAD() &&
                 ir[pos + 15] == OP_RET() && ir[pos + 16] == 1) {
+                ir[TOK_BASE() + (p - start) / 3] = ir[TOK_BASE() + (pos + 12 - start) / 3];
                 ir[p] = OP_IDX_CONST();
                 ir[p + 1] = ir[pos + 10];
                 ir[p + 2] = ir[pos + 13];

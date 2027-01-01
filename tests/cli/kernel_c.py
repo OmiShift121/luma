@@ -106,6 +106,17 @@ export "C" function lm_tmp_div(n: i64): i64 { return 48 / n; }
             run(LUMA, command, *KERNEL, source, error="E0501")
             assert output.read_bytes() == saved
 
+    for code, error in (
+        ('function f(): i64 { return fnPtr(f); }', "E0101"),
+        ('function f(): i64 { unsafe { return fnPtr(missing); } }', "E0302"),
+        ('extern "C" function other(); function f(): i64 { unsafe { return fnPtr(other); } }',
+         "E0401"),
+    ):
+        source.write_text(code + "\n")
+        for command in ("check", "build"):
+            run(LUMA, command, *KERNEL, source, error=error)
+            assert output.read_bytes() == saved
+
     run(LUMA, "new", "portable", "--template", "kernel")
     work = work / "portable"
     run(LUMA, "build", *KERNEL)

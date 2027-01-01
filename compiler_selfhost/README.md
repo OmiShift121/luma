@@ -29,9 +29,10 @@ This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
 do not need, including lambdas and generic specialization. It skips optional
 instruction selection and temporary string optimizations to fit the legacy
-parser. It then builds stage 1. All three numbered stages use the complete
-sources. All temporary sources live
-in an isolated directory. To start over with the current full compiler,
+parser. The bridge and earlier self-hosted seeds without descriptor I/O
+build stage 1 with the editor commands disabled. Stages 2 and 3 always
+use the complete sources for the host. All temporary sources live in an
+isolated directory. To start over with the current full compiler,
 run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 
 ## What bootstrap checks
@@ -45,8 +46,39 @@ run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 
 This checks that the compiler can reproduce itself. Language support and
 program behavior need separate tests. The full compiler in `build/luma`
-remains the default for ordinary projects, the formatter and the language
-server.
+remains the default for ordinary projects.
+
+## Editor commands on Linux x86-64
+
+The self-hosted compiler formats Luma source in-process. It accepts
+`fmt FILE...` to update files in place, `--check` to report every changed
+file and exit 1, `--stdout` to print the formatted files in order, or
+`--stdin` to read and write a pipe. Without explicit files it uses
+`src/main.lm` in a project with a `luma.toml`. It checks all flags before
+writing and rejects inputs of 256 MiB or larger.
+
+```sh
+build/luma-selfhost fmt --check src/main.lm
+build/luma-selfhost fmt --stdin < src/main.lm
+build/luma-selfhost lsp
+```
+
+Only `lsp` needs the full compiler. Install it as `luma` in the same
+trusted directory as `luma-selfhost`. A normal `make` followed by
+`make bootstrap` provides this layout. The launcher resolves the running
+executable via `/proc/self/exe` and replaces the process with the sibling
+compiler's language server over stdio. It uses a fixed argument list and
+does not search the project directory or `PATH`. Missing or self-referential
+companions produce an error on stderr. Checking, building and formatting
+remain available without a companion.
+
+The Linux x86-64 backend supports `fs.openRead`, `fs.openWrite`,
+`fs.openAppend`, `fs.read`, `fs.write` and `fs.close`. Unsafe inline
+assembly supports `nop`, `pause`, `mfence` and `.byte 0xNN` on this target.
+Run `python3 tools/selfhost_editor.py` with GNU as after changing the stream
+templates in `compiler/backend/x86_64/modules/rt_str_collections.inc` or
+the launcher in `src/entry/lsp_linux.s`. The generated Luma files are
+checked in so normal bootstraps from Luma do not need an assembler.
 
 ## Current language coverage
 
@@ -61,16 +93,22 @@ Additional tests cover file and directory operations, process output,
 HTTP requests split across reads and Healthcheck in watch mode.
 
 The x86-64 and ARM64 Linux backends check arithmetic overflow, division
-by zero, shifts and indexing in both profiles. Explicit wrapping operators
-retain their wrapping behavior. The [runtime tests](../tests/cli/selfhost_runtime.py)
-check exit status 101 and the error category for 215 debug and release
-cases. On Linux x86-64 the tests compare the index and length when the
-reference emits bounds details. An invalid array or slice destination
-traps before a call on the right-hand side can have side effects.
-Some fused checks still report only the category. Runtime source
-locations and function names remain open work. The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
-the first error code on 19 invalid programs in both `check` and release builds.
-They also test valid programs near those error cases.
+by zero, shifts and indexing in both profiles. Debug messages include the
+file, line and column. Release messages name the function and its definition.
+Bounds messages include the failing index and length, including for grouped
+stores, byte copies and strided dot products. An invalid destination traps
+before a call on the right-hand side can have side effects. Explicit wrapping
+operators retain their wrapping behavior. A failed assertion evaluates its
+optional message only on failure.
+
+The [runtime tests](../tests/cli/selfhost_runtime.py) check 227 debug and
+release cases, including panics. With the full compiler available they
+compare stdout, stderr and exit status 101 on both Linux targets.
+The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
+the first error code, message, file, line and column on 19 invalid programs
+in both `check` and release builds. They also test nested imports, borrowed
+vector arguments, file changes in batch mode and nearby valid programs.
+Compact hosts and some other diagnostics still report only a line number.
 
 The [ARM64 runner](../tests/cli/selfhost_arm64_pairs.py) tests both
 profiles and identifies regressions by fixture name. To test the compiler
@@ -90,19 +128,23 @@ inference currently handles unary signatures of the form `(T) => U`.
 Passing the output checks does not establish equivalent diagnostics,
 memory usage or support on other targets.
 
-Relative imports accept paths with or without the `.lm` suffix. The loader
+Relative and absolute file imports accept paths with or without the `.lm` suffix. The loader
 keeps track of module boundaries so different files can use a private
 helper with the same name. Named function imports can use `as`.
 
 On Linux x86-64, the bootstrap handles high-bit `u64` literals, logical
 right shifts, unsigned comparisons and printing, integer saturation,
 decimal exponents and the math functions exercised by `math_full`.
-The bootstrap represents `f32` values as doubles internally. Code that
-depends on single-precision rounding or raw layout still needs the full
-compiler.
 
-The x86-64 backend implements ordered `f64` comparisons and handles NaN
-and signed zero. Explicit `unsafe` code can use `addrOf` on locals and
+On Linux x86-64 and ARM64, `f32` arithmetic rounds after each operation.
+Float literals adapt to `f32` in a typed context. Use `as` to convert a
+typed value between `f32` and `f64`. Arrays, slices, vectors and record
+fields store each `f32` in four bytes. Both backends handle NaN and
+signed zero in comparisons. The shared math helpers and text formatter
+receive values widened to `f64`. Math functions that preserve precision
+convert their result back to the argument type.
+
+Explicit `unsafe` code can use `addrOf` on locals and
 supported indexed values and can read or write 8, 16, 32 or 64 bits.
 An address may point one element past a slice. Accessing the element
 itself still requires an in-range index. Narrow arrays with a different
@@ -174,9 +216,10 @@ run the complete language suite.
   runs every paired example in debug and release modes, and checks
   Linux ARM64 self-compilation when `qemu-aarch64` is installed.
 - `make selfhost-parity` rebuilds the compiler and checks output, runtime
-  errors, diagnostics and libraries on Linux x86-64. When `build/luma`
-  is available, it also compares runtime stdout and diagnostic codes
-  with the full compiler. With `qemu-aarch64` installed, it also checks
+  errors, diagnostics, libraries, descriptor I/O and formatting on Linux
+  x86-64. When `build/luma` is available, it also compares formatted output,
+  runtime stdout and diagnostic codes with the full compiler and runs
+  the language server protocol suites. With `qemu-aarch64` installed, it also checks
   generated Linux ARM64 programs.
 - [0.12 development measurements](../bench/compare/linux-2027-01-01/development/)
   compare two CPU cores, track the size of ARM64 programs and include
@@ -225,13 +268,35 @@ their original order. Comparisons of indexed words can use a memory
 operand after a bounds check. Recursive procedures with an immediate
 return guard can test that guard before saving registers for the call.
 
-On ARM64 and x86-64, release builds share constant propagation.
-The ARM64 backend also uses checked register offsets for indexing.
-On x86-64, eligible fixed-array dot products check both spans and
-retain the source order of floating-point additions. A counted loop
-that fills a new vector can reserve capacity up front on Linux x86-64.
+ARM64 and x86-64 release builds share constant propagation. Both can
+check the spans of fixed-array dot products before the loop and preserve
+the order of floating-point operations. ARM64 keeps the accumulator in
+a floating-point register and performs separate multiplies and adds.
+If either span fails its check, the original loop runs so the first
+failing operation still reports its error. The ARM64 backend can also
+keep array addresses in saved registers across calls while changes to
+the array elements remain visible through aliases.
+
+On Linux x86-64, a counted loop that fills a new vector can reserve
+capacity up front.
 See the [Linux benchmark results](../bench/compare/linux-2027-01-01/verified/)
 for timings of compiler rebuilds and the programs they generate.
+
+### Explicit workers on Linux
+
+On Linux x86-64 and ARM64, `sync.spawn` accepts a named function taking
+one `i64` and returning `i64`. Share a handle while the worker runs and
+call `sync.join` before freeing it. Workers have separate allocation
+cursors. Their temporary strings expire at thread exit or join. Never
+pass an address into a worker's private arena back as an integer.
+The tests cover atomics, mutexes, bounded channels, cancellation, worker
+traps, repeated requests and recovery from an allocation failure.
+
+Both targets reuse the full compiler's Linux synchronization routines.
+After changing those routines, run `make`, then regenerate the x86-64 and
+ARM64 helpers with `python3 tools/selfhost_numeric.py` and
+`python3 tools/selfhost_arm64.py`. The latter uses the freshly built full
+compiler to emit the ARM64 Linux synchronization helper.
 
 ### macOS and Windows host checks
 
@@ -246,6 +311,9 @@ to require execution of the ARM32 compiler and its output.
 After building both compilers, run
 `python3 -B bench/race/compare_compilers.py --output build/comparison.json`.
 The runner checks 154 answers against Python on every launch. It compares
-whole programs including startup and output, using six measured launches
-per compiler after one warmup. The JSON records compiler versions, Luma
-binary digests, build flags, CPU, revision, output sizes and all timings.
+whole programs including startup and output. The default comparison runs
+both Luma compilers and Clang. Add `--rust --go` to include Rust and Go.
+After one warmup per program, each takes every position in the running
+order twice, giving six measured launches by default or ten with all five
+programs. The JSON records compiler versions, Luma binary digests, build
+flags, CPU, revision, output sizes and all measured timings.

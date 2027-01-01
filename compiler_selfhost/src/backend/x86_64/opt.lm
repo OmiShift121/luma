@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Scalar release lowering. Keep the ordinary operand stack at every label,
 // call and fallback boundary so mixed functions use the same calling convention.
-import { checkResult, checked, indexGuard } from "./checked.lm";
+import { checkResult, checked, indexGuard, jumpIndexError } from "./checked.lm";
+import { trapSite } from "../../common/traps.lm";
 import { OP_IDX_CONST } from "../../common/inline.lm";
 import { hostDefaultTarget } from "../../host_target.lm";
 import {
@@ -9,7 +10,7 @@ import {
     ST_CODE_LEN, ST_IR_CNT, LBL_BASE, ST_USE_REG, FN_BASE, IR_BASE,
     OP_FUNC, OP_ENDFUNC, OP_LOAD, OP_PUSH_INT, OP_CALL, OP_RET, OP_POP,
     OP_DIV, OP_LEA_SLOT, OP_MEM_WRITE, OP_IDX_DEST, OP_IDX_LOAD, OP_IDX_STORE, OP_CAST, OP_BITNOT,
-    PAT_LBL, PAT_HELPER, HLP_BOUNDS, emit8, emit32, addPatch
+    PAT_LBL, emit8, emit32, addPatch, patchCode32
 } from "../../common/defs.lm";
 
 // The internal stack calling convention leaves R8..R15 free between
@@ -393,13 +394,19 @@ function storeRun(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     loadLocal(ir, mem, ir[p + 4], 2);
     loadLocal(ir, mem, ir[p + 7], 1);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEA); emit8(ir, mem, n);
-    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82); // jb trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
-    emit32(ir, mem, 0);
+    emit8(ir, mem, 0x72); // jb failed
+    const short = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
-    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x87); // ja trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
-    emit32(ir, mem, 0);
+    emit8(ir, mem, 0x76); // jbe fits
+    const fits = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+    mem[MEM_CODE() + short] = (ir[ST_CODE_LEN()] - short - 1) as u8;
+    // Recover length. A valid start reaches the first invalid element
+    // exactly at length. An invalid start, including a negative one, wins.
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC2); emit8(ir, mem, n);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
+    emit32(ir, mem, 0xCA420F48); // cmovb rcx,rdx
+    jumpIndexError(ir, mem);
+    mem[MEM_CODE() + fits] = (ir[ST_CODE_LEN()] - fits - 1) as u8;
     loadLocal(ir, mem, ir[p + 1], 0);
     emit32(ir, mem, 0xC8148D48); // lea rdx,[rax+rcx*8]
     for (let k = 0; k < n; k += 1) {
@@ -491,6 +498,7 @@ export function directIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     }
     let boundIndex = 1;
     if (!dynamic) { boundIndex = -1 - index; }
+    trapSite(ir, p + 3 * skip);
     indexGuard(ir, mem, boundIndex, 2);
     if (width != 0) { emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); }
     else { emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); }
@@ -845,31 +853,43 @@ export function byteCopy(ir: i64[], mem: u8[], p: i64, end: i64): bool {
         ir[p + 25] == k || ir[p + 28] == k) { return false; }
     loadLocal(ir, mem, ir[p + 61], 1); // count
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC9);
-    emit8(ir, mem, 0x7E);
-    const empty = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x8E);
+    const empty = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
     loadLocal(ir, mem, ir[p + 28], 2); // source length
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xCA);
-    trapCarry(ir, mem);
+    emit8(ir, mem, 0x72); // jb failed
+    const source = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
     loadLocal(ir, mem, ir[p + 13], 0); // destination offset
     loadLocal(ir, mem, ir[p + 10], 2);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC2);
-    trapCarry(ir, mem);
+    emit8(ir, mem, 0x72); // jb failed
+    const destination = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xCA);
-    trapCarry(ir, mem);
+    emit8(ir, mem, 0x73); // jae fits
+    const fits = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+    mem[MEM_CODE() + source] = (ir[ST_CODE_LEN()] - source - 1) as u8;
+    mem[MEM_CODE() + destination] = (ir[ST_CODE_LEN()] - destination - 1) as u8;
+    // Preserve the scalar loop's order when both spans are too short.
+    loadLocal(ir, mem, ir[p + 13], 1);
+    loadLocal(ir, mem, ir[p + 10], 2);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
+    indexGuard(ir, mem, 1, 2); // invalid destination on iteration zero
+    loadLocal(ir, mem, ir[p + 28], 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xCA); // sub rdx,rcx
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC2); // cmp rdx,rax
+    emit32(ir, mem, 0x0A148D48); // lea rdx,[rdx+rcx], preserving flags
+    emit32(ir, mem, 0xD0470F48); // cmova rdx,rax
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xD1); // mov rcx,rdx
+    jumpIndexError(ir, mem);
+    mem[MEM_CODE() + fits] = (ir[ST_CODE_LEN()] - fits - 1) as u8;
     loadLocal(ir, mem, ir[p + 7], 7); // rdi
     loadLocal(ir, mem, ir[p + 25], 6); // rsi
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC7);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC8);
     emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4);
     storeLocal(ir, mem, k);
-    mem[MEM_CODE() + empty] = (ir[ST_CODE_LEN()] - empty - 1) as u8;
+    patchCode32(mem, empty, ir[ST_CODE_LEN()] - empty - 4);
     return true;
-}
-
-function trapCarry(ir: i64[], mem: u8[]) {
-    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82);
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
-    emit32(ir, mem, 0);
 }
 
 // A reduction over a word slice can process two elements at a time with

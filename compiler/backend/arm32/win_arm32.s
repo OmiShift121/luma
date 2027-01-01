@@ -2449,8 +2449,41 @@ wa32_emit_expr:
 
 .Lwc_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call wa32_lea_var
-    mov edi, 1; xor esi, esi; call wa32_movw
+    # A field carries an offset, not a variable id. Fold nested offsets
+    # before resolving the base address. Never load the field value.
+    xor r14d, r14d
+.Lwc_ao_base:
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_FIELD; jne 1f
+    add r14d, dword ptr [r13 + NODE_OFF_EXTRA]
+    mov r13, qword ptr [r13 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    jmp .Lwc_ao_base
+1:  cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je .Lwc_ao_index
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lwe_unsupported
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]; call wa32_var_type
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    xor esi, esi
+    test eax, VMETA_BYREF; jnz 2f
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE; jb 2f
+1:  call wa32_lea_var; jmp .Lwc_ao_offset
+2:  call wa32_load_var; jmp .Lwc_ao_offset
+.Lwc_ao_index:
+    # Evaluate the index once. Taking a one-past address is allowed.
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call wa32_emit_expr
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, dword ptr [r13 + NODE_OFF_AUX]
+    cmp esi, TY_STR; je 1f
+    xor edx, edx; xor ecx, ecx
+    call wa32_emit_elem_addr
+    mov edi, 0xEA4F; mov esi, 2; call wa32_t2            # mov r0, r2
+    jmp .Lwc_ao_offset
+1:  mov esi, 2; call wa32_load_var
+    mov edi, 0xEB00; mov esi, 2; call wa32_t2            # add r0, r0, r2
+.Lwc_ao_offset:
+    test r14d, r14d; jz 1f
+    mov edi, 3; mov esi, r14d; call wa32_mov_imm32
+    mov edi, 0xEB00; mov esi, 3; call wa32_t2            # add r0, r0, r3
+1:  mov edi, 1; xor esi, esi; call wa32_movw            # mov r1, #0
     jmp .Lwe_ret
 
 .Lwc_fn_ptr:

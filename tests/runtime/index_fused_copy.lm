@@ -1,0 +1,13 @@
+// expect-error: index out of bounds (index 6, length 6) at index_fused_copy.lm:5:9
+// expect-release: index out of bounds (index 6, length 6) in function 'copy' (defined at index_fused_copy.lm:3)
+function copy(dst: u8[], src: u8[], offset: i64, n: i64) {
+    for (let i = 0; i < n; i += 1) {
+        dst[offset + i] = src[i];
+    }
+}
+
+function main() {
+    let dst: u8[6] = [0; 6];
+    let src: u8[5] = [1; 5];
+    copy(dst, src, 2, 7);
+}

@@ -3037,17 +3037,23 @@ EOF
     fi
 fi
 
-# Both RISC-V targets must evaluate an addrOf index once and retain
-# the bounds check on an indexed expression used to compute it.
-for target in riscv32 riscv64; do
-    runner="qemu-$target"
+# Evaluate an addrOf index once and retain checks in the index expression.
+for target in windows-x86 windows-arm32; do
+    "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target.exe" >/dev/null
+done
+for target in riscv32 riscv64 linux-x86 linux-arm32; do
+    case "$target" in
+        linux-x86) runner=qemu-i386; trap_message="runtime error" ;;
+        linux-arm32) runner=qemu-arm; trap_message="runtime error" ;;
+        *) runner="qemu-$target"; trap_message="index out of bounds" ;;
+    esac
     if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
     "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target" >/dev/null
     "$LUMA" build --target "$target" tests/runtime/index_address.lm -o "$TMP/addr_trap_$target" >/dev/null
     rc=0
     msg="$("$runner" "$TMP/addr_trap_$target" 2>&1)" || rc=$?
     if "$runner" "$TMP/addr_$target" | cmp - tests/run/addr_of.out \
-       && [[ "$rc" == 101 && "$msg" == *"index out of bounds"* ]]; then
+       && [[ "$rc" == 101 && "$msg" == *"$trap_message"* ]]; then
         ok "$target addrOf on elements, slices, strings and fields"
     else
         fail "$target addrOf (index trap rc=$rc, message=$msg)"
@@ -3212,6 +3218,12 @@ if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
         ok "Register pressure and volatile registers across native calls"
     else
         fail "Live values must survive a native call"
+    fi
+
+    if python3 -B "$ROOT/tools/bindings/test_portable.py" --luma "$LUMA"; then
+        ok "Borrowed buffers and callbacks in portable and native objects"
+    else
+        fail "Portable C ABI and callbacks"
     fi
 fi
 
@@ -3942,10 +3954,21 @@ if python3 -B "$ROOT/tests/cli/selfhost_diagnostics.py" "$TMP/rebuilt" --full "$
 else
     fail "Self-hosted diagnostic and safety errors"
 fi
+if python3 -B "$ROOT/tests/sync/request_lifetime.py" "$TMP/rebuilt" --selfhost; then
+    ok "Self-hosted Linux threads, synchronization, request lifetimes and allocation recovery"
+else
+    fail "Self-hosted Linux synchronization"
+fi
 if python3 -B "$ROOT/tests/cli/selfhost_libraries.py" "$TMP/rebuilt"; then
     ok "Self-hosted native examples, files, processes and sockets"
 else
     fail "Self-hosted Linux libraries"
+fi
+if python3 -B "$ROOT/tests/fs/streams.py" "$TMP/rebuilt" &&
+        python3 -B "$ROOT/tests/cli/selfhost_editor.py" "$TMP/rebuilt" --full "$LUMA"; then
+    ok "Self-hosted Linux byte streams, native formatter and companion language server"
+else
+    fail "Self-hosted Linux stream or editor commands"
 fi
 if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
     ok "Array lengths and forwarded slice arguments agree across compilers"

@@ -21,6 +21,18 @@ PROGRAM = """function main() {
 """
 EXPECTED = b"2147483647\n-65537\n10000000000\n1099511627776\ntrue\ntrue\ntrue\n"
 TESTS = Path(__file__).resolve().parents[1]
+# Exercise the helpers that generate cursor guards on compact hosts too.
+STRIDED = """function dot(row: i64, col: i64): i64 {
+    let a = [0.0; 8];
+    let b = [0.0; 128];
+    for (const i of 0..8) { a[i] = (i + 1) as f64; }
+    for (const i of 0..128) { b[i] = (i + 1) as f64; }
+    let sum = 0.0;
+    for (const k of 0..4) { sum += a[row * 4 + k] * b[k * 32 + col]; }
+    return sum as i64;
+}
+function main() { println(dot(1, 31)); }
+"""
 
 
 def check_indexing(compiler, work):
@@ -151,6 +163,8 @@ def check(dist, work):
         check_arithmetic(dist / "luma-linux-x86_64", work)
     source = work / "wide.lm"
     source.write_text(PROGRAM)
+    dot = work / "dot.lm"
+    dot.write_text(STRIDED)
     hosts = (("x86_64", None), ("arm64", "qemu-aarch64"), ("riscv64", "qemu-riscv64"),
              ("x86", "qemu-i386"), ("arm32", "qemu-arm"), ("riscv32", "qemu-riscv32"))
     for arch, runner in hosts:
@@ -174,6 +188,11 @@ def check(dist, work):
                 offset, = struct.unpack_from("<I", data, 60)
                 assert data[:2] == b"MZ" and data[offset:offset + 6] == b"PE\0\0\x64\xaa", (arch, target, data[:2], data[offset:offset + 6])
         if shutil.which("qemu-aarch64"):
+            binary = work / f"{arch}-dot"
+            subprocess.run([*prefix, compiler, "build", "--release", "--target", "linux-arm64", dot, "-o", binary],
+                           check=True, timeout=15, stdout=subprocess.DEVNULL)
+            output = subprocess.check_output(["qemu-aarch64", binary], timeout=10)
+            assert output == b"2240\n", (arch, output)
             for case in ("selfhost/arm64_loops", "run/contextual_names", "run/expression_calls"):
                 src = TESTS / (case + ".lm")
                 binary = work / f"{arch}-{src.stem}"

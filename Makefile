@@ -429,4 +429,7 @@ selfhost-parity: bootstrap
 	@$(PYTHON) tests/cli/selfhost_runtime.py "$(SELFHOST)" $(SELFHOST_REFERENCE) $(if $(shell command -v qemu-aarch64),--qemu qemu-aarch64)
 	@$(PYTHON) tests/cli/selfhost_diagnostics.py "$(SELFHOST)" $(SELFHOST_REFERENCE)
 	@$(PYTHON) -B tests/cli/selfhost_libraries.py "$(SELFHOST)"
+	@$(PYTHON) -B tests/sync/request_lifetime.py "$(SELFHOST)" --selfhost
+	@$(PYTHON) tests/fs/streams.py "$(SELFHOST)"
+	@$(PYTHON) -B tests/cli/selfhost_editor.py "$(SELFHOST)" $(SELFHOST_REFERENCE)
 	@if command -v qemu-aarch64 >/dev/null; then $(PYTHON) tests/cli/selfhost_arm64_pairs.py "$(SELFHOST)" --qemu qemu-aarch64; fi

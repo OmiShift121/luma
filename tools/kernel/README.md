@@ -44,7 +44,10 @@ before adding counters, so bad input returns an error to the adapter.
 
 Declare the kernel interface with `extern "C"` and `export "C"`.
 In an `unsafe` block, `addrOf`, `memRead` and `memWrite` operate on raw
-addresses. The adapter owns the memory and its lifetime. Cast pointers
+addresses. Use `fnPtr` for a defined Luma function when an adapter expects
+a [callback address](../bindings/#portable-components). Match the exact
+signature and the target's representation of a function pointer.
+The adapter owns the memory and its lifetime. Cast pointers
 through an unsigned pointer-sized integer before passing an `i64` address
 on a 32-bit target. Reads and writes use the target's native byte order.
 Use architecture-specific kernel accessors in the adapter for device I/O.

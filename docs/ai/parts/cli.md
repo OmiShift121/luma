@@ -269,4 +269,9 @@ program output, diagnostics, runtime errors and libraries. See the
 The self-hosted x86-64 and ARM64 backends enable optimizations with
 `--release`. They accept `--single-core` and `--no-overflow-checks`
 for compatibility. Integer overflow checks stay enabled on Linux.
+For Linux x86-64 and ARM64 programs, [runtime errors](errors.md#runtime-errors)
+give the source location in debug builds and the function name and
+definition in release builds. Bounds checks also report the index and length.
 Use explicit wrapping operations such as `+%` when wraparound is intended.
+On Linux x86-64 and ARM64, both compilers round `f32` arithmetic after
+each operation and store `f32` array elements and record fields in four bytes.

@@ -71,16 +71,17 @@ jobs:
           python3 tools/bootstrap.py --host linux-arm64 --seed compilers/luma-linux-arm64 --output build/arm64
           cmp compilers/luma-linux-arm64 build/arm64
           python3 tests/cli/selfhost_arm64_pairs.py build/arm64
-      - name: Compare generated code on native Linux ARM64
-        if: github.event_name == 'pull_request'
+      - name: Check diagnostics and worker memory on native Linux ARM64
         run: |
           sudo apt-get update
           sudo apt-get install -y binutils-x86-64-linux-gnu clang
           make -j2
           python3 tests/cli/arm64_strings.py build/luma
-          bash bench/race/compare_base.sh build/arm64 build/linux-arm64.json
+          python3 tests/cli/selfhost_runtime.py build/arm64 --full build/luma
+          python3 tests/sync/request_lifetime.py build/arm64 --selfhost
+      - name: Verify matching results across eleven kernels on Linux ARM64
+        run: bash bench/race/compare_base.sh build/arm64 build/linux-arm64.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: linux-arm64-comparison
           path: build/linux-arm64.json
