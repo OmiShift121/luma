@@ -2947,6 +2947,12 @@ X64_VEC_PUSH 1, byte, sil
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     inc ecx
     movzx r8d, byte ptr [rdx + NODE_OFF_TYPE]
+    sub r8d, TY_F32
+    cmp r8d, TY_F64 - TY_F32; ja 20f
+    # An export "C" function takes these in xmm registers, whoever calls it.
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jnz .Lcc_sysv_call
+20: add r8d, TY_F32
     cmp r8d, TY_SLICE_BASE; jb 21f
     cmp r8d, TY_ARRAY_BASE; jae 21f
     inc ecx
@@ -3253,7 +3259,7 @@ X64_VEC_PUSH 1, byte, sil
     mov edi, 0xE8; call emit_u8
     mov r14, qword ptr [rip + g_code_len]
     call emit_zero32
-    mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; call patch_add_plain
+    call .Lcc_sysv_patch
     cmp r13d, 128; jae 1f
     mov edi, 0xC48348; call emit_u24
     mov edi, r13d; call emit_u8
@@ -3281,7 +3287,7 @@ X64_VEC_PUSH 1, byte, sil
 2:  mov edi, 0xE8; call emit_u8
     mov r14, qword ptr [rip + g_code_len]
     call emit_zero32
-    mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; call patch_add_plain
+    call .Lcc_sysv_patch
 
 .Lcc_sysv_restore:
     cmp qword ptr [rip + g_target], TARGET_OBJ
@@ -3294,13 +3300,7 @@ X64_VEC_PUSH 1, byte, sil
     cmp eax, TY_F64;  je .Lce_ret_f64
     cmp eax, TY_F32;  je .Lce_ret_f32
     cmp r12, qword ptr [rip + cg_unused_call]; je .Lce_ret
-    cmp eax, TY_I8;   je .Lce_ret_i8
-    cmp eax, TY_I16;  je .Lce_ret_i16
-    cmp eax, TY_I32;  je .Lce_ret_i32
-    cmp eax, TY_U8;   je .Lce_ret_u8
-    cmp eax, TY_BOOL; je .Lce_ret_u8
-    cmp eax, TY_U16;  je .Lce_ret_u16
-    cmp eax, TY_U32;  je .Lce_ret_u32
+    call cg_narrow_rax
     jmp .Lce_ret
 .Lce_ret_f64:
     # movq rax, xmm0 (66 48 0F 7E C0)
@@ -3309,24 +3309,6 @@ X64_VEC_PUSH 1, byte, sil
 .Lce_ret_f32:
     # movd eax, xmm0 (66 0F 7E C0)
     mov edi, 0xC07E0F66; call emit_u32
-    jmp .Lce_ret
-.Lce_ret_i8:
-    mov edi, 0xC0BE0F48; call emit_u32
-    jmp .Lce_ret
-.Lce_ret_i16:
-    mov edi, 0xC0BF0F48; call emit_u32
-    jmp .Lce_ret
-.Lce_ret_i32:
-    mov edi, 0xC06348; call emit_u24
-    jmp .Lce_ret
-.Lce_ret_u8:
-    mov edi, 0xC0B60F; call emit_u24
-    jmp .Lce_ret
-.Lce_ret_u16:
-    mov edi, 0xC0B70F; call emit_u24
-    jmp .Lce_ret
-.Lce_ret_u32:
-    mov edi, 0xC089; call emit_u16
     jmp .Lce_ret
 
 .Lcc_arg1_fast:
@@ -3924,6 +3906,19 @@ X64_VEC_PUSH 1, byte, sil
 # Object files can cross the SysV boundary in either direction. Align before
 # reserving spill slots so argument seven remains immediately above the return
 # address. Standalone executables keep their existing private calling convention.
+# r14d = offset of the call's displacement: to function ebx, here or in a C library
+.Lcc_sysv_patch:
+    mov eax, ebx
+    shl rax, FN_SHIFT
+    add rax, qword ptr [rip + g_fns]
+    mov esi, PATCH_EXTERN
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
+    jnz 1f
+    mov esi, PATCH_CALL_FN
+1:  mov edi, r14d
+    mov edx, ebx
+    jmp patch_add_plain
+
 .Lcc_obj_frame:
     cmp qword ptr [rip + g_target], TARGET_OBJ
     je .Lcc_align_stack

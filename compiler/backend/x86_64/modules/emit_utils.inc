@@ -699,6 +699,24 @@ cg_load_var_rax:
     mov esi, 3
     jmp cg_rax_note
 
+# cg_narrow_rax(eax=type): rax holds a value from C, where the unused part of a register can hold
+# anything. Emits the sign or zero extension that Luma values have; nothing for 64-bit types.
+cg_narrow_rax:
+    cmp eax, TY_BOOL; je 2f
+    sub eax, TY_I8; jb 1f
+    cmp eax, TY_U32 - TY_I8; ja 1f
+3:  lea rcx, [rip + .Lnarrow_rax]
+    mov edi, dword ptr [rcx + rax * 4]
+4:  push rdi
+    call emit_u8
+    pop rdi
+    shr edi, 8
+    jnz 4b
+    ret
+2:  mov eax, TY_U8 - TY_I8
+    jmp 3b
+1:  ret
+
 # cg_store_var_rax(edi=var_id) -> stores RAX into variable; RAX is dead afterwards
 cg_store_var_rax:
     call cg_get_var_loc

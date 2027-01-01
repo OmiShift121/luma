@@ -793,16 +793,47 @@ cg_emit_fn:
     jz .Lcf_ploop_int
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
     cmp ecx, TY_F32; je .Lcf_ploop_xmm
-    cmp ecx, TY_F64; jne .Lcf_ploop_int
+    cmp ecx, TY_F64; je .Lcf_ploop_xmm
+    cmp ecx, TY_BOOL; je .Lcf_ploop_narrow
+    sub ecx, TY_I8
+    cmp ecx, TY_U32 - TY_I8; ja .Lcf_ploop_int
+.Lcf_ploop_narrow:
+    # A C caller leaves anything in the unused part of a narrow argument.
+    cmp ebx, 6
+    jae .Lcf_ploop_spill
+    call .Lcf_param_loc
+    cmp eax, -0x1000000
+    je .Lcf_ploop_w1_done
+    lea rcx, [rip + .Labi_hi]
+    movzx edi, byte ptr [rcx + rbx]
+    shl edi, 2
+    or edi, 0x8948                          # mov rax, <argument register>
+    call emit_u16
+    lea rcx, [rip + .Labi_r3]
+    movzx edi, byte ptr [rcx + rbx]
+    shl edi, 3
+    or edi, 0xC0
+    call emit_u8
+    jmp .Lcf_ploop_rax
 .Lcf_ploop_xmm:
     cmp r15d, 8; jae .Lcf_pnext
-    # movq rax, xmm<r15d> (66 48 0F 7E <0xC0 | (r15d<<3)>)
-    mov edi, 0x7E0F4866; call emit_u32
+    call .Lcf_param_loc
+    cmp eax, -0x1000000
+    je 1f
+    # movq rax, xmm<r15d> (66 48 0F 7E /r); an f32 is the low half only: movd eax, xmm<r15d>
+    mov rax, qword ptr [rsp]
+    cmp byte ptr [rax + NODE_OFF_TYPE], TY_F32
+    mov edi, 0x7E0F4866
+    jne 2f
+    mov edi, 0x7E0F66; call emit_u24
+    jmp 3f
+2:  call emit_u32
+3:
     mov edi, r15d; shl edi, 3; or edi, 0xC0; call emit_u8
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
-    inc r15d
+1:  inc r15d
     jmp .Lcf_pnext
 .Lcf_ploop_int:
     cmp ebx, 6
@@ -812,15 +843,20 @@ cg_emit_fn:
     call cg_copy_abi_param
     jmp .Lcf_ploop_w1_done
 .Lcf_ploop_spill:
-    mov edi, dword ptr [rax + NODE_OFF_SYM]
-    call cg_get_var_loc
+    call .Lcf_param_loc
     cmp eax, -0x1000000
     je .Lcf_ploop_w1_done
     # mov rax, [rbp + spill_base + (ebx - 6)*8]
     mov edi, 0x858B48; call emit_u24
     lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
     call emit_u32
+.Lcf_ploop_rax:
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz 1f
     mov rax, qword ptr [rsp]
+    movzx eax, byte ptr [rax + NODE_OFF_TYPE]
+    call cg_narrow_rax
+1:  mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
 .Lcf_ploop_w1_done:
@@ -857,6 +893,12 @@ cg_emit_fn:
     pop rax
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lcf_ploop
+
+# The parameter node is on top of the caller's stack -> eax = its place, -0x1000000 if unused
+.Lcf_param_loc:
+    mov rax, qword ptr [rsp + 8]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    jmp cg_get_var_loc
 
 .Lcf_tre_init:
     # Zero-initialize owned local Vec<T>/StringBuilder {ptr, len, cap} slots so early returns are safe

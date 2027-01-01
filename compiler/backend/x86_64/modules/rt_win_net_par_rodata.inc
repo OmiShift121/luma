@@ -2590,6 +2590,8 @@ SEC_RODATA
 .Lreg_hi:       .byte 1, 1, 1, 1, 0, 1, 1, 1, 1
 .Lreg_hw:       .byte 10, 11, 8, 9, 3, 12, 13, 14, 15
 # SysV ABI incoming param regs: rdi(7,0), rsi(6,0), rdx(2,0), rcx(1,0), r8(0,1), r9(1,1)
+.p2align 2
+.Lnarrow_rax:    .long 0xC0BE0F48, 0xC0BF0F48, 0xC06348, 0xC0B60F, 0xC0B70F, 0xC089  # i8 .. u32
 .Labi_r3:       .byte 7, 6, 2, 1, 0, 1
 .Labi_hw:       .byte 7, 6, 2, 1, 8, 9
 .Labi_hi:       .byte 0, 0, 0, 0, 1, 1

@@ -130,6 +130,12 @@ else
     fail "ARM64 translation keeps every statement"
 fi
 
+if python3 "$ROOT/tests/regressions/c_calls.py" "$LUMA"; then
+    ok "calls between C and Luma (x86-64 System V)"
+else
+    fail "calls between C and Luma (x86-64 System V)"
+fi
+
 if python3 "$ROOT/tests/regressions/many_files.py" "$LUMA"; then
     ok "programs with hundreds of source files"
 else
