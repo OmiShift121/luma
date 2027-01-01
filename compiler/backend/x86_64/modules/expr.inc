@@ -3123,7 +3123,16 @@ X64_VEC_PUSH 1, byte, sil
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     inc ecx
     movzx r8d, byte ptr [rdx + NODE_OFF_TYPE]
-    cmp r8d, TY_SLICE_BASE; jb 21f
+    # A direct call to a scalar C export must use the same XMM register
+    # sequence as a native caller. Integer-only calls keep the fast path.
+    cmp r8d, TY_F32; jb 21f
+    cmp r8d, TY_F64; ja 22f
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz 21f
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_FN_SLICE_PARAMS
+    jz .Lcc_sysv_call
+    jmp 21f
+22: cmp r8d, TY_SLICE_BASE; jb 21f
     cmp r8d, TY_ARRAY_BASE; jae 21f
     inc ecx
 21: movsxd rdx, dword ptr [rdx + NODE_OFF_NEXT]
@@ -3243,9 +3252,9 @@ X64_VEC_PUSH 1, byte, sil
     and eax, -2
     shl eax, 3                              # eax = total_bytes (16B aligned)
 
-    # Keep up to 16 argument offsets on the compiler stack. Evaluating an
-    # argument may recursively emit another extern call with a different layout.
-    sub rsp, 64
+    # Use the aligned call frame size for temporary argument offsets.
+    # A C export called from Luma may have more than 16 parameters.
+    sub rsp, rax
     push r10                                # [rsp+24] = stk_cnt
     push r9                                 # [rsp+16] = flt_cnt
     push r8                                 # [rsp+8]  = int_cnt
@@ -3322,7 +3331,7 @@ X64_VEC_PUSH 1, byte, sil
     pop r14                                 # int_cnt (0..6)
     pop r8                                  # flt_cnt (0..8)
     pop r9                                  # stk_cnt
-    add rsp, 64
+    add rsp, r13
     push r9                                 # [rsp+16] = stk_cnt
     push r8                                 # [rsp+8]  = flt_cnt
     push r13                                # [rsp+0]  = total_bytes
@@ -3405,11 +3414,7 @@ X64_VEC_PUSH 1, byte, sil
     push r8
     mov edi, 0xB8; call emit_u8             # mov eax, flt_cnt (variadic ABI)
     pop rdi; call emit_u32
-    mov edi, 0xE8; call emit_u8
-    mov r14, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    call .Lcc_sysv_emit_call
     cmp r13d, 128; jae 1f
     mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8
     mov edi, r13d; call emit_u8
@@ -3428,11 +3433,20 @@ X64_VEC_PUSH 1, byte, sil
 1:  push r8
     mov edi, 0xB8; call emit_u8
     pop rdi; call emit_u32
-2:  mov edi, 0xE8; call emit_u8
+2:  call .Lcc_sysv_emit_call
+    jmp .Lcc_sysv_restore
+
+.Lcc_sysv_emit_call:
+    mov edi, 0xE8; call emit_u8
     mov r14, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
-    mov edi, r14d; mov esi, PATCH_EXTERN; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov esi, PATCH_CALL_FN
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
+    jz 1f
+    mov esi, PATCH_EXTERN
+1:  mov edi, r14d; mov edx, ebx; xor ecx, ecx
+    jmp patch_add
 
 .Lcc_sysv_restore:
     cmp qword ptr [rip + g_target], TARGET_OBJ
