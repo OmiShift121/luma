@@ -3511,6 +3511,12 @@ else
     fail "ARM64 assembly conditions"
 fi
 
+if python3 -B "$ROOT/tests/cli/arm64_strings.py" "$LUMA"; then
+    ok "ARM64 string hash overflow, wrapping and index checks"
+else
+    fail "ARM64 string optimizations"
+fi
+
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then
     ok "Strings, filesystem operations and Result handling on Linux and PE32 targets"
 else

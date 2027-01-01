@@ -829,9 +829,11 @@ a64_try_affine_loop:
 a64_try_ascii_hash_loop:
     push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
-    sub rsp, 80
+    sub rsp, 96
     # [0..31]=affine_info, [32]=xI, [36]=text_var, [40]=c_var, [44]=A, [48]=span(B-A), [52]=K, [56]=b_done
 
+    # [64]=index node, [72]=addition node, [80]=multiply node
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Laahl_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Laahl_no
     mov ebx, dword ptr [r12 + NODE_OFF_SYM] # i_var
     mov edi, ebx; call a64_var_reg_or_neg
@@ -844,21 +846,23 @@ a64_try_ascii_hash_loop:
     mov r13, qword ptr [rax + NODE_OFF_A]   # stmt1
     cmp r13, -1; je .Laahl_no
     shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov eax, dword ptr [r13 + NODE_OFF_KIND]
-    cmp eax, NODE_LET; je 1f
-    cmp eax, NODE_ASSIGN; jne .Laahl_no
-1:  mov ecx, dword ptr [r13 + NODE_OFF_SYM]
+    # The byte temporary must be local. Assignments to an outer variable
+    # remain observable after this loop and need the general emitter.
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_LET; jne .Laahl_no
+    mov ecx, dword ptr [r13 + NODE_OFF_SYM]
     mov dword ptr [rsp + 40], ecx           # c_var
     # RHS of stmt1: `text[i]` or `(text[i] as i64)`
     mov rdx, qword ptr [r13 + NODE_OFF_A]
     cmp rdx, -1; je .Laahl_no
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_CAST; jne 2f
+    cmp dword ptr [rdx + NODE_OFF_EXTRA], TY_I64; jne .Laahl_no
     mov rdx, qword ptr [rdx + NODE_OFF_A]
     cmp rdx, -1; je .Laahl_no
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
 2:  cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INDEX; jne .Laahl_no
     cmp dword ptr [rdx + NODE_OFF_AUX], TY_STR; jne .Laahl_no
+    mov qword ptr [rsp + 64], rdx
     mov eax, dword ptr [rdx + NODE_OFF_SYM]
     mov dword ptr [rsp + 36], eax           # text_var
     mov rax, qword ptr [rdx + NODE_OFF_A]
@@ -924,6 +928,7 @@ a64_try_ascii_hash_loop:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Laahl_no
     cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
     mov r8, qword ptr [rax + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Laahl_no
     cmp dword ptr [r8 + NODE_OFF_SYM], ecx; jne .Laahl_no
@@ -949,6 +954,21 @@ a64_try_ascii_hash_loop:
     mov ecx, dword ptr [rsp + 40]
     cmp dword ptr [rax + NODE_OFF_SYM], ecx; jne .Laahl_no
 
+    # Retain each operation for independent wrapping flags and source locations.
+    # The affine matcher checked the shape assign -> & -> + -> *.
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_SYM], ecx; je .Laahl_no
+    mov rax, qword ptr [r15 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
+    mov qword ptr [rsp + 72], rax
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
+    mov qword ptr [rsp + 80], rax
+
     # --- Emit 4x Unrolled Branchless ASCII-Casefold + Affine Hash Loop! ---
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, dword ptr [rsp + 32]; xor esi, esi; call a64_mov_rr # xI = start
@@ -960,44 +980,96 @@ a64_try_ascii_hash_loop:
     mov edi, 10; call a64_emit_bcond_ph     # b.ge .done
     mov qword ptr [rsp + 56], rax
 
-    # Hoisted bounds check ONCE via cached a64_emit_str_length!
+    mov r14d, dword ptr [rsp + 32]          # xI
+    mov ebx, dword ptr [rsp]                # xS
+    xor r13d, r13d                         # need a separate upper bound check?
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Laahl_nobc
-    # Save x8 (end) across a64_emit_str_length (which may call HELPER_STR_LEN!)
+    mov rdi, qword ptr [rsp + 64]; call a64_set_loc
+    # For text[start..text.len()] the end we just evaluated is the length.
+    # None of the matched statements can change the string.
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Laahl_other_end
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Laahl_other_end
+    mov ecx, dword ptr [rsp + 36]
+    cmp dword ptr [rax + NODE_OFF_SYM], ecx; jne .Laahl_other_end
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Laahl_dynamic_start
+    cmp qword ptr [rax + NODE_OFF_A], 0; jge .Laahl_nobc
+.Laahl_dynamic_start:
+    mov edi, 0xAA0803E2; call a64_emit32    # mov x2, x8
+    jmp .Laahl_check_first
+.Laahl_other_end:
+    inc r13d
     mov edi, 0xF81F0FE8; call a64_emit32    # str x8, [sp, #-16]!
-    mov edi, dword ptr [rsp + 36]; xor esi, esi; call a64_load_var # x0 = text
-    call a64_emit_str_length                # x0 = strlen(text) (cached!)
+    mov edi, dword ptr [rsp + 36]; xor esi, esi; call a64_load_var
+    call a64_emit_str_length
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (len)
-    mov edi, 8; call a64_pop                # pop x8 (end)
-    mov eax, dword ptr [rsp + 32]; shl eax, 5; or eax, 0xF100001F # cmp xI, #0
-    mov edi, eax; call a64_emit32
-    mov edi, 11; call a64_emit_bcond_ph
-    mov edi, eax; mov esi, dword ptr [rsp + 32]; mov edx, 2; xor ecx, ecx
+    mov edi, 8; call a64_pop
+.Laahl_check_first:
+    # Unsigned comparison rejects negative starts and starts past the end.
+    mov edi, r14d; shl edi, 5; or edi, 0xEB02001F; call a64_emit32
+    mov edi, 2; call a64_emit_bcond_ph
+    mov edi, eax; mov esi, r14d; mov edx, 2; xor ecx, ecx
     call a64_record_trap_idx
+.Laahl_nobc:
+    mov edi, dword ptr [rsp + 36]; mov esi, 9; call a64_load_var
+    mov edi, r14d; shl edi, 16; or edi, 0x8B000129; call a64_emit32 # add x9, x9, xI
+    mov edi, 5; mov rsi, qword ptr [rsp + 8]; call a64_mov_imm64
+
+    # Only the initial seed is unbounded. For a signed 32-bit seed,
+    # M <= 1024 and c <= 255 + 4095 make both operations safe in i64.
+    # Every subsequent seed has at most 24 bits. Probe the first step
+    # exactly for larger seeds without changing the four-byte grouping.
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Laahl_checked
+    mov rax, qword ptr [rsp + 80]
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_STAR; je .Laahl_probe
+    mov rax, qword ptr [rsp + 72]
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_checked
+.Laahl_probe:
+    mov edi, ebx; shl edi, 16; mov eax, ebx; shl eax, 5; or edi, eax
+    or edi, 0xEB20C01F; call a64_emit32     # cmp xS, wS, sxtw
+    xor edi, edi; call a64_emit_bcond_ph; mov r15, rax
+    mov edi, ebx; shl edi, 5; or edi, 0x9B057C01; call a64_emit32 # mul x1, xS, x5
+    mov rdi, qword ptr [rsp + 80]
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_STAR; jne .Laahl_add
+    call a64_set_loc
+    mov edi, ebx; shl edi, 5; or edi, 0x9B457C04; call a64_emit32 # smulh x4, xS, x5
+    mov edi, 0xEB81FC9F; call a64_emit32    # cmp x4, x1, asr #63
+    mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+.Laahl_add:
+    mov rdi, qword ptr [rsp + 72]
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_probe_end
+    call a64_set_loc
+    mov edi, 0x39400120; call a64_emit32    # ldrb w0, [x9]
+    lea rdi, [rsp + 44]; call a64_emit_ascii_fold_byte
+    mov edi, 0xAB00003F; call a64_emit32    # cmn x1, x0
+    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+.Laahl_probe_end:
+    mov rdi, r15; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+.Laahl_checked:
+    # A fault on a later byte cannot precede a first-step overflow.
+    test r13d, r13d; jz .Laahl_unroll
+    mov rdi, qword ptr [rsp + 64]; call a64_set_loc
     mov edi, 0xEB02011F; call a64_emit32    # cmp x8, x2 (end > len?)
     mov edi, 8; call a64_emit_bcond_ph
     mov edi, eax; mov esi, 2; mov edx, 2; xor ecx, ecx
     call a64_record_trap_idx
 
-.Laahl_nobc:
-    # x9 = text + xI; x16 = end - 3; x5=M, x6=M^2, x7=M^4
-    mov edi, dword ptr [rsp + 36]; mov esi, 9; call a64_load_var
-    mov eax, dword ptr [rsp + 32]; shl eax, 16; or eax, 0x8B000129 # add x9, x9, xI
-    mov edi, eax; call a64_emit32
+.Laahl_unroll:
     mov edi, 0xD1000D10; call a64_emit32    # sub x16, x8, #3
+    mov edi, r14d; shl edi, 5; or edi, 0xEB10001F # cmp xI, x16
+    call a64_emit32
+    mov edi, 10; call a64_emit_bcond_ph     # b.ge .tail
+    mov r15, rax
 
-    mov edi, 5; mov rsi, qword ptr [rsp + 8]; call a64_mov_imm64
     mov rax, qword ptr [rsp + 8]; imul rax, rax; and rax, qword ptr [rsp + 24]; push rax
     mov edi, 6; mov rsi, rax; call a64_mov_imm64
     pop rax; imul rax, rax; and rax, qword ptr [rsp + 24]
     mov edi, 7; mov rsi, rax; call a64_mov_imm64
 
-    mov r14d, dword ptr [rsp + 32]          # xI
-    mov ebx,  dword ptr [rsp + 0]           # xS
-    mov edi, r14d; shl edi, 5; or edi, 0xEB10001F # cmp xI, x16
-    call a64_emit32
-    mov edi, 10; call a64_emit_bcond_ph     # b.ge .tail
-    push rax
-
+    push r15
     mov r13, qword ptr [rip + g_code_len]   # .loop4:
     # Load 4 bytes from [x9], post-inc x9 by 4: ldr w0, [x9], #4 (unaligned-safe on ARM64!)
     mov edi, 0xB8404520; call a64_emit32    # ldr w0, [x9], #4
@@ -1042,13 +1114,7 @@ a64_try_ascii_hash_loop:
     push rax
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x38401520; call a64_emit32    # ldrb w0, [x9], #1
-    mov eax, dword ptr [rsp + 8 + 44]; shl eax, 10
-    mov edi, 0xD1000004; or edi, eax; call a64_emit32 # sub x4, x0, #A
-    mov eax, dword ptr [rsp + 8 + 48]; shl eax, 10
-    mov edi, 0xF100009F; or edi, eax; call a64_emit32 # cmp x4, #span
-    mov eax, dword ptr [rsp + 8 + 52]; shl eax, 10
-    mov edi, 0x91000011; or edi, eax; call a64_emit32 # add x17, x0, #K
-    mov edi, 0x9A809220; call a64_emit32              # csel x0, x17, x0, ls
+    lea rdi, [rsp + 8 + 44]; call a64_emit_ascii_fold_byte
     mov edi, ebx; shl edi, 5; or edi, ebx; or edi, 0x9B050000; call a64_emit32 # madd xS, xS, x5, x0
     mov ecx, dword ptr [rsp + 8 + 4]; dec ecx; shl ecx, 10
     mov eax, ebx; shl eax, 5; or ecx, eax; or ecx, ebx; or ecx, 0x92400000
@@ -1063,10 +1129,24 @@ a64_try_ascii_hash_loop:
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
     mov eax, 1
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
 .Laahl_no:
     xor eax, eax
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
+
+# rdi points to A, span, K. Fold the byte in x0, using x4 and x17.
+a64_emit_ascii_fold_byte:
+    push rbx
+    mov rbx, rdi
+    mov eax, dword ptr [rbx]; shl eax, 10
+    mov edi, 0xD1000004; or edi, eax; call a64_emit32 # sub x4, x0, #A
+    mov eax, dword ptr [rbx + 4]; shl eax, 10
+    mov edi, 0xF100009F; or edi, eax; call a64_emit32 # cmp x4, #span
+    mov eax, dword ptr [rbx + 8]; shl eax, 10
+    mov edi, 0x91000011; or edi, eax; call a64_emit32 # add x17, x0, #K
+    mov edi, 0x9A809220; call a64_emit32              # csel x0, x17, x0, ls
+    pop rbx
+    ret
 
 # --- Opt E: Fast Pointer-Walking Decimal Scanner (`numbers` kernel!) ---
 # Matches `for (const i of start..end)`:
