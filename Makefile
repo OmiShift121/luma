@@ -402,7 +402,20 @@ help:
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
 	@echo "  make uefi-selftest Compile the full UEFI x86_64 self-test (.efi) example"
 	@echo "  make uefi-arm64-selftest Compile the full UEFI AArch64 self-test (.efi) example"
+	@echo "  make bootstrap       Rebuild and verify build/luma-selfhost (optional BOOTSTRAP_SEED=path)"
+	@echo "  make selfhost-parity Check the self-built compiler against every tests/run output"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"
 	@echo "  make clean     Remove build artifacts"
+
+# Rebuild the compiler written in Luma with the last verified generation.
+# An explicit seed keeps a clean bootstrap independent of the local assembler.
+SELFHOST := $(BUILD_DIR)/luma-selfhost
+BOOTSTRAP_SEED ?= $(if $(wildcard $(SELFHOST)),$(SELFHOST),$(TARGET))
+.PHONY: bootstrap selfhost-parity
+bootstrap: $(SELFHOST_INFO) $(if $(filter $(TARGET),$(BOOTSTRAP_SEED)),$(TARGET))
+	@$(PYTHON) tools/bootstrap.py --seed "$(BOOTSTRAP_SEED)" --output "$(SELFHOST)"
+
+selfhost-parity: bootstrap
+	@$(PYTHON) tests/cli/selfhost_release.py "$(SELFHOST)" --all

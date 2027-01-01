@@ -174,6 +174,11 @@ and extra output options in `-Wl,...` are rejected. `--obj` emits a
 relocatable x86_64 ELF file without linking. `run` and `test` require a
 target that can execute on the host.
 
+When writing an executable directly on Linux x86-64 or ARM64, the full
+compiler retries a busy destination up to 20 times at 10 ms intervals.
+If a process still holds the executable, stop it or choose another path
+with `-o`. The compiler leaves the running file in place.
+
 For standalone Linux x86_64 TCP programs, `--tcp-spin N` lets `net.recv`
 try up to N nonblocking reads before the usual blocking read. N is an
 integer from 0 to 128. The default is 0. A nonzero value requires the
@@ -210,9 +215,9 @@ the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.12 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.11.0 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.12 (hash date) linux/x86_64
+luma version                         # luma version 0.11.0 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 

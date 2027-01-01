@@ -16,8 +16,11 @@ function copyCodeAndRo(ir: i64[], mem: u8[], out: u8[]) {
     const dstOff = ir[ST_COPY_DST()];
     const cl = ir[ST_CODE_LEN()];
     const rl = ir[ST_RO_LEN()];
-    for (let i: i64 = 0; i < cl; i = i + 1) { out[dstOff + i] = mem[MEM_CODE() + i]; }
-    for (let i: i64 = 0; i < rl; i = i + 1) { out[dstOff + cl + i] = mem[MEM_RO(ir) + i]; }
+    // Machine code starts at byte zero of the shared buffer.
+    for (let i: i64 = 0; i < cl; i = i + 1) { out[dstOff + i] = mem[i]; }
+    const ro = MEM_RO(ir);
+    const dst = dstOff + cl;
+    for (let i: i64 = 0; i < rl; i = i + 1) { out[dst + i] = mem[ro + i]; }
 }
 
 // --- ELF64 (Linux x86_64, ARM64, RISC-V 64) with RX text + RW zero-fill .bss ---
@@ -27,7 +30,7 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 176;                                                     // 64B ehdr + 2*56B phdrs
     const total = hdr + cl + rl;
-    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
+    if (total > out.len()) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 62;     // EM_X86_64
@@ -79,7 +82,7 @@ function emitELF32(ir: i64[], mem: u8[], out: u8[]) {
     const rl = ir[ST_RO_LEN()];
     const hdr: i64 = 116;                                                     // 52B ehdr + 2*32B phdrs
     const total = hdr + cl + rl;
-    if (total > (out.len() as i64)) { compilerLimit(ir, "ELF output"); return; }
+    if (total > out.len()) { compilerLimit(ir, "ELF output"); return; }
     zeroOut(out, hdr);
 
     let mach: i64 = 3;      // EM_386
@@ -214,7 +217,7 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
     const leSize = 16 + csLen;
     const leVmSz = alignUp(leSize, pageSz);
     const totalFile = textSize + leSize;
-    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "Mach-O output"); return; }
+    if (totalFile > out.len()) { compilerLimit(ir, "Mach-O output"); return; }
     zeroOut(out, totalFile);
 
     // mach_header_64 (32 bytes at 0x00)
@@ -358,7 +361,7 @@ function emitMachO64(ir: i64[], mem: u8[], out: u8[]) {
 
 // --- Windows PE32+ (x86_64 & ARM64) and PE32 (x86 & ARM32 ARMNT) Console .exe ---
 // 7 kernel32.dll IAT slots: 0=ExitProcess, 1=GetStdHandle, 2=WriteFile,
-// 3=CreateFileA, 4=ReadFile, 5=CloseHandle, 6=GetCommandLineA
+// 3=CreateFileA, 4=ReadFile, 5=CloseHandle, 6=GetLastError on x64
 // Writable BSS scratch at .idata + 0x180 (128 bytes)
 function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     const tgt = ir[ST_TARGET()];
@@ -372,7 +375,7 @@ function emitWindowsPE(ir: i64[], mem: u8[], out: u8[]) {
     const idataRva = 4096 + alignUp(textVSize, 4096);
     const idataRawOff = 512 + textRaw;
     const totalFile = idataRawOff + 512;
-    if (totalFile > (out.len() as i64)) { compilerLimit(ir, "PE output"); return; }
+    if (totalFile > out.len()) { compilerLimit(ir, "PE output"); return; }
     zeroOut(out, totalFile);
 
     // DOS + PE signature

@@ -74,6 +74,7 @@
 .equ SYS_MMAP,              9
 .equ SYS_MPROTECT,          10
 .equ SYS_MUNMAP,            11
+.equ SYS_NANOSLEEP,         35
 .equ SYS_GETPID,            39
 .equ SYS_CLONE,             56
 .equ SYS_FORK,              57

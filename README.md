@@ -56,7 +56,9 @@ make
 
 The [main compiler](compiler/) supports the full language. The
 [compiler written in Luma](compiler_selfhost/) supports a smaller
-subset. Use `make dist-compilers` to build the latter for all 12 hosts.
+subset. On Linux x86-64, run `make bootstrap` to build and verify
+`build/luma-selfhost`. Later builds use that compiler to compile newer
+Luma sources. Use `make dist-compilers` to cross-compile all 12 host images.
 
 ## Getting help
 

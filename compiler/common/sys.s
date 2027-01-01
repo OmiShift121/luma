@@ -280,7 +280,7 @@ read_entire_file:
     leave
     ret
 
-# write_entire_file(rdi=path, rsi=buf, rdx=len, rcx=mode) -> rax (0 ok, -1 err)
+# write_entire_file(rdi=path, rsi=buf, rdx=len, rcx=mode) -> rax (0 ok, negative error)
 .global write_entire_file
 write_entire_file:
     push rbx
@@ -292,7 +292,7 @@ write_entire_file:
     mov esi, O_WCT
     call sys_open
     test rax, rax
-    js .Lwef_err
+    js .Lwef_ret             # preserve -errno for the build command
     mov rbx, rax            # fd
 
     xor r10d, r10d          # offset
@@ -320,7 +320,6 @@ write_entire_file:
 .Lwef_close_err:
     mov rdi, rbx
     call sys_close
-.Lwef_err:
     mov rax, -1
 .Lwef_ret:
     pop r13

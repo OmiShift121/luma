@@ -40,89 +40,10 @@ build_one() {
     HOST_FILE="$src/host_target.lm"
     case "$tgt" in
         x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64)
-            cat > "$HOST_FILE" <<EOF
-import * as fs from "fs";
-import * as os from "os";
-import { ST_CODE_LEN, ST_RO_LEN } from "./common/defs.lm";
-import {
-    runCliFastPath, parseDriverCli64, loadSourcesForTier,
-    compileTierBody, finishEmitTier, runBatchCheckTier
-} from "./entry/driver.lm";
-
-export function hostDefaultTarget(): i64 {
-    return $tid;
-}
-
-export function hostTargetName(): str {
-    return "$hname";
-}
-
-export function hostReadLine(): str {
-    return fs.readLine() ?? "";
-}
-
-export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
-    let sb = StringBuilder.new();
-    for (let i: i64 = 0; i < len; i = i + 1) {
-        sb.appendByte(buf[off + i]);
-    }
-    return sb.toString();
-}
-
-function hostLoadTier(mem: u8[], fileArgIdx: i64[], flagsPacked: i64, maxSrc: i64): i64 {
-    let scratch = Vec<u8>.zeroed(maxSrc + 16);
-    return loadSourcesForTier(mem, scratch, fileArgIdx, flagsPacked, maxSrc);
-}
-
-function hostCompileTier(tier: i64, mem: u8[], hdr: i64[], fileArgIdx: i64[], flagsPacked: i64): i64 {
-    let maxSrc: i64 = 98000;
-    let irCap: i64 = 65536;
-    if (tier == 2) { maxSrc = 3145000; irCap = 1572864; }
-    else if (tier == 3) { maxSrc = 134217000; irCap = 67108864; }
-    const loaded = hostLoadTier(mem, fileArgIdx, flagsPacked, maxSrc);
-    if (loaded == -2) {
-        if (tier < 3) { return 2; }
-        println("error: combined source exceeds self-hosted buffer");
-        return 1;
-    }
-    if (loaded < 0) { return 1; }
-    let ir = Vec<i64>.zeroed(irCap);
-    return compileTierBody(tier, ir, mem, hdr, loaded, (flagsPacked >> 8) & 255);
-}
-
-function hostTryTier(tier: i64, fileArgIdx: i64[], flagsPacked: i64): i64 {
-    let memCap: i64 = 131072;
-    if (tier == 2) { memCap = 4194304; }
-    else if (tier == 3) { memCap = 167772160; }
-    let mem = Vec<u8>.zeroed(memCap);
-    let hdr: i64[82] = [0; 82];
-    const rc = hostCompileTier(tier, mem, hdr, fileArgIdx, flagsPacked);
-    if (rc != 0) { return rc; }
-    const mode = (flagsPacked >> 8) & 255;
-    if (mode == 1) { return 0; }
-    let outCap = hdr[ST_CODE_LEN()] + hdr[ST_RO_LEN()] + 131072;
-    if (outCap < 131072) { outCap = 131072; }
-    let out = Vec<u8>.zeroed(outCap);
-    return finishEmitTier(hdr, mem, out, mode, fileArgIdx[66]);
-}
-
-export function hostRun() {
-    runCliFastPath();
-    let fileArgIdx: i64[68] = [0; 68];
-    const flags = parseDriverCli64(fileArgIdx);
-    const mode = (flags >> 8) & 255;
-    if (mode == 1 && ((flags >> 24) & 1) != 0) {
-        let ir = Vec<i64>.zeroed(67108864);
-        let mem = Vec<u8>.zeroed(167772160);
-        runBatchCheckTier(ir, mem, flags & 255);
-        os.exit(0);
-    }
-    let rc = hostTryTier(1, fileArgIdx, flags);
-    if (rc == 2) { rc = hostTryTier(2, fileArgIdx, flags); }
-    if (rc == 2) { rc = hostTryTier(3, fileArgIdx, flags); }
-    if (rc != 0) { os.exit(1); }
-}
-EOF
+            # Keep the driver and arena sizes identical to the normal bootstrap.
+            sed -e "/^export function hostDefaultTarget()/,/^}/s/return 0;/return $tid;/" \
+                -e "s/return \"linux-x86_64\";/return \"$hname\";/" \
+                "$tmp_root/base/host_target.lm" > "$HOST_FILE"
             ;;
         *)
             cat > "$HOST_FILE" <<EOF

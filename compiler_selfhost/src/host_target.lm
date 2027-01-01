@@ -6,6 +6,8 @@ import {
     compileTierBody, finishEmitTier, runBatchCheckTier
 } from "./entry/driver.lm";
 
+// The source bootstrap runs on Linux x86-64. make dist-compilers generates
+// a separate copy of this file for each host.
 export function hostDefaultTarget(): i64 {
     return 0;
 }
@@ -32,9 +34,9 @@ function hostLoadTier(mem: u8[], fileArgIdx: i64[], flagsPacked: i64, maxSrc: i6
 }
 
 function hostCompileTier(tier: i64, mem: u8[], hdr: i64[], fileArgIdx: i64[], flagsPacked: i64): i64 {
-    let maxSrc: i64 = 98000;
+    let maxSrc: i64 = 97600;
     let irCap: i64 = 65536;
-    if (tier == 2) { maxSrc = 3145000; irCap = 1572864; }
+    if (tier == 2) { maxSrc = 3145000; irCap = 1835008; }
     else if (tier == 3) { maxSrc = 134217000; irCap = 67108864; }
     const loaded = hostLoadTier(mem, fileArgIdx, flagsPacked, maxSrc);
     if (loaded == -2) {
@@ -44,7 +46,7 @@ function hostCompileTier(tier: i64, mem: u8[], hdr: i64[], fileArgIdx: i64[], fl
     }
     if (loaded < 0) { return 1; }
     let ir = Vec<i64>.zeroed(irCap);
-    return compileTierBody(tier, ir, mem, hdr, loaded, (flagsPacked >> 8) & 255);
+    return compileTierBody(tier, ir, mem, hdr, loaded, flagsPacked);
 }
 
 function hostTryTier(tier: i64, fileArgIdx: i64[], flagsPacked: i64): i64 {

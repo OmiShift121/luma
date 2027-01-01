@@ -142,8 +142,6 @@ function rvPopReg(ir: i64[], mem: u8[], rd: i64, wsf3: i64) {
 }
 
 function emitRvHelpers(ir: i64[], mem: u8[], wsf3: i64) {
-    const ws = wsf3 >> 4;
-    const f3 = wsf3 & 7;
     ir[ST_RO_TRUE()]  = addRodataStr(ir, mem, "true");
     ir[ST_RO_FALSE()] = addRodataStr(ir, mem, "false");
     ir[ST_RO_TRAP()]  = addRodataStr(ir, mem, "luma runtime error: bounds/div0 trap\n");

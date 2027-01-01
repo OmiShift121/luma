@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // compiler_selfhost/src/entry/driver.lm - Native Self-Hosted Luma Compiler Driver (All 12 Host Platforms, 13 Targets)
 import * as fs from "fs";
 import * as os from "os";
@@ -259,13 +260,19 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
                     const st = j;
                     while (j < srcLen && (mem[srcStart + j] as i64) != 34 && (mem[srcStart + j] as i64) != 10) { j = j + 1; }
                     const rl = j - st;
-                    if (rl >= 5 && (mem[srcStart + j - 3] as i64) == 46 &&
-                        (mem[srcStart + j - 2] as i64) == 108 && (mem[srcStart + j - 1] as i64) == 109) {
+                    if (rl > 0 && rl < 508 && j < srcLen && (mem[srcStart + j] as i64) == 34) {
                         for (let k: i64 = 0; k < curLen && k < 510; k = k + 1) {
                             normBuf[k] = qBuf[curOff + k];
                         }
                         const nlen = normalizeRelPath(normBuf, mem, curLen, ((srcStart + st) << 20) | rl);
                         qMeta[134] = nlen;
+                        if (nlen < 3 || normBuf[nlen - 3] != 46 || normBuf[nlen - 2] != 108 || normBuf[nlen - 1] != 109) {
+                            if (nlen > 507) { qMeta[135] = 1; return; }
+                            normBuf[nlen] = 46;
+                            normBuf[nlen + 1] = 108;
+                            normBuf[nlen + 2] = 109;
+                            qMeta[134] = nlen + 3;
+                        }
                         enqueuePath(qBuf, qMeta, normBuf);
                     }
                     i = j + 1;
@@ -290,8 +297,9 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curAndMax: i64, path: str): i
     if (curLen + nread + 2 > maxSrc) {
         return -2;
     }
+    const dst = MEM_SRC() + curLen;
     for (let i: i64 = 0; i < nread; i = i + 1) {
-        mem[MEM_SRC() + curLen + i] = scratch[i];
+        mem[dst + i] = scratch[i];
     }
     mem[MEM_SRC() + curLen + nread] = 10;
     return curLen + nread + 1;
@@ -354,6 +362,16 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
             nextSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, pstr);
             if (nextSrc < 0) { return nextSrc; }
         }
+        if (nextSrc >= maxSrc) {
+            println("error: combined source exceeds self-hosted buffer");
+            return -1;
+        }
+        // Each dynamic tier reserves at least 513 bytes between source and rodata.
+        // Store up to 128 exclusive module ends there until parsing finishes.
+        for (let j = 0; j < 4; j += 1) {
+            mem[maxSrc + 1 + 4 * qHead + j] = (nextSrc >> (8 * j)) as u8;
+        }
+        mem[maxSrc] = (qHead + 1) as u8;
         qMeta[130] = fileStart;
         qMeta[131] = nextSrc - totalSrc;
         qMeta[132] = curOff;
@@ -378,7 +396,7 @@ function printHelp() {
     println("  luma new <project-name>                        Create a new Luma project");
     println("  luma init                                      Initialize project in current dir");
     println("  luma check [--batch] [file.lm ...]             Type & memory-safety check");
-    println("  luma build [--target T] [file.lm ...] [-o out] Compile to native binary");
+    println("  luma build [--release] [--target T] [file.lm ...] [-o out] Compile to native binary");
     println("  luma --version                                 Print compiler version");
     println("Targets: x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
     println("         macos-arm64, macos-x86_64, windows-x86_64, windows-x86,");
@@ -393,8 +411,8 @@ function resetCompilerState(ir: i64[]) {
 }
 
 function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
-    const fileCnt = fileArgIdx[64];
     const maxSrc = fileArgIdx[65];
+    const fileCnt = fileArgIdx[64];
     let totalSrc: i64 = 0;
     for (let f: i64 = 0; f < fileCnt; f = f + 1) {
         const fpath = os.argStr(fileArgIdx[f]);
@@ -497,9 +515,9 @@ function writeBinaryOutput(out: u8[], outLen: i64, modeAndTgt: i64, outPathIn: s
     println(" bytes, native self-hosted)");
 }
 
-function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64) {
+function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
     if (tgt == TGT_LINUX_X64() || tgt == TGT_MACOS_X64() || tgt == TGT_WIN_X64()) {
-        codegenX64(ir, mem);
+        codegenX64(ir, mem, release);
     } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
         codegenX32(ir, mem);
     } else if (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64() || tgt == TGT_WIN_A64()) {
@@ -579,6 +597,7 @@ export function parseDriverCli64(fileArgIdx: i64[]): i64 {
     let tgt = hostDefaultTarget();
     let tgtExplicit: i64 = 0;
     let batchMode: i64 = 0;
+    let release: i64 = 0;
     let outArgIdx: i64 = -1;
     let fileCnt: i64 = 0;
     let i = argStart;
@@ -600,7 +619,9 @@ export function parseDriverCli64(fileArgIdx: i64[]): i64 {
             outArgIdx = i;
         } else if (a == "--batch") {
             batchMode = 1;
-        } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
+        } else if (a == "--release") {
+            release = 1;
+        } else if (a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
             if (fileCnt >= 64) {
@@ -614,7 +635,7 @@ export function parseDriverCli64(fileArgIdx: i64[]): i64 {
     }
     fileArgIdx[64] = fileCnt;
     fileArgIdx[66] = outArgIdx;
-    return (batchMode << 24) | (tgtExplicit << 16) | (mode << 8) | (tgt & 255);
+    return (release << 25) | (batchMode << 24) | (tgtExplicit << 16) | (mode << 8) | (tgt & 255);
 }
 
 // Load sources into mem using caller-provided ephemeral scratch buffer.
@@ -638,7 +659,9 @@ export function loadSourcesForTier(mem: u8[], scratch: u8[], fileArgIdx: i64[], 
 
 // Compile frontend + codegen into caller-provided `ir` & `mem`; copies header to `hdr[0..81]`.
 // Returns 0 = ok, 1 = compile error, 2 = tier limit exceeded (retry in next tier).
-export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loaded: i64, mode: i64): i64 {
+export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loaded: i64, flagsPacked: i64): i64 {
+    const mode = (flagsPacked >> 8) & 255;
+    const release = ((flagsPacked >> 25) & 1) != 0;
     initArenaLayout(ir, tier);
     ir[ST_MAIN_FN()] = -1;
     const totalSrc = loaded >> 8;
@@ -661,7 +684,7 @@ export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loa
         return 1;
     }
 
-    dispatchCodegen(ir, mem, tgt);
+    dispatchCodegen(ir, mem, tgt, release);
     if (ir[ST_RETRY()] != 0) { return 2; }
     if (ir[ST_ERR_CNT()] != 0) { return 1; }
 
@@ -716,6 +739,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     let tgt = hostDefaultTarget();
     let tgtExplicit = false;
     let batchMode = false;
+    let release = false;
     let outPath = "";
     let fileArgIdx: i64[68] = [0; 68];
     let fileCnt: i64 = 0;
@@ -738,7 +762,9 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
             outPath = os.argStr(i);
         } else if (a == "--batch") {
             batchMode = true;
-        } else if (a == "--release" || a == "--single-core" || a == "--no-overflow-checks") {
+        } else if (a == "--release") {
+            release = true;
+        } else if (a == "--single-core" || a == "--no-overflow-checks") {
             // Accepted for CLI compatibility with full pure-ASM compiler
         } else {
             if (fileCnt >= 64) {
@@ -761,6 +787,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     if (isLarge != 0) { largeBit = 1; }
     const maxAndLarge = (maxSrc << 1) | largeBit;
     let totalSrc: i64 = 0;
+    if (isLarge != 0) { mem[maxSrc] = 0; }
     if (fileCnt == 1) {
         totalSrc = loadWithImports(mem, out, maxAndLarge, os.argStr(fileArgIdx[0]));
         if (totalSrc == -2) { println("error: combined source exceeds self-hosted buffer"); os.exit(1); }
@@ -781,6 +808,10 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         if (totalSrc < 0) { os.exit(1); }
     }
 
+    if (totalSrc >= maxSrc) {
+        println("error: combined source exceeds self-hosted buffer");
+        os.exit(1);
+    }
     if (mode == 3) {
         tgt = hostDefaultTarget();
     }
@@ -803,7 +834,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         os.exit(1);
     }
 
-    dispatchCodegen(ir, mem, tgt);
+    dispatchCodegen(ir, mem, tgt, release);
 
     if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     emitBinaryFormat(ir, mem, out);
