@@ -58,6 +58,22 @@ a32_mov_imm32:
     mov edi, ebx; call a32_movt
 2:  pop r12; pop rbx; ret
 
+# a32_mov_imm64(rdi=imm64): loads 64-bit constant into r1:r0
+a32_mov_imm64:
+    push rbx
+    mov rbx, rdi
+    xor edi, edi; mov esi, ebx; call a32_mov_imm32
+    mov edi, 1; mov rax, rbx; shr rax, 32; mov esi, eax; call a32_mov_imm32
+    pop rbx; ret
+
+# a32_mov_imm64_regs(edi=lo_reg, esi=hi_reg, rdx=imm64)
+a32_mov_imm64_regs:
+    push rbx; push r12
+    mov ebx, esi; mov r12, rdx
+    mov esi, r12d; call a32_mov_imm32
+    mov edi, ebx; mov rax, r12; shr rax, 32; mov esi, eax; call a32_mov_imm32
+    pop r12; pop rbx; ret
+
 # a32_mov_abs(edi=rd, esi=PATCH_RODATA|PATCH_BSS|PATCH_CALL_FN, edx=target)
 # Emits movw rd, #0; movt rd, #0 and registers patch at movw offset
 a32_mov_abs:
@@ -189,12 +205,10 @@ a32_lea_var:
     call a32_emit32
     pop r12; pop rbx; ret
 
-# a32_load_var(edi=var_id, esi=dst_reg): dst_reg = [fp - off]
-a32_load_var:
+# a32_load_var_off(edi=off, esi=dst_reg): dst_reg = [fp - off]
+a32_load_var_off:
     push rbx; push r12
-    mov ebx, esi
-    lea rax, [rip + backend_var_off]
-    mov r12d, dword ptr [rax + rdi * 4]
+    mov ebx, esi; mov r12d, edi
     cmp r12d, 4096; jae 1f
     # ldr dst, [fp, #-off] (U=0 -> 0xE51B0000)
     mov edi, 0xE51B0000; shl ebx, 12; or edi, ebx; or edi, r12d
@@ -206,12 +220,10 @@ a32_load_var:
     call a32_emit32
     pop r12; pop rbx; ret
 
-# a32_store_var(edi=var_id, esi=src_reg): [fp - off] = src_reg
-a32_store_var:
+# a32_store_var_off(edi=off, esi=src_reg): [fp - off] = src_reg
+a32_store_var_off:
     push rbx; push r12
-    mov ebx, esi
-    lea rax, [rip + backend_var_off]
-    mov r12d, dword ptr [rax + rdi * 4]
+    mov ebx, esi; mov r12d, edi
     cmp r12d, 4096; jae 1f
     # str src, [fp, #-off] (U=0 -> 0xE50B0000)
     mov edi, 0xE50B0000; shl ebx, 12; or edi, ebx; or edi, r12d
@@ -223,8 +235,60 @@ a32_store_var:
     call a32_emit32
     pop r12; pop rbx; ret
 
-# a32_load_r2(edi=elem_ty): r0 = [r2]
+# a32_load_var(edi=var_id, esi=dst_reg): dst_reg = [fp - off]
+a32_load_var:
+    lea rax, [rip + backend_var_off]
+    mov edi, dword ptr [rax + rdi * 4]
+    jmp a32_load_var_off
+
+# a32_store_var(edi=var_id, esi=src_reg): [fp - off] = src_reg
+a32_store_var:
+    lea rax, [rip + backend_var_off]
+    mov edi, dword ptr [rax + rdi * 4]
+    jmp a32_store_var_off
+
+# a32_load_var64(edi=var_id, esi=lo_reg, edx=hi_reg)
+a32_load_var64:
+    push rbx; push r12
+    lea rax, [rip + backend_var_off]
+    mov ebx, dword ptr [rax + rdi * 4]
+    mov r12d, edx
+    mov edi, ebx; call a32_load_var_off
+    lea edi, [ebx - 4]; mov esi, r12d; call a32_load_var_off
+    pop r12; pop rbx; ret
+
+# a32_store_var64(edi=var_id, esi=lo_reg, edx=hi_reg)
+a32_store_var64:
+    push rbx; push r12
+    lea rax, [rip + backend_var_off]
+    mov ebx, dword ptr [rax + rdi * 4]
+    mov r12d, edx
+    mov edi, ebx; call a32_store_var_off
+    lea edi, [ebx - 4]; mov esi, r12d; call a32_store_var_off
+    pop r12; pop rbx; ret
+
+# a32_load_var_typed(edi=var_id, esi=ty): loads r1:r0 if 64-bit, else r0
+a32_load_var_typed:
+    push rbx; mov ebx, edi
+    mov edi, esi; call a32_is_64; test eax, eax; jz 1f
+    mov edi, ebx; xor esi, esi; mov edx, 1; call a32_load_var64
+    pop rbx; ret
+1:  mov edi, ebx; xor esi, esi; call a32_load_var
+    pop rbx; ret
+
+# a32_store_var_typed(edi=var_id, esi=ty): stores r1:r0 if 64-bit, else r0
+a32_store_var_typed:
+    push rbx; mov ebx, edi
+    mov edi, esi; call a32_is_64; test eax, eax; jz 1f
+    mov edi, ebx; xor esi, esi; mov edx, 1; call a32_store_var64
+    pop rbx; ret
+1:  mov edi, ebx; xor esi, esi; call a32_store_var
+    pop rbx; ret
+
+# a32_load_r2(edi=elem_ty): r1:r0 (or r0) = [r2]
 a32_load_r2:
+    cmp edi, TY_I64;  je 5f
+    cmp edi, TY_U64;  je 5f
     cmp edi, TY_I8;   je 1f
     cmp edi, TY_U8;   je 2f
     cmp edi, TY_BOOL; je 2f
@@ -235,9 +299,13 @@ a32_load_r2:
 2:  mov edi, 0xE5D20000; jmp a32_emit32             # ldrb r0, [r2]
 3:  mov edi, 0xE1D200F0; jmp a32_emit32             # ldrsh r0, [r2]
 4:  mov edi, 0xE1D200B0; jmp a32_emit32             # ldrh r0, [r2]
+5:  mov edi, 0xE5920000; call a32_emit32            # ldr r0, [r2]
+    mov edi, 0xE5921004; jmp a32_emit32             # ldr r1, [r2, #4]
 
-# a32_store_r2(edi=elem_ty): [r2] = r0
+# a32_store_r2(edi=elem_ty): [r2] = r1:r0 (or r0)
 a32_store_r2:
+    cmp edi, TY_I64;  je 3f
+    cmp edi, TY_U64;  je 3f
     cmp edi, TY_I8;   je 1f
     cmp edi, TY_U8;   je 1f
     cmp edi, TY_BOOL; je 1f
@@ -246,6 +314,14 @@ a32_store_r2:
     mov edi, 0xE5820000; jmp a32_emit32             # str r0, [r2]
 1:  mov edi, 0xE5C20000; jmp a32_emit32             # strb r0, [r2]
 2:  mov edi, 0xE1C200B0; jmp a32_emit32             # strh r0, [r2]
+3:  mov edi, 0xE5820000; call a32_emit32            # str r0, [r2]
+    mov edi, 0xE5821004; jmp a32_emit32             # str r1, [r2, #4]
+
+a32_is_64:
+    cmp edi, TY_I64; je 1f
+    cmp edi, TY_U64; je 1f
+    xor eax, eax; ret
+1:  mov eax, 1; ret
 
 a32_is_unsigned:
     cmp edi, TY_U8;  je 1f
@@ -284,12 +360,16 @@ a32_emit_norm_check:
 2:  mov edi, ebx; call a32_emit_wrap
     pop rbx; ret
 
-# a32_emit_elem_addr(edi=var_id, esi=arr_or_slice_ty, edx=check_bounds)
-# Input: r0 = index. Output: r2 = &base[index]
+# a32_emit_elem_addr(edi=var_id, esi=arr_or_slice_ty, edx=check_bounds, ecx=idx_is_64)
+# Input: r0 (or r1:r0) = index. Output: r2 = &base[index]
 a32_emit_elem_addr:
-    push rbx; push r12; push r13
-    mov ebx, edi; mov r12d, esi; mov r13d, edx
-    movzx eax, r12b
+    push rbx; push r12; push r13; push r14
+    mov ebx, edi; mov r12d, esi; mov r13d, edx; mov r14d, ecx
+    test r13d, r13d; jz 0f
+    test r14d, r14d; jz 0f
+    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
+    mov edi, CC_NE; mov esi, TRAP_INDEX; call a32_emit_b_trap
+0:  movzx eax, r12b
     cmp eax, TY_ARRAY_BASE; jb .La32ea_slice
     test r13d, r13d; jz 1f
     mov edi, 2; mov esi, r12d; shr esi, 16; call a32_mov_imm32
@@ -309,12 +389,15 @@ a32_emit_elem_addr:
     movzx eax, byte ptr [rcx + rax]
     cmp eax, 1; je 3f
     cmp eax, 2; je 2f
+    cmp eax, 8; je 4f
     mov edi, 0xE0822100; call a32_emit32            # add r2, r2, r0, lsl #2
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
+4:  mov edi, 0xE0822180; call a32_emit32            # add r2, r2, r0, lsl #3
+    pop r14; pop r13; pop r12; pop rbx; ret
 2:  mov edi, 0xE0822080; call a32_emit32            # add r2, r2, r0, lsl #1
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 3:  mov edi, 0xE0822000; call a32_emit32            # add r2, r2, r0
-    pop r13; pop r12; pop rbx; ret
+    pop r14; pop r13; pop r12; pop rbx; ret
 
 # a32_emit_memcpy_r1_to_r2(edi=byte_count): copies r1 -> r2 (clobbers r0, r1, r2, r3)
 a32_emit_memcpy:
@@ -397,10 +480,10 @@ a32_emit_init_agg:
 
 .La32ia_rep:
     mov rdi, qword ptr [r14 + NODE_OFF_A]; call a32_emit_expr
-    xor edi, edi; call a32_push                     # push fill_val
+    mov edi, 0xE92D0003; call a32_emit32            # push {r0, r1} (fill_val)
     mov edi, ebx; mov esi, 2; call a32_lea_var      # r2 = base
     mov edi, 3; mov esi, r13d; shr esi, 16; call a32_mov_imm32 # r3 = count
-    xor edi, edi; call a32_pop                      # pop r0 = fill_val
+    mov edi, 0xE8BD0003; call a32_emit32            # pop {r0, r1}
     mov r15d, r13d; and r15d, 15
     lea rsi, [rip + .La32_ty_size]
     movzx r13d, byte ptr [rsi + r15]
