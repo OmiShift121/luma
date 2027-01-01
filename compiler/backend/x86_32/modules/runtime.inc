@@ -76,7 +76,7 @@ x32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
 
-    # --- HELPER_PRINT_I64 (eax = signed i32) ---
+    # --- HELPER_PRINT_I64 (eax = word, edx = sign mask, zero for unsigned) ---
 .Lx32h_pint:
     bt rbx, HELPER_PRINT_I64; jnc .Lx32h_pbool
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_I64 * 8], rax
@@ -84,11 +84,9 @@ x32_emit_runtime_helpers:
     mov edi, 0x83; call x32_u8; mov edi, 0xEC; call x32_u8; mov edi, 32; call x32_u8   # sub esp, 32
     mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8 # push ebx, esi, edi
     mov edi, 0x8D; call x32_u8; mov edi, 0x7D; call x32_u8; mov edi, 0xFF; call x32_u8 # lea edi, [ebp-1] (end of buf)
-    mov edi, 0x31; call x32_u8; mov edi, 0xF6; call x32_u8                             # xor esi, esi (neg flag)
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8                             # test eax, eax
-    mov edi, 0x79; call x32_u8; mov edi, 3; call x32_u8                                # jns +3
-    mov edi, 0x46; call x32_u8                                                         # inc esi
-    mov edi, 0xF7; call x32_u8; mov edi, 0xD8; call x32_u8                             # neg eax (u32 magnitude, handles INT_MIN!)
+    mov edi, 0xD689; call x32_u16                   # mov esi, edx
+    mov edi, 0xD031; call x32_u16                   # xor eax, edx
+    mov edi, 0xD029; call x32_u16                   # sub eax, edx (unsigned magnitude)
     mov edi, 1; mov esi, 10; call x32_emit_mov_imm                                     # mov ecx, 10
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8                             # xor edx, edx

@@ -1,0 +1,30 @@
+function await(x: i64): i64 {
+    println("called");
+    return x + 1;
+}
+
+function match(x: i64): i64 { return x + 2; }
+
+function subtract(match: i64): i64 { return match - 2; }
+
+function combined(match: i64): i64 {
+    return match - 2 + match (1) { 1 => 2, _ => 0 };
+}
+
+function indexed() {
+    let match: i64[2] = [42, 17];
+    let await: i64[2] = [30, 40];
+    let async = 1;
+    println(match[0]);
+    println(await[async]);
+}
+
+function main() {
+    println(await(4));
+    println(match(5));
+    println(subtract(9));
+    println(combined(9));
+    indexed();
+    println(match -2 { -2 => 27, _ => 0 });
+    println(match (match(8)) { 10 => 11, _ => 0 });
+}

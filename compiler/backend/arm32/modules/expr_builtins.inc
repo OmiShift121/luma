@@ -22,6 +22,13 @@ a32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .La32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .La32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .La32b_mulw
+    cmp ebx, TOK_STAR_SAT;   jne .La32b_ret
+    cmp r12d, TY_U32; je 1f
+    cmp r12d, TY_U64; jne .La32b_ret
+1:  mov edi, 0xE0832190; call a32_emit32            # umull r2, r3, r0, r1
+    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
+    mov edi, 0x01A00002; call a32_emit32            # moveq r0, r2
+    mov edi, 0x13E00000; call a32_emit32            # mvnne r0, #0
     jmp .La32b_ret
 
 .La32b_addw:
@@ -591,6 +598,11 @@ a32_emit_expr:
     mov rdi, r13; call a32_emit_expr
     cmp r15d, TY_STR;  je 21f
     cmp r15d, TY_BOOL; je 22f
+    mov edi, r15d; call a32_is_unsigned
+    test eax, eax
+    mov edi, 0xE1A01FC0; jz 23f                    # asr r1, r0, #31
+    mov edi, 0xE3A01000                            # mov r1, #0
+23: call a32_emit32
     mov edi, HELPER_PRINT_I64;  call a32_emit_bl_helper; jmp 3f
 21: mov edi, HELPER_PRINT_STR;  call a32_emit_bl_helper; jmp 3f
 22: mov edi, HELPER_PRINT_BOOL; call a32_emit_bl_helper

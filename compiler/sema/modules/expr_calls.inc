@@ -82,6 +82,7 @@ sema_expr:
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rdi, r13
     call sema_expr
+.Lse_await_typed:
     test eax, TY_FUTURE_FLAG
     jz 1f
     and eax, ~TY_FUTURE_FLAG
@@ -942,7 +943,7 @@ sema_expr:
     mov rsi, r15
     call sema_find_gfn
     cmp rax, -1
-    je .Lse_c_undef
+    je .Lse_c_maybe_await
     mov edi, eax
     mov rsi, r12
     call sema_call_gfn
@@ -950,6 +951,25 @@ sema_expr:
     je .Lse_c_undef
     mov qword ptr [r12 + NODE_OFF_C], 0
     jmp .Lse_c_user
+
+.Lse_c_maybe_await:
+    # A declared callable named `await` takes precedence. For the operator
+    # form the argument has already been checked by the ordinary call path.
+    cmp qword ptr [r12 + NODE_OFF_C], 0; jne .Lse_c_undef
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_c_undef
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_await]
+    call slice_eq_cstr
+    test eax, eax; jz .Lse_c_undef
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_AWAIT
+    mov dword ptr [r12 + NODE_OFF_EXTRA], 0
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    mov rax, r13
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rax + NODE_OFF_TYPE]
+    jmp .Lse_await_typed
 
 .Lse_c_ns:
     dec rax                                 # ns_tok

@@ -17,6 +17,7 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Ldir_single_core_old: .asciz "single_core"
 .Ldir_target:       .asciz "target"
 .Ldir_luma:         .asciz "luma"
+.Lbi_await:         .asciz "await"
 .Lbi_print:         .asciz "print"
 .Lbi_println:       .asciz "println"
 .Lbi_str_eq:        .asciz "strEq"

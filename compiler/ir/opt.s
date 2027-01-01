@@ -53,7 +53,7 @@ opt_acc_depth:   .quad 0
 
 # Single-expression leaf function inliner state
 opt_inl_expr:    .quad 0                        # expr node_idx or -1
-opt_inl_puses:   .quad 0                        # u8 use count per param (0..7)
+opt_inl_eager:   .quad 0                        # parameter is the first leaf and used once
 opt_inl_args:    .space 8 * 8                   # current call-site arg node indices
 opt_inl_nodes:   .quad 0
 opt_inl_bad:     .quad 0
@@ -83,7 +83,7 @@ opt_ensure_bufs:
     add rax, OPT_MAX_FNS * 8
     mov qword ptr [rip + opt_inl_expr], rax
     add rax, OPT_MAX_FNS * 8
-    mov qword ptr [rip + opt_inl_puses], rax
+    mov qword ptr [rip + opt_inl_eager], rax
 1:  ret
 
 # opt_run() -> runs all optimization & analysis passes across g_fns
@@ -343,6 +343,8 @@ opt_fold_prop:
     cmp eax, NODE_STRUCT_LIT; je .Lofp_list_a
     cmp eax, NODE_FOR_EACH;  je .Lofp_for_each
     cmp eax, NODE_SWITCH;    je .Lofp_switch
+    cmp eax, NODE_MATCH;     je .Lofp_switch
+    cmp eax, NODE_AWAIT;     je .Lofp_child_a
     cmp eax, NODE_CASE;      je .Lofp_case
     cmp eax, NODE_ENUM_VAL;  je .Lofp_list_a
     cmp eax, NODE_IDENT;     je .Lofp_ident
@@ -753,6 +755,8 @@ opt_collect_call_args:
     cmp eax, NODE_FOR_EACH;  je .Loca_abc
     cmp eax, NODE_FOR;       je .Loca_abcd
     cmp eax, NODE_SWITCH;    je .Loca_switch
+    cmp eax, NODE_MATCH;     je .Loca_switch
+    cmp eax, NODE_AWAIT;     je .Loca_a
     cmp eax, NODE_CASE;      je .Loca_case
     cmp eax, NODE_ENUM_VAL;  je .Loca_list_a
     cmp eax, NODE_CALL;      je .Loca_call
@@ -920,9 +924,18 @@ opt_analyze_fn:
     cmp eax, NODE_FOR_EACH;  je .Loaf_abc
     cmp eax, NODE_FOR;       je .Loaf_abcd
     cmp eax, NODE_SWITCH;    je .Loaf_switch
+    cmp eax, NODE_MATCH;     je .Loaf_switch
+    cmp eax, NODE_AWAIT;     je .Loaf_await
     cmp eax, NODE_CASE;      je .Loaf_case
     cmp eax, NODE_ENUM_VAL;  je .Loaf_list_a
     jmp .Loaf_ret
+
+.Loaf_await:
+    # A deferred await calls the join helper even if its operand is a local.
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0
+    jne .Loaf_a
+    inc qword ptr [rip + opt_call_cnt]
+    jmp .Loaf_a
 
 .Loaf_binding:
     # Assignment through a mutable parameter can call free/clone without
@@ -1367,6 +1380,8 @@ opt_check_fn_pure:
     cmp eax, NODE_FOR_EACH;  je .Lcfp_abc
     cmp eax, NODE_FOR;       je .Lcfp_abcd
     cmp eax, NODE_SWITCH;    je .Lcfp_switch
+    cmp eax, NODE_MATCH;     je .Lcfp_switch
+    cmp eax, NODE_AWAIT;     je .Lcfp_impure
     cmp eax, NODE_CASE;      je .Lcfp_case
     cmp eax, NODE_ENUM_VAL;  je .Lcfp_list_a
     jmp .Lcfp_ret
@@ -1529,6 +1544,8 @@ opt_ctx_walk:
     cmp eax, NODE_STRUCT_LIT; je .Lcw_list
     cmp eax, NODE_FOR_EACH;  je .Lcw_range
     cmp eax, NODE_SWITCH;    je .Lcw_switch
+    cmp eax, NODE_MATCH;     je .Lcw_switch
+    cmp eax, NODE_AWAIT;     je .Lcw_a
     cmp eax, NODE_CASE;      je .Lcw_case
     cmp eax, NODE_ENUM_VAL;  je .Lcw_list
     cmp eax, NODE_CALL;      je .Lcw_call
@@ -1917,6 +1934,8 @@ opt_check_par_expr:
     cmp eax, NODE_TRY_OP; je .Lcpe_bad
     cmp eax, NODE_METHOD; je .Lcpe_bad
     cmp eax, NODE_CALL_IND; je .Lcpe_bad
+    cmp eax, NODE_MATCH;  je .Lcpe_bad
+    cmp eax, NODE_AWAIT;  je .Lcpe_bad
     cmp eax, NODE_CLOSURE; je .Lcpe_bad
     cmp eax, NODE_CAP_LOAD; je .Lcpe_bad
     jmp .Lcpe_ret
@@ -2191,6 +2210,8 @@ opt_check_sdc_node:
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
     cmp eax, NODE_BLOCK;        je .Lcsn_block
     cmp eax, NODE_CALL;         je .Lcsn_bad
+    cmp eax, NODE_MATCH;        je .Lcsn_bad
+    cmp eax, NODE_AWAIT;        je .Lcsn_bad
     cmp eax, NODE_RETURN;       je .Lcsn_bad
     cmp eax, NODE_LEN;          je .Lcsn_bad
     cmp eax, NODE_FOR_EACH;     je .Lcsn_bad
@@ -2329,6 +2350,8 @@ opt_check_acc_node:
     cmp eax, NODE_INDEX_ASSIGN; je .Lcan_bad
     cmp eax, NODE_BREAK;        je .Lcan_brk
     cmp eax, NODE_CALL;         je .Lcan_call
+    cmp eax, NODE_MATCH;        je .Lcan_bad
+    cmp eax, NODE_AWAIT;        je .Lcan_bad
     cmp eax, NODE_LET;          je .Lcan_a
     cmp eax, NODE_EXPR_STMT;    je .Lcan_a
     cmp eax, NODE_UNARY;        je .Lcan_a
@@ -2419,7 +2442,7 @@ opt_is_scalar_ty:
 1:  mov eax, 1
     ret
 
-# opt_check_inline_expr(rdi=node_idx) — validates allowlisted expression subtree
+# opt_check_inline_expr(rdi=node_idx, esi=on first operand path)
 opt_check_inline_expr:
     push rbp
     mov rbp, rsp
@@ -2456,12 +2479,10 @@ opt_check_inline_expr:
     mov rcx, qword ptr [rip + opt_inl_fn]
     shl rcx, 3
     add rcx, rax
-    mov rdx, qword ptr [rip + opt_inl_puses]
-    movzx eax, byte ptr [rdx + rcx]
-    cmp eax, 255
-    jae .Lcie_ret
-    inc eax
-    mov byte ptr [rdx + rcx], al
+    # Only the first leaf is evaluated before any short circuit or trap.
+    # Every later occurrence of the same parameter clears its eligibility.
+    mov rdx, qword ptr [rip + opt_inl_eager]
+    mov byte ptr [rdx + rcx], sil
     jmp .Lcie_ret
 .Lcie_a:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -2470,6 +2491,7 @@ opt_check_inline_expr:
 .Lcie_ab:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call opt_check_inline_expr
+    xor esi, esi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call opt_check_inline_expr
     jmp .Lcie_ret
@@ -2628,7 +2650,9 @@ opt_inline_walk:
     cmp eax, NODE_METHOD;       je .Liw_method
     cmp eax, NODE_CALL_IND;     je .Liw_method
     cmp eax, NODE_SWITCH;       je .Liw_switch
-    cmp eax, NODE_CASE;         je .Liw_case
+    cmp eax, NODE_MATCH;        je .Liw_switch
+    cmp eax, NODE_AWAIT;        je .Liw_a
+    cmp eax, NODE_CASE;         je .Liw_c
     jmp .Liw_ret
 
 .Liw_list_a:
@@ -2701,11 +2725,6 @@ opt_inline_walk:
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 1b
-.Liw_case:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call opt_inline_walk
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call opt_inline_walk
-    jmp .Liw_ret
-
 .Liw_call:
     # First walk all arguments (post-order)
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -2736,7 +2755,7 @@ opt_inline_walk:
     # Collect args into opt_inl_args[] and verify exact arity & zero double-evaluation
     mov rbx, qword ptr [r12 + NODE_OFF_A]
     xor edx, edx                            # arg count
-    xor r8d, r8d                            # count of complex (non-leaf) args
+    xor r8d, r8d                            # prior identifier argument
     lea r9, [rip + opt_inl_args]
 .Liw_arg_loop:
     cmp rbx, -1; je .Liw_arg_done
@@ -2744,15 +2763,20 @@ opt_inline_walk:
     mov qword ptr [r9 + rdx * 8], rbx
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov r10d, dword ptr [rax + NODE_OFF_KIND]
-    cmp r10d, NODE_IDENT; je .Liw_arg_ok
+    cmp r10d, NODE_IDENT; jne 1f
+    mov r8d, 1
+    jmp .Liw_arg_ok
+1:
     cmp r10d, NODE_INT;   je .Liw_arg_ok
     cmp r10d, NODE_BOOL;  je .Liw_arg_ok
     cmp r10d, NODE_FLOAT; je .Liw_arg_ok
-    # Complex arg: allow at most 1 complex arg AND its param must be used exactly once!
-    inc r8d
-    cmp r8d, 1; ja .Liw_ret
+    # A later expression may mutate an earlier local through a pointer.
+    # Substituting the expression at the first leaf would delay that read.
+    test r8d, r8d
+    jnz .Liw_ret
+    # Substitution must preserve the eager evaluation of the argument.
     mov r11, r13; shl r11, 3; add r11, rdx
-    mov r10, qword ptr [rip + opt_inl_puses]
+    mov r10, qword ptr [rip + opt_inl_eager]
     cmp byte ptr [r10 + r11], 1
     jne .Liw_ret
 .Liw_arg_ok:
@@ -2806,8 +2830,7 @@ opt_inline_leaf_calls:
 1:  test r14, r14
     jz .Loil_done
 
-    # Zero opt_inl_puses[0..r14*8)
-    mov rdi, qword ptr [rip + opt_inl_puses]
+    mov rdi, qword ptr [rip + opt_inl_eager]
     mov rsi, r14
     shl rsi, 3
     call mem_zero
@@ -2888,6 +2911,7 @@ opt_inline_leaf_calls:
     mov qword ptr [rip + opt_inl_nparams], rax
     mov qword ptr [rip + opt_inl_fn], r12
     push rdi
+    mov esi, 1
     call opt_check_inline_expr
     pop rdi
     cmp qword ptr [rip + opt_inl_bad], 0

@@ -1,0 +1,149 @@
+// Small variations of loops that used to trigger whole-function replacements.
+function countPrimes(offset: i64): i64 {
+    const limit = 20 + offset;
+    let count = 0;
+    for (let x = 2; x < limit; x = x + 1) {
+        let d = 2;
+        while (d * d <= x) {
+            if (x % d == 0) { break; }
+            d = d + 1;
+        }
+        if (d * d > x) { count = count + 1; }
+    }
+    return count;
+}
+
+function nested(seed: i64): i64 {
+    let s = seed;
+    for (let i = 0; i < 3; i = i + 1) {
+        for (let j = 0; j < 8; j = j + 1) {
+            s = (s * 3 + (i ^ j)) & 255;
+        }
+    }
+    return s + 1;
+}
+
+function recurrence(seed: i64): i64 {
+    let s = seed;
+    for (let i = 0; i < 4; i = i + 1) {
+        s = (s * 3 + s) % 19;
+        s = s ^ (s >> 1);
+    }
+    return s;
+}
+
+function dot(seed: i64): i64 {
+    let a: f64[16] = [0.0; 16];
+    let b: f64[16] = [0.0; 16];
+    for (let i = 0; i < 16; i = i + 1) {
+        a[i] = ((i * 3 + seed) % 5) as f64;
+        b[i] = ((i * 7 + seed) % 11) as f64;
+    }
+    let s = 0.0;
+    for (let i = 0; i < 4; i = i + 1) { s = s + a[i] * b[4 * i]; }
+    return s as i64;
+}
+
+function descending(a: i64[], left: i64, right: i64) {
+    if (left < right) {
+        const pivot = a[right];
+        let p = left;
+        for (let i = left; i < right; i = i + 1) {
+            if (pivot < a[i]) {
+                const tmp = a[i]; a[i] = a[p]; a[p] = tmp;
+                p = p + 1;
+            }
+        }
+        const last = a[p]; a[p] = pivot; a[right] = last;
+        descending(a, left, p - 1);
+        descending(a, p + 1, right);
+    }
+}
+
+function partialSort(seed: i64): i64 {
+    let a: i64[16] = [0; 16];
+    let x = seed;
+    for (let i = 0; i < 16; i = i + 1) {
+        x = (x * 5 + 1) & 255;
+        a[i] = x;
+    }
+    descending(a, 1, 14);
+    let s = 0;
+    for (let i = 0; i < 16; i = i + 1) {
+        const n = a[i];
+        s = (s * 3 + (n ^ i)) & 255;
+    }
+    return s;
+}
+
+function histogram(seed: i64): i64 {
+    let a: i64[1024] = [0; 1024];
+    let b: i64[1024] = [0; 1024];
+    let low: i64[256] = [0; 256];
+    let high: i64[256] = [0; 256];
+    let x = seed;
+    let s = 0;
+    for (let r = 0; r < 2; r = r + 1) {
+        for (let i = 0; i < 1024; i = i + 1) {
+            x = (x * 5 + 1) & 65535;
+            a[i] = x & 255;
+            b[i] = x >> 8;
+            low[a[i]] += 1;
+            high[b[i]] += 1;
+        }
+        s = s * 3 + high[0];
+    }
+    return s;
+}
+
+function load(s: str): str { return s; }
+
+function text(seed: i64): i64 {
+    const data = load("aBCd");
+    let s = seed;
+    for (let j = 0; j < 2; j = j + 1) {
+        for (let i = 0; i < 4; i = i + 1) {
+            let c = data[i] as i64;
+            if (c >= 65 && c <= 90 && c != 66) { c = c + 32; }
+            s = (s * 3 + c) & 255;
+        }
+    }
+    return s;
+}
+
+function numbers(seed: i64): i64 {
+    const data = load("[11,12]");
+    let s = seed;
+    let v = 2;
+    for (let j = 0; j < 2; j = j + 1) {
+        for (let i = 1; i < 7; i = i + 1) {
+            const c = data[i] as i64;
+            if (c == 44 || c == 93) { s = (s * 3 + v) & 255; v = 0; }
+            else { v = v * 10 + (c - 48); }
+        }
+    }
+    return s;
+}
+
+function vector(seed: i64): i64 {
+    let xs = Vec<i64>.new();
+    for (let i = 0; i < 8; i = i + 1) { xs.push((i * 2 + seed) & 255); }
+    let s = 0;
+    for (let i = 0; i < 8; i = i + 1) { s = (s * 3 + xs[i]) & 255; }
+    return s;
+}
+
+function main() {
+    println(countPrimes(0));
+    println(nested(1));
+    println(recurrence(2));
+    println(dot(1));
+    let a: i64[5] = [3, 1, 5, 2, 4];
+    descending(a, 0, 4);
+    for (let i = 0; i < 5; i = i + 1) { println(a[i]); }
+    println(partialSort(1));
+    println(histogram(1));
+    println(text(1));
+    println(numbers(1));
+    println(vector(1));
+}
