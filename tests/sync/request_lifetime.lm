@@ -93,6 +93,22 @@ function allocationFailure() {
     for (const i of 0..n) { assert(sync.join(threads[i]) == i); }
     const again = sync.spawn(identity, 87);
     assert(again != 0 && sync.join(again) == 87);
+    // Each mutex needs at least one page. Exhaust the remaining 2.5 MiB
+    // allowance and verify a failed mapping returns a null handle.
+    let locks = [0; 1024];
+    let held = 0;
+    while (held < 1024) {
+        const lock = sync.mutexNew();
+        if (lock == 0) { break; }
+        assert(lock > 0);
+        locks[held] = lock;
+        held += 1;
+    }
+    assert(held > 0 && held < 1024);
+    for (const i of 0..held) { sync.mutexFree(locks[i]); }
+    const recovered = sync.mutexNew();
+    assert(recovered > 0);
+    sync.mutexFree(recovered);
     println("recovered");
 }
 
