@@ -63,7 +63,7 @@ class Lang:
 dyn = "dynamic libSystem" if MAC else "dynamic glibc"
 LANGS = [
     Lang("Luma", "lm", LUMA, "--version", [LUMA, "build", "--release", "{s}", "-o", "{o}"], link="static, no libc"),
-    Lang("C (Apple clang)", "c", first("/usr/bin/cc"), "--version", ["/usr/bin/cc", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
+    Lang("C (Apple clang)" if MAC else "C (gcc)", "c", first("/usr/bin/cc"), "--version", ["/usr/bin/cc", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
     Lang("C (clang 22)", "c", CLANG, "--version", [CLANG, "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
     Lang("C++ (clang 22)", "cpp", str(CLANG) + "++", "--version", [str(CLANG) + "++", "-std=c++20", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn + " + libc++", strip=True),
     Lang("Rust", "rs", first("rustc"), "--version", [first("rustc"), "--edition=2021", "-Copt-level=3", "-Ctarget-cpu=native", "-Clto=fat", "-Ccodegen-units=1", "-Cpanic=abort", "-Cstrip=symbols", "{s}", "-o", "{o}"], link="static std, " + dyn),
@@ -171,7 +171,7 @@ def spawn(n, cmd, **kw):
 
 
 def stats(values):
-    return {"median": statistics.median(values), "min": min(values), "max": max(values),
+    return {"median": statistics.median(values), "mean": statistics.mean(values), "min": min(values), "max": max(values),
             "stdev": statistics.stdev(values) if len(values) > 1 else 0.0, "n": len(values)}
 
 
@@ -206,7 +206,7 @@ def inventory():
         r = sh("echo 'puts [info patchlevel]' | tclsh") if l.name == "Tcl" else sh([l.tool, l.version])
         text = (r.stdout + r.stderr).strip()
         home = toolchain_dir(l)
-        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d", x)), "?")[:90], "path": l.tool,
+        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d", x)), "?")[:90], "path": str(l.tool).replace(str(ROOT), ".").replace(os.path.expanduser("~"), "~"),
                          "flags": l.flags or "-", "link": l.link, "executable": os.path.getsize(os.path.realpath(l.tool)),
                          "installed_kb": tree_kb(home) if home and home.exists() else None}
     save("hardware", hw)
@@ -266,27 +266,36 @@ def kernels():
         cmd, _, _ = place(l, "kernels", WORK / "kern" / slug(l.name))
         if cmd:
             ready.append((l, cmd))
+    plan, runs = {}, {l.name: {} for l, _ in ready}
     for l, cmd in ready:
-        row = {}
         for k, want in EXPECT.items():
             try:
                 probe = sh([*cmd, k, "1"], timeout=100)
             except subprocess.TimeoutExpired:
-                row[k] = {"over_s": 100}
+                runs[l.name][k] = {"over_s": 100}
                 continue
             if probe.returncode == 3:
-                row[k] = None
+                runs[l.name][k] = None
                 continue
             if probe.returncode or probe.stdout.split()[0] != want:
                 raise SystemExit(f"{l.name} {k}: wrong result {probe.stdout[:200]} {probe.stderr[:400]}")
             one = max(int(probe.stdout.split()[1]), 1000) / 1e9
-            # At least three timed runs after one warm-up run; two when one run takes over 5 s.
-            reps = 2 if one > 5 else min(max(3, round(budget / one)), 300)
-            warm = 0 if one > 5 else max(1, reps // 4)
-            lines = [x.split() for x in sh([*cmd, k, str(reps + warm)], timeout=300).stdout.splitlines()]
-            assert len(lines) == reps + warm, (l.name, k)
-            assert all(x[0] == want for x in lines), (l.name, k)
-            row[k] = stats([int(x[1]) / 1e6 for x in lines[-reps:]])      # the first runs warm up
+            # At least five timed runs, each after warm-up runs; two when one run takes over 5 s. Short kernels repeat
+            # up to 200 times per round after 100 warm-up runs: languages that compile at run time need them.
+            reps = 2 if one > 5 else min(max(5, round(budget / one)), 1000)
+            plan[l.name, k] = (max(1, reps // 5), 0 if one > 5 else max(1, reps // 10), 2 if one > 5 else 5)
+            runs[l.name][k] = []
+    # Rounds over all languages, so that a busy moment or a slower clock does not hit only one of them.
+    for r in range(5):
+        for l, cmd in ready:
+            for k, want in EXPECT.items():
+                reps, warm, rounds = plan.get((l.name, k), (0, 0, 0))
+                if r < rounds:
+                    lines = [x.split() for x in sh([*cmd, k, str(reps + warm)], timeout=300).stdout.splitlines()]
+                    assert len(lines) == reps + warm and all(x[0] == want for x in lines), (l.name, k)
+                    runs[l.name][k] += [int(x[1]) / 1e6 for x in lines[-reps:]]
+    for l, _ in ready:
+        row = {k: stats(v) if isinstance(v, list) else v for k, v in runs[l.name].items()}
         save("kernels", {l.name: row})
         print(f"{l.name:18s}", " ".join(f"{k}={'-' if v is None else format(v['median'], '.3f') if 'median' in v else 'over 100 s'}" for k, v in row.items()), flush=True)
 

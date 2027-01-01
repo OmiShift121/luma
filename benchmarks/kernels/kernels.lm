@@ -51,6 +51,7 @@ function main() {
     let src = Vec<u8>.new(); let dst = Vec<u8>.new();
     for (let i: i64 = 0; i < 1048576; i += 1) { src.push(digits[i % 16]); dst.push(0); }
     const big = number("32"); const x = number("24");
+    let out = StringBuilder.new();
     for (let r: i64 = 0; r < reps; r += 1) {
         const t = time.nowNs(); let o = "";
         if (k == "loop") { o = loop().toString(); }
@@ -61,6 +62,7 @@ function main() {
         else if (k == "sha1") { o = crypto.sha1(text); }
         else { o = b64(text).toString(); }
         const d = time.nowNs() - t;
-        println(o + " " + d.toString());
+        out.append(o + " " + d.toString() + "\n");
     }
+    print(out.toString());
 }

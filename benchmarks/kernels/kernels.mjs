@@ -8,4 +8,6 @@ function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 function mem() { let t = 0; for (let i = 0; i < 100; i++) { src.copy(dst); dst[N - 1 - i] = 1; t += dst.indexOf(1); if (dst.equals(src)) t++; } return t; }
 function churn() { const v = new Array(1024).fill(""); let t = 0; for (let i = 0; i < 1000000; i++) { v[i % 1024] = "key-" + i; t += v[i * 7 % 1024].length; } return t; }
 const f = { loop, tak: () => tak(24, 16, 8), fib: () => fib(32), mem, churn, sha1: () => createHash("sha1").update(src).digest("hex"), b64: () => { const s = src.toString("base64"); return s.length + s.charCodeAt(s.length >> 1); } }[process.argv[2]];
-for (let r = +process.argv[3]; r-- > 0;) { const t = process.hrtime.bigint(), x = f(), d = process.hrtime.bigint() - t; console.log(x + " " + d); }
+let out = "";
+for (let r = +process.argv[3]; r-- > 0;) { const t = process.hrtime.bigint(), x = f(), d = process.hrtime.bigint() - t; out += x + " " + d + "\n"; }
+process.stdout.write(out);

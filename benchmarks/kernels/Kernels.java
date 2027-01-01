@@ -9,5 +9,7 @@ public class Kernels {
   static long mem() { long t = 0; for (int i = 0; i < 100; i++) { System.arraycopy(src, 0, dst, 0, N); dst[N - 1 - i] = 1; t += find(dst, (byte) 1); if (Arrays.equals(dst, src)) t++; } return t; }
   static long churn() { String[] v = new String[1024]; Arrays.fill(v, ""); long t = 0; for (int i = 0; i < 1000000; i++) { v[i % 1024] = "key-" + i; t += v[(int) (i * 7L % 1024)].length(); } return t; }
   public static void main(String[] a) throws Exception { for (int i = 0; i < N; i++) src[i] = (byte) "0123456789abcdef".charAt(i % 16);
+    StringBuilder out = new StringBuilder();
     for (int r = Integer.parseInt(a[1]); r-- > 0;) { long t = System.nanoTime(); String o = switch (a[0]) { case "loop" -> "" + loop(); case "tak" -> "" + tak(24, 16, 8); case "fib" -> "" + fib(32); case "mem" -> "" + mem(); case "churn" -> "" + churn(); case "sha1" -> HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(src)); default -> { byte[] s = Base64.getEncoder().encode(src); yield "" + (s.length + s[s.length / 2]); } };
-      System.out.println(o + " " + (System.nanoTime() - t)); } } }
+      out.append(o).append(" ").append(System.nanoTime() - t).append("\n"); }
+    System.out.print(out); } }

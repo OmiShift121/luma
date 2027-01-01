@@ -8,7 +8,7 @@ Apple M4 Max, 12 performance + 4 efficiency cores, 48 GB RAM, L1i 192 KB, L1d 12
 
 | Language | Version | Flags | Linkage | Path |
 |---|---|---|---|---|
-| Luma | luma 0.11.0 (81e5bd5 2027-01-01) | `build --release` | static, no libc | `<luma>/build/luma` |
+| Luma | luma 0.12.0 (b3493a6 2027-01-02) | `build --release` | static, no libc | `./build/luma` |
 | C (Apple clang) | Apple clang version 21.0.0 (clang-2100.1.1.101) | `-O3 -march=native -flto -Wl,-x` | dynamic libSystem | `/usr/bin/cc` |
 | C (clang 22) | Homebrew clang version 22.1.8 | `-O3 -march=native -flto -Wl,-x` | dynamic libSystem | `/opt/homebrew/opt/llvm@22/bin/clang` |
 | C++ (clang 22) | Homebrew clang version 22.1.8 | `-std=c++20 -O3 -march=native -flto -Wl,-x` | dynamic libSystem + libc++ | `/opt/homebrew/opt/llvm@22/bin/clang++` |
@@ -40,58 +40,60 @@ Times are medians in milliseconds; lower is better. Binary sizes are stripped by
 
 | Language | Toolchain installed | Hello bytes | Kernels bytes | Startup | Compile 500 functions | Loop | Calls (tak) | Memory/string | Allocator | SHA-1 1 MB | Base64 1 MB | fib |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Luma | 1.22 MB, one file | 16,673 | 33,185 | 0.93 | 6.4 | 102 | 1.57 | 4.32 | 17.8 | 0.32 | 0.12 | 0.000 |
-| Luma (before) | 1.34 MB, one file | 16,673 | 115,745 | 0.97 | 6.5 | 102 | 2.56 | 63.7 | 17.7 | 2.54 | 0.12 | 0.000 |
-| C (Apple clang) | 1,973.4 MB | 33,440 | 34,136 | 1.02 | – | 92.9 | 1.50 | 4.66 | 19.0 | 0.30 | 0.24 | 3.60 |
-| C (clang 22) | 1,514.6 MB | 33,440 | 34,128 | 1.00 | 172.5 | 94.1 | 1.87 | 4.70 | 13.6 | 0.30 | 0.46 | 3.51 |
-| C++ (clang 22) | 1,514.6 MB | 35,360 | 35,952 | 0.96 | 172.7 | 93.8 | 1.86 | 4.68 | 13.4 | 0.30 | 0.46 | 3.47 |
-| Rust | 1,943.9 MB | 302,432 | 302,720 | 1.05 | 2,560.6 | 93.8 | 1.51 | 28.3 | 48.5 | 2.19 | 0.25 | 3.39 |
-| Zig | 250.4 MB | 207,240 | 223,736 | 1.19 | 2,756.2 | 94.8 | 1.51 | 4.71 | 24.3 | 0.86 | 0.30 | 3.50 |
-| Go | 270.2 MB | 1,571,202 | 1,808,354 | 1.51 | 129.2 | 89.8 | 1.99 | 4.43 | 21.1 | 0.31 | 0.40 | 4.61 |
-| Swift | 1,973.4 MB | 50,376 | 56,928 | 1.28 | – | 91.4 | 1.51 | 28.8 | 17.6 | 0.31 | 0.27 | 3.58 |
-| Nim | 34.6 MB | 51,016 | 67,784 | 1.00 | – | 92.2 | 1.82 | 4.84 | 18.2 | 0.94 | 0.37 | 5.05 |
-| OCaml | 329.2 MB | 316,168 | 1,170,752 | 1.31 | – | 139 | 2.04 | 56.1 | 51.2 | – | – | 7.02 |
-| Blood | 248.4 MB | 118,648 | 168,528 | 1.04 | – | 90.9 | 1.52 | 4.33 | 10.6 | 0.31 | 0.090 | 4.46 |
-| Java (HotSpot) | 373.7 MB | – | – | 16.47 | – | 82.6 | 1.62 | 24.1 | 4.91 | 0.40 | 0.36 | 3.37 |
-| Node.js | 57.9 MB | – | – | 38.12 | – | 1,579 | 4.40 | 4.91 | 14.2 | 0.32 | 0.049 | 13.3 |
-| Bun | 63.10 MB, one file | – | – | 7.45 | – | 615 | 4.14 | 4.92 | 21.6 | 0.34 | 0.049 | 8.15 |
-| Deno | 125.8 MB | – | – | 8.51 | – | 269 | 3.90 | 41.8 | 12.9 | 2.58 | 0.12 | 11.6 |
-| LuaJIT | 2.3 MB | – | – | 1.23 | – | 315 | 4.86 | 26.0 | 59.8 | – | – | 8.31 |
-| Lua | 0.9 MB | – | – | 1.30 | – | 495 | 25.3 | 6.15 | 145 | – | – | 58.9 |
-| Python | 92.4 MB | – | – | 10.59 | – | 1,986 | 44.4 | 6.36 | 88.2 | 0.30 | 0.25 | 119 |
-| Ruby (YJIT) | 118.0 MB | – | – | 23.94 | – | 888 | 7.18 | 4.84 | 147 | 0.45 | 0.35 | 18.7 |
-| PHP (JIT) | 125.1 MB | – | – | 35.93 | – | 373 | 17.8 | 5.17 | 19.7 | 0.99 | 0.064 | 41.5 |
-| Perl | 0.10 MB, one file | – | – | 1.81 | – | 1,442 | 215 | 5.01 | 68.5 | 0.98 | 0.39 | 536 |
-| Tcl | 0.10 MB, one file | – | – | 4.69 | – | 1,954 | 274 | – | 209 | – | – | 713 |
-| zsh | 1.36 MB, one file | – | – | 1.66 | – | – | – | – | – | – | – | – |
-| bash | 1.31 MB, one file | – | – | 1.05 | – | – | – | – | – | – | – | – |
-| awk | 0.30 MB, one file | – | – | 0.85 | – | – | – | – | – | – | – | – |
+| Luma | 1.09 MB, one file | 16,673 | 33,185 | 0.92 | 5.5 | 61.3 | 1.18 | 3.91 | 4.32 | 0.30 | 0.040 | 0.000 |
+| Luma (before) | 1.34 MB, one file | 16,673 | 115,745 | 0.91 | 6.8 | 98.6 | 2.51 | 59.9 | 17.1 | 2.50 | 0.10 | 0.000 |
+| C (Apple clang) | 1,973.4 MB | 33,440 | 34,136 | 0.94 | – | 92.7 | 1.49 | 4.62 | 18.7 | 0.30 | 0.24 | 3.55 |
+| C (clang 22) | 1,514.6 MB | 33,440 | 34,128 | 0.96 | 170.1 | 94.2 | 1.83 | 4.68 | 12.8 | 0.30 | 0.46 | 3.41 |
+| C++ (clang 22) | 1,514.6 MB | 35,360 | 35,952 | 0.95 | 171.3 | 94.5 | 1.85 | 4.68 | 12.6 | 0.30 | 0.46 | 3.43 |
+| Rust | 1,943.9 MB | 302,432 | 319,232 | 1.05 | 2,574.4 | 93.0 | 1.49 | 27.2 | 50.6 | 2.19 | 0.25 | 3.33 |
+| Zig | 250.4 MB | 207,240 | 223,736 | 1.18 | 2,768.7 | 95.4 | 1.49 | 4.69 | 24.3 | 0.84 | 0.29 | 3.41 |
+| Go | 270.2 MB | 1,571,202 | 1,808,466 | 1.50 | 127.7 | 89.6 | 1.96 | 4.36 | 20.4 | 0.30 | 0.41 | 4.53 |
+| Swift | 1,973.4 MB | 50,376 | 56,928 | 1.25 | – | 91.0 | 1.50 | 28.6 | 17.9 | 0.31 | 0.27 | 3.51 |
+| Nim | 34.6 MB | 51,016 | 67,864 | 0.97 | – | 92.5 | 1.81 | 4.82 | 17.2 | 0.93 | 0.34 | 4.99 |
+| OCaml | 329.2 MB | 316,168 | 1,170,752 | 1.30 | – | 139 | 2.03 | 75.1 | 50.9 | – | – | 7.07 |
+| Blood | 248.4 MB | 118,648 | 168,528 | 1.02 | – | 90.6 | 1.50 | 4.31 | 10.8 | 0.30 | 0.083 | 4.45 |
+| Java (HotSpot) | 373.7 MB | – | – | 15.96 | – | 68.0 | 1.53 | 22.9 | 4.81 | 0.36 | 0.35 | 3.38 |
+| Node.js | 57.9 MB | – | – | 37.99 | – | 1,445 | 4.36 | 4.70 | 13.3 | 0.30 | 0.040 | 13.3 |
+| Bun | 63.10 MB, one file | – | – | 7.24 | – | 553 | 3.95 | 4.67 | 20.1 | 0.30 | 0.039 | 7.84 |
+| Deno | 125.8 MB | – | – | 8.60 | – | 251 | 3.78 | 41.7 | 12.8 | 2.42 | 0.098 | 11.3 |
+| LuaJIT | 2.3 MB | – | – | 1.22 | – | 297 | 4.80 | 24.3 | 58.2 | – | – | 8.51 |
+| Lua | 0.9 MB | – | – | 1.27 | – | 479 | 24.8 | 6.15 | 142 | – | – | 58.3 |
+| Python | 92.6 MB | – | – | 10.64 | – | 1,955 | 44.5 | 6.23 | 88.2 | 0.30 | 0.24 | 119 |
+| Ruby (YJIT) | 118.0 MB | – | – | 23.83 | – | 865 | 7.03 | 4.79 | 142 | 0.30 | 0.36 | 18.2 |
+| PHP (JIT) | 125.1 MB | – | – | 35.84 | – | 122 | 17.1 | 4.86 | 19.3 | 0.97 | 0.061 | 39.9 |
+| Perl | 0.10 MB, one file | – | – | 1.74 | – | 1,407 | 208 | 4.76 | 66.5 | 0.95 | 0.36 | 528 |
+| Tcl | 0.10 MB, one file | – | – | 4.51 | – | 1,883 | 266 | – | 207 | – | – | 681 |
+| zsh | 1.36 MB, one file | – | – | 1.68 | – | – | – | – | – | – | – | – |
+| bash | 1.31 MB, one file | – | – | 1.03 | – | – | – | – | – | – | – | – |
+| awk | 0.30 MB, one file | – | – | 0.83 | – | – | – | – | – | – | – | – |
 
+
+The table has medians. Languages with a garbage collector do part of their work in a few slow runs, which a median leaves out. Mean time for Base64: Luma 0.0409 ms, Bun 0.0500 ms, Node.js 0.0541 ms, PHP (JIT) 0.0595 ms, Blood 0.0808 ms.
 ### Compile speed
 
 | Program | Language | Median ms | Min | Max | Runs | CPU/wall | Peak MB |
 |---|---|---|---|---|---|---|---|
-| small | Luma | 1.6 | 1.5 | 1.7 | 7 | 0.74 | 2.5 |
-| small | Luma (before) | 2.0 | 1.8 | 2.5 | 7 | 0.73 | 2.6 |
-| small | C (clang 22) | 91.8 | 88.8 | 92.0 | 7 | 1.67 | 52.2 |
-| small | C++ (clang 22) | 90.4 | 88.5 | 100.0 | 7 | 1.60 | 54.3 |
-| small | Rust | 1,306.1 | 1,290.0 | 1,356.1 | 7 | 1.03 | 194.0 |
-| small | Zig | 1,236.2 | 1,228.7 | 1,243.8 | 7 | 1.38 | 159.0 |
-| small | Go | 78.7 | 77.3 | 81.1 | 7 | 2.36 | 58.3 |
-| medium | Luma | 6.4 | 5.9 | 6.6 | 5 | 0.92 | 6.7 |
-| medium | Luma (before) | 6.5 | 6.3 | 6.8 | 5 | 0.91 | 6.7 |
-| medium | C (clang 22) | 172.5 | 169.6 | 174.5 | 5 | 6.06 | 59.9 |
-| medium | C++ (clang 22) | 172.7 | 171.3 | 173.7 | 5 | 6.04 | 61.8 |
-| medium | Rust | 2,560.6 | 2,553.1 | 2,574.1 | 5 | 1.02 | 221.4 |
-| medium | Zig | 2,756.2 | 2,746.5 | 2,769.0 | 5 | 1.17 | 245.6 |
-| medium | Go | 129.2 | 124.5 | 130.5 | 5 | 3.53 | 111.8 |
-| large | Luma | 76.5 | 75.8 | 77.3 | 3 | 0.97 | 83.1 |
-| large | Luma (before) | 75.7 | 74.8 | 77.0 | 3 | 0.97 | 83.2 |
-| large | C (clang 22) | 2,018.1 | 2,005.8 | 2,081.6 | 3 | 9.88 | 236.5 |
-| large | C++ (clang 22) | 1,991.0 | 1,966.7 | 2,002.4 | 3 | 10.07 | 238.4 |
-| large | Go | 1,202.5 | 1,183.9 | 1,205.9 | 3 | 5.43 | 1,026.5 |
-| large | Zig | 21,107.3 | 21,061.4 | 21,153.1 | 2 | 1.02 | 695.9 |
-| large | Rust | 20,266.2 | 20,251.7 | 20,280.7 | 2 | 1.00 | 838.2 |
+| small | Luma | 1.4 | 1.4 | 1.6 | 7 | 0.69 | 2.6 |
+| small | Luma (before) | 1.5 | 1.5 | 1.8 | 7 | 0.73 | 2.6 |
+| small | C (clang 22) | 91.4 | 86.4 | 92.3 | 7 | 1.46 | 51.8 |
+| small | C++ (clang 22) | 90.7 | 87.5 | 91.6 | 7 | 1.65 | 53.9 |
+| small | Rust | 1,287.1 | 1,284.6 | 1,301.2 | 7 | 1.03 | 193.8 |
+| small | Zig | 1,240.7 | 1,225.4 | 1,253.4 | 7 | 1.37 | 158.5 |
+| small | Go | 77.3 | 75.8 | 81.2 | 7 | 2.45 | 58.5 |
+| medium | Luma | 5.5 | 5.1 | 6.8 | 5 | 0.88 | 6.8 |
+| medium | Luma (before) | 6.8 | 6.3 | 8.8 | 5 | 0.92 | 6.7 |
+| medium | C (clang 22) | 170.1 | 168.0 | 178.8 | 5 | 6.00 | 59.8 |
+| medium | C++ (clang 22) | 171.3 | 169.1 | 174.0 | 5 | 6.03 | 61.9 |
+| medium | Rust | 2,574.4 | 2,559.0 | 2,588.7 | 5 | 1.02 | 221.1 |
+| medium | Zig | 2,768.7 | 2,760.0 | 2,788.9 | 5 | 1.18 | 237.9 |
+| medium | Go | 127.7 | 126.0 | 129.2 | 5 | 3.48 | 112.6 |
+| large | Luma | 54.0 | 52.8 | 54.5 | 3 | 0.98 | 83.2 |
+| large | Luma (before) | 76.2 | 75.8 | 76.3 | 3 | 0.98 | 83.2 |
+| large | C (clang 22) | 2,000.3 | 1,993.4 | 2,028.3 | 3 | 9.92 | 236.2 |
+| large | C++ (clang 22) | 1,999.1 | 1,988.9 | 2,039.0 | 3 | 9.97 | 238.0 |
+| large | Go | 1,228.4 | 1,188.4 | 1,247.3 | 3 | 5.53 | 1,133.3 |
+| large | Zig | 20,722.1 | 20,654.2 | 20,790.1 | 2 | 1.02 | 701.0 |
+| large | Rust | 20,212.2 | 20,177.0 | 20,247.4 | 2 | 1.00 | 837.9 |
 
 ## Linux x86-64
 
@@ -147,28 +149,28 @@ Nanoseconds for each call:
 
 | Measurement | Unit | Before | After | Change |
 |---|---|---|---|---|
-| Compiler, macOS | bytes | 1,336,920 | 1,222,344 | -8.6% |
-| Compiler builds itself, 1 job | ms | 7,367 | 7,478 | +1.5% |
-| Compiler builds itself, 2 jobs | ms | 3,870 | 3,907 | +1.0% |
-| Compiler builds itself, 4 jobs | ms | 2,598 | 2,609 | +0.4% |
-| Compiler builds itself, 8 jobs | ms | 2,404 | 2,424 | +0.8% |
-| Compiler builds itself, 16 jobs | ms | 2,378 | 2,280 | -4.1% |
+| Compiler, macOS | bytes | 1,336,920 | 1,090,248 | -18.5% |
+| Compiler builds itself, 1 job | ms | 7,335 | 4,282 | -41.6% |
+| Compiler builds itself, 2 jobs | ms | 3,842 | 2,280 | -40.7% |
+| Compiler builds itself, 4 jobs | ms | 2,574 | 1,258 | -51.1% |
+| Compiler builds itself, 8 jobs | ms | 2,347 | 888 | -62.2% |
+| Compiler builds itself, 16 jobs | ms | 2,278 | 789 | -65.4% |
 | hello program, macOS | bytes | 16,673 | 16,673 | +0.0% |
 | compute program, macOS | bytes | 16,673 | 16,673 | +0.0% |
 | kernels program, macOS | bytes | 115,745 | 33,185 | -71.3% |
-| Compile small program | ms | 2.04 | 1.57 | -23.3% |
-| Compile small program, peak memory | MB | 2.56 | 2.52 | -1.8% |
-| Compile medium program | ms | 6.55 | 6.37 | -2.8% |
-| Compile medium program, peak memory | MB | 6.70 | 6.66 | -0.7% |
-| Compile large program | ms | 75.7 | 76.5 | +1.1% |
-| Compile large program, peak memory | MB | 83.2 | 83.1 | -0.1% |
-| Startup, macOS | ms | 0.97 | 0.93 | -4.8% |
-| loop kernel, macOS | ms | 102 | 102 | +0.1% |
-| tak kernel, macOS | ms | 2.56 | 1.57 | -38.7% |
-| mem kernel, macOS | ms | 63.7 | 4.32 | -93.2% |
-| churn kernel, macOS | ms | 17.7 | 17.8 | +0.6% |
-| sha1 kernel, macOS | ms | 2.54 | 0.32 | -87.6% |
-| b64 kernel, macOS | ms | 0.12 | 0.12 | -2.5% |
+| Compile small program | ms | 1.52 | 1.42 | -6.7% |
+| Compile small program, peak memory | MB | 2.56 | 2.58 | +0.6% |
+| Compile medium program | ms | 6.84 | 5.50 | -19.6% |
+| Compile medium program, peak memory | MB | 6.70 | 6.77 | +0.9% |
+| Compile large program | ms | 76.2 | 54.0 | -29.2% |
+| Compile large program, peak memory | MB | 83.2 | 83.2 | +0.1% |
+| Startup, macOS | ms | 0.91 | 0.92 | +1.0% |
+| loop kernel, macOS | ms | 98.6 | 61.3 | -37.8% |
+| tak kernel, macOS | ms | 2.51 | 1.18 | -53.0% |
+| mem kernel, macOS | ms | 59.9 | 3.91 | -93.5% |
+| churn kernel, macOS | ms | 17.1 | 4.32 | -74.7% |
+| sha1 kernel, macOS | ms | 2.50 | 0.30 | -87.9% |
+| b64 kernel, macOS | ms | 0.10 | 0.040 | -62.0% |
 | Compiler, Linux x86-64 | bytes | 2,132,576 | 1,073,680 | -49.7% |
 | Compiler, Linux x86-64, both stripped | bytes | 1,061,392 | 1,073,680 | +1.2% |
 | Compiler builds itself on Linux, 1 job | ms | 1,930 | 2,016 | +4.5% |

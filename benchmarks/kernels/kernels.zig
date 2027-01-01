@@ -12,6 +12,7 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator()); const k = args[1]; const reps = try std.fmt.parseInt(usize, args[2], 10);
     const big = try std.fmt.parseInt(i64, "32", 10);
     const src = try gpa.alloc(u8, N); const dst = try gpa.alloc(u8, N); for (src, 0..) |*p, i| p.* = "0123456789abcdef"[i % 16];
+    var out: []u8 = try gpa.alloc(u8, 0);
     for (0..reps) |_| { const t = std.Io.Timestamp.now(init.io, .awake); var buf: [128]u8 = undefined; var o: []const u8 = undefined; var x: ?i64 = null;
         var hex: [40]u8 = undefined;
         if (std.mem.eql(u8, k, "sha1")) { var h: [20]u8 = undefined; std.crypto.hash.Sha1.hash(src, &h, .{}); hex = std.fmt.bytesToHex(h, .lower); o = &hex; }
@@ -19,5 +20,6 @@ pub fn main(init: std.process.Init) !void {
         else if (std.mem.eql(u8, k, "mem")) { x = mem(src, dst); } else if (std.mem.eql(u8, k, "churn")) { x = try churn(); } else { x = try b64(src); }
         const d = t.durationTo(std.Io.Timestamp.now(init.io, .awake)).nanoseconds;
         const line = if (x) |n| try std.fmt.bufPrint(&buf, "{d} {d}\n", .{ n, d }) else try std.fmt.bufPrint(&buf, "{s} {d}\n", .{ o, d });
-        try std.Io.File.stdout().writeStreamingAll(init.io, line); }
+        const more = try std.mem.concat(gpa, u8, &.{ out, line }); gpa.free(out); out = more; }
+    try std.Io.File.stdout().writeStreamingAll(init.io, out);
 }

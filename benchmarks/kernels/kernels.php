@@ -6,4 +6,6 @@ function fib($n) { return $n < 2 ? $n : fib($n - 1) + fib($n - 2); }
 function mem() { global $src; $t = 0; for ($i = 0; $i < 100; $i++) { $d = $src; $d[N - 1 - $i] = "\x01"; $t += strpos($d, "\x01"); if ($d === $src) $t++; } return $t; }
 function churn() { $v = array_fill(0, 1024, ""); $t = 0; for ($i = 0; $i < 1000000; $i++) { $v[$i % 1024] = "key-" . $i; $t += strlen($v[$i * 7 % 1024]); } return $t; }
 $f = ["loop" => "loop1", "tak" => fn() => tak(24, 16, 8), "fib" => fn() => fib(32), "mem" => "mem", "churn" => "churn", "sha1" => fn() => sha1($src), "b64" => function () use ($src) { $s = base64_encode($src); return strlen($s) + ord($s[intdiv(strlen($s), 2)]); }][$argv[1]];
-for ($r = (int)$argv[2]; $r-- > 0;) { $t = hrtime(true); $x = $f(); echo $x, " ", hrtime(true) - $t, "\n"; }
+$out = "";
+for ($r = (int)$argv[2]; $r-- > 0;) { $t = hrtime(true); $x = $f(); $out .= $x . " " . (hrtime(true) - $t) . "\n"; }
+echo $out;

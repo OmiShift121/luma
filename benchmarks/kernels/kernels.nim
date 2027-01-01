@@ -7,6 +7,7 @@ let src = repeat("0123456789abcdef", N div 16)
 var dst = newString(N)
 proc mem(): int = (for i in 0 ..< 100: (copyMem(addr dst[0], unsafeAddr src[0], N); dst[N - 1 - i] = '\1'; result += dst.find('\1'); result += int(dst == src)))
 proc churn(): int = (var v = newSeq[string](1024); for i in 0 ..< 1000000: (v[i mod 1024] = "key-" & $i; result += v[i * 7 mod 1024].len))
+var lines = ""
 for r in 1 .. parseInt(paramStr(2)):
   let t = getMonoTime()
   let o = case paramStr(1)
@@ -17,4 +18,5 @@ for r in 1 .. parseInt(paramStr(2)):
     of "churn": $churn()
     of "sha1": toLowerAscii($secureHash(src))
     else: (let s = encode(src); $(s.len + ord(s[s.len div 2])))
-  echo o, " ", (getMonoTime() - t).inNanoseconds
+  lines.add o & " " & $(getMonoTime() - t).inNanoseconds & "\n"
+stdout.write lines

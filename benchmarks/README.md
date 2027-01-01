@@ -27,7 +27,7 @@ docker run --rm --platform linux/amd64 -v "$PWD":/w -v DIR:/d IMAGE python3 /w/b
 | `size` | Bytes of hello, empty, compute and kernels programs, before and after `strip` |
 | `startup` | 60 launches of hello in three rounds, after 3 warm-up launches in each round |
 | `compile` | 1×10, 10×50 and 50×200 functions (files × functions), new text every time, compiler caches emptied |
-| `kernels` | loop, `tak` calls, `fib`, memory and string work, allocator, SHA-1 of 1 MB, Base64 of 1 MB |
+| `kernels` | Five rounds over all languages: loop, `tak` calls, `fib`, memory and string work, allocator, SHA-1 of 1 MB, Base64 of 1 MB |
 | `selfbuild` | The compiler building itself with 1, 2, 4 … all cores, and again with nothing or one file changed |
 | `linux_bench.py` | memcpy, memmove, memcmp, strlen and memmem at 16 B to 16 MB, SHA-1, Base64, allocator, memory after free, TCP echo with epoll |
 
@@ -35,6 +35,8 @@ docker run --rm --platform linux/amd64 -v "$PWD":/w -v DIR:/d IMAGE python3 /w/b
 
 - Every program prints a checksum and the scripts stop if two languages disagree. That also keeps compilers from removing the work.
 - Every language gets its normal best release flags, the local CPU's instructions and link-time optimisation where it has it. The flags are in the results.
+- The kernels print after the last timed run. A program that writes a line after each run keeps a second core
+  awake, and an Apple processor then runs about 2% slower.
 - The first runs are not counted. Results keep the median, minimum, maximum, standard deviation and number of runs.
 - C and C++ compile one process per file on all cores. Other compilers decide for themselves.
 

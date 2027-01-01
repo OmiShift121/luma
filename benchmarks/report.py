@@ -56,8 +56,8 @@ def inventory(d):
           [[n, x["version"], f"`{clean(x['flags'])}`" if x["flags"] != "-" else None, x["link"], f"`{x['path']}`"] for n, x in d["languages"].items() if n != OLD])
 
 
-def master(d, lin):
-    print("## All languages, macOS arm64 (native)\n")
+def master(d, title):
+    print(f"## {title}\n")
     print("Times are medians in milliseconds; lower is better. Binary sizes are stripped bytes. `Kernels` is the program with every test "
           "in this table. `fib` is listed apart because Luma rewrites that recursion into a loop.\n")
     rows = []
@@ -67,6 +67,10 @@ def master(d, lin):
                      num(med(d, "startup", n, "ms"), 2), num(med(d, "compile_medium", n, "ms"), 1),
                      *[kernel(d, n, k) for k in ("loop", "tak", "mem", "churn", "sha1", "b64", "fib")]])
     table(["Language", "Toolchain installed", "Hello bytes", "Kernels bytes", "Startup", "Compile 500 functions", "Loop", "Calls (tak)", "Memory/string", "Allocator", "SHA-1 1 MB", "Base64 1 MB", "fib"], rows)
+    means = sorted((v["b64"]["mean"], n) for n, v in d["kernels"].items() if (v.get("b64") or {}).get("mean") and n != "Luma (before)")
+    if means:
+        print("\nThe table has medians. Languages with a garbage collector do part of their work in a few slow runs, which a median "
+              "leaves out. Mean time for Base64: " + ", ".join(f"{n} {m:.4f} ms" for m, n in means[:5]) + ".")
     print("### Compile speed\n")
     rows = []
     for size in ("small", "medium", "large"):
@@ -89,7 +93,7 @@ def linux(lin):
     table(["Operation, bytes", *L], [[o, *[num(x["ops"][o]["median"]) for x in L.values()]] for o in ops])
 
 
-def before_after(d, lin):
+def before_after(d, lin, arm):
     rows = []
     def add(what, unit, a, b, digits=None):
         if a is not None and b is not None:
@@ -111,6 +115,14 @@ def before_after(d, lin):
     add("Startup, macOS", "ms", *both("startup", "ms"))
     for k in ("loop", "tak", "mem", "churn", "sha1", "b64"):
         add(f"{k} kernel, macOS", "ms", *both("kernels", k))
+    k = arm.get("kernels", {})
+    if OLD in k:
+        add("Compiler, Linux arm64", "bytes", arm["selfbuild"][OLD]["compiler_bytes"], arm["selfbuild"]["Luma"]["compiler_bytes"], 0)
+        for jobs in [j for j in arm["selfbuild"]["Luma"] if j.isdigit()]:
+            add(f"Compiler builds itself on Linux arm64, {jobs} job{'s' if jobs != '1' else ''}", "ms", med(arm, "selfbuild", OLD, jobs, "ms"), med(arm, "selfbuild", "Luma", jobs, "ms"), 0)
+        add("Startup, Linux arm64", "ms", med(arm, "startup", OLD, "ms"), med(arm, "startup", "Luma", "ms"))
+        for name in ("loop", "tak", "mem", "churn", "sha1", "b64"):
+            add(f"{name} kernel, Linux arm64", "ms", med(k, OLD, name), med(k, "Luma", name))
     L = lin.get("languages", {})
     if OLD in L:
         a, b = L[OLD], L["Luma"]
@@ -132,14 +144,17 @@ def before_after(d, lin):
 
 
 def main():
-    d, lin = load("macos-arm64.json"), load("linux-x86_64.json")
+    d, lin, arm = load("macos-arm64.json"), load("linux-x86_64.json"), load("linux-aarch64.json")
     print("# Benchmark results\n\nMade by `benchmarks/report.py` from the JSON files in this folder. How each number is measured: `benchmarks/README.md`.\n")
     if d:
         inventory(d)
-        master(d, lin)
+        master(d, "All languages, macOS arm64 (native)")
+    if arm:
+        master(arm, "Linux arm64 (native CPU, in a virtual machine)")
+        print("Versions: " + "; ".join(f"{n}: {x['version']}" for n, x in arm["languages"].items() if n != OLD) + ".\n")
     if lin:
         linux(lin)
-    before_after(d, lin)
+    before_after(d, lin, arm)
 
 
 if __name__ == "__main__":

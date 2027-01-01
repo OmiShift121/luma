@@ -2,7 +2,7 @@
 """Check bytes.copy/fill/compare/equal/findByte and SHA-1 against plain loops and hashlib.
 
 Usage: bytes_ops.py COMPILER [TARGET [RUNNER...]]
-Covers every length from 0 to 150, a copy onto itself,
+Covers every length from 0 to 150 (copies: to 900, and 300,000), a copy onto itself,
 the bytes next to the destination, and a difference at every position.
 """
 import hashlib
@@ -56,6 +56,25 @@ function main() {
         // Too long is an error and changes nothing.
         if (bytes.copy(a, c, n + 1) != -1 || bytes.fill(a, 1 as u8, n + 1) != -1) { bad += 1; }
     }
+    // Longer copies start at a cache line of the destination. Buffers of different sizes before it
+    // move the destination.
+    for (let n: i64 = 150; n <= 900; n += 1) {
+        let gap = Vec<u8>.new(); for (let i: i64 = 0; i < n * 7 % 129; i += 1) { gap.push(1 as u8); }
+        let b = fresh(n + 90); let a = Vec<u8>.new();
+        for (let i: i64 = 0; i < n; i += 1) { a.push(((i * 91 + n) % 253) as u8); }
+        if (bytes.copy(b, a, n) != n) { bad += 1; }
+        for (let i: i64 = 0; i < n + 90; i += 1) {
+            let want = ((i * 37 + i / 7 + 11) % 251) as u8;
+            if (i < n) { want = ((i * 91 + n) % 253) as u8; }
+            if (b[i] != want) { bad += 1; }
+        }
+        if (bytes.copy(a, a, n) != n || a[n - 1] != (((n - 1) * 91 + n) % 253) as u8) { bad += 1; }
+    }
+    let big = fresh(300001); let to = Vec<u8>.new();
+    for (let i: i64 = 0; i < 300001; i += 1) { to.push(0 as u8); }
+    if (bytes.copy(to, big, 300000) != 300000 || to[300000] != 0 as u8) { bad += 1; }
+    to[300000] = big[300000];
+    if (!bytes.equal(to, big)) { bad += 1; }
     println(bad);
     for (let n: i64 = 0; n <= 200; n += 1) {
         let text = "";

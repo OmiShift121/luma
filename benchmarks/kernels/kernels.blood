@@ -50,6 +50,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
     let dst: Vec<u8> = Vec.filled<u8>(1048576u64, 0u8)
     let i: u64 = 0u64
     while i < 1048576u64 { src[i] = hex[i % 16u64]; i = i + 1u64 }
+    let out: str = ""
     let r: i64 = 0
     while r < reps {
         let t: u64 = std.perf.now_ns()
@@ -62,7 +63,8 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std
         else if k == "sha1" { o = std.enc.hex_str(std.crypto.sha1(src)) }
         else { let x = b64(src); o = "$x" }
         let d: u64 = std.perf.now_ns() - t
-        std.sys.Stdio.write_out(std.bytes.of_str("$o $d\n"))?
+        out = "$out$o $d\n"
         r = r + 1
     }
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
 }

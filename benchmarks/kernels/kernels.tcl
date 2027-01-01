@@ -5,4 +5,6 @@ proc churn {} { set v [lrepeat 1024 ""]; set t 0; for {set i 0} {$i < 1000000} {
 interp recursionlimit {} 100000
 lassign $argv k reps
 switch $k { loop { set c loop1 } tak { set c {tak 24 16 8} } fib { set c {fib 32} } churn { set c churn } default { exit 3 } }
-for {set r 0} {$r < $reps} {incr r} { set t [clock microseconds]; set x [eval $c]; puts "$x [expr {([clock microseconds] - $t) * 1000}]" }
+set out ""
+for {set r 0} {$r < $reps} {incr r} { set t [clock microseconds]; set x [eval $c]; append out "$x [expr {([clock microseconds] - $t) * 1000}]\n" }
+puts -nonewline $out
