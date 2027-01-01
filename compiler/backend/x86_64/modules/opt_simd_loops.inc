@@ -1826,11 +1826,39 @@ cg_try_vec_append:
     lea rdi, [rip + .Lva_publish]; mov esi, .Lva_grow - .Lva_publish; call emit_bytes
     # Only the store, step and exit separate the short branch from growth.
     mov rax, qword ptr [rip + g_code_len]
+    mov r13, rax                            # start of the cold path
     sub rax, r14
     mov rdx, qword ptr [rip + g_code_buf]
     mov byte ptr [rdx + r14 - 1], al
     lea rdi, [rip + .Lva_grow]; mov esi, .Lva_size - .Lva_grow; call emit_bytes
     mov edi, ebx; call emit_u32
+    # One push per iteration and an immutable counter. On the first
+    # allocation reserve the literal trip count. Evaluate the first item
+    # before growing and keep ordinary doubling for nonempty vectors.
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne .Lva_call
+    mov rdx, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, rdx
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lva_call
+    mov rcx, qword ptr [r12 + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, rdx
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lva_call
+    mov rcx, qword ptr [rcx + NODE_OFF_A]
+    sub rcx, qword ptr [rax + NODE_OFF_A]; jo .Lva_call
+    mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
+    and eax, 1
+    add rcx, rax; jo .Lva_call
+    cmp rcx, 4194304; ja .Lva_call
+    mov eax, ebx
+    imul rax, rcx
+    cmp eax, 4096; jb .Lva_call
+    cmp eax, 4194304; ja .Lva_call
+    push rcx
+    lea rdi, [rip + .Lva_hint]; mov esi, .Lva_hint_count - .Lva_hint; call emit_bytes
+    pop rdi; call emit_u32
+    mov rdx, qword ptr [rip + g_code_buf]
+    add byte ptr [rdx + r13 - 1], .Lva_hint_end - .Lva_hint
+.Lva_call:
     mov edi, HELPER_VEC_GROW; xor esi, esi; call emit_call_helper
     lea rdi, [rip + .Lva_reload]; mov esi, .Lva_restart - .Lva_reload; call emit_bytes
     lea rdi, [r14 - 4]
@@ -1848,6 +1876,13 @@ cg_try_vec_append:
 .Lva_no:
     xor eax, eax
     ret
+.Lva_hint:
+    cmp rsi, 1
+    jne .Lva_hint_end
+    .byte 0xBE                              # mov esi, count
+.Lva_hint_count:
+    .long 0
+.Lva_hint_end:
 .Lva_check:
     cmp rsi, qword ptr [rdi + 16]
     .byte 0x73, 0                           # jae grow

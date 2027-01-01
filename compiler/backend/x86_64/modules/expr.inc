@@ -1564,6 +1564,8 @@ cg_emit_expr:
 .Lbc_mod:
     cmp r14, 1; jl .Lb_general_reload
     je .Lbc_mod1
+    call cg_try_affine_remainder
+    test eax, eax; jnz .Lce_ret
     mov rdi, r13; call cg_emit_expr
     # Power-of-2 check: if power of 2 and (c-1) fits imm32 (up to 2^31 = 0x80000000), fast bitmask
     lea rax, [r14 - 1]; test rax, r14; jnz .Lbc_mod_magic

@@ -348,6 +348,12 @@ if command -v qemu-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if python3 -B "$ROOT/tests/cli/checked_loops.py" "$LUMA"; then
+    ok "Constant remainders, checked overflow and vector reuse"
+else
+    fail "Constant remainders or vector storage"
+fi
+
 rc=0
 math_errors="$("$LUMA" check "$ROOT/tests/diagnostics/math_fail.lm" 2>&1)" || rc=$?
 if [[ "$rc" == 1 && "$math_errors" == *"error[E0401]"* && "$math_errors" == *"error[E0303]"* ]]; then
