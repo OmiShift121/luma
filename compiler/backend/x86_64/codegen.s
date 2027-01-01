@@ -23,6 +23,7 @@
 
 .equ CG_MAX_VARS,   4096
 .equ TRE_ACC_REG,   8       # r15 (canonical reg_id 8)
+.equ CG_RANGE_DEPTH_MAX, 128
 .equ CG_TRAP_CAP,   65536   # pending out-of-line trap stubs per function
 .equ CG_FACT_CAP,   65536   # range-fact undo log entries
 .equ CG_JS_CAP,     32768   # assigned-variable frame entries
@@ -38,6 +39,7 @@ cg_loop_bool_ret:    .quad 0, 0     # shared return guards for false and true
 cg_loop_depth:       .quad 0
 cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0
+cg_bin_depth:        .quad 0        # nested calls of cg_bin_range
 cg_cnt_cnt:          .quad 0
 cg_brk_offs:         .quad 0
 cg_brk_depths:       .quad 0

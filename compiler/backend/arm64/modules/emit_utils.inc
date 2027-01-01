@@ -56,6 +56,9 @@ a64_patch_b19:
     mov rax, qword ptr [rip + g_code_buf]
     mov ecx, esi
     sub ecx, edi
+    lea edx, [rcx + 0x100000]
+    cmp edx, 0x200000                       # these reach 1 MiB in either direction
+    jae 1f
     sar ecx, 2
     and ecx, 0x7FFFF
     shl ecx, 5
@@ -63,6 +66,39 @@ a64_patch_b19:
     and edx, 0xFF00001F
     or edx, ecx
     mov dword ptr [rax + rdi], edx
+    ret
+1:  mov dword ptr [rip + a64_far_branch], 1
+    ret
+
+# a64_emit_fn_addr(edi=rd, esi=fn_idx): rd = address of a function. ADR reaches 1 MiB, so a
+# program that could be larger takes ADRP + ADD.
+.global a64_emit_fn_addr
+a64_emit_fn_addr:
+    push rbx
+    push r12
+    mov ebx, edi
+    mov r12d, esi
+    mov rdi, qword ptr [rip + g_code_len]
+    mov esi, PATCH_CALL_FN
+    mov edx, r12d
+    xor ecx, ecx
+    call patch_add
+    mov edi, 0x10000000
+    cmp qword ptr [rip + g_node_count], A64_ADR_NODES
+    ja 1f
+    or edi, ebx
+    call a64_emit32
+    jmp 2f
+1:  mov edi, 0x90000000
+    or edi, ebx
+    call a64_emit32
+    mov edi, ebx
+    shl edi, 5
+    or edi, ebx
+    or edi, 0x91000000                      # add rd, rd, #lo12
+    call a64_emit32
+2:  pop r12
+    pop rbx
     ret
 
 # a64_emit_b_ph() -> eax = insn_off of `b .`
@@ -580,7 +616,9 @@ a64_record_trap:
     dec rax
     mov rcx, qword ptr [rip + a64_trap_reg]
     mov dword ptr [rcx + rax * 4], 0
-9:  ret
+    ret
+9:  mov dword ptr [rip + a64_far_branch], 1 # an unpatched branch would jump to itself
+    ret
 
 # a64_emit_bcond_trap(edi=fail_cond, esi=trap_kind)
 a64_emit_bcond_trap:
@@ -589,6 +627,27 @@ a64_emit_bcond_trap:
     pop rsi
     mov edi, eax
     jmp a64_record_trap
+
+# a64_trap_island(): between two statements of a very large function, emit the pending trap
+# stubs before the first recorded branch gets out of reach of them.
+a64_trap_island:
+    cmp qword ptr [rip + a64_trap_cnt], 0
+    je 9f
+    mov rcx, qword ptr [rip + a64_trap_tab]
+    mov ecx, dword ptr [rcx]
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rcx
+    cmp rax, 0x80000
+    jb 9f
+    push rbx
+    call a64_emit_b_ph
+    mov ebx, eax
+    call a64_flush_traps
+    mov edi, ebx
+    mov rsi, qword ptr [rip + g_code_len]
+    call a64_patch_b26
+    pop rbx
+9:  ret
 
 # a64_flush_traps(): emit cold trap stubs at function end and patch every recorded branch
 a64_flush_traps:

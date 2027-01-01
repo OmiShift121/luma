@@ -1161,8 +1161,13 @@ a64_icsel_rhs_ok:
     jne 4f
     mov r10, qword ptr [r9 + NODE_OFF_A]
     # reg / 2 -> exact, never overflows!
-    cmp ecx, TOK_SLASH; jne 31f
+    cmp ecx, TOK_SLASH; jne 311f
     cmp r10, 2; je .Liro_safe
+    jmp 312f
+311: cmp ecx, TOK_PERCENT; jne 31f
+312: mov rdi, r8
+    call a64_icsel_divmod_ok
+    test eax, eax; jnz .Liro_safe
     jmp .Liro_no
 31: # reg + imm12, reg - imm12, reg +% imm12, reg -% imm12
     cmp r10, 4095; ja .Liro_no
@@ -1175,8 +1180,14 @@ a64_icsel_rhs_ok:
     push r8
     mov rdi, qword ptr [r8 + NODE_OFF_B]; call a64_try_ireg
     pop r8
-    cmp eax, 10; jl .Liro_no
-    mov ecx, dword ptr [r8 + NODE_OFF_EXTRA]
+    cmp eax, 10; jge 41f
+    push r8                                 # reg <op> (reg / const), reg <op> (reg % const)
+    mov rdi, qword ptr [r8 + NODE_OFF_B]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call a64_icsel_divmod_ok
+    pop r8
+    test eax, eax; jz .Liro_no
+41: mov ecx, dword ptr [r8 + NODE_OFF_EXTRA]
     cmp ecx, TOK_PLUS_WRAP;  je .Liro_safe
     cmp ecx, TOK_MINUS_WRAP; je .Liro_safe
     cmp ecx, TOK_AMP;   je .Liro_safe
@@ -1195,6 +1206,81 @@ a64_icsel_rhs_ok:
     jne 9f
     mov edx, 1
 9:  ret
+
+# a64_icsel_divmod_ok(rdi=node ptr) -> eax=1 for `reg / c` or `reg % c` on i64 with c >= 2.
+# These take several instructions. Only an unpredictable condition pays for running them always.
+a64_icsel_divmod_ok:
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne 9f
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_I64; jne 9f
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_SLASH; je 1f
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_PERCENT; jne 9f
+1:  mov rax, qword ptr [rdi + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 9f
+    test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
+    cmp qword ptr [rax + NODE_OFF_A], 2; jl 9f
+    mov rdi, qword ptr [rdi + NODE_OFF_A]; call a64_try_ireg
+    cmp eax, 10; jl 9f
+    mov dword ptr [rip + a64_icsel_heavy], 1
+    mov eax, 1
+    ret
+9:  xor eax, eax
+    ret
+
+# a64_icsel_emit_divmod(rdi=node ptr, esi=xD): the quotient or remainder. Uses only xD, x6, x7.
+a64_icsel_emit_divmod:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_try_ireg
+    mov r14d, eax                           # xR
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rbx, qword ptr [rax + NODE_OFF_A]   # c
+    lea rax, [rbx - 1]
+    test rax, rbx; jnz 3f
+    # c = 2^k: add 2^k - 1 to a negative value, then shift, or clear the low bits and subtract
+    bsf r15, rbx
+    mov edi, r14d; shl edi, 5
+    or edi, 0x937FFC06; call a64_emit32     # asr x6, xR, #63
+    mov edi, 64; sub edi, r15d; shl edi, 10
+    mov eax, r14d; shl eax, 5; or edi, eax
+    or edi, 0x8B460006; call a64_emit32     # add x6, xR, x6, lsr #(64 - k)
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_SLASH; jne 2f
+    mov edi, r15d; shl edi, 16
+    or edi, r13d; or edi, 0x9340FCC0; call a64_emit32 # asr xD, x6, #k
+    jmp 9f
+2:  mov edi, 64; sub edi, r15d; shl edi, 16
+    mov eax, 63; sub eax, r15d; shl eax, 10; or edi, eax
+    or edi, 0x924000C6; call a64_emit32     # and x6, x6, #-(2^k)
+    mov edi, r14d; shl edi, 5
+    or edi, r13d; or edi, 0xCB060000; call a64_emit32 # sub xD, xR, x6
+    jmp 9f
+3:  mov rdi, rbx
+    call compute_magic_s64                  # rax=M, edx=s, ecx=need_add
+    mov r15d, edx
+    push rcx
+    mov edi, 7; mov rsi, rax; call a64_mov_imm64
+    mov edi, r14d; shl edi, 5
+    or edi, 0x9B477C06; call a64_emit32     # smulh x6, xR, x7
+    pop rcx
+    test ecx, ecx; jz 4f
+    mov edi, r14d; shl edi, 16
+    or edi, 0x8B0000C6; call a64_emit32     # add x6, x6, xR
+4:  test r15d, r15d; jz 5f
+    mov edi, r15d; shl edi, 16
+    or edi, 0x9340FCC6; call a64_emit32     # asr x6, x6, #s
+5:  mov edi, r14d; shl edi, 16
+    or edi, 0x8B40FCC0                      # add xQ, x6, xR, lsr #63
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_SLASH; jne 6f
+    or edi, r13d; call a64_emit32
+    jmp 9f
+6:  or edi, 6; call a64_emit32
+    mov edi, 7; mov rsi, rbx; call a64_mov_imm64
+    mov edi, r14d; shl edi, 10
+    or edi, r13d; or edi, 0x9B0780C0; call a64_emit32 # msub xD, x6, x7, xR
+9:  pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
 
 # a64_icsel_emit_arm(rdi=expr_idx, esi=dst_xreg(2 or 3), edx=ovf_wreg(4 or 5)) -> eax=1 if wrote ovf_wreg
 # Uses ONLY x<dst>, w<ovf>, x6, x7 as scratch! Never touches x0, x1, x10..x28, or the other arm's regs.
@@ -1265,8 +1351,12 @@ a64_icsel_emit_arm:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT
     jne .Liea_rr
     mov r9, qword ptr [rcx + NODE_OFF_A]    # imm
+    cmp ebx, TOK_PERCENT; je 301f
     cmp ebx, TOK_SLASH; jne .Liea_imm_addsub
-    # reg / 2
+    cmp r9, 2; je 302f
+301: mov rdi, r12; mov esi, r13d; call a64_icsel_emit_divmod
+    jmp .Liea_ret
+302: # reg / 2
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_U64; je 30f
     # signed: add x6, xRn, xRn, lsr #63; asr x<dst>, x6, #1
     mov edi, r8d; shl edi, 16; mov eax, r8d; shl eax, 5
@@ -1304,7 +1394,12 @@ a64_icsel_emit_arm:
 .Liea_rr:
     push r8
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a64_try_ireg
-    pop r8
+    cmp eax, 10; jge 400f
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    mov esi, 7; call a64_icsel_emit_divmod
+    mov eax, 7
+400: pop r8
     mov edi, eax; shl edi, 16
     mov eax, r8d; shl eax, 5
     or edi, eax; or edi, r13d
@@ -1501,6 +1596,7 @@ a64_try_if_icsel:
     call a64_icsel_cond_ok
     test eax, eax; jz .Ltiic_no
 
+    mov dword ptr [rip + a64_icsel_heavy], 0
     # Check then arm
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     lea rsi, [rsp + 0]
@@ -1510,7 +1606,7 @@ a64_try_if_icsel:
 
     mov dword ptr [rsp + 24], 0
     cmp qword ptr [r12 + NODE_OFF_C], -1
-    je .Ltiic_emit
+    je .Ltiic_cost
 
     # Check else arm
     mov rdi, qword ptr [r12 + NODE_OFF_C]
@@ -1519,6 +1615,17 @@ a64_try_if_icsel:
     call a64_icsel_check_arm
     test eax, eax; jz .Ltiic_no
     mov dword ptr [rsp + 24], 1
+
+.Ltiic_cost:
+    cmp dword ptr [rip + a64_icsel_heavy], 0
+    je .Ltiic_emit
+    # a64_icsel_emit_cond accepts `% 2` only. Its result follows no pattern in most data.
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Ltiic_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PERCENT; jne .Ltiic_no
 
 .Ltiic_emit:
     # 1. Speculatively evaluate arm1 -> x2 (ovf in w4)

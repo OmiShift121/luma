@@ -1386,6 +1386,9 @@ cg_bin_range:
     push r14
     push r15
     mov rbx, rdi
+    inc dword ptr [rip + cg_bin_depth]
+    cmp dword ptr [rip + cg_bin_depth], CG_RANGE_DEPTH_MAX
+    ja .Lbr_deep
     mov rdi, qword ptr [rbx + NODE_OFF_A]
     call cg_expr_range
     mov r12, rax
@@ -1431,12 +1434,23 @@ cg_bin_range:
     xor ecx, ecx
     test rsi, rsi
     cmovs rsi, rcx
-1:  pop r15
+1:  dec dword ptr [rip + cg_bin_depth]
+    pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+.Lbr_deep:
+    # Nothing is known below this depth. Without a limit, a sum of n terms takes n * n steps.
+    mov r8, 0x8000000000000000
+    mov r9, 0x7FFFFFFFFFFFFFFF
+    mov r10, r8
+    mov r11, r9
+    mov rsi, r8
+    mov rdx, r9
+    xor eax, eax
+    jmp 1b
 
 # cg_try_lea(rsi=disp32) -> eax = 1 after emitting `lea rax, [reg + disp]` for the i64 node in
 # r12 (`reg + c` or `reg - c`) when it is proven not to overflow
@@ -1595,6 +1609,8 @@ cg_cond_cheap:
     jb 9f
     cmp ecx, TOK_GE
     ja 9f
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_STR # calls a helper, which clobbers rdx and rdi
+    je 9f
     mov rsi, qword ptr [rdi + NODE_OFF_B]
     shl rsi, NODE_SHIFT
     add rsi, qword ptr [rip + g_nodes]

@@ -262,12 +262,18 @@ arm64_codegen:
     and eax, 0x9F000000
     cmp eax, 0x10000000
     je .La64_p_fn_adr
+    mov r10, rsi
+    cmp eax, 0x90000000
+    je .La64_p_adrp
     mov edi, ecx
     call a64_patch_b26
     jmp .La64_p_next
 .La64_p_fn_adr:
     mov rax, rsi
     sub rax, rcx
+    lea rdi, [rax + 0x100000]
+    cmp rdi, 0x200000
+    jae .La64_too_far
     mov edi, eax; and edi, 3; shl edi, 29
     mov esi, eax; sar esi, 2; and esi, 0x7FFFF; shl esi, 5
     or edi, esi
@@ -293,10 +299,13 @@ arm64_codegen:
     jmp .La64_p_next
 
 .La64_p_rodata:
+    lea r10, [r15 + r8]                     # code_len + ro_off
     mov eax, dword ptr [r14 + rcx]
     and eax, 0x9F000000
     cmp eax, 0x90000000
     jne .La64_p_rodata_adr
+.La64_p_adrp:
+    # r10 = target, counted from the start of the code
     # Patch `adrp xd, page_delta; add xd, xd, #lo12` (±4 GiB range!)
     xor r9d, r9d                            # Windows/UEFI PE32+: .text RVA 0x1000 (0 mod 4 KiB)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
@@ -314,8 +323,7 @@ arm64_codegen:
     cmp qword ptr [rip + g_bss_size], 0
     je 2f
     mov r9d, 176
-2:  lea rax, [r15 + r8]                     # code_len + ro_off
-    add rax, r9                             # target_off = code_off + code_len + ro_off
+2:  lea rax, [r10 + r9]                     # target_off = code_off + target
     mov r10, rax
     and r10d, 0xFFF                         # page_lo12
     shr rax, 12
@@ -345,6 +353,9 @@ arm64_codegen:
     # Patch `adr xd, delta` where delta = (code_len + ro_off) - insn_off
     lea rax, [r15 + r8]
     sub rax, rcx                            # delta
+    lea rdi, [rax + 0x100000]
+    cmp rdi, 0x200000
+    jae .La64_too_far
     mov edi, eax
     and edi, 3
     shl edi, 29                             # immlo
@@ -445,8 +456,19 @@ arm64_codegen:
     inc r12
     jmp .La64_ploop
 
+.La64_too_far:
+    mov dword ptr [rip + a64_far_branch], 1
 .La64_ok:
-    xor eax, eax
+    cmp dword ptr [rip + a64_far_branch], 0
+    je 1f
+    mov dword ptr [rip + a64_far_branch], 0
+    mov edi, STDERR_FD
+    lea rsi, [rip + .La64_far_err]
+    call write_cstr
+    inc qword ptr [rip + g_err_count]
+    mov rax, -1
+    jmp .La64_ret
+1:  xor eax, eax
     cmp qword ptr [rip + g_err_count], 0
     je .La64_ret
     mov rax, -1
@@ -1137,14 +1159,14 @@ a64_emit_fn:
     ret
 
 # Each non-escaping loop owns a 32-byte mark on the guest stack.
-# A jump to an enclosing catch could bypass the stack adjustment.
+# A jump to an enclosing catch skips the stack adjustment, but the catch
+# sets the stack pointer from the frame again.
 # Only non-leaf functions save LR and keep locals out of caller registers.
 a64_mark_loop_strings:
     push rbx
     push r14
     xor eax, eax
     cmp qword ptr [rip + a64_inl_depth], 0; jne .Lams_ret
-    cmp qword ptr [rip + a64_try_frame], 0; jne .Lams_ret
     cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Lams_ret
     cmp qword ptr [rip + a64_str_active], 16; jae .Lams_ret
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 1f

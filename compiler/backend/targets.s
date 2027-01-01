@@ -321,6 +321,12 @@ backend_check_word:
     xor eax, eax
     ret
 
+# backend_too_many_jumps(): does not return
+.global backend_too_many_jumps
+backend_too_many_jumps:
+    lea rsi, [rip + .Lbad_jumps]
+    call fatal_error
+
 # backend_unsupported_expr(rdi=expression node). Report only the first
 # unsupported operation so dependent expressions do not drown out its location.
 .global backend_unsupported_expr
@@ -357,6 +363,7 @@ backend_unsupported_expr:
     ret
 
 SEC_RODATA
+.Lbad_jumps: .asciz "error: a function has more than 65,536 break or continue statements\n  help / what you can do: split the function into smaller ones\n"
 .Lbad_call_code:  .asciz "E0501"
 .Lbad_call_title: .asciz "expression is unavailable on the selected target"
 .Lbad_call_help:  .asciz "use a supported operation or value width, or build for x86_64 or linux-arm64"

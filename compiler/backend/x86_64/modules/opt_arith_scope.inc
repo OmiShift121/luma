@@ -1170,6 +1170,21 @@ cg_ty_may_hold_str:
     cmp eax, TY_OPT_AGG; je .Ltmhs_yes
     cmp eax, TY_VEC_BASE + 16; jb .Ltmhs_elem
     cmp eax, TY_RES_BASE; jb .Ltmhs_elem
+    sub eax, TY_RES_BASE
+    cmp rax, qword ptr [rip + g_result_count]; jae .Ltmhs_yes
+    cmp eax, TY_STRUCT_BASE - TY_RES_BASE; jae .Ltmhs_yes
+    # A Result holds what its two types hold. Callers keep rcx and rdx.
+    imul eax, eax, RES_SIZE
+    push rcx
+    lea rcx, [rip + g_results]
+    add rcx, rax
+    mov edi, dword ptr [rcx + RES_OFF_OK_TY]
+    call cg_ty_may_hold_str
+    test eax, eax; jnz 1f
+    mov edi, dword ptr [rcx + RES_OFF_ERR_TY]
+    call cg_ty_may_hold_str
+1:  pop rcx
+    ret
 .Ltmhs_yes:
     mov eax, 1
     ret
@@ -1229,7 +1244,8 @@ cg_lstr_walk:
     cmp edx, BUILTIN_STR_LOWER; je 31f
     cmp edx, BUILTIN_STR_SPLIT; je 31f
     cmp edx, BUILTIN_TO_STRING; je 31f
-    cmp edx, BUILTIN_SB_TO_STR; jne .Llsw_kids
+    cmp edx, BUILTIN_SB_TO_STR; je 31f
+    cmp dword ptr [r12 + NODE_OFF_TYPE], TY_STR; jne .Llsw_kids # repeat and the rest
 31: mov qword ptr [rip + cg_lstr_has_alloc], 1
     jmp .Llsw_kids
 4:  cmp eax, NODE_CLOSURE; jne 40f
@@ -1515,7 +1531,6 @@ cg_loop_str_reclaim_ok:
 1:  cmp qword ptr [rip + cg_inl_active], 0; jne .Llsr_no
     cmp qword ptr [rip + cg_par_acc_id], -1; jne .Llsr_no
     cmp qword ptr [rip + cg_guard], 0; jne .Llsr_no
-    cmp qword ptr [rip + cg_try_frame], 0; jne .Llsr_no
     mov rsi, qword ptr [rip + cg_cur_fn_idx]
     mov rdx, qword ptr [rip + cg_cur_vmeta]
     push rdi
@@ -2302,8 +2317,6 @@ cg_node_has_call:
     je .Lnhc_ab
     cmp eax, NODE_FOR_EACH
     je .Lnhc_abc
-    cmp eax, NODE_BINARY
-    je .Lnhc_ab
     cmp eax, NODE_INDEX_ASSIGN
     je .Lnhc_ab
     cmp eax, NODE_FIELD_ASSIGN

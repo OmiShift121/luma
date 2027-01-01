@@ -235,14 +235,9 @@ a64_emit_expr:
 
 # --- Closure Construction on ARM64 (`NODE_CLOSURE`: 16B `{ fn_ptr, env_ptr }`) ---
 .Lae_closure:
-    # adr x0, target_fn (patched via PATCH_CALL_FN)
-    mov rbx, qword ptr [rip + g_code_len]
-    mov edi, 0x10000000; call a64_emit32
-    mov edi, ebx
-    mov esi, PATCH_CALL_FN
-    mov edx, dword ptr [r12 + NODE_OFF_SYM]
-    xor ecx, ecx
-    call patch_add
+    xor edi, edi
+    mov esi, dword ptr [r12 + NODE_OFF_SYM]
+    call a64_emit_fn_addr                   # x0 = target_fn
     mov edi, dword ptr [r12 + NODE_OFF_D]
     mov esi, 9
     call a64_lea_var                        # x9 = &closure_slot
@@ -2257,9 +2252,7 @@ a64_try_klen_off:
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
 .Lac_as_do:
-    mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x10000001; call a64_emit32    # adr x1, async_fn
-    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, 1; mov esi, ebx; call a64_emit_fn_addr # x1 = async_fn
     mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     cmp r14d, 2; jb .Lae_ret

@@ -85,10 +85,7 @@
 .Lac_sync_spawn:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (arg)
-    mov rbx, qword ptr [rip + g_code_len]
-    mov edi, 0x10000000; call a64_emit32    # adr x0, worker_fn
-    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx
-    call patch_add
+    xor edi, edi; mov esi, dword ptr [r12 + NODE_OFF_AUX]; call a64_emit_fn_addr # x0 = worker_fn
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (fn_ptr)
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (single-arg spawn)
     mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (op=0: spawn)

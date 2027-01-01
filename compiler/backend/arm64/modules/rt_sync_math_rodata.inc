@@ -682,6 +682,7 @@ SEC_RODATA
 .La64_dashc:    .asciz "-c"
 .La64_empty_s:  .asciz ""
 .La64_no_main:  .asciz "error: no 'main' function found in program\n"
+.La64_far_err:  .asciz "error[E0501]: a function is too large for ARM64: one of its branches reaches further than 1 MiB\n  help / what you can do: split the function into smaller ones\n"
 .La64_ext_err:  .asciz "error[E0501]: extern \"C\" calls require '--obj' (x86_64 relocatable .o) for now\n"
 .La64_s_true:   .ascii "true"
 .La64_s_aarch64:.ascii "aarch64"

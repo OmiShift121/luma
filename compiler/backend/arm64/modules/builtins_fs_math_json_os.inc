@@ -463,9 +463,6 @@
     jmp .Lae_ret
 
 .Lac_fn_ptr:
-    mov rbx, qword ptr [rip + g_code_len]
-    mov edi, 0x10000000; call a64_emit32    # adr x0, delta (patched via PATCH_CALL_FN)
-    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx
-    call patch_add
+    xor edi, edi; mov esi, dword ptr [r12 + NODE_OFF_AUX]; call a64_emit_fn_addr
     jmp .Lae_ret
 

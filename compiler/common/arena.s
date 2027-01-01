@@ -78,6 +78,10 @@ g_vmeta_count:  .quad 0
 
 .global g_err_count
 g_err_count:    .quad 0
+.global g_limit_msg
+g_limit_msg:    .quad 0     # a table is full: the next error says so instead of its own title
+.global g_parse_floor
+g_parse_floor:  .quad 0     # the parser stops when the stack pointer gets below this
 .global g_target
 g_target:       .quad 0
 .global g_single_core
@@ -386,7 +390,7 @@ result_intern:
 4:  lea eax, [ebx + TY_RES_BASE]
     jmp 9f
 2:  cmp rbx, RES_MAX
-    jae 8f
+    jae 7f
     inc qword ptr [rip + g_result_count]
     mov edi, r12d
     call ty_agg_size
@@ -411,7 +415,9 @@ result_intern:
     mov dword ptr [rcx + rax + RES_OFF_SIZE], edx
     lea eax, [ebx + TY_RES_BASE]
     jmp 9f
-8:  mov eax, -1
+7:  lea rax, [rip + .Lar_res_full]
+    mov qword ptr [rip + g_limit_msg], rax
+    mov eax, -1
 9:  pop r13
     pop r12
     pop rbx
@@ -447,8 +453,11 @@ fntype_intern:
 4:  lea eax, [ebx + TY_FN_BASE]
     jmp 9f
 2:  cmp rbx, FNTYPE_MAX
-    jae 8f
-    inc qword ptr [rip + g_fntype_count]
+    jb 7f
+    lea rax, [rip + .Lar_fnty_full]
+    mov qword ptr [rip + g_limit_msg], rax
+    jmp 8f
+7:  inc qword ptr [rip + g_fntype_count]
     mov rax, rbx
     shl rax, FNTYPE_SHIFT
     lea rcx, [rip + g_fntypes]
@@ -739,6 +748,8 @@ node_alloc:
     mov rax, qword ptr [rip + g_node_count]
     mov rcx, rax
     inc rcx
+    cmp rcx, NODE_MAX
+    ja .Lna_full
     mov qword ptr [rip + g_node_count], rcx
 
     mov rdx, rax
@@ -763,6 +774,25 @@ node_alloc:
     mov dword ptr [rdx + NODE_OFF_SYM], -1
     ret
 
+.Lna_full:
+    jmp fatal_too_large
+
+# fatal_too_large(): a table with a fixed size is full. There is no way to go on.
+.global fatal_too_large
+fatal_too_large:
+    lea rsi, [rip + .Lar_too_large]
+# fatal_error(rsi=message)
+.global fatal_error
+fatal_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    mov edi, 1
+    call sys_exit
+.Lar_too_large: .asciz "error: this program is too large for one build\n  caused by: a compiler table is full (16,777,216 tokens or syntax nodes, 262,144 functions or visible variables)\n  help / what you can do: split the program into several executables or libraries\n"
+.Lar_res_full:  .asciz "too many different Result types (the limit is 32)"
+.Lar_fnty_full: .asciz "too many different function types (the limit is 30)"
+.p2align 4
+
 # str_pool_alloc(rdi=len) -> rax (ptr into g_str_pool)
 .global str_pool_alloc
 str_pool_alloc:
@@ -780,6 +810,8 @@ patch_add:
     mov rax, qword ptr [rip + g_patch_count]
     mov r8, rax
     inc r8
+    cmp r8, PATCH_MAX
+    ja .Lna_full
     mov qword ptr [rip + g_patch_count], r8
 
     shl rax, PATCH_SHIFT

@@ -53,6 +53,7 @@ a64_emit_stmt:
     mov r12, rdi
     shl r12, NODE_SHIFT
     add r12, qword ptr [rip + g_nodes]
+    call a64_trap_island
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
     cmp eax, NODE_LET;         je .Las_let
@@ -2327,11 +2328,13 @@ a64_guard_vec_sum_loop:
     dec qword ptr [rip + a64_loop_depth]
     jmp .Las_ret
 
+.Las_jumps_full:
+    call backend_too_many_jumps
 .Las_break:
     call a64_emit_b_ph
     mov rcx, qword ptr [rip + a64_brk_cnt]
     cmp rcx, A64_MAX_JUMPS
-    jae .Las_ret
+    jae .Las_jumps_full
     mov rdx, qword ptr [rip + a64_brk_offs]
     mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + a64_brk_depths]
@@ -2344,7 +2347,7 @@ a64_guard_vec_sum_loop:
     call a64_emit_b_ph
     mov rcx, qword ptr [rip + a64_cnt_cnt]
     cmp rcx, A64_MAX_JUMPS
-    jae .Las_ret
+    jae .Las_jumps_full
     mov rdx, qword ptr [rip + a64_cnt_offs]
     mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + a64_cnt_depths]
