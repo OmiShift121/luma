@@ -28,7 +28,7 @@ def check_pe(path, arch):
     header = word(0x3C)
     assert image[:2] == b"MZ" and image[header:header+4] == b"PE\0\0", path
     machine, sections = struct.unpack_from("<HH", image, header + 4)
-    assert (machine, sections) == (WINDOWS[arch], 2), path
+    assert (machine, sections) == (WINDOWS[arch], 3 if arch == "arm64" else 2), path
     opt = header + 24
     size = struct.unpack_from("<H", image, header + 20)[0]
     width = 8 if arch.endswith("64") else 4
@@ -43,6 +43,19 @@ def check_pe(path, arch):
         return offset + address - rva
 
     directory = opt + (112 if width == 8 else 96)
+    if arch == "arm64":
+        # The native loader rejects fixed-base ARM64 executables before entry.
+        flags = struct.unpack_from("<H", image, header + 22)[0]
+        dll_flags = struct.unpack_from("<H", image, opt + 70)[0]
+        assert not flags & 1 and dll_flags & 0x40, path  # relocations present, DYNAMIC_BASE
+        assert (word(opt + 32), word(opt + 36)) == (4096, 512), path
+        reloc = section + 40
+        assert string(reloc) == ".reloc", path
+        page, raw_size, raw = struct.unpack_from("<III", image, reloc + 12)
+        assert page == rva + word(section + 8) and word(opt + 56) == page + 4096, path
+        assert (word(directory + 40), word(directory + 44)) == (page, 12), path
+        assert raw == offset + length and raw + raw_size == len(image), path
+        assert struct.unpack_from("<III", image, raw) == (4096, 12, 0), path
     desc = at(word(directory + 8))
     assert string(at(word(desc + 12))).lower() == "kernel32.dll", path
     assert image[desc + 20:desc + 40] == bytes(20), path
