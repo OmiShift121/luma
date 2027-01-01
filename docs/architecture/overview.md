@@ -12,8 +12,8 @@ Source (.lm)
   ▼  compiler/sema/sema.s            Type checking, immutability and unsafe-boundary checks
   ▼  compiler/diag/diagnostics.s     Diagnostics (file:line:col, snippet, caused by, used by, help)
   ▼  compiler/ir/opt.s               Constant folding/propagation, tail-recursion and parallelization analysis
-  ▼  compiler/backend/<arch>/        Machine-code emitters (x86_64, arm64, and x86_16 MBR implemented; ARM Cortex-M, RISC-V, Xtensa planned)
-  ▼  compiler/backend/formats/       Binary writers (ELF64, relocatable ELF64 .o, signed Mach-O 64-bit + SHA-256, PE32+ .efi, and 512-byte MBR implemented; UF2, .so/.dll planned)
+  ▼  compiler/backend/<arch>/        Machine-code emitters and freestanding GNU C components
+  ▼  compiler/backend/formats/       Binary writers for executables, objects, firmware and QEMU demos
   │
   ▼  Output binary (or immediate in-memory execution via memfd_create + execveat)
 ```
@@ -41,8 +41,9 @@ Because Luma emits machine code directly and includes only the runtime helpers a
 | `--obj` / `--target obj` | x86_64 (Linux) | Relocatable ELF64 `.o` (`extern`/`export "C"`) | Working |
 | `--target linux-kernel` | x86_64 (ARM64 / RISC-V planned) | Freestanding relocatable ELF64 `.o` (`ud2` traps, zero syscalls) | Working (x86_64) |
 | `--target arm-cortex-m` | Cortex-M3 (ARMv7-M) | UF2 | QEMU lm3s6965evb only |
-| `--target riscv32` | RV32IMC (ESP32-C3/C6, RP2350) | Flat bin / ELF32 | Planned |
-| `--target riscv64` | RV64GC (SoCs, aerospace/satellites) | Flat bin / ELF64 | Planned |
+| `--target riscv32` | RISC-V 32 | Linux ELF32 | Working |
+| `--target riscv64` | RISC-V 64 | Linux ELF64 | Working |
+| `--target esp32s3-c` | Xtensa LX7 (ESP32-S3) | GNU C for ESP-IDF | [Benchmarked in RAM](../../bench/esp32s3/) |
 | `--target xtensa` | Xtensa LX6/LX7 (ESP32) | Flat bin / ELF32 | Planned |
 
 ## 4. Linux Kernel Readiness Roadmap (Planned)

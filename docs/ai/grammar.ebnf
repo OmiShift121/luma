@@ -1,4 +1,4 @@
-(* Luma 0.11.0 core syntax. See parts/syntax.md for type restrictions,
+(* Development syntax after Luma 0.11.0. See parts/syntax.md for type restrictions,
    inference, template string escapes and target-specific support. *)
 
 (* INT includes decimal and hexadecimal. After 0.11.0 INT also includes
@@ -34,7 +34,10 @@ function_decl  = [ "@test" ] [ ( "export" | "extern" ) [ STRING ] ] [ "unsafe" ]
                  [ type_params ] "(" [ param_list ] ")" [ ":" type_name ] ( block | ";" ) ;
 
 param_list     = param { "," param } [ "," ] ;
-param          = [ "mut" ] IDENT ":" type_name ;
+param          = [ "mut" ] IDENT ":" type_name [ "=" default_value ] ;
+default_value  = [ "-" ] ( INT | FLOAT ) | STRING | "true" | "false" | "null" ;
+                 (* Trailing defaults only, for immutable parameters on nongeneric
+                    Luma functions and methods. C ABI functions have no defaults. *)
 
 base_type      = "i8" | "i16" | "i32" | "i64" | "isize"
                | "u8" | "u16" | "u32" | "u64" | "usize"

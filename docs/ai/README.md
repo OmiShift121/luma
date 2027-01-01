@@ -23,7 +23,8 @@ This reference covers the Luma 0.11.0 compiler.
 - Linux (x86_64, ARM64), FreeBSD (x86_64, ARM64), macOS (ARM64, x86_64) and Windows (x86_64, ARM64) support threads, channels, atomics and mutexes in `"sync"`; Linux, FreeBSD (via `kqueue`) and macOS (via `kqueue`) support nonblocking sockets with `epoll*` in `"net"`.
 - `luma lsp` starts the editor language server over standard input and output.
 - Import local `.lm` files by path. In the full compiler, use `luma install --path DIR` to add an editable local dependency to a project. Use `luma install sqlite` or `luma install sqlite@0.1.0` for a catalog release. For another repository, use `luma install --git URL` with `--tag TAG`, `--branch BRANCH` or `--rev COMMIT`. Restore pins with `luma install --locked`. Luma cannot read C headers. On Linux x86_64, declare C functions with `extern "C"` and link the compiled library. On Windows x64, name the DLL in the declaration.
-- The [development syntax reference](parts/syntax.md) covers binary and octal literals and fixed-array returns added after 0.11.0. Check the target restrictions for each feature.
+- The [development syntax reference](parts/syntax.md) covers binary and octal literals, trailing defaults, deferred cleanup and fixed-array returns added after 0.11.0. Check the target restrictions for each feature.
+- The full development compiler can generate [ESP32-S3 components](parts/baremetal.md#esp32-s3-components) for ESP-IDF.
 - Open work includes `char`, nested fixed arrays, public registry publishing and direct Xtensa code generation.
 
 

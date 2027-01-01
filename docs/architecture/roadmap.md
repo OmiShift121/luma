@@ -291,7 +291,8 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | RISC-V 64 (RV64IMFD Linux) | 64 | ELF64 (`riscv64`) | ✅ done |
 | RISC-V 32 (RV32IM Linux) | 32 | ELF32 (`riscv32`) | ✅ done |
 | PowerPC (PPC32, PPC64 big-endian and `ppc64le`) | 32 / 64 | ELF | medium |
-| Xtensa (ESP32) | 32 | ESP image | medium |
+| Xtensa LX7 (ESP32-S3) | 32 | ESP-IDF component (`esp32s3-c`) | [RAM benchmark](../../bench/esp32s3/) |
+| Xtensa (ESP32) | 32 | Direct ESP image | medium |
 | MIPS (32 / 64) | 32 / 64 | ELF | later |
 | LoongArch64 | 64 | ELF | later |
 | s390x | 64 | ELF | later |
