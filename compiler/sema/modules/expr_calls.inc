@@ -83,6 +83,12 @@ sema_expr:
     mov rdi, r13
     call sema_expr
 .Lse_await_typed:
+    # For arrays, the upper 16 bits (including bit 29) hold the length.
+    cmp al, TY_ARRAY_BASE
+    jb .Lse_await_future
+    cmp al, TY_ARRAY_BASE + 16
+    jb 1f
+.Lse_await_future:
     test eax, TY_FUTURE_FLAG
     jz 1f
     and eax, ~TY_FUTURE_FLAG
@@ -330,6 +336,7 @@ sema_expr:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     mov r14, rax                            # FnSym ptr
+    SEM_LSP_USE r12, r14, FN_OFF_DEF_TOK
     test dword ptr [r14 + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE | FLAG_FN_SLICE_PARAMS | 0xFF000000
     jnz .Lse_id_undef
     cmp dword ptr [r14 + FN_OFF_NPARAMS], 4
@@ -391,6 +398,7 @@ sema_expr:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    SEM_LSP_USE r12, rbx, VAR_OFF_DEF_TOK
     mov ecx, dword ptr [rbx + VAR_OFF_ID]
     mov dword ptr [r12 + NODE_OFF_SYM], ecx # store unique per-function var_id
     mov ecx, dword ptr [rbx + VAR_OFF_STACKOFF]
@@ -1218,6 +1226,7 @@ sema_expr:
 
 .Lse_bi_x86_check:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_ESP32S3_C;      je 1f
     cmp rax, TARGET_KERNEL_C;      je 1f
     cmp rax, TARGET_LINUX_ARM64;   je 1f
     cmp rax, TARGET_MACOS_ARM64;   je 1f

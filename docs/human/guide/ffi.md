@@ -89,4 +89,19 @@ For a native x86-64 object, compile with `--obj` (hosted Linux) or `--target lin
 On Linux x86_64, `luma build --lib app.lm -o libapp.so` creates a shared library.
 For a project named `demo`, `luma build --lib` writes `build/debug/demo.so`
 and leaves the executable `build/debug/demo` intact.
-Windows x64 supports importing DLLs only.
+The Windows x64 executable backend supports DLL imports.
+
+## Passing a buffer and a callback
+
+For a [portable component](../../../tools/bindings/#portable-components),
+build the integer and boolean subset with `--target linux-kernel-c`. The
+target C compiler then produces the object. The [C caller](../../../tests/ffi/packet/caller.c)
+and [Rust caller](../../../tests/ffi/packet/caller.rs) each lend Luma a byte
+array containing a zero byte and a 16-byte output record. The explicit
+length keeps the bytes after the zero in the sum.
+
+The [Luma component](../../../tests/ffi/packet/packet.lm) passes
+`fnPtr(adjust)` to the host's `invoke` function inside an `unsafe` block.
+The host casts that address to a C function taking two signed 64-bit
+integers and returning one. It calls the function before returning.
+The buffers stay alive throughout the call and the host retains ownership.

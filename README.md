@@ -23,9 +23,11 @@ println(total);
 Run `luma total.lm`. It prints `39`. For a project with a manifest and
 tests, run `luma new hello`, then `cd hello` and `luma run`.
 
-[Luma 0.11.0](docs/releases/v0.11.0.md) creates new projects with
-[Edition 2027](docs/ai/parts/cli.md#project-editions). Existing Edition 2026
-projects build without changes to their manifests.
+[Luma 0.12.0](docs/releases/v0.12.0.md) adds binary and octal literals,
+trailing argument defaults, deferred cleanup and fixed-array returns.
+See the [language guide](docs/ai/parts/syntax.md) for target support.
+New projects use [Edition 2027](docs/ai/parts/cli.md#project-editions).
+Existing Edition 2026 projects keep their manifests.
 
 ## Built for people and AI
 
@@ -59,6 +61,13 @@ subset. On Linux x86-64, run `make bootstrap` to build and verify
 `build/luma-selfhost`. Later builds use that compiler to compile newer
 Luma sources. Use `make dist-compilers` to cross-compile all 12 host images.
 
+## Calling Luma from C and Rust
+
+The [bindings guide](tools/bindings/) shows how to pass a byte buffer,
+fill a record and call back into Luma. The full compiler can build native
+Linux x86-64 objects or emit a portable component for a C toolchain.
+The examples run on Linux x86-64, ARM64 and RISC-V 64.
+
 ## Getting help
 
 See the [command reference](docs/ai/parts/cli.md), [package catalog](https://github.com/luma-lang/library)
@@ -77,12 +86,18 @@ Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Performance
 
+The [ESP32-S3 audio benchmark](bench/esp32s3/) compares 16-bit saturation
+in Luma, portable C and hand-tuned Xtensa code on the same board.
+
 The [Linux 0.11.0 measurements](bench/compare/linux-2027-01-01/verified/)
 cover both compilers on x86-64 and ARM64, including compiler rebuilds,
 generated programs, file I/O, memory use and HTTP throughput.
 The [self-hosting comparison](bench/compare/linux-2027-01-01/selfhost/)
 times Luma and TinyCC rebuilding themselves and compares generated
 programs on the same eleven workloads.
+The [x86-64 runtime comparison](bench/compare/linux-2027-01-01/assembly/runtime/)
+measures compiler latency, temporary and retained strings, TCP reads and
+HTTP throughput with repeated and changing headers.
 
 The [benchmark guide](bench/compare/) explains how to run matched C,
 Rust and Luma workloads and check their output. See the latest

@@ -45,6 +45,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Check offline compiler installation
@@ -88,8 +89,12 @@ jobs:
             --target macos-x86_64 --target macos-arm64 \
             --target windows-x86_64 --target windows-arm64
 
-      - name: Generate C declarations and exercise the native ABI
-        run: python3 tools/bindings/test.py
+      - name: Check C declarations and portable callbacks from C and Rust
+        run: |
+          python3 -B tools/bindings/test.py
+          rustup target add aarch64-unknown-linux-gnu riscv64gc-unknown-linux-gnu
+          python3 -B tools/bindings/test_portable.py --rustc rustc \
+            --target linux-arm64 --target riscv64
 
       - name: Run full test suite
         run: |
@@ -119,6 +124,19 @@ jobs:
           if grep -qw avx2 /proc/cpuinfo; then
             python3 -B bench/compare/sum/run.py --clang clang -n 2 --json build/comparisons/sums.json
           fi
+
+      - name: Compare assembly compilers on the same Linux CPU
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        timeout-minutes: 3
+        run: |
+          python3 -B bench/bench20/test_compare_main.py
+          base="$(git rev-parse HEAD^1)"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive "$base" Makefile VERSION compiler tools | tar -xf - -C "$work"
+          make -C "$work" -j2 LUMA_COMMIT="${base:0:7}" LUMA_COMMIT_FULL="$base"
+          python3 -B bench/bench20/compare_main.py --ci --baseline "$work/build/luma" \
+            --output build/comparisons/assembly.json
 
       - name: Save comparison samples for review
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

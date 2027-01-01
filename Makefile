@@ -270,16 +270,20 @@ all:
 
 else
 
+# GNU as emits a copy of every .equ from defs.inc in each translation
+# unit. Retain function and data symbols, omit duplicate local constants.
+ASFLAGS += --strip-local-absolute
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
-$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
+$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s Makefile
 	$(AS) $(ASFLAGS) -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc Makefile
 	$(AS) $(ASFLAGS) -o $@ $<
 
 test: $(TARGET)
@@ -429,4 +433,7 @@ selfhost-parity: bootstrap
 	@$(PYTHON) tests/cli/selfhost_runtime.py "$(SELFHOST)" $(SELFHOST_REFERENCE) $(if $(shell command -v qemu-aarch64),--qemu qemu-aarch64)
 	@$(PYTHON) tests/cli/selfhost_diagnostics.py "$(SELFHOST)" $(SELFHOST_REFERENCE)
 	@$(PYTHON) -B tests/cli/selfhost_libraries.py "$(SELFHOST)"
+	@$(PYTHON) -B tests/sync/request_lifetime.py "$(SELFHOST)" --selfhost
+	@$(PYTHON) tests/fs/streams.py "$(SELFHOST)"
+	@$(PYTHON) -B tests/cli/selfhost_editor.py "$(SELFHOST)" $(SELFHOST_REFERENCE)
 	@if command -v qemu-aarch64 >/dev/null; then $(PYTHON) tests/cli/selfhost_arm64_pairs.py "$(SELFHOST)" --qemu qemu-aarch64; fi

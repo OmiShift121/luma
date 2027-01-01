@@ -953,9 +953,41 @@ a32_emit_expr:
 
 .La32c_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .La32e_unsupported   # elements and fields: not on this target
-    mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call a32_lea_var
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
+    # A field carries an offset, not a variable id. Fold nested offsets
+    # before resolving the base address. Never load the field value.
+    xor r14d, r14d
+.La32c_ao_base:
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_FIELD; jne 1f
+    add r14d, dword ptr [r13 + NODE_OFF_EXTRA]
+    mov r13, qword ptr [r13 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    jmp .La32c_ao_base
+1:  cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je .La32c_ao_index
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .La32e_unsupported
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]; call a32_var_type
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    xor esi, esi
+    test eax, VMETA_BYREF; jnz 2f
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE; jb 2f
+1:  call a32_lea_var; jmp .La32c_ao_offset
+2:  call a32_load_var; jmp .La32c_ao_offset
+.La32c_ao_index:
+    # Evaluate the index once. Taking a one-past address is allowed.
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call a32_emit_expr
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, dword ptr [r13 + NODE_OFF_AUX]
+    cmp esi, TY_STR; je 1f
+    xor edx, edx; xor ecx, ecx
+    call a32_emit_elem_addr
+    mov edi, 0xE1A00002; call a32_emit32            # mov r0, r2
+    jmp .La32c_ao_offset
+1:  mov esi, 2; call a32_load_var
+    mov edi, 0xE0800002; call a32_emit32            # add r0, r0, r2
+.La32c_ao_offset:
+    test r14d, r14d; jz 1f
+    mov edi, 3; mov esi, r14d; call a32_mov_imm32
+    mov edi, 0xE0800003; call a32_emit32            # add r0, r0, r3
+1:  mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
     jmp .La32e_ret
 
 .La32c_fn_ptr:

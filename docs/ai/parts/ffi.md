@@ -6,9 +6,31 @@ Luma cannot import a C header. Match each exported symbol’s argument and retur
 
 On Linux x86-64, `memcpy`, `socket`, `epoll_wait`, `getaddrinfo`, `SSL_read` and about 70 other C functions are built in: call them inside `unsafe` with no declaration. See [C library builtins](../../libc_builtins.md).
 
-The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations. Review its output before calling native code.
+The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x86-64 declarations by default. Use `--portable linux-arm64` for an ARM64 component. Review each declaration before calling native code.
 
 On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma-lang.org/learn/libraries/).
+
+On Linux x86-64, programs using the built-in `net` module can link native
+libraries with `[dependencies.native]`, `--link` or `-l`. A hosted `--obj`
+file uses the same Linux socket calls. Freestanding kernel objects cannot
+use these calls.
+
+## Portable components
+
+The full compiler's `linux-kernel-c` target emits freestanding GNU C.
+Compile it with the target C compiler and link the object into a C or
+Rust application. Use scalar integers and booleans at the boundary. Keep
+arrays and slices inside Luma. This path excludes floats, strings,
+collections, struct values and the hosted runtime. For a C pointer
+parameter or result, give `--portable` an integer-signature wrapper:
+the component emitter represents `ptr` as an integer in generated C.
+
+The [packet example](../../../tests/ffi/packet/) takes two borrowed addresses
+and their byte counts. Inside `unsafe`, `fnPtr(adjust)` supplies the address of
+a defined Luma function. Both callers invoke that callback synchronously
+with the same C signature. The caller owns the output record and verifies
+its field offsets. See the [build and test commands](../../../tools/bindings/#portable-components)
+for Linux x86-64, ARM64 and RISC-V 64, and link checks for macOS and Windows.
 
 ## Who releases a native buffer?
 
@@ -52,7 +74,7 @@ plain exports from the entry file global for assembly callers.
 Implemented for Linux `x86_64` via relocatable ELF64 `.o` output (`luma build --obj` / `-c` or `--target linux-kernel`), native shared library emission (`luma build --lib` -> `.so`), CLI linking (`-l<lib>` / `-L<dir>` / `--link <file>`), and declarative `[dependencies.native]` in `luma.toml`:
 
 - Foreign functions: `extern "C" function name(a: T, ...): R;` (up to 16 mixed int/float System V AMD64 ABI args in `rdi..r9`, `xmm0..xmm7`, and stack overflow, `al = xmm_count`, `xmm0` float return, narrow integer sign/zero extension). Must be called inside `unsafe { ... }`.
-- Exported C functions & callbacks: `export "C" function name(...): R { ... }` receives `f32`/`f64` params in `xmm0..xmm7`, returns floats in `xmm0`, and emits `STB_GLOBAL` symbols in `.symtab`.
+- Exported C functions & callbacks: `export "C" function name(...): R { ... }` uses separate integer and floating-point register sequences. The first eight scalar float arguments use `xmm0..xmm7`. Additional floats and integers that overflow their registers share stack slots in argument order. Floating-point results use `xmm0`. Exported symbols are `STB_GLOBAL` in `.symtab`.
 - Native shared libraries (`.so`): `luma build --lib mylib.lm -o libmylib.so` compiles to a relocatable `.o` and links a shared library exporting all `export "C"` functions directly callable from C, Python `ctypes`, or Rust.
 - Raw pointers, inline assembly & callbacks inside `unsafe { ... }`: `addrOf(lvalue): ptr` (locals, structs, struct fields, array elements), `fnPtr(funcName): ptr` (defined Luma functions), `asm("...")`, `memRead`/`memWrite` (8/16/32/64-bit), and x86 port I/O `inb(port: u16): u8` / `outb(port: u16, val: u8)`.
 - Full `.bss` section relocation support in ELF64 `.o`, so strings (`+`, `.toString()`, `.trim()`, `.replace()`), `Vec<T>`, `Map<K, V>`, `Set<T>`, `StringBuilder`, `"fs"`, and `"os"` work seamlessly inside linked native binaries and shared libraries.

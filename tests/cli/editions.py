@@ -35,7 +35,7 @@ def check_release(root, version, edition):
     assert run(root, bootstrap, "--version").startswith(f"luma {version} (")
     assert run(root, bootstrap, "--help").startswith(f"luma {version} (")
 
-    work = root / edition
+    work = root / version
     work.mkdir()
     for template in ("app", "lib", "http", "mbr", "kernel", "uefi", "embedded"):
         run(work, full, "new", template, "--template", template)
@@ -48,7 +48,7 @@ def check_release(root, version, edition):
     check_manifest(init, version, edition)
 
     # Reuse the original 2026 project after upgrading the compilers.
-    old = root / "2026/demo"
+    old = root / "0.10.12/demo"
     manifest = old / "luma.toml"
     before = manifest.read_bytes()
     for compiler in (full, bootstrap):
@@ -63,8 +63,11 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copy(ROOT / "Makefile", root)
+        (root / "tools").mkdir()
+        shutil.copy(ROOT / "tools/host_info.sh", root / "tools")
         shutil.copytree(ROOT / "compiler", root / "compiler")
         shutil.copytree(ROOT / "compiler_selfhost/src", root / "compiler_selfhost/src",
                         ignore=shutil.ignore_patterns("build_info.lm"))
         check_release(root, "0.10.12", "2026")
         check_release(root, "0.11.0", "2027")
+        check_release(root, "0.12.0", "2027")

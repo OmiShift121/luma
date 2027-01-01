@@ -145,6 +145,7 @@
 .Lso_mnew:
     xor edi, edi; mov esi, 4096; mov edx, 3; mov r10d, 0x22; mov r8, -1; xor r9d, r9d
     mov eax, 9; syscall
+    test rax, rax; jle .Lso_ret0
     ret
 .Lso_mlock:
     xor eax, eax
@@ -177,7 +178,10 @@
 .Lso_cnew:
     cmp rsi, 1; jge 1f
     mov esi, 1
-1:  push rsi
+1:  mov rax, rsi
+    shr rax, 60                             # cap * 8 plus rounding must fit a mapping
+    jnz .Lso_ret0
+    push rsi
     lea rsi, [rsi * 8 + 64 + 4095]
     and rsi, -4096
     push rsi                                # mapped

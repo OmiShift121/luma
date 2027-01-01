@@ -3,18 +3,18 @@ import { emitLinuxI386, emitWindowsX64, emitWindowsI386 } from "../host/runtime.
 import {
     TGT_LINUX_X64, TGT_MACOS_X64, TGT_WIN_X64, TGT_LINUX_X86, TGT_WIN_X86, TGT_MBR,
     MEM_CODE,
-    ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
+    ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TOK_POS, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
     ST_H_FS_RLINE, ST_H_OS_EXEC, ST_H_VEC_Z, ST_H_VEC_FREE,
-    ST_H_PROD_EXT, ST_H_ALLOC, ST_NEED_EXTRA, LINK_TEXT_SLABS, TEXT_MAY_ESCAPE, ST_USE_REG,
+    ST_H_PROD_EXT, ST_H_ALLOC, ST_NEED_EXTRA, LINUX_SYNC, LINK_TEXT_SLABS, TEXT_MAY_ESCAPE, ST_USE_REG,
     ST_RO_TRAP, ST_RO_EMPTY,
     usesHelper, isFibonacciRecurrence,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS, PAT_INDEX,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
     HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR, HLP_FS_RLINE, HLP_OS_EXEC, HLP_VEC_Z, HLP_VEC_FREE,
-    HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_SHIFT, HLP_ZERO, HLP_BOUNDS, HLP_INDEX_DETAIL, arithmeticSlot,
+    HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_SHIFT, HLP_ZERO, HLP_BOUNDS, HLP_PANIC, arithmeticSlot,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
@@ -22,16 +22,18 @@ import {
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_IDX_DEST, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_F64_CMP, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG,
-    OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
+    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST,
+    OP_STREAM, OP_RAW_BYTE, OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
     OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
     OP_VEC_ZEROED, OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
     emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode, compilerLimit
 } from "../../common/defs.lm";
-import { emitBoundsLinuxX64, emitFilesLinuxX64, emitExecLinuxX64, emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
+import { emitBoundsLinuxX64, emitFilesLinuxX64, emitExecLinuxX64, emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitSyncX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
+import { emitStream } from "./streams.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
-import { checkResult, checked, checkShift, emitIndexStubs } from "./checked.lm";
+import { hasTraps, emitTrapStubs, trapSite } from "../../common/traps.lm";
+import { checkResult, checked, checkShift, jumpIndexError } from "./checked.lm";
 import { reusableText, textCursor } from "./text_scope.lm";
 import { stridedDot, fixedIndex, initialCapacity, maskedFold, registerLoop, loopFrame } from "./opt_arrays.lm";
 import { inlineConstants } from "../../common/inline.lm";
@@ -203,13 +205,6 @@ function writeDescriptor(ir: i64[], mem: u8[], tgt: i64, fd: i64) {
     }
 }
 
-// Only scalar checks preserve the original index in rcx and length
-// in rdx. A failed map lookup or a fused loop has a different layout.
-function jumpIndexError(ir: i64[], mem: u8[]) {
-    if (ir[ST_TARGET()] == TGT_LINUX_X64()) { x64JmpHelper(ir, mem, HLP_INDEX_DETAIL()); }
-    else { x64JmpHelper(ir, mem, HLP_BOUNDS()); }
-}
-
 function emitRuntimeError(ir: i64[], mem: u8[], hid: i64, message: str) {
     if (!usesHelper(ir, hid)) { return; }
     ir[arithmeticSlot(hid)] = ir[ST_CODE_LEN()];
@@ -245,15 +240,11 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
     }
 
-    emitRuntimeError(ir, mem, HLP_OVERFLOW(), "error: integer overflow\n");
-    emitRuntimeError(ir, mem, HLP_SHIFT(), "error: shift amount out of range\n");
-    emitRuntimeError(ir, mem, HLP_ZERO(), "error: division by zero\n");
-
-    emitRuntimeError(ir, mem, HLP_BOUNDS(), "error: index out of bounds\n");
-
-    if (usesHelper(ir, HLP_INDEX_DETAIL())) {
-        ir[arithmeticSlot(HLP_INDEX_DETAIL())] = ir[ST_CODE_LEN()];
-        emitBoundsLinuxX64(ir, mem);
+    if (tgt != TGT_LINUX_X64()) {
+        emitRuntimeError(ir, mem, HLP_OVERFLOW(), "error: integer overflow\n");
+        emitRuntimeError(ir, mem, HLP_SHIFT(), "error: shift amount out of range\n");
+        emitRuntimeError(ir, mem, HLP_ZERO(), "error: division by zero\n");
+        emitRuntimeError(ir, mem, HLP_BOUNDS(), "error: index out of bounds\n");
     }
 
     // HLP_TRAP: print message and exit 101
@@ -533,14 +524,20 @@ function x64Windows(ir: i64[], mem: u8[], op: i64, tail: bool) {
 }
 
 function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
-    // HLP_FS_RLINE() -> rax = cstr in bss+0x200 (strips \r/\n) or 0 on EOF
+    // HLP_FS_RLINE() -> rax = pointer to the current thread's line buffer (strips \r/\n) or 0 on EOF
     ir[ST_H_FS_RLINE()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         if (usesHelper(ir, HLP_FS_RLINE())) { x64Windows(ir, mem, OP_FS_READ_LINE(), true); }
     } else {
         emit8(ir, mem, 0x53); emit8(ir, mem, 0x41); emit8(ir, mem, 0x54);
-        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x1D);
-        const prl = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, prl, PAT_BSS(), 512, 0);
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+            // Keep the 1024-byte input buffer after the thread's allocator state.
+            emit32(ir, mem, 0x1C8B4864); emit8(ir, mem, 0x25); emit32(ir, mem, 0); // mov rbx,fs:[0]
+            emit32(ir, mem, 0x40C38348); // add rbx,64
+        } else {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x1D);
+            const prl = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, prl, PAT_BSS(), 512, 0);
+        }
         emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xE4);
         const rlTop = ir[ST_CODE_LEN()];
         emit8(ir, mem, 0x31); emit8(ir, mem, 0xFF);
@@ -692,8 +689,12 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xFF);                            // test rdi, rdi
             emit8(ir, mem, 0x75); emit8(ir, mem, 5);                                                     // jnz +5
             emit8(ir, mem, 0xBF); emit32(ir, mem, 16);                                                   // mov edi, 16
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x0D);                            // lea rcx, [rip+bss+0x2000]
-            const paB = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, paB, PAT_BSS(), 0x2000, 0);
+            if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+                emit32(ir, mem, 0x0C8B4864); emit8(ir, mem, 0x25); emit32(ir, mem, 0); // mov rcx,fs:[0]
+            } else {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x0D);                            // lea rcx, [rip+bss+0x2000]
+                const paB = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, paB, PAT_BSS(), 0x2000, 0);
+            }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x01);                            // mov rax, [rcx]
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x14); emit8(ir, mem, 0x38);      // lea rdx, [rax+rdi]
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x3B); emit8(ir, mem, 0x51); emit8(ir, mem, 8);         // cmp rdx, [rcx+8]
@@ -708,7 +709,7 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xF7);                            // cmp rdi, rsi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0x47); emit8(ir, mem, 0xF7);      // cmova rsi, rdi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC6);
-            const linked = (ir[ST_NEED_EXTRA()] & LINK_TEXT_SLABS()) != 0;
+            const linked = (ir[ST_NEED_EXTRA()] & (LINK_TEXT_SLABS() | LINUX_SYNC())) != 0;
             if (linked) { emit32(ir, mem, 4111); } // round up size plus 16-byte header
             else { emit32(ir, mem, 4095); }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xE6); emit32(ir, mem, -4096);    // and rsi, -4096
@@ -729,7 +730,7 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             }
             emit8(ir, mem, 5);
             x64JmpHelper(ir, mem, HLP_TRAP());
-            if (tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0) {
+            if (tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & (256 | LINUX_SYNC())) != 0) {
                 if (linked) {
                     // Link the previous slab's end and base before the aligned data.
                     emit32(ir, mem, 0x6F0F41F3); emit16(ir, mem, 0x2444); emit8(ir, mem, 8);
@@ -836,6 +837,20 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         const pb1 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, pb1, PAT_BSS(), 0, 0);
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x15);
         const pb2 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, pb2, PAT_BSS(), 8, 0);
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+            // Freestanding Linux program. Match the worker's FS layout
+            // and point the main thread at its usual BSS allocator state.
+            emit16(ir, mem, 0x8D48); emit8(ir, mem, 0x35);
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_BSS(), 0x1FF8, 0);
+            emit32(ir, mem, 0);
+            emit32(ir, mem, 0x08468D48); // lea rax,[rsi+8]
+            emit16(ir, mem, 0x8948); emit8(ir, mem, 6);
+            emit8(ir, mem, 0xBF); emit32(ir, mem, 0x1002); // ARCH_SET_FS
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 158); // arch_prctl
+            emit16(ir, mem, 0x050F);
+            emit16(ir, mem, 0xC085); emit16(ir, mem, 0x0574);
+            x64JmpHelper(ir, mem, HLP_TRAP());
+        }
     } else if (tgt == TGT_MACOS_X64()) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x3D);
         const pb3 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, pb3, PAT_BSS(), 0, 0);
@@ -870,6 +885,8 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         x64PushVector(ir, mem, 0, 3);
         emit8(ir, mem, 0x5D); emit8(ir, mem, 0xC3);
     }
+    const syncEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) { emitSyncX64(ir, mem); }
     const mapEntry = ir[ST_CODE_LEN()];
     if ((ir[ST_NEED_EXTRA()] & 1024) != 0) { emitMapX64(ir, mem); }
     const socketEntry = ir[ST_CODE_LEN()];
@@ -896,6 +913,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     let recursive = -1;
     let acc = false;
     for (let i: i64 = 0; i < n; i = i + 1) {
+        ir[ST_TOK_POS()] = i;
         let p = start + i * 3;
         let op = ir[p];
         let a = ir[p + 1];
@@ -1197,6 +1215,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             let folded = release && reduceSlice(ir, mem, p, end);
             if (release && !folded && isFibonacciRecurrence(ir, i, n, a) &&
                 ir[p + 10] == 0 && ir[p + 50] == 64) {
+                trapSite(ir, p + 48);
                 emitRecurrence(ir, mem, ir[p + 50]);
                 folded = true;
             }
@@ -1518,13 +1537,23 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 }
                 emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
             }
+        } else if (op == OP_FLOAT_CAST()) {
+            if (a == 1) {
+                emit32(ir, mem, 0x045A0FF2); emit8(ir, mem, 0x24); // cvtsd2ss xmm0,[rsp]
+                emit32(ir, mem, 0xC07E0F66); // movd eax,xmm0
+                emit32(ir, mem, 0x24048948); // mov [rsp],rax
+            } else if (a == 2) {
+                emit32(ir, mem, 0x045A0FF3); emit8(ir, mem, 0x24); // cvtss2sd xmm0,[rsp]
+                emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            }
         } else if (op == OP_F64_CMP()) {
             // Reverse operands for < and <= so unordered is false for
             // every relational predicate. Equality also needs a parity test.
             let lhs = 8;
             if (a == 2 || a == 3) { lhs = 0; }
-            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, lhs);
-            emit32(ir, mem, 0x442E0F66); emit8(ir, mem, 0x24); emit8(ir, mem, 8 - lhs); // ucomisd
+            emit32(ir, mem, 0x44100FF2 + b); emit8(ir, mem, 0x24); emit8(ir, mem, lhs);
+            if (b == 0) { emit8(ir, mem, 0x66); } // ucomisd or ucomiss
+            emit32(ir, mem, 0x24442E0F); emit8(ir, mem, 8 - lhs);
             let cc = 0x97; // seta
             if (a == 3 || a == 5) { cc = 0x93; } // setae
             if (a < 2) { cc = 0x94 + a; }
@@ -1537,15 +1566,15 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x59); emit8(ir, mem, 0x59); emit8(ir, mem, 0x50);
         } else if (op >= OP_F64_ADD() && op <= OP_F64_DIV()) {
-            // movsd xmm0,[rsp+8] / op xmm0,[rsp] / pop rhs / store result
+            // F2 selects scalar double, F3 selects scalar single.
             let opcode = 0x58;
             if (op == OP_F64_SUB()) { opcode = 0x5C; }
             if (op == OP_F64_MUL()) { opcode = 0x59; }
             if (op == OP_F64_DIV()) { opcode = 0x5E; }
-            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
-            emit8(ir, mem, 0xF2); emit8(ir, mem, 0x0F); emit8(ir, mem, opcode); emit8(ir, mem, 4); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x44100FF2 + b); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
+            emit8(ir, mem, 0xF2 + b); emit8(ir, mem, 0x0F); emit8(ir, mem, opcode); emit8(ir, mem, 4); emit8(ir, mem, 0x24);
             emit8(ir, mem, 0x58);
-            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x04110FF2 + b); emit8(ir, mem, 0x24);
         } else if (op == OP_I64_TO_F64()) {
             if (a != 0) {
                 // With the high bit set, halve with a sticky low bit before conversion.
@@ -1554,12 +1583,15 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 emit8(ir, mem, 0x79); emit8(ir, mem, 20);
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0xD1); emit8(ir, mem, 0xE8);
                 emit8(ir, mem, 0x73); emit8(ir, mem, 4); emit32(ir, mem, 0x01C88348);
-                emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 0xC0);
-                emit32(ir, mem, 0xC0580FF2);
+                emit32(ir, mem, 0x2A0F48F2 + b); emit8(ir, mem, 0xC0);
+                emit32(ir, mem, 0xC0580FF2 + b);
                 emit8(ir, mem, 0xEB); emit8(ir, mem, 6);
             }
-            emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvtsi2sd
-            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            emit32(ir, mem, 0x2A0F48F2 + b); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvtsi2sd or cvtsi2ss
+            if (b == 1) {
+                emit32(ir, mem, 0xC07E0F66); // movd eax,xmm0
+                emit32(ir, mem, 0x24048948);
+            } else { emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24); }
         } else if (op == OP_F64_TO_I64()) {
             emit32(ir, mem, 0x2C0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvttsd2si
             if (a != 0) {
@@ -1577,7 +1609,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             }
             emit32(ir, mem, 0x24048948);
         } else if (op == OP_F64_NEG()) {
-            emit32(ir, mem, 0x07247480); emit8(ir, mem, 0x80); // xor byte [rsp+7],0x80
+            emit32(ir, mem, 0x07247480 - (b << 26)); emit8(ir, mem, 0x80); // xor byte [rsp+7 or +3],0x80
         } else if (op == OP_NEG()) {
             emit8(ir, mem, 0x58);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD8);
@@ -1749,6 +1781,11 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
             x64LoadInt(ir, mem, a, 1);
             emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4);
+        } else if (op == OP_CLOSURE() && b == -2) {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05);
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_FN(), a, 0);
+            emit32(ir, mem, 0);
+            emit8(ir, mem, 0x50);
         } else if (op == OP_CLOSURE()) {
             x64LoadInt(ir, mem, (b + 1) * 8, 7);
             x64CallHelper(ir, mem, HLP_ALLOC());
@@ -1839,6 +1876,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             emit8(ir, mem, 0x50);
         } else if (op == OP_OS_ARG_STR()) {
             emit8(ir, mem, 0x58); x64CallHelper(ir, mem, HLP_ARG_STR()); emit8(ir, mem, 0x50);
+        } else if (op == OP_STREAM()) {
+            emitStream(ir, mem, a);
+        } else if (op == OP_RAW_BYTE()) {
+            emit8(ir, mem, a);
         } else if (op == OP_FS_READ()) {
             emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E); emit8(ir, mem, 0x5F); // pop rdx(len); rsi(buf); rdi(path)
             x64CallHelper(ir, mem, HLP_FS_READ());
@@ -2009,6 +2050,17 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             x64CallHelper(ir, mem, HLP_PROD_EXT());
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC4); emit32(ir, mem, 96 + b * 16);
             emit8(ir, mem, 0x50);                                                                        // push rax
+        } else if (op == OP_SYNC_OP() && a >= 32) {
+            const action = a - 32;
+            const returned = action <= 3 || action == 5 || action == 6 || action == 8 ||
+                action == 12 || action == 13 || action == 14;
+            if (b == 3) { emit8(ir, mem, 0x59); }
+            if (b >= 2) { emit8(ir, mem, 0x5A); }
+            if (b >= 1) { emit8(ir, mem, 0x5E); }
+            if (action == 0) { emit8(ir, mem, 0x31); emit8(ir, mem, 0xC9); }
+            x64LoadInt(ir, mem, action, 7);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, syncEntry - ir[ST_CODE_LEN()] - 4);
+            if (returned) { emit8(ir, mem, 0x50); }
         } else if (op == OP_SYNC_OP()) {
             // Pop args in reverse order: b=3 -> rdx, rsi, rdi; b=2 -> rsi, rdi; b=1 -> rdi
             if (b >= 3) { emit8(ir, mem, 0x5A); }
@@ -2083,6 +2135,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             } else if (a == 10) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x47); emit8(ir, mem, 32); emit32(ir, mem, 1);
             }
+        } else if (op == OP_PANIC() && tgt == TGT_LINUX_X64()) {
+            emit8(ir, mem, 0x41); emit8(ir, mem, 0x59); // pop r9, panic message
+            emit8(ir, mem, 0xB0); emit8(ir, mem, HLP_PANIC() - HLP_OVERFLOW());
+            x64JmpHelper(ir, mem, HLP_PANIC());
         } else if (op == OP_TRAP() || op == OP_PANIC()) {
             x64JmpHelper(ir, mem, HLP_TRAP());
         } else if (op == OP_ENDFUNC()) {
@@ -2094,7 +2150,11 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     }
 
     emitX64Helpers(ir, mem, tgt);
-    if (usesHelper(ir, HLP_INDEX_DETAIL())) { emitIndexStubs(ir, mem); }
+    if (tgt == TGT_LINUX_X64() && hasTraps(ir)) {
+        const handler = ir[ST_CODE_LEN()];
+        emitBoundsLinuxX64(ir, mem);
+        emitTrapStubs(ir, mem, handler);
+    }
 
     // Patch all RIP-relative displacements
     const codeLen = ir[ST_CODE_LEN()];

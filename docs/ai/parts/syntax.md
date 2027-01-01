@@ -1,6 +1,6 @@
 # Luma Syntax Reference (`docs/ai/parts/syntax.md`)
 
-Examples on this page target Luma 0.11.0. Unsupported features are marked **Not supported**.
+Examples on this page target Luma 0.12.0. Unsupported features are marked **Not supported**.
 
 ## Naming
 `camelCase` for functions and variables, `PascalCase` for types (`struct` and `enum`).
@@ -35,7 +35,9 @@ is in scope, `await(task)` calls it. Use `await task` to await the result.
 | `readonly T[]`, `T[]` | slices (pointer + length); function parameters only (`readonly T[]` is read-only, `T[]` is mutable) |
 | `void` | no return value |
 
-- Integer literals: decimal `1_000_000` or hex `0xFF_FF`. Float literals: `3.14`, `1_000.5`, `2.5e-4`. **Not supported:** binary `0b...` and octal `0o...` (`E0002`).
+- Integer literals can be decimal (`1_000_000`) or hexadecimal (`0xFF_FF`). A leading zero alone keeps a number decimal.
+- In 0.12.0 both compilers also accept binary (`const mask: u8 = 0b1010_0001;`) and octal (`0o755`). You can capitalize the prefix (`0B`, `0O`) and put a single underscore between digits. Each prefix must be followed by at least one digit. Invalid digits, misplaced separators in binary or octal, and values above `u64.MAX` produce `E0001`.
+- Examples of float literals include `3.14`, `1_000.5` and `2.5e-4`.
 - `const x = 1;` infers `i64`; `const f = 1.5;` infers `f64`. Numeric literals adapt to the expected type and integer literals are range checked (`E0402`).
 - Smaller integer types widen implicitly only when no value can be lost (`u8` → `i16`, `i32` → `i64`). Int ↔ float, `f32` ↔ `f64`, signed → unsigned, and narrowing need explicit `as`.
 - Limits, sizes & parsing: `i8.MIN`, `i32.MAX`, `u64.MAX`, `f32.MAX`, `f64.MIN`, `StructName.SIZE`, `i64.parse(s): Result<i64, str>` (works on all integer types `i8`..`u64`), `x.toString()` / `toString(x)`.
@@ -53,6 +55,7 @@ unsafe let ptr = 0xB8000;    // mutable, only usable inside unsafe { }
 ## Operators (precedence low → high, same as Rust)
 | Level | Operators |
 | :--- | :--- |
+| pipeline | `\|>` (left-associative, so `x ?? y \|> f` calls `f(x ?? y)`) |
 | coalescing | `??` (short-circuit nullish coalescing; unwraps `T?` to `T` or chains `T? ?? T?`) |
 | logical | `\|\|`, then `&&` (short-circuit; narrows `T?` on the right-hand side) |
 | comparison | `== !=` (also `T? == null` / `T? != null`), then `< <= > >=` (unsigned compare for unsigned types) |
@@ -77,12 +80,17 @@ buf[1] += 1;
 println(xs.len());                // 3
 for (const v of xs) { println(v); }
 
+function pair(n: i64): i64[2] { return [n, n + 1]; }
+let result = pair(41);
+println(result[1]);               // 42
+
 function sum(xs: readonly i64[]): i64 { ... } // read-only slice parameter
 function sort(xs: i64[]) { ... }              // mutable slice parameter; caller passes a `let` array
 ```
 - A constant out-of-range index is a compile error (`E0403`). Dynamic accesses retain a runtime check unless the compiler proves the index is in range. On x86-64, fixed `i64` arrays can use an index register directly for reads, writes and counter updates.
-- Assigning one array variable to another copies the elements.
-- **Not supported:** returning fixed arrays, slice variables (`const s = xs[1..3]`), nested fixed arrays. For growable dynamic lists that can be returned from functions, use `Vec<T>` (`let v = Vec<i64>.new();`).
+- The full compiler supports fixed-array returns on hosted x86-64 and ARM64 targets. In a named synchronous Luma function, declare a concrete type such as `i64[2]` and return a matching local array, array literal or function result on every path. Assignment and return copy the elements into independent storage. Bind a call result before indexing it or passing it as a slice.
+- Array returns are unavailable for `main`, `@test` functions, C ABI functions, closures and indirect calls. Array parameters still use slices, and a function cannot return a borrowed slice.
+- **Not supported:** slice variables (`const s = xs[1..3]`), nested fixed arrays. For growable dynamic lists that can be returned from functions, use `Vec<T>` (`let v = Vec<i64>.new();`).
 
 ## Structs and Enums
 ```ts
@@ -159,18 +167,31 @@ function demo() {
 - **`panic("msg")`**: prints `error: panic: <msg>` to stderr and exits with code 101 on hosted targets (writes to `ConOut` and aborts on UEFI; emits `ud2` on `linux-kernel`).
 
 ## Functions
+
+A bare `return;` is valid in a `void` function. In a block lambda, all
+returns must agree on whether the lambda produces a value.
+
 ```ts
 function fib(n: i64): i64 {
     if (n <= 1) { return n; }
     return fib(n - 1) + fib(n - 2);
 }
+
+function score(base: i64, factor: i64 = 2, extra: i64 = 3): i64 {
+    return base * factor + extra;
+}
+println(score(10));        // 23
+println(score(10, 4));     // 43
+println(score(10, 4, 9));  // 49
 ```
 - `function` is the primary keyword (`fn` is also accepted as a transition alias).
-- At most 6 argument registers for Luma functions (a slice uses two, `E0304` otherwise); `extern "C"` declarations support up to 16 scalar System V arguments.
+- The full compiler uses registers and stack slots for Luma arguments on Linux x86-64, ARM64 and RISC-V 64. A slice uses two words for its address and length. The `extern "C"` declaration limit is 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file. Use `export function` for [Luma imports](modules.md) and `export "C" function` for a [native symbol](ffi.md#linux-x86_64). Plain exports in the entry file also remain global in direct `--obj` and `--target linux-kernel` output.
-- **Not supported:** default parameters.
-- **Supported in v0.11.0:**
+- In the full compiler, direct calls to Luma functions and methods can omit trailing arguments with defaults. This also works across Luma imports. Put all required parameters first. A call through a function value still needs every argument.
+- Defaults must be literals of the declared type. Use integers, floating-point numbers, strings, `true` or `false`. Numbers may have a leading minus. An optional parameter can default to `null` or a matching value. Passing `null` explicitly overrides a non-null default.
+- Defaults are unavailable on `mut` parameters, generic functions and C ABI declarations. The compiler checks types and integer ranges even when the function is never called.
+- **Supported in v0.12.0**
   - **Aggregate collections & optionals (x86_64 & ARM64):** `Vec<Struct>`, `Vec<Enum>`, `Vec<(T) => R>`, `Vec<T?>`, `Vec<Result<T, E>>` (with `v[i].field = ...`, `v.push()`, `v.pop(): T?`, `for (const p of v)`, and combinators `.map`/`.filter`/`.reduce`/`.find`); aggregate optionals `Struct?`, `Enum?`, `((T) => R)?` with narrowing, `??`, `.unwrapOr()`, `.map()`, and struct fields (`pos: Point?`). Nested owned heap containers (`Vec<Vec<T>>`) and direct self-recursive struct optionals (`struct Node { next: Node?; }`) are rejected at compile time.
   - **Functional programming & generic closures (x86_64 & ARM64):**
     - First-class function/closure types `(T1, T2) => R`, `() => R`, nested `(i64) => (i64) => i64`, optional `((i64) => i64)?`, and generic closure signatures `function applyTo<T, U>(v: T, f: (T) => U): U` / `function compose<A, B, C>(f: (A) => B, g: (B) => C): (A) => C`.
@@ -196,6 +217,31 @@ for (const v of xs) { ... }        // array or slice elements
 for (let i = 0; i < 10; i += 2) { ... }
 ```
 `break` and `continue` work in all loops. **Not supported:** `do-while`, labeled `break`.
+
+### Deferred cleanup
+
+In the full compiler on hosted x86_64 and ARM64 targets, `defer` schedules a
+call or block when execution reaches it. Each block runs its cleanups in
+reverse order when it ends, including on `return`, `break`, `continue` and
+error propagation with `?`. A jump to `catch` only leaves the scopes inside
+the matching `try`.
+
+```ts
+function example(): i64 {
+    let n = 1;
+    defer println(n);
+    defer { n += 10; }
+    n = 2;
+    return n;                    // prints 12 and returns 2
+}
+```
+
+Names must be in scope at the `defer` statement. The call and its arguments
+are evaluated during cleanup, after the return value has been computed.
+Normal move semantics apply, so a returned owned vector has already moved
+out of its local slot. A cleanup body must fall through and cannot contain
+`return`, `break`, `continue`, `?` or another `defer`. Panics, traps and process
+termination skip cleanup.
 
 ## Directives
 - `@luma("0.11.0")`: minimum compiler version (`E0502` if older).

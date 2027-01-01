@@ -1,5 +1,9 @@
-(* Luma 0.11.0 core syntax. See parts/syntax.md for type restrictions,
+(* Luma 0.12.0 syntax. See parts/syntax.md for type restrictions,
    inference, template string escapes and target-specific support. *)
+
+(* INT includes decimal and hexadecimal. It also includes
+   0[bB] followed by [01] digits or 0[oO] followed by [0-7] digits,
+   optionally separated by single underscores. *)
 
 program        = { directive | import_decl | enum_decl | struct_decl | impl_decl | function_decl | stmt } EOF ;
                  (* stmt only in the main file *)
@@ -30,7 +34,10 @@ function_decl  = [ "@test" ] [ ( "export" | "extern" ) [ STRING ] ] [ "unsafe" ]
                  [ type_params ] "(" [ param_list ] ")" [ ":" type_name ] ( block | ";" ) ;
 
 param_list     = param { "," param } [ "," ] ;
-param          = [ "mut" ] IDENT ":" type_name ;
+param          = [ "mut" ] IDENT ":" type_name [ "=" default_value ] ;
+default_value  = [ "-" ] ( INT | FLOAT ) | STRING | "true" | "false" | "null" ;
+                 (* Trailing defaults only, for immutable parameters on nongeneric
+                    Luma functions and methods. C ABI functions have no defaults. *)
 
 base_type      = "i8" | "i16" | "i32" | "i64" | "isize"
                | "u8" | "u16" | "u32" | "u64" | "usize"
@@ -55,6 +62,7 @@ stmt           = let_stmt
                | index_assign_stmt
                | field_assign_stmt
                | return_stmt
+               | defer_stmt
                | if_stmt
                | switch_stmt
                | try_stmt
@@ -75,6 +83,9 @@ assign_stmt    = assign_no_semi ";" ;
 index_assign_stmt = IDENT "[" expr "]" ( assign_op expr | "++" | "--" ) ";" ;
 field_assign_stmt = expr "." IDENT ( assign_op expr | "++" | "--" ) ";" ;
 return_stmt    = "return" [ expr ] ";" ;
+defer_stmt     = "defer" ( "{" { stmt } "}" | postfix ";" ) ;
+                 (* Hosted x86_64 and ARM64. The postfix must be a call starting with IDENT.
+                    The body must fall through without return, break, continue, ? or defer. *)
 if_stmt        = "if" "(" expr ")" block [ "else" ( if_stmt | block ) ] ;
 switch_stmt    = "switch" "(" expr ")" "{" { switch_case } [ "default" ":" case_body ] "}" ;
 switch_case    = "case" case_pat ":" case_body ;

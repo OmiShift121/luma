@@ -1,9 +1,7 @@
 @target("arm-cortex-m")
 @singleCore
 
-// ARM Cortex-M / Raspberry Pi Pico (RP2040) UF2 Firmware
+// Cortex-M3 UART demo for QEMU lm3s6965evb. Do not flash to a Pico.
 function main() {
-    const ledPin = 25;
     println("Hello ARM Cortex-M from Luma!");
-    println(ledPin);
 }

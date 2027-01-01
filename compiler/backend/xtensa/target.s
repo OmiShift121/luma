@@ -12,4 +12,4 @@ xtensa_target_report_status:
 
 SEC_RODATA
 .Lxt_msg:
-    .asciz "error[E0501]: target 'xtensa' (ESP32) encoder is scheduled for v0.2\n  caused by: v0.1 currently emits native x86_64 ELF64 and 16-bit x86 MBR flat binaries\n  help / what you can do: run with '--target x86_64' or '--target mbr', or check docs/architecture/overview.md\n"
+    .asciz "error[E0501]: direct Xtensa code generation is unavailable\n  caused by: Luma has no LX6 or LX7 code generator for ESP32, ESP32-S2 or ESP32-S3\n  help / what you can do: use '--target esp32s3-c' for an ESP-IDF component on ESP32-S3\n"

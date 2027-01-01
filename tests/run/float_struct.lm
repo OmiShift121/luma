@@ -24,6 +24,23 @@ function evaluate(a: f32, b: f32): f32 {
     return (a * b - b) / (a + b) + (a - b) * (a + b);
 }
 
+struct Point32 {
+    x: f32,
+    y: f32,
+}
+
+function checkStorage(xs: f32[]) {
+    xs[1] = 16777217.0;
+    xs[1] += 1.0;
+    unsafe {
+        assert(addrOf(xs[2]) - addrOf(xs[0]) == 8);
+        assert(memRead32(addrOf(xs[0])) == 0x80000000);
+        assert(memRead32(addrOf(xs[1])) == 0x4B800000);
+        memWrite32(addrOf(xs[0]), 0xC0200000);
+    }
+    assert(xs[0] == -2.5 && xs[1] as i64 == 16777216 && xs[2] == 2.5);
+}
+
 function main() {
     let p = forward(6.0);
     p = Pair { x: p.y, y: p.x };
@@ -31,4 +48,21 @@ function main() {
     println(p.x * q.origin.x - p.y * q.origin.y);
     println(evaluate(q.scale, 1.5));
     println((p.x + (p.y + 10000000000000000.0)) - 10000000000000000.0);
+
+    let xs: f32[3] = [-0.0, 0.1, 2.5];
+    checkStorage(xs);
+    let point = Point32 { x: 0.1, y: -0.5 };
+    assert(Point32.SIZE == 8);
+    point.y *= 3.0;
+    unsafe {
+        assert(addrOf(point.y) - addrOf(point.x) == 4);
+        assert(memRead32(addrOf(point.x)) == 0x3DCCCCCD);
+    }
+    assert(point.y == -1.5);
+    let v = Vec<f32>.new();
+    v.push(16777217.0);
+    v.push(0.5);
+    v[0] /= 2.0;
+    assert(v[0] as i64 == 8388608 && v[1] == 0.5);
+    println(point.x.toString());
 }

@@ -401,6 +401,16 @@ resolve_imports:
     test rax, rax
     jns .Lri_dup
     mov dword ptr [r12 + IMP_OFF_FN], r13d
+    cmp qword ptr [rip + g_lsp_mode], 0; je .Lri_next
+    mov rax, r13
+    shl rax, FN_SHIFT
+    add rax, qword ptr [rip + g_fns]
+    mov edi, dword ptr [r12 + IMP_OFF_REMOTE]
+    mov esi, dword ptr [rax + FN_OFF_DEF_TOK]
+    call sema_lsp_bind
+    mov edi, dword ptr [r12 + IMP_OFF_LOCAL]
+    mov esi, dword ptr [rax + FN_OFF_DEF_TOK]
+    call sema_lsp_bind
     jmp .Lri_next
 
 .Lri_ns:
@@ -526,6 +536,49 @@ sema_def_tok_of:
     ret
 2:  mov eax, edx
     ret
+
+# Only the language server needs binding metadata. Keep the normal
+# compiler path to one predictable branch per resolved name.
+.macro SEM_LSP_DECLARE tok
+    cmp qword ptr [rip + g_lsp_mode], 0
+    je .Lskip_bind\@
+    mov edi, \tok
+    mov esi, \tok
+    call sema_lsp_bind
+.Lskip_bind\@:
+.endm
+
+.macro SEM_LSP_USE node, sym, def_offset
+    cmp qword ptr [rip + g_lsp_mode], 0
+    je .Lskip_use\@
+    mov edi, dword ptr [\node + NODE_OFF_TOK]
+    mov esi, dword ptr [\sym + \def_offset]
+    call sema_lsp_bind
+.Lskip_use\@:
+.endm
+
+# sema_lsp_bind(edi=use token, esi=declaration token). Keep the binding
+# before variable slots are reused at scope exit or the AST is rewritten.
+# Identifiers have no literal value. The lexer clears this word on every edit.
+# Preserves rax, rbx, r8..r15. A token shared by different instantiations
+# with conflicting resolutions has no reliable reference location.
+sema_lsp_bind:
+    cmp edi, dword ptr [rip + g_tok_count]; jae 2f
+    cmp esi, dword ptr [rip + g_tok_count]; jae 2f
+    mov rcx, qword ptr [rip + g_toks]
+    shl rdi, TOK_SHIFT
+    add rdi, rcx
+    cmp dword ptr [rdi + TOK_OFF_KIND], TOK_IDENT; jne 2f
+    mov edx, esi
+    shl rdx, TOK_SHIFT
+    cmp dword ptr [rcx + rdx + TOK_OFF_KIND], TOK_IDENT; jne 2f
+    inc esi
+    mov edx, dword ptr [rdi + TOK_OFF_BINDING]
+    test edx, edx; jz 1f
+    cmp edx, esi; je 2f
+    mov esi, -1
+1:  mov dword ptr [rdi + TOK_OFF_BINDING], esi
+2:  ret
 
 # find_var(rdi=name_ptr, rsi=name_len) -> rax (var_idx or -1, searches innermost first)
 find_var:
@@ -776,6 +829,7 @@ add_var:
     mov dword ptr [r8 + r9 * 4 + 4], TY_I64
     mov byte ptr [r8 + r9 + VMETA_IMM_OFF + 1], 0
 .Lav_done:
+    SEM_LSP_DECLARE r12d
 
     pop r13
     pop r12
@@ -798,7 +852,7 @@ sema_alloc_temp_var:
     mov dword ptr [r8 + r9 * 4], r12d
     mov byte ptr [r8 + r9 + VMETA_IMM_OFF], 0
     mov edi, r12d
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz 1f
     mov r11, qword ptr [rip + s_cur_fnsym]

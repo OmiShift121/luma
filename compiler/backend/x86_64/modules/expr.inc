@@ -241,11 +241,11 @@ cg_emit_expr:
     # Match variable IDs, since sibling counters can share a register.
     # Check address-taking after the full function has been visited.
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
-    lea rcx, [rip + cg_str_range]
+    mov rcx, qword ptr [rip + cg_str_range]
     mov eax, dword ptr [rcx + rdi * 4]
     dec eax
     cmp eax, edx; jne .Lce_str_cached
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rdi], 0; jne .Lce_str_cached
     cmp byte ptr [rcx + rdx], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_guard], 0; jne .Lce_str_cached
@@ -261,7 +261,7 @@ cg_emit_expr:
     # every declaration. Compute it lazily, preserving the trap arguments.
     cmp r14d, 4; jl .Lce_str_general
     cmp r15d, 4; jl .Lce_str_general
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov r13d, dword ptr [rcx + rdx * 4]
     test r13d, r13d; jns .Lce_str_general
     lea rcx, [rip + .Lreg_hi]
@@ -336,7 +336,7 @@ cg_emit_expr:
     # Non-escaping toLower/toUpper stores its exact first-NUL length in vec.len ([rbp+off+8]).
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_case_buf]
+    mov rcx, qword ptr [rip + cg_case_buf]
     mov edx, dword ptr [rcx + rax * 4]
     test edx, edx; jns 1f
     push rdx
@@ -435,7 +435,7 @@ cg_emit_expr:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_var_type
     mov edi, eax
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz .Lce_ident_scalar
     call cg_sym_loc
@@ -899,6 +899,7 @@ cg_emit_expr:
     jmp 2f
 1:  mov edi, eax; call cg_emit_rep_movsq
 2:  xor edi, edi; call cg_load_var_rax
+    call cg_emit_deferred_return
     call cg_emit_epilogue
     jmp .Lce_to_ok
 
@@ -923,6 +924,9 @@ cg_emit_expr:
     mov edi, ebx; call cg_lea_var_rdi
     pop rdi; call cg_emit_rep_movsq
 .Lce_to_jmp:
+    mov rsi, r15
+    mov edi, DEFER_EXIT_CATCH
+    call cg_emit_deferred
     # Chain unresolved jumps through their rel32 fields until catch is emitted.
     call emit_jmp_op
     mov rax, qword ptr [rip + g_code_len]
@@ -2947,13 +2951,16 @@ X64_VEC_PUSH 1, byte, sil
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     inc ecx
     movzx r8d, byte ptr [rdx + NODE_OFF_TYPE]
-    sub r8d, TY_F32
-    cmp r8d, TY_F64 - TY_F32; ja 20f
-    # An export "C" function takes these in xmm registers, whoever calls it.
+    # A direct call to a scalar C export must use the same XMM register
+    # sequence as a native caller. Integer-only calls keep the fast path.
+    cmp r8d, TY_F32; jb 21f
+    cmp r8d, TY_F64; ja 22f
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C
-    jnz .Lcc_sysv_call
-20: add r8d, TY_F32
-    cmp r8d, TY_SLICE_BASE; jb 21f
+    jz 21f
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_FN_SLICE_PARAMS
+    jz .Lcc_sysv_call
+    jmp .Lcc_ma_mixed
+22: cmp r8d, TY_SLICE_BASE; jb 21f
     cmp r8d, TY_ARRAY_BASE; jae 21f
     inc ecx
 21: movsxd rdx, dword ptr [rdx + NODE_OFF_NEXT]
@@ -3097,9 +3104,9 @@ X64_VEC_PUSH 1, byte, sil
     and eax, -2
     shl eax, 3                              # eax = total_bytes (16B aligned)
 
-    # Keep up to 16 argument offsets on the compiler stack. Evaluating an
-    # argument may recursively emit another extern call with a different layout.
-    sub rsp, 64
+    # Use the aligned call frame size for temporary argument offsets.
+    # A C export called from Luma may have more than 16 parameters.
+    sub rsp, rax
     push r10                                # [rsp+24] = stk_cnt
     push r9                                 # [rsp+16] = flt_cnt
     push r8                                 # [rsp+8]  = int_cnt
@@ -3173,7 +3180,7 @@ X64_VEC_PUSH 1, byte, sil
     pop r14                                 # int_cnt (0..6)
     pop r8                                  # flt_cnt (0..8)
     pop r9                                  # stk_cnt
-    add rsp, 64
+    add rsp, r13
     push r9                                 # [rsp+16] = stk_cnt
     push r8                                 # [rsp+8]  = flt_cnt
     push r13                                # [rsp+0]  = total_bytes
@@ -3256,10 +3263,7 @@ X64_VEC_PUSH 1, byte, sil
     push r8
     mov edi, 0xB8; call emit_u8             # mov eax, flt_cnt (variadic ABI)
     pop rdi; call emit_u32
-    mov edi, 0xE8; call emit_u8
-    mov r14, qword ptr [rip + g_code_len]
-    call emit_zero32
-    call .Lcc_sysv_patch
+    call .Lcc_sysv_emit_call
     cmp r13d, 128; jae 1f
     mov edi, 0xC48348; call emit_u24
     mov edi, r13d; call emit_u8
@@ -3284,10 +3288,14 @@ X64_VEC_PUSH 1, byte, sil
 1:  push r8
     mov edi, 0xB8; call emit_u8
     pop rdi; call emit_u32
-2:  mov edi, 0xE8; call emit_u8
+2:  call .Lcc_sysv_emit_call
+    jmp .Lcc_sysv_restore
+
+.Lcc_sysv_emit_call:
+    mov edi, 0xE8; call emit_u8
     mov r14, qword ptr [rip + g_code_len]
     call emit_zero32
-    call .Lcc_sysv_patch
+    jmp .Lcc_sysv_patch
 
 .Lcc_sysv_restore:
     cmp qword ptr [rip + g_target], TARGET_OBJ
@@ -3756,15 +3764,55 @@ X64_VEC_PUSH 1, byte, sil
     # Caller stack layout (16-byte aligned):
     #   [rsp + 0 .. (n_spill-1)*8]       = stack args (words 6 .. total_words-1)
     #   [rsp + (n_spill + 0..5)*8]       = staged register args rdi, rsi, rdx, rcx, r8, r9
+    lea edx, [ecx - 6]                      # words on the stack
+    mov r8d, ecx                            # words in all
+    xor r9d, r9d
+    jmp .Lcc_ma_frame
+
+# An export "C" function with floating-point parameters next to a slice or a result pointer.
+# The six staged general registers are followed by eight staged xmm registers.
+.Lcc_ma_mixed:
+    mov ecx, dword ptr [rax + FN_OFF_FLAGS]
+    and ecx, FLAG_FN_SRET
+    setnz cl                                # general words
+    movzx ecx, cl
+    xor r9d, r9d                            # floating-point words
+    mov edx, dword ptr [rax + FN_OFF_NODE]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+1:  cmp rdx, -1; je 4f
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    movzx r8d, byte ptr [rdx + NODE_OFF_TYPE]
+    cmp r8d, TY_F32; jb 2f
+    cmp r8d, TY_F64; ja 2f
+    inc r9d
+    jmp 3f
+2:  inc ecx
+    cmp r8d, TY_SLICE_BASE; jb 3f
+    cmp r8d, TY_ARRAY_BASE; jae 3f
+    inc ecx
+3:  movsxd rdx, dword ptr [rdx + NODE_OFF_NEXT]
+    jmp 1b
+4:  xor r8d, r8d
+    mov edx, ecx
+    sub edx, 6
+    cmovs edx, r8d
+    sub r9d, 8
+    cmovs r9d, r8d
+    add edx, r9d
+    lea r8d, [rdx + 6 + 8]
+    mov r9d, 1
+.Lcc_ma_frame:
     sub rsp, 32
     # [rsp+0]=n_spill, [rsp+8]=frame_bytes, [rsp+16]=param_cursor, [rsp+24]=word_idx
-    lea edx, [ecx - 6]
-    mov qword ptr [rsp + 0], rdx            # n_spill = total_words - 6
-    mov r8d, ecx
+    # [rsp+4]=floating-point words on the stack so far
+    # [rsp+12]=1 + floating-point words so far, or 0 if they travel in general registers
+    mov qword ptr [rsp + 0], rdx
     shl r8d, 3
     add r8d, 15
     and r8d, -16
-    mov qword ptr [rsp + 8], r8             # frame_bytes (16B aligned)
+    mov dword ptr [rsp + 8], r8d            # frame_bytes (16B aligned)
+    mov dword ptr [rsp + 12], r9d
     mov edx, dword ptr [rax + FN_OFF_NODE]
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     mov rdx, qword ptr [rdx + NODE_OFF_A]
@@ -3860,7 +3908,23 @@ X64_VEC_PUSH 1, byte, sil
     jmp .Lcc_ma_next
 .Lcc_ma_scalar:
     call cg_expr_r13
-    mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
+    mov eax, dword ptr [rsp + 12]
+    test eax, eax; jz 1f
+    cmp r15b, TY_F32; jb 1f
+    cmp r15b, TY_F64; ja 1f
+    inc dword ptr [rsp + 12]
+    mov edi, dword ptr [rsp + 0]
+    lea edi, [rdi + rax + 5]                # xmm registers 0..7 are staged at n_spill + 6
+    cmp eax, 8; jbe 2f
+    xor eax, eax
+    mov edi, dword ptr [rsp + 24]
+    sub edi, 6
+    cmovs edi, eax
+    add edi, dword ptr [rsp + 4]
+    inc dword ptr [rsp + 4]
+2:  call .Lcc_ma_store_slot
+    jmp .Lcc_ma_next
+1:  mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rsp + 0]; call .Lcc_ma_store_rax
     inc qword ptr [rsp + 24]
 .Lcc_ma_next:
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -3868,11 +3932,14 @@ X64_VEC_PUSH 1, byte, sil
     jmp .Lcc_ma_loop
 
 .Lcc_ma_store_rax:
-    # Helper: rdi = word_idx, rsi = n_spill -> emit `mov [rsp + off], rax`
+    # Helper: rdi = word_idx, rsi = [rsp + 0] of the caller -> emit `mov [rsp + off], rax`
     cmp edi, 6; jae 1f
-    add edi, esi; jmp 2f
+    add edi, esi; jmp .Lcc_ma_store_slot
 1:  sub edi, 6
-2:  shl edi, 3
+    shr rsi, 32
+    add edi, esi
+.Lcc_ma_store_slot:
+    shl edi, 3
     push rdi
     mov edi, 0x24848948; call emit_u32
     pop rdi; jmp emit_u32
@@ -3892,7 +3959,20 @@ X64_VEC_PUSH 1, byte, sil
     lea edi, [r14d + 32]; call emit_u32
     mov edi, 0x248C8B4C; call emit_u32
     lea edi, [r14d + 40]; call emit_u32
-    # Emit call target_fn
+    # Load the staged xmm registers: movq xmmN, [rsp + (n_spill + 6 + N)*8]
+    mov r15d, dword ptr [rsp + 12]
+    sub r15d, 1; jbe 2f
+    mov eax, 8
+    cmp r15d, eax
+    cmova r15d, eax
+    xor r13d, r13d
+1:  mov edi, 0x7E0FF3; call emit_u24
+    lea edi, [r13 * 8 + 0x2484]; call emit_u16
+    lea edi, [r14 + r13 * 8 + 48]; call emit_u32
+    inc r13d
+    cmp r13d, r15d
+    jb 1b
+2:  # Emit call target_fn
     mov edi, 0xE8; call emit_u8
     mov r13, qword ptr [rip + g_code_len]
     call emit_zero32

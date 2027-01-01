@@ -929,9 +929,40 @@ x32_emit_expr:
 
 .Lx32c_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lx32e_unsupported   # elements and fields: not on this target
-    mov edi, dword ptr [r13 + NODE_OFF_SYM]; call x32_lea_var
-    mov edi, 0xD231; call x32_u16; jmp .Lx32e_ret
+    # A field carries an offset, not a variable id. Fold nested offsets
+    # before resolving the base address. Never load the field value.
+    xor r14d, r14d
+.Lx32c_ao_base:
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_FIELD; jne 1f
+    add r14d, dword ptr [r13 + NODE_OFF_EXTRA]
+    mov r13, qword ptr [r13 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    jmp .Lx32c_ao_base
+1:  cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je .Lx32c_ao_index
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lx32e_unsupported
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]; call x32_var_type
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    test eax, VMETA_BYREF; jnz 2f
+    cmp al, TY_SLICE_BASE; jb 1f
+    cmp al, TY_ARRAY_BASE; jb 2f
+1:  call x32_lea_var; jmp .Lx32c_ao_offset
+2:  call x32_load_var; jmp .Lx32c_ao_offset
+.Lx32c_ao_index:
+    # Evaluate the index once. Taking a one-past address is allowed.
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call x32_emit_expr
+    mov edi, dword ptr [r13 + NODE_OFF_SYM]
+    mov esi, dword ptr [r13 + NODE_OFF_AUX]
+    cmp esi, TY_STR; je 1f
+    xor edx, edx; xor ecx, ecx
+    call x32_emit_elem_addr
+    mov edi, 0xC889; call x32_u16                   # mov eax, ecx
+    jmp .Lx32c_ao_offset
+1:  call x32_load_var_ecx
+    mov edi, 0xC801; call x32_u16                   # add eax, ecx
+.Lx32c_ao_offset:
+    test r14d, r14d; jz 1f
+    mov edi, 0x05; call x32_u8
+    mov edi, r14d; call x32_u32
+1:  mov edi, 0xD231; call x32_u16; jmp .Lx32e_ret
 
 .Lx32c_fn_ptr:
     xor edi, edi; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]

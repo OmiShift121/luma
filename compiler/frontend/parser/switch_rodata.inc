@@ -603,16 +603,19 @@ SEC_RELRO
 
 SEC_RODATA
 
-.Lops_or:     .byte TOK_OR, 0
-.Lops_and:    .byte TOK_AND, 0
-.Lops_eq:     .byte TOK_EQ, TOK_NEQ, 0
-.Lops_cmp:    .byte TOK_LT, TOK_LE, TOK_GT, TOK_GE, 0
-.Lops_bitor:  .byte TOK_PIPE, 0
-.Lops_bitxor: .byte TOK_CARET, 0
-.Lops_bitand: .byte TOK_AMP, 0
-.Lops_shift:  .byte TOK_SHL, TOK_SHR, 0
-.Lops_term:   .byte TOK_PLUS, TOK_MINUS, TOK_PLUS_WRAP, TOK_MINUS_WRAP, TOK_PLUS_SAT, TOK_MINUS_SAT, 0
-.Lops_factor: .byte TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_STAR_WRAP, TOK_STAR_SAT, 0
+# Indexed by token kind minus TOK_PLUS. Zero stops binary parsing.
+.Lbinary_precedence:
+    .byte 11, 11, 12, 12, 12     # + - * / %
+    .byte 5, 5, 6, 6, 6, 6       # == != < <= > >=
+    .byte 4, 3                   # && ||
+    .space TOK_AMP - TOK_BANG
+    .byte 9, 7, 8, 0, 10, 10    # & | ^ ~ << >>
+    .space TOK_PLUS_WRAP - TOK_PERCENTEQ
+    .byte 11, 11, 12, 11, 11, 12 # +% -% *% +| -| *|
+    .space TOK_QQ - TOK_SWITCH
+    .byte 2                      # ??
+    .space TOK_PIPE_GT - TOK_TPL_STR
+    .byte 1                      # |>
 
 .Lcompound_tab:
     .byte TOK_PLUSEQ, TOK_PLUS, TOK_MINUSEQ, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH
@@ -635,7 +638,16 @@ SEC_RODATA
 .Lty_void:      .asciz "void"
 .Lty_ptr:       .asciz "ptr"
 
+.Lkw_defer:            .asciz "defer"
+.Lerr_defer:           .asciz "Invalid defer statement"
+.Lerr_defer_control:   .asciz "A cleanup cannot contain return, break, continue, ? or another defer."
+.Lerr_defer_expr:      .asciz "Expected a call or a block after defer."
+.Lerr_defer_help:      .asciz "Use defer cleanup(); or defer { ... } with a body that falls through."
 .Lerr_p_code:           .asciz "E0002"
+.Lerr_default_order:    .asciz "required parameter follows a default parameter"
+.Lerr_default_context:  .asciz "defaults are unavailable on mut parameters, generic functions and C ABI declarations"
+.Lerr_default_literal:  .asciz "parameter default must be a literal"
+.Lerr_default_help:     .asciz "use trailing literal defaults such as (name: str, count: i32 = 1) in a Luma function"
 .Lerr_p_cause:          .asciz "syntax did not match the expected Luma grammar rule"
 .Lerr_p_help:           .asciz "insert or fix the missing punctuation or keyword at the highlighted position"
 .Lerr_exp_ident:        .asciz "expected an identifier"
@@ -667,6 +679,8 @@ SEC_RODATA
 .Lerr_exp_rbrack:       .asciz "expected ']'"
 .Lerr_arr_elem:         .asciz "array and slice elements must be integers, bool or str"
 .Lerr_arr_elem_help:    .asciz "use an element type such as i64, u8, bool or str (nested arrays are not supported yet)"
+.Lerr_arr_generic:      .asciz "a fixed array requires a concrete element type"
+.Lerr_arr_generic_help: .asciz "use a type such as i64[2] or pass a generic slice parameter T[]"
 .Lerr_arr_len:          .asciz "expected an array length between 1 and 65535"
 .Lerr_arr_len_help:     .asciz "write a fixed size, e.g. i64[8] or [0; 8]"
 .Lerr_arr_empty:        .asciz "array literals need at least one element"

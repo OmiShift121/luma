@@ -1,4 +1,4 @@
-"""Draft Luma declarations for selected C11 prototypes on Linux x86-64."""
+"""Draft Luma declarations for C11 prototypes on Linux x86-64 or in portable components."""
 
 import argparse
 import json
@@ -8,6 +8,15 @@ import sys
 from pathlib import Path
 
 TARGET = "x86_64-unknown-linux-gnu"
+PORTABLE = {
+    "x86_64": TARGET,
+    "linux-arm64": "aarch64-unknown-linux-gnu",
+    "riscv64": "riscv64-unknown-linux-gnu",
+    "macos-x86_64": "x86_64-apple-macos11",
+    "macos-arm64": "arm64-apple-macos11",
+    "windows-x86_64": "x86_64-pc-windows-msvc",
+    "windows-arm64": "aarch64-pc-windows-msvc",
+}
 SCALARS = {
     "signed char": "i8", "unsigned char": "u8",
     "short": "i16", "unsigned short": "u16",
@@ -28,7 +37,7 @@ def identifier(name):
     return re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", name) and name not in RESERVED
 
 
-def abi_type(raw, aliases, *, result=False):
+def abi_type(raw, aliases, portable, *, result=False):
     # Clang provides desugared parameter types. Return types can still
     # contain typedefs, including aliases for non-scalar types.
     seen = set()
@@ -49,19 +58,29 @@ def abi_type(raw, aliases, *, result=False):
     if pointer:
         if (name in SCALARS or name in {"void", "char"} or
                 re.fullmatch(r"(struct|union) [a-zA-Z_]\w*", name)):
+            if portable:
+                # linux-kernel-c lowers ptr to lm_i64, which changes the C prototype.
+                raise ValueError("portable pointer parameters and results require a C wrapper "
+                                 "with an integer signature")
             return "ptr"
     elif name in SCALARS:
+        if portable and name in ("float", "double"):
+            raise ValueError("portable components require integer parameters and results")
+        if portable and portable.startswith("windows-") and name in ("long", "unsigned long"):
+            return "i32" if name == "long" else "u32"
         return SCALARS[name]
     elif result and name == "void":
         return "void"
     raise ValueError(f"unsupported C type {raw!r}")
 
 
-def prototype(node, aliases):
+def prototype(node, aliases, portable):
     name = node["name"]
     if not identifier(name):
         raise ValueError("name cannot be used verbatim in Luma")
-    if node.get("mangledName", name) != name:
+    # The component emitter adds the platform's __USER_LABEL_PREFIX__.
+    symbol = "_" + name if portable and portable.startswith("macos-") else name
+    if node.get("mangledName", symbol) != symbol:
         raise ValueError("symbol has a different linker name")
     if node.get("storageClass", "extern") != "extern" or node.get("inline"):
         raise ValueError("static or inline function requires an external wrapper")
@@ -78,12 +97,12 @@ def prototype(node, aliases):
     match = re.fullmatch(r"([^()]+)\(([^()]*)\)", sig)
     if not match or not match[2] or (not args and match[2] != "void"):
         raise ValueError(f"unsupported function type {sig!r}")
-    ret = abi_type(match[1].strip(), aliases, result=True)
+    ret = abi_type(match[1].strip(), aliases, portable, result=True)
     params = []
     names = set()
     for i, arg in enumerate(args):
         typ = arg["type"]
-        mapped = abi_type(typ.get("desugaredQualType", typ["qualType"]), aliases)
+        mapped = abi_type(typ.get("desugaredQualType", typ["qualType"]), aliases, portable)
         label = arg.get("name", "")
         if not identifier(label) or label in names:
             label = f"arg{i}"
@@ -95,9 +114,12 @@ def prototype(node, aliases):
 
 
 def generate(args):
-    cmd = [args.clang, "-target", TARGET, "-x", "c", "-std=c11", "-fno-builtin",
+    target = PORTABLE.get(args.portable, TARGET)
+    cmd = [args.clang, "-target", target, "-x", "c", "-std=c11", "-fno-builtin",
            "-Qunused-arguments", "-Werror=ignored-attributes", "-Werror=unknown-attributes",
            "-fsyntax-only", "-Xclang", "-ast-dump=json"]
+    if args.portable:
+        cmd.append("-ffreestanding")
     for base in args.include:
         cmd.extend(["-I", base])
     for macro in args.define:
@@ -125,7 +147,7 @@ def generate(args):
         try:
             if kind != "FunctionDecl":
                 raise ValueError("global variable requires a C accessor")
-            found.setdefault(name, prototype(node, aliases))
+            found.setdefault(name, prototype(node, aliases, args.portable))
         except ValueError as exc:
             errors.append(f"{args.header}:{loc.get('line', '?')}: {name}: {exc}")
     if errors:
@@ -135,7 +157,8 @@ def generate(args):
         raise ValueError("missing from the requested header: " + ", ".join(missing))
     if not found:
         raise ValueError("no external prototypes found in the requested header")
-    return ("// Linux x86-64 System V. Review pointer ownership and lifetimes before use.\n"
+    abi = f"Portable component for {target}" if args.portable else "Linux x86-64 System V"
+    return (f"// {abi}. Review pointer ownership and lifetimes before use.\n"
             + "\n".join(found.values()) + "\n")
 
 
@@ -146,6 +169,8 @@ def main():
     parser.add_argument("-D", "--define", action="append", default=[])
     parser.add_argument("--only", action="append", default=[], metavar="SYMBOL",
                         help="select one public function, repeat for several")
+    parser.add_argument("--portable", choices=PORTABLE,
+                        help="draft integer declarations for linux-kernel-c")
     parser.add_argument("--clang", default="clang", help="Clang executable")
     parser.add_argument("-o", "--output", type=Path, help="create a new file instead of stdout")
     args = parser.parse_args()

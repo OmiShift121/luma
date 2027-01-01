@@ -1,0 +1,113 @@
+// Every invocation has its own result slot, even across recursion and reassignment.
+function pair(n: i64): i64[2] {
+    return [n, n + 1];
+}
+
+// A lowered literal return still ends the guard and narrows n.
+function optionalPair(n: i64?): i64[2] {
+    if (n == null) { return [0, 0]; }
+    return [n, n + 1];
+}
+
+function reverse(xs: readonly i64[]): i64[2] {
+    let result = [xs[0], xs[0]];
+    result[0] = xs[1];
+    return result;
+}
+
+function forwarded(depth: i64): i64[2] {
+    if (depth == 0) {
+        return pair(41);
+    } else {
+        return forwarded(depth - 1);
+    }
+}
+
+function bytes(n: u8): u8[3] {
+    switch (n) {
+        case 0: return [0; 3];
+        default: return [n, 7, 251];
+    }
+}
+
+function checked(n: i64): Result<i64, str> {
+    if (n < 0) { return err("negative"); }
+    return ok(n);
+}
+
+function attempt(n: i64): i64[2] {
+    try {
+        const value = checked(n)?;
+        return pair(value);
+    } catch (_) {
+        return [-1; 2];
+    }
+}
+
+function values(n: i32): i32[7] { return [n; 7]; }
+function words(): str[2] { return ["hello", "world"]; }
+function flags(): bool[2] { return [true, false]; }
+function floats(): f64[2] { return [1.5, 2.5]; }
+
+// The upper bits of the length must survive generic specialization.
+function large<T>(seed: T): u8[65535] { return [27; 65535]; }
+
+struct Trace { value: i64 }
+
+// Returning an array snapshots its elements before either cleanup mutates it.
+function snapshot(mut trace: Trace, early: bool): i64[2] {
+    let source = [5, 6];
+    defer {
+        source[0] += 10;
+        trace.value = trace.value * 100 + source[0];
+    }
+    {
+        defer {
+            source[0] += 1;
+            trace.value = source[0];
+        }
+        if (early) { return source; }
+    }
+    return [source[1], source[0] + 1];
+}
+
+function main() {
+    let trace = Trace { value: 0 };
+    const early = snapshot(trace, true);
+    assert(early[0] == 5 && early[1] == 6 && trace.value == 616);
+    const late = snapshot(trace, false);
+    assert(late[0] == 6 && late[1] == 7 && trace.value == 616);
+
+    const absent = optionalPair(null);
+    const present = optionalPair(4);
+    assert(absent[1] == 0 && present[1] == 5);
+
+    let first = pair(1);
+    const saved = first;
+    const second = pair(10);
+    first[1] = 99;
+    first = reverse(first);
+    const nested = forwarded(12);
+    assert(first[0] == 99 && first[1] == 1);
+    assert(saved[1] == 2 && second[0] == 10);
+    assert(nested[1] == 42 && nested.len() == 2);
+
+    const success = attempt(12);
+    const failure = attempt(-10);
+    assert(success[1] == 13 && failure[1] == -1);
+
+    let odd: u8[3] = bytes(0);
+    assert(odd[2] == 0);
+    odd = bytes(19);
+    assert(odd[0] == 19 && odd[1] == 7 && odd[2] == 251);
+    const repeated = values(-111);
+    assert(repeated[6] == -111);
+    const names = words();
+    const bits = flags();
+    const numbers = floats();
+    assert(names[1] == "world" && bits[0] && !bits[1]);
+    assert(numbers[0] == 1.5 && numbers[1] == 2.5);
+    const big = large(7);
+    assert(big.len() == 65535 && big[0] == 27 && big[65534] == 27);
+    println("array returns ok");
+}

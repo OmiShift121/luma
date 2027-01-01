@@ -42,8 +42,10 @@ def stops(name, src, error):
 runs("parentheses 50", body("println(" + "(" * 50 + "1" + ")" * 50 + ");"), "1\n")
 for what, text in (
         ("parentheses", "println(" + "(" * 2000000 + "1" + ")" * 2000000 + ");"),
-        ("calls", "println(" + "f(" * 1000000 + "1" + ")" * 1000000 + ");"),
-        ("indexes", "let a = [0, 0]; println(" + "a[" * 1000000 + "0" + "]" * 1000000 + ");"),
+        ("calls", "println(" + "f(" * 2000000 + "1" + ")" * 2000000 + ");"),
+        ("indexes", "let a = [0, 0]; println(" + "a[" * 2000000 + "0" + "]" * 2000000 + ");"),
+        ("ifs", "if (true) {" * 200000 + "}" * 200000),
+        ("loops", "while (true) {" * 200000 + "}" * 200000),
         ("blocks", "{" * 2000000 + "}" * 2000000)):
     stops("nested " + what, "function f(a: i64): i64 { return a; }\n" + body(text), "nested too deeply")
 runs("parentheses 150000", body("println(" + "(" * 150000 + "1" + ")" * 150000 + ");"), "1\n")
@@ -71,6 +73,12 @@ runs("closures 8200", AP + body("let s: i64 = 0; const k = 3;\n" +
 runs("null checks 70", "function f(a: i64?): i64 {\n" + rep(70, lambda i: f"const v{i}: i64? = {i};\n") +
      "if (" + " && ".join(f"v{i} != null" for i in range(70)) + ") { return v69 + 1; } return 0; }\n" +
      body("println(f(1));"), "70\n")
+stops("null check 70 no longer valid", "function f(a: i64?): i64 {\n" + rep(70, lambda i: f"let v{i}: i64? = {i};\n") +
+      "if (" + " && ".join(f"v{i} != null" for i in range(70)) + ") { v69 = null; return v69 + 1; } return 0; }\n" +
+      body("println(f(1));"), "error")
+runs("null check 70 renewed", "function f(a: i64?): i64 {\n" + rep(70, lambda i: f"let v{i}: i64? = {i};\n") +
+     "if (" + " && ".join(f"v{i} != null" for i in range(70)) + ") { v3 = 9; if (v3 != null) { return v3 + v69; } } return 0; }\n" +
+     body("println(f(1));"), "78\n")
 stops("traits 65", rep(65, lambda i: f"trait T{i} {{ function m{i}(self): i64; }}\n") + ONE, "too many traits")
 stops("functions 300000", rep(300000, lambda i: f"function f{i}() {{ }}\n") + ONE, "too large for one build")
 stops("errors in a long line", "function main() { " + "x = 1; " * 50000 + "}\n", "100")

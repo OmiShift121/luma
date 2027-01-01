@@ -82,6 +82,8 @@ g_err_count:    .quad 0
 g_limit_msg:    .quad 0     # a table is full: the next error says so instead of its own title
 .global g_parse_floor
 g_parse_floor:  .quad 0     # the parser stops when the stack pointer gets below this
+.global g_block_floor
+g_block_floor:  .quad 0     # the same where a statement starts
 .global g_target
 g_target:       .quad 0
 .global g_single_core
@@ -224,6 +226,7 @@ arena_reset:
     mov qword ptr [rip + g_root_node], rax
     mov qword ptr [rip + g_fn_count], rax
     mov qword ptr [rip + g_var_count], rax
+    mov qword ptr [rip + g_vmeta_count], rax
     mov qword ptr [rip + g_scope_depth], rax
     mov qword ptr [rip + g_code_len], rax
     mov qword ptr [rip + g_rodata_len], rax
@@ -287,6 +290,25 @@ arena_release_after_codegen:
     shl rsi, PATCH_SHIFT
     call sys_release_mem
 1:  ret
+
+# ty_sret_size(edi=type) -> eax: caller-owned result slot size.
+# Both hosted backends align array slots to 8 bytes. Keep arrays distinct
+# from ordinary aggregates for element initialization and slice conversion.
+.global ty_sret_size
+ty_sret_size:
+    movzx ecx, dil
+    cmp ecx, TY_ARRAY_BASE
+    jb ty_agg_size
+    cmp ecx, TY_ARRAY_BASE + 16
+    jae ty_agg_size
+    and ecx, 15
+    lea rax, [rip + g_ty_size]
+    movzx eax, byte ptr [rax + rcx]
+    shr edi, 16
+    imul eax, edi
+    add eax, 7
+    and eax, -8
+    ret
 
 # ty_agg_size(edi=type or vmeta) -> eax: inline byte size (multiple of 8) for optionals,
 # Results, structs & data-carrying enums; 0 for scalars, unit enums, slices, arrays, and VMETA_BYREF params.

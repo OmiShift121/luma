@@ -75,9 +75,10 @@ luma_entry:
     # Initialize single contiguous arena, default host target, and CPU count
     call arena_init
     test rax, rax
-    js .Lfatal_oom
+    js fatal_arena_oom
 .if HOST_WIN64
     lea rax, [rsp - PARSE_STACK_SMALL]      # Windows checks the stack bounds of a thread
+    mov rcx, rax
 .else
     mov edi, STACK_CAP
     call sys_mmap_anon
@@ -86,11 +87,14 @@ luma_entry:
     add rax, STACK_CAP
     mov rsp, rax
     sub rax, PARSE_STACK
+    lea rcx, [rax + PARSE_STACK - BLOCK_STACK]
     jmp 2f
 1:  lea rax, [rsp - PARSE_STACK_SMALL]
+    mov rcx, rax
 2:
 .endif
     mov qword ptr [rip + g_parse_floor], rax
+    mov qword ptr [rip + g_block_floor], rcx
     call sys_default_target
     mov qword ptr [rip + g_target], rax
     call multicore_detect
@@ -668,8 +672,11 @@ luma_entry:
     test eax, eax
     jnz .Lexit_fail
     # Validate the portable subset for check without writing any output.
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je .Lcheck_component
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     jne 1f
+.Lcheck_component:
     call kernel_c_emit
     test rax, rax
     jnz .Lexit_fail
@@ -1040,7 +1047,8 @@ luma_entry:
     mov edi, 1
     call sys_exit
 
-.Lfatal_oom:
+.global fatal_arena_oom
+fatal_arena_oom:
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_oom]
     call write_cstr
@@ -1477,6 +1485,8 @@ resolve_output:
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lro_set
     lea rax, [rip + .Ldef_out_c]
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je .Lro_set
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     je .Lro_set
     lea rax, [rip + .Ldef_out_o]
@@ -1537,6 +1547,8 @@ prepare_codegen:
     call run_frontend_and_sema
     test eax, eax
     jnz 1f
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je 1f
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     je 1f
     call opt_run
@@ -1987,7 +1999,7 @@ SEC_RODATA
 .Lerr_noval1:   .asciz "error: '"
 .Lerr_noval2:   .asciz "' needs a value after it\n"
 .Lerr_target1:  .asciz "error: unknown target '"
-.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, esp32s3-c, uefi, uefi-arm64, mbr\n"
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 

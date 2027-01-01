@@ -1,0 +1,35 @@
+function twice(x: i64): i64 { return x * 2; }
+function fallback(): i64 {
+    println("fallback");
+    return 3;
+}
+
+function main() {
+    // Equal precedence groups from the left.
+    println(80 - 20 - 3 * 2);
+    println(96 / 8 / 2 % 5);
+    println(64 >> 2 << 2);
+    println(5 +| 7 *% 3 -% 4 *| 2);
+    println(9 -| 2 * 2 +% 2);
+    println(true || false && false);
+    println(5 != 1 + 2 && 3 <= 4);
+
+    // Shifts bind before &, then ^, then |. Equality compares both relations.
+    println(1 << 1 + 2 | 7 ^ 3 & 1);
+    println(7 | 4 ^ 3 & 1);
+    println(((7 | 4) ^ 3) & 1);
+    println(3 < 4 == 9 >= 9 && 8 > 2 || false);
+    println(false != 2.0 <= 3.0);
+    println(true == false == false);
+
+    // The pipe and coalescing operators bind below binary expressions.
+    const absent: i64? = null;
+    const present: i64? = 9;
+    println(absent ?? 2 + 3 * 4 |> twice);
+    println(present ?? fallback() + 1 |> twice);
+    println(present ?? (fallback() + 1 |> twice));
+    println(absent ?? present ?? fallback() |> twice |> twice);
+    println(absent ?? fallback() + 1 |> twice);
+    const a0_Z: i64[2] = [1, 2];
+    println(`v=${~a0_Z[0] + 2}`);
+}

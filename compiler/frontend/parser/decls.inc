@@ -1520,8 +1520,73 @@ parse_fn:
     add rcx, qword ptr [rip + g_nodes]
     mov dword ptr [rcx + NODE_OFF_NEXT], eax
     mov r14, rax
+    cmp qword ptr [rcx + NODE_OFF_A], 0
+    je .Lpfn_pnext
+    call peek_kind
+    cmp eax, TOK_ASSIGN
+    jne .Lpfn_default_order
 .Lpfn_pnext:
     call peek_kind
+    cmp eax, TOK_ASSIGN
+    jne .Lpfn_param_separator
+    test r12d, FLAG_GENERIC | FLAG_EXTERN | FLAG_EXPORT_C
+    jnz .Lpfn_default_context
+    mov rcx, r14
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_MUT
+    jnz .Lpfn_default_context
+    call advance
+    # Only accept a single literal. parse_unary folds a leading minus,
+    # including signed minima. No name resolution or evaluation at runtime.
+    call peek_kind
+    cmp eax, TOK_MINUS
+    jne 1f
+    mov edi, 1
+    call peek_kind_n
+    cmp eax, TOK_INT
+    je 2f
+    cmp eax, TOK_FLOAT
+    jne .Lpfn_default_literal
+    jmp 2f
+1:  cmp eax, TOK_INT
+    je 2f
+    cmp eax, TOK_FLOAT
+    je 2f
+    cmp eax, TOK_STRING
+    je 2f
+    cmp eax, TOK_TRUE
+    je 2f
+    cmp eax, TOK_FALSE
+    je 2f
+    cmp eax, TOK_NULL
+    jne .Lpfn_default_literal
+2:  call parse_unary
+    cmp rax, -1
+    je .Lpfn_err
+    mov rcx, rax
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    # String and bool parsing can consume a postfix expression.
+    mov edx, dword ptr [rcx + NODE_OFF_KIND]
+    cmp edx, NODE_FLOAT
+    je 3f
+    cmp edx, NODE_NULL
+    je 3f
+    sub edx, NODE_INT
+    cmp edx, NODE_BOOL - NODE_INT
+    ja .Lpfn_default_literal
+3:  mov rcx, r14
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    inc rax
+    mov qword ptr [rcx + NODE_OFF_A], rax
+    call peek_kind
+    cmp eax, TOK_RPAREN
+    je .Lpfn_end_params
+    cmp eax, TOK_COMMA
+    jne .Lpfn_default_literal
+.Lpfn_param_separator:
     cmp eax, TOK_COMMA
     jne .Lpfn_end_params
     call advance
@@ -1596,6 +1661,28 @@ parse_fn:
     mov rcx, qword ptr [r11 + 24]; mov qword ptr [r9 + 32], rcx
     jmp .Lpfn_ret
 
+.Lpfn_default_order:
+    mov rdi, r14
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [rdi + NODE_OFF_TOK]
+    lea rdx, [rip + .Lerr_default_order]
+    jmp .Lpfn_default_error
+.Lpfn_default_context:
+    mov rdi, qword ptr [rip + p_pos]
+    lea rdx, [rip + .Lerr_default_context]
+    jmp .Lpfn_default_error
+.Lpfn_default_literal:
+    mov rdi, qword ptr [rip + p_pos]
+    lea rdx, [rip + .Lerr_default_literal]
+.Lpfn_default_error:
+    lea rsi, [rip + .Lerr_p_code]
+    lea rcx, [rip + .Lerr_p_cause]
+    lea r8, [rip + .Lerr_default_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
 .Lpfn_err:
     mov rax, -1
 .Lpfn_ret:

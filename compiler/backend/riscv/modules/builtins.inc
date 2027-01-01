@@ -83,15 +83,58 @@
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lrvc_arg_loop
 .Lrvc_pop_args:
+    cmp r15d, 8
+    ja .Lrvc_stack_args
     mov r13d, r15d
-4:  test r13d, r13d; jz 5f
+4:  test r13d, r13d; jz .Lrvc_call
     dec r13d
     lea edi, [r13d + RV_A0]; call rv_pop
     jmp 4b
-5:  mov r14, qword ptr [rip + g_code_len]
+.Lrvc_stack_args:
+    # The evaluator pushed one 16-byte slot per word, left to right.
+    # Point t0 just above slot zero and fill a0..a7 in source order.
+    mov esi, r15d
+    shl esi, 4
+    mov edi, RV_T0
+    call rv_li
+    RV64_ADD RV_T0, RV_SP, RV_T0
+    xor r13d, r13d
+1:  mov r8d, r13d
+    inc r8d
+    shl r8d, 4
+    neg r8d
+    lea edx, [r13d + RV_A0]
+    mov edi, 0x03; mov esi, 3; mov ecx, RV_T0; call rv_i
+    inc r13d
+    cmp r13d, 8
+    jb 1b
+    # Pack the remaining words into 8-byte slots at the call boundary.
+    # Reserve a separate aligned area so no unread argument is overwritten.
+    lea r13d, [r15d * 8 - 64 + 15]
+    and r13d, -16
+    mov esi, r13d; mov edi, RV_T1; call rv_li
+    RV64_SUB RV_SP, RV_SP, RV_T1
+    RV64_ADDI RV_T1, RV_SP, 0
+    RV64_ADDI RV_T0, RV_T0, -144
+    lea esi, [r15d - 8]; mov edi, RV_T2; call rv_li
+    RV64_LD RV_T3, RV_T0, 0
+    RV64_SD RV_T3, RV_T1, 0
+    RV64_ADDI RV_T0, RV_T0, -16
+    RV64_ADDI RV_T1, RV_T1, 8
+    RV64_ADDI RV_T2, RV_T2, -1
+    RV64_B 1, RV_T2, RV_ZERO, -20
+.Lrvc_call:
+    mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call rv_emit32         # auipc t6, 0
     mov edi, 0x000F80E7; call rv_emit32         # jalr ra, t6, 0
     mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
+    cmp r15d, 8
+    jbe .Lrve_ret
+    mov esi, r15d
+    shl esi, 4
+    add esi, r13d
+    mov edi, RV_T0; call rv_li
+    RV64_ADD RV_SP, RV_SP, RV_T0
     jmp .Lrve_ret
 
 .Lrvc_print:

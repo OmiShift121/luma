@@ -110,9 +110,9 @@ cg_known_cstr_len:
     mov eax, dword ptr [rdi + NODE_OFF_SYM]
 cg_known_binding_len:
     cmp eax, CG_MAX_VARS; jae .Lunknown_len
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne .Lunknown_len
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rdi, qword ptr [rcx + rax * 8]
     test rdi, rdi; jz .Lunknown_len
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_STR

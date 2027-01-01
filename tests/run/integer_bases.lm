@@ -1,0 +1,16 @@
+function main() {
+    const flags: u8 = 0b1010_0001;
+    println(flags);
+    println(0B101 & 0b110);
+    println(0o755);
+    println(-0O1_0);
+    let bytes: u8[0b100] = [0o77; 0B100];
+    println(bytes[0o3]);
+    const mask: u64 = 0b11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111;
+    println(mask == u64.MAX);
+    const octal: u64 = 0o1_777_777_777_777_777_777_777;
+    println(octal == u64.MAX);
+    println(0b0000_1111 + 0o10 + 0X0F);
+    println(`mask ${0O10 | 0b11}`);
+    println(0010);
+}

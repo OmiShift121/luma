@@ -4,25 +4,37 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
+The [0.12.0 release notes](../releases/v0.12.0.md) show how to combine
+trailing defaults, fixed-array returns and deferred cleanup. Compiler
+parity and target-specific native dependencies remain open work.
+
 The [0.11.0 release notes](../releases/v0.11.0.md) cover Linux ARM64
 page sizes, compiler bootstrapping and runtime fixes. The
 [January measurements](../../bench/compare/linux-2027-01-01/verified/)
 track rebuild times separately from the performance of generated code.
+The [assembly compiler follow-up](../../bench/compare/linux-2027-01-01/assembly/runtime/)
+measures operator parsing, string allocation and networking on Linux x86-64.
 
 ### Self-hosted development
 
 On Linux x86-64, an existing Luma compiler can build and test the next
 version without assembling a new compiler. See the [bootstrap guide](../../compiler_selfhost/)
 and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
-The 0.12 development branch builds all 12 compiler images from a
-Luma-built seed. The Linux x86-64 and ARM64 compilers pass all 97
-output fixtures in debug and release. The assembly compiler remains
-the default for releases while work continues on runtime diagnostics,
-long-running programs, native platform testing and editor tooling.
+The bootstrap tools build all 12 compiler images from a Luma-built
+seed. The Linux x86-64 and ARM64 compilers pass all 101
+output fixtures in debug and release, including single-precision rounding
+and four-byte `f32` storage. The Linux tests compare runtime messages
+and exercise worker cleanup after repeated requests. Apple Silicon CI
+rebuilds the ARM64 and Intel macOS images, using Rosetta for Intel.
+
+On Linux x86-64 the formatter runs in Luma. The language server still
+requires the full compiler beside it. The assembly compiler remains the
+release default while command coverage, diagnostics and platform support
+differ. Windows ARM32 execution needs a host that can run ARM32 programs.
 
 ### Language and platform changes
 
-Luma 0.11.0 defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
+Luma 0.12.0 keeps [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both
 compilers. The change leaves existing source and manifest files alone.
@@ -37,6 +49,7 @@ The [desktop chat example](../../examples/chat/live/) uses WebSocket, JSON and S
 
 Luma installs packages by name, exact version, Git tag or branch. The full compiler saves the resolved commit in the manifest and lockfile. [Package installation](../ai/parts/modules.md#git-dependencies) describes the current commands. Public registry publishing and version ranges remain future work.
 
+- The full compiler supports `fnPtr` in portable components. [C and Rust callers](../../tools/bindings/#portable-components) check buffers, field offsets and callbacks on Linux x86-64, ARM64 and RISC-V 64. The macOS and Windows checks cover linking.
 - The [HTTP package](../../std/http/README.md#local-handlers) supports GET, HEAD, POST and OPTIONS requests in version 0.2.0. Install it with `luma install http` and write the routes in a single handler.
 - The x86-64 and ARM64 backends [test functions with more than 256 locals](../../tests/cli/large_frames.py). Later variables have stack slots and participate in cleanup when the function returns.
 - The Linux x86-64 driver can [build and package](../ai/parts/cli.md) standalone projects for 12 Linux, Windows and macOS targets. Six require an explicit entry in `[build] targets`.
@@ -158,7 +171,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (v0.11.0)
+## 2. Status (v0.12.0)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -167,6 +180,9 @@ function main() {
 | | `isize`, `usize` | ✅ v0.2.0 (aliases of `i64` / `u64`) | — |
 | | `T.MIN` / `T.MAX` / `Struct.SIZE` | ✅ v0.2.0 / v0.3.0 | — |
 | | Fixed arrays, slice parameters | ✅ v0.2.0 | — |
+| | Fixed-array returns and deferred cleanup | Full compiler on hosted x86-64 and ARM64 | Other targets and self-hosted builds |
+| | Binary and octal literals | Both compilers | — |
+| | Trailing literal defaults | Direct calls in the full compiler | Self-hosted builds |
 | | Owned `Vec<T>` (scalars, `str`, structs, enums, closures, `T?`, `Result`), `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 / v0.10.0 | — |
 | | Structs (C-ABI + `@packed` + nested + `mut` params + inline/`impl` methods + `self`/`mut self` + custom `toString()`) | ✅ v0.3.0 / v0.4.0 / v0.9.0 | — |
 | | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` + generic closure signatures `(T) => U` like `compose<A, B, C>`) | ✅ v0.9.0 / v0.10.0 | trait bounds |
@@ -227,7 +243,8 @@ flowchart LR
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
     U --> V["v0.11.0 Edition 2027 and Linux services (done)"]
-    V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    V --> W["v0.12.0 Language features and ESP32-S3 components (done)"]
+    W --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -257,6 +274,7 @@ flowchart LR
 | **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
 | **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** | Checked arithmetic, error recovery, container copies, desktop targets, native linking and kernel tests |
 | **[v0.11.0 Edition 2027](../releases/v0.11.0.md)** | Linux ARM64 page sizes, x86-64 C calls, checked self-hosted builds and bounded Healthcheck monitoring |
+| **[v0.12.0 Language features](../releases/v0.12.0.md)** | Literal defaults, deferred cleanup, fixed-array returns, editor references and ESP32-S3 components |
 
 ## 4. Target architectures
 
@@ -278,11 +296,12 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | x86 32-bit Linux (`linux-x86` / `i386`) | 32 | ELF32 (`EM_386=3`) | ✅ done |
 | Windows x86 32-bit (`windows-x86` / `win32`) | 32 | PE32 Console (`.exe`, 32-bit `kernel32.dll` IAT) | ✅ done |
 | ARM 32-bit Linux (`linux-arm32` / `armv7`) | 32 | ELF32 (`EM_ARM=40`, EABI5) | ✅ done |
-| ARM Cortex-M (Thumb-2 / RP2040) | 32 | RP2040 UF2 (`arm-cortex-m` / `pico`) | ✅ done |
+| ARM Cortex-M3 (Thumb-2) | 32 | UF2 (`arm-cortex-m` / `pico`) | QEMU lm3s6965evb only. Pico hardware support remains open. |
 | RISC-V 64 (RV64IMFD Linux) | 64 | ELF64 (`riscv64`) | ✅ done |
 | RISC-V 32 (RV32IM Linux) | 32 | ELF32 (`riscv32`) | ✅ done |
 | PowerPC (PPC32, PPC64 big-endian and `ppc64le`) | 32 / 64 | ELF | medium |
-| Xtensa (ESP32) | 32 | ESP image | medium |
+| Xtensa LX7 (ESP32-S3) | 32 | ESP-IDF component (`esp32s3-c`) | [RAM benchmark](../../bench/esp32s3/) |
+| Xtensa (ESP32) | 32 | Direct ESP image | medium |
 | MIPS (32 / 64) | 32 / 64 | ELF | later |
 | LoongArch64 | 64 | ELF | later |
 | s390x | 64 | ELF | later |

@@ -2,7 +2,7 @@
 
 Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The latest release is [Luma 0.11.0](docs/releases/v0.11.0.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
+See the [Luma 0.12.0 release notes](docs/releases/v0.12.0.md) for the changes in this tree. Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
@@ -10,7 +10,8 @@ The latest release is [Luma 0.11.0](docs/releases/v0.11.0.md). Open boxes includ
 | 0.10.11 (done) | Link a package that defines `close` without overriding the system function. |
 | 0.10.12 (done) | Recover from errors in loops and return borrowed containers by value on x86-64 and ARM64. |
 | 0.11.0 (done) | Build and test Healthcheck with bounded memory in Linux watch mode. |
-| 0.12.0 | Build one project for multiple systems, choose how it links native libraries and extend self-hosted compiler coverage. |
+| 0.12.0 | Use literal defaults, fixed-array returns and deferred cleanup in the full compiler. Build ESP32-S3 components. |
+| Follow-up | Choose native libraries per target in one project and extend self-hosted compiler coverage. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
 | 0.14.0 | Install a desktop chat client and recover a session after losing connectivity. |
 | Kernel work in parallel | Boot Linux with a tested Luma component and boot a separate Luma kernel in QEMU. |
@@ -28,6 +29,29 @@ luma run -- --check sample.conf
 ```
 
 The three tests should pass and the last command should print `valid config, 4 checks`. For a first change, add a test for a heartbeat counter that stays at 7. Check that [progress](examples/healthcheck/src/rules.lm) returns a delta of zero and that a minimum of one reports `insufficient_progress`. Follow the [worked exercise](examples/healthcheck/README.md#exercise-a-stalled-worker), then try the [stalled worker demo](examples/healthcheck/README.md).
+
+## Core language development in 0.12.0 and beyond
+
+- [x] Accept [binary and octal literals](tests/run/integer_bases.lm) in both compilers and check separators, ranges and invalid digits.
+- [x] Type-check [trailing literal defaults](tests/cli/default_arguments.py) at declaration time and expand omitted arguments in direct Luma calls.
+- [x] Return [fixed arrays by value](tests/cli/array_returns.py) and run [deferred cleanup](tests/cli/defer.py) on hosted x86-64 and ARM64. Check early exits, error propagation and returned values.
+- [x] Reject an explicit empty return from a function with a declared result in the full compiler.
+- [x] Pass [RISC-V 64 arguments](tests/cli/riscv_args.py) in registers and on the stack, including a slice split between them.
+- [x] Use Linux [socket helpers with native libraries](tests/net/native_link.py) in hosted x86-64 object builds.
+- [x] Resolve editor references by declaration in the current file and its imports.
+- [ ] Extend self-hosted and cross-target coverage for defaults, cleanup and aggregate returns. Compare diagnostics with the full compiler.
+- [ ] Specify borrowed slice lifetimes before permitting slice returns. Test nested arrays, nested owned vectors, tuple destructuring and recursive types.
+- [ ] Check trait implementations and generic bounds against method signatures, including mismatched return types and missing methods.
+- [ ] Define Unicode scalar literals and escapes, UTF-8 iteration and the distinction between byte and character indexing.
+- [ ] Add workspace references, rename with collision checks, debugger source locations and stepping tests.
+
+## Embedded development
+
+- [x] Generate an ESP-IDF component with `--target esp32s3-c`. Use signed saturating instructions for 8-bit and 16-bit arithmetic and keep the portable fallback testable on a host.
+- [x] Run the [ESP32-S3 benchmark](bench/esp32s3/#results-on-the-esp32-s3) in RAM. With verified outputs, saturated audio processing matched hand-tuned C at 26.001 cycles per sample and used 18.75% fewer cycles than C with explicit limits.
+- [ ] Expand the S3 benchmark to include contiguous buffers, filtering and integer reductions. Report cycles, code size and peak stack use alongside the fastest correct baseline.
+- [ ] Add ESP-IDF bindings for timers, GPIO and serial I/O. Track standalone Xtensa code generation separately from the component target.
+- [ ] Identify the Pico model before testing real hardware. Implement board-specific startup, memory layout and peripherals. Keep the Cortex-M3 QEMU demo separate.
 
 ## Memory and ownership
 
@@ -87,15 +111,20 @@ The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some propose
 - [x] [Boot Linux ARM64 under QEMU](tests/cli/arm64_pages.py) with each page size and verify the running kernel's page size. Run the same debug and release binaries on all three kernels and check output and exit status. Cover [hello](examples/scripts/hello.lm) from both compilers and the [collections](examples/scripts/collections_and_strings.lm) and [filesystem](examples/scripts/fs_os_demo.lm) examples from the assembly compiler. All eight binaries passed on each kernel.
 - [x] [Cross-build Healthcheck](examples/healthcheck/README.md#cross-build-the-command) for seven 64-bit Linux, Windows and macOS targets. Check executable headers separately from runtime tests.
 - [x] Run the [Healthcheck CLI](examples/healthcheck/tests/integration.py) in four build modes on emulated Linux RISC-V 64. Check [watcher memory, reloads](examples/healthcheck/tests/watch.py), [blocked I/O and rollback](examples/healthcheck/tests/service.py).
-- [x] Compare the first error code and rejection in `check` and `build --release` on all 19 [diagnostic and safety fixtures](tests/cli/selfhost_diagnostics.py). Reject script imports, unguarded optional strings, ordered string comparisons and unsupported versions.
+- [x] Compare the first error code, message and source location in `check` and `build --release` on all 19 [diagnostic and safety fixtures](tests/cli/selfhost_diagnostics.py). Reject script imports, unguarded optional strings, ordered string comparisons and unsupported versions.
 - [x] Compare checked arithmetic, shifts, division and indexing in [debug and release](tests/cli/selfhost_runtime.py) on Linux x86-64 and emulated ARM64. Check all 17 [native examples](tests/cli/selfhost_libraries.py) on Linux x86-64.
-- [x] Match all 97 [Linux ARM64 output fixtures](tests/cli/selfhost_arm64_pairs.py) in debug and release. Test both the Linux x86-64 cross-compiler and the ARM64 compiler itself.
+- [x] Match all 101 [Linux ARM64 output fixtures](tests/cli/selfhost_arm64_pairs.py) in debug and release. Test both the Linux x86-64 cross-compiler and the ARM64 compiler itself.
 - [x] Build all 12 host images with a Luma-built seed. [Exercise compact Linux compilers](tests/cli/selfhost_hosts.py) on x86, ARM32 and both RISC-V targets with QEMU.
 - [x] Check the index and length for Linux x86-64 [bounds failures](tests/cli/selfhost_runtime.py), including negative indices and invalid destinations with an observable right-hand side.
-- [ ] Report source positions and function names for runtime errors. Extend bounds details to fused checks and other targets. Match complete diagnostics on invalid inputs and test valid synchronization programs, single-precision floats and long-lived allocations.
-- [ ] Verify Windows ARM32 execution on a compatible host and expand the native compiler rebuild tests to macOS. Keep the assembly compiler as the default while command coverage, diagnostics and language support differ.
+- [x] Compare 235 [runtime diagnostics](tests/cli/selfhost_runtime.py) on Linux x86-64 and ARM64. Check debug source locations, release function names and index details on grouped operations.
+- [x] Exercise [single-precision arithmetic and storage](tests/run/float_struct.lm) and [long-running workers](tests/sync/request_lifetime.py) on both Linux backends. Check cancellation, buffered input, socket cleanup and allocation failures.
+- [x] Rebuild both macOS compiler images from a Luma seed on Apple Silicon, using Rosetta for the Intel image. Check the resulting binaries byte for byte.
+- [x] Support [formatting on Linux x86-64](tests/cli/selfhost_editor.py) in Luma and launch the sibling full compiler for the language server.
+- [ ] Match follow-up diagnostics and suggestions on invalid programs. Extend source metadata to compact compiler hosts and other targets. Test the language server independently of the full compiler and port the editor commands to other hosts.
+- [ ] Run the [Windows ARM32 compiler and its output](tests/cli/selfhost_hosts.py) on a compatible host. Keep the assembly compiler as the release default while command coverage, diagnostics and language support differ.
 - [ ] Bring Healthcheck to Linux and Windows x86 and ARM32 and Linux RISC-V 32. Full 64-bit `i64`/`u64`, `os.nowMs()`, `os.sleepMs()`, [file operations, error propagation](tests/cli/file_results.py) and [text processing](tests/cli/portable_text.lm) work on these targets. Remaining work is verifying parsing, collections and watcher execution on all five targets. [Multi-target builds](docs/ai/parts/cli.md) can now select all 12 platforms. The default set stays at six.
-- [ ] Extend C and Rust interoperability to Linux ARM64, Windows DLLs and macOS dynamic libraries. Test structs, callbacks, calling conventions and ownership. The [optional header tool](tools/bindings/) drafts Linux x86-64 declarations.
+- [x] Test [C and Rust callbacks and borrowed buffers](tools/bindings/#portable-components) with portable Linux x86-64, ARM64 and RISC-V 64 components. Check field offsets and link desktop targets.
+- [ ] Run Windows DLL and macOS dynamic library tests on native hosts. Extend calling convention and ownership tests beyond borrowed buffers.
 - [ ] Test [threads and synchronization](std/sync/README.md) on x86-64 and ARM64 Windows and macOS hosts. Extend support to 32-bit targets. Add portable network polling and test cancellation, bounded queues and backpressure with epoll, kqueue and IOCP. Track the self-hosted compiler separately.
 - [ ] Add debug symbols, source-level stepping, stack traces, package-aware diagnostics and reliable rename and navigation in the language server. Test across files, Unicode text and multiple open editor buffers. [VS Code 0.8.1](https://github.com/luma-lang/luma-vscode/pull/1) adds starter templates, file icons and completions for namespace aliases.
 - [ ] Prioritize language features demonstrated by real programs. Track deferred cleanup, trait bounds, fixed-array returns, nested arrays and character handling in the [language roadmap](docs/architecture/roadmap.md). Evaluate Android, iOS and WebAssembly after measuring current platform coverage.
@@ -125,6 +154,7 @@ Keep language semantics, low-level platform primitives and the build tools in th
 When a source change speeds up a Luma program, apply the same technique to C and Rust and tune each implementation. Retain faster alternatives in every language. For compiler changes, measure the same Luma source before and after the change.
 
 - [x] Fix the x86-64 ChaCha20-Poly1305 crash, accelerate CRC32 and same-size file writes, and reclaim temporary strings in eligible loops. See the [January Linux measurements](bench/compare/linux-2027-01-01/verified/).
+- [x] Match the assembly compiler on [mixed operators](tests/run/operator_precedence.lm). Check both compilers against independently calculated results for 132 expressions in debug and release.
 - [ ] Close the remaining gap between the two compilers’ generated programs. Profile nested loops, prime testing and radix sort on x86-64, then test the same inputs on ARM64. Keep the full output and safety checks in both modes. Repeat the 1,000-write batch on a quiet ext4 filesystem to check whether the self-hosted median stays below 4.50 ms.
 - [ ] Compare checked Luma against GCC and Clang at `-O3` and Rust at `-C opt-level=3`. Also test native CPU tuning, link-time optimization and profile-guided optimization where supported. The [loop](bench/compare/loops/) and [warm file I/O](bench/compare/files/#matched-c-and-rust-builds) studies each cover two seeds and 13 builds. Extend tuned builds and fresh-input repeats to each remaining workload.
 - [x] Port the [adaptive radix sort](bench/compare/sort/) to C and Rust with the same sampling, combined histograms and fallback. Exercise outliers and different sizes alongside the 8-bit and 11-bit variants. The tuned comparisons still show a Luma deficit.

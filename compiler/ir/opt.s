@@ -62,29 +62,64 @@ opt_inl_fn:      .quad 0
 opt_inl_changed: .quad 0
 opt_inl_loop_depth: .quad 0
 
+.p2align 3
+# The sum of per-function variable counts bounds every local ID.
+# Keep the tables on adjacent pages for small inputs. Re-evaluate both
+# limits on every compilation in case a project builds several modules.
+.equ OPT_SMALL_VARS, 256
+.equ OPT_SMALL_FNS, 128
+.equ OPT_VAR_BYTES, 1 + 8
+.equ OPT_FN_BYTES, 8 + 64 + 4 * 8
+opt_small: .space OPT_SMALL_VARS * OPT_VAR_BYTES + OPT_SMALL_FNS * OPT_FN_BYTES
+opt_var_limit: .quad 0
+opt_fn_limit: .quad 0
+opt_large: .quad 0
 SEC_TEXT
 
 opt_ensure_bufs:
-    cmp qword ptr [rip + opt_vconst_flag], 0
-    jne 1f
-    mov rdi, OPT_MAX_VARS + (OPT_MAX_VARS * 8) + (OPT_MAX_FNS * 8) + (OPT_MAX_FNS * 64) + (OPT_MAX_FNS * 8) * 4
+    cmp qword ptr [rip + g_fn_count], OPT_SMALL_FNS
+    ja .Lopt_large
+    cmp qword ptr [rip + g_vmeta_count], OPT_SMALL_VARS
+    ja .Lopt_large
+    lea rax, [rip + opt_small]
+    mov ecx, OPT_SMALL_VARS
+    mov edx, OPT_SMALL_FNS
+    jmp .Lopt_layout
+.Lopt_large:
+    mov rax, qword ptr [rip + opt_large]
+    test rax, rax
+    jnz .Lopt_have
+    mov rdi, OPT_MAX_VARS * OPT_VAR_BYTES + OPT_MAX_FNS * OPT_FN_BYTES
     call sys_mmap_anon
+    test rax, rax
+    jns 9f
+    jmp fatal_arena_oom
+9:
+    mov qword ptr [rip + opt_large], rax
+.Lopt_have:
+    mov ecx, OPT_MAX_VARS
+    mov edx, OPT_MAX_FNS
+.Lopt_layout:
+    mov qword ptr [rip + opt_var_limit], rcx
+    mov qword ptr [rip + opt_fn_limit], rdx
     mov qword ptr [rip + opt_vconst_flag], rax
-    add rax, OPT_MAX_VARS
+    add rax, rcx
     mov qword ptr [rip + opt_vconst_val], rax
-    add rax, OPT_MAX_VARS * 8
+    lea rax, [rax + rcx * 8]
     mov qword ptr [rip + opt_pstate], rax
-    add rax, OPT_MAX_FNS * 8
+    lea rax, [rax + rdx * 8]
     mov qword ptr [rip + opt_pval], rax
-    add rax, OPT_MAX_FNS * 64
+    mov rcx, rdx
+    shl rcx, 6
+    add rax, rcx
     mov qword ptr [rip + g_par_sdc_mid], rax
-    add rax, OPT_MAX_FNS * 8
+    lea rax, [rax + rdx * 8]
     mov qword ptr [rip + g_par_sdc_split], rax
-    add rax, OPT_MAX_FNS * 8
+    lea rax, [rax + rdx * 8]
     mov qword ptr [rip + opt_inl_expr], rax
-    add rax, OPT_MAX_FNS * 8
+    lea rax, [rax + rdx * 8]
     mov qword ptr [rip + opt_inl_eager], rax
-1:  ret
+    ret
 
 # opt_run() -> runs all optimization & analysis passes across g_fns
 .global opt_run
@@ -107,9 +142,9 @@ opt_run:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     movzx esi, word ptr [rax + FN_OFF_NVARS]
-    cmp esi, OPT_MAX_VARS
+    cmp esi, dword ptr [rip + opt_var_limit]
     jbe 1f
-    mov esi, OPT_MAX_VARS
+    mov esi, dword ptr [rip + opt_var_limit]
 1:  test esi, esi
     jz 2f
     mov rdi, qword ptr [rip + opt_vconst_flag]
@@ -171,9 +206,9 @@ opt_run:
 
     # Seed opt_vconst_flag from constant params (var_id == param_idx)
     movzx esi, word ptr [r13 + FN_OFF_NVARS]
-    cmp esi, OPT_MAX_VARS
+    cmp esi, dword ptr [rip + opt_var_limit]
     jbe 1f
-    mov esi, OPT_MAX_VARS
+    mov esi, dword ptr [rip + opt_var_limit]
 1:  test esi, esi
     jz 2f
     mov rdi, qword ptr [rip + opt_vconst_flag]
@@ -380,7 +415,7 @@ opt_fold_prop:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT
     jne .Lofp_ret
     mov ecx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ecx, OPT_MAX_VARS
+    cmp ecx, dword ptr [rip + opt_var_limit]
     jae .Lofp_ret
     mov rdx, qword ptr [rax + NODE_OFF_A]
     mov r8, qword ptr [rip + opt_vconst_flag]
@@ -391,7 +426,7 @@ opt_fold_prop:
 
 .Lofp_ident:
     mov ecx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ecx, OPT_MAX_VARS
+    cmp ecx, dword ptr [rip + opt_var_limit]
     jae .Lofp_ret
     mov r8, qword ptr [rip + opt_vconst_flag]
     cmp byte ptr [r8 + rcx], 1
@@ -812,7 +847,7 @@ opt_collect_call_args:
 .Loca_closure:
     # Closure target is invoked indirectly; prevent interprocedural const-arg specialization
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
-    cmp r13d, OPT_MAX_FNS
+    cmp r13d, dword ptr [rip + opt_fn_limit]
     jae .Loca_ret
     shl r13, 3
     mov r8, qword ptr [rip + opt_pstate]
@@ -832,7 +867,7 @@ opt_collect_call_args:
 
 .Loca_crec:
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
-    cmp r13d, OPT_MAX_FNS
+    cmp r13d, dword ptr [rip + opt_fn_limit]
     jae .Loca_ret           # builtin or out of range
 
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -896,7 +931,7 @@ opt_analyze_fn:
 
     cmp eax, NODE_CALL;      je .Loaf_call
     cmp eax, NODE_RETURN;    je .Loaf_return
-    cmp eax, NODE_BLOCK;     je .Loaf_list_a
+    cmp eax, NODE_BLOCK;     je .Loaf_block
     cmp eax, NODE_LET;       je .Loaf_binding
     cmp eax, NODE_ASSIGN;    je .Loaf_binding
     cmp eax, NODE_EXPR_STMT; je .Loaf_a
@@ -938,6 +973,13 @@ opt_analyze_fn:
     jne .Loaf_a
     inc qword ptr [rip + opt_call_cnt]
     jmp .Loaf_a
+
+.Loaf_block:
+    # The recursive call must complete before this scope's cleanup runs.
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz .Loaf_list_a
+    mov qword ptr [rip + opt_tre_bad], 1
+    jmp .Loaf_list_a
 
 .Loaf_binding:
     # Assignment through a mutable parameter can call free/clone without
@@ -1011,6 +1053,8 @@ opt_analyze_fn:
     add rax, qword ptr [rip + g_nodes]
     mov ecx, dword ptr [rax + NODE_OFF_KIND]
 
+    cmp qword ptr [rip + opt_tre_bad], 0
+    jne .Loaf_ret
     # Case 1: Direct tail call `return self(...)`
     cmp ecx, NODE_CALL
     jne .Loaf_ret_chk_add
@@ -1389,7 +1433,7 @@ opt_check_fn_pure:
     jmp .Lcfp_ret
 
 .Lcfp_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jz .Lcfp_list_a
     mov qword ptr [rip + opt_fn_pure_ok], 0
     jmp .Lcfp_ret
@@ -1767,7 +1811,7 @@ opt_check_par_body:
     jmp .Lcpb_ret
 
 .Lcpb_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcpb_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 .Lcpb_bloop:
@@ -2232,7 +2276,7 @@ opt_check_sdc_node:
     cmp eax, NODE_FOR;          je .Lcsn_abcd
     jmp .Lcsn_ret
 .Lcsn_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcsn_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 1:  cmp rbx, -1; je .Lcsn_ret
@@ -2368,7 +2412,7 @@ opt_check_acc_node:
     je .Lcan_bad
     jmp .Lcan_ret
 .Lcan_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcan_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 1:  cmp rbx, -1; je .Lcan_ret
@@ -2741,7 +2785,7 @@ opt_inline_walk:
     # Check if callee is an eligible single-expression leaf function
     movsxd r13, dword ptr [r12 + NODE_OFF_SYM]
     cmp r13, 0; jl .Liw_ret
-    cmp r13, OPT_MAX_FNS; jae .Liw_ret
+    cmp r13, qword ptr [rip + opt_fn_limit]; jae .Liw_ret
     cmp r13, qword ptr [rip + g_fn_count]; jae .Liw_ret
     cmp r13, qword ptr [rip + opt_cur_fn]; je .Liw_ret
     mov rax, qword ptr [rip + opt_inl_expr]
@@ -2951,9 +2995,9 @@ opt_inline_leaf_calls:
     je .Loil_fn_next
     # Re-run constant folding on functions that received inlined expressions
     movzx esi, word ptr [r13 + FN_OFF_NVARS]
-    cmp esi, OPT_MAX_VARS
+    cmp esi, dword ptr [rip + opt_var_limit]
     jbe 2f
-    mov esi, OPT_MAX_VARS
+    mov esi, dword ptr [rip + opt_var_limit]
 2:  test esi, esi
     jz 3f
     mov rdi, qword ptr [rip + opt_vconst_flag]

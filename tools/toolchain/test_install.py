@@ -18,7 +18,7 @@ class ReleaseChecksums(unittest.TestCase):
             "linux-riscv32", "linux-riscv64", "macos-arm64", "macos-x86_64",
             "windows-arm32", "windows-arm64", "windows-x86", "windows-x86_64",
         }
-        for version in ("0.10.11", "0.10.12", "0.11.0"):
+        for version in ("0.10.11", "0.10.12", "0.11.0", "0.12.0"):
             with self.subTest(version=version):
                 self.assertEqual(set(install.assets(version)), hosts)
 
@@ -26,6 +26,7 @@ class ReleaseChecksums(unittest.TestCase):
         name, _ = install.assets("0.11.0")["macos-x86_64"]
         self.assertEqual(name, "luma-macos-intel")
         self.assertEqual(install.assets("0.10.12")["macos-x86_64"][0], "luma-macos-x86_64")
+        self.assertEqual(install.assets("0.12.0")["macos-x86_64"][0], "luma-macos-x86_64")
 
 
 class InstallerTests(unittest.TestCase):

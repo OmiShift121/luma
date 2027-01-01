@@ -480,7 +480,7 @@ sema_call_gfn:
     mov word ptr [r15 + FN_OFF_MOD], ax
     # Set FLAG_FN_SRET if aggregate return
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz 7f
     or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_FN_HAS_ARR
@@ -492,7 +492,20 @@ sema_call_gfn:
     mov r8d, dword ptr [rax + NODE_OFF_TYPE]
     movzx r9d, r8b
     cmp r9d, TY_SLICE_BASE; jb 81f
-    cmp r9d, TY_ARRAY_BASE; jae 81f
+    cmp r9d, TY_ARRAY_BASE
+    jb .Lscg_slice_param
+    cmp r9d, TY_ARRAY_BASE + 16
+    jae 81f
+    # Type inference may specialize a bare T to an array. It has no
+    # by-value parameter convention, just like an explicit fixed array.
+    push rax
+    push rdx
+    call sema_array_param_error
+    pop rdx
+    pop rax
+    mov r8d, TY_I64
+    jmp 81f
+.Lscg_slice_param:
     or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
 81: cmp edx, 8; jae 82f
     mov byte ptr [r15 + FN_OFF_PTYPES + rdx], r8b
@@ -583,6 +596,7 @@ sema_find_struct_method:
     mov rbx, rax
     shl rbx, FN_SHIFT
     add rbx, qword ptr [rip + g_fns]
+    SEM_LSP_USE r12, rbx, FN_OFF_DEF_TOK
 
     # Safety check: calling `unsafe fn` outside `unsafe { ... }`
     test dword ptr [rbx + FN_OFF_FLAGS], FLAG_UNSAFE
@@ -604,6 +618,63 @@ sema_find_struct_method:
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, dword ptr [rbx + FN_OFF_NPARAMS]
     je .Lse_cu_ptypes
+    ja .Lse_cu_bad_arity
+    # The callee has been resolved, including imports and desugared methods.
+    # Walk the supplied prefix and append private copies of the remaining
+    # literals. Each caller needs independent NEXT links and optional slots.
+    mov eax, dword ptr [rbx + FN_OFF_NODE]
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov r15, qword ptr [rax + NODE_OFF_A]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r14d, r14d                       # previous argument pointer, or 0
+.Lse_cu_skip_supplied:
+    cmp r15, -1
+    je .Lse_cu_bad_arity
+    shl r15, NODE_SHIFT
+    add r15, qword ptr [rip + g_nodes]
+    cmp r13, -1
+    je .Lse_cu_default
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    mov r14, r13
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [r14 + NODE_OFF_NEXT]
+    jmp .Lse_cu_skip_supplied
+.Lse_cu_default:
+    mov r13, qword ptr [r15 + NODE_OFF_A]
+    test r13, r13
+    jz .Lse_cu_bad_arity
+    dec r13
+    shl r13, NODE_SHIFT
+    add r13, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [r13 + NODE_OFF_KIND]
+    mov esi, dword ptr [r13 + NODE_OFF_TOK]
+    call node_alloc
+    mov ecx, dword ptr [r13 + NODE_OFF_FLAGS]
+    mov dword ptr [rdx + NODE_OFF_FLAGS], ecx
+    mov ecx, dword ptr [r13 + NODE_OFF_TYPE]
+    mov dword ptr [rdx + NODE_OFF_TYPE], ecx
+    mov rcx, qword ptr [r13 + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov rcx, qword ptr [r13 + NODE_OFF_B]
+    mov qword ptr [rdx + NODE_OFF_B], rcx
+    test r14, r14
+    jz .Lse_cu_default_head
+    mov dword ptr [r14 + NODE_OFF_NEXT], eax
+    jmp .Lse_cu_default_next
+.Lse_cu_default_head:
+    mov qword ptr [r12 + NODE_OFF_A], rax
+.Lse_cu_default_next:
+    mov r14, rdx
+    inc dword ptr [r12 + NODE_OFF_EXTRA]
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    cmp r15, -1
+    je .Lse_cu_ptypes
+    shl r15, NODE_SHIFT
+    add r15, qword ptr [rip + g_nodes]
+    jmp .Lse_cu_default
+.Lse_cu_bad_arity:
     mov r9d, dword ptr [rbx + FN_OFF_DEF_TOK]
     inc r9
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -2353,6 +2424,11 @@ sema_cap_try_var:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    cmp qword ptr [rip + g_lsp_mode], 0; je .Lctv_bound
+    mov edi, r12d
+    mov esi, dword ptr [rbx + VAR_OFF_DEF_TOK]
+    call sema_lsp_bind
+.Lctv_bound:
     mov r13d, dword ptr [rbx + VAR_OFF_ID]
     mov r14d, dword ptr [rbx + VAR_OFF_TYPE]
     # Deduplicate by outer var_id
@@ -2644,8 +2720,7 @@ sema_lam_save_state:
     push rbx; push r12; push r13
     mov rbx, qword ptr [rip + s_lam_depth]
     inc qword ptr [rip + s_lam_depth]
-    mov r12, rbx
-    shl r12, 7                              # depth * 128
+    imul r12, rbx, LAM_HDR_SIZE
     lea r13, [rip + s_lam_hdr]
     add r13, r12
     mov rax, qword ptr [rip + s_cur_ret_type];  mov qword ptr [r13 + 0], rax
@@ -2663,6 +2738,10 @@ sema_lam_save_state:
     mov rax, qword ptr [rip + g_cur_fn_tok];    mov qword ptr [r13 + 96], rax
     mov rax, qword ptr [rip + s_closure_hint];  mov qword ptr [r13 + 104], rax
     mov rax, qword ptr [rip + s_cur_env_vid];   mov qword ptr [r13 + 112], rax
+    mov rax, qword ptr [rip + s_defer_writes];  mov qword ptr [r13 + 120], rax
+    mov rax, qword ptr [rip + s_narrow_invalid]; mov qword ptr [r13 + 128], rax
+    mov rax, qword ptr [rip + s_loop_reads];    mov qword ptr [r13 + 136], rax
+    mov rax, qword ptr [rip + s_loop_again];    mov qword ptr [r13 + 144], rax
     # Move g_vars[0..g_var_count] to the end of the table
     xor edi, edi
     call sema_var_ht_cut
@@ -2719,8 +2798,7 @@ sema_lam_restore_state:
     push rbx; push r12; push r13
     dec qword ptr [rip + s_lam_depth]
     mov rbx, qword ptr [rip + s_lam_depth]
-    mov r12, rbx
-    shl r12, 7
+    imul r12, rbx, LAM_HDR_SIZE
     lea r13, [rip + s_lam_hdr]
     add r13, r12
     mov rax, qword ptr [r13 + 0];   mov qword ptr [rip + s_cur_ret_type], rax
@@ -2739,6 +2817,10 @@ sema_lam_restore_state:
     mov rax, qword ptr [r13 + 96];  mov qword ptr [rip + g_cur_fn_tok], rax
     mov rax, qword ptr [r13 + 104]; mov qword ptr [rip + s_closure_hint], rax
     mov rax, qword ptr [r13 + 112]; mov qword ptr [rip + s_cur_env_vid], rax
+    mov rax, qword ptr [r13 + 120]; mov qword ptr [rip + s_defer_writes], rax
+    mov rax, qword ptr [r13 + 128]; mov qword ptr [rip + s_narrow_invalid], rax
+    mov rax, qword ptr [r13 + 136]; mov qword ptr [rip + s_loop_reads], rax
+    mov rax, qword ptr [r13 + 144]; mov qword ptr [rip + s_loop_again], rax
     # Restore g_vars
     mov rcx, qword ptr [rip + g_var_count]
     mov rsi, VAR_MAX
@@ -3935,11 +4017,17 @@ sema_comb_wrap_for:
     pop r14; pop r13; pop r12; pop rbx
     ret
 
-# sema_narrow_push(edi=var_id, esi=inner_ty or 0 to invalidate)
+# sema_narrow_push(edi=var_id, esi=inner_ty)
 sema_narrow_push:
     mov rax, qword ptr [rip + s_narrow_cnt]
     cmp rax, NARROW_MAX
     jae .Lsema_full
+    # A new check reuses a slot that may have been invalidated in an inner scope.
+    # Checks from number 63 on share the last bit: while one of them is invalid, all are.
+    cmp rax, NARROW_BITS - 1
+    ja 1f
+    btr qword ptr [rip + s_narrow_invalid], rax
+1:
     lea rcx, [rip + s_narrow_id]
     mov dword ptr [rcx + rax * 4], edi
     lea rcx, [rip + s_narrow_ty]
@@ -3958,6 +4046,12 @@ sema_narrow_lookup:
     dec rcx
     cmp dword ptr [r8 + rcx * 4], edi
     jne 1b
+    mov r8d, NARROW_BITS - 1
+    cmp ecx, r8d
+    cmovb r8d, ecx
+    bt qword ptr [rip + s_narrow_invalid], r8
+    jc 2f
+    bts qword ptr [rip + s_loop_reads], r8
     mov eax, dword ptr [r9 + rcx * 4]
     ret
 2:  xor eax, eax
@@ -4072,7 +4166,17 @@ sema_block_exits:
 1:  mov rdx, rcx
     shl rdx, NODE_SHIFT
     add rdx, qword ptr [rip + g_nodes]
-    movsxd r8, dword ptr [rdx + NODE_OFF_NEXT]
+    # A defer guard ends the source list. Its cleanup cannot exit.
+    # Also descend into a final block, including a lowered array literal return.
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BLOCK
+    jne 4f
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz 5f
+    cmp dword ptr [rdx + NODE_OFF_NEXT], -1
+    jne 4f
+5:  mov rdi, rcx
+    jmp sema_block_exits
+4:  movsxd r8, dword ptr [rdx + NODE_OFF_NEXT]
     cmp r8, -1
     je 2f
     mov rcx, r8
@@ -4080,7 +4184,12 @@ sema_block_exits:
 2:  mov r8d, dword ptr [rdx + NODE_OFF_KIND]
     cmp r8d, NODE_RETURN;   je 3f
     cmp r8d, NODE_BREAK;    je 3f
-    cmp r8d, NODE_CONTINUE; je 3f
+    cmp r8d, NODE_CONTINUE; jne 6f
+    # A continue arm bypasses its branch join but reaches the next iteration.
+    mov rax, qword ptr [rip + s_narrow_invalid]
+    or qword ptr [rip + s_loop_again], rax
+    jmp 3f
+6:
     cmp r8d, NODE_EXPR_STMT; jne 9f
     mov rcx, qword ptr [rdx + NODE_OFF_A]
     cmp rcx, -1; je 9f

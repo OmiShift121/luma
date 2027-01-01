@@ -3692,6 +3692,8 @@ a64_inl_scan_node:
     jmp .Laisn_ret_eax
 
 .Laisn_block:
+    test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Laisn_no
     mov rdi, qword ptr [r13 + NODE_OFF_A]; mov rsi, r12
     call a64_inl_scan_list
     jmp .Laisn_ret_eax
@@ -4486,6 +4488,9 @@ a64_nrvo_scan:
     mov dword ptr [r12 + 12], 1             # candidate was reassigned!
     jmp .Lanrs_done
 .Lanrs_blk:
+    # Cleanup may mutate the local after the result has been copied.
+    test dword ptr [rbx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Lanrs_bad
     mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r12; call a64_nrvo_scan_list
     jmp .Lanrs_done
 .Lanrs_if:
@@ -4528,7 +4533,12 @@ a64_detect_nrvo:
     movzx edx, al
     cmp edx, TY_SB; jb 1f
     cmp edx, TY_SLICE_BASE; jb .Ladn_no     # skip Vec/SB/Map
-1:  mov dword ptr [rsp + 0], -1             # cand_var
+1:  cmp edx, TY_ARRAY_BASE
+    jb .Ladn_candidate
+    cmp edx, TY_ARRAY_BASE + 16
+    jb .Ladn_no                             # array operations require a local slot
+.Ladn_candidate:
+    mov dword ptr [rsp + 0], -1             # cand_var
     mov dword ptr [rsp + 4], 0              # ret_cnt
     mov dword ptr [rsp + 8], -1             # check_asg_var
     mov dword ptr [rsp + 12], 0             # has_asg

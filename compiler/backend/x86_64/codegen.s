@@ -141,10 +141,9 @@ cg_rax_copy_hw:      .quad 0        # hw reg, or frame offset if negative, that 
 cg_unused_call:      .quad 0        # node of the call whose result the current statement ignores
 cg_rel_le_a:         .quad 0        # var_id a where a <= b holds, or -1
 cg_rel_le_b:         .quad 0        # var_id b
-cg_bindings_used:    .quad 0        # scratch tables start zeroed in BSS
-cg_alloc_used:       .quad 0
 cg_tracked_vars:     .quad 0        # min(current function's variable count, CG_MAX_VARS)
 cg_range_depth:      .quad 0
+cg_has_addr:         .quad 0        # at least one tracked variable has its address taken
 cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
 cg_bchk_n:           .quad 0
 cg_tail_void_stmt:   .quad 0
@@ -163,23 +162,28 @@ cg_sdc_stop_stmt:    .quad 0
 cg_list_stmt:        .quad 0        # current statement in a sequential block
 cg_list_after:       .quad 0        # immediate successor of an if arm, or -1
 
-# Keep the large per-variable arrays together after the counters.
-cg_read_buf:         .space CG_MAX_VARS * 4  # binding -> result ID + 1, then result ID -> negative Vec offset
-cg_wrap_buf:         .space CG_MAX_VARS * 4  # non-escaping read-wrapper binding -> 1, then negative (Vec+Result) offset
-cg_case_buf:         .space CG_MAX_VARS * 4  # non-escaping toLower/toUpper binding -> 1, then negative Vec<u8> offset
-cg_local_len:        .space CG_MAX_VARS * 4  # loop-invariant str binding -> private length cache offset
-cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
-cg_var_call_live:    .space CG_MAX_VARS
-cg_var_read:         .space CG_MAX_VARS
-cg_var_addr:         .space CG_MAX_VARS
-cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
-cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
-cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
-cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s.len()/w bound
-cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
-cg_var_is_param:     .space CG_MAX_VARS
-cg_var_weight:       .space CG_MAX_VARS * 4
-cg_var_order:        .space CG_MAX_VARS * 2
+# Per-function columns share one zeroed block. A short function touches
+# only the first page, while the allocator can still track CG_MAX_VARS.
+cg_var_init:         .quad 0  # immutable initializer, or null
+cg_read_buf:         .quad 0  # binding -> result ID + 1, then result ID -> negative Vec offset
+cg_wrap_buf:         .quad 0  # non-escaping read-wrapper binding -> 1, then negative (Vec+Result) offset
+cg_case_buf:         .quad 0  # non-escaping toLower/toUpper binding -> 1, then negative Vec<u8> offset
+cg_local_len:        .quad 0  # loop-invariant str binding -> private length cache offset
+cg_str_range:        .quad 0  # counter id -> immutable string id + 1
+cg_str_stride:       .quad 0  # positive divisor in an exclusive s.len()/w bound
+cg_var_weight:       .quad 0
+cg_var_order:        .quad 0
+cg_var_is_param:     .quad 0
+cg_var_call_live:    .quad 0
+cg_var_read:         .quad 0
+cg_var_addr:         .quad 0
+cg_range_level:      .quad 0  # lexical nesting of immutable range counters
+
+cg_range_reg:        .space 256     # register id + 1 per byte-sized nesting depth
+# Match CG_COLUMN in cg_prepare_vars. One qword, seven dwords,
+# one word and five byte flags per tracked variable.
+cg_var_scratch:      .space CG_MAX_VARS * (8 + 7*4 + 2 + 5)
+cg_lstr_local:       .space CG_MAX_VARS # shared with the ARM64 string pass
 cg_bchk_base:        .space CG_MAX_VARS * 4
 cg_bchk_log:         .space 256 * 8
 

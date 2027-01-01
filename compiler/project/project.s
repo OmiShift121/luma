@@ -663,6 +663,8 @@ project_prepare_outpath:
     jnz .Lppo_exe
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lppo_uf2
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je .Lppo_c
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     je .Lppo_c
     cmp qword ptr [rip + g_target], TARGET_KERNEL

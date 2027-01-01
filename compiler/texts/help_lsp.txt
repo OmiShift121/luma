@@ -6,6 +6,7 @@ Capabilities:
     - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)
     - Type signature & doc hover (textDocument/hover)
     - Go-to-definition across files (textDocument/definition)
+    - Find references in a file and its imports (textDocument/references)
     - Document outline symbols (textDocument/documentSymbol)
     - Code completion including '.' members (textDocument/completion)
     - In-memory formatting via luma fmt (textDocument/formatting)

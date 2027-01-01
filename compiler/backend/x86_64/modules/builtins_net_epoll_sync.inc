@@ -307,9 +307,9 @@ cg_tcp_send_flags:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lts_emit
     mov edx, dword ptr [rcx + NODE_OFF_SYM]
     cmp edx, CG_MAX_VARS; jae .Lts_emit
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rdx], 0; jne .Lts_emit
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rcx, qword ptr [rcx + rdx * 8]
     test rcx, rcx; jz .Lts_emit
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_CALL; jne .Lts_emit

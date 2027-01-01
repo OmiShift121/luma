@@ -25,6 +25,7 @@ peek_kind_n:
 # advance() -> eax (previous token index)
 advance:
     mov rax, qword ptr [rip + p_pos]
+.Ladv_current:
     mov rcx, rax
     inc rcx
     cmp rcx, qword ptr [rip + g_tok_count]
@@ -35,17 +36,16 @@ advance:
 
 # expect(edi=kind, rsi=expected_msg_cstr) -> eax (tok_idx or -1)
 expect:
-    push rbx
-    push r12
-    mov ebx, edi
-    mov r12, rsi
-    call peek_kind
-    cmp eax, ebx
-    je .Lexp_ok
+    mov rax, qword ptr [rip + p_pos]
+    mov rcx, rax
+    shl rcx, TOK_SHIFT
+    add rcx, qword ptr [rip + g_toks]
+    cmp dword ptr [rcx + TOK_OFF_KIND], edi
+    je .Ladv_current
     # Emit rich E0002 diagnostic
-    mov rdi, qword ptr [rip + p_pos]
+    mov rdi, rax
+    mov rdx, rsi
     lea rsi, [rip + .Lerr_p_code]
-    mov rdx, r12
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
     xor r9d, r9d            # def_tok = 0
@@ -53,12 +53,6 @@ expect:
     call diag_report_tok
     add rsp, 8
     mov eax, -1
-    jmp .Lexp_ret
-.Lexp_ok:
-    call advance
-.Lexp_ret:
-    pop r12
-    pop rbx
     ret
 
 # type_from_slice(rdi=ptr, rsi=len) -> eax (type id, or -1 if not a type name)
@@ -455,6 +449,16 @@ pt_check_vec_elem:
 
 # `T[N]` (after consuming `T` and `[`)
 .Lpt_arr_len:
+    # A fixed array uses all 16 high bits for its length. A type parameter
+    # would overwrite the length before generic substitution.
+    test ebx, TY_TPARAM_FLAG
+    jz .Lpt_arr_count
+    mov rdi, qword ptr [rip + p_pos]
+    sub rdi, 2
+    lea rdx, [rip + .Lerr_arr_generic]
+    lea r8, [rip + .Lerr_arr_generic_help]
+    call .Lpce_report
+.Lpt_arr_count:
     call peek_kind
     cmp eax, TOK_INT
     jne .Lpt_len_err
@@ -504,10 +508,11 @@ pt_check_elem:
 .Lpce_bad:
     mov rdi, qword ptr [rip + p_pos]
     dec rdi
-    lea rsi, [rip + .Lerr_p_code]
     lea rdx, [rip + .Lerr_arr_elem]
-    lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_arr_elem_help]
+.Lpce_report:
+    lea rsi, [rip + .Lerr_p_code]
+    lea rcx, [rip + .Lerr_p_cause]
     xor r9d, r9d
     push 0
     call diag_report_tok

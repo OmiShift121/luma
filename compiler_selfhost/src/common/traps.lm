@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import {
+    ST_CODE_LEN, ST_PATCH_CNT, ST_USED_HELPERS, ST_TARGET, TGT_LINUX_A64,
+    ST_TOK_POS, IR_BASE, IR_MAX, TOK_BASE, PAT_BASE, PAT_INDEX, PAT_HELPER, PAT_RO,
+    HLP_OVERFLOW, HLP_INDEX_DETAIL, HLP_PANIC, emit8, emit32, addPatch, addRodataStr
+} from "./defs.lm";
+
+// A fused check can belong to a later operation in the same IR sequence.
+export function trapSite(ir: i64[], p: i64) {
+    ir[ST_TOK_POS()] = (p - IR_BASE(ir)) / 3;
+}
+
+export function hasTraps(ir: i64[]): bool {
+    return ((ir[ST_USED_HELPERS()] >> HLP_OVERFLOW()) & 63) != 0;
+}
+
+// Materialize arguments only on the failing branch. Negative operands
+// encode small nonnegative constants as -1 - value.
+function errorArg(ir: i64[], mem: u8[], dst: i64, src: i64) {
+    if (dst == src) { return; }
+    if (src < 0) {
+        emit8(ir, mem, 0xB8 + dst); emit32(ir, mem, -1 - src);
+    } else {
+        emit8(ir, mem, 0x48 | ((src >> 3) << 2)); emit8(ir, mem, 0x89);
+        emit8(ir, mem, 0xC0 | ((src & 7) << 3) | dst);
+    }
+}
+
+// On ARM64 the index and length come from the virtual stack. x29/x30
+// are never allocated to those operands and need no restoration on exit.
+function armArg(ir: i64[], mem: u8[], dst: i64, src: i64) {
+    if (src < 0) { emit32(ir, mem, 0xD2800000 | ((-1 - src) << 5) | dst); }
+    else { emit32(ir, mem, 0xAA0003E0 | (src << 16) | dst); }
+}
+
+// Emit argument setup on the cold path. In release, all matching checks
+// in a function may share a stub. A cache collision costs one extra stub.
+export function emitTrapStubs(ir: i64[], mem: u8[], handler: i64) {
+    let lastIndex: i64[128] = [0; 128];
+    let lastLength: i64[128] = [0; 128];
+    let lastKind: i64[128] = [0; 128];
+    let lastSuffix: i64[128] = [0; 128];
+    let offsets: i64[128] = [0; 128];
+    const arm = ir[ST_TARGET()] == TGT_LINUX_A64();
+    const count = ir[ST_PATCH_CNT()];
+    let fallback = -1;
+    for (let i = 0; i < count; i += 1) {
+        const p = PAT_BASE(ir) + 4 * i;
+        let kind = ir[p + 2];
+        let index = 1;
+        let length = 2;
+        if (ir[p + 1] == PAT_HELPER() && kind == HLP_PANIC()) {
+            // The caller already passed a dynamic message in the suffix
+            // register. A panic does not have a source location.
+            ir[p + 1] = PAT_INDEX();
+            ir[p + 2] = handler;
+            continue;
+        }
+        if (ir[p + 1] == PAT_INDEX()) {
+            index = ir[p + 2];
+            length = ir[p + 3];
+            kind = HLP_INDEX_DETAIL();
+        } else if (ir[p + 1] != PAT_HELPER() || kind < HLP_OVERFLOW() || kind > HLP_INDEX_DETAIL()) {
+            continue;
+        }
+        let suffix = ir[TOK_BASE() + IR_MAX(ir) + i];
+        if (suffix < 0) {
+            if (fallback < 0) { fallback = addRodataStr(ir, mem, "\n"); }
+            suffix = fallback;
+        }
+        const key = ((index << 3) ^ length ^ kind ^ suffix) & 127;
+        if (offsets[key] == 0 || lastIndex[key] != index || lastLength[key] != length ||
+            lastKind[key] != kind || lastSuffix[key] != suffix) {
+            offsets[key] = ir[ST_CODE_LEN()];
+            lastIndex[key] = index;
+            lastLength[key] = length;
+            lastKind[key] = kind;
+            lastSuffix[key] = suffix;
+            if (arm) {
+                if (kind == HLP_INDEX_DETAIL()) {
+                    armArg(ir, mem, 30, index);
+                    armArg(ir, mem, 29, length);
+                }
+                addPatch(ir, ir[ST_CODE_LEN()], PAT_RO(), suffix, 1);
+                emit32(ir, mem, 0x90000010); // adrp x16, suffix
+                emit32(ir, mem, 0x91000210); // add x16, x16, #off
+                emit32(ir, mem, 0xD2800011 | ((kind - HLP_OVERFLOW()) << 5));
+                emit32(ir, mem, 0x14000000 | (((handler - ir[ST_CODE_LEN()]) >> 2) & 0x3FFFFFF));
+            } else {
+                if (kind == HLP_INDEX_DETAIL()) {
+                    errorArg(ir, mem, 1, index);
+                    errorArg(ir, mem, 2, length);
+                }
+                emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x0D); // lea r9, [rip+suffix]
+                addPatch(ir, ir[ST_CODE_LEN()], PAT_RO(), suffix, 0);
+                emit32(ir, mem, 0);
+                emit8(ir, mem, 0xB0); emit8(ir, mem, kind - HLP_OVERFLOW());
+                emit8(ir, mem, 0xE9);
+                emit32(ir, mem, handler - ir[ST_CODE_LEN()] - 4);
+            }
+        }
+        ir[p + 1] = PAT_INDEX();
+        ir[p + 2] = offsets[key];
+    }
+}

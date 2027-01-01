@@ -16,6 +16,10 @@ kc_expr_prelude:
     lea rdi, [rip + .Lunchecked]
 1:  sub rsp, 8
     call kc_puts
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    jne 2f
+    KCX_TEXT .Ls3_prelude
+2:
     add rsp, 8
     mov edi, TEXT_KERNEL_HELPERS
     jmp kc_text
@@ -181,6 +185,17 @@ kc_value:
     cmp ebx, TOK_PERCENT; je .Ldivmod
     cmp ebx, TOK_PLUS; jb .Lbad
     cmp ebx, TOK_STAR_SAT; ja .Lbad
+    cmp ebx, TOK_PLUS_SAT; jb .Lgeneral_op
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    jne .Lgeneral_op
+    cmp r15d, TY_I8; je .Ls3_narrow
+    cmp r15d, TY_I16; jne .Lgeneral_op
+.Ls3_narrow:
+    lea rax, [rip + .Ls3_operators]
+    mov rdi, qword ptr [rax + rbx * 8 - TOK_PLUS_SAT * 8]
+    call kc_puts
+    jmp .Loperands
+.Lgeneral_op:
     lea rax, [rip + .Loperators]
     mov rdi, qword ptr [rax + rbx * 8 - TOK_PLUS * 8]
     test rdi, rdi; jz .Lbad
@@ -243,6 +258,7 @@ kc_value:
     cmp ebx, BUILTIN_ASSERT; je .Lassert
     cmp ebx, BUILTIN_PANIC; je .Lpanic
     cmp ebx, BUILTIN_ADDR_OF; je .Laddress
+    cmp ebx, BUILTIN_FN_PTR; je .Lfn_ptr
     cmp ebx, BUILTIN_MEM_READ; jb .Lbad
     cmp ebx, BUILTIN_MEM_WRITE32; ja .Lbad
     lea rax, [rip + .Lmemops]
@@ -259,6 +275,15 @@ kc_value:
     mov rdi, r15
     call kc_value
     jmp .Lclose_expr
+
+.Lfn_ptr:
+    # Sema resolves a defined function into AUX and removes the argument.
+    # Cast through the target pointer width just as for addrOf.
+    KCX_TEXT .Laddr
+    mov edi, dword ptr [r13 + NODE_OFF_AUX]
+    call kc_func
+    KCX_TEXT .Lclose2
+    jmp .Ldone
 
 .Laddress:
     KCX_TEXT .Laddr
@@ -382,6 +407,8 @@ SEC_RELRO
     .quad .Lamp, .Lpipe, .Lxor, 0, .Lshl, .Lshr
     .zero (TOK_PLUS_WRAP - TOK_SHR - 1) * 8
     .quad .Laddw, .Lsubw, .Lmulw, .Ladds, .Lsubs, .Lmuls
+.Ls3_operators:
+    .quad .Ls3_add, .Ls3_sub, .Ls3_mul
 .Lmemops:
     .quad .Lr64, .Lw64, .Lr8, .Lr16, .Lr32, .Lw8, .Lw16, .Lw32
 
@@ -450,3 +477,20 @@ SEC_RODATA
 
 .Lchecked:   .asciz "#define lm_tmp_checks 1\n"
 .Lunchecked: .asciz "#define lm_tmp_checks 0\n"
+# Every signed 8/16-bit sum, difference and product fits in i32. Evaluate
+# operands in order and saturate once with the S3's CLAMPS instruction.
+# Keep the portable implementation available for host-side component tests.
+.Ls3_add: .asciz "lm_tmp_s3_sat(add, +, "
+.Ls3_sub: .asciz "lm_tmp_s3_sat(sub, -, "
+.Ls3_mul: .asciz "lm_tmp_s3_sat(mul, *, "
+.Ls3_prelude:
+    .ascii "#if defined(__XTENSA__)\n"
+    .ascii "#define lm_tmp_s3_sat(NAME,OP,T,N,A,B) ({ lm_tmp_vals(T,N,A,B); "
+    .ascii "lm_i32 lm_tmp_x##N = (lm_i32)lm_tmp_a##N OP (lm_i32)lm_tmp_b##N; "
+    .ascii "__asm__(\"clamps %0, %1, %2\" : \"=a\"(lm_tmp_x##N) : \"a\"(lm_tmp_x##N), \"i\"(8 * sizeof(T) - 1)); "
+    # GCC sees opaque assembly. Describe the instruction's exact output
+    # range to avoid redundant sign extension between saturated operations.
+    .ascii "if (lm_tmp_x##N < lm_tmp_min(T) || lm_tmp_x##N > lm_tmp_max(T)) __builtin_unreachable(); "
+    .ascii "(T)lm_tmp_x##N; })\n"
+    .ascii "#else\n#define lm_tmp_s3_sat(NAME,OP,T,N,A,B) lm_tmp_sat(NAME,T,N,A,B)\n"
+    .asciz "#endif\n"

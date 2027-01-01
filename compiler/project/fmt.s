@@ -19,7 +19,7 @@ fmt_emit_byte:
 luma_format_source:
     push rbp
     mov rbp, rsp
-    sub rsp, 128
+    sub rsp, 352                            # includes 32 interpolation brace counts
     push rbx
     push r12
     push r13
@@ -43,7 +43,11 @@ luma_format_source:
     cmp rbx, qword ptr [rbp - 16]
     jae .Lfmt_eof
 
-    # Find end of line [rbx .. r12) (stopping before '\n' or '\r')
+    call .Lfmt_find_end
+    jmp .Lfmt_tr_done
+
+# Find trimmed end r12 and next_pos, starting at rbx (also after a literal).
+.Lfmt_find_end:
     mov r8, qword ptr [rbp - 8]
     mov r9, qword ptr [rbp - 16]
     mov r12, rbx
@@ -70,14 +74,16 @@ luma_format_source:
 
 .Lfmt_trim_right:
     cmp r12, rbx
-    jbe .Lfmt_tr_done
+    jbe .Lfmt_end_ret
     movzx eax, byte ptr [r8 + r12 - 1]
     cmp eax, 32                             # ' '
     je 1f
     cmp eax, 9                              # '\t'
-    jne .Lfmt_tr_done
+    jne .Lfmt_end_ret
 1:  dec r12
     jmp .Lfmt_trim_right
+.Lfmt_end_ret:
+    ret
 .Lfmt_tr_done:
 
     # Keep continuation indentation. The body scanner copies through */ and
@@ -146,10 +152,7 @@ luma_format_source:
     mov qword ptr [rbp - 72], 0             # line_rbraces
     mov qword ptr [rbp - 80], 0             # last_out (char)
     mov qword ptr [rbp - 88], 0             # pending_space (0/1)
-    xor r10d, r10d                          # in_str (0=code, 34=double-quote, 96=template)
     xor r11d, r11d                          # in_line_comment (0/1)
-    mov qword ptr [rbp - 96], 0             # tpl_brace_depth (nested ${...} inside `)
-    mov qword ptr [rbp - 104], 0            # tpl_inner_str (0/34/96 while tpl_brace_depth > 0)
 
 .Lfmt_char_loop:
     cmp rbx, r12
@@ -184,59 +187,6 @@ luma_format_source:
 10: inc rbx
     jmp .Lfmt_char_loop
 2:
-    # Inside string literal or template string: verbatim with escapes + nested ${...}
-    test r10d, r10d
-    jz .Lfmt_code_char
-    call fmt_emit_byte
-    cmp eax, 92                             # '\\'
-    jne 20f
-    lea rcx, [rbx + 1]
-    cmp rcx, r12
-    jae 20f
-    movzx eax, byte ptr [r8 + rcx]
-    call fmt_emit_byte
-    add rbx, 2
-    jmp .Lfmt_char_loop
-20: cmp r10d, 34
-    jne 22f
-    cmp eax, 34
-    jne 21f
-    mov qword ptr [rbp - 80], 34
-    xor r10d, r10d
-    jmp 21f
-22: # Template string (r10d == 96): track nested ${...} braces and inner quotes
-    mov rcx, qword ptr [rbp - 96]
-    test rcx, rcx
-    jnz 24f
-    cmp eax, 96                             # closing outer '`'
-    jne 23f
-    mov qword ptr [rbp - 80], 96
-    xor r10d, r10d
-    jmp 21f
-23: cmp eax, 36                             # '$' -> check '${'
-    jne 21f
-    lea rcx, [rbx + 1]
-    cmp rcx, r12
-    jae 21f
-    cmp byte ptr [r8 + rcx], 123            # '{'
-    jne 21f
-    mov eax, 123
-    call fmt_emit_byte
-    inc qword ptr [rbp - 96]
-    add rbx, 2
-    jmp .Lfmt_char_loop
-24: # Inside ${...} (copied verbatim): track { and } so nested `...` doesn't close outer `
-    cmp eax, 123                            # '{'
-    jne 25f
-    inc qword ptr [rbp - 96]
-    jmp 21f
-25: cmp eax, 125                            # '}'
-    jne 21f
-    dec qword ptr [rbp - 96]
-21: inc rbx
-    jmp .Lfmt_char_loop
-
-.Lfmt_code_char:
     # Whitespace -> pending_space = 1
     cmp eax, 32
     je .Lfmt_ws
@@ -247,7 +197,7 @@ luma_format_source:
     cmp eax, 34
     je .Lfmt_str_start
     cmp eax, 96
-    je .Lfmt_tpl_start
+    je .Lfmt_str_start
 
     # Comments: // or /*
     cmp eax, 47                             # '/'
@@ -372,21 +322,107 @@ luma_format_source:
     jmp .Lfmt_char_loop
 
 .Lfmt_str_start:
+    mov r10d, eax                           # quote, or zero inside an expression
     call .Lfmt_flush_sp
-    mov eax, 34
-    call fmt_emit_byte
-    mov r10d, 34
+    mov qword ptr [rbp - 80], r10
     mov qword ptr [rbp - 88], 0
-    inc rbx
-    jmp .Lfmt_char_loop
+    mov r9, qword ptr [rbp - 16]
+    lea rdx, [rbx + 1]                      # cursor through untrimmed source
+    xor ecx, ecx                            # active interpolations
+.Lfmt_quote_scan:
+    cmp rdx, r9
+    jae .Lfmt_incomplete
+    movzx eax, byte ptr [r8 + rdx]
+    inc rdx
+    test r10d, r10d
+    jz .Lfmt_expr
+    cmp al, 92                              # escaped byte
+    jne 1f
+    inc rdx
+    jmp .Lfmt_quote_scan
+1:  cmp eax, r10d
+    jne 2f
+    test ecx, ecx
+    jz .Lfmt_quote_copy
+    xor r10d, r10d                          # return to enclosing expression
+    jmp .Lfmt_quote_scan
+2:  cmp r10d, 96
+    jne .Lfmt_quote_scan
+    cmp al, '$'
+    jne .Lfmt_quote_scan
+    cmp rdx, r9
+    jae .Lfmt_incomplete
+    cmp byte ptr [r8 + rdx], '{'
+    jne .Lfmt_quote_scan
+    cmp ecx, 32                             # cover both lexers (ASM 16, Luma 32)
+    jae .Lfmt_incomplete
+    mov qword ptr [rbp + rcx*8 - 352], 1
+    inc ecx
+    inc rdx
+    xor r10d, r10d
+    jmp .Lfmt_quote_scan
 
-.Lfmt_tpl_start:
-    call .Lfmt_flush_sp
-    mov eax, 96
-    call fmt_emit_byte
+.Lfmt_expr:
+    cmp al, 34
+    je 1f
+    cmp al, 96
+    jne 2f
+1:  mov r10d, eax
+    jmp .Lfmt_quote_scan
+2:  cmp al, '{'
+    jne 3f
+    inc qword ptr [rbp + rcx*8 - 360]
+    jmp .Lfmt_quote_scan
+3:  cmp al, '}'
+    jne 4f
+    dec qword ptr [rbp + rcx*8 - 360]
+    jnz .Lfmt_quote_scan
+    dec ecx
     mov r10d, 96
-    mov qword ptr [rbp - 88], 0
-    inc rbx
+    jmp .Lfmt_quote_scan
+4:  cmp al, '/'
+    jne .Lfmt_quote_scan
+    cmp rdx, r9
+    jae .Lfmt_incomplete
+    cmp byte ptr [r8 + rdx], '/'
+    jne 6f
+5:  inc rdx
+    cmp rdx, r9
+    jae .Lfmt_incomplete
+    cmp byte ptr [r8 + rdx], 10
+    jne 5b
+    jmp .Lfmt_quote_scan
+6:  cmp byte ptr [r8 + rdx], '*'
+    jne .Lfmt_quote_scan
+    inc rdx
+7:  inc rdx
+    cmp rdx, r9
+    jae .Lfmt_incomplete
+    cmp word ptr [r8 + rdx - 1], 0x2f2a    # */
+    jne 7b
+    inc rdx
+    jmp .Lfmt_quote_scan
+
+.Lfmt_incomplete:
+    mov rdx, r9                             # preserve opaque suffix through EOF
+    xor r10d, r10d
+.Lfmt_quote_copy:
+    mov rcx, rdx
+    sub rcx, rbx
+    mov rax, r15
+    sub rax, r14
+    cmp rcx, rax
+    jae .Lfmt_ovf
+    lea rsi, [r8 + rbx]
+    lea rdi, [r13 + r14]
+    add r14, rcx
+    rep movsb
+    test r10d, r10d
+    jz .Lfmt_ret
+    mov rbx, rdx
+    cmp rbx, r12
+    jbe .Lfmt_char_loop
+    call .Lfmt_find_end                     # resume on closing delimiter's line
     jmp .Lfmt_char_loop
 
 .Lfmt_lc_start:

@@ -1,4 +1,29 @@
 # compiler/backend/x86_64/modules/stmt.inc — Statements, loops, parallel-for & arrays
+cg_emit_deferred_return:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je 1f
+    # Save the evaluated result across calls, preserving stack alignment.
+    mov edi, 0x50; call emit_u8
+    mov edi, 0x50; call emit_u8
+    mov edi, DEFER_EXIT_RETURN
+    call cg_emit_deferred
+    mov edi, 0x58; call emit_u8
+    mov edi, 0x58; call emit_u8
+1:  ret
+
+cg_emit_deferred:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je 1f
+    push qword ptr [rip + cg_list_stmt]
+    push qword ptr [rip + cg_fact_n]
+    call backend_emit_deferred
+    # Facts from the exiting branch cannot be used on a ? success path.
+    pop rdi
+    call cg_fact_undo
+    call cg_bchk_clear
+    pop qword ptr [rip + cg_list_stmt]
+1:  ret
+
 cg_emit_stmt:
     push rbp
     mov rbp, rsp
@@ -47,7 +72,14 @@ cg_emit_stmt:
     jmp .Lcs_ret
 
 .Lcs_block:
-    call cg_emit_block
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz 1f
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov rdx, qword ptr [rip + cg_try_frame]
+    lea rcx, [rip + cg_emit_block]
+    call backend_emit_defer_scope
+    jmp .Lcs_ret
+1:  call cg_emit_block
     jmp .Lcs_ret
 
 # --- Optimized Let / Assignment (Direct reg moves, imm loads, in-place += / -= / ++) ---
@@ -55,7 +87,7 @@ cg_emit_stmt:
     # A declaration can execute again with new bytes at the same address.
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov edi, dword ptr [rcx + rax * 4]
     test edi, edi; jns 1f
     push rdi
@@ -95,7 +127,7 @@ cg_emit_stmt:
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_LET; jne .Lcs_as_chk_reg
     cmp ebx, CG_MAX_VARS; jae .Lcs_as_chk_reg
     # Fast path 0b: non-escaping `const s = expr.toLower()` / `toUpper()` -> recycled Vec<u8> scratch
-    lea r8, [rip + cg_case_buf]
+    mov r8, qword ptr [rip + cg_case_buf]
     mov edx, dword ptr [r8 + rbx * 4]
     test edx, edx; jns .Lcs_as_chk_wrap
     mov r14, qword ptr [r12 + NODE_OFF_A]
@@ -126,7 +158,7 @@ cg_emit_stmt:
     mov edi, ebx; call cg_fact_kill
     jmp .Lcs_ret
 .Lcs_as_chk_wrap:
-    lea r8, [rip + cg_wrap_buf]
+    mov r8, qword ptr [rip + cg_wrap_buf]
     mov edx, dword ptr [r8 + rbx * 4]
     test edx, edx; jns .Lcs_as_chk_reg
     mov r14, qword ptr [r12 + NODE_OFF_A]
@@ -760,6 +792,8 @@ cg_emit_stmt:
 
 # --- Return (including Direct & Additive Tail-Recursion Loop Jumps) ---
 .Lcs_return:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne .Lcs_ret_normal                     # cleanup must follow the recursive call
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_TRE_RET
     jz .Lcs_ret_normal
     cmp qword ptr [rip + cg_cur_tre_kind], 0
@@ -889,6 +923,7 @@ cg_emit_stmt:
 .Lcs_ret_epil:
     cmp qword ptr [rip + cg_inl_active], 0
     jne .Lcs_ret                            # the inlined copy's result stays in rax
+    call cg_emit_deferred_return
     # Exported functions returning f32/f64 also populate xmm0 for C ABI callers
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
@@ -1076,7 +1111,7 @@ cg_try_construct:
     call cg_try_construct
     test eax, eax; jnz .Lcs_ret_epil
     mov edi, r14d
-    call ty_agg_size
+    call ty_sret_size
     mov r13d, eax
     call cg_expr_a  # rax = src aggregate ptr
     # mov rsi, rax (48 89 C6)
@@ -1102,6 +1137,8 @@ cg_try_construct:
 # Facts learned inside a branch stay there; variables assigned in it get the union of the
 # ranges at the end of each branch that falls through
 .Lcs_if:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne .Lcs_if_normal                      # fused exits would skip cleanup
     # Single-branch fast path for `if (cond) { break; }` and `if (cond) { continue; }`
     cmp qword ptr [r12 + NODE_OFF_C], -1
     jne .Lcs_if_normal
@@ -2237,16 +2274,18 @@ cg_case_var:
     call emit_u8                            # jnz loop start
     jmp .Lcs_ret
 .Lcs_arr_copy:
-    # xs = ys: copy the whole array
-    mov edi, dword ptr [rax + NODE_OFF_SYM]
-    call cg_lea_var_rsi  # lea rsi, [rbp + src]
+    # A local or an array-valued call yields a pointer to its own slot.
+    mov rdi, rbx
+    call cg_emit_expr
+    call emit_mov_rsi_rax
     mov edi, 7
     mov esi, r14d
     call cg_emit_lea_rbp                    # lea rdi, [rbp + dst]
     call emit_mov_ecx_op             # mov ecx, byte count
     mov eax, r13d
     shr eax, 16
-    mov rcx, qword ptr [rip + cg_arr_elem]
+    mov ecx, r13d
+    and ecx, 15
     lea rdx, [rip + g_ty_size]
     movzx ecx, byte ptr [rdx + rcx]
     imul eax, ecx
@@ -2633,7 +2672,7 @@ cg_case_var:
     cmp r14d, TOK_CARET; jne .Lfe_normal
 1:  mov r13d, edx
     cmp r13d, CG_MAX_VARS; jae .Lfe_normal
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + r13], 0; jne .Lfe_normal
     mov rcx, qword ptr [rax + NODE_OFF_A]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
@@ -2858,6 +2897,9 @@ cg_case_var:
 .Lcs_jumps_full:
     call backend_too_many_jumps
 .Lcs_break:
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call cg_emit_deferred
     call emit_jmp_op
     mov rbx, qword ptr [rip + g_code_len]
     call emit_zero32
@@ -2870,6 +2912,9 @@ cg_case_var:
     jmp .Lcs_ret
 
 .Lcs_continue:
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call cg_emit_deferred
     # Duplicate the normal increment and test once near the top of a
     # range. This avoids a forward jump on each pass through a common
     # early continue. Only exhaustion jumps forward to the shared exit.

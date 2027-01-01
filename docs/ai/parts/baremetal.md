@@ -46,13 +46,24 @@
   luma build --target riscv32 examples/scripts/hello.lm -o hello_rv32 && qemu-riscv32 ./hello_rv32
   ```
 
-## ARM Cortex-M / Raspberry Pi Pico (`--target arm-cortex-m` or `--target pico`)
+## ARM Cortex-M3 in QEMU
+
+Use `--target arm-cortex-m` or its legacy alias `--target pico`. **Do not flash
+this output to a Raspberry Pi Pico or Pico 2.** The UF2 family ID describes
+the container. The generated code uses ARMv7-M instructions, an emulated
+Stellaris UART and a reset vector for a flat image at address zero. The
+RP2040 has Cortex-M0+ cores. Both the RP2040 and RP2350 need board-specific
+boot code and peripheral initialization.
+
 - Output format: Position-independent ARMv7-M Thumb-2 machine code with 64-byte Cortex-M vector table (`MSP = 0x20010000`, `Reset_Handler | 1`), packaged into spec-compliant 512-byte **Microsoft UF2** firmware blocks (RP2040 family ID `0xE48BFF56`, flash base `0x10000000`).
 - Supports functions, recursion, loops, fixed arrays/slices with bounds checks, `memRead8/16/32` & `memWrite8/16/32` MMIO, UART0 `print`/`println` (`0x4000C000`), and inline Thumb-2 `asm("nop; dsb; isb; wfi; cpsid i; cpsie i; bkpt")`.
 - Example project & build:
   ```bash
   luma new my_pico --template embedded && cd my_pico && luma build
-  # -> build/debug/my_pico.uf2 (boots live on qemu-system-arm -M lm3s6965evb)
+  # Extract the 256-byte payload from each block for QEMU.
+  python3 -c 'import sys; b = sys.stdin.buffer.read(); sys.stdout.buffer.write(b"".join(b[i+32:i+288] for i in range(0, len(b), 512)))' <build/debug/my_pico.uf2 >my_pico.bin
+  # Stop QEMU with Ctrl+C after the greeting.
+  qemu-system-arm -M lm3s6965evb -display none -serial stdio -kernel my_pico.bin
   ```
 
 ## 32-bit x86 (`--target linux-x86` / `windows-x86`) & ARM32 (`--target linux-arm32`)
@@ -60,5 +71,20 @@
 - `windows-x86` (`win32`, `windows-i386`): Standalone 32-bit Windows PE32 Console `.exe` (`Machine = 0x014C`, `PE32 = 0x010B`, `ImageBase = 0x00400000`, 32-bit `kernel32.dll` IAT, >4 KB stack guard probe).
 - `linux-arm32` (`arm32`, `armv7`): Native static ARMv7-A A32 Linux ELF32 (`EM_ARM = 40`, `EF_ARM_EABI_VER5 = 0x05000000`, `svc #0`, universal software `divmod`, verified live on `qemu-arm`).
 
-## Planned MCU Targets
-- `xtensa`: ESP32 classic.
+## ESP32-S3 components
+
+The full compiler emits freestanding GNU C for ESP-IDF. The
+[ESP32-S3 benchmark](../../../bench/esp32s3/) has a complete project.
+To generate just the Luma component, run the following from the repository root.
+
+```sh
+build/luma build --target esp32s3-c --release bench/esp32s3/main/audio.lm -o audio.c
+```
+
+Compile `audio.c` with the ESP32-S3 toolchain and call its exported function
+from the application. ESP-IDF provides startup, drivers and the runtime. The
+component uses the [portable subset](../../../tools/kernel/#what-luma-compiles)
+with scalar integer and boolean interfaces. Signed 8-bit and 16-bit saturating
+addition, subtraction and multiplication use Xtensa CLAMPS on the S3. Host
+tests use the portable implementation. The direct `xtensa` and `esp32`
+firmware targets still report `E0501`.

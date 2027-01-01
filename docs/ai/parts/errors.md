@@ -11,7 +11,7 @@ Every Luma compiler error prints:
 ## Code Table
 | Code | Category | Meaning | Fix |
 | :--- | :--- | :--- | :--- |
-| `E0001` | Lexer | Unexpected character or unterminated string | Fix syntax or close quotes `"` |
+| `E0001` | Lexer | Unexpected character, unterminated string or invalid integer literal | Close quotes, check digits and separators, and keep integer literals within 64 bits |
 | `E0002` | Parser | Unexpected token / missing delimiter (`;`, `)`, `}`) | Insert expected token |
 | `E0101` | Memory Safety | Unsafe operation, `extern "C"` call, or `unsafe const`/`let` used in safe context | Wrap in `unsafe { ... }` or use safe `const`/`let` |
 | `E0201` | Mutability | Assignment to `const` binding or `readonly T[]` slice, or passing `const` array as `T[]` | Change `const` to `let`, or parameter to `readonly T[]` |
@@ -21,8 +21,8 @@ Every Luma compiler error prints:
 | `E0205` | Vector borrow | A mutable vector argument overlaps a slice of the same binding | Finish the mutation before passing the slice, or use another buffer |
 | `E0301` | Resolution | Undeclared variable | Declare with `const` or `let` before use |
 | `E0302` | Resolution | Undeclared function | Define `function <name>(...)` or fix typo |
-| `E0303` | Call | Wrong number of arguments to function | Match parameter count of target function |
-| `E0304` | Call | Function needs more than 6 argument registers (a slice parameter uses 2) | Use fewer parameters |
+| `E0303` | Call | Wrong number of arguments to function | Supply every required argument. Direct Luma calls can omit trailing defaults. |
+| `E0304` | Call | An external function exceeds the argument limit | Use at most 16 scalar arguments for `extern "C"` |
 | `E0305` | Modules | Cannot open an import or resolve a local package | Check the source path, dependency name and library entry. File paths start at the importer. Package paths start at the declaring manifest. |
 | `E0306` | Modules | Imported function does not exist in that file, or is not `export function` | Fix the name or add `export` to the definition |
 | `E0401` | Types | Type mismatch: assignment, operator operands of different types, call argument, return, invalid cast, negating an unsigned value, `str` comparison, array element/length/slice argument mismatch | Make types match or convert with `as` |

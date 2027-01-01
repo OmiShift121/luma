@@ -12,7 +12,7 @@ Options:
     --static             link native dependencies statically
     --sysroot=DIR        select the native linker's library root
     --all-targets        build the project target list (Linux host, six by default)
-    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr
+    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, esp32s3-c, uefi, uefi-arm64, mbr
     --single-core        do not run loops on several cores
     --multi-core         enable multi-core mode using host CPU count
     --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)

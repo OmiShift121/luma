@@ -2637,7 +2637,7 @@ SEC_RODATA
 .Lcg_kern_print_err:
     .asciz "error[E0501]: print/println cannot be used with freestanding --target linux-kernel\n  caused by: kernel object files cannot invoke Linux userspace write syscalls\n  help / what you can do: remove print/println for '--target linux-kernel', or use '--obj' for hosted Linux C linking\n"
 .Lcg_net_err:
-    .asciz "error[E0501]: built-in 'net' module requires a hosted OS target (x86_64, linux-arm64, macos-arm64, macos-x86_64, windows-x86_64)\n  caused by: freestanding/object targets do not emit standalone OS socket calls\n  help / what you can do: build with a hosted target, or use extern \"C\" for custom socket linking\n"
+    .asciz "error[E0501]: built-in 'net' module requires a hosted OS target\n  caused by: freestanding targets cannot use OS socket calls\n  help / what you can do: build for a supported desktop OS or use --obj for hosted Linux x86-64 linking\n"
 .Lcg_s_true:   .asciz "true"
 .Lcg_s_false:  .asciz "false"
 .Lcg_s_assert: .asciz "assertion failed"

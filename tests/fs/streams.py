@@ -163,6 +163,14 @@ def check_copy(tmp, release):
 
 def check_diagnostics(tmp):
     source = tmp / "bad.lm"
+    native = "native self-hosted" in subprocess.check_output([CC, "-V"], text=True, timeout=5)
+
+    def reject(expected, *flags):
+        result = subprocess.run([CC, "check", *flags, source], capture_output=True, text=True, timeout=5)
+        # The self-hosted frontend currently reports compiler errors on stdout.
+        errors = result.stdout + result.stderr if native else result.stderr
+        assert result.returncode != 0 and expected in errors, (flags, errors)
+
     for body, expected in [
         ('const b: u8[2] = [0; 2]; fs.read(0, b, 0, 2);', "E0201"),
         ('const b = Vec<u8>.new(); fs.read(0, b, 0, 0);', "E0201"),
@@ -172,20 +180,16 @@ def check_diagnostics(tmp):
         ('fs.write(1, [1, 2], 0, 2);', "E0401"),
     ]:
         source.write_text('import * as fs from "fs"; function main() { ' + body + ' }')
-        result = subprocess.run([CC, "check", source], capture_output=True, text=True, timeout=5)
-        assert result.returncode != 0 and expected in result.stderr, result.stderr
+        reject(expected)
     source.write_text('import * as fs from "fs"; '
                       'function f(b: readonly u8[]) { fs.read(0, b, 0, 1); }')
-    result = subprocess.run([CC, "check", source], capture_output=True, text=True, timeout=5)
-    assert result.returncode != 0 and "E0401" in result.stderr, result.stderr
+    reject("E0401")
     for call in ('fs.openRead("x")', 'fs.openWrite("x")', 'fs.openAppend("x")',
                  'fs.read(0, b, 0, 1)', 'fs.write(1, b, 0, 1)', 'fs.close(0)'):
         source.write_text('import * as fs from "fs"; function main() { let b: u8[1] = [0]; '
                           + call + '; }')
         for target in ("linux-arm64", "macos-x86_64", "windows-x86_64", "linux-kernel", "riscv64"):
-            result = subprocess.run([CC, "check", "--target", target, source],
-                                    capture_output=True, text=True, timeout=5)
-            assert result.returncode != 0 and "E0501" in result.stderr, (target, result.stderr)
+            reject("E0501", "--target", target)
 
 
 with tempfile.TemporaryDirectory(prefix="luma-streams-") as directory:

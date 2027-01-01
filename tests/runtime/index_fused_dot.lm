@@ -1,0 +1,15 @@
+// expect-error: index out of bounds (index 13, length 12) at index_fused_dot.lm:8:35
+// expect-release: index out of bounds (index 13, length 12) in function 'dot' (defined at index_fused_dot.lm:3)
+function dot(row: i64, col: i64): f64 {
+    let a = [1.0; 8];
+    let b = [2.0; 12];
+    let total = 0.0;
+    for (const k of 0..4) {
+        total += a[row * 4 + k] * b[k * 3 + col];
+    }
+    return total;
+}
+
+function main() {
+    println(dot(1, 4));
+}

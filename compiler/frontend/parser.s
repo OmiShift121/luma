@@ -4,6 +4,7 @@
 
 SEC_BSS
 .p2align 3
+p_in_defer: .quad 0         # nesting depth while parsing a cleanup
 p_pos:      .quad 0         # current token index
 p_close_tab:  .quad 0       # for each token from p_close_base: the distance of the ')' of a '(', or -1
 p_close_base: .quad 0

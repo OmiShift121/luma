@@ -2,7 +2,8 @@
 """The x86-64 System V calling convention, both ways, with random functions.
 
 C calls Luma, directly and through a Luma function: registers that must survive hold markers, unused halves of 32-bit and 8-bit
-arguments hold junk, up to 8 arguments (so some are on the stack). Luma calls C: the callee
+arguments hold junk, up to 16 arguments (so general and xmm registers both run out), slices as
+a pointer and a length. Luma calls C: the callee
 checks the 16-byte stack alignment and the direction flag, then destroys every register it is
 allowed to, and returns 32-bit results with junk in the upper half. Results are compared with
 the same arithmetic done here.
@@ -26,7 +27,8 @@ HARNESS = r"""
 #include <stdio.h>
 #include <string.h>
 typedef unsigned long u64;
-u64 regs_i[6], stack_a[8], n_stack, out_i, bad_regs, bad_stack; double regs_f[8], out_f;
+long arr[] = { 41, -7, 1L << 40, 12, 9 };
+u64 regs_i[6], stack_a[40], n_stack, out_i, bad_regs, bad_stack; double regs_f[8], out_f;
 void *target; u64 save_sp;
 __asm__(".intel_syntax noprefix\n.text\n"
 "trampoline: push rbx; push rbp; push r12; push r13; push r14; push r15; sub rsp, 8\n"
@@ -73,6 +75,7 @@ long cb_8_c(long a, long b, long c, long d, long e, long f, long g, long h)
 __attribute__((unused)) static void *keep[] = { cb_i_c, cb_w_c, cb_f_c, cb_8_c };
 """
 M = (1 << 64) - 1
+ARR = [41, -7, 1 << 40, 12, 9]
 CTYPE = {"i8": "signed char", "i16": "short", "i32": "int", "u8": "unsigned char", "u16": "unsigned short",
          "u32": "unsigned", "i64": "long", "f32": "float", "f64": "double"}
 WIDTH = {"i8": 8, "i16": 16, "i32": 32, "u8": 8, "u16": 16, "u32": 32, "bool": 1, "i64": 64}
@@ -96,7 +99,8 @@ def i32(v):
 
 def make(r, k):
     """One function: (source, parameter types, model)"""
-    kinds = [r.choice(["i64", "i64", "i64", "f64", "f64", "f32", "i8", "i16", "i32", "u8", "u16", "u32", "bool"]) for _ in range(r.randint(0, 8))]
+    kinds = [r.choice(["i64", "i64", "i64", "f64", "f64", "f32", "i8", "i16", "i32", "u8", "u16", "u32", "bool", "i64[]"])
+             for _ in range(r.randint(0, r.choice([8, 16])))]
     ret_t = r.choice(["i64", "i64", "i64", "f64", "f64", "f32", "i8", "i16", "i32", "u8", "u16", "u32"])
     ret_f = ret_t[0] == "f"
     lines, steps = [], []
@@ -113,6 +117,10 @@ def make(r, k):
             lines.append(f"    let g{n}: f64 = {p} as f64;")
             steps.append(lambda e, n=n, p=p: e.__setitem__(f"g{n}", e[p]))
             flts.append(f"g{n}")
+        elif t == "i64[]":
+            lines.append(f"    let w{n}: i64 = {p}.len() *% 1000 +% {p}[{p}.len() - 1];")
+            steps.append(lambda e, n=n, p=p: e.__setitem__(f"w{n}", len(e[p]) * 1000 + e[p][-1]))
+            ints.append(f"w{n}")
         elif t == "bool":
             lines.append(f"    let w{n}: i64 = 5;\n    if ({p}) {{ w{n} = 11; }}")
             steps.append(lambda e, n=n, p=p: e.__setitem__(f"w{n}", 11 if e[p] else 5))
@@ -196,18 +204,27 @@ def main():
                     v = float(r.randint(-4000, 4000)) / 4
                     bits = struct.unpack("Q", struct.pack("d", v))[0] if t == "f64" else \
                         struct.unpack("I", struct.pack("f", v))[0] | r.getrandbits(32) << 32
-                    code.append(f"((u64*)regs_f)[{nf}]={bits:#x}UL;")
-                    nf += 1
+                    words = [f"{bits:#x}UL"]
+                elif t == "i64[]":
+                    a = r.randrange(5)
+                    b = r.randint(a + 1, 5)
+                    v = ARR[a:b]
+                    words = [f"(u64)(arr+{a})", f"{b - a}"]
                 else:
                     bits = r.getrandbits(64)
                     if t == "bool":             # 0 or 1 in the low byte, anything above
                         bits = bits & ~0xFF | bits >> 8 & 1
                     v = narrow(bits, t)
-                    if ni < 6:
-                        code.append(f"regs_i[{ni}]={bits:#x}UL;")
+                    words = [f"{bits:#x}UL"]
+                for w in words:
+                    if t[0] == "f" and nf < 8:
+                        code.append(f"((u64*)regs_f)[{nf}]={w};")
+                        nf += 1
+                    elif t[0] != "f" and ni < 6:
+                        code.append(f"regs_i[{ni}]={w};")
                         ni += 1
                     else:
-                        code.append(f"stack_a[{ns}]={bits:#x}UL;")
+                        code.append(f"stack_a[{ns}]={w};")
                         ns += 1
                 args.append(v)
             calls.append("".join(code) + f"n_stack={ns};target={name}{k};trampoline();"

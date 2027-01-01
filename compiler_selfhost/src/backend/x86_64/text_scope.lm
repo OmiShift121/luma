@@ -2,7 +2,7 @@
 import {
     OP_JMP, OP_LABEL, OP_JZ, OP_STORE, OP_LOAD, OP_PUSH_INT, OP_PUSH_STR,
     OP_ADD, OP_SHR, OP_NEG, OP_NOT, OP_EQ, OP_GE, OP_CAST, OP_STR_LEN, OP_TEXT,
-    ST_NEED_EXTRA, LINK_TEXT_SLABS, ST_CODE_LEN, PAT_BSS, emit8, emit16, emit32, addPatch
+    ST_NEED_EXTRA, LINUX_SYNC, LINK_TEXT_SLABS, ST_CODE_LEN, PAT_BSS, emit8, emit16, emit32, addPatch
 } from "../../common/defs.lm";
 
 // Recognize a bottom-tested loop with a straight-line body, step and
@@ -72,9 +72,13 @@ export function reusableText(ir: i64[], p: i64, end: i64): bool {
 // to its base. Never rewind after the last iteration. Clear reused bytes
 // because the allocator promises zeroed storage to subsequent callers.
 export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_BSS(), 0x2000, 0);
-    emit32(ir, mem, 0);                                     // lea rdx,[rip+allocator]
+    if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+        emit32(ir, mem, 0x148B4864); emit8(ir, mem, 0x25); emit32(ir, mem, 0); // mov rdx,fs:[0]
+    } else {
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
+        addPatch(ir, ir[ST_CODE_LEN()], PAT_BSS(), 0x2000, 0);
+        emit32(ir, mem, 0);                                     // lea rdx,[rip+allocator]
+    }
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0xB5);
     emit32(ir, mem, -(slots + 2) * 8);                     // lea rsi,[rbp+mark]
     if (rewind) {

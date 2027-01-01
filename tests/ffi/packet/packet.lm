@@ -1,0 +1,25 @@
+extern "C" function invoke(callback: i64, value: i64, bias: i64): i64;
+
+export "C" function adjust(value: i64, bias: i64): i64 {
+    return value + bias;
+}
+
+// Addresses are borrowed. Only the caller can guarantee the actual extents.
+export "C" function summarize(data: i64, size: i64, result: i64, capacity: i64): i64 {
+    if (size < 0 || size > 4096 || (data == 0 && size != 0) || result == 0 || capacity < 16) {
+        return -1;
+    }
+    unsafe {
+        let sum: i64 = 0;
+        for (let i = 0; i < size; i += 1) {
+            sum += memRead8(data + i) as i64;
+        }
+        const score = invoke(fnPtr(adjust), sum, 4294967296);
+        memWrite32(result, size);
+        memWrite16(result + 4, 0x1234);
+        memWrite8(result + 6, 1);
+        // Byte 7 is reserved by the caller.
+        memWrite(result + 8, score);
+        return 0;
+    }
+}

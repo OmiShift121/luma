@@ -1,3 +1,4 @@
+import { runEditor } from "./entry/editor.lm";
 import * as fs from "fs";
 import * as os from "os";
 import { ST_CODE_LEN, ST_RO_LEN } from "./common/defs.lm";
@@ -66,6 +67,7 @@ function hostTryTier(tier: i64, fileArgIdx: i64[], flagsPacked: i64): i64 {
 }
 
 export function hostRun() {
+    runEditor();
     runCliFastPath();
     let fileArgIdx: i64[68] = [0; 68];
     const flags = parseDriverCli64(fileArgIdx);

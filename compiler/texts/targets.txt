@@ -14,9 +14,10 @@ macos-arm64       Mach-O    macOS
 freebsd-x86_64    ELF64     FreeBSD
 freebsd-arm64     ELF64     FreeBSD
 obj               ELF64     x86-64 object
+esp32s3-c         GNU C     ESP32-S3 component for ESP-IDF (.c)
 linux-kernel-c    GNU C     freestanding component for Kbuild (.c)
 linux-kernel      ELF64     freestanding x86-64 object
 mbr               raw       x86 BIOS boot sector
 uefi              PE32+     x86-64 firmware
 uefi-arm64        PE32+     ARM64 firmware
-arm-cortex-m      UF2       RP2040
+arm-cortex-m      UF2       Cortex-M3 (QEMU lm3s6965evb, pico alias)

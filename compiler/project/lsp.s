@@ -1,6 +1,6 @@
 # compiler/project/lsp.s - Luma language server (LSP 3.17)
 # JSON-RPC 2.0 over stdio: initialize, didOpen/didChange/didSave/didClose,
-# publishDiagnostics, hover, definition, formatting, documentSymbol, completion, shutdown/exit.
+# publishDiagnostics, hover, definition, references, formatting, documentSymbol, completion, shutdown/exit.
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
@@ -140,6 +140,8 @@ lsp_run:
     lea rsi, [rip + .Lm_hover];         call cstr_eq; test eax, eax; jnz .Lh_hover
     lea rdi, [rip + lsp_method_buf]
     lea rsi, [rip + .Lm_definition];    call cstr_eq; test eax, eax; jnz .Lh_definition
+    lea rdi, [rip + lsp_method_buf]
+    lea rsi, [rip + .Lm_references];    call cstr_eq; test eax, eax; jnz .Lh_references
     lea rdi, [rip + lsp_method_buf]
     lea rsi, [rip + .Lm_formatting];    call cstr_eq; test eax, eax; jnz .Lh_formatting
     lea rdi, [rip + lsp_method_buf]
@@ -483,14 +485,7 @@ lsp_activate:
 
 # --- textDocument/hover ---
 .Lh_hover:
-    call lsp_request_doc
-    test eax, eax
-    je .Lh_null_reply
-    call lsp_get_position                   # eax=line0, edx=col0 (or -1)
-    test eax, eax; js .Lh_null_reply
-    lea edi, [eax + 1]                      # 1-based line
-    lea esi, [edx + 1]                      # 1-based col
-    call lsp_tok_at_pos                     # rax = tok_idx or -1
+    call lsp_cursor_tok
     cmp rax, -1; je .Lh_null_reply
     mov r12, rax                            # tok_idx
     shl rax, TOK_SHIFT
@@ -552,16 +547,15 @@ lsp_activate:
 
 # --- textDocument/definition ---
 .Lh_definition:
-    call lsp_request_doc
-    test eax, eax
-    je .Lh_null_reply
-    call lsp_get_position
-    test eax, eax; js .Lh_null_reply
-    lea edi, [eax + 1]
-    lea esi, [edx + 1]
-    call lsp_tok_at_pos
+    call lsp_cursor_tok
     cmp rax, -1; je .Lh_null_reply
     mov r12, rax                            # cursor tok_idx
+    call lsp_binding
+    cmp eax, -1; je .Ldef_lookup
+    mov edi, eax
+    jmp .Ldef_emit_tok
+.Ldef_lookup:
+    mov rax, r12
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov r13, qword ptr [rax + TOK_OFF_PTR]
@@ -596,9 +590,80 @@ lsp_activate:
     mov edi, dword ptr [rax + NODE_OFF_TOK]
 
 .Ldef_emit_tok:
-    mov r15d, edi                           # def_tok_idx
-    cmp r15d, dword ptr [rip + g_tok_count]
+    cmp edi, dword ptr [rip + g_tok_count]
     jae .Lh_null_reply
+    mov r15d, edi
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_def_pre]; call lsp_out_cstr
+    mov edi, r15d; call lsp_emit_location
+    mov edi, '}'; call lsp_out_ch
+    call lsp_send_buf
+    jmp .Llsp_main_loop
+
+# --- textDocument/references ---
+.Lh_references:
+    call lsp_cursor_tok
+    cmp rax, -1; je .Lh_null_reply
+    call lsp_binding
+    cmp eax, -1; je .Lh_null_reply
+    mov r14d, eax                           # declaration to skip
+    lea r12d, [eax + 1]                     # binding key
+
+    call lsp_get_params
+    mov r13, qword ptr [rip + lsp_in_buf]
+    add r13, qword ptr [rip + lsp_in_len]
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_context]
+    call json_find_obj_key
+    test rax, rax; jz .Lrefs_start
+    mov rdi, rax; mov rsi, r13; lea rdx, [rip + .Ls_k_include]
+    call json_find_obj_key
+    test rax, rax; jz .Lrefs_start
+    cmp byte ptr [rax], 't'; jne .Lrefs_start
+    mov r14d, -1
+
+.Lrefs_start:
+    call lsp_out_reset
+    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
+    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
+    lea rdi, [rip + .Lr_arr_pre]; call lsp_out_cstr
+    xor r15d, r15d
+    # Only scan source tokens. Synthesized identifiers are outside each
+    # module's lexical range. Each use appears once even after AST cloning.
+    xor ebx, ebx
+.Lrefs_module:
+    cmp rbx, qword ptr [rip + g_mod_count]; jae .Larray_done
+    mov rax, rbx; shl rax, MOD_SHIFT
+    lea rcx, [rip + g_mod_tab]
+    add rcx, rax
+    mov r13d, dword ptr [rcx + MOD_OFF_TOK0]
+.Lrefs_token:
+    cmp r13d, dword ptr [rcx + MOD_OFF_TOK1]; jae .Lrefs_next_module
+    cmp r13d, r14d; je .Lrefs_next
+    mov rax, r13; shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    cmp dword ptr [rax + TOK_OFF_KIND], TOK_IDENT; jne .Lrefs_next
+    cmp dword ptr [rax + TOK_OFF_BINDING], r12d; jne .Lrefs_next
+    push rcx
+    test r15d, r15d; jz 1f
+    mov edi, ','; call lsp_out_ch
+1:  mov edi, r13d; call lsp_emit_location
+    pop rcx
+    # Return null if the complete JSON array would exceed the output buffer.
+    cmp qword ptr [rip + lsp_out_len], LSP_OUT_CAP - 3; ja .Lh_null_reply
+    inc r15d
+.Lrefs_next:
+    inc r13d
+    jmp .Lrefs_token
+.Lrefs_next_module:
+    inc ebx
+    jmp .Lrefs_module
+
+# lsp_emit_location(edi=source token) appends one LSP Location.
+lsp_emit_location:
+    push rbx; push r12; push r13; push r14; push r15
+    mov r15d, edi
     # Resolve module of def_tok -> URI (module 0 uses open lsp_doc_uri; imported modules use file://<path>)
     call mod_of_tok
     mov ebx, eax                            # mod_id
@@ -615,10 +680,7 @@ lsp_activate:
     mov edi, ebx
     call lsp_tok_range
 
-    call lsp_out_reset
-    lea rdi, [rip + .Lr_hdr_id]; call lsp_out_cstr
-    lea rdi, [rip + lsp_id_buf]; mov rsi, qword ptr [rip + lsp_id_len]; call lsp_out_bytes
-    lea rdi, [rip + .Lr_def_pre]; call lsp_out_cstr
+    lea rdi, [rip + .Lr_loc_pre]; call lsp_out_cstr
     test ebx, ebx
     jnz .Ldef_ext_uri
     lea rdi, [rip + lsp_doc_uri]; mov rsi, qword ptr [rip + lsp_doc_uri_len]; call lsp_out_json_str
@@ -646,9 +708,9 @@ lsp_activate:
     mov rdi, r12; call lsp_out_u64
     lea rdi, [rip + .Lr_col_k]; call lsp_out_cstr
     mov rdi, r14; call lsp_out_u64
-    lea rdi, [rip + .Lr_def_post]; call lsp_out_cstr
-    call lsp_send_buf
-    jmp .Llsp_main_loop
+    lea rdi, [rip + .Lr_loc_post]; call lsp_out_cstr
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
 
 # --- textDocument/documentSymbol ---
 .Lh_doc_symbol:
@@ -702,7 +764,7 @@ lsp_activate:
     xor ebx, ebx
 .Lds_en_loop:
     cmp rbx, qword ptr [rip + g_enum_count]
-    jae .Lds_done
+    jae .Larray_done
     mov rax, rbx; shl rax, ENUM_SHIFT; lea rcx, [rip + g_enums]; add rax, rcx
     cmp dword ptr [rax + ENUM_OFF_MOD], 0; jne .Lds_en_next
     mov rdi, qword ptr [rax + ENUM_OFF_NAME_PTR]
@@ -714,7 +776,7 @@ lsp_activate:
 .Lds_en_next:
     inc rbx; jmp .Lds_en_loop
 
-.Lds_done:
+.Larray_done:
     lea rdi, [rip + .Lr_arr_post]; call lsp_out_cstr
     call lsp_send_buf
     jmp .Llsp_main_loop
@@ -806,15 +868,16 @@ lsp_activate:
 
 .Lcmp_namespace:
     mov rbx, rdx
-.Lcmp_ns_next:
-    mov rdi, qword ptr [rbx]
-    test rdi, rdi; jz .Lcmp_done
-    push rdi; call cstr_len; mov rsi, rax; pop rdi
+.Lcmp_ns_next:                              # BUILTIN_NAME entries: id, length, name
+    cmp word ptr [rbx], 0; je .Lcmp_done
+    movzx esi, byte ptr [rbx + 2]
+    lea rdi, [rbx + 3]
+    lea rbx, [rdi + rsi]
     mov edx, 3                              # CompletionItemKind.Function
     lea rcx, [rip + .Ld_fn]
     call lsp_emit_comp_item
     inc r15d
-    add rbx, 16; jmp .Lcmp_ns_next
+    jmp .Lcmp_ns_next
 
 .Lcmp_owned:
     # Each owned collection table points past its mutating methods.
@@ -1241,6 +1304,41 @@ lsp_fmt_var_hover:
 # ==============================================================================
 # Symbol & Token Lookup Helpers
 # ==============================================================================
+
+# lsp_cursor_tok() -> token in the requested open document, or -1.
+lsp_cursor_tok:
+    call lsp_request_doc
+    test eax, eax; jz .Ltap_none
+    call lsp_get_position
+    test eax, eax; js .Ltap_none
+    lea edi, [eax + 1]
+    lea esi, [edx + 1]
+    jmp lsp_tok_at_pos
+
+# lsp_binding(rax=cursor token) -> eax=unique declaration token, or -1.
+# Do not use spelling as a fallback for references. Compiler-generated
+# declarations and incomplete or erroneous analyses cannot establish identity.
+lsp_binding:
+    cmp qword ptr [rip + lsp_analyzed_ok], 0; je .Ltap_none
+    cmp qword ptr [rip + g_err_count], 0; jne .Ltap_none
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    cmp dword ptr [rax + TOK_OFF_KIND], TOK_IDENT; jne .Ltap_none
+    mov edi, dword ptr [rax + TOK_OFF_BINDING]
+    dec edi
+    cmp edi, dword ptr [rip + g_tok_count]; jae .Ltap_none
+    call mod_of_tok
+    shl rax, MOD_SHIFT
+    lea rcx, [rip + g_mod_tab]
+    cmp edi, dword ptr [rcx + rax + MOD_OFF_TOK1]; jae .Ltap_none
+    mov eax, edi
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov ecx, dword ptr [rax + TOK_OFF_BINDING]
+    dec ecx
+    cmp ecx, edi; jne .Ltap_none
+    mov eax, edi
+    ret
 
 # lsp_tok_at_pos(edi=line_1based, esi=col_1based) -> rax (tok_idx in module 0, or -1)
 lsp_tok_at_pos:
@@ -2242,6 +2340,9 @@ SEC_RODATA
 .Lm_didClose:   .asciz "textDocument/didClose"
 .Lm_hover:      .asciz "textDocument/hover"
 .Lm_definition: .asciz "textDocument/definition"
+.Lm_references: .asciz "textDocument/references"
+.Ls_k_context:  .asciz "context"
+.Ls_k_include:  .asciz "includeDeclaration"
 .Lm_formatting: .asciz "textDocument/formatting"
 .Lm_docSymbol:  .asciz "textDocument/documentSymbol"
 .Lm_completion: .asciz "textDocument/completion"
@@ -2252,7 +2353,7 @@ SEC_RODATA
 .Lr_arr_pre:    .asciz ",\"result\":["
 .Lr_arr_post:   .asciz "]}"
 .Lr_err_nofn:   .asciz ",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
-.Lr_init_pre:   .asciz ",\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},\"serverInfo\":{\"name\":\"luma-lsp\",\"version\":"
+.Lr_init_pre:   .asciz ",\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":1,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentFormattingProvider\":true,\"documentSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}},\"serverInfo\":{\"name\":\"luma-lsp\",\"version\":"
 .Lr_init_post:  .asciz "}}}"
 
 .Lr_pub_pre:    .asciz "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"
@@ -2272,9 +2373,10 @@ SEC_RODATA
 .Lr_hov_pre:    .asciz ",\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":"
 .Lr_hov_post:   .asciz "}}}"
 
-.Lr_def_pre:    .asciz ",\"result\":{\"uri\":"
+.Lr_def_pre:    .asciz ",\"result\":"
+.Lr_loc_pre:    .asciz "{\"uri\":"
 .Lr_def_rng:    .asciz ",\"range\":{\"start\":{\"line\":"
-.Lr_def_post:   .asciz "}}}}"
+.Lr_loc_post:   .asciz "}}}"
 
 .Lr_sym_pre:    .asciz "{\"name\":"
 .Lr_sym_knd:    .asciz ",\"kind\":"
