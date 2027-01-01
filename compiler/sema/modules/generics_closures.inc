@@ -2745,6 +2745,7 @@ sema_lam_save_state:
     mov rax, qword ptr [rip + g_cur_fn_tok];    mov qword ptr [r13 + 96], rax
     mov rax, qword ptr [rip + s_closure_hint];  mov qword ptr [r13 + 104], rax
     mov rax, qword ptr [rip + s_cur_env_vid];   mov qword ptr [r13 + 112], rax
+    mov rax, qword ptr [rip + s_defer_writes];  mov qword ptr [r13 + 120], rax
     # Copy g_vars[0..min(g_var_count,256)]
     mov rcx, qword ptr [rip + g_var_count]
     cmp rcx, 256; jbe 1f; mov rcx, 256
@@ -2801,6 +2802,7 @@ sema_lam_restore_state:
     mov rax, qword ptr [r13 + 96];  mov qword ptr [rip + g_cur_fn_tok], rax
     mov rax, qword ptr [r13 + 104]; mov qword ptr [rip + s_closure_hint], rax
     mov rax, qword ptr [r13 + 112]; mov qword ptr [rip + s_cur_env_vid], rax
+    mov rax, qword ptr [r13 + 120]; mov qword ptr [rip + s_defer_writes], rax
     # Restore g_vars
     mov rcx, qword ptr [rip + g_var_count]
     cmp rcx, 256; jbe 1f; mov rcx, 256
@@ -4128,11 +4130,14 @@ sema_block_exits:
     shl rdx, NODE_SHIFT
     add rdx, qword ptr [rip + g_nodes]
     # A defer guard ends the source list. Its cleanup cannot exit.
+    # Also descend into a final block, including a lowered array literal return.
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BLOCK
     jne 4f
     test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
-    jz 4f
-    mov rdi, rcx
+    jnz 5f
+    cmp dword ptr [rdx + NODE_OFF_NEXT], -1
+    jne 4f
+5:  mov rdi, rcx
     jmp sema_block_exits
 4:  movsxd r8, dword ptr [rdx + NODE_OFF_NEXT]
     cmp r8, -1

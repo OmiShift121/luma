@@ -13,6 +13,7 @@ s_fn_meta_base:  .quad 0    # this function's first entry in g_var_meta
 s_narrow_cnt:    .quad 0    # active null-narrowing stack depth
 s_narrow_id:     .space 64 * 4
 s_narrow_ty:     .space 64 * 4
+s_defer_writes:  .quad 0    # active narrowings assigned in the guarded remainder
 s_try_depth:     .quad 0    # nesting depth of try { ... } blocks
 s_try_err_ty:    .quad 0    # inferred error type E for current try block
 s_gfn_count:     .quad 0    # generic function templates (up to 1024)

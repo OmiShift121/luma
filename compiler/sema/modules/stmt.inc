@@ -21,7 +21,7 @@ sema_block:
     mov r13, qword ptr [rip + g_var_count]
     push qword ptr [rip + s_narrow_cnt]
     push 0                         # owners freed in this block
-    xor r14d, r14d
+    xor r14d, r14d                 # narrowings invalidated before cleanup
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
     jnz .Lsb_walk                  # preserve declaration depth for the remainder
     inc qword ptr [rip + g_scope_depth]
@@ -29,7 +29,6 @@ sema_block:
     # Track unsafe block entry
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsb_walk
-    mov r14d, 1
     inc qword ptr [rip + s_in_unsafe]
 
 .Lsb_walk:
@@ -59,8 +58,21 @@ sema_block:
     mov qword ptr [rcx + NODE_OFF_A], rdi
     mov dword ptr [rcx + NODE_OFF_NEXT], eax
     mov dword ptr [rcx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+
+    # A write on any exit path invalidates an optional's earlier null check
+    # for this cleanup and any outer cleanups. Do not export new narrowings.
+    mov r14, qword ptr [rip + s_defer_writes]
+    mov qword ptr [rip + s_defer_writes], 0
+    mov rdi, rbx
+    call sema_stmt
+    mov rcx, qword ptr [rip + s_defer_writes]
+    or qword ptr [rip + s_defer_writes], r14
+    mov r14, rcx
+    jmp .Lsb_activate
 .Lsb_stmt:
     mov rdi, rbx
+    test r14, r14
+    jnz .Lsb_cleanup
     call sema_stmt
     # Activate releases for subsequent statements, including nested uses.
 .Lsb_activate:
@@ -79,6 +91,34 @@ sema_block:
     add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lsb_loop
+
+.Lsb_cleanup:
+    # Mask only the captured facts while checking the cleanup. A fresh
+    # null check inside it can still narrow a reassigned optional.
+    mov rcx, qword ptr [rip + s_narrow_cnt]
+    lea rdx, [rip + s_narrow_ty]
+    mov r8, rsp
+1:  test rcx, rcx
+    jz 2f
+    dec rcx
+    bt r14, rcx
+    jnc 1b
+    push rcx
+    mov eax, dword ptr [rdx + rcx * 4]
+    push rax
+    mov dword ptr [rdx + rcx * 4], 0
+    jmp 1b
+2:  mov r14, r8
+    call sema_stmt
+    lea rdx, [rip + s_narrow_ty]
+3:  cmp rsp, r14
+    je 4f
+    pop r8
+    pop rcx
+    mov dword ptr [rdx + rcx * 4], r8d
+    jmp 3b
+4:  xor r14d, r14d
+    jmp .Lsb_activate
 
 .Lsb_exit:
     # Undo this block's releases. Drop local constructors before their
@@ -102,7 +142,7 @@ sema_block:
     test rcx, rcx
     jnz .Lsb_restore
 .Lsb_restore_done:
-    test r14d, r14d
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsb_pop_scope
     dec qword ptr [rip + s_in_unsafe]
 .Lsb_pop_scope:
@@ -546,7 +586,17 @@ sema_stmt:
     test eax, eax
     jz .Lss_ret
     mov edi, dword ptr [rbx + VAR_OFF_ID]
-    xor esi, esi
+    # Remember writes even after leaving a nested branch or loop.
+    mov rcx, qword ptr [rip + s_narrow_cnt]
+    lea rdx, [rip + s_narrow_id]
+1:  test rcx, rcx
+    jz 2f
+    dec rcx
+    cmp dword ptr [rdx + rcx * 4], edi
+    jne 1b
+    bts qword ptr [rip + s_defer_writes], rcx
+    jmp 1b
+2:  xor esi, esi
     call sema_narrow_push
     jmp .Lss_ret
 .Lss_as_type_err:

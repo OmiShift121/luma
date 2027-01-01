@@ -102,6 +102,15 @@ function defer(n: i64): i64 { return n + 1; }
 
 function main() {
     defer println("last");
+    let x: i64? = 6;
+    let y: i64? = 7;
+    if (x != null && y != null) {
+        defer {
+            assert(x + 1 == 7);
+            if (y != null) { assert(y + 1 == 10); }
+        }
+        y = 9;
+    }
     let trace = Box { value: 10 };
     const absent = maybe(trace, false);
     assert(absent == null && trace.value == 11);

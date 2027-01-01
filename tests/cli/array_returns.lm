@@ -3,6 +3,12 @@ function pair(n: i64): i64[2] {
     return [n, n + 1];
 }
 
+// A lowered literal return still ends the guard and narrows n.
+function optionalPair(n: i64?): i64[2] {
+    if (n == null) { return [0, 0]; }
+    return [n, n + 1];
+}
+
 function reverse(xs: readonly i64[]): i64[2] {
     let result = [xs[0], xs[0]];
     result[0] = xs[1];
@@ -71,6 +77,10 @@ function main() {
     assert(early[0] == 5 && early[1] == 6 && trace.value == 616);
     const late = snapshot(trace, false);
     assert(late[0] == 6 && late[1] == 7 && trace.value == 616);
+
+    const absent = optionalPair(null);
+    const present = optionalPair(4);
+    assert(absent[1] == 0 && present[1] == 5);
 
     let first = pair(1);
     const saved = first;

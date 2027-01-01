@@ -43,6 +43,10 @@ def main():
             ("for (defer println(1); false; ) {}", "E0501"),
             ("defer println(x); let x = 3;", "E0301"),
             ("let x = 1; defer println(x); let x = 2;", "E0202"),
+            ("let x: i64? = 6; if (x != null) { defer println(x + 1); x = null; }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { defer println(x + 1); defer { x = null; } }", "E0401"),
+            ("let x: i64? = 6; if (x != null) { defer println(x + 1); "
+             "if (x == 6) { x = null; return; } }", "E0401"),
             ("const h = sync.atomicNew(1); defer sync.atomicFree(h); sync.atomicFree(h);", "E0204"),
             ("const h = sync.atomicNew(1); { defer sync.atomicFree(h); } sync.atomicLoad(h);", "E0204"),
         ]:
