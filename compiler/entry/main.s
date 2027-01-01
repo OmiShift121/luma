@@ -30,7 +30,7 @@ m_link_count:   .quad 0
 .global g_native_link
 g_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
 m_link_args:    .space LINK_ARG_CAP * 8
-m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
+m_cc_argv:      .space (LINK_ARG_CAP + 7) * 8    # cc, object, -o, output, args, -lssl, -lcrypto, NULL
 m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
 m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
@@ -679,6 +679,12 @@ luma_entry:
 1:  lea rax, [rip + .Ldef_main_lm]
     mov qword ptr [rip + m_in_file], rax
     jmp .Lct_run_file
+.Lct_ssl:
+    # Tests run as static executables in memory, without a linker.
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_test_ssl]
+    call write_cstr
+    jmp .Lexit_fail
 .Lct_no_proj:
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_no_input]
@@ -686,9 +692,12 @@ luma_entry:
     jmp .Lexit_fail
 
 .Lct_run_file:
+    mov qword ptr [rip + g_native_link], 0
     call prepare_codegen
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + g_libc_ssl], 0
+    jne .Lct_ssl
     call require_runnable_target
 
     # Discover module-0 functions marked @test or named test_* (0 params)
@@ -1524,6 +1533,14 @@ run_frontend_and_sema:
 
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
+    # TLS builtins come from OpenSSL. An explicit --obj leaves the linking to
+    # the caller.
+    cmp qword ptr [rip + g_libc_ssl], 0
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne 1f
+    mov qword ptr [rip + g_native_link], 1
+1:
     cmp qword ptr [rip + g_native_link], 0
     je .Lrfs_spin
     cmp qword ptr [rip + g_target], TARGET_X86_64
@@ -1563,6 +1580,7 @@ run_frontend_and_sema:
 
 # compile_pipeline() -> runs full frontend + sema + opt + target backend
 compile_pipeline:
+    mov qword ptr [rip + g_native_link], 0
     # Explicit --obj stops before linking, even with project dependencies.
     cmp qword ptr [rip + m_cli_target], TARGET_OBJ
     je 1f
@@ -1741,6 +1759,11 @@ link_with_cc_quiet:
     inc r13
     inc rcx
     jmp 3b
+4:  cmp qword ptr [rip + g_libc_ssl], 0
+    je 4f
+    lea rax, [rip + .Llnk_ssl];       mov qword ptr [rbx + r13 * 8], rax
+    lea rax, [rip + .Llnk_crypto];    mov qword ptr [rbx + r13 * 8 + 8], rax
+    add r13d, 2
 4:  mov qword ptr [rbx + r13 * 8], 0
 
     mov rdi, rbx
@@ -1771,6 +1794,11 @@ link_with_cc_quiet:
     jne 1f
     lea rsi, [rip + .Lerr_musl]
 1:  call write_cstr
+    cmp qword ptr [rip + g_libc_ssl], 0
+    je .Llwc_err
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_cc_ssl]
+    call write_cstr
 .Llwc_err:
     pop rax
     mov eax, 1
@@ -1842,6 +1870,10 @@ SEC_RODATA
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
+.Lerr_cc_ssl: .asciz "  note: SSL_* and TLS_* builtins link with OpenSSL 1.1 or later; install its development package (libssl-dev, openssl-devel)\n"
+.Lerr_test_ssl: .asciz "error[E0501]: 'luma test' cannot link OpenSSL, which SSL_* and TLS_* builtins need\n  help / what you can do: keep those calls in a program started with 'luma run' or 'luma build'\n"
+.Llnk_ssl:      .asciz "-lssl"
+.Llnk_crypto:   .asciz "-lcrypto"
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 4096)\n"
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"

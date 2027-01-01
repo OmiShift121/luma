@@ -1,0 +1,158 @@
+// Calls every native C library builtin through the compiler. Prints each
+// failed check and a summary. Runs standalone and, with -lm, linked to libc.
+function check(ok: bool, name: str): i64 {
+    if (!ok) { println("FAIL " + name); return 1; }
+    return 0;
+}
+unsafe function ptrOf(s: str): ptr { let v = s; return memRead(addrOf(v)) as ptr; }
+unsafe function errno(): i64 { return memRead32(__errno_location()) as i64; }
+unsafe function text(p: ptr): str { return strstr(p, ""); }
+
+function allocator(): i64 { let f: i64 = 0; unsafe {
+    const a = calloc(10, 8);
+    f += check(a != 0 && a % 16 == 0 && memRead(a + 72) == 0, "calloc");
+    memWrite(a, 77);
+    const b = realloc(a, 100000);
+    f += check(b != 0 && memRead(b) == 77, "realloc");
+    f += check(calloc(4294967296, 4294967296) == 0 && errno() == 12, "calloc overflow");
+    free(b); free(0);
+    f += check(malloc_trim(0) == 1, "malloc_trim");
+    const c = malloc(1000000); f += check(c != 0, "malloc"); free(c);
+} return f; }
+
+function strings(): i64 { let f: i64 = 0; unsafe {
+    const a = calloc(1, 64); const b = calloc(1, 64);
+    f += check(memcpy(a, ptrOf("hello world"), 12) == a && strlen(a) == 11, "memcpy strlen");
+    f += check(memmove(a + 2, a, 12) == a + 2 && text(a) == "hehello world", "memmove");
+    memcpy(b, a, 14);
+    f += check(memcmp(a, b, 14) == 0, "memcmp equal");
+    memWrite8(b, 200);
+    f += check(memcmp(a, b, 14) < 0 && strcmp(b, a) > 0, "memcmp unsigned, negative i32");
+    f += check(memmem(a, 14, "world", 5) == a + 8 && memmem(a, 14, "x", 1) == 0, "memmem");
+    const d = strdup(a); f += check(d != a && strcmp(d, a) == 0, "strdup"); free(d);
+    const e = strndup(a, 4); f += check(strlen(e) == 4 && text(e) == "hehe", "strndup"); free(e);
+    f += check(strstr(a, "wor") == "world", "strstr");
+    f += check(strchr("abc", 99) != 0 && strchr("abc", 100) == 0, "strchr");
+    f += check(strcasecmp(ptrOf("Keep-Alive"), "keep-alive") == 0 && strcasecmp(ptrOf("a"), "B") < 0, "strcasecmp");
+    f += check(strncasecmp(ptrOf("Content-Length"), "CONTENT-type", 8) == 0, "strncasecmp");
+    f += check(CRYPTO_memcmp(a, a, 14) == 0 && CRYPTO_memcmp(a, b, 14) != 0, "CRYPTO_memcmp");
+    free(a); free(b);
+} return f; }
+
+function sockets(): i64 { let f: i64 = 0; unsafe {
+    const addr = calloc(1, 16); const len = calloc(1, 8); const buf = calloc(1, 64); const ev = calloc(4, 12);
+    memWrite8(addr, 2); memWrite8(addr + 4, 127); memWrite8(addr + 7, 1); memWrite32(len, 16);
+    const s = socket(2, 2049, 0); const one = calloc(1, 4); memWrite32(one, 1);
+    f += check(s >= 0 && setsockopt(s, 1, 2, one, 4) == 0, "socket setsockopt");
+    f += check(bind(s, addr, 16) == 0 && listen(s, 8) == 0, "bind listen");
+    f += check(accept4(s, 0, 0, 0) == -1 && errno() == 11, "accept4 EAGAIN");
+    f += check(getsockopt(s, 1, 30, one, len) == 0 && memRead32(one) == 1 && memRead32(len) == 4, "getsockopt");
+    // The port comes from the address of an accepted connection's peer, so ask the kernel via connect.
+    const ep = epoll_create1(524288);
+    f += check(ep >= 0, "epoll_create1");
+    memWrite32(ev, 1); memWrite(ev + 4, 4242);
+    f += check(epoll_ctl(ep, 1, s, ev) == 0, "epoll_ctl");
+    f += check(epoll_ctl(ep, 1, s, ev) == -1 && errno() == 17, "epoll_ctl EEXIST");
+    f += check(epoll_wait(ep, ev, 4, 0) == 0, "epoll_wait idle");
+    f += check(epoll_wait(ep, ev, 0, 0) == -1 && errno() == 22, "epoll_wait EINVAL");
+    f += check(close(s) == 0 && close(s) == -1 && errno() == 9, "close EBADF");
+    // A fixed port for the full exchange
+    const l = socket(2, 2049, 0); setsockopt(l, 1, 2, one, 4); memWrite8(addr + 2, 173); memWrite8(addr + 3, 55);
+    f += check(bind(l, addr, 16) == 0 && listen(l, 8) == 0, "listen on 44343");
+    memWrite32(ev, 1); memWrite(ev + 4, 4242); epoll_ctl(ep, 1, l, ev);
+    const c = socket(2, 2049, 0);
+    const r = connect(c, addr, 16); f += check(r == 0 || errno() == 115, "connect EINPROGRESS");
+    f += check(epoll_wait(ep, ev, 4, 2000) == 1 && memRead(ev + 4) == 4242, "epoll_wait data");
+    memWrite32(len, 16);
+    const p = accept4(l, addr, len, 2048); f += check(p >= 0 && memRead32(len) == 16, "accept4");
+    f += check(send(c, ptrOf("ping"), 4, 16384) == 4, "send");
+    memWrite32(ev, 1); memWrite(ev + 4, 7); epoll_ctl(ep, 1, p, ev); epoll_wait(ep, ev, 4, 2000);
+    f += check(recv(p, buf, 64, 0) == 4 && text(buf) == "ping", "recv");
+    f += check(recv(p, buf, 64, 0) == -1 && errno() == 11, "recv EAGAIN");
+    f += check(write(p, ptrOf("pong"), 4) == 4 && shutdown(p, 1) == 0, "write shutdown");
+    memWrite32(ev, 1); memWrite(ev + 4, 9); epoll_ctl(ep, 1, c, ev); epoll_wait(ep, ev, 4, 2000);
+    f += check(read(c, buf, 64) == 4 && text(buf) == "pong" && read(c, buf, 64) == 0, "read then end");
+    close(c); close(p); close(l); close(ep); free(addr); free(len); free(buf); free(ev); free(one);
+} return f; }
+
+function names(): i64 { let f: i64 = 0; unsafe {
+    const hints = calloc(1, 48); const out = calloc(1, 8);
+    memWrite32(hints, 4); memWrite32(hints + 8, 1);
+    f += check(getaddrinfo(ptrOf("127.0.0.1"), ptrOf("8080"), hints, out) == 0, "getaddrinfo");
+    const ai = memRead(out) as ptr; const sa = memRead(ai + 24) as ptr;
+    f += check(memRead32(ai + 4) == 2 && memRead32(ai + 16) == 16 && memRead8(sa + 4) == 127 && memRead8(sa + 2) == 31 && memRead8(sa + 3) == 144, "addrinfo layout");
+    freeaddrinfo(ai);
+    f += check(getaddrinfo(ptrOf("not a name"), 0, hints, out) == -2, "EAI_NONAME");
+    free(hints); free(out);
+} return f; }
+
+// Runs on the signal frame and must return through the restorer.
+function onSignal(n: i64) { unsafe { const p = calloc(1, 8); memWrite8(p, n + 65); memWrite8(p + 1, 10); write(1, p, 2); } }
+
+function signals(): i64 { let f: i64 = 0; unsafe {
+    const set = calloc(1, 128); const old = calloc(1, 128); const info = calloc(1, 128);
+    f += check(signal(13, fnPtr(onSignal)) == 0, "signal");
+    const s = socket(2, 1, 0);                  // unconnected: SIGPIPE on send
+    f += check(shutdown(s, 2) == -1 && errno() == 107, "shutdown ENOTCONN");
+    f += check(send(s, set, 1, 0) == -1 && errno() == 32, "send EPIPE after the handler returned"); close(s);
+    memWrite(set, -1); f += check(sigemptyset(set) == 0 && memRead(set) == 0, "sigemptyset");
+    f += check(sigaddset(set, 12) == 0 && memRead(set) == 2048 && sigaddset(set, 65) == -1 && errno() == 22, "sigaddset");
+    f += check(sigprocmask(0, set, old) == 0, "sigprocmask");
+    const fd = signalfd(-1, set, 526336); f += check(fd >= 0, "signalfd");
+    f += check(read(fd, info, 128) == -1 && errno() == 11, "signalfd empty");
+    f += check(signal(13, 0) == fnPtr(onSignal), "signal previous");
+    close(fd); sigprocmask(2, old, 0); free(set); free(old); free(info);
+} return f; }
+
+function clocks(): i64 { let f: i64 = 0; unsafe {
+    const ts = calloc(1, 16); const tm = calloc(1, 56); const buf = calloc(1, 64);
+    f += check(clock_gettime(1, ts) == 0 && memRead(ts) > 0 && memRead(ts + 8) < 1000000000, "clock_gettime");
+    f += check(clock_gettime(99, ts) == -1 && errno() == 22, "clock_gettime EINVAL");
+    const now = time(ts); f += check(now == memRead(ts) && now > 1700000000, "time");
+    memWrite(ts, 1000000000);
+    f += check(localtime_r(ts, tm) == tm && memRead32(tm + 20) == 101, "localtime_r");
+    const n = strftime(buf, 64, "%Y-%m-%d %H:%M:%S %Z", tm);
+    f += check(n > 19 && text(buf).startsWith("2001-09-09 0"), "strftime " + text(buf));
+    f += check(strftime(buf, 4, "%Y", tm) == 0, "strftime too small");
+    free(ts); free(tm); free(buf);
+} return f; }
+
+function files(): i64 { let f: i64 = 0; unsafe {
+    const st = calloc(1, 144); const buf = calloc(1, 64);
+    const dir = openat(-100, ptrOf("/tmp"), 65536, 0);
+    f += check(dir >= 0, "openat"); unlinkat(dir, ptrOf("luma_lc_test/f"), 0); unlinkat(dir, ptrOf("luma_lc_test"), 512);
+    f += check(mkdirat(dir, ptrOf("luma_lc_test"), 448) == 0, "mkdirat");
+    const fd = openat(dir, ptrOf("luma_lc_test/f"), 66, 384);
+    f += check(write(fd, ptrOf("0123456789"), 10) == 10 && pwrite(fd, ptrOf("AB"), 2, 4) == 2, "pwrite");
+    f += check(pread(fd, buf, 4, 3) == 4 && text(buf) == "3AB6", "pread");
+    f += check(lseek(fd, -2, 2) == 8 && read(fd, buf, 9) == 2, "lseek");
+    f += check(fsync(fd) == 0 && fstat(fd, st) == 0 && memRead(st + 48) == 10, "fstat");
+    f += check(stat(ptrOf("/tmp/luma_lc_test/f"), st) == 0 && stat(ptrOf("/nonexistent"), st) == -1 && errno() == 2, "stat");
+    close(fd); f += check(unlinkat(dir, ptrOf("luma_lc_test/f"), 0) == 0 && unlinkat(dir, ptrOf("luma_lc_test"), 512) == 0, "unlinkat");
+    close(dir); free(st); free(buf);
+} return f; }
+
+function crypto(): i64 { let f: i64 = 0; unsafe {
+    const out = calloc(1, 64);
+    f += check(SHA1(ptrOf("dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11"), 60, out) == out, "SHA1");
+    const b = calloc(1, 64);
+    f += check(EVP_EncodeBlock(b, out, 20) == 28 && text(b) == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "WebSocket accept key");
+    f += check(EVP_EncodeBlock(b, out, -1) == -1, "EVP_EncodeBlock negative");
+    memWrite(out, 0); memWrite(out + 8, 0);
+    f += check(RAND_bytes(out, 16) == 1 && (memRead(out) != 0 || memRead(out + 8) != 0) && RAND_bytes(out, -1) == 0, "RAND_bytes");
+    free(out); free(b);
+} return f; }
+
+function formatting(): i64 { let f: i64 = 0; unsafe {
+    const args = calloc(3, 8); const buf = calloc(1, 64);
+    memWrite(args, -42); memWrite(args + 8, 48879); memWrite(args + 16, ptrOf("text"));
+    f += check(luma_snprintf(buf, 64, "%05d|%#x|%-6s|", args, 3) == 20 && text(buf) == "-0042|0xbeef|text  |", "luma_snprintf");
+    f += check(luma_snprintf(buf, 5, "%s%s", args + 16, 1) == -1, "luma_snprintf argument count");
+    free(args); free(buf);
+} return f; }
+
+function main(): i64 {
+    const f = allocator() + strings() + sockets() + names() + signals() + clocks() + files() + crypto() + formatting();
+    println("failed: " + f.toString());
+    return f;
+}

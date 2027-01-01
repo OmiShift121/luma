@@ -715,6 +715,7 @@
 .equ HELPER_UEFI_VAR,       98
 .equ HELPER_PROD_EXT,       99
 .equ HELPER_STR_EVAC,       100
+.equ HELPER_LIBC_EXT,       101            # startup for C library builtins
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4

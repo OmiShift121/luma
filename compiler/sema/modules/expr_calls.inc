@@ -943,7 +943,7 @@ sema_expr:
     mov rsi, r15
     call sema_find_gfn
     cmp rax, -1
-    je .Lse_c_maybe_await
+    je .Lse_c_libc
     mov edi, eax
     mov rsi, r12
     call sema_call_gfn
@@ -951,6 +951,13 @@ sema_expr:
     je .Lse_c_undef
     mov qword ptr [r12 + NODE_OFF_C], 0
     jmp .Lse_c_user
+
+.Lse_c_libc:
+    # C and POSIX functions the compiler provides
+    cmp qword ptr [r12 + NODE_OFF_C], 0; jne .Lse_c_undef
+    call sema_libc_builtin
+    cmp rax, -1
+    jne .Lse_c_user
 
 .Lse_c_maybe_await:
     # A declared callable named `await` takes precedence. For the operator

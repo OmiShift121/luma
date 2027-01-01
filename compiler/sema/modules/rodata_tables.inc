@@ -1081,3 +1081,9 @@ SEC_RODATA
 .Le_lam_depth_title:    .asciz "closures nested too deeply"
 .Le_lam_depth_cause:    .asciz "Luma supports up to 4 levels of nested closure definitions"
 .Le_lam_depth_help:     .asciz "extract an inner lambda into a named helper function"
+
+.Llxs_title:  .asciz "C library builtins are unavailable on this target"
+.Llxs_cause:  .asciz "memcpy, socket, SSL_read and the other C functions built into Luma need Linux x86_64"
+.Llxs_help:   .asciz "build with --target x86_64, or use the net, tls, fs, time and crypto modules"
+.Llxs_table:
+.include "compiler/sema/modules/libc_ext_sigs.inc"

@@ -3,6 +3,8 @@
 .global sema_run
 sema_run:
     mov qword ptr [rip + g_recv_used], 0
+    mov qword ptr [rip + g_libc_used], 0
+    mov qword ptr [rip + g_libc_ssl], 0
     mov qword ptr [rip + s_gfn_count], 0
     mov qword ptr [rip + s_gfn_inst_cnt], 0
     mov qword ptr [rip + s_closure_hint], 0

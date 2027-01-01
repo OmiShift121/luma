@@ -1,0 +1,45 @@
+// errno is per thread, and the allocator survives concurrent use, in threads
+// started by spawn and by parallel loops.
+import { spawn, join } from "sync";
+
+function errors(x: i64): i64 {
+    let bad: i64 = 0;
+    for (let i: i64 = 0; i < 20000; i += 1) { unsafe {
+        const e = __errno_location();
+        if (x % 2 == 0) { close(-1); if (memRead32(e) != 9) { bad += 1; } }
+        else { socket(999, 1, 0); if (memRead32(e) != 97) { bad += 1; } }
+    } }
+    return bad;
+}
+function churn(seed: i64): i64 {
+    let bad: i64 = 0; let s = seed * 7919 + 1;
+    unsafe {
+        const slots = calloc(64, 8);
+        for (let i: i64 = 0; i < 100000; i += 1) {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            const k = slots + s / 64 % 64 * 8; const n = 16 + s / 4096 % 2000;
+            const p = memRead(k) as ptr;
+            if (p == 0) {
+                const q = calloc(1, n as u64);
+                if (q == 0 || memRead(q + n - 8) != 0) { bad += 1; }
+                memWrite(q, n * 64 + seed); memWrite(q + n - 8, n + seed); memWrite(k, q);
+            } else {
+                const m = (memRead(p) - seed) / 64;
+                if (memRead(p + m - 8) != m + seed) { bad += 1; }
+                free(p); memWrite(k, 0);
+            }
+        }
+        for (let i: i64 = 0; i < 64; i += 1) { free(memRead(slots + i * 8) as ptr); }
+        free(slots);
+    }
+    return bad;
+}
+function main(): i64 {
+    const a = spawn(errors, 0); const b = spawn(errors, 1); const c = spawn(errors, 2);
+    const own = errors(1);
+    const e = own + join(a) + join(b) + join(c);
+    const t1 = spawn(churn, 1); const t2 = spawn(churn, 2); const t3 = spawn(churn, 3); const t4 = spawn(churn, 4);
+    const m = churn(5) + join(t1) + join(t2) + join(t3) + join(t4);
+    println("errno mixups: " + e.toString() + ", damaged blocks: " + m.toString());
+    return e + m;
+}

@@ -28,4 +28,5 @@
 .include "compiler/sema/modules/builtins_uefi.inc"
 .include "compiler/sema/modules/builtins_stdlib_ext.inc"
 .include "compiler/sema/modules/generics_closures.inc"
+.include "compiler/sema/modules/libc_ext.inc"
 .include "compiler/sema/modules/rodata_tables.inc"

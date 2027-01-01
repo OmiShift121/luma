@@ -82,6 +82,10 @@ g_err_count:    .quad 0
 g_target:       .quad 0
 .global g_single_core
 g_single_core:  .quad 0
+.global g_libc_used
+g_libc_used:    .quad 0      # the program calls a C library builtin
+.global g_libc_ssl
+g_libc_ssl:     .quad 0      # one of them needs OpenSSL
 .global g_cpu_count
 g_cpu_count:    .quad 0
 .global g_release
