@@ -275,6 +275,8 @@
 .Lac_os_fork:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xD2800220; call a64_emit32    # mov x0, #17 (SIGCHLD)
     mov edi, 0xD2800001; call a64_emit32    # mov x1, #0
     mov edi, 0xD2800002; call a64_emit32    # mov x2, #0

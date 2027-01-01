@@ -49,14 +49,22 @@ elf64_emit:
     mov byte ptr [r12 + 4],  2          # ELFCLASS64
     mov byte ptr [r12 + 5],  1          # ELFDATA2LSB
     mov byte ptr [r12 + 6],  1          # EV_CURRENT
-    mov byte ptr [r12 + 7],  0          # ELFOSABI_NONE
+    xor eax, eax                        # ELFOSABI_NONE
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 0f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 10f
+0:  mov eax, 9                          # ELFOSABI_FREEBSD
+10: mov byte ptr [r12 + 7],  al
 
     mov word ptr [r12 + 16], 2          # e_type = ET_EXEC
     mov eax, 62                         # EM_X86_64
     xor edx, edx                        # e_flags = 0
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 11f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov eax, 183                        # EM_AARCH64
+11: mov eax, 183                        # EM_AARCH64
     jmp 2f
 1:  cmp qword ptr [rip + g_target], TARGET_RISCV64
     jne 2f

@@ -110,6 +110,8 @@
 .Lsbf_stream_target:
     cmp qword ptr [rip + g_target], TARGET_X86_64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 1f
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_fsos_code]
     lea rdx, [rip + .Le_stream_title]
@@ -661,6 +663,8 @@
     cmp rax, TARGET_LINUX_ARM64; je 2f
     cmp rax, TARGET_WINDOWS_ARM64; je 2f
     cmp rax, TARGET_MACOS_X64; je 2f
+    cmp rax, TARGET_FREEBSD_X64; je 2f
+    cmp rax, TARGET_FREEBSD_ARM64; je 2f
     cmp rax, TARGET_X86_64; je 2f
     cmp rax, TARGET_OBJ; je 2f
     cmp rax, TARGET_WINDOWS_X64; je 2f
@@ -822,6 +826,8 @@
     cmp rax, TARGET_LINUX_ARM64; je .Lsbn_i64_0_unchecked
     cmp rax, TARGET_MACOS_X64;   je .Lsbn_i64_0_unchecked
     cmp rax, TARGET_MACOS_ARM64; je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_FREEBSD_X64; je .Lsbn_i64_0_unchecked
+    cmp rax, TARGET_FREEBSD_ARM64; je .Lsbn_i64_0_unchecked
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_fsos_code]
     lea rdx, [rip + .Le_fork_title]
