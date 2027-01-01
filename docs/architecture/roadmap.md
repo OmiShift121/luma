@@ -17,9 +17,14 @@ and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
 The 0.12 development branch builds all 12 compiler images from a
 Luma-built seed. The Linux x86-64 and ARM64 compilers pass all 97
 output fixtures in debug and release, including single-precision rounding
-and four-byte `f32` storage. The assembly compiler remains
-the default for releases while work continues on runtime diagnostics,
-long-running programs, native platform testing and editor tooling.
+and four-byte `f32` storage. The Linux tests compare runtime messages
+and exercise worker cleanup after repeated requests. Apple Silicon CI
+rebuilds the ARM64 and Intel macOS images, using Rosetta for Intel.
+
+On Linux x86-64 the formatter runs in Luma. The language server still
+requires the full compiler beside it. The assembly compiler remains the
+release default while command coverage, diagnostics and platform support
+differ. Windows ARM32 execution needs a host that can run ARM32 programs.
 
 ### Language and platform changes
 

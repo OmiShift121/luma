@@ -309,6 +309,9 @@ to require execution of the ARM32 compiler and its output.
 After building both compilers, run
 `python3 -B bench/race/compare_compilers.py --output build/comparison.json`.
 The runner checks 154 answers against Python on every launch. It compares
-whole programs including startup and output, using six measured launches
-per compiler after one warmup. The JSON records compiler versions, Luma
-binary digests, build flags, CPU, revision, output sizes and all timings.
+whole programs including startup and output. The default comparison runs
+both Luma compilers and Clang. Add `--rust --go` to include Rust and Go.
+After one warmup per program, each takes every position in the running
+order twice, giving six measured launches by default or ten with all five
+programs. The JSON records compiler versions, Luma binary digests, build
+flags, CPU, revision, output sizes and all measured timings.
