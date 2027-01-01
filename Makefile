@@ -20,30 +20,26 @@ OBJ_DIR   := $(BUILD_DIR)/obj
 GEN_DIR   := $(BUILD_DIR)/gen
 TARGET    ?= $(BUILD_DIR)/luma
 
-HOST_OS      := $(shell uname -s)
-HOST_ARCH    := $(shell uname -m)
-
-# Use every core unless the command line already says -j. GNU Make 3.81 does not
-# show -j1 in MAKEFLAGS, so look at its command line as well.
-ifeq (,$(filter -j% --jobs%,$(MAKEFLAGS) $(shell ps -o args= -p $$PPID 2>/dev/null)))
-MAKEFLAGS += -j$(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+# Everything asked of this computer, in one shell: starting a process for each costs more than
+# assembling a file. Words: system, processor, version, edition, commit, full commit, date, cores.
+# VERSION is the single source of truth for the compiler version. The default edition for new
+# projects changes with compiler releases, never the clock. Cores: 0 when the command line
+# already says -j (GNU Make 3.81 does not show -j1 in MAKEFLAGS).
+HOST := $(shell sh tools/host_info.sh "$(SOURCE_DATE_EPOCH)" "$(filter -j% --jobs%,$(MAKEFLAGS))" $$PPID)
+HOST_OS          := $(word 1,$(HOST))
+HOST_ARCH        := $(word 2,$(HOST))
+LUMA_VERSION     := $(word 3,$(HOST))
+LUMA_EDITION     := $(word 4,$(HOST))
+LUMA_COMMIT      := $(filter-out none,$(word 5,$(HOST)))
+LUMA_COMMIT_FULL := $(filter-out none,$(word 6,$(HOST)))
+LUMA_BUILD_DATE  := $(word 7,$(HOST))
+ifneq (0,$(word 8,$(HOST)))
+MAKEFLAGS += -j$(word 8,$(HOST))
 endif
-
-# VERSION is the single source of truth for the compiler version.
-LUMA_VERSION := $(strip $(shell cat VERSION))
 VER_PARTS    := $(subst ., ,$(LUMA_VERSION))
 VER_MAJOR    := $(word 1,$(VER_PARTS))
 VER_MINOR    := $(word 2,$(VER_PARTS))
 VER_PATCH    := $(word 3,$(VER_PARTS))
-# The default for new projects changes with compiler releases, never the clock.
-LUMA_EDITION := $(shell if [ "$(VER_MAJOR)" -eq 0 ] && [ "$(VER_MINOR)" -lt 11 ]; then echo 2026; else echo 2027; fi)
-LUMA_COMMIT      := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
-LUMA_COMMIT_FULL := $(shell git rev-parse HEAD 2>/dev/null)
-ifneq (,$(filter Darwin FreeBSD,$(HOST_OS)))
-LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -r $(SOURCE_DATE_EPOCH)) +%F)
-else
-LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -d @$(SOURCE_DATE_EPOCH)) +%F)
-endif
 
 ASM_COMMON_SRCS := \
 	compiler/entry/main.s \
@@ -142,7 +138,14 @@ else
 OBJS := $(patsubst %.s,$(OBJ_DIR)/%.o,$(ASM_SRCS)) $(OBJ_DIR)/gen/version.o
 endif
 
-.PHONY: all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo uefi-selftest uefi-arm64-selftest dist-compilers site site-deploy help FORCE
+.DEFAULT_GOAL := all
+
+# One mkdir for all folders, before the first object.
+$(OBJS): | folders
+folders:
+	@mkdir -p $(sort $(GEN_DIR)/ $(dir $(OBJS) $(TARGET)))
+
+.PHONY: folders all clean test examples bench mbr-demo uefi-demo uefi-arm64-demo uefi-selftest uefi-arm64-selftest dist-compilers site site-deploy help FORCE
 
 ifeq ($(HOST_OS),Darwin)
 
@@ -150,36 +153,29 @@ all: $(TARGET)
 
 ifeq ($(NATIVE_ARM64),1)
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	clang -arch arm64 $(MACLINK) -o $@ $(OBJS)
 	@$(STRIP) $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, native macOS ARM64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	clang -arch arm64 -x assembler -c -I . -o $@ $<
 
 $(A64_SYS_OBJ): compiler/common/sys_darwin_arm64.s compiler/common/sha256_arm64.inc
-	@mkdir -p $(dir $@)
 	clang -arch arm64 -x assembler -c -I . -o $@ $<
 
 $(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
-	@mkdir -p $(dir $@)
 	@python3 tools/x64_to_arm64.py "$<" -o "$@.s" --root . --os darwin
 	clang -arch arm64 -x assembler -c -I . -o "$@" "$@.s"
 else
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	clang -arch x86_64 $(MACLINK) -o $@ $(OBJS)
 	@$(STRIP) $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, macOS x86_64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	clang -arch x86_64 -x assembler -c -I . -o $@ $<
 
 $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
-	@mkdir -p $(dir $@)
 	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
 	clang -arch x86_64 -x assembler -c -I . -o "$@" "$@.s"
 endif
@@ -214,16 +210,13 @@ else ifeq ($(HOST_FREEBSD),1)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s, native FreeBSD amd64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	$(CC) -x assembler -c -I . -o $@ $<
 
 $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
-	@mkdir -p $(dir $@)
 	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
 	$(CC) -x assembler -c -I . -o "$@" "$@.s"
 
@@ -232,16 +225,13 @@ else ifeq ($(HOST_WIN64),1)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	$(CC) -nostdlib -Wl,-e,mainCRTStartup -Wl,--gc-sections -o $@ $(OBJS) -lkernel32
 	@printf "Built %s (%s bytes, luma %s, Windows x64)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc
-	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 else ifeq ($(HOST_OS)/$(HOST_ARCH),Linux/aarch64)
@@ -249,20 +239,16 @@ else ifeq ($(HOST_OS)/$(HOST_ARCH),Linux/aarch64)
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s, native Linux ARM64)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	$(AS) -I . -o $@ $<
 
 $(A64_SYS_OBJ): compiler/common/sys_linux_arm64.s compiler/common/sha256_arm64.inc
-	@mkdir -p $(dir $@)
 	$(AS) -I . -o $@ $<
 
 $(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
-	@mkdir -p $(dir $@)
 	@python3 tools/x64_to_arm64.py "$<" -o "$@.s" --root . --os linux
 	$(AS) -I . -o "$@" "$@.s"
 
@@ -287,16 +273,13 @@ else
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
-	@mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
-	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc
-	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 test: $(TARGET)
@@ -355,19 +338,19 @@ $(OBJ_DIR)/compiler/backend/arm32/win_arm32.o $(OBJ_DIR)/arm64/compiler/backend/
 $(OBJ_DIR)/arm64/compiler/project/packages.o: compiler/project/git.inc compiler/project/selectors.inc
 
 # Share release metadata across all compiler hosts. Only replace changed files.
-$(GEN_DIR)/version.s: FORCE
-	@mkdir -p $(dir $@)
-	@printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
-		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)" > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+# Ends the recipe of a generated file: $$new becomes its text, unless it is that already.
+SAVE_NEW = old=; if [ -f $@ ]; then old=$$(cat $@); fi; \
+	if [ "$$new" != "$$old" ]; then printf '%s\n' "$$new" > $@; fi
+
+$(GEN_DIR)/version.s: FORCE | folders
+	@new=$$(printf '%s\n.global g_luma_version_str\ng_luma_version_str: .asciz "%s"\n.global g_luma_edition_str\ng_luma_edition_str: .asciz "%s"\n.global g_luma_commit_str\ng_luma_commit_str: .asciz "%s"\n.global g_luma_commit_full_str\ng_luma_commit_full_str: .asciz "%s"\n.global g_luma_build_date_str\ng_luma_build_date_str: .asciz "%s"\n' \
+		"$(VER_RO_SEC)" "$(LUMA_VERSION)" "$(LUMA_EDITION)" "$(LUMA_COMMIT)" "$(LUMA_COMMIT_FULL)" "$(LUMA_BUILD_DATE)"); $(SAVE_NEW)
 
 FORCE:
 
-$(GEN_DIR)/version.inc: FORCE
-	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+$(GEN_DIR)/version.inc: FORCE | folders
+	@new=$$(printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)"); $(SAVE_NEW)
 
 # The bootstrap sources are also compiled directly and copied to isolated
 # directories for cross-builds. Keep their metadata in one generated module.
