@@ -46,7 +46,32 @@ function floats(): f64[2] { return [1.5, 2.5]; }
 // The upper bits of the length must survive generic specialization.
 function large<T>(seed: T): u8[65535] { return [27; 65535]; }
 
+struct Trace { value: i64 }
+
+// Returning an array snapshots its elements before either cleanup mutates it.
+function snapshot(mut trace: Trace, early: bool): i64[2] {
+    let source = [5, 6];
+    defer {
+        source[0] += 10;
+        trace.value = trace.value * 100 + source[0];
+    }
+    {
+        defer {
+            source[0] += 1;
+            trace.value = source[0];
+        }
+        if (early) { return source; }
+    }
+    return [source[1], source[0] + 1];
+}
+
 function main() {
+    let trace = Trace { value: 0 };
+    const early = snapshot(trace, true);
+    assert(early[0] == 5 && early[1] == 6 && trace.value == 616);
+    const late = snapshot(trace, false);
+    assert(late[0] == 6 && late[1] == 7 && trace.value == 616);
+
     let first = pair(1);
     const saved = first;
     const second = pair(10);

@@ -50,6 +50,10 @@ def check(compiler):
             build(source, target, error=UNSUPPORTED)
 
         cases = (
+            ("function bad(x: bool): i64[2] { defer println(1); if (x) { return pair(); } }", "every path"),
+            ("function bad(): i64[2] { defer println(1); return [1]; }", "array literal length"),
+            ("function bad(): i64[2] { defer { return pair(); } }", "Invalid defer statement"),
+            ("function bad(): i64[2] { defer println(1); return; }", "return expression type"),
             ("function bad(): i64[3] { return pair(); }", "return expression type"),
             ("function bad(): u8[2] { const x = [1, 2]; return x; }", "return expression type"),
             ("function bad(): i64[2] { return [1]; }", "array literal length"),
