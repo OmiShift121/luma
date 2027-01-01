@@ -260,7 +260,7 @@ else
 fi
 
 RC=0
-ERR_RETURN="$("$LUMA" check "$ROOT/tests/diagnostics/bare_return_fail.lm" 2>&1)" || RC=$?
+ERR_RETURN="$("$LUMA" check "$ROOT/tests/cli/bare_return_fail.lm" 2>&1)" || RC=$?
 if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0401]:' <<< "$ERR_RETURN")" -eq 7 ] &&
         [ "$(grep -cF 'error[' <<< "$ERR_RETURN")" -eq 7 ]; then
     ok "Bare returns require void functions and consistent lambda results"
