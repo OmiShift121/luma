@@ -289,3 +289,20 @@ After changing those routines, run `make`, then regenerate the x86-64 and
 ARM64 helpers with `python3 tools/selfhost_numeric.py` and
 `python3 tools/selfhost_arm64.py`. The latter uses the freshly built full
 compiler to emit the ARM64 Linux synchronization helper.
+
+### macOS and Windows host checks
+
+On Apple Silicon, run `make bootstrap BOOTSTRAP_SEED=/path/to/luma-macos-arm64`.
+The macOS CI job rebuilds both Mac images from a Linux cross-build, compares
+the output byte for byte and runs a program compiled with stage 3. It runs
+Intel executables through Rosetta. On Windows ARM64, the host test asks
+Windows whether it can run ARM32 code. On a compatible machine run
+`python tests/cli/selfhost_hosts.py --dist compilers --windows-arch arm32`
+to require execution of the ARM32 compiler and its output.
+
+After building both compilers, run
+`python3 -B bench/race/compare_compilers.py --output build/comparison.json`.
+The runner checks 154 answers against Python on every launch. It compares
+whole programs including startup and output, using six measured launches
+per compiler after one warmup. The JSON records compiler versions, Luma
+binary digests, build flags, CPU, revision, output sizes and all timings.

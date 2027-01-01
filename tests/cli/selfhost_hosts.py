@@ -152,7 +152,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--wine", help="also execute the Windows x64 compiler via this Wine executable")
-    parser.add_argument("--windows-arch", choices=("arm64", "x86_64"),
+    parser.add_argument("--windows-arch", choices=("arm64", "arm32", "x86_64", "x86"),
                         help="select the OS architecture when the Python runtime is emulated")
     args = parser.parse_args()
     if args.windows_arch and sys.platform != "win32":
@@ -162,7 +162,12 @@ def main():
         for arch in arches:
             path = dist / f"luma-{system}-{arch}"
             with path.open("rb") as stream:
-                assert stream.read(4) == (b"\x7fELF" if system == "linux" else b"\xcf\xfa\xed\xfe"), path
+                header = stream.read(8)
+            if system == "linux":
+                assert header[:4] == b"\x7fELF", path
+            else:
+                cpu = 0x0100000C if arch == "arm64" else 0x01000007
+                assert struct.unpack("<II", header) == (0xFEEDFACF, cpu), path
     for arch in WINDOWS:
         check_pe(dist / f"luma-windows-{arch}.exe", arch)
     print("[PASS] 12 host images and kernel32-only PE imports")
@@ -175,9 +180,30 @@ def main():
             exercise(dist, "linux-" + arch, [command])
     if sys.platform == "win32":
         machine = args.windows_arch or platform.machine().lower()
-        hosts = {"arm64": ["arm64"], "amd64": ["x86_64", "x86"], "x86_64": ["x86_64", "x86"]}
-        for arch in hosts.get(machine, ["x86"]):
-            exercise(dist, "windows-" + arch, [])
+        if machine in ("arm", "armv7l"):
+            machine = "arm32"
+        if machine == "amd64":
+            machine = "x86_64"
+        if machine not in WINDOWS:
+            parser.error(f"Unknown Windows architecture {machine}")
+        exercise(dist, "windows-" + machine, [])
+        if machine == "x86_64":
+            exercise(dist, "windows-x86", [])
+        if machine == "arm64":
+            # Windows 11 ARM64 images differ in their ARM32 guest support.
+            # Never classify a broken compiler image as an unsupported host.
+            import ctypes
+            supported = ctypes.c_int()
+            probe = ctypes.WinDLL("kernel32").IsWow64GuestMachineSupported
+            probe.argtypes = [ctypes.c_ushort, ctypes.POINTER(ctypes.c_int)]
+            probe.restype = ctypes.c_long
+            status = probe(WINDOWS["arm32"], ctypes.byref(supported))
+            if status < 0:
+                raise OSError(f"ARM32 support probe failed with HRESULT {status:#x}")
+            if supported.value:
+                exercise(dist, "windows-arm32", [])
+            else:
+                print("[SKIP] This Windows ARM64 host cannot execute ARM32 images")
     elif args.wine:
         exercise(dist, "windows-x86_64", [args.wine])
 
