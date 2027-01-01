@@ -1222,6 +1222,9 @@ a64_icsel_emit_arm:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Liea_simple
     cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_STAR; jne .Liea_simple
+    # If the signed product fits then adding one also fits, since
+    # INT64_MAX is not a multiple of three. Attribute failure to '*'.
+    mov r12, rax
     # Extract reg from either A or B of inner mul
     push rax
     mov rdi, qword ptr [rax + NODE_OFF_A]; call a64_try_ireg
@@ -1326,6 +1329,7 @@ a64_icsel_emit_arm:
 47: or edi, 0xCB000000; call a64_emit32; jmp .Liea_ret
 46: or edi, 0x8B000000; call a64_emit32
 .Liea_ret:
+    mov edx, dword ptr [r12 + NODE_OFF_TOK] # checked operator token
     mov eax, r15d
     pop r15; pop r14; pop r13; pop r12; pop rbx
     ret
@@ -1522,6 +1526,7 @@ a64_try_if_icsel:
     mov esi, 2; mov edx, 4
     call a64_icsel_emit_arm
     mov dword ptr [rsp + 28], eax           # ovf1
+    mov dword ptr [rsp + 36], edx           # then token
 
     # 2. If has_else, speculatively evaluate arm2 -> x3 (ovf in w5)
     mov dword ptr [rsp + 32], 0
@@ -1530,6 +1535,7 @@ a64_try_if_icsel:
     mov esi, 3; mov edx, 5
     call a64_icsel_emit_arm
     mov dword ptr [rsp + 32], eax           # ovf2
+    mov dword ptr [rsp + 40], edx           # else token
 1:
     # 3. Emit condition -> NZCV, eax = true_cond
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -1571,21 +1577,31 @@ a64_try_if_icsel:
     mov eax, dword ptr [rsp + 28]           # ovf1
     or eax, dword ptr [rsp + 32]            # ovf2
     test eax, eax; jz .Ltiic_yes
-    mov rdi, r12; call a64_set_loc
-    mov ecx, dword ptr [rsp + 28]           # reload ovf1 after call!
-    mov edx, dword ptr [rsp + 32]           # reload ovf2 after call!
+    mov ecx, dword ptr [rsp + 28]
+    mov edx, dword ptr [rsp + 32]
     test ecx, ecx; jz .Ltiic_ovf2_only
     test edx, edx; jz .Ltiic_ovf1_only
     # Both arms: csel w4, w4, w5, cond
     mov edi, ebx; shl edi, 12
     or edi, 0x1A850084; call a64_emit32     # csel w4, w4, w5, cond
-    jmp .Ltiic_ovf_cbnz
+    cmp qword ptr [rip + g_release], 0
+    jne .Ltiic_ovf_cbnz
+    # CSEL and CBZ preserve NZCV. On failure the original condition
+    # selects the source operator, even when both arms overflowed.
+    mov edi, 0x34000064; call a64_emit32    # cbz w4, +12
+    mov edi, dword ptr [rsp + 36]; call a64_set_loc_tok
+    mov edi, ebx; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+    mov edi, dword ptr [rsp + 40]; call a64_set_loc_tok
+    mov edi, ebx; xor edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+    jmp .Ltiic_yes
 .Ltiic_ovf1_only:
+    mov edi, dword ptr [rsp + 36]; call a64_set_loc_tok
     # Arm 1 only: csel w4, w4, wzr, cond
     mov edi, ebx; shl edi, 12
     or edi, 0x1A9F0084; call a64_emit32     # csel w4, w4, wzr, cond
     jmp .Ltiic_ovf_cbnz
 .Ltiic_ovf2_only:
+    mov edi, dword ptr [rsp + 40]; call a64_set_loc_tok
     # Arm 2 only: csel w4, wzr, w5, cond
     mov edi, ebx; shl edi, 12
     or edi, 0x1A8503E4; call a64_emit32     # csel w4, wzr, w5, cond
@@ -1616,6 +1632,7 @@ SEC_BSS
 .p2align 3
 a64_tre_top_off:    .quad 0                 # code_off right after prologue (param store entry!)
 a64_tre_eligible:   .quad 0                 # 1 if current function supports direct self tail-call
+a64_tre_return:     .quad 0                 # additive return being lowered
 a64_tre_tail_stmt:  .quad 0                 # node_idx of the last stmt of the function body (or -1)
 
 SEC_TEXT

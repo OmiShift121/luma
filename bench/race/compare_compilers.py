@@ -61,6 +61,8 @@ def run(args, work):
         "selfhost": [args.selfhost, "build", "--release", "race.lm"],
         "clang": ["clang", "-O3", "race.c"],
     }
+    if args.baseline:
+        commands["baseline"] = [args.baseline, "build", "--release", "race.lm"]
     if args.rust:
         Path("race.rs").write_text(build.source("rs"))
         commands["rust"] = ["rustc", "-O", "race.rs"]
@@ -68,11 +70,12 @@ def run(args, work):
         Path("race.go").write_text(build.source("go"))
         commands["go"] = ["go", "build", "race.go"]
     for name, cmd in commands.items():
-        is_luma = name in {"full", "selfhost"}
+        is_luma = name in {"full", "selfhost", "baseline"}
         flag = "-V" if is_luma else ("version" if name == "go" else "--version")
         version = capture(cmd[0], flag).splitlines()[0]
         if is_luma:
-            if not version.startswith(f"luma {args.version} (") or ("native self-hosted" in version) != (name == "selfhost"):
+            prefix = "luma " if name == "baseline" else f"luma {args.version} ("
+            if not version.startswith(prefix) or ("native self-hosted" in version) != (name == "selfhost"):
                 raise SystemExit(f"Unexpected {name} compiler: {version}")
         binary = work / name
         # Go requires build flags before source files.
@@ -106,11 +109,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=build.ROOT / "build/luma")
     parser.add_argument("--selfhost", type=Path, default=build.ROOT / "build/luma-selfhost")
+    parser.add_argument("--baseline", type=Path, help="also time an earlier assembly compiler")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rust", action="store_true", help="include rustc -O")
     parser.add_argument("--go", action="store_true", help="include go build")
     args = parser.parse_args()
     args.luma, args.selfhost = args.luma.resolve(), args.selfhost.resolve()
+    if args.baseline:
+        args.baseline = args.baseline.resolve()
     args.version = (build.ROOT / "VERSION").read_text().strip()
     original = Path.cwd()
     with tempfile.TemporaryDirectory() as directory:

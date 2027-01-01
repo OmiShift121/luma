@@ -98,47 +98,53 @@ g_used_helpers: .quad 0
 g_used_helpers2:.quad 0
 .global g_os_used
 g_os_used:      .quad 0     # bit 0 for environment/exec, bit 1 for program arguments
-.global g_helper_offs
-g_helper_offs:  .space 1024 # 128 x qword code offsets for emitted helpers
 .global g_cur_fn_tok
 g_cur_fn_tok:   .quad 0     # token idx of current enclosing function (for 'used by:' diagnostics)
 
-.global g_enums
-g_enums:        .space ENUM_MAX * ENUM_SIZE
 .global g_enum_count
 g_enum_count:   .quad 0
-.global g_evars
-g_evars:        .space EVAR_MAX * EVAR_SIZE
 .global g_evar_count
 g_evar_count:   .quad 0
-.global g_structs
-g_structs:      .space STRUCT_MAX * STRUCT_SIZE
 .global g_struct_count
 g_struct_count: .quad 0
-.global g_sfields
-g_sfields:      .space SFIELD_MAX * SFIELD_SIZE
 .global g_sfield_count
 g_sfield_count: .quad 0
-.global g_results
-g_results:      .space RES_MAX * RES_SIZE
 .global g_result_count
 g_result_count: .quad 0
-.global g_fntypes
-g_fntypes:      .space FNTYPE_MAX * FNTYPE_SIZE
 .global g_fntype_count
 g_fntype_count: .quad 0
-.global g_captures
-g_captures:     .space CAP_MAX * CAP_ENTRY_SIZE
 .global g_capture_count
 g_capture_count:.quad 0
 
+# Place the large tables after the counters so empty programs fault in
+# only the pages containing the counters.
+.global g_helper_offs
+g_helper_offs:  .space 1024 # 128 x qword code offsets for emitted helpers
+.global g_enums
+g_enums:        .space ENUM_MAX * ENUM_SIZE
+.global g_evars
+g_evars:        .space EVAR_MAX * EVAR_SIZE
+.global g_structs
+g_structs:      .space STRUCT_MAX * STRUCT_SIZE
+.global g_sfields
+g_sfields:      .space SFIELD_MAX * SFIELD_SIZE
+.global g_results
+g_results:      .space RES_MAX * RES_SIZE
+.global g_fntypes
+g_fntypes:      .space FNTYPE_MAX * FNTYPE_SIZE
+.global g_captures
+g_captures:     .space CAP_MAX * CAP_ENTRY_SIZE
+
 SEC_TEXT
 
-# arena_init() -> rax (0 ok, -1 err)
-# Independent lazy anonymous mmap arenas (zero physical RAM until pages are touched,
-# supports multi-GiB virtual capacities with zero signed-32-bit offset limits).
+# Linux x86-64 tries one reservation first and falls back here when
+# the address space is fragmented. Other hosts always map separately.
+.if HOST_DARWIN + HOST_WIN64 + HOST_ARM64 + HOST_FREEBSD
 .global arena_init
 arena_init:
+.endif
+.global arena_init_independent
+arena_init_independent:
     mov rdi, SRC_BUF_CAP
     call sys_mmap_anon
     test rax, rax; js .Lai_fail

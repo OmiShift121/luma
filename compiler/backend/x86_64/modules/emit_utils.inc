@@ -782,6 +782,88 @@ compute_magic_s64:
     pop rbx
     ret
 
+# Given d > 1 in rdi and 0 <= x <= hi in rsi, return the reciprocal
+# M = ceil(2^64 / d) or zero when the high product may be inexact.
+# Let e = M*d - 2^64. If hi*e < 2^64, then
+# d * low64(x*M) = (x % d)*2^64 + x*e.
+cg_remainder_multiplier:
+    mov rax, -1; xor edx, edx; div rdi
+    lea rcx, [rax + 1]
+    lea rax, [rdi - 1]; sub rax, rdx
+    mul rsi
+    xor eax, eax
+    test rdx, rdx; cmovz rax, rcx
+    ret
+
+# Emit the high half of low64(x*M) * d. The low product is in the
+# generated program's rax, the divisor is in the compiler's rsi.
+cg_emit_remainder_high:
+    mov edi, 2; call emit_mov_hw_imm
+    mov edi, 0xF748; call emit_u16
+    mov edi, 0xE2; call emit_u8             # mul rdx
+    mov edi, 2; jmp cg_rax_from_hw
+
+# For (x * a + y) % d, distribute the reciprocal multiply over the sum.
+# The two low products can run independently. This requires a proof that
+# both source operations are safe and their sum is nonnegative. Limit
+# inputs to locals so no call, indexing or side effect can be skipped.
+# r13 = dividend node id, r14 = positive constant divisor greater than 1.
+cg_try_affine_remainder:
+    cmp r15d, TY_I64; jne .Laffrem_no
+    lea rax, [r14 - 1]
+    test r14, rax; jz .Laffrem_no
+    mov rdx, qword ptr [rip + g_nodes]
+    mov rdi, r13; shl rdi, NODE_SHIFT; add rdi, rdx
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Laffrem_no
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_PLUS; jne .Laffrem_no
+    cmp dword ptr [rdi + NODE_OFF_TYPE], TY_I64; jne .Laffrem_no
+    mov rax, qword ptr [rdi + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, rdx
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Laffrem_no
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_STAR; jne .Laffrem_no
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Laffrem_no
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    shl rcx, NODE_SHIFT; add rcx, rdx
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Laffrem_no
+    mov r8, qword ptr [rax + NODE_OFF_A]
+    shl r8, NODE_SHIFT; add r8, rdx
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Laffrem_no
+    mov r9, qword ptr [rdi + NODE_OFF_B]
+    shl r9, NODE_SHIFT; add r9, rdx
+    cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Laffrem_no
+    push rbx; push r12; push r15
+    mov ebx, dword ptr [r8 + NODE_OFF_SYM]
+    mov r12d, dword ptr [r9 + NODE_OFF_SYM]
+    mov r15, qword ptr [rcx + NODE_OFF_A]
+    push rdi
+    mov rdi, rax; call cg_bin_range
+    pop rdi
+    test eax, eax; jz .Laffrem_fallback
+    call cg_bin_range
+    test eax, eax; jz .Laffrem_fallback
+    test rsi, rsi; js .Laffrem_fallback
+    mov rdi, r14; mov rsi, rdx
+    call cg_remainder_multiplier
+    test rax, rax; jz .Laffrem_fallback
+    push rax
+    imul r15, rax
+    mov edi, ebx; call cg_load_var_rax
+    mov edi, 2; mov rsi, r15; call emit_mov_hw_imm
+    mov edi, 0xC2AF0F48; call emit_u32      # imul rax, rdx
+    mov edi, 1; xor esi, esi; call emit_mov_hw
+    mov edi, r12d; call cg_load_var_rax
+    mov edi, 2; pop rsi; call emit_mov_hw_imm
+    mov edi, 0xC2AF0F48; call emit_u32
+    mov edi, 0x0148; call emit_u16
+    mov edi, 0xC8; call emit_u8             # add rax, rcx
+    mov rsi, r14; call cg_emit_remainder_high
+    pop r15; pop r12; pop rbx
+    mov eax, 1; ret
+.Laffrem_fallback:
+    pop r15; pop r12; pop rbx
+.Laffrem_no:
+    xor eax, eax; ret
+
 # cg_emit_magic_divmod(rdi=d > 1, esi=is_mod (0=/, 1=%), edx=1 if x >= 0, rcx=hi_bound)
 # Assumes dividend x is already in RAX; emits result in RAX.
 cg_emit_magic_divmod:
@@ -797,33 +879,16 @@ cg_emit_magic_divmod:
     lea r13d, [rsi + rdx * 2] # bit 0 = is_mod, bit 1 = nonnegative x
     mov r15, rcx            # hi_bound when nonnegative
 
-    # For M = ceil(2^64 / d), let e = M*d - 2^64. If hi*e < 2^64,
-    # d * low64(x*M) = (x % d)*2^64 + x*e. The high half gives
-    # the remainder directly, without computing the quotient.
-    cmp r13d, 3
-    jne .Lmdm_quotient
-    mov rax, -1
-    xor edx, edx
-    div r12
-    lea rbx, [rax + 1]                      # M
-    lea rax, [r12 - 1]
-    sub rax, rdx                            # e
-    mul r15
-    test rdx, rdx
-    jnz .Lmdm_quotient
+    cmp r13d, 3; jne .Lmdm_quotient
+    mov rdi, r12; mov rsi, r15
+    call cg_remainder_multiplier
+    test rax, rax; jz .Lmdm_quotient
     mov edi, 2
-    mov rsi, rbx
+    mov rsi, rax
     call emit_mov_hw_imm                    # mov rdx, M
     mov edi, 0xC2AF0F48                     # imul rax, rdx
     call emit_u32
-    mov edi, 2
-    mov rsi, r12
-    call emit_mov_hw_imm                    # mov rdx, d
-    mov edi, 0x48; call emit_u8             # mul rdx
-    mov edi, 0xF7; call emit_u8
-    mov edi, 0xE2; call emit_u8
-    mov edi, 2
-    call cg_rax_from_hw
+    mov rsi, r12; call cg_emit_remainder_high
     jmp .Lmdm_ret
 
 .Lmdm_quotient:

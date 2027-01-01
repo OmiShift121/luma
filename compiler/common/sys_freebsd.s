@@ -252,18 +252,6 @@ multicore_detect:
     add rsp, 32
     ret
 
-# multicore_spawn_and_join(rdi=fn_ptr, rsi=arg) -> runs inline on FreeBSD host
-.global multicore_spawn_and_join
-multicore_spawn_and_join:
-    push rbp
-    mov rbp, rsp
-    mov rax, rdi
-    mov rdi, rsi
-    call rax
-    xor eax, eax
-    leave
-    ret
-
 # write_cstr(rdi=fd, rsi=cstr) -> rax
 .global write_cstr
 write_cstr:

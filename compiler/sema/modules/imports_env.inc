@@ -213,11 +213,17 @@ sema_find_import:
     push rbx
     push r12
     push r13
+    push r14
     mov r12, rdi
     mov r13, rsi
-    xor ebx, ebx
+    mov rax, qword ptr [rip + g_cur_mod]
+    cmp rax, qword ptr [rip + g_mod_count]
+    jae .Lfi_none
+    lea rcx, [rip + g_mod_imp_start]
+    mov ebx, dword ptr [rcx + rax * 4]
+    mov r14d, dword ptr [rcx + rax * 4 + 4]
 .Lfi_loop:
-    cmp rbx, qword ptr [rip + g_imp_count]
+    cmp rbx, r14
     jae .Lfi_none
     mov rax, rbx
     shl rax, IMP_SHIFT
@@ -225,9 +231,6 @@ sema_find_import:
     add rax, rcx
     cmp dword ptr [rax + IMP_OFF_FN], 0
     jl .Lfi_next
-    mov ecx, dword ptr [rax + IMP_OFF_MOD]
-    cmp rcx, qword ptr [rip + g_cur_mod]
-    jne .Lfi_next
     mov eax, dword ptr [rax + IMP_OFF_LOCAL]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -249,6 +252,7 @@ sema_find_import:
 .Lfi_none:
     mov rax, -1
 .Lfi_ret:
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -259,20 +263,23 @@ sema_find_ns_import:
     push rbx
     push r12
     push r13
+    push r14
     mov r12, rdi
     mov r13, rsi
-    xor ebx, ebx
+    mov rax, qword ptr [rip + g_cur_mod]
+    cmp rax, qword ptr [rip + g_mod_count]
+    jae .Lfni_none
+    lea rcx, [rip + g_mod_imp_start]
+    mov ebx, dword ptr [rcx + rax * 4]
+    mov r14d, dword ptr [rcx + rax * 4 + 4]
 .Lfni_loop:
-    cmp rbx, qword ptr [rip + g_imp_count]
+    cmp rbx, r14
     jae .Lfni_none
     mov rax, rbx
     shl rax, IMP_SHIFT
     mov rcx, qword ptr [rip + g_imp_tab]
     add rax, rcx
     cmp dword ptr [rax + IMP_OFF_FN], -2
-    jne .Lfni_next
-    mov ecx, dword ptr [rax + IMP_OFF_MOD]
-    cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lfni_next
     mov eax, dword ptr [rax + IMP_OFF_LOCAL]
     shl rax, TOK_SHIFT
@@ -295,6 +302,7 @@ sema_find_ns_import:
 .Lfni_none:
     mov rax, -1
 .Lfni_ret:
+    pop r14
     pop r13
     pop r12
     pop rbx

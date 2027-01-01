@@ -570,14 +570,12 @@ a64_record_trap:
     cmp qword ptr [rip + g_release], 0
     je 1f
     or eax, TRAP_REL_FLAG
-    or eax, dword ptr [rip + a64_fn_loc]
     jmp 2f
 1:  or eax, dword ptr [rip + a64_trap_loc]
 2:  mov dword ptr [r9 + 4], eax             # packed trap code
-    xor ecx, ecx
-    cmp esi, TRAP_INDEX
-    sete cl
-    mov dword ptr [r9 + 8], ecx             # is_idx
+    # The inliner restores the caller before we flush these stubs.
+    mov ecx, dword ptr [rip + a64_cur_fn_idx]
+    mov dword ptr [r9 + 8], ecx             # source function, including its module
     mov rax, qword ptr [rip + a64_trap_cnt]
     dec rax
     mov rcx, qword ptr [rip + a64_trap_reg]
@@ -604,19 +602,10 @@ a64_flush_traps:
     test r12, r12
     jz .Laft_done
 
-    # For --release, load function name rodata offset once if needed
+    # Cache the last source function's name and definition token.
+    sub rsp, 8
+    mov dword ptr [rsp], -1
     mov r15d, -1                            # fn_name rodata offset
-    cmp qword ptr [rip + g_release], 0
-    je .Laft_start
-    mov rax, qword ptr [rip + a64_cur_fn_idx]
-    shl rax, FN_SHIFT
-    add rax, qword ptr [rip + g_fns]
-    mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
-    mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
-    call a64_add_rodata
-    mov r15d, eax
-
-.Laft_start:
     xor ebx, ebx
 .Laft_loop:
     cmp rbx, r12
@@ -641,6 +630,9 @@ a64_flush_traps:
     mov r9, r8; shl r9, 4
     mov r10, qword ptr [rip + a64_trap_tab]
     cmp dword ptr [r10 + r9 + 4], eax
+    jne .Laft_dedup_next
+    mov ecx, dword ptr [r13 + 8]
+    cmp dword ptr [r10 + r9 + 8], ecx
     jne .Laft_dedup_next
     mov rcx, qword ptr [rip + a64_trap_reg]
     cmp dword ptr [rcx + r8 * 4], r14d
@@ -694,9 +686,28 @@ a64_flush_traps:
     mov edi, 2; mov esi, ecx; call a64_mov_rr # mov x2, x<len_reg>
 .Laft_no_regfix:
 
-    # x0 = packed trap code
-    xor edi, edi
+    # In release mode resolve the source function here, only once per
+    # group of emitted stubs. Debug records already hold the exact token.
     mov esi, dword ptr [r13 + 4]
+    test esi, TRAP_REL_FLAG
+    jz .Laft_code
+    mov r14d, dword ptr [r13 + 8]
+    cmp r14d, dword ptr [rsp]
+    je .Laft_location
+    mov dword ptr [rsp], r14d
+    shl r14, FN_SHIFT
+    add r14, qword ptr [rip + g_fns]
+    mov edi, dword ptr [r14 + FN_OFF_DEF_TOK]
+    call a64_set_loc_tok
+    mov rdi, qword ptr [r14 + FN_OFF_NAME_PTR]
+    mov esi, dword ptr [r14 + FN_OFF_NAME_LEN]
+    call a64_add_rodata
+    mov r15d, eax
+.Laft_location:
+    mov esi, dword ptr [r13 + 4]
+    or esi, dword ptr [rip + a64_trap_loc]
+.Laft_code:
+    xor edi, edi
     call a64_mov_imm64
 
     # In --release mode, x3 = function name ptr
@@ -710,7 +721,7 @@ a64_flush_traps:
     cmp qword ptr [rip + g_mod_count], 1
     jbe .Laft_call_single
     or qword ptr [rip + g_used_helpers], HBIT_TRAP
-    mov rax, qword ptr [rip + a64_cur_fn_idx]
+    mov eax, dword ptr [r13 + 8]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     movzx r14d, byte ptr [rax + FN_OFF_MOD]
@@ -736,6 +747,7 @@ a64_flush_traps:
     jmp .Laft_loop
 
 .Laft_reset:
+    add rsp, 8
     mov qword ptr [rip + a64_trap_cnt], 0
 .Laft_done:
     pop r15

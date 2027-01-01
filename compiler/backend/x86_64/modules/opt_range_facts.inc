@@ -1,6 +1,9 @@
 # compiler/backend/x86_64/modules/opt_range_facts.inc — Range facts, loop analysis & if-conversion
 # cg_facts_reset(): forget every known variable range (start of a function)
 cg_facts_reset:
+    mov r8d, dword ptr [rip + cg_tracked_vars]
+    test r8d, r8d
+    jz 2f
     mov rdi, qword ptr [rip + cg_fact_lo]
     mov rsi, qword ptr [rip + cg_fact_hi]
     mov rax, 0x8000000000000000
@@ -9,19 +12,14 @@ cg_facts_reset:
 1:  mov qword ptr [rdi + rcx * 8], rax
     mov qword ptr [rsi + rcx * 8], rdx
     inc ecx
-    cmp ecx, CG_MAX_VARS
+    cmp ecx, r8d
     jb 1b
-    mov qword ptr [rip + cg_fact_n], 0
+2:  mov qword ptr [rip + cg_fact_n], 0
     mov qword ptr [rip + cg_js_top], 0
     mov qword ptr [rip + cg_rax_end], -1
-    mov qword ptr [rip + cg_rax_copy_end], -1
     mov qword ptr [rip + cg_rel_le_a], -1
     mov qword ptr [rip + cg_rel_le_b], -1
-    mov qword ptr [rip + cg_bchk_n], 0
-    lea rdi, [rip + cg_bchk_base]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
-    ret
+    jmp cg_bchk_clear
 
 # cg_fact_ok(edi=var_id) -> eax = 1 if var is an i64 scalar whose range is tracked
 cg_fact_ok:
@@ -98,7 +96,8 @@ cg_bchk_clear:
     mov qword ptr [rip + cg_rax_copy_end], -1
     mov qword ptr [rip + cg_bchk_n], 0
     lea rdi, [rip + cg_bchk_base]
-    mov esi, CG_MAX_VARS * 4
+    mov esi, dword ptr [rip + cg_tracked_vars]
+    shl esi, 2
     jmp mem_zero
 
 cg_bchk_undo:

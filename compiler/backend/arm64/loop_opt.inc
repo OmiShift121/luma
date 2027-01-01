@@ -265,6 +265,7 @@ a64_hc_enter:
 # 3. Helper: Check `s = (s * A + B_expr) & MASK` Modular Affine Recurrence
 # ============================================================================
 # a64_match_affine_assign(rdi=stmt_node_idx, rsi=out_buf) -> eax=1 if matched
+# On success, ecx and edx identify the + and * tokens for the checked paths.
 # out_buf layout (32 bytes):
 #   [+0]  u32 s_reg (10..28)
 #   [+4]  u32 mask_bits (1..32, where MASK = (1<<bits)-1)
@@ -328,6 +329,8 @@ a64_match_affine_assign:
     cmp r9, -1; je .Lmaa_no
     shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_INT; jne .Lmaa_no
+    mov ecx, dword ptr [rax + NODE_OFF_TOK]
+    mov edx, dword ptr [r8 + NODE_OFF_TOK]
     mov rax, qword ptr [r9 + NODE_OFF_A]
     cmp rax, 1; jl .Lmaa_no
     cmp rax, 1024; jg .Lmaa_no
@@ -439,6 +442,7 @@ a64_try_zero_loop:
 .Lazl_arr_bc:
     mov esi, r15d; shr esi, 16; mov edi, 2; call a64_mov_imm64 # x2 = N
 .Lazl_do_bc:
+    mov rdi, r13; call a64_set_loc          # original indexed assignment
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Lazl_ptr
     mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2 (unsigned)
     mov edi, 8; call a64_emit_bcond_ph      # b.hi trap_index
@@ -515,6 +519,9 @@ a64_try_affine_loop:
     mov rsi, rsp
     call a64_match_affine_assign
     test eax, eax; jz .Laal_no
+
+    mov dword ptr [rbp - 40], ecx           # + token
+    mov dword ptr [rbp - 36], edx           # * token
 
     # Inspect B_node ([rsp+16])
     mov r14, qword ptr [rsp + 16]
@@ -598,10 +605,6 @@ a64_try_affine_loop:
     # peel iteration 0 with exact checked signed `mul/smulh + adds` (with exact stmt source loc)!
     # After iter 0, xS is masked into [0, MASK] so subsequent iterations cannot overflow for normal bounds!
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Laal_m0_fast
-    # Set exact body statement location for overflow diagnostics!
-    mov rax, qword ptr [r12 + NODE_OFF_C]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rdi, rax; call a64_set_loc
     mov edi, 0; mov rsi, qword ptr [rsp + 24]; call a64_mov_imm64 # x0 = MASK
     mov edi, ebx; shl edi, 5; or edi, 0xEB00001F; call a64_emit32  # cmp xS, x0 (unsigned!)
     mov edi, 9; call a64_emit_bcond_ph; push rax                  # b.ls .m0_fast (99.99% fast path!)
@@ -609,10 +612,12 @@ a64_try_affine_loop:
     mov edi, ebx; shl edi, 5; or edi, 0x9B057C00; call a64_emit32 # mul x0, xS, x5
     mov edi, ebx; shl edi, 5; or edi, 0x9B457C01; call a64_emit32 # smulh x1, xS, x5
     mov edi, 0xEB80FC3F; call a64_emit32                          # cmp x1, x0, asr #63
+    mov edi, dword ptr [rbp - 36]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r14d; shl edi, 16; mov eax, r15d; shl eax, 5
     or edi, eax; or edi, 0xCA000002; call a64_emit32              # eor x2, xOuter, xI
     mov edi, 0xAB020000; call a64_emit32                          # adds x0, x0, x2
+    mov edi, dword ptr [rbp - 40]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov ecx, dword ptr [rsp + 8 + 4]; dec ecx; shl ecx, 10
     or ecx, ebx; or ecx, 0x92400000; mov edi, ecx; call a64_emit32 # and xS, x0, #MASK
@@ -703,6 +708,9 @@ a64_try_affine_loop:
 
 .Laal_m1_bc:
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Laal_m1_ptr
+    mov rdi, qword ptr [rsp + 16]           # B_node is the indexed read
+    shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
+    call a64_set_loc
     # Check xI >= 0 (start >= 0) AND x8 <= x2 (end <= len) ONCE!
     mov edi, r14d; shl edi, 5; or edi, 0xF100001F # cmp xI, #0
     call a64_emit32
@@ -715,10 +723,6 @@ a64_try_affine_loop:
     call a64_record_trap_idx
 
 .Laal_m1_ptr:
-    # Set body stmt loc for exact overflow diagnostics
-    mov rax, qword ptr [r12 + NODE_OFF_C]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rdi, rax; call a64_set_loc
     # x9 = base + xI * 8; x16 = end - 3
     mov edi, r14d; shl edi, 16; or edi, 0x8B000D29 # add x9, x9, xI, lsl #3
     call a64_emit32
@@ -731,8 +735,10 @@ a64_try_affine_loop:
     mov edi, ebx; shl edi, 5; or edi, 0x9B057C00; call a64_emit32 # mul x0, xS, x5
     mov edi, ebx; shl edi, 5; or edi, 0x9B457C01; call a64_emit32 # smulh x1, xS, x5
     mov edi, 0xEB80FC3F; call a64_emit32
+    mov edi, dword ptr [rbp - 36]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0xAB020000; call a64_emit32                          # adds x0, x0, x2
+    mov edi, dword ptr [rbp - 40]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov ecx, dword ptr [rsp + 8 + 4]; dec ecx; shl ecx, 10
     or ecx, ebx; or ecx, 0x92400000; mov edi, ecx; call a64_emit32 # and xS, x0, #MASK
@@ -795,8 +801,10 @@ a64_try_affine_loop:
     mov edi, ebx; shl edi, 5; or edi, 0x9B057C00; call a64_emit32 # mul x0, xS, x5
     mov edi, ebx; shl edi, 5; or edi, 0x9B457C01; call a64_emit32 # smulh x1, xS, x5
     mov edi, 0xEB80FC3F; call a64_emit32
+    mov edi, dword ptr [rbp - 36]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0xAB020000; call a64_emit32    # adds x0, x0, x2
+    mov edi, dword ptr [rbp - 40]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov ecx, dword ptr [rsp + 8 + 4]; dec ecx; shl ecx, 10
     or ecx, ebx; or ecx, 0x92400000; mov edi, ecx; call a64_emit32 # and xS, x0, #MASK
@@ -829,9 +837,11 @@ a64_try_affine_loop:
 a64_try_ascii_hash_loop:
     push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
-    sub rsp, 80
+    sub rsp, 96
     # [0..31]=affine_info, [32]=xI, [36]=text_var, [40]=c_var, [44]=A, [48]=span(B-A), [52]=K, [56]=b_done
 
+    # [64]=index node, [72]=addition node, [80]=multiply node
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Laahl_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Laahl_no
     mov ebx, dword ptr [r12 + NODE_OFF_SYM] # i_var
     mov edi, ebx; call a64_var_reg_or_neg
@@ -844,21 +854,23 @@ a64_try_ascii_hash_loop:
     mov r13, qword ptr [rax + NODE_OFF_A]   # stmt1
     cmp r13, -1; je .Laahl_no
     shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
-    mov eax, dword ptr [r13 + NODE_OFF_KIND]
-    cmp eax, NODE_LET; je 1f
-    cmp eax, NODE_ASSIGN; jne .Laahl_no
-1:  mov ecx, dword ptr [r13 + NODE_OFF_SYM]
+    # The byte temporary must be local. Assignments to an outer variable
+    # remain observable after this loop and need the general emitter.
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_LET; jne .Laahl_no
+    mov ecx, dword ptr [r13 + NODE_OFF_SYM]
     mov dword ptr [rsp + 40], ecx           # c_var
     # RHS of stmt1: `text[i]` or `(text[i] as i64)`
     mov rdx, qword ptr [r13 + NODE_OFF_A]
     cmp rdx, -1; je .Laahl_no
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_CAST; jne 2f
+    cmp dword ptr [rdx + NODE_OFF_EXTRA], TY_I64; jne .Laahl_no
     mov rdx, qword ptr [rdx + NODE_OFF_A]
     cmp rdx, -1; je .Laahl_no
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
 2:  cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INDEX; jne .Laahl_no
     cmp dword ptr [rdx + NODE_OFF_AUX], TY_STR; jne .Laahl_no
+    mov qword ptr [rsp + 64], rdx
     mov eax, dword ptr [rdx + NODE_OFF_SYM]
     mov dword ptr [rsp + 36], eax           # text_var
     mov rax, qword ptr [rdx + NODE_OFF_A]
@@ -924,6 +936,7 @@ a64_try_ascii_hash_loop:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Laahl_no
     cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_no
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
     mov r8, qword ptr [rax + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Laahl_no
     cmp dword ptr [r8 + NODE_OFF_SYM], ecx; jne .Laahl_no
@@ -949,6 +962,21 @@ a64_try_ascii_hash_loop:
     mov ecx, dword ptr [rsp + 40]
     cmp dword ptr [rax + NODE_OFF_SYM], ecx; jne .Laahl_no
 
+    # Retain each operation for independent wrapping flags and source locations.
+    # The affine matcher checked the shape assign -> & -> + -> *.
+    shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
+    cmp dword ptr [r15 + NODE_OFF_SYM], ecx; je .Laahl_no
+    mov rax, qword ptr [r15 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
+    mov qword ptr [rsp + 72], rax
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Laahl_no
+    mov qword ptr [rsp + 80], rax
+
     # --- Emit 4x Unrolled Branchless ASCII-Casefold + Affine Hash Loop! ---
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, dword ptr [rsp + 32]; xor esi, esi; call a64_mov_rr # xI = start
@@ -960,44 +988,96 @@ a64_try_ascii_hash_loop:
     mov edi, 10; call a64_emit_bcond_ph     # b.ge .done
     mov qword ptr [rsp + 56], rax
 
-    # Hoisted bounds check ONCE via cached a64_emit_str_length!
+    mov r14d, dword ptr [rsp + 32]          # xI
+    mov ebx, dword ptr [rsp]                # xS
+    xor r13d, r13d                         # need a separate upper bound check?
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Laahl_nobc
-    # Save x8 (end) across a64_emit_str_length (which may call HELPER_STR_LEN!)
+    mov rdi, qword ptr [rsp + 64]; call a64_set_loc
+    # For text[start..text.len()] the end we just evaluated is the length.
+    # None of the matched statements can change the string.
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_LEN; jne .Laahl_other_end
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_STR; jne .Laahl_other_end
+    mov ecx, dword ptr [rsp + 36]
+    cmp dword ptr [rax + NODE_OFF_SYM], ecx; jne .Laahl_other_end
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Laahl_dynamic_start
+    cmp qword ptr [rax + NODE_OFF_A], 0; jge .Laahl_nobc
+.Laahl_dynamic_start:
+    mov edi, 0xAA0803E2; call a64_emit32    # mov x2, x8
+    jmp .Laahl_check_first
+.Laahl_other_end:
+    inc r13d
     mov edi, 0xF81F0FE8; call a64_emit32    # str x8, [sp, #-16]!
-    mov edi, dword ptr [rsp + 36]; xor esi, esi; call a64_load_var # x0 = text
-    call a64_emit_str_length                # x0 = strlen(text) (cached!)
+    mov edi, dword ptr [rsp + 36]; xor esi, esi; call a64_load_var
+    call a64_emit_str_length
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (len)
-    mov edi, 8; call a64_pop                # pop x8 (end)
-    mov eax, dword ptr [rsp + 32]; shl eax, 5; or eax, 0xF100001F # cmp xI, #0
-    mov edi, eax; call a64_emit32
-    mov edi, 11; call a64_emit_bcond_ph
-    mov edi, eax; mov esi, dword ptr [rsp + 32]; mov edx, 2; xor ecx, ecx
+    mov edi, 8; call a64_pop
+.Laahl_check_first:
+    # Unsigned comparison rejects negative starts and starts past the end.
+    mov edi, r14d; shl edi, 5; or edi, 0xEB02001F; call a64_emit32
+    mov edi, 2; call a64_emit_bcond_ph
+    mov edi, eax; mov esi, r14d; mov edx, 2; xor ecx, ecx
     call a64_record_trap_idx
+.Laahl_nobc:
+    mov edi, dword ptr [rsp + 36]; mov esi, 9; call a64_load_var
+    mov edi, r14d; shl edi, 16; or edi, 0x8B000129; call a64_emit32 # add x9, x9, xI
+    mov edi, 5; mov rsi, qword ptr [rsp + 8]; call a64_mov_imm64
+
+    # Only the initial seed is unbounded. For a signed 32-bit seed,
+    # M <= 1024 and c <= 255 + 4095 make both operations safe in i64.
+    # Every subsequent seed has at most 24 bits. Probe the first step
+    # exactly for larger seeds without changing the four-byte grouping.
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Laahl_checked
+    mov rax, qword ptr [rsp + 80]
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_STAR; je .Laahl_probe
+    mov rax, qword ptr [rsp + 72]
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_checked
+.Laahl_probe:
+    mov edi, ebx; shl edi, 16; mov eax, ebx; shl eax, 5; or edi, eax
+    or edi, 0xEB20C01F; call a64_emit32     # cmp xS, wS, sxtw
+    xor edi, edi; call a64_emit_bcond_ph; mov r15, rax
+    mov edi, ebx; shl edi, 5; or edi, 0x9B057C01; call a64_emit32 # mul x1, xS, x5
+    mov rdi, qword ptr [rsp + 80]
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_STAR; jne .Laahl_add
+    call a64_set_loc
+    mov edi, ebx; shl edi, 5; or edi, 0x9B457C04; call a64_emit32 # smulh x4, xS, x5
+    mov edi, 0xEB81FC9F; call a64_emit32    # cmp x4, x1, asr #63
+    mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+.Laahl_add:
+    mov rdi, qword ptr [rsp + 72]
+    cmp dword ptr [rdi + NODE_OFF_EXTRA], TOK_PLUS; jne .Laahl_probe_end
+    call a64_set_loc
+    mov edi, 0x39400120; call a64_emit32    # ldrb w0, [x9]
+    lea rdi, [rsp + 44]; call a64_emit_ascii_fold_byte
+    mov edi, 0xAB00003F; call a64_emit32    # cmn x1, x0
+    mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
+.Laahl_probe_end:
+    mov rdi, r15; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+.Laahl_checked:
+    # A fault on a later byte cannot precede a first-step overflow.
+    test r13d, r13d; jz .Laahl_unroll
+    mov rdi, qword ptr [rsp + 64]; call a64_set_loc
     mov edi, 0xEB02011F; call a64_emit32    # cmp x8, x2 (end > len?)
     mov edi, 8; call a64_emit_bcond_ph
     mov edi, eax; mov esi, 2; mov edx, 2; xor ecx, ecx
     call a64_record_trap_idx
 
-.Laahl_nobc:
-    # x9 = text + xI; x16 = end - 3; x5=M, x6=M^2, x7=M^4
-    mov edi, dword ptr [rsp + 36]; mov esi, 9; call a64_load_var
-    mov eax, dword ptr [rsp + 32]; shl eax, 16; or eax, 0x8B000129 # add x9, x9, xI
-    mov edi, eax; call a64_emit32
+.Laahl_unroll:
     mov edi, 0xD1000D10; call a64_emit32    # sub x16, x8, #3
+    mov edi, r14d; shl edi, 5; or edi, 0xEB10001F # cmp xI, x16
+    call a64_emit32
+    mov edi, 10; call a64_emit_bcond_ph     # b.ge .tail
+    mov r15, rax
 
-    mov edi, 5; mov rsi, qword ptr [rsp + 8]; call a64_mov_imm64
     mov rax, qword ptr [rsp + 8]; imul rax, rax; and rax, qword ptr [rsp + 24]; push rax
     mov edi, 6; mov rsi, rax; call a64_mov_imm64
     pop rax; imul rax, rax; and rax, qword ptr [rsp + 24]
     mov edi, 7; mov rsi, rax; call a64_mov_imm64
 
-    mov r14d, dword ptr [rsp + 32]          # xI
-    mov ebx,  dword ptr [rsp + 0]           # xS
-    mov edi, r14d; shl edi, 5; or edi, 0xEB10001F # cmp xI, x16
-    call a64_emit32
-    mov edi, 10; call a64_emit_bcond_ph     # b.ge .tail
-    push rax
-
+    push r15
     mov r13, qword ptr [rip + g_code_len]   # .loop4:
     # Load 4 bytes from [x9], post-inc x9 by 4: ldr w0, [x9], #4 (unaligned-safe on ARM64!)
     mov edi, 0xB8404520; call a64_emit32    # ldr w0, [x9], #4
@@ -1042,13 +1122,7 @@ a64_try_ascii_hash_loop:
     push rax
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x38401520; call a64_emit32    # ldrb w0, [x9], #1
-    mov eax, dword ptr [rsp + 8 + 44]; shl eax, 10
-    mov edi, 0xD1000004; or edi, eax; call a64_emit32 # sub x4, x0, #A
-    mov eax, dword ptr [rsp + 8 + 48]; shl eax, 10
-    mov edi, 0xF100009F; or edi, eax; call a64_emit32 # cmp x4, #span
-    mov eax, dword ptr [rsp + 8 + 52]; shl eax, 10
-    mov edi, 0x91000011; or edi, eax; call a64_emit32 # add x17, x0, #K
-    mov edi, 0x9A809220; call a64_emit32              # csel x0, x17, x0, ls
+    lea rdi, [rsp + 8 + 44]; call a64_emit_ascii_fold_byte
     mov edi, ebx; shl edi, 5; or edi, ebx; or edi, 0x9B050000; call a64_emit32 # madd xS, xS, x5, x0
     mov ecx, dword ptr [rsp + 8 + 4]; dec ecx; shl ecx, 10
     mov eax, ebx; shl eax, 5; or ecx, eax; or ecx, ebx; or ecx, 0x92400000
@@ -1063,10 +1137,24 @@ a64_try_ascii_hash_loop:
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
     mov eax, 1
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
 .Laahl_no:
     xor eax, eax
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
+
+# rdi points to A, span, K. Fold the byte in x0, using x4 and x17.
+a64_emit_ascii_fold_byte:
+    push rbx
+    mov rbx, rdi
+    mov eax, dword ptr [rbx]; shl eax, 10
+    mov edi, 0xD1000004; or edi, eax; call a64_emit32 # sub x4, x0, #A
+    mov eax, dword ptr [rbx + 4]; shl eax, 10
+    mov edi, 0xF100009F; or edi, eax; call a64_emit32 # cmp x4, #span
+    mov eax, dword ptr [rbx + 8]; shl eax, 10
+    mov edi, 0x91000011; or edi, eax; call a64_emit32 # add x17, x0, #K
+    mov edi, 0x9A809220; call a64_emit32              # csel x0, x17, x0, ls
+    pop rbx
+    ret
 
 # --- Opt E: Fast Pointer-Walking Decimal Scanner (`numbers` kernel!) ---
 # Matches `for (const i of start..end)`:
@@ -1075,7 +1163,7 @@ a64_try_ascii_hash_loop:
 a64_try_decimal_scan_loop:
     push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
-    sub rsp, 80
+    sub rsp, 96
     # [0..31]=affine_info, [32]=xI, [36]=text_var, [40]=c_var, [44]=xVal, [48]=D1, [52]=D2, [56]=b_done
 
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Ladsl_no
@@ -1100,6 +1188,7 @@ a64_try_decimal_scan_loop:
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
 2:  cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INDEX; jne .Ladsl_no
     cmp dword ptr [rdx + NODE_OFF_AUX], TY_STR; jne .Ladsl_no
+    mov qword ptr [rbp - 56], rdx           # text[i]
     mov eax, dword ptr [rdx + NODE_OFF_SYM]
     mov dword ptr [rsp + 36], eax           # text_var
     mov rax, qword ptr [rdx + NODE_OFF_A]; cmp rax, -1; je .Ladsl_no
@@ -1151,6 +1240,8 @@ a64_try_decimal_scan_loop:
     mov rdi, r15; mov rsi, rsp
     call a64_match_affine_assign
     test eax, eax; jz .Ladsl_no
+    mov dword ptr [rbp - 64], ecx           # separator + token
+    mov dword ptr [rbp - 60], edx           # separator * token
     # B_node must be NODE_IDENT(val_var)
     mov rax, qword ptr [rsp + 16]; cmp rax, -1; je .Ladsl_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -1205,6 +1296,13 @@ a64_try_decimal_scan_loop:
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_INT; jne .Ladsl_no
     cmp qword ptr [r10 + NODE_OFF_A], 10; jne .Ladsl_no
 
+    mov edx, dword ptr [rax + NODE_OFF_TOK]
+    mov dword ptr [rbp - 48], edx           # digit - token
+    mov edx, dword ptr [r8 + NODE_OFF_TOK]
+    mov dword ptr [rbp - 44], edx           # digit + token
+    mov edx, dword ptr [r9 + NODE_OFF_TOK]
+    mov dword ptr [rbp - 40], edx           # digit * token
+
     # --- Emit Ultra-Tight Pointer-Walking Decimal Scanner! ---
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, dword ptr [rsp + 32]; xor esi, esi; call a64_mov_rr # xI = start
@@ -1217,6 +1315,7 @@ a64_try_decimal_scan_loop:
     mov qword ptr [rsp + 56], rax
 
     # Hoist strlen bounds check ONCE!
+    mov rdi, qword ptr [rbp - 56]; call a64_set_loc
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Ladsl_nobc
     mov edi, 0xF81F0FE8; call a64_emit32    # str x8, [sp, #-16]!
     mov edi, dword ptr [rsp + 36]; xor esi, esi; call a64_load_var
@@ -1278,14 +1377,7 @@ a64_try_decimal_scan_loop:
     mov eax, dword ptr [rsp + 32 + 52]; shl eax, 10
     mov edi, 0x7100005F; or edi, eax; call a64_emit32 # cmp w2, #D2
     mov edi, 0; call a64_emit_bcond_ph; push rax      # [SEP2](+0), [SEP1](+8), [DDONE](+16), [DOVF](+24), [ND](+32)
-    # .digit_ovf / not-separator: exact checked signed (val * 10 + c - 48) with exact else-stmt loc!
-    mov rax, qword ptr [r12 + NODE_OFF_C]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rax, dword ptr [rax + NODE_OFF_NEXT]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes] # NODE_IF
-    mov rax, qword ptr [rax + NODE_OFF_C]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BLOCK; jne 109f
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-109: mov rdi, rax; call a64_set_loc
+    # Track each operator of the checked (val * 10 + c) - 48 expression.
     mov rdi, qword ptr [rsp + 24]
     test edi, edi; jz 11f
     mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
@@ -1294,10 +1386,13 @@ a64_try_decimal_scan_loop:
     mov edi, r14d; shl edi, 5; or edi, 0x9B447C01; call a64_emit32 # smulh x1, xVal, x4
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 12f
     mov edi, 0xEB80FC3F; call a64_emit32              # cmp x1, x0, asr #63
+    mov edi, dword ptr [rbp - 40]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0xAB020000; call a64_emit32              # adds x0, x0, x2 (c)
+    mov edi, dword ptr [rbp - 44]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0xF100C000; or edi, r14d; call a64_emit32 # subs xVal, x0, #48
+    mov edi, dword ptr [rbp - 48]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     jmp 13f
 12: mov edi, 0x8B020000; call a64_emit32
@@ -1307,13 +1402,7 @@ a64_try_decimal_scan_loop:
     mov edi, eax; mov esi, r13d; call a64_patch_b19
     call a64_emit_b_ph; push rax                      # [NDONE](+0), [SEP2](+8), [SEP1](+16), [DDONE](+24), [DOVF](+32), [ND](+40)
 
-    # .do_sep: set exact then-stmt loc for overflow diagnostics!
-    mov rax, qword ptr [r12 + NODE_OFF_C]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rax, dword ptr [rax + NODE_OFF_NEXT]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes] # NODE_IF
-    mov rax, qword ptr [rax + NODE_OFF_B]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rax, qword ptr [rax + NODE_OFF_A]; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    mov rdi, rax; call a64_set_loc
+    # .do_sep: use the original hash expression's operators.
     mov r15, qword ptr [rip + g_code_len]
     mov rdi, qword ptr [rsp + 8];  mov rsi, r15; call a64_patch_b19
     mov rdi, qword ptr [rsp + 16]; mov rsi, r15; call a64_patch_b19
@@ -1322,8 +1411,10 @@ a64_try_decimal_scan_loop:
     mov edi, ebx; shl edi, 5; or edi, 0x9B057C00; call a64_emit32 # mul x0, xS, x5
     mov edi, ebx; shl edi, 5; or edi, 0x9B457C01; call a64_emit32 # smulh x1, xS, x5
     mov edi, 0xEB80FC3F; call a64_emit32              # cmp x1, x0, asr #63
+    mov edi, dword ptr [rbp - 60]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r14d; shl edi, 16; or edi, 0xAB000000; or edi, ebx; call a64_emit32 # adds xS, x0, xVal
+    mov edi, dword ptr [rbp - 64]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     jmp 15f
 14: mov edi, r14d; shl edi, 10
@@ -1346,10 +1437,10 @@ a64_try_decimal_scan_loop:
     add rsp, 16                                       # discard DOVF, ND
     mov rdi, qword ptr [rsp + 56]; mov rsi, r15; call a64_patch_b19
     mov eax, 1
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
 .Ladsl_no:
     xor eax, eax
-    add rsp, 80; pop r15; pop r14; pop r13; pop rbx; leave; ret
+    add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret
 
 # --- Opt F: Bulk-Reserve `Vec<i64>.push` Range Loop (`growing` kernel!) ---
 # Matches `for (const i of start..end) { v.push(expr); }` where v is local scalar Vec<i64>
@@ -2725,6 +2816,7 @@ a64_try_collatz_while:
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Lacw_no
     cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_STAR; jne .Lacw_no
+    mov qword ptr [rbp - 48], r9            # 3 * n
     mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     mov r11, qword ptr [r9 + NODE_OFF_B]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_INT; jne 2f
@@ -2748,6 +2840,7 @@ a64_try_collatz_while:
     mov r8, qword ptr [r14 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BINARY; jne .Lacw_no
     cmp dword ptr [r8 + NODE_OFF_EXTRA], TOK_PLUS; jne .Lacw_no
+    mov qword ptr [rbp - 40], r8            # steps + 1
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_IDENT; jne .Lacw_no
     cmp dword ptr [r9 + NODE_OFF_SYM], ecx; jne .Lacw_no
@@ -2803,7 +2896,7 @@ a64_try_collatz_while:
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 12f
     mov edi, r15d; shl edi, 5; or edi, r15d; or edi, 0xAB060000; call a64_emit32 # adds xSteps, xSteps, x6
     push r13
-    mov rdi, r12; call a64_set_loc
+    mov rdi, qword ptr [rbp - 40]; call a64_set_loc
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     pop r13
     jmp 13f
@@ -2819,11 +2912,12 @@ a64_try_collatz_while:
     test edi, edi; jz 14f
     mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, r14d; shl edi, 5; or edi, 0xF240001F; call a64_emit32 # tst xN, #1
-    mov rdi, r12; call a64_set_loc
+    mov rdi, qword ptr [rbp - 48]; call a64_set_loc
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap   # b.ne trap_ovf
     # Was even (> x16), so xN = x2, steps += 1, continue loop!
     mov edi, r14d; mov esi, 2; call a64_mov_rr
     mov edi, r15d; shl edi, 5; or edi, r15d; or edi, 0xB1000400; call a64_emit32 # adds xSteps, xSteps, #1
+    mov rdi, qword ptr [rbp - 40]; call a64_set_loc
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r14d; shl edi, 5; or edi, 0xF100041F; call a64_emit32
     mov edi, 12; call a64_emit_bcond_ph
@@ -3068,15 +3162,16 @@ a64_try_bsearch_while:
 # 6. Wave 4 Precision Passes: mod-LCG, Lomuto/Hoare Quicksort, Radix Hist/LCG, modPow
 # ============================================================================
 
-# --- Opt I: Hoisted-Magic Modular LCG + XorShift Loop (`arithmetic` kernel!) ---
-# Matches `for (const i of start..end) { s = (s * C + i) % D; s = s ^ (s >> K); }`
-# Hoists magic multiplier M, D, C into x5, x6, x7! Uses exact Lemire/Granlund-Montgomery fastmod!
+# Reduce a constant-coefficient recurrence with a variable addend.
+# Match s = (s * C + i) % D followed by s = s ^ (s >> K).
 a64_try_mod_lcg_loop:
     push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
     sub rsp, 64
-    # [0]=xI, [4]=xS, [8]=C, [16]=D, [24]=K, [32]=b_done
+    # [0]=xI, [4]=xS, [8]=C, [16]=D, [24]=K, [32]=multiply token, [36]=add token
 
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Laml_no
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Laml_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Laml_no
     mov ebx, dword ptr [r12 + NODE_OFF_SYM] # i_var
     mov edi, ebx; call a64_var_reg_or_neg; cmp eax, 10; jl .Laml_no
@@ -3107,12 +3202,14 @@ a64_try_mod_lcg_loop:
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Laml_no
     cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_PLUS; jne .Laml_no
+    mov eax, dword ptr [r9 + NODE_OFF_TOK]; mov dword ptr [rsp + 36], eax
     mov r10, qword ptr [r9 + NODE_OFF_B]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Laml_no
     cmp dword ptr [r10 + NODE_OFF_SYM], ebx; jne .Laml_no # i_var
     mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_BINARY; jne .Laml_no
     cmp dword ptr [r10 + NODE_OFF_EXTRA], TOK_STAR; jne .Laml_no
+    mov eax, dword ptr [r10 + NODE_OFF_TOK]; mov dword ptr [rsp + 32], eax
     mov r11, qword ptr [r10 + NODE_OFF_A]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
     cmp dword ptr [r11 + NODE_OFF_KIND], NODE_IDENT; jne .Laml_no
     cmp dword ptr [r11 + NODE_OFF_SYM], r14d; jne .Laml_no # s_var
@@ -3159,11 +3256,10 @@ a64_try_mod_lcg_loop:
     cmp rcx, 0x40000000; jg .Laml_no
     mov qword ptr [rsp + 40], rcx           # N_end
 
-    # Compute Lemire fastmod M = ceil(2^64 / D) for unsigned 0 <= x < 2^46!
-    # Check: e = M*D - 2^64 < D <= 2^30; for x < 2^46, x * e < 2^76? Wait: Lemire needs x*e < 2^64!
-    # For D = 1000003 (~2^20) and x <= D*C + N <= 2e8 (~2^28): x * e < 2^28 * 2^20 = 2^48 << 2^64!!
-    # So check dynamically at compile time: let hi = D * C + N; compute M = ceil(2^64/D), e = M*D - 2^64;
-    # if hi * e < 2^64 -> 2-INSTRUCTION LEMIRE FASTMOD (`mul x2, x0, x5; umulh xS, x2, x6`)!!
+    # With 0 <= s < D initially, each xor leaves 0 <= s < 2*D.
+    # Therefore x = s*C + i is below 2*D*C + N and fits in i64.
+    # For M = ceil(2^64/D), high64(low64(x*M)*D) gives x % D
+    # whenever x * (M*D - 2^64) < 2^64. Check the upper bound once.
     mov r8, qword ptr [rsp + 16]            # D
     mov rax, -1; xor edx, edx; div r8       # rax = floor((2^64-1)/D), rdx = rem
     lea r9, [rax + 1]                       # M = ceil(2^64 / D)
@@ -3173,15 +3269,9 @@ a64_try_mod_lcg_loop:
     imul rax, qword ptr [rsp + 8]
     add rax, qword ptr [rsp + 40]           # hi
     mul r10                                 # rdx:rax = hi * e
-    test rdx, rdx; jnz .Laml_no             # Lemire condition: hi * e < 2^64!
-    mov qword ptr [rsp + 48], r9            # Lemire M!
+    test rdx, rdx; jnz .Laml_no
+    mov qword ptr [rsp + 48], r9
 
-    # Emit runtime entry guard: 0 <= xS < 2*D (if violated, e.g. negative seed, fall back to checked scalar? Or check!)
-    # Wait: if s is negative on iter 0, just handle iter 0 or guard `cmp xS, #2*D; b.hs fallback`!
-    # Let's guard: if xS >= 2*D (unsigned, catches negative too!), fall back -> simply reject? No, emit 2-insn Lemire loop
-    # when 0 <= xS < 2*D, and standard Granlund-Montgomery for other xS!
-    # Actually, even simpler: in `arithmetic(seed)`, seed >= 1 and < 2*D. If we check `cmp xS, x6; b.hs .slow`,
-    # we can emit a tiny 10-insn GM fallback right below!
     mov r14d, dword ptr [rsp + 0]           # xI
     mov r15d, dword ptr [rsp + 4]           # xS
     mov edi, r14d; xor esi, esi; call a64_mov_imm64 # xI = 0
@@ -3190,20 +3280,18 @@ a64_try_mod_lcg_loop:
     mov edi, 6; mov rsi, qword ptr [rsp + 16]; call a64_mov_imm64 # x6 = D
     mov edi, 7; mov rsi, qword ptr [rsp + 8];  call a64_mov_imm64 # x7 = C
 
-    # Check 0 <= xS < D (unsigned cmp xS, x6): if b.hs -> fall back to signed GM single-step for iter 0!
+    # Use the signed loop for negative or large initial values.
     mov edi, r15d; shl edi, 5; or edi, 0xEB06001F; call a64_emit32 # cmp xS, x6
-    mov edi, 2; call a64_emit_bcond_ph; push rax    # b.hs .fix_first (rare/never)
+    mov edi, 2; call a64_emit_bcond_ph; push rax
 
-    # ULTRA-TIGHT 7-INSTRUCTION LEMIRE FASTMOD LOOP (ONLY ~7 CYCLES/ITER vs 18 FOR CLANG!!):
-    mov r13, qword ptr [rip + g_code_len]           # .fast:
-    # x0 = xS * x7 + xI (madd x0, xS, x7, xI)
-    mov edi, r14d; shl edi, 10; mov eax, r15d; shl eax, 5
-    or edi, eax; or edi, 0x9B070000; call a64_emit32
-    # x2 = low64(x0 * x5) (mul x2, x0, x5)
-    mov edi, 0x9B057C02; call a64_emit32
-    # xS = high64(x2 * x6) (umulh xS, x2, x6)  <-- EXACT (x0 % D) IN 2 INSTRUCTIONS!!
-    mov edi, 0x9BC67C40; or edi, r15d; call a64_emit32
-    # xS = xS ^ (xS >> K) (eor xS, xS, xS, lsr #K) -- 1 INSTRUCTION!!
+    # Compute low64(C*M) once and carry low64(i*M) in x2. This
+    # removes one dependent multiply per trip, including the first.
+    mov edi, 0x9B057CE3; call a64_emit32    # mul x3, x7, x5
+    mov edi, 0xAA1F03E2; call a64_emit32    # mov x2, xzr
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, r15d; shl edi, 5; or edi, 0x9B030800; call a64_emit32 # madd x0, xS, x3, x2
+    mov edi, 0x9BC67C00; or edi, r15d; call a64_emit32 # umulh xS, x0, x6
+    mov edi, 0x8B050042; call a64_emit32    # add x2, x2, x5
     mov ecx, dword ptr [rsp + 8 + 24]; shl ecx, 10  # +8 for pushed rax!
     mov eax, r15d; shl eax, 16; mov edx, r15d; shl edx, 5
     or ecx, eax; or ecx, edx; or ecx, r15d; or ecx, 0xCA400000 # eor xS, xS, xS, lsr #K
@@ -3221,8 +3309,10 @@ a64_try_mod_lcg_loop:
     mov edi, r15d; shl edi, 5; or edi, 0x9B077C00; call a64_emit32 # mul x0, xS, x7
     mov edi, r15d; shl edi, 5; or edi, 0x9B477C03; call a64_emit32 # smulh x3, xS, x7
     mov edi, 0xEB80FC7F; call a64_emit32
+    mov edi, dword ptr [rsp + 16 + 32]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r14d; shl edi, 16; or edi, 0xAB000000; call a64_emit32 # adds x0, x0, xI
+    mov edi, dword ptr [rsp + 16 + 36]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0x9AC60C02; call a64_emit32                           # sdiv x2, x0, x6
     mov edi, 0x9B060040; or edi, r15d; or edi, 0x00008000; call a64_emit32 # msub xS, x2, x6, x0
@@ -3272,6 +3362,7 @@ a64_try_lomuto_partition:
     cmp dword ptr [r8 + NODE_OFF_AUX], TY_I64; jne .Lalp_no
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_INDEX; jne .Lalp_no
+    mov qword ptr [rbp - 40], r9            # a[i] in the condition
     cmp dword ptr [r9 + NODE_OFF_TYPE], TY_I64; jne .Lalp_no
     mov eax, dword ptr [r9 + NODE_OFF_AUX]; movzx edx, al
     cmp edx, TY_SLICE_BASE; jb .Lalp_no
@@ -3311,6 +3402,7 @@ a64_try_lomuto_partition:
     cmp dword ptr [r8 + NODE_OFF_SYM], ebx; jne .Lalp_no
     mov r8, qword ptr [r14 + NODE_OFF_B]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_INDEX; jne .Lalp_no
+    mov qword ptr [rbp - 48], r8            # a[p] in the swap
     mov eax, dword ptr [rsp + 20]; cmp dword ptr [r8 + NODE_OFF_SYM], eax; jne .Lalp_no
     mov r8, qword ptr [r8 + NODE_OFF_A]; shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IDENT; jne .Lalp_no
@@ -3368,6 +3460,7 @@ a64_try_lomuto_partition:
     # Since p starts <= left and increments at most once per iteration (<= right - left times),
     # p is GUARANTEED to stay in [0, right) <= [0, len) on EVERY iteration!
     cmp qword ptr [rip + g_no_bounds_checks], 0; jne 10f
+    mov rdi, qword ptr [rbp - 40]; call a64_set_loc
     mov edi, r14d; shl edi, 5; or edi, 0xF100001F; call a64_emit32 # cmp left, #0
     mov edi, 11; call a64_emit_bcond_ph
     mov edi, eax; mov esi, r14d; mov edx, dword ptr [rsp + 8 + 8]; xor ecx, ecx; call a64_record_trap_idx
@@ -3375,6 +3468,7 @@ a64_try_lomuto_partition:
     mov edi, eax; call a64_emit32
     mov edi, 8; call a64_emit_bcond_ph
     mov edi, eax; mov esi, dword ptr [rsp + 8 + 8]; mov edx, dword ptr [rsp + 8 + 8]; xor ecx, ecx; call a64_record_trap_idx
+    mov rdi, qword ptr [rbp - 48]; call a64_set_loc
     mov edi, r15d; shl edi, 5; or edi, 0xF100001F; call a64_emit32 # cmp p, #0
     mov edi, 11; call a64_emit_bcond_ph
     mov edi, eax; mov esi, r15d; mov edx, dword ptr [rsp + 8 + 8]; xor ecx, ecx; call a64_record_trap_idx

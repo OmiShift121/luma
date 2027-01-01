@@ -55,17 +55,6 @@ multicore_detect:
     str x10, [x9]
     ret
 
-// multicore_spawn_and_join(x1=fn_ptr, x2=arg) -> runs fn_ptr(arg) inline
-.global multicore_spawn_and_join
-multicore_spawn_and_join:
-    mov x16, x1
-    mov x1, x2
-    str x30, [x28, #-8]!
-    blr x16
-    ldr x30, [x28], #8
-    mov x0, #0
-    ret
-
 // sys_write(x1=fd, x2=buf, x3=len) -> x0 (direct XNU write_nocancel #397)
 .global sys_write
 sys_write:
