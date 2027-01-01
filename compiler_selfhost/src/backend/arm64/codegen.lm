@@ -1,4 +1,5 @@
 // compiler_selfhost/src/backend_arm.lm - Direct ARM64 (Linux, macOS, Windows ARM64) & ARM32 (Linux ARMv7-A) Backends
+import { inlineConstants, OP_IDX_CONST } from "../../common/inline.lm";
 import { hostDefaultTarget } from "../../host_target.lm";
 import {
     TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64, TGT_LINUX_A32, isTarget64,
@@ -142,6 +143,54 @@ function vsMatAny(ir: i64[], mem: u8[], idx: i64, fallbackReg: i64): i64 {
     if (k == VK_REG() || k == VK_TMP()) { return v; }
     vsMatTo(ir, mem, idx, fallbackReg);
     return fallbackReg;
+}
+
+// Keep slice operands in their assigned registers. Materialize spilled
+// operands in stack order before allocating a destination register.
+function a64Index(ir: i64[], mem: u8[], op: i64, a: i64, b: i64) {
+    let sp = ir[ST_VSP()];
+    const store = op == OP_IDX_STORE();
+    let reg = 0;
+    if (store) {
+        sp -= 1;
+        reg = vsMatAny(ir, mem, sp, 0);
+    }
+    let index = a;
+    let width = b;
+    let indexReg = 0;
+    if (op != OP_IDX_CONST()) {
+        sp -= 1;
+        width = a;
+        const slot = VS_BASE(ir) + sp * 2;
+        index = ir[slot + 1];
+        if (ir[slot] != VK_IMM() || index < 0 || index > 4095) {
+            indexReg = vsMatAny(ir, mem, sp, 1);
+        }
+    }
+    const length = vsMatAny(ir, mem, sp - 1, 2);
+    const ptr = vsMatAny(ir, mem, sp - 2, 3);
+    ir[ST_VSP()] = sp - 2;
+
+    // Immediate addressing scales by the element size for both u8 and i64.
+    let insn = 0;
+    if (indexReg == 0) {
+        emit32(ir, mem, 0xF100001F | (index << 10) | (length << 5));           // cmp length, #index
+        emit32(ir, mem, 0x54000048);                                         // b.hi +8
+        insn = 0x39000000 | (index << 10);
+        if (width == 0) { insn = 0xF9000000 | (index << 10); }
+    } else {
+        emit32(ir, mem, 0xEB00001F | (length << 16) | (indexReg << 5));       // cmp index, length
+        emit32(ir, mem, 0x54000043);                                         // b.lo +8
+        insn = 0x38206800 | (indexReg << 16);
+        if (width == 0) { insn = 0xF8207800 | (indexReg << 16); }
+    }
+    a64BHelper(ir, mem, HLP_TRAP());
+    if (!store) {
+        insn = insn | 0x00400000;                                             // LDR instead of STR
+        reg = vsAllocTmp(ir, mem);
+        vsPush(ir, VK_TMP(), reg);
+    }
+    emit32(ir, mem, insn | (ptr << 5) | reg);
 }
 
 function a64BitmaskBits(k: i64): i64 {
@@ -910,7 +959,8 @@ function emitA64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     }
 }
 
-export function codegenA64(ir: i64[], mem: u8[]) {
+export function codegenA64(ir: i64[], mem: u8[], release: bool) {
+    if (release) { inlineConstants(ir); }
     const tgt = ir[ST_TARGET()];
     const host64 = isTarget64(hostDefaultTarget());
     ir[ST_CODE_LEN()] = 0;
@@ -1111,31 +1161,8 @@ export function codegenA64(ir: i64[], mem: u8[]) {
                 emit32(ir, mem, 0xCB0003A0 | t);
             }
             vsPush(ir, VK_TMP(), t);
-        } else if (op == OP_IDX_LOAD()) {
-            const sp = ir[ST_VSP()];
-            vsMatTo(ir, mem, sp - 1, 1);                                      // x1 = idx
-            vsMatTo(ir, mem, sp - 2, 2);                                      // x2 = len
-            vsMatTo(ir, mem, sp - 3, 3);                                      // x3 = ptr
-            ir[ST_VSP()] = sp - 3;
-            emit32(ir, mem, 0xEB02003F);                                      // cmp x1, x2
-            emit32(ir, mem, 0x54000043);                                      // b.lo +8
-            a64BHelper(ir, mem, HLP_TRAP());
-            const t = vsAllocTmp(ir, mem);
-            if (a != 0) { emit32(ir, mem, 0x38616860 | t); }                  // ldrb wt, [x3, x1]
-            else { emit32(ir, mem, 0xF8617860 | t); }                         // ldr xt, [x3, x1, lsl #3]
-            vsPush(ir, VK_TMP(), t);
-        } else if (op == OP_IDX_STORE()) {
-            const sp = ir[ST_VSP()];
-            vsMatTo(ir, mem, sp - 1, 0);                                      // x0 = val
-            vsMatTo(ir, mem, sp - 2, 1);                                      // x1 = idx
-            vsMatTo(ir, mem, sp - 3, 2);                                      // x2 = len
-            vsMatTo(ir, mem, sp - 4, 3);                                      // x3 = ptr
-            ir[ST_VSP()] = sp - 4;
-            emit32(ir, mem, 0xEB02003F);
-            emit32(ir, mem, 0x54000043);
-            a64BHelper(ir, mem, HLP_TRAP());
-            if (a != 0) { emit32(ir, mem, 0x38216860); }                      // strb w0, [x3, x1]
-            else { emit32(ir, mem, 0xF8217860); }                             // str x0, [x3, x1, lsl #3]
+        } else if (op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST()) {
+            a64Index(ir, mem, op, a, b);
         } else if (op == OP_POP()) {
             const sp = ir[ST_VSP()];
             if (sp > 0) {

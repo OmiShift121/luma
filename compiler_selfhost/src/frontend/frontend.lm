@@ -212,11 +212,28 @@ export function lexSource(ir: i64[], mem: u8[]) {
     ir[ST_TOK_CNT()] = 0;
     let interpolation: i64[32] = [0; 32];
     let nesting = 0;
+    // Braces stay on the slow path because they can change template depth.
+    let single: i64[128] = [0; 128];
+    single[40] = TK_LPAREN();
+    single[41] = TK_RPAREN();
+    single[91] = TK_LBRACK();
+    single[93] = TK_RBRACK();
+    single[126] = TK_TILDE();
+    single[44] = TK_COMMA();
+    single[59] = TK_SEMI();
+    single[58] = TK_COLON();
+    single[94] = TK_CARET();
 
     while (i < n && ir[ST_ERR_CNT()] == 0) {
         const c = mem[MEM_SRC() + i] as i64;
         if (c == 32 || c == 9 || c == 13) { i = i + 1; continue; }
         if (c == 10) { line = line + 1; i = i + 1; continue; }
+
+        if (c >= 0 && c < 128 && single[c] != 0) {
+            addTok(ir, single[c], i, 1, line);
+            i += 1;
+            continue;
+        }
 
         // Comments // and /* */
         if (c == 47 && i + 1 < n) {
@@ -260,7 +277,8 @@ export function lexSource(ir: i64[], mem: u8[]) {
         }
 
         // Identifiers & keywords
-        if (isAlpha(c)) {
+        const alpha = c | 32;
+        if ((alpha >= 97 && alpha <= 122) || c == 95) {
             const start = i;
             i += 1;
             while (i < n) {
@@ -270,51 +288,52 @@ export function lexSource(ir: i64[], mem: u8[]) {
                 i = i + 1;
             }
             const l = i - start;
+            // Test length and first byte before comparing a keyword.
             let k = TK_IDENT();
             if (l == 2) {
-                if (srcEqStr(mem, start, l, "fn")) { k = TK_FN(); }
-                else if (srcEqStr(mem, start, l, "if")) { k = TK_IF(); }
-                else if (srcEqStr(mem, start, l, "as")) { k = TK_AS(); }
+                if (c == 102 && srcEqStr(mem, start, l, "fn")) { k = TK_FN(); }
+                else if (c == 105 && srcEqStr(mem, start, l, "if")) { k = TK_IF(); }
+                else if (c == 97 && srcEqStr(mem, start, l, "as")) { k = TK_AS(); }
             }
             else if (l == 3) {
-                if (srcEqStr(mem, start, l, "let")) { k = TK_LET(); }
-                else if (srcEqStr(mem, start, l, "for")) { k = TK_FOR(); }
-                else if (srcEqStr(mem, start, l, "try")) { k = TK_TRY(); }
+                if (c == 108 && srcEqStr(mem, start, l, "let")) { k = TK_LET(); }
+                else if (c == 102 && srcEqStr(mem, start, l, "for")) { k = TK_FOR(); }
+                else if (c == 116 && srcEqStr(mem, start, l, "try")) { k = TK_TRY(); }
             }
             else if (l == 4) {
-                if (srcEqStr(mem, start, l, "else")) { k = TK_ELSE(); }
-                else if (srcEqStr(mem, start, l, "true")) { k = TK_TRUE(); }
-                else if (srcEqStr(mem, start, l, "enum")) { k = TK_ENUM(); }
-                else if (srcEqStr(mem, start, l, "case")) { k = TK_CASE(); }
+                if (c == 101 && srcEqStr(mem, start, l, "else")) { k = TK_ELSE(); }
+                else if (c == 116 && srcEqStr(mem, start, l, "true")) { k = TK_TRUE(); }
+                else if (c == 101 && srcEqStr(mem, start, l, "enum")) { k = TK_ENUM(); }
+                else if (c == 99 && srcEqStr(mem, start, l, "case")) { k = TK_CASE(); }
             }
             else if (l == 5) {
-                if (srcEqStr(mem, start, l, "const")) { k = TK_CONST(); }
-                else if (srcEqStr(mem, start, l, "while")) { k = TK_WHILE(); }
-                else if (srcEqStr(mem, start, l, "break")) { k = TK_BREAK(); }
-                else if (srcEqStr(mem, start, l, "false")) { k = TK_FALSE(); }
-                else if (srcEqStr(mem, start, l, "catch")) { k = TK_CATCH(); }
+                if (c == 99 && srcEqStr(mem, start, l, "const")) { k = TK_CONST(); }
+                else if (c == 119 && srcEqStr(mem, start, l, "while")) { k = TK_WHILE(); }
+                else if (c == 98 && srcEqStr(mem, start, l, "break")) { k = TK_BREAK(); }
+                else if (c == 102 && srcEqStr(mem, start, l, "false")) { k = TK_FALSE(); }
+                else if (c == 99 && srcEqStr(mem, start, l, "catch")) { k = TK_CATCH(); }
             }
             else if (l == 6) {
-                if (srcEqStr(mem, start, l, "return")) { k = TK_RETURN(); }
-                else if (srcEqStr(mem, start, l, "unsafe")) { k = TK_UNSAFE(); }
-                else if (srcEqStr(mem, start, l, "export")) { k = TK_EXPORT(); }
-                else if (srcEqStr(mem, start, l, "import")) { k = TK_IMPORT(); }
-                else if (srcEqStr(mem, start, l, "struct")) { k = TK_STRUCT(); }
-                else if (srcEqStr(mem, start, l, "switch")) { k = TK_SWITCH(); }
+                if (c == 114 && srcEqStr(mem, start, l, "return")) { k = TK_RETURN(); }
+                else if (c == 117 && srcEqStr(mem, start, l, "unsafe")) { k = TK_UNSAFE(); }
+                else if (c == 101 && srcEqStr(mem, start, l, "export")) { k = TK_EXPORT(); }
+                else if (c == 105 && srcEqStr(mem, start, l, "import")) { k = TK_IMPORT(); }
+                else if (c == 115 && srcEqStr(mem, start, l, "struct")) { k = TK_STRUCT(); }
+                else if (c == 115 && srcEqStr(mem, start, l, "switch")) { k = TK_SWITCH(); }
             }
             else if (l == 7) {
-                if (srcEqStr(mem, start, l, "default")) { k = TK_DEFAULT(); }
+                if (c == 100 && srcEqStr(mem, start, l, "default")) { k = TK_DEFAULT(); }
             }
             else if (l == 8) {
-                if (srcEqStr(mem, start, l, "function")) { k = TK_FN(); }
-                else if (srcEqStr(mem, start, l, "continue")) { k = TK_CONTINUE(); }
+                if (c == 102 && srcEqStr(mem, start, l, "function")) { k = TK_FN(); }
+                else if (c == 99 && srcEqStr(mem, start, l, "continue")) { k = TK_CONTINUE(); }
             }
             addTok(ir, k, start, l, line);
             continue;
         }
 
         // Integer or float literal (decimal, float, or 0x hex)
-        if (isDigit(c)) {
+        if (c >= 48 && c <= 57) {
             const start = i;
             let isFloat = false;
             if (c == 48 && i + 1 < n && ((mem[MEM_SRC() + i + 1] as i64) == 120 || (mem[MEM_SRC() + i + 1] as i64) == 88)) {
@@ -396,16 +415,11 @@ export function lexSource(ir: i64[], mem: u8[]) {
             continue;
         }
 
-        // Delimiters are common and never need a lookahead. For operators
-        // inspect the second byte only within the matching prefix.
+        // Inspect the second byte only within the matching prefix.
         let kind = TK_EOF();
         let width = 1;
-        if (c == 40) { kind = TK_LPAREN(); }
-        else if (c == 41) { kind = TK_RPAREN(); }
-        else if (c == 123) { kind = TK_LBRACE(); }
+        if (c == 123) { kind = TK_LBRACE(); }
         else if (c == 125) { kind = TK_RBRACE(); }
-        else if (c == 91) { kind = TK_LBRACK(); }
-        else if (c == 93) { kind = TK_RBRACK(); }
         else if (c == 46) {
             kind = TK_DOT();
             if (i + 1 < n) {
@@ -414,10 +428,6 @@ export function lexSource(ir: i64[], mem: u8[]) {
                 if (kind == TK_DOTDOT() && i + 2 < n && mem[i + 2] == 61) { kind = TK_DOTDOTEQ(); width = 3; }
             }
         }
-        else if (c == 126) { kind = TK_TILDE(); }
-        else if (c == 44) { kind = TK_COMMA(); }
-        else if (c == 59) { kind = TK_SEMI(); }
-        else if (c == 58) { kind = TK_COLON(); }
         else if (c == 61) {
             kind = TK_ASSIGN();
             if (i + 1 < n) {
@@ -485,7 +495,6 @@ export function lexSource(ir: i64[], mem: u8[]) {
                 else if (next == 62) { kind = TK_PIPELINE(); width = 2; }
             }
         }
-        else if (c == 94) { kind = TK_CARET(); }
         else if (c == 60) {
             kind = TK_LT();
             if (i + 1 < n) {
@@ -5649,8 +5658,8 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 const bodyIrStart = ir[ST_IR_CNT()];
                 parseBlock(ir, mem);
                 const bodyIrEnd = ir[ST_IR_CNT()];
-                // If outermost leaf loop allocates via HLP_ALLOC without escaping outer slots/calls/ret, rewind each iter!
-                if (ir[ST_LOOP_DEP()] == 1) {
+                // Only the ARM64 runtime implements these arena opcodes.
+                if (ir[ST_LOOP_DEP()] == 1 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64())) {
                     let hasAlloc = false;
                     let canRewind = true;
                     for (let bi = bodyIrStart; bi < bodyIrEnd; bi = bi + 1) {

@@ -3862,6 +3862,11 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+if timeout 45s python3 tests/fs/loop_strings.py "$LUMA" "$BOOTSTRAP"; then
+    ok "String loops bound temporary memory and retain the last live value"
+else
+    fail "String loop lifetime or memory growth"
+fi
 if python3 tests/cli/arm64_pages.py --luma "$LUMA" --selfhost "$BOOTSTRAP"; then
     ok "Both compilers separate Linux ARM64 ELF segments for 4, 16 and 64 KiB pages"
 else

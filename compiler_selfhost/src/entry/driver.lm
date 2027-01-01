@@ -521,7 +521,7 @@ function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
     } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
         codegenX32(ir, mem);
     } else if (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64() || tgt == TGT_WIN_A64()) {
-        codegenA64(ir, mem);
+        codegenA64(ir, mem, release);
     } else if (tgt == TGT_LINUX_A32()) {
         codegenA32(ir, mem);
     } else if (tgt == TGT_WIN_A32()) {

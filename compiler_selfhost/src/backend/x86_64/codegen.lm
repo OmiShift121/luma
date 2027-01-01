@@ -30,7 +30,10 @@ import {
 import { emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
-import { compareIndex, localImmediate, reduceSlice, repeatedStep, byteCopy, countedHalves, positiveUpdate, remainderLoop, constantDivision, selectHalf, directIndex, inlineConstants, registerCount, recursiveRegisters, recursiveCall, spillLocals, markPositiveLoop, loadLocal, storeLocal, dividePow2, jumpFalse, emitRecurrence } from "./opt.lm";
+import { reusableText, textCursor } from "./text_scope.lm";
+import { stridedDot, fixedIndex, initialCapacity } from "./opt_arrays.lm";
+import { inlineConstants } from "../../common/inline.lm";
+import { compareIndex, localImmediate, reduceSlice, repeatedStep, byteCopy, countedHalves, positiveUpdate, remainderLoop, constantDivision, selectHalf, directIndex, registerCount, recursiveRegisters, recursiveCall, spillLocals, markPositiveLoop, loadLocal, storeLocal, dividePow2, jumpFalse, emitRecurrence } from "./opt.lm";
 
 function x64LoadInt(ir: i64[], mem: u8[], value: i64, dst: i64) {
     if (value >= 0 && value <= 2147483647) {
@@ -769,6 +772,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     const start = IR_BASE(ir);
     const end = start + n * 3;
     let fnStart = start;
+    let textBody = -1;
     let tailEntry = 0;
     let recursive = -1;
     let acc = false;
@@ -952,21 +956,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         const cached = acc && consume;
         acc = false;
 
-        // A fixed array has a known frame displacement and length. Compare
-        // the index unsigned, then address the element without pushing a
-        // pointer, length, and index onto the expression stack.
-        if (release && op == OP_LEA_SLOT() && p + 14 < end && ir[p + 3] == OP_PUSH_INT() &&
-            ir[p + 4] >= 0 && ir[p + 4] <= 2147483647 && ir[p + 6] == OP_LOAD() &&
-            ir[p + 9] == OP_LOAD() && ir[p + 12] == OP_IDX_STORE()) {
-            loadLocal(ir, mem, ir[p + 7], 1);
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, ir[p + 4]);
-            emit8(ir, mem, 0x72); emit8(ir, mem, 5); x64JmpHelper(ir, mem, HLP_TRAP());
-            loadLocal(ir, mem, ir[p + 10], 0);
-            if (ir[p + 13] == 0) { emit32(ir, mem, 0xCD848948); } // [rbp+rcx*8+disp32]
-            else { emit8(ir, mem, 0x88); emit8(ir, mem, 0x84); emit8(ir, mem, 0x0D); }
-            emit32(ir, mem, -(a + 1) * 8);
-            i += 4;
-            continue;
+        if (release && op == OP_LEA_SLOT()) {
+            const skip = fixedIndex(ir, mem, p, end);
+            if (skip < 0) { i -= skip; continue; }
+            if (skip > 0) { i += skip; acc = true; continue; }
         }
 
         if (release && op == OP_LOAD() && p + 11 < end && ir[p + 3] == OP_LOAD()) {
@@ -1501,10 +1494,20 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_LABEL()) {
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
+            if (p == textBody) {
+                textCursor(ir, mem, ir[fnStart + 2] & 0xFFFFFF, true);
+                textBody = -1;
+            }
         } else if (op == OP_JMP()) {
             if (release && p >= start + 6 && byteCopy(ir, mem, p, end)) { i += 22; continue; }
+            if (release && p >= start + 6 && stridedDot(ir, mem, p, end)) { i += 32; continue; }
             if (release && countedHalves(ir, mem, p, end)) { i += 30; continue; }
             if (release && remainderLoop(ir, mem, p, end)) { i += 15; continue; }
+            if (release && tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0 &&
+                ir[ST_USE_REG()] == 0 && reusableText(ir, p, end)) {
+                textCursor(ir, mem, ir[fnStart + 2] & 0xFFFFFF, false);
+                textBody = p + 3;
+            }
             emit8(ir, mem, 0xE9);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
             addPatch(ir, po, PAT_LBL(), a, 0);
@@ -1630,6 +1633,21 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             storeLocal(ir, mem, a);
             storeLocal(ir, mem, a + 1);
             storeLocal(ir, mem, a + 2);
+            if (release && tgt == TGT_LINUX_X64()) {
+                const reserve = initialCapacity(ir, p, end);
+                if (reserve != 0) {
+                    x64LoadInt(ir, mem, reserve >> 2, 7);
+                    x64LoadInt(ir, mem, reserve & 3, 6);
+                    x64CallHelper(ir, mem, HLP_VEC_Z());
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+                    emit8(ir, mem, 0x7E); // fall back to normal growth on allocation failure
+                    const failed = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+                    storeLocal(ir, mem, a);
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xD0);
+                    storeLocal(ir, mem, a + 2);
+                    mem[MEM_CODE() + failed] = (ir[ST_CODE_LEN()] - failed - 1) as u8;
+                }
+            }
         } else if (op == OP_VEC_SUM()) {
             // Preserve source order, including which partial sum overflows.
             emit8(ir, mem, 0x59); emit8(ir, mem, 0x5E); // count, data

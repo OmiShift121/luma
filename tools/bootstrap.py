@@ -54,7 +54,7 @@ import { runDriverWithArenas } from "./entry/driver.lm";
     text, modules = re.subn(r'^import .* from "../backend/(?:arm32|arm64|riscv)/codegen.lm";\n'
                             r'|^import .* from "../backend/arm32/win_arm32.lm";\n',
                             "", before + end + fixed, flags=re.M)
-    text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem\);", "os.exit(1);", text)
+    text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem(?:, release)?\);", "os.exit(1);", text)
     if (modules, calls) != (3, 4):
         raise SystemExit("Unrecognized backend list for 0.10.12")
     # The legacy token arena also needs the 32-bit and boot-sector emitters
@@ -65,6 +65,21 @@ import { runDriverWithArenas } from "./entry/driver.lm";
     if not marker or calls != 2 or "codegenX64, codegenX32, codegenMBR" not in text:
         raise SystemExit("Unrecognized x86 backend layout for 0.10.12")
     x86.write_text(body)
+    # Only the disposable seed omits the two optional optimizations
+    # for strided floating-point reductions and vector reservation.
+    arrays = x86.with_name("opt_arrays.lm")
+    body, marker, _ = arrays.read_text().partition("function dotStride(")
+    if not marker:
+        raise SystemExit("Unrecognized array optimizer layout for 0.10.12")
+    arrays.write_text(body + """
+export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool { return false; }
+export function initialCapacity(ir: i64[], p: i64, end: i64): i64 { return 0; }
+""")
+    # The first seed can also use ordinary string allocation in loops.
+    x86.with_name("text_scope.lm").write_text("""
+export function reusableText(ir: i64[], p: i64, end: i64): bool { return false; }
+export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
+""")
     formats = dest / "backend/formats/emitters.lm"
     elf, marker, _ = formats.read_text().partition("function emitELF32(")
     if not marker or "function emitELF64(" not in elf:

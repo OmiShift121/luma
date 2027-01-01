@@ -23,7 +23,44 @@ EXPECTED = b"2147483647\n-65537\n10000000000\n1099511627776\ntrue\ntrue\ntrue\n"
 TESTS = Path(__file__).resolve().parents[1]
 
 
+def check_indexing(compiler, work):
+    # Exercise a call below a live value, constant slice accessors, and
+    # both sides of the 12-bit scaled load/store immediate limit.
+    source = work / "index.lm"
+    binary = work / "index"
+    prefix = """function second(a: i64[]): i64 { return a[1]; }
+function byteAt(a: u8[]): u8 { return a[1]; }
+function index(): i64 { return 3; }
+function write(a: i64[], n: i64, v: i64) { a[n] = v; }
+function read(a: i64[], n: i64): i64 { return a[n]; }
+function combine(a: i64[], b: u8[]): i64 { return second(a) + byteAt(b); }
+function main() {
+    let a: i64[4097] = [0; 4097];
+    let b: u8[2] = [0; 2];
+    a[1] = 41;
+    b[1] = 255;
+    a[index()] = 1 + second(a);
+    a[4095] = read(a, 3);
+    a[4096] = a[4095] + second(a);
+    println(combine(a, b));
+    println(a[4095]);
+    println(a[4096]);
+"""
+    for extra in ("", "let tiny: i64[1] = [0; 1]; println(combine(tiny, b));",
+                  "let tiny: u8[1] = [0; 1]; println(combine(a, tiny));",
+                  "write(a, -1, 17);", "println(read(a, 4097));"):
+        source.write_text(prefix + extra + "}\n")
+        for flags in ([], ["--release"]):
+            subprocess.run([compiler, "build", *flags, "--target", "linux-arm64", source, "-o", binary],
+                           check=True, timeout=15, stdout=subprocess.DEVNULL)
+            result = subprocess.run(["qemu-aarch64", binary], capture_output=True, timeout=10)
+            assert result.returncode == (101 if extra else 0), (extra, flags, result)
+            assert result.stdout.splitlines()[:3] == [b"296", b"42", b"83"], (extra, flags, result)
+
+
 def check(dist, work):
+    if shutil.which("qemu-aarch64"):
+        check_indexing(dist / "luma-linux-x86_64", work)
     source = work / "wide.lm"
     source.write_text(PROGRAM)
     hosts = (("x86_64", None), ("arm64", "qemu-aarch64"), ("riscv64", "qemu-riscv64"),

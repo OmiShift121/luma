@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Release lowering for indexed operations on stack arrays.
+import {
+    OP_LEA_SLOT, OP_PUSH_INT, OP_LOAD, OP_STORE, OP_ADD, OP_SUB, OP_MUL,
+    OP_IDX_LOAD, OP_IDX_STORE, OP_LABEL, OP_LT, OP_NOT, OP_JZ, OP_F64_MUL, OP_F64_ADD,
+    OP_JMP, OP_VEC_PUSH, OP_AND, OP_OR, OP_XOR, OP_CAST,
+    ST_CODE_LEN, PAT_HELPER, HLP_TRAP, emit8, emit32, addPatch
+} from "../../common/defs.lm";
+import { loadLocal, storeLocal } from "./opt.lm";
+
+// An array base is a fixed frame displacement. Check the final subscript
+// unsigned, even for a reverse walk. Use a memory update only when the
+// destination and the read use identical local operands. The front end
+// evaluates compound assignment indices into a temporary before this IR.
+export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
+    if (p + 11 >= end || ir[p + 3] != OP_PUSH_INT() || ir[p + 4] < 0 || ir[p + 4] > 2147483647) { return 0; }
+    let q = p + 9;
+    let update = false;
+    const reverse = ir[p + 6] == OP_PUSH_INT();
+    if (reverse) {
+        if (p + 17 >= end || ir[p + 7] < 0 || ir[p + 7] > 2147483647 ||
+            ir[p + 9] != OP_LOAD() || ir[p + 12] != OP_SUB() || ir[p + 15] != OP_IDX_LOAD()) { return 0; }
+        q += 6;
+    } else if (ir[p + 6] != OP_LOAD()) { return 0; }
+    if (ir[q] == OP_LEA_SLOT() && p + 29 < end && ir[q + 1] == ir[p + 1] &&
+        ir[p + 12] == OP_PUSH_INT() && ir[p + 13] == ir[p + 4] &&
+        ir[p + 15] == OP_LOAD() && ir[p + 16] == ir[p + 7] &&
+        ir[p + 18] == OP_IDX_LOAD() && ir[p + 19] == 0 &&
+        ir[p + 21] == OP_PUSH_INT() && ir[p + 22] >= -128 && ir[p + 22] <= 127 &&
+        (ir[p + 24] == OP_ADD() || ir[p + 24] == OP_SUB()) &&
+        ir[p + 27] == OP_IDX_STORE() && ir[p + 28] == 0) {
+        update = true;
+    } else if (ir[q] != OP_IDX_LOAD() &&
+               (q + 5 >= end || ir[q] != OP_LOAD() || ir[q + 3] != OP_IDX_STORE())) { return 0; }
+
+    if (reverse) {
+        loadLocal(ir, mem, ir[p + 10], 0);
+        emit8(ir, mem, 0xB9); emit32(ir, mem, ir[p + 7]);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC1);
+    } else { loadLocal(ir, mem, ir[p + 7], 1); }
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, ir[p + 4]);
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    emit32(ir, mem, 0);
+    const disp = -(ir[p + 1] + 1) * 8;
+    if (update) {
+        // add/sub qword [rbp + rcx*8 + disp32], imm8
+        if (ir[p + 24] == OP_ADD()) { emit32(ir, mem, 0xCD848348); }
+        else { emit32(ir, mem, 0xCDAC8348); }
+        emit32(ir, mem, disp);
+        emit8(ir, mem, ir[p + 22]);
+        return -9;
+    }
+    if (ir[q] == OP_IDX_LOAD()) {
+        if (ir[q + 1] == 0) { emit32(ir, mem, 0xCD848B48); }
+        else { emit32(ir, mem, 0x0D84B60F); }
+        emit32(ir, mem, disp);
+        return (q - p) / 3;
+    }
+    loadLocal(ir, mem, ir[q + 1], 0);
+    if (ir[q + 4] == 0) { emit32(ir, mem, 0xCD848948); }
+    else { emit8(ir, mem, 0x88); emit8(ir, mem, 0x84); emit8(ir, mem, 0x0D); }
+    emit32(ir, mem, disp);
+    return -4;
+}
+
+// A strided reduction reads two arrays as a[k * scale + offset] or
+// a[row * scale + k]. The loop body may only update the f64 accumulator.
+// Prove the span fits before multiplying on a 32-bit bootstrap host.
+function dotStride(ir: i64[], p: i64, k: i64, sum: i64, count: i64): i64 {
+    if (ir[p] != OP_LEA_SLOT() || ir[p + 3] != OP_PUSH_INT() || ir[p + 6] != OP_LOAD() ||
+        ir[p + 9] != OP_PUSH_INT() || ir[p + 12] != OP_MUL() || ir[p + 15] != OP_LOAD() ||
+        ir[p + 18] != OP_ADD() || ir[p + 21] != OP_IDX_LOAD() || ir[p + 22] != 0) { return 0; }
+    const length = ir[p + 4];
+    const scale = ir[p + 10];
+    const row = ir[p + 7];
+    const col = ir[p + 16];
+    if (length <= 0 || length > ir[p + 1] + 1 || scale <= 0 || scale > 268435455 ||
+        row == col || row == sum || col == sum || (row != k && col != k)) { return 0; }
+    if ((k <= ir[p + 1] && k > ir[p + 1] - length) ||
+        (sum <= ir[p + 1] && sum > ir[p + 1] - length)) { return 0; }
+    let stride = 1;
+    if (row == k) { stride = scale; }
+    if (count - 1 > (length - 1) / stride) { return 0; }
+    return stride;
+}
+
+// Load the first index, then check it unsigned against the length minus
+// the last offset. This covers negative starts and the last element too.
+function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
+    const k = ir[loop - 2];
+    const count = ir[loop + 88];
+    let p = loop + 9;
+    let dst = 0;
+    if (right) { p = loop + 33; dst = 2; }
+    let stride = 1;
+    if (ir[p + 7] == k) {
+        stride = ir[p + 10];
+        loadLocal(ir, mem, ir[p + 16], dst);
+    } else {
+        loadLocal(ir, mem, ir[p + 7], dst);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0 | (dst << 3) | dst);
+        emit32(ir, mem, ir[p + 10]); // imul reg, reg, scale
+    }
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF8 | dst);
+    emit32(ir, mem, ir[p + 4] - (count - 1) * stride);
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae trap
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    emit32(ir, mem, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x84 | (dst << 3));
+    emit8(ir, mem, 0xC5 | (dst << 3)); emit32(ir, mem, -(ir[p + 1] + 1) * 8);
+}
+
+// Keep the accumulator in XMM0. Use separate scalar multiply and add,
+// in source order, so cancellation and intermediate rounding are unchanged.
+export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool {
+    if (p + 98 >= end || ir[p - 6] != OP_PUSH_INT() || ir[p - 5] != 0 ||
+        ir[p - 3] != OP_STORE() || ir[p + 3] != OP_LABEL() || ir[p + 6] != OP_LOAD() ||
+        ir[p + 57] != OP_F64_MUL() || ir[p + 60] != OP_F64_ADD() || ir[p + 63] != OP_STORE() ||
+        ir[p + 64] != ir[p + 7] || ir[p + 66] != OP_LABEL() || ir[p + 69] != OP_LOAD() ||
+        ir[p + 72] != OP_PUSH_INT() || ir[p + 73] != 1 || ir[p + 75] != OP_ADD() ||
+        ir[p + 78] != OP_STORE() || ir[p + 81] != OP_LABEL() || ir[p + 82] != ir[p + 1] ||
+        ir[p + 84] != OP_LOAD() || ir[p + 87] != OP_PUSH_INT() || ir[p + 90] != OP_LT() ||
+        ir[p + 91] != 0 || ir[p + 93] != OP_NOT() || ir[p + 96] != OP_JZ() ||
+        ir[p + 97] != ir[p + 4]) { return false; }
+    const k = ir[p - 2];
+    const sum = ir[p + 7];
+    const count = ir[p + 88];
+    if (count <= 0 || count > 2147483647 || k == sum || ir[p + 70] != k ||
+        ir[p + 79] != k || ir[p + 85] != k) { return false; }
+    const left = dotStride(ir, p + 9, k, sum, count);
+    const right = dotStride(ir, p + 33, k, sum, count);
+    if (left == 0 || right == 0) { return false; }
+    loadLocal(ir, mem, sum, 0);
+    emit32(ir, mem, 0x6E0F4866); emit8(ir, mem, 0xC0); // movq xmm0,rax
+    dotPointer(ir, mem, p, false);
+    dotPointer(ir, mem, p, true);
+    emit8(ir, mem, 0xB9); emit32(ir, mem, count);
+    const loop = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x08100FF2); // movsd xmm1,[rax]
+    emit32(ir, mem, 0x0A590FF2); // mulsd xmm1,[rdx]
+    emit32(ir, mem, 0xC1580FF2); // addsd xmm0,xmm1
+    emit8(ir, mem, 0x48); emit8(ir, mem, 5); emit32(ir, mem, left * 8);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC2); emit32(ir, mem, right * 8);
+    emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC9);
+    emit8(ir, mem, 0x75); emit8(ir, mem, loop - ir[ST_CODE_LEN()] - 1);
+    emit32(ir, mem, 0x7E0F4866); emit8(ir, mem, 0xC0); // movq rax,xmm0
+    storeLocal(ir, mem, sum);
+    emit8(ir, mem, 0xB8); emit32(ir, mem, count);
+    storeLocal(ir, mem, k);
+    return true;
+}
+
+// A fresh vector filled by one unconditional push per iteration can start
+// with the capacity it would have after the last iteration. Match only a
+// zero-based, constant-trip loop with a side-effect-free scalar expression.
+// Preserve the ordinary growth checks in case preallocation fails.
+export function initialCapacity(ir: i64[], p: i64, end: i64): i64 {
+    if (p + 14 >= end || ir[p + 2] != 0 || ir[p + 3] != OP_PUSH_INT() || ir[p + 4] != 0 ||
+        ir[p + 6] != OP_STORE() || ir[p + 9] != OP_JMP() || ir[p + 12] != OP_LABEL()) { return 0; }
+    const slot = ir[p + 1];
+    const k = ir[p + 7];
+    if (k >= slot && k <= slot + 2) { return 0; }
+    let q = p + 15;
+    while (q < end && ir[q] != OP_VEC_PUSH()) {
+        const op = ir[q];
+        if (op == OP_LOAD()) {
+            if (ir[q + 1] >= slot && ir[q + 1] <= slot + 2) { return 0; }
+        } else if (op != OP_PUSH_INT() && op != OP_ADD() && op != OP_SUB() && op != OP_MUL() &&
+                   op != OP_AND() && op != OP_OR() && op != OP_XOR() && op != OP_CAST()) { return 0; }
+        q += 3;
+    }
+    if (q + 35 >= end || ir[q + 1] != slot || ir[q + 2] < 0 || ir[q + 2] > 3 ||
+        ir[q + 3] != OP_LABEL() || ir[q + 6] != OP_LOAD() || ir[q + 7] != k ||
+        ir[q + 9] != OP_PUSH_INT() || ir[q + 10] != 1 || ir[q + 12] != OP_ADD() ||
+        ir[q + 15] != OP_STORE() || ir[q + 16] != k || ir[q + 18] != OP_LABEL() ||
+        ir[q + 19] != ir[p + 10] || ir[q + 21] != OP_LOAD() || ir[q + 22] != k ||
+        ir[q + 24] != OP_PUSH_INT() || ir[q + 27] != OP_LT() || ir[q + 28] != 0 ||
+        ir[q + 30] != OP_NOT() || ir[q + 33] != OP_JZ() || ir[q + 34] != ir[p + 13]) { return 0; }
+    const count = ir[q + 25];
+    // The top two bits remain clear, including on 32-bit bootstrap hosts.
+    if (count <= 8 || count > 134217728) { return 0; }
+    let capacity = 8;
+    while (capacity < count) { capacity *= 2; }
+    return (capacity << 2) | ir[q + 2];
+}
