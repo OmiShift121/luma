@@ -22,22 +22,24 @@ r32_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lr32s_let
-    cmp eax, NODE_ASSIGN;       je .Lr32s_assign
-    cmp eax, NODE_INDEX_ASSIGN; je .Lr32s_idx_assign
-    cmp eax, NODE_FIELD_ASSIGN; je .Lr32s_field_assign
-    cmp eax, NODE_IF;           je .Lr32s_if
-    cmp eax, NODE_WHILE;        je .Lr32s_while
-    cmp eax, NODE_FOR;          je .Lr32s_for
-    cmp eax, NODE_FOR_RANGE;    je .Lr32s_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lr32s_for_each
-    cmp eax, NODE_TRY;          je .Lr32s_try
-    cmp eax, NODE_SWITCH;       je .Lr32s_switch
-    cmp eax, NODE_BREAK;        je .Lr32s_break
-    cmp eax, NODE_CONTINUE;     je .Lr32s_continue
-    cmp eax, NODE_RETURN;       je .Lr32s_return
-    cmp eax, NODE_EXPR_STMT;    je .Lr32s_expr
-    cmp eax, NODE_BLOCK;        je .Lr32s_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lr32s_let
+    CASE eax, NODE_ASSIGN, .Lr32s_assign
+    CASE eax, NODE_INDEX_ASSIGN, .Lr32s_idx_assign
+    CASE eax, NODE_FIELD_ASSIGN, .Lr32s_field_assign
+    CASE eax, NODE_IF, .Lr32s_if
+    CASE eax, NODE_WHILE, .Lr32s_while
+    CASE eax, NODE_FOR, .Lr32s_for
+    CASE eax, NODE_FOR_RANGE, .Lr32s_for_range
+    CASE eax, NODE_FOR_EACH, .Lr32s_for_each
+    CASE eax, NODE_TRY, .Lr32s_try
+    CASE eax, NODE_SWITCH, .Lr32s_switch
+    CASE eax, NODE_BREAK, .Lr32s_break
+    CASE eax, NODE_CONTINUE, .Lr32s_continue
+    CASE eax, NODE_RETURN, .Lr32s_return
+    CASE eax, NODE_EXPR_STMT, .Lr32s_expr
+    CASE eax, NODE_BLOCK, .Lr32s_block
+    SWITCH_END
     jmp .Lr32s_ret
 
 .Lr32s_let:
@@ -577,27 +579,29 @@ r32_emit_try:
 r32_emit_binop:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lr32b_add
-    cmp ebx, TOK_MINUS;      je .Lr32b_sub
-    cmp ebx, TOK_STAR;       je .Lr32b_mul
-    cmp ebx, TOK_SLASH;      je .Lr32b_div
-    cmp ebx, TOK_PERCENT;    je .Lr32b_rem
-    cmp ebx, TOK_AMP;        je .Lr32b_and
-    cmp ebx, TOK_PIPE;       je .Lr32b_or
-    cmp ebx, TOK_CARET;      je .Lr32b_xor
-    cmp ebx, TOK_SHL;        je .Lr32b_shl
-    cmp ebx, TOK_SHR;        je .Lr32b_shr
-    cmp ebx, TOK_EQ;         je .Lr32b_eq
-    cmp ebx, TOK_NEQ;        je .Lr32b_neq
-    cmp ebx, TOK_LT;         je .Lr32b_lt
-    cmp ebx, TOK_LE;         je .Lr32b_le
-    cmp ebx, TOK_GT;         je .Lr32b_gt
-    cmp ebx, TOK_GE;         je .Lr32b_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .Lr32b_addw
-    cmp ebx, TOK_MINUS_WRAP; je .Lr32b_subw
-    cmp ebx, TOK_STAR_WRAP;  je .Lr32b_mulw
-    cmp ebx, TOK_PLUS_SAT;   je .Lr32b_sat
-    cmp ebx, TOK_MINUS_SAT;  je .Lr32b_sat
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lr32b_add
+    CASE ebx, TOK_MINUS, .Lr32b_sub
+    CASE ebx, TOK_STAR, .Lr32b_mul
+    CASE ebx, TOK_SLASH, .Lr32b_div
+    CASE ebx, TOK_PERCENT, .Lr32b_rem
+    CASE ebx, TOK_AMP, .Lr32b_and
+    CASE ebx, TOK_PIPE, .Lr32b_or
+    CASE ebx, TOK_CARET, .Lr32b_xor
+    CASE ebx, TOK_SHL, .Lr32b_shl
+    CASE ebx, TOK_SHR, .Lr32b_shr
+    CASE ebx, TOK_EQ, .Lr32b_eq
+    CASE ebx, TOK_NEQ, .Lr32b_neq
+    CASE ebx, TOK_LT, .Lr32b_lt
+    CASE ebx, TOK_LE, .Lr32b_le
+    CASE ebx, TOK_GT, .Lr32b_gt
+    CASE ebx, TOK_GE, .Lr32b_ge
+    CASE ebx, TOK_PLUS_WRAP, .Lr32b_addw
+    CASE ebx, TOK_MINUS_WRAP, .Lr32b_subw
+    CASE ebx, TOK_STAR_WRAP, .Lr32b_mulw
+    CASE ebx, TOK_PLUS_SAT, .Lr32b_sat
+    CASE ebx, TOK_MINUS_SAT, .Lr32b_sat
+    SWITCH_END
     cmp ebx, TOK_STAR_SAT;   jne .Lr32b_ret
     cmp r12d, TY_U32; je .Lr32b_mulu32
     cmp r12d, TY_U64; je .Lr32b_mulu32
@@ -797,28 +801,30 @@ r32_emit_binop:
 r32_emit_binop64:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lr32b64_add
-    cmp ebx, TOK_PLUS_SAT;   je .Lr32b64_add
-    cmp ebx, TOK_MINUS;      je .Lr32b64_sub
-    cmp ebx, TOK_MINUS_SAT;  je .Lr32b64_sub
-    cmp ebx, TOK_STAR;       je .Lr32b64_mul
-    cmp ebx, TOK_STAR_SAT;   je .Lr32b64_mul
-    cmp ebx, TOK_SLASH;      je .Lr32b64_div
-    cmp ebx, TOK_PERCENT;    je .Lr32b64_rem
-    cmp ebx, TOK_AMP;        je .Lr32b64_and
-    cmp ebx, TOK_PIPE;       je .Lr32b64_or
-    cmp ebx, TOK_CARET;      je .Lr32b64_xor
-    cmp ebx, TOK_SHL;        je .Lr32b64_shl
-    cmp ebx, TOK_SHR;        je .Lr32b64_shr
-    cmp ebx, TOK_EQ;         je .Lr32b64_eq
-    cmp ebx, TOK_NEQ;        je .Lr32b64_neq
-    cmp ebx, TOK_LT;         je .Lr32b64_lt
-    cmp ebx, TOK_LE;         je .Lr32b64_le
-    cmp ebx, TOK_GT;         je .Lr32b64_gt
-    cmp ebx, TOK_GE;         je .Lr32b64_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .Lr32b64_addw
-    cmp ebx, TOK_MINUS_WRAP; je .Lr32b64_subw
-    cmp ebx, TOK_STAR_WRAP;  je .Lr32b64_mulw
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lr32b64_add
+    CASE ebx, TOK_PLUS_SAT, .Lr32b64_add
+    CASE ebx, TOK_MINUS, .Lr32b64_sub
+    CASE ebx, TOK_MINUS_SAT, .Lr32b64_sub
+    CASE ebx, TOK_STAR, .Lr32b64_mul
+    CASE ebx, TOK_STAR_SAT, .Lr32b64_mul
+    CASE ebx, TOK_SLASH, .Lr32b64_div
+    CASE ebx, TOK_PERCENT, .Lr32b64_rem
+    CASE ebx, TOK_AMP, .Lr32b64_and
+    CASE ebx, TOK_PIPE, .Lr32b64_or
+    CASE ebx, TOK_CARET, .Lr32b64_xor
+    CASE ebx, TOK_SHL, .Lr32b64_shl
+    CASE ebx, TOK_SHR, .Lr32b64_shr
+    CASE ebx, TOK_EQ, .Lr32b64_eq
+    CASE ebx, TOK_NEQ, .Lr32b64_neq
+    CASE ebx, TOK_LT, .Lr32b64_lt
+    CASE ebx, TOK_LE, .Lr32b64_le
+    CASE ebx, TOK_GT, .Lr32b64_gt
+    CASE ebx, TOK_GE, .Lr32b64_ge
+    CASE ebx, TOK_PLUS_WRAP, .Lr32b64_addw
+    CASE ebx, TOK_MINUS_WRAP, .Lr32b64_subw
+    CASE ebx, TOK_STAR_WRAP, .Lr32b64_mulw
+    SWITCH_END
     jmp .Lr32b64_ret
 
 .Lr32b64_addw:

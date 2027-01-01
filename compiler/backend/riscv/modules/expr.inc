@@ -7,28 +7,30 @@ rv_emit_binop:
     mov r12d, esi
     cmp r12d, TY_F64; je .Lrvb_f64
     cmp r12d, TY_F32; je .Lrvb_f32
-    cmp ebx, TOK_PLUS;    je .Lrvb_add
-    cmp ebx, TOK_MINUS;   je .Lrvb_sub
-    cmp ebx, TOK_STAR;    je .Lrvb_mul
-    cmp ebx, TOK_SLASH;   je .Lrvb_div
-    cmp ebx, TOK_PERCENT; je .Lrvb_rem
-    cmp ebx, TOK_AMP;     je .Lrvb_and
-    cmp ebx, TOK_PIPE;    je .Lrvb_or
-    cmp ebx, TOK_CARET;   je .Lrvb_xor
-    cmp ebx, TOK_SHL;     je .Lrvb_shl
-    cmp ebx, TOK_SHR;     je .Lrvb_shr
-    cmp ebx, TOK_EQ;      je .Lrvb_eq
-    cmp ebx, TOK_NEQ;     je .Lrvb_neq
-    cmp ebx, TOK_LT;         je .Lrvb_lt
-    cmp ebx, TOK_LE;         je .Lrvb_le
-    cmp ebx, TOK_GT;         je .Lrvb_gt
-    cmp ebx, TOK_GE;         je .Lrvb_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .Lrvb_addw
-    cmp ebx, TOK_MINUS_WRAP; je .Lrvb_subw
-    cmp ebx, TOK_STAR_WRAP;  je .Lrvb_mulw
-    cmp ebx, TOK_PLUS_SAT;   je .Lrvb_adds
-    cmp ebx, TOK_MINUS_SAT;  je .Lrvb_subs
-    cmp ebx, TOK_STAR_SAT;   je .Lrvb_muls
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lrvb_add
+    CASE ebx, TOK_MINUS, .Lrvb_sub
+    CASE ebx, TOK_STAR, .Lrvb_mul
+    CASE ebx, TOK_SLASH, .Lrvb_div
+    CASE ebx, TOK_PERCENT, .Lrvb_rem
+    CASE ebx, TOK_AMP, .Lrvb_and
+    CASE ebx, TOK_PIPE, .Lrvb_or
+    CASE ebx, TOK_CARET, .Lrvb_xor
+    CASE ebx, TOK_SHL, .Lrvb_shl
+    CASE ebx, TOK_SHR, .Lrvb_shr
+    CASE ebx, TOK_EQ, .Lrvb_eq
+    CASE ebx, TOK_NEQ, .Lrvb_neq
+    CASE ebx, TOK_LT, .Lrvb_lt
+    CASE ebx, TOK_LE, .Lrvb_le
+    CASE ebx, TOK_GT, .Lrvb_gt
+    CASE ebx, TOK_GE, .Lrvb_ge
+    CASE ebx, TOK_PLUS_WRAP, .Lrvb_addw
+    CASE ebx, TOK_MINUS_WRAP, .Lrvb_subw
+    CASE ebx, TOK_STAR_WRAP, .Lrvb_mulw
+    CASE ebx, TOK_PLUS_SAT, .Lrvb_adds
+    CASE ebx, TOK_MINUS_SAT, .Lrvb_subs
+    CASE ebx, TOK_STAR_SAT, .Lrvb_muls
+    SWITCH_END
     jmp .Lrvb_ret
 
 .Lrvb_addw:
@@ -281,15 +283,17 @@ rv_emit_binop:
     # fmv.d.x fa0(10), a0(10); fmv.d.x fa1(11), a1(11)
     RV_R 0x53, 0, 0x79, 10, RV_A0, 0
     RV_R 0x53, 0, 0x79, 11, RV_A1, 0
-    cmp ebx, TOK_PLUS;  je 1f
-    cmp ebx, TOK_MINUS; je 2f
-    cmp ebx, TOK_STAR;  je 3f
-    cmp ebx, TOK_SLASH; je 4f
-    cmp ebx, TOK_EQ;    je 5f
-    cmp ebx, TOK_NEQ;   je 6f
-    cmp ebx, TOK_LT;    je 7f
-    cmp ebx, TOK_LE;    je 8f
-    cmp ebx, TOK_GT;    je 9f
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, 1f
+    CASE ebx, TOK_MINUS, 2f
+    CASE ebx, TOK_STAR, 3f
+    CASE ebx, TOK_SLASH, 4f
+    CASE ebx, TOK_EQ, 5f
+    CASE ebx, TOK_NEQ, 6f
+    CASE ebx, TOK_LT, 7f
+    CASE ebx, TOK_LE, 8f
+    CASE ebx, TOK_GT, 9f
+    SWITCH_END
     # >= : fle.d a0, fa1, fa0
     RV_R 0x53, 0, 0x51, RV_A0, 11, 10
     jmp .Lrvb_ret
@@ -315,15 +319,17 @@ rv_emit_binop:
 .Lrvb_f32:
     RV_R 0x53, 0, 0x78, 10, RV_A0, 0
     RV_R 0x53, 0, 0x78, 11, RV_A1, 0
-    cmp ebx, TOK_PLUS;  je 1f
-    cmp ebx, TOK_MINUS; je 2f
-    cmp ebx, TOK_STAR;  je 3f
-    cmp ebx, TOK_SLASH; je 4f
-    cmp ebx, TOK_EQ;    je 5f
-    cmp ebx, TOK_NEQ;   je 6f
-    cmp ebx, TOK_LT;    je 7f
-    cmp ebx, TOK_LE;    je 8f
-    cmp ebx, TOK_GT;    je 9f
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, 1f
+    CASE ebx, TOK_MINUS, 2f
+    CASE ebx, TOK_STAR, 3f
+    CASE ebx, TOK_SLASH, 4f
+    CASE ebx, TOK_EQ, 5f
+    CASE ebx, TOK_NEQ, 6f
+    CASE ebx, TOK_LT, 7f
+    CASE ebx, TOK_LE, 8f
+    CASE ebx, TOK_GT, 9f
+    SWITCH_END
     RV_R 0x53, 0, 0x50, RV_A0, 11, 10
     jmp .Lrvb_ret
 1:  mov edx, 0x00; jmp 10f
@@ -363,28 +369,30 @@ rv_emit_expr:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_INT;        je .Lrve_int
-    cmp eax, NODE_FLOAT;      je .Lrve_int
-    cmp eax, NODE_BOOL;       je .Lrve_int
-    cmp eax, NODE_STR;        je .Lrve_str
-    cmp eax, NODE_IDENT;      je .Lrve_ident
-    cmp eax, NODE_ENUM_VAL;   je .Lrve_enum_val
-    cmp eax, NODE_STRUCT_LIT; je .Lrve_struct_lit
-    cmp eax, NODE_FIELD;      je .Lrve_field
-    cmp eax, NODE_NULL;       je .Lrve_null
-    cmp eax, NODE_OPT_WRAP;   je .Lrve_opt_wrap
-    cmp eax, NODE_OPT_UNWRAP; je .Lrve_opt_unwrap
-    cmp eax, NODE_COALESCE;   je .Lrve_coalesce
-    cmp eax, NODE_RES_OK;     je .Lrve_res_ctor
-    cmp eax, NODE_RES_ERR;    je .Lrve_res_ctor
-    cmp eax, NODE_TRY_OP;     je .Lrve_try_op
-    cmp eax, NODE_UNARY;      je .Lrve_unary
-    cmp eax, NODE_BINARY;     je .Lrve_binary
-    cmp eax, NODE_CAST;       je .Lrve_cast
-    cmp eax, NODE_INDEX;      je .Lrve_index
-    cmp eax, NODE_LEN;        je .Lrve_len
-    cmp eax, NODE_METHOD;     je .Lrve_method
-    cmp eax, NODE_CALL;       je .Lrve_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .Lrve_int
+    CASE eax, NODE_FLOAT, .Lrve_int
+    CASE eax, NODE_BOOL, .Lrve_int
+    CASE eax, NODE_STR, .Lrve_str
+    CASE eax, NODE_IDENT, .Lrve_ident
+    CASE eax, NODE_ENUM_VAL, .Lrve_enum_val
+    CASE eax, NODE_STRUCT_LIT, .Lrve_struct_lit
+    CASE eax, NODE_FIELD, .Lrve_field
+    CASE eax, NODE_NULL, .Lrve_null
+    CASE eax, NODE_OPT_WRAP, .Lrve_opt_wrap
+    CASE eax, NODE_OPT_UNWRAP, .Lrve_opt_unwrap
+    CASE eax, NODE_COALESCE, .Lrve_coalesce
+    CASE eax, NODE_RES_OK, .Lrve_res_ctor
+    CASE eax, NODE_RES_ERR, .Lrve_res_ctor
+    CASE eax, NODE_TRY_OP, .Lrve_try_op
+    CASE eax, NODE_UNARY, .Lrve_unary
+    CASE eax, NODE_BINARY, .Lrve_binary
+    CASE eax, NODE_CAST, .Lrve_cast
+    CASE eax, NODE_INDEX, .Lrve_index
+    CASE eax, NODE_LEN, .Lrve_len
+    CASE eax, NODE_METHOD, .Lrve_method
+    CASE eax, NODE_CALL, .Lrve_call
+    SWITCH_END
     jmp .Lrve_unsupported
 
 .Lrve_int:
@@ -773,19 +781,21 @@ rv_emit_expr:
 
 .Lrve_method:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_VEC_PUSH; je .Lrvm_vec_push
-    cmp ebx, BUILTIN_VEC_CLEAR; je .Lrvm_sb_clear
-    cmp ebx, BUILTIN_SET_ADD; je .Lrvm_set_add
-    cmp ebx, BUILTIN_STR_SPLIT; je .Lrvm_split
-    cmp ebx, BUILTIN_SB_APPEND; je .Lrvm_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_INT; je .Lrvm_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_BYTE; je .Lrvm_sb_append
-    cmp ebx, BUILTIN_SB_CLEAR; je .Lrvm_sb_clear
-    cmp ebx, BUILTIN_SB_TO_STR; je .Lrvm_sb_to_str
-    cmp ebx, BUILTIN_VEC_LEN; je .Lrvm_vec_len
-    cmp ebx, BUILTIN_VEC_IS_EMPTY; je .Lrvm_vec_len
-    cmp ebx, BUILTIN_STR_SLICE; je .Lrvm_slice
-    cmp ebx, BUILTIN_STR_TRIM; je .Lrvm_trim
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_VEC_PUSH, .Lrvm_vec_push
+    CASE ebx, BUILTIN_VEC_CLEAR, .Lrvm_sb_clear
+    CASE ebx, BUILTIN_SET_ADD, .Lrvm_set_add
+    CASE ebx, BUILTIN_STR_SPLIT, .Lrvm_split
+    CASE ebx, BUILTIN_SB_APPEND, .Lrvm_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_INT, .Lrvm_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_BYTE, .Lrvm_sb_append
+    CASE ebx, BUILTIN_SB_CLEAR, .Lrvm_sb_clear
+    CASE ebx, BUILTIN_SB_TO_STR, .Lrvm_sb_to_str
+    CASE ebx, BUILTIN_VEC_LEN, .Lrvm_vec_len
+    CASE ebx, BUILTIN_VEC_IS_EMPTY, .Lrvm_vec_len
+    CASE ebx, BUILTIN_STR_SLICE, .Lrvm_slice
+    CASE ebx, BUILTIN_STR_TRIM, .Lrvm_trim
+    SWITCH_END
     mov r14d, HELPER_STR_STARTS
     cmp ebx, BUILTIN_STR_STARTS; je .Lrvm_affix
     mov r14d, HELPER_STR_ENDS

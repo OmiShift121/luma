@@ -2,47 +2,49 @@
 # --- Calls & Builtins ---
 .Lrve_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;       je .Lrvc_print
-    cmp ebx, BUILTIN_PRINTLN;     je .Lrvc_println
-    cmp ebx, BUILTIN_PANIC;       je .Lrvc_panic
-    cmp ebx, BUILTIN_ASSERT;      je .Lrvc_assert
-    cmp ebx, BUILTIN_STR_EQ;      je .Lrvc_str_eq
-    cmp ebx, BUILTIN_MEM_READ;    je .Lrvc_mread64
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lrvc_mwrite64
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lrvc_mread8
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lrvc_mread16
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lrvc_mread32
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lrvc_mwrite8
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lrvc_mwrite16
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lrvc_mwrite32
-    cmp ebx, BUILTIN_INT_PARSE;      je .Lrvc_int_parse
-    cmp ebx, BUILTIN_VEC_NEW;        je .Lrvc_vec_new
-    cmp ebx, BUILTIN_SB_NEW;         je .Lrvc_sb_new
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lrvc_sleep_ms
-    cmp ebx, BUILTIN_OS_PID;         je .Lrvc_os_pid
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lrvc_fs_write_file
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lrvc_fs_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lrvc_fs_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lrvc_fs_write_exec
-    cmp ebx, BUILTIN_FS_EXISTS;      je .Lrvc_fs_exists
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lrvc_fs_is_dir
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lrvc_fs_is_file
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lrvc_fs_file_size
-    cmp ebx, BUILTIN_FS_RMDIR;       je .Lrvc_fs_rmdir
-    cmp ebx, BUILTIN_FS_RENAME;      je .Lrvc_fs_rename
-    cmp ebx, BUILTIN_FS_REMOVE;      je .Lrvc_fs_remove
-    cmp ebx, BUILTIN_FS_MKDIR;       je .Lrvc_fs_mkdir
-    cmp ebx, BUILTIN_OS_CHDIR;       je .Lrvc_os_chdir
-    cmp ebx, BUILTIN_OS_EXIT;     je .Lrvc_os_exit
-    cmp ebx, BUILTIN_OS_ARGC;     je .Lrvc_os_argc
-    cmp ebx, BUILTIN_OS_ARG_STR;  je .Lrvc_os_arg_str
-    cmp ebx, BUILTIN_OS_NOW_MS;   je .Lrvc_os_now_ms
-    cmp ebx, BUILTIN_OS_EXEC;     je .Lrvc_os_exec
-    cmp ebx, BUILTIN_ADDR_OF;     je .Lrvc_addr_of
-    cmp ebx, BUILTIN_FN_PTR;      je .Lrvc_fn_ptr
-    cmp ebx, BUILTIN_ASM;         je .Lrvc_asm
-    cmp ebx, BUILTIN_MATH_SQRT;   je .Lrvc_math
-    cmp ebx, BUILTIN_MATH_ABS;    je .Lrvc_math
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .Lrvc_print
+    CASE ebx, BUILTIN_PRINTLN, .Lrvc_println
+    CASE ebx, BUILTIN_PANIC, .Lrvc_panic
+    CASE ebx, BUILTIN_ASSERT, .Lrvc_assert
+    CASE ebx, BUILTIN_STR_EQ, .Lrvc_str_eq
+    CASE ebx, BUILTIN_MEM_READ, .Lrvc_mread64
+    CASE ebx, BUILTIN_MEM_WRITE, .Lrvc_mwrite64
+    CASE ebx, BUILTIN_MEM_READ8, .Lrvc_mread8
+    CASE ebx, BUILTIN_MEM_READ16, .Lrvc_mread16
+    CASE ebx, BUILTIN_MEM_READ32, .Lrvc_mread32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lrvc_mwrite8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lrvc_mwrite16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lrvc_mwrite32
+    CASE ebx, BUILTIN_INT_PARSE, .Lrvc_int_parse
+    CASE ebx, BUILTIN_VEC_NEW, .Lrvc_vec_new
+    CASE ebx, BUILTIN_SB_NEW, .Lrvc_sb_new
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lrvc_sleep_ms
+    CASE ebx, BUILTIN_OS_PID, .Lrvc_os_pid
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lrvc_fs_write_file
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lrvc_fs_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lrvc_fs_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lrvc_fs_write_exec
+    CASE ebx, BUILTIN_FS_EXISTS, .Lrvc_fs_exists
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lrvc_fs_is_dir
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lrvc_fs_is_file
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lrvc_fs_file_size
+    CASE ebx, BUILTIN_FS_RMDIR, .Lrvc_fs_rmdir
+    CASE ebx, BUILTIN_FS_RENAME, .Lrvc_fs_rename
+    CASE ebx, BUILTIN_FS_REMOVE, .Lrvc_fs_remove
+    CASE ebx, BUILTIN_FS_MKDIR, .Lrvc_fs_mkdir
+    CASE ebx, BUILTIN_OS_CHDIR, .Lrvc_os_chdir
+    CASE ebx, BUILTIN_OS_EXIT, .Lrvc_os_exit
+    CASE ebx, BUILTIN_OS_ARGC, .Lrvc_os_argc
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lrvc_os_arg_str
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lrvc_os_now_ms
+    CASE ebx, BUILTIN_OS_EXEC, .Lrvc_os_exec
+    CASE ebx, BUILTIN_ADDR_OF, .Lrvc_addr_of
+    CASE ebx, BUILTIN_FN_PTR, .Lrvc_fn_ptr
+    CASE ebx, BUILTIN_ASM, .Lrvc_asm
+    CASE ebx, BUILTIN_MATH_SQRT, .Lrvc_math
+    CASE ebx, BUILTIN_MATH_ABS, .Lrvc_math
+    SWITCH_END
     cmp rbx, qword ptr [rip + g_fn_count]
     jae .Lrve_unsupported
 

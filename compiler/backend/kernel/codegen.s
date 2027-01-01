@@ -207,17 +207,19 @@ kc_stmt:
     shl r12, NODE_SHIFT
     add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
-    cmp eax, NODE_BLOCK; je .Lblock
-    cmp eax, NODE_LET; je .Llet
-    cmp eax, NODE_INDEX_ASSIGN; je .Lsimple
-    cmp eax, NODE_ASSIGN; je .Lsimple
-    cmp eax, NODE_EXPR_STMT; je .Lsimple
-    cmp eax, NODE_IF; je .Lif
-    cmp eax, NODE_WHILE; je .Lwhile
-    cmp eax, NODE_FOR; je .Lfor
-    cmp eax, NODE_FOR_RANGE; je .Lrange
-    cmp eax, NODE_BREAK; je .Lbreak
-    cmp eax, NODE_CONTINUE; je .Lcontinue
+    SWITCH_SMALL eax
+    CASE eax, NODE_BLOCK, .Lblock
+    CASE eax, NODE_LET, .Llet
+    CASE eax, NODE_INDEX_ASSIGN, .Lsimple
+    CASE eax, NODE_ASSIGN, .Lsimple
+    CASE eax, NODE_EXPR_STMT, .Lsimple
+    CASE eax, NODE_IF, .Lif
+    CASE eax, NODE_WHILE, .Lwhile
+    CASE eax, NODE_FOR, .Lfor
+    CASE eax, NODE_FOR_RANGE, .Lrange
+    CASE eax, NODE_BREAK, .Lbreak
+    CASE eax, NODE_CONTINUE, .Lcontinue
+    SWITCH_END
     cmp eax, NODE_RETURN; jne .Lbad_stmt
     KC_TEXT .Lreturn_text
     mov rdi, qword ptr [r12 + NODE_OFF_A]

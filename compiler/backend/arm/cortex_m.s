@@ -643,19 +643,21 @@ cm_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lcms_let
-    cmp eax, NODE_ASSIGN;       je .Lcms_let
-    cmp eax, NODE_INDEX_ASSIGN; je .Lcms_idx_assign
-    cmp eax, NODE_IF;           je .Lcms_if
-    cmp eax, NODE_WHILE;        je .Lcms_while
-    cmp eax, NODE_FOR;          je .Lcms_for
-    cmp eax, NODE_FOR_RANGE;    je .Lcms_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lcms_for_each
-    cmp eax, NODE_BREAK;        je .Lcms_break
-    cmp eax, NODE_CONTINUE;     je .Lcms_continue
-    cmp eax, NODE_RETURN;       je .Lcms_return
-    cmp eax, NODE_EXPR_STMT;    je .Lcms_expr
-    cmp eax, NODE_BLOCK;        je .Lcms_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lcms_let
+    CASE eax, NODE_ASSIGN, .Lcms_let
+    CASE eax, NODE_INDEX_ASSIGN, .Lcms_idx_assign
+    CASE eax, NODE_IF, .Lcms_if
+    CASE eax, NODE_WHILE, .Lcms_while
+    CASE eax, NODE_FOR, .Lcms_for
+    CASE eax, NODE_FOR_RANGE, .Lcms_for_range
+    CASE eax, NODE_FOR_EACH, .Lcms_for_each
+    CASE eax, NODE_BREAK, .Lcms_break
+    CASE eax, NODE_CONTINUE, .Lcms_continue
+    CASE eax, NODE_RETURN, .Lcms_return
+    CASE eax, NODE_EXPR_STMT, .Lcms_expr
+    CASE eax, NODE_BLOCK, .Lcms_block
+    SWITCH_END
     jmp .Lcms_ret
 
 .Lcms_let:
@@ -895,25 +897,27 @@ cm_emit_arr_init:
 cm_emit_binop:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lcmb_add
-    cmp ebx, TOK_PLUS_WRAP;  je .Lcmb_add
-    cmp ebx, TOK_MINUS;      je .Lcmb_sub
-    cmp ebx, TOK_MINUS_WRAP; je .Lcmb_sub
-    cmp ebx, TOK_STAR;       je .Lcmb_mul
-    cmp ebx, TOK_STAR_WRAP;  je .Lcmb_mul
-    cmp ebx, TOK_SLASH;      je .Lcmb_div
-    cmp ebx, TOK_PERCENT;    je .Lcmb_rem
-    cmp ebx, TOK_AMP;        je .Lcmb_and
-    cmp ebx, TOK_PIPE;       je .Lcmb_or
-    cmp ebx, TOK_CARET;      je .Lcmb_xor
-    cmp ebx, TOK_SHL;        je .Lcmb_shl
-    cmp ebx, TOK_SHR;        je .Lcmb_shr
-    cmp ebx, TOK_EQ;         je .Lcmb_eq
-    cmp ebx, TOK_NEQ;        je .Lcmb_neq
-    cmp ebx, TOK_LT;         je .Lcmb_lt
-    cmp ebx, TOK_LE;         je .Lcmb_le
-    cmp ebx, TOK_GT;         je .Lcmb_gt
-    cmp ebx, TOK_GE;         je .Lcmb_ge
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lcmb_add
+    CASE ebx, TOK_PLUS_WRAP, .Lcmb_add
+    CASE ebx, TOK_MINUS, .Lcmb_sub
+    CASE ebx, TOK_MINUS_WRAP, .Lcmb_sub
+    CASE ebx, TOK_STAR, .Lcmb_mul
+    CASE ebx, TOK_STAR_WRAP, .Lcmb_mul
+    CASE ebx, TOK_SLASH, .Lcmb_div
+    CASE ebx, TOK_PERCENT, .Lcmb_rem
+    CASE ebx, TOK_AMP, .Lcmb_and
+    CASE ebx, TOK_PIPE, .Lcmb_or
+    CASE ebx, TOK_CARET, .Lcmb_xor
+    CASE ebx, TOK_SHL, .Lcmb_shl
+    CASE ebx, TOK_SHR, .Lcmb_shr
+    CASE ebx, TOK_EQ, .Lcmb_eq
+    CASE ebx, TOK_NEQ, .Lcmb_neq
+    CASE ebx, TOK_LT, .Lcmb_lt
+    CASE ebx, TOK_LE, .Lcmb_le
+    CASE ebx, TOK_GT, .Lcmb_gt
+    CASE ebx, TOK_GE, .Lcmb_ge
+    SWITCH_END
     jmp .Lcmb_ret
 
 .Lcmb_add:
@@ -996,16 +1000,18 @@ cm_emit_expr:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_INT;        je .Lcme_int
-    cmp eax, NODE_BOOL;       je .Lcme_int
-    cmp eax, NODE_STR;        je .Lcme_str
-    cmp eax, NODE_IDENT;      je .Lcme_ident
-    cmp eax, NODE_UNARY;      je .Lcme_unary
-    cmp eax, NODE_BINARY;     je .Lcme_binary
-    cmp eax, NODE_CAST;       je .Lcme_cast
-    cmp eax, NODE_INDEX;      je .Lcme_index
-    cmp eax, NODE_LEN;        je .Lcme_len
-    cmp eax, NODE_CALL;       je .Lcme_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .Lcme_int
+    CASE eax, NODE_BOOL, .Lcme_int
+    CASE eax, NODE_STR, .Lcme_str
+    CASE eax, NODE_IDENT, .Lcme_ident
+    CASE eax, NODE_UNARY, .Lcme_unary
+    CASE eax, NODE_BINARY, .Lcme_binary
+    CASE eax, NODE_CAST, .Lcme_cast
+    CASE eax, NODE_INDEX, .Lcme_index
+    CASE eax, NODE_LEN, .Lcme_len
+    CASE eax, NODE_CALL, .Lcme_call
+    SWITCH_END
     jmp .Lcme_ret
 
 .Lcme_int:
@@ -1094,20 +1100,22 @@ cm_emit_expr:
 
 .Lcme_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;       je .Lcmc_print
-    cmp ebx, BUILTIN_PRINTLN;     je .Lcmc_println
-    cmp ebx, BUILTIN_PANIC;       je .Lcmc_panic
-    cmp ebx, BUILTIN_ASSERT;      je .Lcmc_assert
-    cmp ebx, BUILTIN_MEM_READ;    je .Lcmc_mread32
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lcmc_mwrite32
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lcmc_mread8
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lcmc_mread16
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lcmc_mread32
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lcmc_mwrite8
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lcmc_mwrite16
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lcmc_mwrite32
-    cmp ebx, BUILTIN_ADDR_OF;     je .Lcmc_addr_of
-    cmp ebx, BUILTIN_ASM;         je .Lcmc_asm
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .Lcmc_print
+    CASE ebx, BUILTIN_PRINTLN, .Lcmc_println
+    CASE ebx, BUILTIN_PANIC, .Lcmc_panic
+    CASE ebx, BUILTIN_ASSERT, .Lcmc_assert
+    CASE ebx, BUILTIN_MEM_READ, .Lcmc_mread32
+    CASE ebx, BUILTIN_MEM_WRITE, .Lcmc_mwrite32
+    CASE ebx, BUILTIN_MEM_READ8, .Lcmc_mread8
+    CASE ebx, BUILTIN_MEM_READ16, .Lcmc_mread16
+    CASE ebx, BUILTIN_MEM_READ32, .Lcmc_mread32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lcmc_mwrite8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lcmc_mwrite16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lcmc_mwrite32
+    CASE ebx, BUILTIN_ADDR_OF, .Lcmc_addr_of
+    CASE ebx, BUILTIN_ASM, .Lcmc_asm
+    SWITCH_END
     cmp ebx, BUILTIN_BASE;           jae .Lcmc_unsup
 
     # User function call (args 0..3 -> r0..r3)

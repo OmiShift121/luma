@@ -474,16 +474,18 @@ a64_scan_node:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_CALL; jne .Lasn_la_slice
     mov ecx, dword ptr [rax + NODE_OFF_SYM]
-    cmp ecx, BUILTIN_PATH_JOIN;     je .Lasn_mark_klen
-    cmp ecx, BUILTIN_PATH_BASENAME; je .Lasn_mark_klen
-    cmp ecx, BUILTIN_PATH_DIRNAME;  je .Lasn_mark_klen
-    cmp ecx, BUILTIN_PATH_EXT;      je .Lasn_mark_klen
-    cmp ecx, BUILTIN_ENC_B64_ENC;   je .Lasn_mark_klen
-    cmp ecx, BUILTIN_ENC_HEX_ENC;   je .Lasn_mark_klen
-    cmp ecx, BUILTIN_CRYPTO_SHA256; je .Lasn_mark_klen
-    cmp ecx, BUILTIN_CRYPTO_SHA256_B; je .Lasn_mark_klen
-    cmp ecx, BUILTIN_CRYPTO_HMAC256; je .Lasn_mark_klen
-    cmp ecx, BUILTIN_CRYPTO_MD5;    je .Lasn_mark_klen
+    SWITCH_BUILTIN ecx
+    CASE ecx, BUILTIN_PATH_JOIN, .Lasn_mark_klen
+    CASE ecx, BUILTIN_PATH_BASENAME, .Lasn_mark_klen
+    CASE ecx, BUILTIN_PATH_DIRNAME, .Lasn_mark_klen
+    CASE ecx, BUILTIN_PATH_EXT, .Lasn_mark_klen
+    CASE ecx, BUILTIN_ENC_B64_ENC, .Lasn_mark_klen
+    CASE ecx, BUILTIN_ENC_HEX_ENC, .Lasn_mark_klen
+    CASE ecx, BUILTIN_CRYPTO_SHA256, .Lasn_mark_klen
+    CASE ecx, BUILTIN_CRYPTO_SHA256_B, .Lasn_mark_klen
+    CASE ecx, BUILTIN_CRYPTO_HMAC256, .Lasn_mark_klen
+    CASE ecx, BUILTIN_CRYPTO_MD5, .Lasn_mark_klen
+    SWITCH_END
     cmp ecx, BUILTIN_CRYPTO_MD5_B;  jne .Lasn_la_slice
 .Lasn_mark_klen:
     or byte ptr [rdx + rdi], 4
@@ -737,17 +739,19 @@ a64_scan_node:
 .Lasn_call_bnd:
     call a64_add_boundary
 .Lasn_call_go:
-    cmp ebx, BUILTIN_ADDR_OF;     je .Lasn_addrof
-    cmp ebx, BUILTIN_FN_PTR;      je .Lasn_ret
-    cmp ebx, BUILTIN_ASM;         je .Lasn_ret
-    cmp ebx, BUILTIN_MEM_READ;    je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lasn_call_args
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lasn_call_args
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_ADDR_OF, .Lasn_addrof
+    CASE ebx, BUILTIN_FN_PTR, .Lasn_ret
+    CASE ebx, BUILTIN_ASM, .Lasn_ret
+    CASE ebx, BUILTIN_MEM_READ, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_WRITE, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_READ8, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_READ16, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_READ32, .Lasn_call_args
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lasn_call_args
+    SWITCH_END
     mov qword ptr [rip + a64_fn_is_leaf], 0
     cmp rbx, qword ptr [rip + g_fn_count]
     jae .Lasn_call_args

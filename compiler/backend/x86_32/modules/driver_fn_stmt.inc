@@ -385,22 +385,24 @@ x32_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lx32s_let
-    cmp eax, NODE_ASSIGN;       je .Lx32s_assign
-    cmp eax, NODE_INDEX_ASSIGN; je .Lx32s_idx_assign
-    cmp eax, NODE_FIELD_ASSIGN; je .Lx32s_field_assign
-    cmp eax, NODE_IF;           je .Lx32s_if
-    cmp eax, NODE_WHILE;        je .Lx32s_while
-    cmp eax, NODE_FOR;          je .Lx32s_for
-    cmp eax, NODE_FOR_RANGE;    je .Lx32s_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lx32s_for_each
-    cmp eax, NODE_SWITCH;       je .Lx32s_switch
-    cmp eax, NODE_BREAK;        je .Lx32s_break
-    cmp eax, NODE_CONTINUE;     je .Lx32s_continue
-    cmp eax, NODE_RETURN;       je .Lx32s_return
-    cmp eax, NODE_EXPR_STMT;    je .Lx32s_expr
-    cmp eax, NODE_TRY;          je .Lx32s_try
-    cmp eax, NODE_BLOCK;        je .Lx32s_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lx32s_let
+    CASE eax, NODE_ASSIGN, .Lx32s_assign
+    CASE eax, NODE_INDEX_ASSIGN, .Lx32s_idx_assign
+    CASE eax, NODE_FIELD_ASSIGN, .Lx32s_field_assign
+    CASE eax, NODE_IF, .Lx32s_if
+    CASE eax, NODE_WHILE, .Lx32s_while
+    CASE eax, NODE_FOR, .Lx32s_for
+    CASE eax, NODE_FOR_RANGE, .Lx32s_for_range
+    CASE eax, NODE_FOR_EACH, .Lx32s_for_each
+    CASE eax, NODE_SWITCH, .Lx32s_switch
+    CASE eax, NODE_BREAK, .Lx32s_break
+    CASE eax, NODE_CONTINUE, .Lx32s_continue
+    CASE eax, NODE_RETURN, .Lx32s_return
+    CASE eax, NODE_EXPR_STMT, .Lx32s_expr
+    CASE eax, NODE_TRY, .Lx32s_try
+    CASE eax, NODE_BLOCK, .Lx32s_block
+    SWITCH_END
     jmp .Lx32s_ret
 
 .Lx32s_let:

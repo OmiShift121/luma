@@ -967,22 +967,24 @@ wa32_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lws_let
-    cmp eax, NODE_ASSIGN;       je .Lws_assign
-    cmp eax, NODE_INDEX_ASSIGN; je .Lws_idx_assign
-    cmp eax, NODE_FIELD_ASSIGN; je .Lws_field_assign
-    cmp eax, NODE_IF;           je .Lws_if
-    cmp eax, NODE_WHILE;        je .Lws_while
-    cmp eax, NODE_FOR;          je .Lws_for
-    cmp eax, NODE_FOR_RANGE;    je .Lws_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lws_for_each
-    cmp eax, NODE_SWITCH;       je .Lws_switch
-    cmp eax, NODE_TRY;          je .Lws_try
-    cmp eax, NODE_BREAK;        je .Lws_break
-    cmp eax, NODE_CONTINUE;     je .Lws_continue
-    cmp eax, NODE_RETURN;       je .Lws_return
-    cmp eax, NODE_EXPR_STMT;    je .Lws_expr
-    cmp eax, NODE_BLOCK;        je .Lws_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lws_let
+    CASE eax, NODE_ASSIGN, .Lws_assign
+    CASE eax, NODE_INDEX_ASSIGN, .Lws_idx_assign
+    CASE eax, NODE_FIELD_ASSIGN, .Lws_field_assign
+    CASE eax, NODE_IF, .Lws_if
+    CASE eax, NODE_WHILE, .Lws_while
+    CASE eax, NODE_FOR, .Lws_for
+    CASE eax, NODE_FOR_RANGE, .Lws_for_range
+    CASE eax, NODE_FOR_EACH, .Lws_for_each
+    CASE eax, NODE_SWITCH, .Lws_switch
+    CASE eax, NODE_TRY, .Lws_try
+    CASE eax, NODE_BREAK, .Lws_break
+    CASE eax, NODE_CONTINUE, .Lws_continue
+    CASE eax, NODE_RETURN, .Lws_return
+    CASE eax, NODE_EXPR_STMT, .Lws_expr
+    CASE eax, NODE_BLOCK, .Lws_block
+    SWITCH_END
     jmp .Lws_ret
 
 .Lws_let:
@@ -1448,27 +1450,29 @@ wa32_patch_continues:
 wa32_emit_binop:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lwb_add
-    cmp ebx, TOK_MINUS;      je .Lwb_sub
-    cmp ebx, TOK_STAR;       je .Lwb_mul
-    cmp ebx, TOK_SLASH;      je .Lwb_div
-    cmp ebx, TOK_PERCENT;    je .Lwb_rem
-    cmp ebx, TOK_AMP;        je .Lwb_and
-    cmp ebx, TOK_PIPE;       je .Lwb_or
-    cmp ebx, TOK_CARET;      je .Lwb_xor
-    cmp ebx, TOK_SHL;        je .Lwb_shl
-    cmp ebx, TOK_SHR;        je .Lwb_shr
-    cmp ebx, TOK_EQ;         je .Lwb_eq
-    cmp ebx, TOK_NEQ;        je .Lwb_neq
-    cmp ebx, TOK_LT;         je .Lwb_lt
-    cmp ebx, TOK_LE;         je .Lwb_le
-    cmp ebx, TOK_GT;         je .Lwb_gt
-    cmp ebx, TOK_GE;         je .Lwb_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .Lwb_addw
-    cmp ebx, TOK_MINUS_WRAP; je .Lwb_subw
-    cmp ebx, TOK_STAR_WRAP;  je .Lwb_mulw
-    cmp ebx, TOK_PLUS_SAT;   je .Lwb_sat
-    cmp ebx, TOK_MINUS_SAT;  je .Lwb_sat
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lwb_add
+    CASE ebx, TOK_MINUS, .Lwb_sub
+    CASE ebx, TOK_STAR, .Lwb_mul
+    CASE ebx, TOK_SLASH, .Lwb_div
+    CASE ebx, TOK_PERCENT, .Lwb_rem
+    CASE ebx, TOK_AMP, .Lwb_and
+    CASE ebx, TOK_PIPE, .Lwb_or
+    CASE ebx, TOK_CARET, .Lwb_xor
+    CASE ebx, TOK_SHL, .Lwb_shl
+    CASE ebx, TOK_SHR, .Lwb_shr
+    CASE ebx, TOK_EQ, .Lwb_eq
+    CASE ebx, TOK_NEQ, .Lwb_neq
+    CASE ebx, TOK_LT, .Lwb_lt
+    CASE ebx, TOK_LE, .Lwb_le
+    CASE ebx, TOK_GT, .Lwb_gt
+    CASE ebx, TOK_GE, .Lwb_ge
+    CASE ebx, TOK_PLUS_WRAP, .Lwb_addw
+    CASE ebx, TOK_MINUS_WRAP, .Lwb_subw
+    CASE ebx, TOK_STAR_WRAP, .Lwb_mulw
+    CASE ebx, TOK_PLUS_SAT, .Lwb_sat
+    CASE ebx, TOK_MINUS_SAT, .Lwb_sat
+    SWITCH_END
     cmp ebx, TOK_STAR_SAT;   jne .Lwb_ret
     cmp r12d, TY_U32; je .Lwb_umul
     cmp r12d, TY_U64; je .Lwb_umul
@@ -1629,28 +1633,30 @@ wa32_emit_binop:
 wa32_emit_binop64:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lwb64_add
-    cmp ebx, TOK_PLUS_SAT;   je .Lwb64_add
-    cmp ebx, TOK_MINUS;      je .Lwb64_sub
-    cmp ebx, TOK_MINUS_SAT;  je .Lwb64_sub
-    cmp ebx, TOK_STAR;       je .Lwb64_mul
-    cmp ebx, TOK_STAR_SAT;   je .Lwb64_mul
-    cmp ebx, TOK_SLASH;      je .Lwb64_div
-    cmp ebx, TOK_PERCENT;    je .Lwb64_rem
-    cmp ebx, TOK_AMP;        je .Lwb64_and
-    cmp ebx, TOK_PIPE;       je .Lwb64_or
-    cmp ebx, TOK_CARET;      je .Lwb64_xor
-    cmp ebx, TOK_SHL;        je .Lwb64_shl
-    cmp ebx, TOK_SHR;        je .Lwb64_shr
-    cmp ebx, TOK_EQ;         je .Lwb64_eq
-    cmp ebx, TOK_NEQ;        je .Lwb64_neq
-    cmp ebx, TOK_LT;         je .Lwb64_lt
-    cmp ebx, TOK_LE;         je .Lwb64_le
-    cmp ebx, TOK_GT;         je .Lwb64_gt
-    cmp ebx, TOK_GE;         je .Lwb64_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .Lwb64_addw
-    cmp ebx, TOK_MINUS_WRAP; je .Lwb64_subw
-    cmp ebx, TOK_STAR_WRAP;  je .Lwb64_mulw
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lwb64_add
+    CASE ebx, TOK_PLUS_SAT, .Lwb64_add
+    CASE ebx, TOK_MINUS, .Lwb64_sub
+    CASE ebx, TOK_MINUS_SAT, .Lwb64_sub
+    CASE ebx, TOK_STAR, .Lwb64_mul
+    CASE ebx, TOK_STAR_SAT, .Lwb64_mul
+    CASE ebx, TOK_SLASH, .Lwb64_div
+    CASE ebx, TOK_PERCENT, .Lwb64_rem
+    CASE ebx, TOK_AMP, .Lwb64_and
+    CASE ebx, TOK_PIPE, .Lwb64_or
+    CASE ebx, TOK_CARET, .Lwb64_xor
+    CASE ebx, TOK_SHL, .Lwb64_shl
+    CASE ebx, TOK_SHR, .Lwb64_shr
+    CASE ebx, TOK_EQ, .Lwb64_eq
+    CASE ebx, TOK_NEQ, .Lwb64_neq
+    CASE ebx, TOK_LT, .Lwb64_lt
+    CASE ebx, TOK_LE, .Lwb64_le
+    CASE ebx, TOK_GT, .Lwb64_gt
+    CASE ebx, TOK_GE, .Lwb64_ge
+    CASE ebx, TOK_PLUS_WRAP, .Lwb64_addw
+    CASE ebx, TOK_MINUS_WRAP, .Lwb64_subw
+    CASE ebx, TOK_STAR_WRAP, .Lwb64_mulw
+    SWITCH_END
     jmp .Lwb64_ret
 
 .Lwb64_addw:
@@ -1843,23 +1849,25 @@ wa32_emit_expr:
 
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; je .Lwe_unsupported
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F64; je .Lwe_unsupported
-    cmp eax, NODE_INT;        je .Lwe_int
-    cmp eax, NODE_BOOL;       je .Lwe_int
-    cmp eax, NODE_STR;        je .Lwe_str
-    cmp eax, NODE_IDENT;      je .Lwe_ident
-    cmp eax, NODE_STRUCT_LIT; je .Lwe_struct_lit
-    cmp eax, NODE_FIELD;      je .Lwe_field
-    cmp eax, NODE_ENUM_VAL;   je .Lwe_enum_val
-    cmp eax, NODE_TRY_OP;     je .Lwe_try_op
-    cmp eax, NODE_RES_OK;     je .Lwe_result
-    cmp eax, NODE_RES_ERR;    je .Lwe_result
-    cmp eax, NODE_UNARY;      je .Lwe_unary
-    cmp eax, NODE_BINARY;     je .Lwe_binary
-    cmp eax, NODE_CAST;       je .Lwe_cast
-    cmp eax, NODE_INDEX;      je .Lwe_index
-    cmp eax, NODE_LEN;        je .Lwe_len
-    cmp eax, NODE_METHOD;     je .Lwe_method
-    cmp eax, NODE_CALL;       je .Lwe_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .Lwe_int
+    CASE eax, NODE_BOOL, .Lwe_int
+    CASE eax, NODE_STR, .Lwe_str
+    CASE eax, NODE_IDENT, .Lwe_ident
+    CASE eax, NODE_STRUCT_LIT, .Lwe_struct_lit
+    CASE eax, NODE_FIELD, .Lwe_field
+    CASE eax, NODE_ENUM_VAL, .Lwe_enum_val
+    CASE eax, NODE_TRY_OP, .Lwe_try_op
+    CASE eax, NODE_RES_OK, .Lwe_result
+    CASE eax, NODE_RES_ERR, .Lwe_result
+    CASE eax, NODE_UNARY, .Lwe_unary
+    CASE eax, NODE_BINARY, .Lwe_binary
+    CASE eax, NODE_CAST, .Lwe_cast
+    CASE eax, NODE_INDEX, .Lwe_index
+    CASE eax, NODE_LEN, .Lwe_len
+    CASE eax, NODE_METHOD, .Lwe_method
+    CASE eax, NODE_CALL, .Lwe_call
+    SWITCH_END
     jmp .Lwe_unsupported
 
 .Lwe_int:
@@ -2148,16 +2156,18 @@ wa32_emit_expr:
 
 .Lwe_method:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_TO_STRING; je .Lwm_to_string
-    cmp ebx, BUILTIN_SB_APPEND; je .Lwm_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_INT; je .Lwm_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_BYTE; je .Lwm_sb_append
-    cmp ebx, BUILTIN_SB_CLEAR; je .Lwm_sb_clear
-    cmp ebx, BUILTIN_SB_TO_STR; je .Lwm_sb_string
-    cmp ebx, BUILTIN_VEC_LEN; je .Lwm_sb_len
-    cmp ebx, BUILTIN_VEC_IS_EMPTY; je .Lwm_sb_len
-    cmp ebx, BUILTIN_STR_SLICE; je .Lwm_slice
-    cmp ebx, BUILTIN_STR_TRIM; je .Lwm_trim
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_TO_STRING, .Lwm_to_string
+    CASE ebx, BUILTIN_SB_APPEND, .Lwm_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_INT, .Lwm_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_BYTE, .Lwm_sb_append
+    CASE ebx, BUILTIN_SB_CLEAR, .Lwm_sb_clear
+    CASE ebx, BUILTIN_SB_TO_STR, .Lwm_sb_string
+    CASE ebx, BUILTIN_VEC_LEN, .Lwm_sb_len
+    CASE ebx, BUILTIN_VEC_IS_EMPTY, .Lwm_sb_len
+    CASE ebx, BUILTIN_STR_SLICE, .Lwm_slice
+    CASE ebx, BUILTIN_STR_TRIM, .Lwm_trim
+    SWITCH_END
     mov r14d, HELPER_STR_STARTS
     cmp ebx, BUILTIN_STR_STARTS; je .Lwm_affix
     mov r14d, HELPER_STR_ENDS
@@ -2275,42 +2285,44 @@ wa32_emit_expr:
 # --- Calls & Builtins ---
 .Lwe_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;          je .Lwc_print
-    cmp ebx, BUILTIN_PRINTLN;        je .Lwc_println
-    cmp ebx, BUILTIN_PANIC;          je .Lwc_panic
-    cmp ebx, BUILTIN_ASSERT;         je .Lwc_assert
-    cmp ebx, BUILTIN_SB_NEW;         je .Lwc_sb_new
-    cmp ebx, BUILTIN_STR_EQ;         je .Lwc_str_eq
-    cmp ebx, BUILTIN_MEM_READ;       je .Lwc_mrd32
-    cmp ebx, BUILTIN_MEM_READ8;      je .Lwc_mrd8
-    cmp ebx, BUILTIN_MEM_READ16;     je .Lwc_mrd16
-    cmp ebx, BUILTIN_MEM_READ32;     je .Lwc_mrd32
-    cmp ebx, BUILTIN_MEM_WRITE;      je .Lwc_mwr32
-    cmp ebx, BUILTIN_MEM_WRITE8;     je .Lwc_mwr8
-    cmp ebx, BUILTIN_MEM_WRITE16;    je .Lwc_mwr16
-    cmp ebx, BUILTIN_MEM_WRITE32;    je .Lwc_mwr32
-    cmp ebx, BUILTIN_ADDR_OF;        je .Lwc_addr_of
-    cmp ebx, BUILTIN_FN_PTR;         je .Lwc_fn_ptr
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lwc_fs_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lwc_fs_write_file
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lwc_fs_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lwc_fs_write_exec
-    cmp ebx, BUILTIN_FS_EXISTS;      je .Lwc_fs_exists
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lwc_fs_is_dir
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lwc_fs_is_file
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lwc_fs_file_size
-    cmp ebx, BUILTIN_FS_RMDIR;       je .Lwc_fs_rmdir
-    cmp ebx, BUILTIN_FS_RENAME;      je .Lwc_fs_rename
-    cmp ebx, BUILTIN_FS_REMOVE;      je .Lwc_fs_remove
-    cmp ebx, BUILTIN_FS_MKDIR;       je .Lwc_fs_mkdir
-    cmp ebx, BUILTIN_OS_CHDIR;       je .Lwc_os_chdir
-    cmp ebx, BUILTIN_OS_NOW_MS;      je .Lwc_os_now_ms
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lwc_sleep_ms
-    cmp ebx, BUILTIN_OS_PID;         je .Lwc_os_pid
-    cmp ebx, BUILTIN_OS_ARGC;        je .Lwc_os_argc
-    cmp ebx, BUILTIN_OS_ARG_STR;     je .Lwc_os_arg_str
-    cmp ebx, BUILTIN_OS_EXIT;        je .Lwc_os_exit
-    cmp ebx, BUILTIN_OS_EXEC;        je .Lwc_os_exec
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .Lwc_print
+    CASE ebx, BUILTIN_PRINTLN, .Lwc_println
+    CASE ebx, BUILTIN_PANIC, .Lwc_panic
+    CASE ebx, BUILTIN_ASSERT, .Lwc_assert
+    CASE ebx, BUILTIN_SB_NEW, .Lwc_sb_new
+    CASE ebx, BUILTIN_STR_EQ, .Lwc_str_eq
+    CASE ebx, BUILTIN_MEM_READ, .Lwc_mrd32
+    CASE ebx, BUILTIN_MEM_READ8, .Lwc_mrd8
+    CASE ebx, BUILTIN_MEM_READ16, .Lwc_mrd16
+    CASE ebx, BUILTIN_MEM_READ32, .Lwc_mrd32
+    CASE ebx, BUILTIN_MEM_WRITE, .Lwc_mwr32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lwc_mwr8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lwc_mwr16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lwc_mwr32
+    CASE ebx, BUILTIN_ADDR_OF, .Lwc_addr_of
+    CASE ebx, BUILTIN_FN_PTR, .Lwc_fn_ptr
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lwc_fs_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lwc_fs_write_file
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lwc_fs_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lwc_fs_write_exec
+    CASE ebx, BUILTIN_FS_EXISTS, .Lwc_fs_exists
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lwc_fs_is_dir
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lwc_fs_is_file
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lwc_fs_file_size
+    CASE ebx, BUILTIN_FS_RMDIR, .Lwc_fs_rmdir
+    CASE ebx, BUILTIN_FS_RENAME, .Lwc_fs_rename
+    CASE ebx, BUILTIN_FS_REMOVE, .Lwc_fs_remove
+    CASE ebx, BUILTIN_FS_MKDIR, .Lwc_fs_mkdir
+    CASE ebx, BUILTIN_OS_CHDIR, .Lwc_os_chdir
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lwc_os_now_ms
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lwc_sleep_ms
+    CASE ebx, BUILTIN_OS_PID, .Lwc_os_pid
+    CASE ebx, BUILTIN_OS_ARGC, .Lwc_os_argc
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lwc_os_arg_str
+    CASE ebx, BUILTIN_OS_EXIT, .Lwc_os_exit
+    CASE ebx, BUILTIN_OS_EXEC, .Lwc_os_exec
+    SWITCH_END
 
     # User function call (stack args right-to-left)
     cmp rbx, qword ptr [rip + g_fn_count]

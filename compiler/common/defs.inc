@@ -1272,3 +1272,52 @@
     movabs rdi, (\second << 32) | \first
     call emit_word_pair
 .endm
+
+# Long lists of "if the register is this constant, go there":
+#     SWITCH_BUILTIN ebx              # BUILTIN_ ids; SWITCH_MODULE: MOD_BUILTIN_; SWITCH_SMALL: constants from 0 to 4095
+#     CASE ebx, BUILTIN_PRINT, .Lprint
+#     SWITCH_END
+#     ...                             # no case fits; all registers are unchanged, the flags are not
+# Use it where speed does not matter much: a fitting case costs a mispredicted return. It cannot be
+# used in runtime routines that are copied into programs.
+# On x86-64 a case is 4 bytes of a table instead of up to 12 bytes of code: the constant in the top
+# 12 bits, then the distance from the end of the call plus 2^19. See switch_ebx in arena.s.
+.macro SWITCH_START routine
+.if HOST_ARM64 == 0
+    push rcx
+    lea rcx, [rip + 770f]
+    call \routine
+771:
+    SEC_RODATA
+770:
+.endif
+.endm
+.macro SWITCH_SMALL reg
+    .set switch_base, 0
+    SWITCH_START switch_\reg
+.endm
+.macro SWITCH_BUILTIN reg
+    .set switch_base, BUILTIN_PRINT & ~0xFFF
+    SWITCH_START switch_builtin_\reg
+.endm
+.macro SWITCH_MODULE reg
+    .set switch_base, MOD_BUILTIN_NET & ~0xFFF
+    SWITCH_START switch_module_\reg
+.endm
+.macro CASE reg, value, target
+.if HOST_ARM64
+    cmp \reg, \value
+    je \target
+.else
+.if ((\value) - switch_base) >> 12
+    .error "a constant that does not fit in a SWITCH"
+.endif
+    .long \target - 771b + 0x80000 + ((((\value) - switch_base)) << 20)
+.endif
+.endm
+.macro SWITCH_END
+.if HOST_ARM64 == 0
+    .long 0
+    SEC_TEXT
+.endif
+.endm

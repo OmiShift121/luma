@@ -1250,39 +1250,41 @@ a64_emit_expr:
 
 .Lae_method:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_STR_LEN;      je .Lam_str_len
-    cmp ebx, BUILTIN_STR_SLICE;    je .Lam_str_slice
-    cmp ebx, BUILTIN_STR_STARTS;   je .Lam_str_starts
-    cmp ebx, BUILTIN_STR_ENDS;     je .Lam_str_ends
-    cmp ebx, BUILTIN_STR_CONTAINS; je .Lam_str_contains
-    cmp ebx, BUILTIN_STR_INDEX_OF; je .Lam_str_indexof
-    cmp ebx, BUILTIN_TO_STRING;    je .Lam_to_string
-    cmp ebx, BUILTIN_STR_SPLIT;    je .Lam_str_split
-    cmp ebx, BUILTIN_VEC_PUSH;     je .Lam_vec_push
-    cmp ebx, BUILTIN_VEC_POP;      je .Lam_vec_pop
-    cmp ebx, BUILTIN_VEC_LEN;      je .Lam_vec_len
-    cmp ebx, BUILTIN_VEC_CAP;      je .Lam_vec_cap
-    cmp ebx, BUILTIN_VEC_IS_EMPTY; je .Lam_vec_is_empty
-    cmp ebx, BUILTIN_VEC_CLEAR;    je .Lam_vec_clear
-    cmp ebx, BUILTIN_SB_APPEND;    je .Lam_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_BYTE; je .Lam_sb_app_byte
-    cmp ebx, BUILTIN_SB_APPEND_INT;  je .Lam_sb_app_int
-    cmp ebx, BUILTIN_SB_CLEAR;     je .Lam_vec_clear
-    cmp ebx, BUILTIN_SB_TO_STR;    je .Lam_sb_to_str
-    cmp ebx, BUILTIN_MAP_SET;      je .Lam_map_set
-    cmp ebx, BUILTIN_SET_ADD;      je .Lam_set_add
-    cmp ebx, BUILTIN_MAP_GET;      je .Lam_map_get
-    cmp ebx, BUILTIN_MAP_HAS;      je .Lam_map_has
-    cmp ebx, BUILTIN_MAP_REMOVE;   je .Lam_map_rem
-    cmp ebx, BUILTIN_MAP_CLEAR;    je .Lam_map_clear
-    cmp ebx, BUILTIN_STR_TRIM;     je .Lam_str_trim
-    cmp ebx, BUILTIN_STR_REPLACE;  je .Lam_str_replace
-    cmp ebx, BUILTIN_STR_UPPER;    je .Lam_str_upper
-    cmp ebx, BUILTIN_STR_LOWER;    je .Lam_str_lower
-    cmp ebx, BUILTIN_VEC_SORT;     je .Lam_vec_sort
-    cmp ebx, BUILTIN_VEC_REVERSE;  je .Lam_vec_reverse
-    cmp ebx, BUILTIN_VEC_FILL;     je .Lam_vec_fill
-    cmp ebx, BUILTIN_VEC_SUM;      je .Lam_vec_sum
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_STR_LEN, .Lam_str_len
+    CASE ebx, BUILTIN_STR_SLICE, .Lam_str_slice
+    CASE ebx, BUILTIN_STR_STARTS, .Lam_str_starts
+    CASE ebx, BUILTIN_STR_ENDS, .Lam_str_ends
+    CASE ebx, BUILTIN_STR_CONTAINS, .Lam_str_contains
+    CASE ebx, BUILTIN_STR_INDEX_OF, .Lam_str_indexof
+    CASE ebx, BUILTIN_TO_STRING, .Lam_to_string
+    CASE ebx, BUILTIN_STR_SPLIT, .Lam_str_split
+    CASE ebx, BUILTIN_VEC_PUSH, .Lam_vec_push
+    CASE ebx, BUILTIN_VEC_POP, .Lam_vec_pop
+    CASE ebx, BUILTIN_VEC_LEN, .Lam_vec_len
+    CASE ebx, BUILTIN_VEC_CAP, .Lam_vec_cap
+    CASE ebx, BUILTIN_VEC_IS_EMPTY, .Lam_vec_is_empty
+    CASE ebx, BUILTIN_VEC_CLEAR, .Lam_vec_clear
+    CASE ebx, BUILTIN_SB_APPEND, .Lam_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_BYTE, .Lam_sb_app_byte
+    CASE ebx, BUILTIN_SB_APPEND_INT, .Lam_sb_app_int
+    CASE ebx, BUILTIN_SB_CLEAR, .Lam_vec_clear
+    CASE ebx, BUILTIN_SB_TO_STR, .Lam_sb_to_str
+    CASE ebx, BUILTIN_MAP_SET, .Lam_map_set
+    CASE ebx, BUILTIN_SET_ADD, .Lam_set_add
+    CASE ebx, BUILTIN_MAP_GET, .Lam_map_get
+    CASE ebx, BUILTIN_MAP_HAS, .Lam_map_has
+    CASE ebx, BUILTIN_MAP_REMOVE, .Lam_map_rem
+    CASE ebx, BUILTIN_MAP_CLEAR, .Lam_map_clear
+    CASE ebx, BUILTIN_STR_TRIM, .Lam_str_trim
+    CASE ebx, BUILTIN_STR_REPLACE, .Lam_str_replace
+    CASE ebx, BUILTIN_STR_UPPER, .Lam_str_upper
+    CASE ebx, BUILTIN_STR_LOWER, .Lam_str_lower
+    CASE ebx, BUILTIN_VEC_SORT, .Lam_vec_sort
+    CASE ebx, BUILTIN_VEC_REVERSE, .Lam_vec_reverse
+    CASE ebx, BUILTIN_VEC_FILL, .Lam_vec_fill
+    CASE ebx, BUILTIN_VEC_SUM, .Lam_vec_sum
+    SWITCH_END
     cmp ebx, BUILTIN_STR_TRIM_START
     jb .Lae_ret
     cmp ebx, BUILTIN_STR_CHAR_CODE_AT
@@ -1989,189 +1991,191 @@ a64_try_klen_off:
 # --- Calls & Builtins ---
 .Lae_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;       je .Lac_print
-    cmp ebx, BUILTIN_PRINTLN;     je .Lac_println
-    cmp ebx, BUILTIN_PANIC;       je .Lac_panic
-    cmp ebx, BUILTIN_ASSERT;      je .Lac_assert
-    cmp ebx, BUILTIN_INT_PARSE;   je .Lac_int_parse
-    cmp ebx, BUILTIN_MEM_READ;    je .Lac_mread64
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lac_mwrite64
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lac_mread8
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lac_mread16
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lac_mread32
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lac_mwrite8
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lac_mwrite16
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lac_mwrite32
-    cmp ebx, BUILTIN_STR_EQ;      je .Lac_str_eq
-    cmp ebx, BUILTIN_NET_TCP_LISTEN;  je .Lac_net_listen
-    cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lac_net_listen_reuse
-    cmp ebx, BUILTIN_NET_WAIT;       je .Lac_net_wait
-    cmp ebx, BUILTIN_NET_TCP_ACCEPT;  je .Lac_net_accept
-    cmp ebx, BUILTIN_NET_TCP_CONNECT; je .Lac_net_connect
-    cmp ebx, BUILTIN_NET_SEND;        je .Lac_net_send
-    cmp ebx, BUILTIN_NET_RECV;        je .Lac_net_recv
-    cmp ebx, BUILTIN_NET_CLOSE;       je .Lac_net_close
-    cmp ebx, BUILTIN_NET_UDP_BIND;    je .Lac_net_udp_bind
-    cmp ebx, BUILTIN_NET_UDP_SENDTO;  je .Lac_net_udp_sendto
-    cmp ebx, BUILTIN_NET_UDP_RECV;    je .Lac_net_recv
-    cmp ebx, BUILTIN_FS_READ_FILE;    je .Lac_fs_read_file
-    cmp ebx, BUILTIN_FS_WRITE_FILE;   je .Lac_fs_write_file
-    cmp ebx, BUILTIN_FS_EXISTS;       je .Lac_fs_exists
-    cmp ebx, BUILTIN_FS_REMOVE;       je .Lac_fs_remove
-    cmp ebx, BUILTIN_FS_READ_LINE;    je .Lac_fs_read_line
-    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lac_fs_read_bytes
-    cmp ebx, BUILTIN_NET_SEND_BYTES; je .Lac_fs_write_bytes
-    cmp ebx, BUILTIN_NET_COPY_BYTES; je .Lac_net_copy_bytes
-    cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lac_net_find_hdr
-    cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lac_net_udp_recv_from
-    cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lac_net_udp_send_bytes
-    cmp ebx, BUILTIN_NET_UDP_RECV_BATCH; je .Lac_net_udp_recv_batch
-    cmp ebx, BUILTIN_NET_UDP_SEND_BATCH; je .Lac_net_udp_send_batch
-    cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lac_net_read_u32be
-    cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lac_net_write_u32be
-    cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lac_net_read_u64be
-    cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lac_net_write_u64be
-    cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lac_net_eq_bytes
-    cmp ebx, BUILTIN_FS_READ_BYTES;   je .Lac_fs_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES;  je .Lac_fs_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;   je .Lac_fs_write_exec
-    cmp ebx, BUILTIN_VEC_NEW;         je .Lac_vec_new
-    cmp ebx, BUILTIN_VEC_ZEROED;      je .Lac_vec_zeroed
-    cmp ebx, BUILTIN_SB_NEW;          je .Lac_vec_new
-    cmp ebx, BUILTIN_OS_ARGC;         je .Lac_os_argc
-    cmp ebx, BUILTIN_OS_ARG;          je .Lac_os_arg
-    cmp ebx, BUILTIN_OS_ARG_STR;      je .Lac_os_arg_str
-    cmp ebx, BUILTIN_OS_ENV;          je .Lac_os_env
-    cmp ebx, BUILTIN_OS_NOW_MS;       je .Lac_os_now_ms
-    cmp ebx, BUILTIN_OS_EXIT;         je .Lac_os_exit
-    cmp ebx, BUILTIN_UEFI_ARCH;       je .Lac_uefi_arch
-    cmp ebx, BUILTIN_UEFI_VENDOR;     je .Lac_uefi_vendor
-    cmp ebx, BUILTIN_UEFI_SPEC_MAJ;   je .Lac_uefi_spec_maj
-    cmp ebx, BUILTIN_UEFI_SPEC_MIN;   je .Lac_uefi_spec_min
-    cmp ebx, BUILTIN_UEFI_FW_REV;     je .Lac_uefi_fw_rev
-    cmp ebx, BUILTIN_UEFI_MEM_BYTES;  je .Lac_uefi_mem_bytes
-    cmp ebx, BUILTIN_UEFI_SYSTAB;     je .Lac_uefi_systab
-    cmp ebx, BUILTIN_UEFI_IMGH;       je .Lac_uefi_imgh
-    cmp ebx, BUILTIN_UEFI_CLEAR;      je .Lac_uefi_clear
-    cmp ebx, BUILTIN_UEFI_SETCOLOR;   je .Lac_uefi_setcolor
-    cmp ebx, BUILTIN_UEFI_SETCURSOR;  je .Lac_uefi_setcursor
-    cmp ebx, BUILTIN_UEFI_EN_CURSOR;  je .Lac_uefi_en_cursor
-    cmp ebx, BUILTIN_UEFI_READ_KEY;   je .Lac_uefi_read_key
-    cmp ebx, BUILTIN_UEFI_WAIT_KEY;   je .Lac_uefi_wait_key
-    cmp ebx, BUILTIN_UEFI_SLEEP_MS;   je .Lac_uefi_sleep_ms
-    cmp ebx, BUILTIN_UEFI_REBOOT;     je .Lac_uefi_reboot
-    cmp ebx, BUILTIN_UEFI_SHUTDOWN;   je .Lac_uefi_shutdown
-    cmp ebx, BUILTIN_UEFI_FEXISTS;    je .Lac_uefi_fexists
-    cmp ebx, BUILTIN_UEFI_FSIZE;      je .Lac_uefi_fsize
-    cmp ebx, BUILTIN_UEFI_READFILE;   je .Lac_uefi_readfile
-    cmp ebx, BUILTIN_UEFI_CMDLINE;    je .Lac_uefi_cmdline
-    cmp ebx, BUILTIN_UEFI_BOOTIMG;    je .Lac_uefi_bootimg
-    cmp ebx, BUILTIN_UEFI_GOP_W;      je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_H;      je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_STRIDE; je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_FMT;    je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_FB;     je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_SIZE;   je .Lac_uefi_gop_q
-    cmp ebx, BUILTIN_UEFI_GOP_RECT;   je .Lac_uefi_gop_rect
-    cmp ebx, BUILTIN_UEFI_ALLOC_PG;   je .Lac_uefi_alloc_pg
-    cmp ebx, BUILTIN_UEFI_FREE_PG;    je .Lac_uefi_free_pg
-    cmp ebx, BUILTIN_UEFI_EXIT_BS;    je .Lac_uefi_exit_bs
-    cmp ebx, BUILTIN_UEFI_LOC_PROTO;  je .Lac_uefi_loc_proto
-    cmp ebx, BUILTIN_UEFI_TIME_Y;     je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_TIME_MO;    je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_TIME_D;     je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_TIME_H;     je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_TIME_MI;    je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_TIME_S;     je .Lac_uefi_time_q
-    cmp ebx, BUILTIN_UEFI_WRITEFILE;  je .Lac_uefi_writefile
-    cmp ebx, BUILTIN_UEFI_REMOVEFILE; je .Lac_uefi_removefile
-    cmp ebx, BUILTIN_UEFI_MKDIR;      je .Lac_uefi_mkdir
-    cmp ebx, BUILTIN_UEFI_LISTDIR;    je .Lac_uefi_listdir
-    cmp ebx, BUILTIN_UEFI_READ_BYTES; je .Lac_uefi_read_bytes
-    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lac_uefi_write_bytes
-    cmp ebx, BUILTIN_UEFI_CON_COLS;   je .Lac_uefi_con_cols
-    cmp ebx, BUILTIN_UEFI_CON_ROWS;   je .Lac_uefi_con_rows
-    cmp ebx, BUILTIN_UEFI_GOP_MCNT;   je .Lac_uefi_gop_mcnt
-    cmp ebx, BUILTIN_UEFI_GOP_MODE;   je .Lac_uefi_gop_mode
-    cmp ebx, BUILTIN_UEFI_GOP_MW;     je .Lac_uefi_gop_mw
-    cmp ebx, BUILTIN_UEFI_GOP_MH;     je .Lac_uefi_gop_mh
-    cmp ebx, BUILTIN_UEFI_GOP_SETM;   je .Lac_uefi_gop_setm
-    cmp ebx, BUILTIN_UEFI_GETVAR;     je .Lac_uefi_getvar
-    cmp ebx, BUILTIN_UEFI_SETVAR;     je .Lac_uefi_setvar
-    cmp ebx, BUILTIN_UEFI_DELVAR;     je .Lac_uefi_delvar
-    cmp ebx, BUILTIN_UEFI_SECBOOT;    je .Lac_uefi_secboot
-    cmp ebx, BUILTIN_UEFI_CFGTAB;     je .Lac_uefi_cfgtab
-    cmp ebx, BUILTIN_UEFI_WATCHDOG;   je .Lac_uefi_watchdog
-    cmp ebx, BUILTIN_FS_MKDIR;        je .Lac_fs_mkdir
-    cmp ebx, BUILTIN_FS_RMDIR;        je .Lac_fs_rmdir
-    cmp ebx, BUILTIN_FS_IS_DIR;       je .Lac_fs_is_dir
-    cmp ebx, BUILTIN_FS_IS_FILE;      je .Lac_fs_is_file
-    cmp ebx, BUILTIN_FS_FILE_SIZE;    je .Lac_fs_file_size
-    cmp ebx, BUILTIN_FS_RENAME;       je .Lac_fs_rename
-    cmp ebx, BUILTIN_FS_LIST_DIR;     je .Lac_fs_list_dir
-    cmp ebx, BUILTIN_MATH_SQRT;       je .Lac_math
-    cmp ebx, BUILTIN_MATH_ABS;        je .Lac_math
-    cmp ebx, BUILTIN_MATH_FLOOR;      je .Lac_math_rnd
-    cmp ebx, BUILTIN_MATH_CEIL;       je .Lac_math_rnd
-    cmp ebx, BUILTIN_MATH_ROUND;      je .Lac_math_rnd
-    cmp ebx, BUILTIN_MATH_TRUNC;      je .Lac_math_rnd
-    cmp ebx, BUILTIN_MATH_MIN;        je .Lac_math_minmax
-    cmp ebx, BUILTIN_MATH_MAX;        je .Lac_math_minmax
-    cmp ebx, BUILTIN_MATH_PI;         je .Lac_math_pi
-    cmp ebx, BUILTIN_MATH_E;          je .Lac_math_e
-    cmp ebx, BUILTIN_MATH_IS_NAN;     je .Lac_math_isnan
-    cmp ebx, BUILTIN_MATH_IS_INF;     je .Lac_math_isinf
-    cmp ebx, BUILTIN_MATH_SIN;        je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_COS;        je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_TAN;        je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_EXP;        je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_LN;         je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_LOG2;       je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_LOG10;      je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_ATAN;       je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_ASIN;       je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_ACOS;       je .Lac_math_u
-    cmp ebx, BUILTIN_MATH_FMOD;       je .Lac_math_b
-    cmp ebx, BUILTIN_MATH_POW;        je .Lac_math_b
-    cmp ebx, BUILTIN_MATH_ATAN2;      je .Lac_math_b
-    cmp ebx, BUILTIN_OS_PID;          je .Lac_os_pid
-    cmp ebx, BUILTIN_OS_FORK;         je .Lac_os_fork
-    cmp ebx, BUILTIN_OS_SLEEP_MS;     je .Lac_os_sleep_ms
-    cmp ebx, BUILTIN_OS_CWD;          je .Lac_os_cwd
-    cmp ebx, BUILTIN_OS_CHDIR;        je .Lac_os_chdir
-    cmp ebx, BUILTIN_OS_EXEC;         je .Lac_os_exec
-    cmp ebx, BUILTIN_OS_EXEC_OUT;     je .Lac_os_exec_out
-    cmp ebx, BUILTIN_OS_STR_MARK;     je .Lac_os_str_mark
-    cmp ebx, BUILTIN_OS_STR_REWIND;   je .Lac_os_str_rewind
-    cmp ebx, BUILTIN_OS_STR_ALLOC;    je .Lac_os_str_alloc
-    cmp ebx, BUILTIN_OS_PTR_TO_STR;   je .Lac_os_ptr_to_str
-    cmp ebx, BUILTIN_ADDR_OF;         je .Lac_addr_of
-    cmp ebx, BUILTIN_FN_PTR;          je .Lac_fn_ptr
-    cmp ebx, BUILTIN_ASM;             je .Lac_asm
-    cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lac_net_set_nb
-    cmp ebx, BUILTIN_NET_PEER_IPV4;    je .Lac_net_peer_ipv4
-    cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lac_net_ep_create
-    cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lac_net_ep_add
-    cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lac_net_ep_mod
-    cmp ebx, BUILTIN_NET_EPOLL_DEL;    je .Lac_net_ep_del
-    cmp ebx, BUILTIN_NET_EPOLL_WAIT;   je .Lac_net_ep_wait
-    cmp ebx, BUILTIN_SYNC_SPAWN;       je .Lac_sync_spawn
-    cmp ebx, BUILTIN_SYNC_JOIN;        je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_NEW;  je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD; je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_STORE; je .Lac_sync_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_ADD;  je .Lac_sync_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_CAS;  je .Lac_sync_3
-    cmp ebx, BUILTIN_SYNC_ATOMIC_FREE; je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_NEW;   je .Lac_sync_0
-    cmp ebx, BUILTIN_SYNC_MUTEX_LOCK;  je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_UNLOCK; je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_FREE;  je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_CHAN_NEW;    je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_CHAN_SEND;   je .Lac_sync_2
-    cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lac_sync_chan_recv
-    cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lac_sync_1
-    cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lac_sync_1
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .Lac_print
+    CASE ebx, BUILTIN_PRINTLN, .Lac_println
+    CASE ebx, BUILTIN_PANIC, .Lac_panic
+    CASE ebx, BUILTIN_ASSERT, .Lac_assert
+    CASE ebx, BUILTIN_INT_PARSE, .Lac_int_parse
+    CASE ebx, BUILTIN_MEM_READ, .Lac_mread64
+    CASE ebx, BUILTIN_MEM_WRITE, .Lac_mwrite64
+    CASE ebx, BUILTIN_MEM_READ8, .Lac_mread8
+    CASE ebx, BUILTIN_MEM_READ16, .Lac_mread16
+    CASE ebx, BUILTIN_MEM_READ32, .Lac_mread32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lac_mwrite8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lac_mwrite16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lac_mwrite32
+    CASE ebx, BUILTIN_STR_EQ, .Lac_str_eq
+    CASE ebx, BUILTIN_NET_TCP_LISTEN, .Lac_net_listen
+    CASE ebx, BUILTIN_NET_TCP_LISTEN_REUSE, .Lac_net_listen_reuse
+    CASE ebx, BUILTIN_NET_WAIT, .Lac_net_wait
+    CASE ebx, BUILTIN_NET_TCP_ACCEPT, .Lac_net_accept
+    CASE ebx, BUILTIN_NET_TCP_CONNECT, .Lac_net_connect
+    CASE ebx, BUILTIN_NET_SEND, .Lac_net_send
+    CASE ebx, BUILTIN_NET_RECV, .Lac_net_recv
+    CASE ebx, BUILTIN_NET_CLOSE, .Lac_net_close
+    CASE ebx, BUILTIN_NET_UDP_BIND, .Lac_net_udp_bind
+    CASE ebx, BUILTIN_NET_UDP_SENDTO, .Lac_net_udp_sendto
+    CASE ebx, BUILTIN_NET_UDP_RECV, .Lac_net_recv
+    CASE ebx, BUILTIN_FS_READ_FILE, .Lac_fs_read_file
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lac_fs_write_file
+    CASE ebx, BUILTIN_FS_EXISTS, .Lac_fs_exists
+    CASE ebx, BUILTIN_FS_REMOVE, .Lac_fs_remove
+    CASE ebx, BUILTIN_FS_READ_LINE, .Lac_fs_read_line
+    CASE ebx, BUILTIN_NET_RECV_BYTES, .Lac_fs_read_bytes
+    CASE ebx, BUILTIN_NET_SEND_BYTES, .Lac_fs_write_bytes
+    CASE ebx, BUILTIN_NET_COPY_BYTES, .Lac_net_copy_bytes
+    CASE ebx, BUILTIN_NET_FIND_HDR, .Lac_net_find_hdr
+    CASE ebx, BUILTIN_NET_UDP_RECV_FROM, .Lac_net_udp_recv_from
+    CASE ebx, BUILTIN_NET_UDP_SEND_BYTES, .Lac_net_udp_send_bytes
+    CASE ebx, BUILTIN_NET_UDP_RECV_BATCH, .Lac_net_udp_recv_batch
+    CASE ebx, BUILTIN_NET_UDP_SEND_BATCH, .Lac_net_udp_send_batch
+    CASE ebx, BUILTIN_NET_READ_U32BE, .Lac_net_read_u32be
+    CASE ebx, BUILTIN_NET_WRITE_U32BE, .Lac_net_write_u32be
+    CASE ebx, BUILTIN_NET_READ_U64BE, .Lac_net_read_u64be
+    CASE ebx, BUILTIN_NET_WRITE_U64BE, .Lac_net_write_u64be
+    CASE ebx, BUILTIN_NET_EQ_BYTES, .Lac_net_eq_bytes
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lac_fs_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lac_fs_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lac_fs_write_exec
+    CASE ebx, BUILTIN_VEC_NEW, .Lac_vec_new
+    CASE ebx, BUILTIN_VEC_ZEROED, .Lac_vec_zeroed
+    CASE ebx, BUILTIN_SB_NEW, .Lac_vec_new
+    CASE ebx, BUILTIN_OS_ARGC, .Lac_os_argc
+    CASE ebx, BUILTIN_OS_ARG, .Lac_os_arg
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lac_os_arg_str
+    CASE ebx, BUILTIN_OS_ENV, .Lac_os_env
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lac_os_now_ms
+    CASE ebx, BUILTIN_OS_EXIT, .Lac_os_exit
+    CASE ebx, BUILTIN_UEFI_ARCH, .Lac_uefi_arch
+    CASE ebx, BUILTIN_UEFI_VENDOR, .Lac_uefi_vendor
+    CASE ebx, BUILTIN_UEFI_SPEC_MAJ, .Lac_uefi_spec_maj
+    CASE ebx, BUILTIN_UEFI_SPEC_MIN, .Lac_uefi_spec_min
+    CASE ebx, BUILTIN_UEFI_FW_REV, .Lac_uefi_fw_rev
+    CASE ebx, BUILTIN_UEFI_MEM_BYTES, .Lac_uefi_mem_bytes
+    CASE ebx, BUILTIN_UEFI_SYSTAB, .Lac_uefi_systab
+    CASE ebx, BUILTIN_UEFI_IMGH, .Lac_uefi_imgh
+    CASE ebx, BUILTIN_UEFI_CLEAR, .Lac_uefi_clear
+    CASE ebx, BUILTIN_UEFI_SETCOLOR, .Lac_uefi_setcolor
+    CASE ebx, BUILTIN_UEFI_SETCURSOR, .Lac_uefi_setcursor
+    CASE ebx, BUILTIN_UEFI_EN_CURSOR, .Lac_uefi_en_cursor
+    CASE ebx, BUILTIN_UEFI_READ_KEY, .Lac_uefi_read_key
+    CASE ebx, BUILTIN_UEFI_WAIT_KEY, .Lac_uefi_wait_key
+    CASE ebx, BUILTIN_UEFI_SLEEP_MS, .Lac_uefi_sleep_ms
+    CASE ebx, BUILTIN_UEFI_REBOOT, .Lac_uefi_reboot
+    CASE ebx, BUILTIN_UEFI_SHUTDOWN, .Lac_uefi_shutdown
+    CASE ebx, BUILTIN_UEFI_FEXISTS, .Lac_uefi_fexists
+    CASE ebx, BUILTIN_UEFI_FSIZE, .Lac_uefi_fsize
+    CASE ebx, BUILTIN_UEFI_READFILE, .Lac_uefi_readfile
+    CASE ebx, BUILTIN_UEFI_CMDLINE, .Lac_uefi_cmdline
+    CASE ebx, BUILTIN_UEFI_BOOTIMG, .Lac_uefi_bootimg
+    CASE ebx, BUILTIN_UEFI_GOP_W, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_H, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_STRIDE, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_FMT, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_FB, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_SIZE, .Lac_uefi_gop_q
+    CASE ebx, BUILTIN_UEFI_GOP_RECT, .Lac_uefi_gop_rect
+    CASE ebx, BUILTIN_UEFI_ALLOC_PG, .Lac_uefi_alloc_pg
+    CASE ebx, BUILTIN_UEFI_FREE_PG, .Lac_uefi_free_pg
+    CASE ebx, BUILTIN_UEFI_EXIT_BS, .Lac_uefi_exit_bs
+    CASE ebx, BUILTIN_UEFI_LOC_PROTO, .Lac_uefi_loc_proto
+    CASE ebx, BUILTIN_UEFI_TIME_Y, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_TIME_MO, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_TIME_D, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_TIME_H, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_TIME_MI, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_TIME_S, .Lac_uefi_time_q
+    CASE ebx, BUILTIN_UEFI_WRITEFILE, .Lac_uefi_writefile
+    CASE ebx, BUILTIN_UEFI_REMOVEFILE, .Lac_uefi_removefile
+    CASE ebx, BUILTIN_UEFI_MKDIR, .Lac_uefi_mkdir
+    CASE ebx, BUILTIN_UEFI_LISTDIR, .Lac_uefi_listdir
+    CASE ebx, BUILTIN_UEFI_READ_BYTES, .Lac_uefi_read_bytes
+    CASE ebx, BUILTIN_UEFI_WRITE_BYTES, .Lac_uefi_write_bytes
+    CASE ebx, BUILTIN_UEFI_CON_COLS, .Lac_uefi_con_cols
+    CASE ebx, BUILTIN_UEFI_CON_ROWS, .Lac_uefi_con_rows
+    CASE ebx, BUILTIN_UEFI_GOP_MCNT, .Lac_uefi_gop_mcnt
+    CASE ebx, BUILTIN_UEFI_GOP_MODE, .Lac_uefi_gop_mode
+    CASE ebx, BUILTIN_UEFI_GOP_MW, .Lac_uefi_gop_mw
+    CASE ebx, BUILTIN_UEFI_GOP_MH, .Lac_uefi_gop_mh
+    CASE ebx, BUILTIN_UEFI_GOP_SETM, .Lac_uefi_gop_setm
+    CASE ebx, BUILTIN_UEFI_GETVAR, .Lac_uefi_getvar
+    CASE ebx, BUILTIN_UEFI_SETVAR, .Lac_uefi_setvar
+    CASE ebx, BUILTIN_UEFI_DELVAR, .Lac_uefi_delvar
+    CASE ebx, BUILTIN_UEFI_SECBOOT, .Lac_uefi_secboot
+    CASE ebx, BUILTIN_UEFI_CFGTAB, .Lac_uefi_cfgtab
+    CASE ebx, BUILTIN_UEFI_WATCHDOG, .Lac_uefi_watchdog
+    CASE ebx, BUILTIN_FS_MKDIR, .Lac_fs_mkdir
+    CASE ebx, BUILTIN_FS_RMDIR, .Lac_fs_rmdir
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lac_fs_is_dir
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lac_fs_is_file
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lac_fs_file_size
+    CASE ebx, BUILTIN_FS_RENAME, .Lac_fs_rename
+    CASE ebx, BUILTIN_FS_LIST_DIR, .Lac_fs_list_dir
+    CASE ebx, BUILTIN_MATH_SQRT, .Lac_math
+    CASE ebx, BUILTIN_MATH_ABS, .Lac_math
+    CASE ebx, BUILTIN_MATH_FLOOR, .Lac_math_rnd
+    CASE ebx, BUILTIN_MATH_CEIL, .Lac_math_rnd
+    CASE ebx, BUILTIN_MATH_ROUND, .Lac_math_rnd
+    CASE ebx, BUILTIN_MATH_TRUNC, .Lac_math_rnd
+    CASE ebx, BUILTIN_MATH_MIN, .Lac_math_minmax
+    CASE ebx, BUILTIN_MATH_MAX, .Lac_math_minmax
+    CASE ebx, BUILTIN_MATH_PI, .Lac_math_pi
+    CASE ebx, BUILTIN_MATH_E, .Lac_math_e
+    CASE ebx, BUILTIN_MATH_IS_NAN, .Lac_math_isnan
+    CASE ebx, BUILTIN_MATH_IS_INF, .Lac_math_isinf
+    CASE ebx, BUILTIN_MATH_SIN, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_COS, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_TAN, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_EXP, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_LN, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_LOG2, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_LOG10, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_ATAN, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_ASIN, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_ACOS, .Lac_math_u
+    CASE ebx, BUILTIN_MATH_FMOD, .Lac_math_b
+    CASE ebx, BUILTIN_MATH_POW, .Lac_math_b
+    CASE ebx, BUILTIN_MATH_ATAN2, .Lac_math_b
+    CASE ebx, BUILTIN_OS_PID, .Lac_os_pid
+    CASE ebx, BUILTIN_OS_FORK, .Lac_os_fork
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lac_os_sleep_ms
+    CASE ebx, BUILTIN_OS_CWD, .Lac_os_cwd
+    CASE ebx, BUILTIN_OS_CHDIR, .Lac_os_chdir
+    CASE ebx, BUILTIN_OS_EXEC, .Lac_os_exec
+    CASE ebx, BUILTIN_OS_EXEC_OUT, .Lac_os_exec_out
+    CASE ebx, BUILTIN_OS_STR_MARK, .Lac_os_str_mark
+    CASE ebx, BUILTIN_OS_STR_REWIND, .Lac_os_str_rewind
+    CASE ebx, BUILTIN_OS_STR_ALLOC, .Lac_os_str_alloc
+    CASE ebx, BUILTIN_OS_PTR_TO_STR, .Lac_os_ptr_to_str
+    CASE ebx, BUILTIN_ADDR_OF, .Lac_addr_of
+    CASE ebx, BUILTIN_FN_PTR, .Lac_fn_ptr
+    CASE ebx, BUILTIN_ASM, .Lac_asm
+    CASE ebx, BUILTIN_NET_SET_NONBLOCK, .Lac_net_set_nb
+    CASE ebx, BUILTIN_NET_PEER_IPV4, .Lac_net_peer_ipv4
+    CASE ebx, BUILTIN_NET_EPOLL_CREATE, .Lac_net_ep_create
+    CASE ebx, BUILTIN_NET_EPOLL_ADD, .Lac_net_ep_add
+    CASE ebx, BUILTIN_NET_EPOLL_MOD, .Lac_net_ep_mod
+    CASE ebx, BUILTIN_NET_EPOLL_DEL, .Lac_net_ep_del
+    CASE ebx, BUILTIN_NET_EPOLL_WAIT, .Lac_net_ep_wait
+    CASE ebx, BUILTIN_SYNC_SPAWN, .Lac_sync_spawn
+    CASE ebx, BUILTIN_SYNC_JOIN, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_NEW, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_LOAD, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_STORE, .Lac_sync_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_ADD, .Lac_sync_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_CAS, .Lac_sync_3
+    CASE ebx, BUILTIN_SYNC_ATOMIC_FREE, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_NEW, .Lac_sync_0
+    CASE ebx, BUILTIN_SYNC_MUTEX_LOCK, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_UNLOCK, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_FREE, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_CHAN_NEW, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_CHAN_SEND, .Lac_sync_2
+    CASE ebx, BUILTIN_SYNC_CHAN_RECV, .Lac_sync_chan_recv
+    CASE ebx, BUILTIN_SYNC_CHAN_CLOSE, .Lac_sync_1
+    CASE ebx, BUILTIN_SYNC_CHAN_FREE, .Lac_sync_1
+    SWITCH_END
     cmp ebx, BUILTIN_JSON_VALIDATE
     jb .Lac_not_jr
     cmp ebx, BUILTIN_JSON_COUNT_MATCHES
@@ -2180,36 +2184,38 @@ a64_try_klen_off:
     jb .Lac_not_jr
     cmp ebx, BUILTIN_REGEX_SPLIT
     jbe .Lac_regex_op
-    cmp ebx, BUILTIN_NET_SHUTDOWN;    je .Lac_net_shutdown
-    cmp ebx, BUILTIN_OS_CPU_COUNT;    je .Lac_os_cpu_count
-    cmp ebx, BUILTIN_OS_PLATFORM;     je .Lac_os_platform
-    cmp ebx, BUILTIN_OS_ARCH;         je .Lac_os_arch
-    cmp ebx, BUILTIN_OS_KILL;         je .Lac_os_kill
-    cmp ebx, BUILTIN_OS_TEMP_DIR;     je .Lac_os_temp_dir
-    cmp ebx, BUILTIN_CRYPTO_SHA256;   je .Lac_se_1arg
-    cmp ebx, BUILTIN_CRYPTO_SHA256_B; je .Lac_se_buf_len
-    cmp ebx, BUILTIN_CRYPTO_MD5;      je .Lac_se_1arg
-    cmp ebx, BUILTIN_CRYPTO_MD5_B;    je .Lac_se_buf_len
-    cmp ebx, BUILTIN_CRYPTO_HMAC256;  je .Lac_se_2arg
-    cmp ebx, BUILTIN_CRYPTO_RAND_B;   je .Lac_se_buf_len
-    cmp ebx, BUILTIN_ENC_B64_ENC;     je .Lac_se_1arg
-    cmp ebx, BUILTIN_ENC_B64_DEC;     je .Lac_se_1arg_opt
-    cmp ebx, BUILTIN_ENC_HEX_ENC;     je .Lac_se_1arg
-    cmp ebx, BUILTIN_ENC_HEX_DEC;     je .Lac_se_1arg_opt
-    cmp ebx, BUILTIN_TIME_NOW_NS;     je .Lac_time_now_ns
-    cmp ebx, BUILTIN_TIME_UNIX_MS;    je .Lac_se_0arg
-    cmp ebx, BUILTIN_TIME_UNIX_SEC;   je .Lac_se_0arg
-    cmp ebx, BUILTIN_TIME_SLEEP_US;   je .Lac_se_1arg
-    cmp ebx, BUILTIN_RAND_SEED;       je .Lac_se_1arg
-    cmp ebx, BUILTIN_RAND_U64;        je .Lac_se_0arg
-    cmp ebx, BUILTIN_RAND_I64;        je .Lac_se_0arg
-    cmp ebx, BUILTIN_RAND_RANGE;      je .Lac_se_2arg
-    cmp ebx, BUILTIN_RAND_F64;        je .Lac_se_0arg
-    cmp ebx, BUILTIN_RAND_SECURE_U64; je .Lac_se_0arg
-    cmp ebx, BUILTIN_PATH_JOIN;       je .Lac_se_2arg
-    cmp ebx, BUILTIN_PATH_BASENAME;   je .Lac_se_1arg
-    cmp ebx, BUILTIN_PATH_DIRNAME;    je .Lac_se_1arg
-    cmp ebx, BUILTIN_PATH_EXT;        je .Lac_se_1arg
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_NET_SHUTDOWN, .Lac_net_shutdown
+    CASE ebx, BUILTIN_OS_CPU_COUNT, .Lac_os_cpu_count
+    CASE ebx, BUILTIN_OS_PLATFORM, .Lac_os_platform
+    CASE ebx, BUILTIN_OS_ARCH, .Lac_os_arch
+    CASE ebx, BUILTIN_OS_KILL, .Lac_os_kill
+    CASE ebx, BUILTIN_OS_TEMP_DIR, .Lac_os_temp_dir
+    CASE ebx, BUILTIN_CRYPTO_SHA256, .Lac_se_1arg
+    CASE ebx, BUILTIN_CRYPTO_SHA256_B, .Lac_se_buf_len
+    CASE ebx, BUILTIN_CRYPTO_MD5, .Lac_se_1arg
+    CASE ebx, BUILTIN_CRYPTO_MD5_B, .Lac_se_buf_len
+    CASE ebx, BUILTIN_CRYPTO_HMAC256, .Lac_se_2arg
+    CASE ebx, BUILTIN_CRYPTO_RAND_B, .Lac_se_buf_len
+    CASE ebx, BUILTIN_ENC_B64_ENC, .Lac_se_1arg
+    CASE ebx, BUILTIN_ENC_B64_DEC, .Lac_se_1arg_opt
+    CASE ebx, BUILTIN_ENC_HEX_ENC, .Lac_se_1arg
+    CASE ebx, BUILTIN_ENC_HEX_DEC, .Lac_se_1arg_opt
+    CASE ebx, BUILTIN_TIME_NOW_NS, .Lac_time_now_ns
+    CASE ebx, BUILTIN_TIME_UNIX_MS, .Lac_se_0arg
+    CASE ebx, BUILTIN_TIME_UNIX_SEC, .Lac_se_0arg
+    CASE ebx, BUILTIN_TIME_SLEEP_US, .Lac_se_1arg
+    CASE ebx, BUILTIN_RAND_SEED, .Lac_se_1arg
+    CASE ebx, BUILTIN_RAND_U64, .Lac_se_0arg
+    CASE ebx, BUILTIN_RAND_I64, .Lac_se_0arg
+    CASE ebx, BUILTIN_RAND_RANGE, .Lac_se_2arg
+    CASE ebx, BUILTIN_RAND_F64, .Lac_se_0arg
+    CASE ebx, BUILTIN_RAND_SECURE_U64, .Lac_se_0arg
+    CASE ebx, BUILTIN_PATH_JOIN, .Lac_se_2arg
+    CASE ebx, BUILTIN_PATH_BASENAME, .Lac_se_1arg
+    CASE ebx, BUILTIN_PATH_DIRNAME, .Lac_se_1arg
+    CASE ebx, BUILTIN_PATH_EXT, .Lac_se_1arg
+    SWITCH_END
     cmp ebx, BUILTIN_BITS_POPCOUNT;   jb .Lac_chk_prod
     cmp ebx, BUILTIN_BITS_IS_POW2;    jbe .Lac_bits_ext
 .Lac_chk_prod:

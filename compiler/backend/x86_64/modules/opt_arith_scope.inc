@@ -1076,14 +1076,16 @@ cg_lstr_walk:
     jmp .Llsw_kids
 3:  cmp eax, NODE_METHOD; jne 4f
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp edx, BUILTIN_STR_SLICE; je 31f
-    cmp edx, BUILTIN_STR_TRIM; je 31f
-    cmp edx, BUILTIN_STR_REPLACE; je 31f
-    cmp edx, BUILTIN_STR_UPPER; je 31f
-    cmp edx, BUILTIN_STR_LOWER; je 31f
-    cmp edx, BUILTIN_STR_SPLIT; je 31f
-    cmp edx, BUILTIN_TO_STRING; je 31f
-    cmp edx, BUILTIN_SB_TO_STR; je 31f
+    SWITCH_BUILTIN edx
+    CASE edx, BUILTIN_STR_SLICE, 31f
+    CASE edx, BUILTIN_STR_TRIM, 31f
+    CASE edx, BUILTIN_STR_REPLACE, 31f
+    CASE edx, BUILTIN_STR_UPPER, 31f
+    CASE edx, BUILTIN_STR_LOWER, 31f
+    CASE edx, BUILTIN_STR_SPLIT, 31f
+    CASE edx, BUILTIN_TO_STRING, 31f
+    CASE edx, BUILTIN_SB_TO_STR, 31f
+    SWITCH_END
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_STR; jne .Llsw_kids # repeat and the rest
 31: mov qword ptr [rip + cg_lstr_has_alloc], 1
     jmp .Llsw_kids

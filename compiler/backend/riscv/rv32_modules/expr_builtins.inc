@@ -9,23 +9,25 @@ r32_emit_expr:
 
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; je .Lr32e_unsupported
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F64; je .Lr32e_unsupported
-    cmp eax, NODE_INT;        je .Lr32e_int
-    cmp eax, NODE_BOOL;       je .Lr32e_int
-    cmp eax, NODE_STR;        je .Lr32e_str
-    cmp eax, NODE_IDENT;      je .Lr32e_ident
-    cmp eax, NODE_STRUCT_LIT; je .Lr32e_struct_lit
-    cmp eax, NODE_FIELD;      je .Lr32e_field
-    cmp eax, NODE_ENUM_VAL;   je .Lr32e_enum_val
-    cmp eax, NODE_RES_OK;     je .Lr32e_res_ctor
-    cmp eax, NODE_RES_ERR;    je .Lr32e_res_ctor
-    cmp eax, NODE_TRY_OP;     je .Lr32e_try_op
-    cmp eax, NODE_UNARY;      je .Lr32e_unary
-    cmp eax, NODE_BINARY;     je .Lr32e_binary
-    cmp eax, NODE_CAST;       je .Lr32e_cast
-    cmp eax, NODE_INDEX;      je .Lr32e_index
-    cmp eax, NODE_LEN;        je .Lr32e_len
-    cmp eax, NODE_METHOD;     je .Lr32e_method
-    cmp eax, NODE_CALL;       je .Lr32e_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .Lr32e_int
+    CASE eax, NODE_BOOL, .Lr32e_int
+    CASE eax, NODE_STR, .Lr32e_str
+    CASE eax, NODE_IDENT, .Lr32e_ident
+    CASE eax, NODE_STRUCT_LIT, .Lr32e_struct_lit
+    CASE eax, NODE_FIELD, .Lr32e_field
+    CASE eax, NODE_ENUM_VAL, .Lr32e_enum_val
+    CASE eax, NODE_RES_OK, .Lr32e_res_ctor
+    CASE eax, NODE_RES_ERR, .Lr32e_res_ctor
+    CASE eax, NODE_TRY_OP, .Lr32e_try_op
+    CASE eax, NODE_UNARY, .Lr32e_unary
+    CASE eax, NODE_BINARY, .Lr32e_binary
+    CASE eax, NODE_CAST, .Lr32e_cast
+    CASE eax, NODE_INDEX, .Lr32e_index
+    CASE eax, NODE_LEN, .Lr32e_len
+    CASE eax, NODE_METHOD, .Lr32e_method
+    CASE eax, NODE_CALL, .Lr32e_call
+    SWITCH_END
     jmp .Lr32e_unsupported
 
 .Lr32e_int:
@@ -339,16 +341,18 @@ r32_emit_expr:
 
 .Lr32e_method:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_SB_APPEND; je .Lr32m_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_INT; je .Lr32m_sb_append
-    cmp ebx, BUILTIN_SB_APPEND_BYTE; je .Lr32m_sb_append
-    cmp ebx, BUILTIN_SB_CLEAR; je .Lr32m_sb_clear
-    cmp ebx, BUILTIN_SB_TO_STR; je .Lr32m_sb_to_str
-    cmp ebx, BUILTIN_VEC_LEN; je .Lr32m_sb_len
-    cmp ebx, BUILTIN_VEC_IS_EMPTY; je .Lr32m_sb_len
-    cmp ebx, BUILTIN_STR_SLICE; je .Lr32m_slice
-    cmp ebx, BUILTIN_STR_TRIM; je .Lr32m_trim
-    cmp ebx, BUILTIN_TO_STRING; je .Lr32m_to_str
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_SB_APPEND, .Lr32m_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_INT, .Lr32m_sb_append
+    CASE ebx, BUILTIN_SB_APPEND_BYTE, .Lr32m_sb_append
+    CASE ebx, BUILTIN_SB_CLEAR, .Lr32m_sb_clear
+    CASE ebx, BUILTIN_SB_TO_STR, .Lr32m_sb_to_str
+    CASE ebx, BUILTIN_VEC_LEN, .Lr32m_sb_len
+    CASE ebx, BUILTIN_VEC_IS_EMPTY, .Lr32m_sb_len
+    CASE ebx, BUILTIN_STR_SLICE, .Lr32m_slice
+    CASE ebx, BUILTIN_STR_TRIM, .Lr32m_trim
+    CASE ebx, BUILTIN_TO_STRING, .Lr32m_to_str
+    SWITCH_END
     mov r14d, HELPER_STR_STARTS
     cmp ebx, BUILTIN_STR_STARTS; je .Lr32m_affix
     mov r14d, HELPER_STR_ENDS
@@ -461,43 +465,45 @@ r32_emit_expr:
 
 .Lr32e_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_SB_NEW;      je .Lr32c_sb_new
-    cmp ebx, BUILTIN_PRINT;       je .Lr32c_print
-    cmp ebx, BUILTIN_PRINTLN;     je .Lr32c_println
-    cmp ebx, BUILTIN_PANIC;       je .Lr32c_panic
-    cmp ebx, BUILTIN_ASSERT;      je .Lr32c_assert
-    cmp ebx, BUILTIN_STR_EQ;      je .Lr32c_str_eq
-    cmp ebx, BUILTIN_MEM_READ;    je .Lr32c_mread32
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lr32c_mwrite32
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lr32c_mread8
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lr32c_mread16
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lr32c_mread32
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lr32c_mwrite8
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lr32c_mwrite16
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lr32c_mwrite32
-    cmp ebx, BUILTIN_OS_NOW_MS;      je .Lr32c_os_now_ms
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lr32c_sleep_ms
-    cmp ebx, BUILTIN_OS_PID;         je .Lr32c_os_pid
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lr32c_fs_write_file
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lr32c_fs_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lr32c_fs_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lr32c_fs_write_exec
-    cmp ebx, BUILTIN_FS_EXISTS;      je .Lr32c_fs_exists
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lr32c_fs_is_dir
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lr32c_fs_is_file
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lr32c_fs_file_size
-    cmp ebx, BUILTIN_FS_RMDIR;       je .Lr32c_fs_rmdir
-    cmp ebx, BUILTIN_FS_RENAME;      je .Lr32c_fs_rename
-    cmp ebx, BUILTIN_FS_REMOVE;      je .Lr32c_fs_remove
-    cmp ebx, BUILTIN_FS_MKDIR;       je .Lr32c_fs_mkdir
-    cmp ebx, BUILTIN_OS_CHDIR;       je .Lr32c_os_chdir
-    cmp ebx, BUILTIN_OS_ARGC;        je .Lr32c_os_argc
-    cmp ebx, BUILTIN_OS_ARG_STR;     je .Lr32c_os_arg_str
-    cmp ebx, BUILTIN_OS_EXIT;        je .Lr32c_os_exit
-    cmp ebx, BUILTIN_OS_EXEC;        je .Lr32c_os_exec
-    cmp ebx, BUILTIN_ADDR_OF;     je .Lr32c_addr_of
-    cmp ebx, BUILTIN_FN_PTR;      je .Lr32c_fn_ptr
-    cmp ebx, BUILTIN_ASM;         je .Lr32c_asm
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_SB_NEW, .Lr32c_sb_new
+    CASE ebx, BUILTIN_PRINT, .Lr32c_print
+    CASE ebx, BUILTIN_PRINTLN, .Lr32c_println
+    CASE ebx, BUILTIN_PANIC, .Lr32c_panic
+    CASE ebx, BUILTIN_ASSERT, .Lr32c_assert
+    CASE ebx, BUILTIN_STR_EQ, .Lr32c_str_eq
+    CASE ebx, BUILTIN_MEM_READ, .Lr32c_mread32
+    CASE ebx, BUILTIN_MEM_WRITE, .Lr32c_mwrite32
+    CASE ebx, BUILTIN_MEM_READ8, .Lr32c_mread8
+    CASE ebx, BUILTIN_MEM_READ16, .Lr32c_mread16
+    CASE ebx, BUILTIN_MEM_READ32, .Lr32c_mread32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lr32c_mwrite8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lr32c_mwrite16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lr32c_mwrite32
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lr32c_os_now_ms
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lr32c_sleep_ms
+    CASE ebx, BUILTIN_OS_PID, .Lr32c_os_pid
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lr32c_fs_write_file
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lr32c_fs_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lr32c_fs_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lr32c_fs_write_exec
+    CASE ebx, BUILTIN_FS_EXISTS, .Lr32c_fs_exists
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lr32c_fs_is_dir
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lr32c_fs_is_file
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lr32c_fs_file_size
+    CASE ebx, BUILTIN_FS_RMDIR, .Lr32c_fs_rmdir
+    CASE ebx, BUILTIN_FS_RENAME, .Lr32c_fs_rename
+    CASE ebx, BUILTIN_FS_REMOVE, .Lr32c_fs_remove
+    CASE ebx, BUILTIN_FS_MKDIR, .Lr32c_fs_mkdir
+    CASE ebx, BUILTIN_OS_CHDIR, .Lr32c_os_chdir
+    CASE ebx, BUILTIN_OS_ARGC, .Lr32c_os_argc
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lr32c_os_arg_str
+    CASE ebx, BUILTIN_OS_EXIT, .Lr32c_os_exit
+    CASE ebx, BUILTIN_OS_EXEC, .Lr32c_os_exec
+    CASE ebx, BUILTIN_ADDR_OF, .Lr32c_addr_of
+    CASE ebx, BUILTIN_FN_PTR, .Lr32c_fn_ptr
+    CASE ebx, BUILTIN_ASM, .Lr32c_asm
+    SWITCH_END
     cmp rbx, qword ptr [rip + g_fn_count]
     jae .Lr32e_unsupported
 

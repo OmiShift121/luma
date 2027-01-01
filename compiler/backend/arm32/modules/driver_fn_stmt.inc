@@ -343,22 +343,24 @@ a32_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .La32s_let
-    cmp eax, NODE_ASSIGN;       je .La32s_assign
-    cmp eax, NODE_INDEX_ASSIGN; je .La32s_idx_assign
-    cmp eax, NODE_FIELD_ASSIGN; je .La32s_field_assign
-    cmp eax, NODE_IF;           je .La32s_if
-    cmp eax, NODE_WHILE;        je .La32s_while
-    cmp eax, NODE_FOR;          je .La32s_for
-    cmp eax, NODE_FOR_RANGE;    je .La32s_for_range
-    cmp eax, NODE_FOR_EACH;     je .La32s_for_each
-    cmp eax, NODE_SWITCH;       je .La32s_switch
-    cmp eax, NODE_TRY;          je .La32s_try
-    cmp eax, NODE_BREAK;        je .La32s_break
-    cmp eax, NODE_CONTINUE;     je .La32s_continue
-    cmp eax, NODE_RETURN;       je .La32s_return
-    cmp eax, NODE_EXPR_STMT;    je .La32s_expr
-    cmp eax, NODE_BLOCK;        je .La32s_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .La32s_let
+    CASE eax, NODE_ASSIGN, .La32s_assign
+    CASE eax, NODE_INDEX_ASSIGN, .La32s_idx_assign
+    CASE eax, NODE_FIELD_ASSIGN, .La32s_field_assign
+    CASE eax, NODE_IF, .La32s_if
+    CASE eax, NODE_WHILE, .La32s_while
+    CASE eax, NODE_FOR, .La32s_for
+    CASE eax, NODE_FOR_RANGE, .La32s_for_range
+    CASE eax, NODE_FOR_EACH, .La32s_for_each
+    CASE eax, NODE_SWITCH, .La32s_switch
+    CASE eax, NODE_TRY, .La32s_try
+    CASE eax, NODE_BREAK, .La32s_break
+    CASE eax, NODE_CONTINUE, .La32s_continue
+    CASE eax, NODE_RETURN, .La32s_return
+    CASE eax, NODE_EXPR_STMT, .La32s_expr
+    CASE eax, NODE_BLOCK, .La32s_block
+    SWITCH_END
     jmp .La32s_ret
 
 .La32s_let:

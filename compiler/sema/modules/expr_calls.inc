@@ -1025,42 +1025,26 @@ sema_expr:
 10: shl rax, IMP_SHIFT
     mov rcx, qword ptr [rip + g_imp_tab]
     mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
-    cmp eax, MOD_BUILTIN_NET
-    je .Lse_c_ns_net
-    cmp eax, MOD_BUILTIN_FS
-    je .Lse_c_ns_fs
-    cmp eax, MOD_BUILTIN_OS
-    je .Lse_c_ns_os
-    cmp eax, MOD_BUILTIN_MATH
-    je .Lse_c_ns_math
-    cmp eax, MOD_BUILTIN_UEFI
-    je .Lse_c_ns_uefi
-    cmp eax, MOD_BUILTIN_SYNC
-    je .Lse_c_ns_sync
-    cmp eax, MOD_BUILTIN_JSON
-    je .Lse_c_ns_json
-    cmp eax, MOD_BUILTIN_REGEX
-    je .Lse_c_ns_regex
-    cmp eax, MOD_BUILTIN_CRYPTO
-    je .Lse_c_ns_crypto
-    cmp eax, MOD_BUILTIN_ENCODING
-    je .Lse_c_ns_enc
-    cmp eax, MOD_BUILTIN_TIME
-    je .Lse_c_ns_time
-    cmp eax, MOD_BUILTIN_RAND
-    je .Lse_c_ns_rand
-    cmp eax, MOD_BUILTIN_PATH
-    je .Lse_c_ns_path
-    cmp eax, MOD_BUILTIN_GZIP
-    je .Lse_c_ns_gzip
-    cmp eax, MOD_BUILTIN_TLS
-    je .Lse_c_ns_tls
-    cmp eax, MOD_BUILTIN_UUID
-    je .Lse_c_ns_uuid
-    cmp eax, MOD_BUILTIN_BITS
-    je .Lse_c_ns_bits
-    cmp eax, MOD_BUILTIN_BYTES
-    je .Lse_c_ns_bytes
+    SWITCH_MODULE eax
+    CASE eax, MOD_BUILTIN_NET, .Lse_c_ns_net
+    CASE eax, MOD_BUILTIN_FS, .Lse_c_ns_fs
+    CASE eax, MOD_BUILTIN_OS, .Lse_c_ns_os
+    CASE eax, MOD_BUILTIN_MATH, .Lse_c_ns_math
+    CASE eax, MOD_BUILTIN_UEFI, .Lse_c_ns_uefi
+    CASE eax, MOD_BUILTIN_SYNC, .Lse_c_ns_sync
+    CASE eax, MOD_BUILTIN_JSON, .Lse_c_ns_json
+    CASE eax, MOD_BUILTIN_REGEX, .Lse_c_ns_regex
+    CASE eax, MOD_BUILTIN_CRYPTO, .Lse_c_ns_crypto
+    CASE eax, MOD_BUILTIN_ENCODING, .Lse_c_ns_enc
+    CASE eax, MOD_BUILTIN_TIME, .Lse_c_ns_time
+    CASE eax, MOD_BUILTIN_RAND, .Lse_c_ns_rand
+    CASE eax, MOD_BUILTIN_PATH, .Lse_c_ns_path
+    CASE eax, MOD_BUILTIN_GZIP, .Lse_c_ns_gzip
+    CASE eax, MOD_BUILTIN_TLS, .Lse_c_ns_tls
+    CASE eax, MOD_BUILTIN_UUID, .Lse_c_ns_uuid
+    CASE eax, MOD_BUILTIN_BITS, .Lse_c_ns_bits
+    CASE eax, MOD_BUILTIN_BYTES, .Lse_c_ns_bytes
+    SWITCH_END
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -2364,158 +2348,160 @@ sema_cache_loop_len:
     mov ebx, eax                            # builtin id
     mov r13d, dword ptr [r12 + NODE_OFF_EXTRA] # argc
     mov r14, qword ptr [r12 + NODE_OFF_A]   # arg0
-    cmp ebx, BUILTIN_FS_OPEN_READ;  je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_OPEN_WRITE; je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_OPEN_APPEND;je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_READ;       je .Lsbf_stream_io
-    cmp ebx, BUILTIN_FS_WRITE;      je .Lsbf_stream_io
-    cmp ebx, BUILTIN_FS_CLOSE;      je .Lsbf_stream_close
-    cmp ebx, BUILTIN_MATH_SQRT;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_FLOOR;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_CEIL;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ROUND;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_TRUNC;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_SIN;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_COS;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_TAN;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_EXP;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LN;        je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LOG2;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LOG10;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ATAN;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ASIN;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ACOS;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_IS_NAN;    je .Lsbm_unary_bool
-    cmp ebx, BUILTIN_MATH_IS_INF;    je .Lsbm_unary_bool
-    cmp ebx, BUILTIN_MATH_MIN;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_MAX;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_FMOD;      je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_POW;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_ATAN2;     je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_PI;        je .Lsbm_const
-    cmp ebx, BUILTIN_MATH_E;         je .Lsbm_const
-    cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lsbn_wait
-    cmp ebx, BUILTIN_NET_SEND_BYTES; je .Lsbn_send_bytes
-    cmp ebx, BUILTIN_NET_COPY_BYTES; je .Lsbn_copy_bytes
-    cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lsbn_find_hdr
-    cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lsbn_udp_recv_from
-    cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lsbn_udp_send_bytes
-    cmp ebx, BUILTIN_NET_UDP_RECV_BATCH; je .Lsbn_udp_recv_batch
-    cmp ebx, BUILTIN_NET_UDP_SEND_BATCH; je .Lsbn_udp_send_batch
-    cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lsbn_read_u32be
-    cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lsbn_write_u32be
-    cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lsbn_read_u32be
-    cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lsbn_write_u32be
-    cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lsbn_eq_bytes
-    cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
-    cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
-    cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_TCP_CONNECT;je .Lsbn_str_i64
-    cmp ebx, BUILTIN_NET_SEND;       je .Lsbn_i64_str
-    cmp ebx, BUILTIN_NET_RECV;       je .Lsbn_recv
-    cmp ebx, BUILTIN_NET_UDP_RECV;   je .Lsbn_recv
-    cmp ebx, BUILTIN_NET_UDP_SENDTO; je .Lsbn_udp_sendto
-    cmp ebx, BUILTIN_FS_READ_FILE;   je .Lsbf_read_file
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lsbf_write_file
-    cmp ebx, BUILTIN_FS_EXISTS;      je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_REMOVE;      je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_READ_LINE;   je .Lsbf_read_line
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lsbf_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lsbf_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lsbf_write_bytes
-    cmp ebx, BUILTIN_FS_MKDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_RMDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_RENAME;      je .Lsbf_write_file
-    cmp ebx, BUILTIN_FS_LIST_DIR;    je .Lsbf_list_dir
-    cmp ebx, BUILTIN_OS_ARGC;        je .Lsbo_argc
-    cmp ebx, BUILTIN_OS_ARG;         je .Lsbo_arg
-    cmp ebx, BUILTIN_OS_ARG_STR;     je .Lsbo_arg_str
-    cmp ebx, BUILTIN_OS_ENV;         je .Lsbo_env
-    cmp ebx, BUILTIN_OS_NOW_MS;      je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_EXIT;        je .Lsbo_exit
-    cmp ebx, BUILTIN_UEFI_ARCH;      je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_VENDOR;    je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_CMDLINE;   je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_SPEC_MAJ;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_SPEC_MIN;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_FW_REV;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_MEM_BYTES; je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_READ_KEY;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_WAIT_KEY;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_SYSTAB;    je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_IMGH;      je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_CLEAR;     je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_REBOOT;    je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_SHUTDOWN;  je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_SLEEP_MS;  je .Lsbu_void_i64
-    cmp ebx, BUILTIN_UEFI_EN_CURSOR; je .Lsbu_void_bool
-    cmp ebx, BUILTIN_UEFI_SETCOLOR;  je .Lsbu_void_2i64
-    cmp ebx, BUILTIN_UEFI_SETCURSOR; je .Lsbu_void_2i64
-    cmp ebx, BUILTIN_UEFI_FEXISTS;   je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_FSIZE;     je .Lsbu_i64_str
-    cmp ebx, BUILTIN_UEFI_READFILE;  je .Lsbu_optstr_str
-    cmp ebx, BUILTIN_UEFI_BOOTIMG;   je .Lsbu_i64_2str
-    cmp ebx, BUILTIN_UEFI_GOP_W;     je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_H;     je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_STRIDE;je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_FMT;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_SIZE;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_FB;    je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_GOP_RECT;  je .Lsbu_void_5i64
-    cmp ebx, BUILTIN_UEFI_ALLOC_PG;  je .Lsbu_unsafe_i64_1i64
-    cmp ebx, BUILTIN_UEFI_FREE_PG;   je .Lsbu_unsafe_void_2i64
-    cmp ebx, BUILTIN_UEFI_EXIT_BS;   je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_LOC_PROTO; je .Lsbu_unsafe_i64_2i64
-    cmp ebx, BUILTIN_UEFI_TIME_Y;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_MO;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_D;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_H;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_WRITEFILE; je .Lsbu_bool_2str
-    cmp ebx, BUILTIN_UEFI_REMOVEFILE;je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_MKDIR;     je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_LISTDIR;   je .Lsbu_list_dir
-    cmp ebx, BUILTIN_UEFI_READ_BYTES;je .Lsbu_read_bytes
-    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lsbu_write_bytes
-    cmp ebx, BUILTIN_UEFI_CON_COLS;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_CON_ROWS;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MCNT;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MODE;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MW;    je .Lsbu_i64_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MH;    je .Lsbu_i64_i64
-    cmp ebx, BUILTIN_UEFI_GOP_SETM;  je .Lsbu_bool_i64
-    cmp ebx, BUILTIN_UEFI_GETVAR;    je .Lsbu_optstr_str
-    cmp ebx, BUILTIN_UEFI_SETVAR;    je .Lsbu_bool_2str
-    cmp ebx, BUILTIN_UEFI_DELVAR;    je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_SECBOOT;   je .Lsbu_bool_0
-    cmp ebx, BUILTIN_UEFI_CFGTAB;    je .Lsbu_unsafe_i64_2i64
-    cmp ebx, BUILTIN_UEFI_WATCHDOG;  je .Lsbu_bool_i64
-    cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_fork
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
-    cmp ebx, BUILTIN_OS_CWD;         je .Lsbo_cwd
-    cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_OS_EXEC;        je .Lsbo_exec
-    cmp ebx, BUILTIN_OS_EXEC_OUT;    je .Lsbo_exec_out
-    cmp ebx, BUILTIN_OS_STR_MARK;    je .Lsbo_str_scope
-    cmp ebx, BUILTIN_OS_STR_REWIND;  je .Lsbo_str_scope
-    cmp ebx, BUILTIN_OS_STR_ALLOC;   je .Lsbo_str_alloc
-    cmp ebx, BUILTIN_OS_PTR_TO_STR;  je .Lsbo_ptr_to_str
-    cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_PEER_IPV4;    je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lsbn_i64_0
-    cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lsbn_i64_3
-    cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lsbn_i64_3
-    cmp ebx, BUILTIN_NET_EPOLL_DEL;    je .Lsbn_i64_2
-    cmp ebx, BUILTIN_NET_EPOLL_WAIT;   je .Lsbn_epoll_wait
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_FS_OPEN_READ, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_OPEN_WRITE, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_OPEN_APPEND, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_READ, .Lsbf_stream_io
+    CASE ebx, BUILTIN_FS_WRITE, .Lsbf_stream_io
+    CASE ebx, BUILTIN_FS_CLOSE, .Lsbf_stream_close
+    CASE ebx, BUILTIN_MATH_SQRT, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ABS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_FLOOR, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_CEIL, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ROUND, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_TRUNC, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_SIN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_COS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_TAN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_EXP, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LOG2, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LOG10, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ATAN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ASIN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ACOS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_IS_NAN, .Lsbm_unary_bool
+    CASE ebx, BUILTIN_MATH_IS_INF, .Lsbm_unary_bool
+    CASE ebx, BUILTIN_MATH_MIN, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_MAX, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_FMOD, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_POW, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_ATAN2, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_PI, .Lsbm_const
+    CASE ebx, BUILTIN_MATH_E, .Lsbm_const
+    CASE ebx, BUILTIN_NET_TCP_LISTEN, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_TCP_LISTEN_REUSE, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_UDP_BIND, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_RECV_BYTES, .Lsbn_wait
+    CASE ebx, BUILTIN_NET_SEND_BYTES, .Lsbn_send_bytes
+    CASE ebx, BUILTIN_NET_COPY_BYTES, .Lsbn_copy_bytes
+    CASE ebx, BUILTIN_NET_FIND_HDR, .Lsbn_find_hdr
+    CASE ebx, BUILTIN_NET_UDP_RECV_FROM, .Lsbn_udp_recv_from
+    CASE ebx, BUILTIN_NET_UDP_SEND_BYTES, .Lsbn_udp_send_bytes
+    CASE ebx, BUILTIN_NET_UDP_RECV_BATCH, .Lsbn_udp_recv_batch
+    CASE ebx, BUILTIN_NET_UDP_SEND_BATCH, .Lsbn_udp_send_batch
+    CASE ebx, BUILTIN_NET_READ_U32BE, .Lsbn_read_u32be
+    CASE ebx, BUILTIN_NET_WRITE_U32BE, .Lsbn_write_u32be
+    CASE ebx, BUILTIN_NET_READ_U64BE, .Lsbn_read_u32be
+    CASE ebx, BUILTIN_NET_WRITE_U64BE, .Lsbn_write_u32be
+    CASE ebx, BUILTIN_NET_EQ_BYTES, .Lsbn_eq_bytes
+    CASE ebx, BUILTIN_NET_WAIT, .Lsbn_wait
+    CASE ebx, BUILTIN_NET_TCP_ACCEPT, .Lsbn_accept
+    CASE ebx, BUILTIN_NET_CLOSE, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_TCP_CONNECT, .Lsbn_str_i64
+    CASE ebx, BUILTIN_NET_SEND, .Lsbn_i64_str
+    CASE ebx, BUILTIN_NET_RECV, .Lsbn_recv
+    CASE ebx, BUILTIN_NET_UDP_RECV, .Lsbn_recv
+    CASE ebx, BUILTIN_NET_UDP_SENDTO, .Lsbn_udp_sendto
+    CASE ebx, BUILTIN_FS_READ_FILE, .Lsbf_read_file
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lsbf_write_file
+    CASE ebx, BUILTIN_FS_EXISTS, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_REMOVE, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_READ_LINE, .Lsbf_read_line
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lsbf_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lsbf_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lsbf_write_bytes
+    CASE ebx, BUILTIN_FS_MKDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_RMDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_RENAME, .Lsbf_write_file
+    CASE ebx, BUILTIN_FS_LIST_DIR, .Lsbf_list_dir
+    CASE ebx, BUILTIN_OS_ARGC, .Lsbo_argc
+    CASE ebx, BUILTIN_OS_ARG, .Lsbo_arg
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lsbo_arg_str
+    CASE ebx, BUILTIN_OS_ENV, .Lsbo_env
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_EXIT, .Lsbo_exit
+    CASE ebx, BUILTIN_UEFI_ARCH, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_VENDOR, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_CMDLINE, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_SPEC_MAJ, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_SPEC_MIN, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_FW_REV, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_MEM_BYTES, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_READ_KEY, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_WAIT_KEY, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_SYSTAB, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_IMGH, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_CLEAR, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_REBOOT, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_SHUTDOWN, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_SLEEP_MS, .Lsbu_void_i64
+    CASE ebx, BUILTIN_UEFI_EN_CURSOR, .Lsbu_void_bool
+    CASE ebx, BUILTIN_UEFI_SETCOLOR, .Lsbu_void_2i64
+    CASE ebx, BUILTIN_UEFI_SETCURSOR, .Lsbu_void_2i64
+    CASE ebx, BUILTIN_UEFI_FEXISTS, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_FSIZE, .Lsbu_i64_str
+    CASE ebx, BUILTIN_UEFI_READFILE, .Lsbu_optstr_str
+    CASE ebx, BUILTIN_UEFI_BOOTIMG, .Lsbu_i64_2str
+    CASE ebx, BUILTIN_UEFI_GOP_W, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_H, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_STRIDE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_FMT, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_SIZE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_FB, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_GOP_RECT, .Lsbu_void_5i64
+    CASE ebx, BUILTIN_UEFI_ALLOC_PG, .Lsbu_unsafe_i64_1i64
+    CASE ebx, BUILTIN_UEFI_FREE_PG, .Lsbu_unsafe_void_2i64
+    CASE ebx, BUILTIN_UEFI_EXIT_BS, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_LOC_PROTO, .Lsbu_unsafe_i64_2i64
+    CASE ebx, BUILTIN_UEFI_TIME_Y, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_MO, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_D, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_H, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_MI, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_S, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_WRITEFILE, .Lsbu_bool_2str
+    CASE ebx, BUILTIN_UEFI_REMOVEFILE, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_MKDIR, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_LISTDIR, .Lsbu_list_dir
+    CASE ebx, BUILTIN_UEFI_READ_BYTES, .Lsbu_read_bytes
+    CASE ebx, BUILTIN_UEFI_WRITE_BYTES, .Lsbu_write_bytes
+    CASE ebx, BUILTIN_UEFI_CON_COLS, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_CON_ROWS, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MCNT, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MODE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MW, .Lsbu_i64_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MH, .Lsbu_i64_i64
+    CASE ebx, BUILTIN_UEFI_GOP_SETM, .Lsbu_bool_i64
+    CASE ebx, BUILTIN_UEFI_GETVAR, .Lsbu_optstr_str
+    CASE ebx, BUILTIN_UEFI_SETVAR, .Lsbu_bool_2str
+    CASE ebx, BUILTIN_UEFI_DELVAR, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_SECBOOT, .Lsbu_bool_0
+    CASE ebx, BUILTIN_UEFI_CFGTAB, .Lsbu_unsafe_i64_2i64
+    CASE ebx, BUILTIN_UEFI_WATCHDOG, .Lsbu_bool_i64
+    CASE ebx, BUILTIN_OS_PID, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_FORK, .Lsbo_fork
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lsbo_exit
+    CASE ebx, BUILTIN_OS_CWD, .Lsbo_cwd
+    CASE ebx, BUILTIN_OS_CHDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_OS_EXEC, .Lsbo_exec
+    CASE ebx, BUILTIN_OS_EXEC_OUT, .Lsbo_exec_out
+    CASE ebx, BUILTIN_OS_STR_MARK, .Lsbo_str_scope
+    CASE ebx, BUILTIN_OS_STR_REWIND, .Lsbo_str_scope
+    CASE ebx, BUILTIN_OS_STR_ALLOC, .Lsbo_str_alloc
+    CASE ebx, BUILTIN_OS_PTR_TO_STR, .Lsbo_ptr_to_str
+    CASE ebx, BUILTIN_NET_SET_NONBLOCK, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_PEER_IPV4, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_EPOLL_CREATE, .Lsbn_i64_0
+    CASE ebx, BUILTIN_NET_EPOLL_ADD, .Lsbn_i64_3
+    CASE ebx, BUILTIN_NET_EPOLL_MOD, .Lsbn_i64_3
+    CASE ebx, BUILTIN_NET_EPOLL_DEL, .Lsbn_i64_2
+    CASE ebx, BUILTIN_NET_EPOLL_WAIT, .Lsbn_epoll_wait
+    SWITCH_END
     # Only handle operations dereference the first argument. Constructors
     # take ordinary integers and join takes a worker ID.
     cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD
@@ -2543,73 +2529,75 @@ sema_cache_loop_len:
     call diag_report_tok
     add rsp, 8
 .Lsync_dispatch:
-    cmp ebx, BUILTIN_SYNC_JOIN;        je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_NEW;  je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD; je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_STORE;je .Lsbs_void_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_ADD;  je .Lsbs_i64_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_CAS;  je .Lsbs_bool_3
-    cmp ebx, BUILTIN_SYNC_ATOMIC_FREE; je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_NEW;   je .Lsbs_i64_0
-    cmp ebx, BUILTIN_SYNC_MUTEX_LOCK;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_UNLOCK;je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_FREE;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_CHAN_NEW;    je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_CHAN_SEND;   je .Lsbs_bool_2
-    cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lsbs_chan_recv
-    cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lsbs_void_1
-    cmp ebx, BUILTIN_JSON_VALIDATE;    je .Lsbj_bool_1str
-    cmp ebx, BUILTIN_JSON_HAS;         je .Lsbj_bool_2str
-    cmp ebx, BUILTIN_JSON_GET_STR;     je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_GET_INT;     je .Lsbj_opti64_2str
-    cmp ebx, BUILTIN_JSON_GET_FLOAT;   je .Lsbj_optf64_2str
-    cmp ebx, BUILTIN_JSON_GET_BOOL;    je .Lsbj_optbool_2str
-    cmp ebx, BUILTIN_JSON_GET_RAW;     je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_GET_PATH;    je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_ARRAY_LEN;   je .Lsbj_i64_1str
-    cmp ebx, BUILTIN_JSON_ARRAY_GET;   je .Lsbj_optstr_str_i64
-    cmp ebx, BUILTIN_JSON_STRINGIFY_STR; je .Lsbj_str_1str
-    cmp ebx, BUILTIN_JSON_MINIFY;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_JSON_COUNT_MATCHES; je .Lsbj_i64_3str
-    cmp ebx, BUILTIN_REGEX_TEST;       je .Lsbj_bool_2str
-    cmp ebx, BUILTIN_REGEX_FIND;       je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_REGEX_FIND_INDEX; je .Lsbj_opti64_2str
-    cmp ebx, BUILTIN_REGEX_COUNT;      je .Lsbj_i64_2str
-    cmp ebx, BUILTIN_REGEX_FIND_ALL;   je .Lsbj_vecstr_2str
-    cmp ebx, BUILTIN_REGEX_REPLACE;    je .Lsbj_str_3str
-    cmp ebx, BUILTIN_REGEX_REPLACE_ALL;je .Lsbj_str_3str
-    cmp ebx, BUILTIN_REGEX_SPLIT;      je .Lsbj_vecstr_2str
-    cmp ebx, BUILTIN_NET_SHUTDOWN;     je .Lsbn_i64_2
-    cmp ebx, BUILTIN_OS_CPU_COUNT;     je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_PLATFORM;      je .Lsbx_str_0
-    cmp ebx, BUILTIN_OS_ARCH;          je .Lsbx_str_0
-    cmp ebx, BUILTIN_OS_KILL;          je .Lsbn_i64_2
-    cmp ebx, BUILTIN_OS_TEMP_DIR;      je .Lsbx_str_0
-    cmp ebx, BUILTIN_CRYPTO_SHA256;    je .Lsbj_str_1str
-    cmp ebx, BUILTIN_CRYPTO_SHA256_B;  je .Lsbx_str_u8buf_i64
-    cmp ebx, BUILTIN_CRYPTO_MD5;       je .Lsbj_str_1str
-    cmp ebx, BUILTIN_CRYPTO_MD5_B;     je .Lsbx_str_u8buf_i64
-    cmp ebx, BUILTIN_CRYPTO_HMAC256;   je .Lsbx_str_2str
-    cmp ebx, BUILTIN_CRYPTO_RAND_B;    je .Lsbx_i64_mu8buf_i64
-    cmp ebx, BUILTIN_ENC_B64_ENC;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_ENC_B64_DEC;      je .Lsbx_optstr_1str
-    cmp ebx, BUILTIN_ENC_HEX_ENC;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_ENC_HEX_DEC;      je .Lsbx_optstr_1str
-    cmp ebx, BUILTIN_TIME_NOW_NS;      je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_UNIX_MS;     je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_UNIX_SEC;    je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_SLEEP_US;    je .Lsbo_exit
-    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbx_void_1i64
-    cmp ebx, BUILTIN_RAND_U64;         je .Lsbx_u64_0
-    cmp ebx, BUILTIN_RAND_I64;         je .Lsbx_i64_0
-    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbx_i64_2
-    cmp ebx, BUILTIN_RAND_F64;         je .Lsbm_const
-    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0_hosted
-    cmp ebx, BUILTIN_PATH_JOIN;        je .Lsbx_str_2str
-    cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_SYNC_JOIN, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_NEW, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_LOAD, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_STORE, .Lsbs_void_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_ADD, .Lsbs_i64_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_CAS, .Lsbs_bool_3
+    CASE ebx, BUILTIN_SYNC_ATOMIC_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_NEW, .Lsbs_i64_0
+    CASE ebx, BUILTIN_SYNC_MUTEX_LOCK, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_UNLOCK, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_CHAN_NEW, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_CHAN_SEND, .Lsbs_bool_2
+    CASE ebx, BUILTIN_SYNC_CHAN_RECV, .Lsbs_chan_recv
+    CASE ebx, BUILTIN_SYNC_CHAN_CLOSE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_CHAN_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_JSON_VALIDATE, .Lsbj_bool_1str
+    CASE ebx, BUILTIN_JSON_HAS, .Lsbj_bool_2str
+    CASE ebx, BUILTIN_JSON_GET_STR, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_GET_INT, .Lsbj_opti64_2str
+    CASE ebx, BUILTIN_JSON_GET_FLOAT, .Lsbj_optf64_2str
+    CASE ebx, BUILTIN_JSON_GET_BOOL, .Lsbj_optbool_2str
+    CASE ebx, BUILTIN_JSON_GET_RAW, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_GET_PATH, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_ARRAY_LEN, .Lsbj_i64_1str
+    CASE ebx, BUILTIN_JSON_ARRAY_GET, .Lsbj_optstr_str_i64
+    CASE ebx, BUILTIN_JSON_STRINGIFY_STR, .Lsbj_str_1str
+    CASE ebx, BUILTIN_JSON_MINIFY, .Lsbj_str_1str
+    CASE ebx, BUILTIN_JSON_COUNT_MATCHES, .Lsbj_i64_3str
+    CASE ebx, BUILTIN_REGEX_TEST, .Lsbj_bool_2str
+    CASE ebx, BUILTIN_REGEX_FIND, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_REGEX_FIND_INDEX, .Lsbj_opti64_2str
+    CASE ebx, BUILTIN_REGEX_COUNT, .Lsbj_i64_2str
+    CASE ebx, BUILTIN_REGEX_FIND_ALL, .Lsbj_vecstr_2str
+    CASE ebx, BUILTIN_REGEX_REPLACE, .Lsbj_str_3str
+    CASE ebx, BUILTIN_REGEX_REPLACE_ALL, .Lsbj_str_3str
+    CASE ebx, BUILTIN_REGEX_SPLIT, .Lsbj_vecstr_2str
+    CASE ebx, BUILTIN_NET_SHUTDOWN, .Lsbn_i64_2
+    CASE ebx, BUILTIN_OS_CPU_COUNT, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_PLATFORM, .Lsbx_str_0
+    CASE ebx, BUILTIN_OS_ARCH, .Lsbx_str_0
+    CASE ebx, BUILTIN_OS_KILL, .Lsbn_i64_2
+    CASE ebx, BUILTIN_OS_TEMP_DIR, .Lsbx_str_0
+    CASE ebx, BUILTIN_CRYPTO_SHA256, .Lsbj_str_1str
+    CASE ebx, BUILTIN_CRYPTO_SHA256_B, .Lsbx_str_u8buf_i64
+    CASE ebx, BUILTIN_CRYPTO_MD5, .Lsbj_str_1str
+    CASE ebx, BUILTIN_CRYPTO_MD5_B, .Lsbx_str_u8buf_i64
+    CASE ebx, BUILTIN_CRYPTO_HMAC256, .Lsbx_str_2str
+    CASE ebx, BUILTIN_CRYPTO_RAND_B, .Lsbx_i64_mu8buf_i64
+    CASE ebx, BUILTIN_ENC_B64_ENC, .Lsbj_str_1str
+    CASE ebx, BUILTIN_ENC_B64_DEC, .Lsbx_optstr_1str
+    CASE ebx, BUILTIN_ENC_HEX_ENC, .Lsbj_str_1str
+    CASE ebx, BUILTIN_ENC_HEX_DEC, .Lsbx_optstr_1str
+    CASE ebx, BUILTIN_TIME_NOW_NS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_UNIX_MS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_UNIX_SEC, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_SLEEP_US, .Lsbo_exit
+    CASE ebx, BUILTIN_RAND_SEED, .Lsbx_void_1i64
+    CASE ebx, BUILTIN_RAND_U64, .Lsbx_u64_0
+    CASE ebx, BUILTIN_RAND_I64, .Lsbx_i64_0
+    CASE ebx, BUILTIN_RAND_RANGE, .Lsbx_i64_2
+    CASE ebx, BUILTIN_RAND_F64, .Lsbm_const
+    CASE ebx, BUILTIN_RAND_SECURE_U64, .Lsbx_u64_0_hosted
+    CASE ebx, BUILTIN_PATH_JOIN, .Lsbx_str_2str
+    CASE ebx, BUILTIN_PATH_BASENAME, .Lsbj_str_1str
+    CASE ebx, BUILTIN_PATH_DIRNAME, .Lsbj_str_1str
+    CASE ebx, BUILTIN_PATH_EXT, .Lsbj_str_1str
+    SWITCH_END
     cmp ebx, BUILTIN_BITS_POPCOUNT;    jb .Lse_bi_chk_prod
     cmp ebx, BUILTIN_BITS_IS_POW2;     jbe .Lsbx_bits_ext
 .Lse_bi_chk_prod:

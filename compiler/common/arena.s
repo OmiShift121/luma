@@ -822,6 +822,43 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
     ret
 
+.if HOST_ARM64 == 0
+# switch_REG(rcx=table, the caller's rcx on the stack), see SWITCH_SMALL in defs.inc: change the
+# return address if a case fits.
+.macro SWITCH_ROUTINE name, source, base
+.global \name
+\name:
+    push rax
+    push rdx
+    mov edx, \source
+    sub edx, \base
+    jmp switch_find
+.endm
+SWITCH_ROUTINE switch_eax, eax, 0
+SWITCH_ROUTINE switch_ebx, ebx, 0
+SWITCH_ROUTINE switch_builtin_ebx, ebx, (BUILTIN_PRINT & ~0xFFF)
+SWITCH_ROUTINE switch_builtin_ecx, "dword ptr [rsp + 24]", (BUILTIN_PRINT & ~0xFFF)
+SWITCH_ROUTINE switch_builtin_edx, edx, (BUILTIN_PRINT & ~0xFFF)
+SWITCH_ROUTINE switch_module_eax, eax, (MOD_BUILTIN_NET & ~0xFFF)
+switch_find:
+    cmp edx, 0xFFF
+    ja 2f
+    shl edx, 20
+1:  mov eax, dword ptr [rcx]
+    add rcx, 4
+    test eax, eax
+    jz 2f
+    sub eax, edx
+    cmp eax, 0x100000
+    jae 1b
+    sub rax, 0x80000
+    add qword ptr [rsp + 16], rax
+2:  pop rdx
+    pop rax
+    mov rcx, qword ptr [rsp + 8]
+    ret 8
+.endif
+
 # emit_words(rdi=32-bit words, 0 at the end): append them to the code. See WORDS in defs.inc.
 .global emit_words
 emit_words:

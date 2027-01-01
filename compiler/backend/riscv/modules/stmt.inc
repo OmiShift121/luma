@@ -23,22 +23,24 @@ rv_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lrvs_let
-    cmp eax, NODE_ASSIGN;       je .Lrvs_assign
-    cmp eax, NODE_INDEX_ASSIGN; je .Lrvs_idx_assign
-    cmp eax, NODE_FIELD_ASSIGN; je .Lrvs_field_assign
-    cmp eax, NODE_IF;           je .Lrvs_if
-    cmp eax, NODE_WHILE;        je .Lrvs_while
-    cmp eax, NODE_FOR;          je .Lrvs_for
-    cmp eax, NODE_FOR_RANGE;    je .Lrvs_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lrvs_for_each
-    cmp eax, NODE_SWITCH;       je .Lrvs_switch
-    cmp eax, NODE_TRY;          je .Lrvs_try
-    cmp eax, NODE_BREAK;        je .Lrvs_break
-    cmp eax, NODE_CONTINUE;     je .Lrvs_continue
-    cmp eax, NODE_RETURN;       je .Lrvs_return
-    cmp eax, NODE_EXPR_STMT;    je .Lrvs_expr
-    cmp eax, NODE_BLOCK;        je .Lrvs_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lrvs_let
+    CASE eax, NODE_ASSIGN, .Lrvs_assign
+    CASE eax, NODE_INDEX_ASSIGN, .Lrvs_idx_assign
+    CASE eax, NODE_FIELD_ASSIGN, .Lrvs_field_assign
+    CASE eax, NODE_IF, .Lrvs_if
+    CASE eax, NODE_WHILE, .Lrvs_while
+    CASE eax, NODE_FOR, .Lrvs_for
+    CASE eax, NODE_FOR_RANGE, .Lrvs_for_range
+    CASE eax, NODE_FOR_EACH, .Lrvs_for_each
+    CASE eax, NODE_SWITCH, .Lrvs_switch
+    CASE eax, NODE_TRY, .Lrvs_try
+    CASE eax, NODE_BREAK, .Lrvs_break
+    CASE eax, NODE_CONTINUE, .Lrvs_continue
+    CASE eax, NODE_RETURN, .Lrvs_return
+    CASE eax, NODE_EXPR_STMT, .Lrvs_expr
+    CASE eax, NODE_BLOCK, .Lrvs_block
+    SWITCH_END
     jmp .Lrvs_ret
 
 .Lrvs_let:
