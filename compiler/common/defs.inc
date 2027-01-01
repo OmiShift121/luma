@@ -270,6 +270,7 @@
 .equ TOK_OFF_LEN,           12
 .equ TOK_OFF_PTR,           16
 .equ TOK_OFF_IVAL,          24
+.equ TOK_OFF_BINDING,       TOK_OFF_IVAL   # TOK_IDENT only in LSP mode: declaration token + 1, 0 unknown, -1 ambiguous
 .equ TOK_SIZE,              32
 .equ TOK_SHIFT,             5
 

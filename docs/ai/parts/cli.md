@@ -161,6 +161,20 @@ After a dot, the server uses the receiver's type to suggest fields and methods.
 Completion hides mutating methods on read-only collections. An incomplete
 expression may have no suggestions if the type cannot be determined.
 
+After 0.11.0, Find All References (`textDocument/references`) searches the
+requested file and its transitive imports. It uses compiler bindings for
+local variables, parameters and named functions. An imported function's
+references include the import name, any alias and qualified calls. Set
+`context.includeDeclaration` to include the original declaration. Locations
+use the same UTF-16 ranges and open-buffer URIs as Go to Definition.
+
+The search does not scan other files that import the requested file.
+The server returns `null` for files with analysis errors, unresolved or
+ambiguous names, compiler-generated declarations, unsupported symbols
+such as fields, types and builtins, or a result larger than the response
+buffer. A resolved name with no matching uses returns an empty list when
+declarations are excluded.
+
 `luma new` requires a new directory under an existing parent. For a nested
 path such as `apps/demo`, the project name is `demo`. If creation stops
 partway through, inspect the reported path before retrying.

@@ -337,6 +337,7 @@ sema_expr:
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
     mov r14, rax                            # FnSym ptr
+    SEM_LSP_USE r12, r14, FN_OFF_DEF_TOK
     test dword ptr [r14 + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE | FLAG_FN_SLICE_PARAMS | 0xFF000000
     jnz .Lse_id_undef
     cmp dword ptr [r14 + FN_OFF_NPARAMS], 4
@@ -398,6 +399,7 @@ sema_expr:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    SEM_LSP_USE r12, rbx, VAR_OFF_DEF_TOK
     mov ecx, dword ptr [rbx + VAR_OFF_ID]
     mov dword ptr [r12 + NODE_OFF_SYM], ecx # store unique per-function var_id
     mov ecx, dword ptr [rbx + VAR_OFF_STACKOFF]

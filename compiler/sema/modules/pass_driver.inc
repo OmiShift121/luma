@@ -125,6 +125,7 @@ sema_run:
     mov qword ptr [r15 + FN_OFF_NAME_PTR], rdi
     mov dword ptr [r15 + FN_OFF_NAME_LEN], esi
     mov dword ptr [r15 + FN_OFF_DEF_TOK], r14d
+    SEM_LSP_DECLARE r14d
     mov dword ptr [r15 + FN_OFF_NODE], r12d
     mov word ptr [r15 + FN_OFF_NVARS], 0   # externs skip body analysis
     mov eax, dword ptr [r13 + NODE_OFF_C]

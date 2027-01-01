@@ -597,6 +597,7 @@ sema_find_struct_method:
     shl rbx, FN_SHIFT
     add rbx, qword ptr [rip + g_fns]
     inc dword ptr [rbx + FN_OFF_CALLED]
+    SEM_LSP_USE r12, rbx, FN_OFF_DEF_TOK
 
     # Safety check: calling `unsafe fn` outside `unsafe { ... }`
     test dword ptr [rbx + FN_OFF_FLAGS], FLAG_UNSAFE
@@ -2429,6 +2430,11 @@ sema_cap_try_var:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    cmp qword ptr [rip + g_lsp_mode], 0; je .Lctv_bound
+    mov edi, r12d
+    mov esi, dword ptr [rbx + VAR_OFF_DEF_TOK]
+    call sema_lsp_bind
+.Lctv_bound:
     mov r13d, dword ptr [rbx + VAR_OFF_ID]
     mov r14d, dword ptr [rbx + VAR_OFF_TYPE]
     # Deduplicate by outer var_id

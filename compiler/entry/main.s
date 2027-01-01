@@ -2118,6 +2118,7 @@ SEC_RODATA
     .ascii "    - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)\n"
     .ascii "    - Type signature & doc hover (textDocument/hover)\n"
     .ascii "    - Go-to-definition across files (textDocument/definition)\n"
+    .ascii "    - Find references in a file and its imports (textDocument/references)\n"
     .ascii "    - Document outline symbols (textDocument/documentSymbol)\n"
     .ascii "    - Code completion including '.' members (textDocument/completion)\n"
     .asciz "    - In-memory formatting via luma fmt (textDocument/formatting)\n"

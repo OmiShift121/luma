@@ -40,10 +40,12 @@ def recv_msg(proc: subprocess.Popen) -> dict:
 
 
 def check_documents(proc, root):
-    def request(method, uri, position=None, *, line=0):
+    def request(method, uri, position=None, *, line=0, include=True):
         params = {"textDocument": {"uri": uri}}
         if position is not None:
             params["position"] = {"line": line, "character": position}
+        if method == "references":
+            params["context"] = {"includeDeclaration": include}
         if method == "formatting":
             params["options"] = {"tabSize": 4, "insertSpaces": True}
         send_msg(proc, {"jsonrpc": "2.0", "id": 20, "method": "textDocument/" + method,
@@ -72,6 +74,10 @@ def check_documents(proc, root):
     def units(text):
         return len(text.encode("utf-16-le")) // 2
 
+    def location(uri, line, start, length):
+        return {"uri": uri, "range": {"start": {"line": line, "character": start},
+                                      "end": {"line": line, "character": start + length}}}
+
     a = (root / "alpha.lm").as_uri()
     b = (root / "bravo.lm").as_uri()
     unknown = (root / "unknown.lm").as_uri()
@@ -84,6 +90,7 @@ def check_documents(proc, root):
     assert "alpha" in request("hover", a, 10)["contents"]["value"]
     assert request("formatting", unknown) == []
     assert request("hover", unknown, 10) is None
+    assert request("references", unknown, 10) is None
     assert request("documentSymbol", unknown) == []
     assert request("completion", unknown, 0) == []
     assert not update("didSave", b, bravo.replace("bravo", "saved"))
@@ -115,6 +122,51 @@ def check_documents(proc, root):
     assert "println" in request("hover", a, 5, line=1)["contents"]["value"]
     assert not update("didClose", a)
 
+    # Token identity survives slot reuse, assignments and nested shadowing.
+    text = """function power(x: i64): i64 {
+    let y = x;
+    if (true) { const x = y; println(x); }
+    y = y + x;
+    return x + y;
+}
+function main() { let x = 13; println(power(x)); }
+"""
+    assert not update("didOpen", a, text)
+    param = [location(a, line, col, 1) for line, col in [(0, 15), (1, 12), (3, 12), (4, 11)]]
+    assert request("references", a, 15) == param
+    assert request("references", a, 12, line=3, include=False) == param[1:]
+    assert request("definition", a, 12, line=3) == param[0]
+    assert request("references", a, 37, line=2) == [location(a, 2, 22, 1), location(a, 2, 37, 1)]
+    assert request("references", a, 4, line=3) == [
+        location(a, line, col, 1) for line, col in [(1, 8), (2, 26), (3, 4), (3, 8), (4, 15)]
+    ]
+    assert request("references", a, 39, line=6) == [location(a, 0, 9, 5), location(a, 6, 38, 5)]
+    assert request("references", a, 10, line=6, include=False) == []
+    assert request("references", a, 26, line=6) is None  # integer literal
+    assert request("references", a, 31, line=6) is None  # builtin
+    field = """struct Box { x: i64 }
+function main() { const x = 3; const box = Box { x: x }; println(box.x + x); }
+"""
+    assert not update("didChange", a, field)
+    assert request("references", a, 69, line=1) is None
+    assert request("references", a, 24, line=1) == [location(a, 1, col, 1) for col in (24, 52, 73)]
+    closure = "function add(n: i64): (i64) => i64 { return (x) => x + n; }"
+    assert not update("didChange", a, closure)
+    assert request("references", a, closure.index("n:")) == [
+        location(a, 0, closure.index("n:"), 1), location(a, 0, closure.index("n;"), 1)
+    ]
+    assert update("didChange", a, "println(missing);")
+    assert request("references", a, 9) is None
+    assert not update("didClose", a)
+
+    # A location repeats the entire URI. Oversized lists must leave the
+    # JSON-RPC stream usable for the next request.
+    large = "file:///" + "a" * 1700 + ".lm"
+    assert not update("didOpen", large, "const x = 3;\n" + "println(x);\n" * 700)
+    assert request("references", large, 6) is None
+    assert request("definition", large, 8, line=2) == location(large, 0, 6, 1)
+    assert not update("didClose", large)
+
     # The helper does not exist on disk yet. Its first save and its unsaved
     # edits place the definition on different lines. Closing it restores disk.
     folder = root / "library #ภาษา %"
@@ -132,6 +184,9 @@ def check_documents(proc, root):
         definition = request("definition", caller, 9, line=1)
         assert definition["uri"] == h, definition
         assert definition["range"]["start"]["line"] == len(padding), definition
+        assert request("references", caller, 9, line=1) == [
+            location(caller, 0, 9, 6), location(caller, 1, 8, 6), definition
+        ]
         assert request("documentSymbol", definition["uri"])[0]["name"] == "shared"
     os.link(helper, folder / "alias.lm")
     assert not update("didChange", caller, imports.replace("lib+", "alias"))
@@ -146,6 +201,26 @@ def check_documents(proc, root):
     definition = request("definition", caller, 9, line=1)
     assert definition["uri"] == helper.as_uri(), definition
     assert definition["range"]["start"]["line"] == 0, definition
+    # Aliases and namespace calls refer to the target declaration, even
+    # when another import exports the same spelling. Ignore strings and comments.
+    (folder / "other.lm").write_text(body)
+    aliases = """import { shared as run } from "./lib+";
+import * as lib from "./lib+";
+import * as other from "./other";
+println(run());
+println(lib.shared());
+println(other.shared());
+println("run"); // shared
+"""
+    assert not update("didChange", caller, aliases)
+    uses = [location(caller, line, col, length) for line, col, length in
+            [(0, 9, 6), (0, 19, 3), (3, 8, 3), (4, 12, 6)]]
+    assert request("references", caller, 20) == uses + [definition]
+    assert request("references", caller, 9, line=3, include=False) == uses
+    assert request("references", caller, 13, line=4) == uses + [definition]
+    assert request("definition", caller, 9, line=3) == definition
+    assert request("references", caller, 14, line=5, include=False) == [location(caller, 5, 14, 6)]
+    assert request("references", caller, 10, line=6) is None
     assert not update("didClose", caller)
 
     # Both JSON spellings must represent the same UTF-8 text. The emoji takes
@@ -163,6 +238,7 @@ def check_documents(proc, root):
         start = units(prefix + "function ")
         assert loc["range"] == {"start": {"line": 0, "character": start},
                                 "end": {"line": 0, "character": start + 7}}, loc
+        assert request("references", a, cursor) == [loc, location(a, 0, cursor - 1, 7)]
         edit = request("formatting", a)[0]
         assert prefix.strip() in edit["newText"], edit
         assert edit["range"]["end"] == {"line": 0, "character": units(text)}, edit
@@ -222,6 +298,7 @@ def main() -> None:
             assert caps["positionEncoding"] == "utf-16"
             assert caps["hoverProvider"] is True
             assert caps["definitionProvider"] is True
+            assert caps["referencesProvider"] is True
             assert caps["documentFormattingProvider"] is True
             assert caps["documentSymbolProvider"] is True
             assert "." in caps["completionProvider"]["triggerCharacters"]
