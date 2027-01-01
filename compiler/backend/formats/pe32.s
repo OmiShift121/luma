@@ -112,8 +112,8 @@ pe32_win32_emit:
     mov dword ptr [r12 + 0x74], PE32_IMAGE_BASE # ImageBase = 0x00400000
     mov dword ptr [r12 + 0x78], PE32_SECT_ALIGN # SectionAlignment = 0x1000
     mov dword ptr [r12 + 0x7C], PE32_FILE_ALIGN # FileAlignment = 0x200
-    mov ax, 5
-    mov cx, 1
+    mov ax, 6
+    xor ecx, ecx
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM32
     jne 4f
     mov ax, 6                                   # Windows RT / 10 ARMNT = 6.2
@@ -265,7 +265,7 @@ SEC_RODATA
 .Lp32_fn_8:     .asciz "DeleteFileA"
 .Lp32_fn_9:     .asciz "GetCommandLineA"
 .Lp32_fn_10:    .asciz "GetEnvironmentVariableA"
-.Lp32_fn_11:    .asciz "GetTickCount"
+.Lp32_fn_11:    .asciz "GetTickCount64"
 .Lp32_fn_12:    .asciz "GetLastError"
 .Lp32_fn_13:    .asciz "VirtualAlloc"
 .Lp32_fn_14:    .asciz "VirtualFree"
