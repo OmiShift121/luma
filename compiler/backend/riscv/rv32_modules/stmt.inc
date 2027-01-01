@@ -342,6 +342,7 @@ r32_emit_stmt:
     jmp .Lr32s_ret
 
 .Lr32s_too_many_jumps:
+    call backend_too_many_jumps
 .Lr32s_unsupported:
     mov rdi, r12; call backend_unsupported_expr
     jmp .Lr32s_ret

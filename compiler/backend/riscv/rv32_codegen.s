@@ -4,7 +4,7 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ R32_MAX_JUMPS,  16384
+.equ R32_MAX_JUMPS,  JUMPS_MAX
 .equ R32_MAX_TRAPS,  65536
 .equ R32_HELPER_DIVMOD64, HELPER_PAR_FOR
 .equ R32_HELPER_MUL64,    HELPER_PAR_BINREC

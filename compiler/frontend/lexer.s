@@ -25,6 +25,8 @@ emit_tok:
     mov rax, qword ptr [rip + g_tok_count]
     mov r10, rax
     inc r10
+    cmp r10, TOK_MAX - 1024                 # the later passes add names of their own
+    ja 1f
     mov qword ptr [rip + g_tok_count], r10
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -35,6 +37,7 @@ emit_tok:
     mov qword ptr [rax + TOK_OFF_PTR], rcx
     mov qword ptr [rax + TOK_OFF_IVAL], r9
     ret
+1:  jmp fatal_too_large
 
 # lex_keyword(rdi=ptr, rsi=len) -> eax (O(1) length-dispatched packed-int lookup, 0 calls)
 lex_keyword:

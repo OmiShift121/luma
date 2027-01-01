@@ -230,6 +230,8 @@ parse_assign_or_update:
 
 # parse_stmt() -> rax (node idx or -1)
 parse_stmt:
+    cmp rsp, qword ptr [rip + g_parse_floor]
+    jb .Lp_too_deep
     push rbp
     mov rbp, rsp
     push rbx

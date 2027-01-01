@@ -10,6 +10,8 @@ sema_run:
     mov qword ptr [rip + s_closure_hint], 0
     mov qword ptr [rip + s_hint_sp], 0
     mov qword ptr [rip + s_lam_depth], 0
+    mov qword ptr [rip + s_var_saved], 0
+    mov qword ptr [rip + s_vmeta_saved], 0
     mov qword ptr [rip + s_comb_cnt], 0
     push rdi
     mov rsi, qword ptr [rip + s_fn_thunks_dirty]
@@ -60,8 +62,8 @@ sema_run:
     call mod_of_tok
     mov rdx, rax
     mov rbx, qword ptr [rip + s_gfn_count]
-    cmp rbx, 1024
-    jae .Ls1_next
+    cmp rbx, GFN_MAX
+    jae .Lsema_full
     inc qword ptr [rip + s_gfn_count]
     shl rbx, 5                              # 32B per GFn entry
     lea rcx, [rip + s_gfns]
@@ -115,6 +117,8 @@ sema_run:
 
 .Ls1_reg_fn:
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     mov rcx, rbx
     inc rcx
     mov qword ptr [rip + g_fn_count], rcx

@@ -278,7 +278,10 @@ parse_enum:
 
     mov rbx, qword ptr [rip + g_enum_count]
     cmp rbx, ENUM_MAX
-    jae .Lpe_err
+    jb 88f
+    lea rdx, [rip + .Lerr_enums_full]
+    jmp .Lp_fatal
+88:
     mov qword ptr [rsp + 0], rbx
     mov qword ptr [rsp + 8], 0
     mov qword ptr [rsp + 16], 0
@@ -330,10 +333,16 @@ parse_enum:
     cmp eax, -1
     jne .Lpe_dup_var
     cmp qword ptr [rsp + 8], EVAR_MAX
-    jae .Lpe_err
+    jb 88f
+    lea rdx, [rip + .Lerr_evars_full]
+    jmp .Lp_fatal
+88:
     mov rax, qword ptr [rip + g_evar_count]
     cmp rax, EVAR_MAX
-    jae .Lpe_err
+    jb 88f
+    lea rdx, [rip + .Lerr_evars_full]
+    jmp .Lp_fatal
+88:
 
     # Populate EVAR entry
     mov rbx, rax
@@ -543,7 +552,7 @@ parse_struct:
 
     mov rbx, qword ptr [rip + g_struct_count]
     cmp rbx, STRUCT_MAX
-    jae .Lpst_err
+    jae .Lp_structs_full
     mov qword ptr [rsp + 0], rbx
 
     mov r15, rbx
@@ -692,10 +701,16 @@ parse_struct:
     jne .Lpst_dup_field
 
     cmp qword ptr [rsp + 32], SFIELD_MAX
-    jae .Lpst_err
+    jb 88f
+    lea rdx, [rip + .Lerr_sfields_full]
+    jmp .Lp_fatal
+88:
     mov rax, qword ptr [rip + g_sfield_count]
     cmp rax, SFIELD_MAX
-    jae .Lpst_err
+    jb 88f
+    lea rdx, [rip + .Lerr_sfields_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_sfield_count]
     shl rax, SFIELD_SHIFT
     lea rdx, [rip + g_sfields]
@@ -852,10 +867,13 @@ parse_struct:
     je .Lpst_err
     mov ebx, eax                            # ntparams
     mov rax, qword ptr [rip + g_gstruct_count]
-    cmp rax, 16
-    jae .Lpst_g_err
+    cmp rax, GSTRUCT_MAX
+    jb 88f
+    lea rdx, [rip + .Lerr_gstructs_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_gstruct_count]
-    shl rax, 8
+    shl rax, GSTRUCT_SHIFT
     lea r15, [rip + g_gstructs]
     add r15, rax                            # r15 = GStruct entry
     mov qword ptr [r15 + 0], r13            # name_ptr
@@ -877,17 +895,20 @@ parse_struct:
     call peek_kind
     cmp eax, TOK_RBRACE; je .Lpst_g_close
     cmp eax, TOK_EOF; je .Lpst_g_close
-    cmp ebx, 16; jae .Lpst_g_err
+    cmp ebx, GSTRUCT_FIELDS; jb 88f
+    lea rdx, [rip + .Lerr_gfields_full]
+    jmp .Lp_fatal
+88:
     mov edi, TOK_IDENT
     lea rsi, [rip + .Lerr_exp_ident]
     call expect
     cmp eax, -1; je .Lpst_g_err
-    mov dword ptr [r15 + 32 + rbx * 4], eax # field_tok
+    mov dword ptr [r15 + GSTRUCT_OFF_TOKS + rbx * 4], eax # field_tok
     mov edi, TOK_COLON
     lea rsi, [rip + .Lerr_exp_colon]
     call expect
     call parse_type_name
-    mov dword ptr [r15 + 96 + rbx * 4], eax # raw field ty
+    mov dword ptr [r15 + GSTRUCT_OFF_TYS + rbx * 4], eax # raw field ty
     inc ebx
     mov dword ptr [r15 + 20], ebx
     call peek_kind
@@ -1002,7 +1023,10 @@ parse_trait:
     cmp eax, -1; je .Lptr_err
 
     mov rbx, qword ptr [rip + g_trait_count]
-    cmp rbx, 64; jae .Lptr_err
+    cmp rbx, TRAIT_MAX; jb 88f
+    lea rdx, [rip + .Lerr_traits_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_trait_count]
     mov r13, rbx; shl r13, 5
     lea rax, [rip + g_traits]; add r13, rax
@@ -1086,7 +1110,10 @@ parse_trait:
     jmp 4b
 3:  pop rax                                 # ret_ty
     mov rcx, qword ptr [rip + g_trait_meth_cnt]
-    cmp rcx, 256; jae .Lptr_loop
+    cmp rcx, TRAIT_METH_MAX; jb 88f
+    lea rdx, [rip + .Lerr_tmeths_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_trait_meth_cnt]
     imul rdx, rcx, 24
     lea r8, [rip + g_trait_meths]; add rdx, r8
@@ -1549,7 +1576,10 @@ parse_fn:
     test r12d, FLAG_GENERIC
     jz .Lpfn_ret
     mov r8, qword ptr [rip + g_gfn_bound_cnt]
-    cmp r8, 128; jae .Lpfn_ret
+    cmp r8, GFN_BOUND_MAX; jb 88f
+    lea rdx, [rip + .Lerr_bounds_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_gfn_bound_cnt]
     imul r9, r8, 40
     lea r10, [rip + g_gfn_bounds]; add r9, r10

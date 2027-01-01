@@ -93,7 +93,7 @@ sema_expr:
     add r14, qword ptr [rip + g_nodes]
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL
     jne .Lse_ret
-    cmp dword ptr [r14 + NODE_OFF_SYM], 0x10000
+    cmp dword ptr [r14 + NODE_OFF_SYM], BUILTIN_BASE
     jae .Lse_ret
     mov dword ptr [r12 + NODE_OFF_EXTRA], 1
     or dword ptr [r14 + NODE_OFF_FLAGS], FLAG_FN_ASYNC
@@ -325,7 +325,7 @@ sema_expr:
     call sema_find_fn
     cmp rax, -1
     je .Lse_id_undef
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_id_undef
     mov r13, rax                            # fn_idx
     shl rax, FN_SHIFT
@@ -626,14 +626,32 @@ sema_expr:
     mov r13d, eax
     push qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_AND
+    # In `a && b && c` the checks found in `a` are still on the stack, just above its end.
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp rax, qword ptr [rip + s_narrow_node]
+    jne 3f
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    cmp ecx, dword ptr [r12 + NODE_OFF_EXTRA]
+    jne 3f
+    mov rcx, qword ptr [rip + s_narrow_top]
+    mov qword ptr [rip + s_narrow_cnt], rcx
+    mov rdi, qword ptr [rax + NODE_OFF_B]
+3:  cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_AND
     jne 2f
     call sema_narrow_from_true_cond
     jmp 1f
 2:  call sema_narrow_from_false_cond
-1:  mov rdi, qword ptr [r12 + NODE_OFF_B]
+1:  push qword ptr [rip + s_narrow_cnt]
+    push 0                                  # keep the stack aligned
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_expr
     mov r14d, eax
+    mov qword ptr [rip + s_narrow_node], r12
+    mov rax, qword ptr [rsp + 8]
+    mov qword ptr [rip + s_narrow_top], rax
+    add rsp, 16
     pop qword ptr [rip + s_narrow_cnt]
     jmp .Lse_bin_cmp
 .Lse_bin_tyerr:
@@ -798,7 +816,7 @@ sema_expr:
     xor r15d, r15d
     cmp rax, -1
     je .Lse_c_args_with_hint
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_c_args_with_hint
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
@@ -933,7 +951,7 @@ sema_expr:
     call sema_find_fn
     cmp rax, -1
     je .Lse_c_try_gfn
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_bi_net
     jmp .Lse_c_user
 
@@ -1053,7 +1071,7 @@ sema_expr:
     pop qword ptr [rip + g_cur_mod]
     test rax, rax
     js .Lse_c_undef
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_c_undef
     mov rcx, rax
     shl rcx, FN_SHIFT

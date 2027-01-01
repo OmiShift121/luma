@@ -9,7 +9,7 @@
 .include "compiler/common/defs.inc"
 
 .equ CM_MAX_VARS,   256
-.equ CM_MAX_JUMPS,  16384
+.equ CM_MAX_JUMPS,  JUMPS_MAX
 .equ CM_MAX_TRAPS,  65536
 
 # ARMv7-M condition codes
@@ -298,7 +298,8 @@ cm_record_trap:
     mov r9, qword ptr [rip + cm_trap_tab]
     mov dword ptr [r9 + r8 * 8], edi
     mov dword ptr [r9 + r8 * 8 + 4], esi
-9:  ret
+    ret
+9:  call fatal_too_large
 
 cm_emit_bc_trap:
     # edi = cond, esi = trap_kind
@@ -800,16 +801,18 @@ cm_emit_stmt:
     dec qword ptr [rip + cm_loop_depth]
     jmp .Lcms_ret
 
+.Lcms_jumps_full:
+    call backend_too_many_jumps
 .Lcms_break:
     call cm_emit_b_ph
-    mov rcx, qword ptr [rip + cm_brk_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
+    mov rcx, qword ptr [rip + cm_brk_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_jumps_full
     mov rdx, qword ptr [rip + cm_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + cm_brk_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_brk_cnt]; jmp .Lcms_ret
 
 .Lcms_continue:
     call cm_emit_b_ph
-    mov rcx, qword ptr [rip + cm_cnt_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
+    mov rcx, qword ptr [rip + cm_cnt_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_jumps_full
     mov rdx, qword ptr [rip + cm_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + cm_cnt_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_cnt_cnt]; jmp .Lcms_ret
@@ -1105,7 +1108,7 @@ cm_emit_expr:
     cmp ebx, BUILTIN_MEM_WRITE32; je .Lcmc_mwrite32
     cmp ebx, BUILTIN_ADDR_OF;     je .Lcmc_addr_of
     cmp ebx, BUILTIN_ASM;         je .Lcmc_asm
-    cmp ebx, 0x10000;             jae .Lcmc_unsup
+    cmp ebx, BUILTIN_BASE;           jae .Lcmc_unsup
 
     # User function call (args 0..3 -> r0..r3)
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]

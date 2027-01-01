@@ -224,6 +224,8 @@ parse_cast:
 # parse_unary: (- | ! | ~) unary | primary. `-` applied to an integer literal is folded
 # into the literal so that e.g. `-128` is a valid i8 literal.
 parse_unary:
+    cmp rsp, qword ptr [rip + g_parse_floor]
+    jb .Lp_too_deep
     push rbx
     push r12
     call peek_kind
@@ -776,7 +778,10 @@ parse_primary:
 .Lpp_do_gfn_call:
     call advance                            # consume '<'
     mov rax, qword ptr [rip + g_call_targ_cnt]
-    cmp rax, 256; jae .Lpp_ev_err
+    cmp rax, CALL_TARG_MAX; jb 88f
+    lea rdx, [rip + .Lerr_targs_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_call_targ_cnt]
     push rax                                # [rsp] = targ_slot_idx
     imul r12, rax, 24
@@ -1361,16 +1366,12 @@ p_match_head:
     cmp eax, TOK_FALSE; je 6f
     cmp eax, TOK_LPAREN; jne 8f
     # `match(...)` is a function call unless followed by `{`.
-    mov ecx, 1
-1:  inc rdi
-    call peek_kind_n
-    cmp eax, TOK_EOF; je 8f
-    cmp eax, TOK_LPAREN; jne 2f
-    inc ecx
-    jmp 1b
-2:  cmp eax, TOK_RPAREN; jne 1b
-    dec ecx
-    jnz 1b
+    mov rcx, qword ptr [rip + p_pos]
+    add rcx, rdi
+    call p_find_close
+    cmp rcx, -1; je 8f
+    mov rdi, rcx
+    sub rdi, qword ptr [rip + p_pos]
     inc rdi
     call peek_kind_n
     cmp eax, TOK_LBRACE; jne 8f
@@ -1381,25 +1382,105 @@ p_match_head:
 8:  xor eax, eax
     ret
 
-# p_is_lambda() -> eax (1 if `(...) =>` or `(...): T =>` starts at p_pos == '('; zero side effects)
-p_is_lambda:
-    mov rcx, qword ptr [rip + p_pos]
-    inc rcx                                 # skip opening '('
-    mov edx, 1                              # paren depth
-1:  cmp rcx, qword ptr [rip + g_tok_count]
-    jae 9f
-    mov rax, rcx
+# p_find_close(rcx=token of an opening '(') -> rcx (token of its ')', or -1). Keeps the other
+# registers except rax and rdx. The first long search records every pair up to the end, so that
+# deeply nested parentheses are not searched again and again.
+p_find_close:
+    push r8
+    push r9
+    mov r8, qword ptr [rip + g_tok_count]
+    cmp r8, qword ptr [rip + p_close_end]; jne 1f
+    mov r9, rcx
+    sub r9, qword ptr [rip + p_close_base]; jae 7f
+1:  mov r9, rcx
+    mov edx, 1                              # depth
+2:  inc r9
+    cmp r9, r8; jae 8f
+    mov rax, r9
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov eax, dword ptr [rax + TOK_OFF_KIND]
-    cmp eax, TOK_LPAREN; jne 2f
-    inc edx; jmp 8f
-2:  cmp eax, TOK_RPAREN; jne 8f
+    cmp eax, TOK_LPAREN; jne 3f
+    inc edx
+    jmp 4f
+3:  cmp eax, TOK_RPAREN; jne 4f
     dec edx
-    jz 3f
-8:  inc rcx
-    jmp 1b
-3:  inc rcx                                 # token immediately after matching ')'
+    jz 6f
+4:  mov rax, r9
+    sub rax, rcx
+    cmp rax, 4096; jb 2b
+    call p_pair_parens
+    xor r9d, r9d
+7:  mov rcx, qword ptr [rip + p_close_tab]
+    movsxd r9, dword ptr [rcx + r9 * 4]
+    cmp r9, -1; je 8f
+    add r9, qword ptr [rip + p_close_base]
+6:  mov rcx, r9
+    jmp 9f
+8:  mov rcx, -1
+9:  pop r9
+    pop r8
+    ret
+
+# p_pair_parens(rcx=first token, r8=token count): fill p_close_tab. An entry of an open '(' holds
+# the one around it until its ')' is found.
+p_pair_parens:
+    push rbx
+    push rsi
+    push rdi
+    push rcx
+    push r8
+    push r10
+    push r11
+    mov rbx, r8
+    sub rbx, rcx                            # tokens to cover
+    mov qword ptr [rip + p_close_base], rcx
+    mov qword ptr [rip + p_close_end], r8
+    cmp rbx, qword ptr [rip + p_close_cap]; jbe 1f
+    lea rdi, [rbx * 4]
+    call sys_mmap_anon
+    mov qword ptr [rip + p_close_tab], rax
+    mov qword ptr [rip + p_close_cap], rbx
+1:  mov rdi, qword ptr [rip + p_close_tab]
+    mov rsi, qword ptr [rip + p_close_base]
+    shl rsi, TOK_SHIFT
+    add rsi, qword ptr [rip + g_toks]
+    mov edx, -1                             # innermost open '('
+    xor ecx, ecx
+2:  cmp rcx, rbx; jae 5f
+    mov eax, dword ptr [rsi + TOK_OFF_KIND]
+    cmp eax, TOK_LPAREN; jne 3f
+    mov dword ptr [rdi + rcx * 4], edx
+    mov edx, ecx
+    jmp 4f
+3:  cmp eax, TOK_RPAREN; jne 4f
+    cmp edx, -1; je 4f
+    mov eax, edx
+    mov edx, dword ptr [rdi + rax * 4]
+    mov dword ptr [rdi + rax * 4], ecx
+4:  inc rcx
+    add rsi, TOK_SIZE
+    jmp 2b
+5:  cmp edx, -1; je 6f                      # the rest are never closed
+    mov eax, edx
+    mov edx, dword ptr [rdi + rax * 4]
+    mov dword ptr [rdi + rax * 4], -1
+    jmp 5b
+6:  pop r11
+    pop r10
+    pop r8
+    pop rcx
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+# p_is_lambda() -> eax (1 if `(...) =>` or `(...): T =>` starts at p_pos == '('; zero side effects)
+p_is_lambda:
+    mov rcx, qword ptr [rip + p_pos]
+    call p_find_close
+    cmp rcx, -1; je 9f
+    inc rcx                                 # token immediately after matching ')'
     cmp rcx, qword ptr [rip + g_tok_count]
     jae 9f
     mov rax, rcx; shl rax, TOK_SHIFT; add rax, qword ptr [rip + g_toks]

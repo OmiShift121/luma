@@ -783,6 +783,7 @@ SEC_RODATA
 .Le_lit_code:        .asciz "E0402"
 .Le_lit_title:       .asciz "integer literal does not fit in the expected type"
 .Le_lit_cause:       .asciz "the value is outside the range of the integer type required here"
+.Le_fn_full:        .asciz "error: a function has more than 65,536 variables and temporary values\n  help / what you can do: split the function into smaller ones\n"
 .Le_lit_help:        .asciz "use a wider type, or check the limits with constants like u8.MAX and i32.MIN"
 .Le_ty_arg_title:    .asciz "argument type mismatch in function call"
 .Le_ty_strcmp_title: .asciz "ordered comparison and logical operators are not supported on 'str' values"

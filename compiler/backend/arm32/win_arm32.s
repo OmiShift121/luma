@@ -6,7 +6,7 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ WA32_MAX_JUMPS,  16384
+.equ WA32_MAX_JUMPS,  JUMPS_MAX
 .equ WA32_MAX_TRAPS,  65536
 .equ WA32_HELPER_DIVMOD64, HELPER_PAR_FOR
 .equ WA32_HELPER_MUL64,    HELPER_PAR_BINREC
@@ -1360,8 +1360,7 @@ wa32_emit_stmt:
     inc qword ptr [rip + wa32_cnt_cnt]; jmp .Lws_ret
 
 .Lws_too_many_jumps:
-    mov rdi, r12; call backend_unsupported_expr
-    jmp .Lws_ret
+    call backend_too_many_jumps
 
 .Lws_unsupported:
     mov rdi, r12; call backend_unsupported_expr; jmp .Lws_ret

@@ -76,6 +76,21 @@ luma_entry:
     call arena_init
     test rax, rax
     js .Lfatal_oom
+.if HOST_WIN64
+    lea rax, [rsp - PARSE_STACK_SMALL]      # Windows checks the stack bounds of a thread
+.else
+    mov edi, STACK_CAP
+    call sys_mmap_anon
+    test rax, rax
+    js 1f
+    add rax, STACK_CAP
+    mov rsp, rax
+    sub rax, PARSE_STACK
+    jmp 2f
+1:  lea rax, [rsp - PARSE_STACK_SMALL]
+2:
+.endif
+    mov qword ptr [rip + g_parse_floor], rax
     call sys_default_target
     mov qword ptr [rip + g_target], rax
     call multicore_detect

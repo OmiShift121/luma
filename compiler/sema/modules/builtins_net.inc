@@ -481,7 +481,7 @@
     call sema_find_fn
     pop rcx
     test rax, rax; js .Lse_fp_undef
-    cmp rax, 0x10000; jae .Lse_fp_undef
+    cmp rax, BUILTIN_BASE; jae .Lse_fp_undef
     mov rdx, rax; shl rdx, FN_SHIFT; add rdx, qword ptr [rip + g_fns]
     test dword ptr [rdx + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_UNSAFE
     jnz .Lse_fp_bad

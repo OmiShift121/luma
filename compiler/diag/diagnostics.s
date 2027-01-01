@@ -15,6 +15,8 @@ g_lsp_diags:    .space 64 * 40          # 64 x { u32 line, col, span, pad; u64 c
 
 SEC_TEXT
 
+.equ DIAG_LINE_MAX, 240      # bytes of a source line in an error message
+
 # print_src_line(edi=line_num_1based, esi=col_1based, edx=span_len)
 print_src_line:
     push rbp
@@ -82,14 +84,62 @@ print_src_line:
     lea rsi, [rip + .Ld_pipe_sp]
     call write_cstr
 
-    # Print exact source line
-    pop rcx                 # line end
-    pop r8                  # line start
-    mov rdx, rcx
-    sub rdx, r8
+    # Print the source line. Of a very long one, only the part around the column.
+    pop r12                 # line end
+    pop r15                 # line start
+    dec r13d                # spaces before the mark
+    jns 1f
+    xor r13d, r13d
+1:  mov rax, r12
+    sub rax, r15
+    push r12                # where the line really ends
+    push 0
+    cmp rax, DIAG_LINE_MAX
+    jbe 5f
+    cmp r13d, DIAG_LINE_MAX / 2
+    jbe 3f
+    lea eax, [r13d - DIAG_LINE_MAX / 2]
+    add rax, r15
+2:  cmp rax, r12
+    jae 3f
+    movzx ecx, byte ptr [rbx + rax]
+    and ecx, 0xC0
+    cmp ecx, 0x80           # do not start inside a UTF-8 character
+    jne 22f
+    inc rax
+    jmp 2b
+22: mov ecx, eax
+    sub ecx, r15d
+    sub r13d, ecx
+    add r13d, 3
+    mov r15, rax
     mov edi, STDERR_FD
-    lea rsi, [rbx + r8]
+    lea rsi, [rip + .Ld_dots]
+    call write_cstr
+3:  lea rax, [r15 + DIAG_LINE_MAX]
+    cmp rax, r12
+    jae 5f
+4:  movzx ecx, byte ptr [rbx + rax]
+    and ecx, 0xC0
+    cmp ecx, 0x80
+    jne 44f
+    dec rax
+    cmp rax, r15
+    ja 4b
+44: mov r12, rax
+5:  mov rdx, r12
+    sub rdx, r15
+    mov edi, STDERR_FD
+    lea rsi, [rbx + r15]
     call sys_write
+    pop rax
+    pop rcx
+    cmp rcx, r12
+    je 6f
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Ld_dots]
+    call write_cstr
+6:
 
     # Print "\n   | "
     mov edi, STDERR_FD
@@ -98,8 +148,7 @@ print_src_line:
 
     # Print (col - 1) spaces
     mov ebx, r13d
-    dec ebx
-    cmp ebx, 0
+    test ebx, ebx
     jle .Lpsl_carets
 .Lpsl_sp_loop:
     mov edi, STDERR_FD
@@ -160,6 +209,16 @@ diag_report_loc:
     # Increment global error counter
     inc qword ptr [rip + g_err_count]
 
+    # A full table shows up as some other error. Name the real reason, once.
+    cmp qword ptr [rip + g_limit_msg], 0
+    je 1f
+    mov r8, qword ptr [rip + g_limit_msg]
+    lea r9, [rip + .Ld_full_cause]
+    lea rax, [rip + .Ld_full_help]
+    mov qword ptr [rbp + 16], rax
+    mov qword ptr [rip + g_limit_msg], 0
+1:
+
     # LSP mode: capture structured diagnostic in-memory without writing ANSI text to stderr
     cmp qword ptr [rip + g_lsp_mode], 0
     je .Ldrl_cli
@@ -188,7 +247,14 @@ diag_report_loc:
     mov qword ptr [rip + g_lsp_diag_cnt], rax
     jmp .Ldrl_end
 .Ldrl_cli:
-
+    cmp qword ptr [rip + g_err_count], ERR_MAX
+    jbe 1f
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Ld_too_many]
+    call write_cstr
+    mov edi, 1
+    call sys_exit
+1:
     mov r12d, edi           # line
     mov r13d, esi           # col
     mov r14d, edx           # span_len
@@ -452,6 +518,9 @@ diag_report_tok:
     ret
 
 SEC_RODATA
+.Ld_too_many:   .asciz "error: more than 100 errors, stopping here\n"
+.Ld_full_cause: .asciz "the compiler keeps these types in a table with a fixed size"
+.Ld_full_help:  .asciz "use the same types in more places, or split the program into several executables"
 .Ld_err_hdr:     .asciz "error["
 .Ld_err_mid:     .asciz "]: "
 .Ld_arrow:       .asciz "\n  --> "
@@ -462,6 +531,7 @@ SEC_RODATA
 .Ld_gutter_top:  .asciz "   |\n "
 .Ld_pipe_sp:     .asciz " | "
 .Ld_gutter_mid:  .asciz "\n   | "
+.Ld_dots:       .asciz "..."
 .Ld_space:       .asciz " "
 .Ld_caret:       .asciz "^"
 .Ld_caused_by:   .asciz "  caused by: "

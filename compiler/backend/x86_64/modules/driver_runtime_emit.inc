@@ -2,18 +2,18 @@
 cg_ensure_bufs:
     cmp qword ptr [rip + cg_brk_offs], 0
     jne 1f
-    mov rdi, (16384 * 4) * 4 + (65536 * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
+    mov rdi, (JUMPS_MAX * 4) * 4 + (FN_VAR_MAX * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
     call sys_mmap_anon
     mov qword ptr [rip + cg_brk_offs], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_brk_depths], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_cnt_offs], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_cnt_depths], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_var_loc], rax
-    add rax, 65536 * 4
+    add rax, FN_VAR_MAX * 4
     mov qword ptr [rip + cg_trap_tab], rax
     add rax, CG_TRAP_CAP * 32
     mov qword ptr [rip + cg_fact_lo], rax

@@ -4,7 +4,7 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ RV_MAX_JUMPS,  16384
+.equ RV_MAX_JUMPS,  JUMPS_MAX
 .equ RV_MAX_TRAPS,  65536
 .equ RV_SCOPE_VARS, 256                         # same limit as cg_check_str_loop
 

@@ -785,8 +785,7 @@ x32_emit_stmt:
     inc qword ptr [rip + x32_cnt_cnt]; jmp .Lx32s_ret
 
 .Lx32s_too_many_jumps:
-    mov rdi, r12; call backend_unsupported_expr
-    jmp .Lx32s_ret
+    call backend_too_many_jumps
 
 .Lx32s_return:
     mov rdi, qword ptr [r12 + NODE_OFF_A]

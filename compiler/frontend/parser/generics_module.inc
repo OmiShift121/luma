@@ -212,7 +212,7 @@ gstruct_find:
 1:  cmp rbx, qword ptr [rip + g_gstruct_count]
     jae 2f
     mov rax, rbx
-    shl rax, 8
+    shl rax, GSTRUCT_SHIFT
     lea r8, [rip + g_gstructs]
     add r8, rax
     mov rdi, qword ptr [r8 + 0]
@@ -305,7 +305,7 @@ gstruct_instantiate:
     mov eax, edi
     mov qword ptr [rsp + 0], rax
     mov qword ptr [rsp + 8], rsi
-    shl rax, 8
+    shl rax, GSTRUCT_SHIFT
     lea rcx, [rip + g_gstructs]
     add rax, rcx
     mov qword ptr [rsp + 40], rax
@@ -340,7 +340,7 @@ gstruct_instantiate:
 .Lgsi_new:
     mov rbx, qword ptr [rip + g_struct_count]
     cmp rbx, STRUCT_MAX
-    jae .Lgsi_err
+    jae .Lp_structs_full
     mov qword ptr [rsp + 32], rbx
     inc qword ptr [rip + g_struct_count]
     mov r12, qword ptr [rsp + 40]
@@ -381,7 +381,7 @@ gstruct_instantiate:
 .Lgsi_floop:
     cmp r13d, dword ptr [r12 + 20]
     jae .Lgsi_fdone
-    mov edi, dword ptr [r12 + 96 + r13 * 4]
+    mov edi, dword ptr [r12 + GSTRUCT_OFF_TYS + r13 * 4]
     mov rsi, qword ptr [rsp + 8]
     call ty_subst_raw
     mov r14d, eax
@@ -429,12 +429,15 @@ gstruct_instantiate:
     mov qword ptr [rsp + 16], rax
     mov rax, qword ptr [rip + g_sfield_count]
     cmp rax, SFIELD_MAX
-    jae .Lgsi_err
+    jb 88f
+    lea rdx, [rip + .Lerr_sfields_full]
+    jmp .Lp_fatal
+88:
     inc qword ptr [rip + g_sfield_count]
     shl rax, SFIELD_SHIFT
     lea rdx, [rip + g_sfields]
     add rax, rdx
-    mov r8d, dword ptr [r12 + 32 + r13 * 4]
+    mov r8d, dword ptr [r12 + GSTRUCT_OFF_TOKS + r13 * 4]
     mov r9, r8
     shl r9, TOK_SHIFT
     add r9, qword ptr [rip + g_toks]
@@ -565,12 +568,14 @@ parser_module:
     push r15
     mov eax, edi
     mov qword ptr [rip + p_pos], rax
+    mov qword ptr [rip + p_close_end], 0
     mov eax, esi
     mov qword ptr [rip + p_mod], rax
     mov r12, qword ptr [rip + p_items]
     mov r13, qword ptr [rip + p_items + 8]
     mov r14, qword ptr [rip + p_stmts]
     mov r15, qword ptr [rip + p_stmts + 8]
+    mov qword ptr [rip + p_unwind], rsp
 
 .Ltop_loop:
     call peek_kind
@@ -877,6 +882,27 @@ parser_module:
     mov qword ptr [rip + p_stmts], r14
     mov qword ptr [rip + p_stmts + 8], r15
     jmp .Lpar_ret
+
+# Errors that end the parse at once: unwinding level by level would report each of them again.
+.Lp_too_deep:
+    lea rdx, [rip + .Lerr_deep]
+    lea rcx, [rip + .Lerr_deep_cause]
+    lea r8, [rip + .Lerr_deep_help]
+    jmp 1f
+.Lp_structs_full:
+    lea rdx, [rip + .Lerr_structs_full]
+# rdx = title
+.Lp_fatal:
+    lea rcx, [rip + .Lerr_full_cause]
+    lea r8, [rip + .Lerr_full_help]
+1:  mov rdi, qword ptr [rip + p_pos]
+    lea rsi, [rip + .Lerr_p_code]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    mov rsp, qword ptr [rip + p_unwind]
+    lea rbp, [rsp + 40]
+    jmp .Lpar_fail
 
 # parser_finish() -> rax (0 ok, -1 on error): add the implicit main of a script and link the items
 .global parser_finish

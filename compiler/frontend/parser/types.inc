@@ -107,6 +107,8 @@ type_from_slice:
 
 # parse_type_name() -> eax (type id; TypeScript-style T, T[N], T[], readonly T[])
 parse_type_name:
+    cmp rsp, qword ptr [rip + g_parse_floor]
+    jb .Lp_too_deep
     push rbx
     push r12
     call peek_kind

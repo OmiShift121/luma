@@ -11,6 +11,10 @@
 # Sema-only fields in the unused tail of each 64-byte variable slot.
 # Immutable aliases point directly to the constructor's slot in g_vars.
 .equ SEM_SYNC_FREED, 44   # u32
+.equ VAR_OFF_HNEXT, 56     # u32: variable + 1 that had this hash before
+.equ VAR_OFF_HASH, 60      # u32: slot in s_var_ht
+.equ VAR_HT_SLOTS, 65536
+.equ VAR_HT_MIN, 48        # with fewer variables a plain search is faster
 .equ SEM_SYNC_OWNER, 48   # pointer, or 0 for an untracked i64
 .equ SEM_SYNC_NEXT,  56   # next owner in the list of definite releases
 

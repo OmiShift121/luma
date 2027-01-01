@@ -1131,12 +1131,14 @@ cg_try_construct:
     cmp edx, NODE_BREAK
     jne 1f
     mov rcx, qword ptr [rip + cg_brk_cnt]
+    cmp rcx, JUMPS_MAX; jae .Lcs_jumps_full
     mov r8, qword ptr [rip + cg_brk_offs];   mov dword ptr [r8 + rcx * 4], eax
     mov r8, qword ptr [rip + cg_brk_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
     inc rcx; mov qword ptr [rip + cg_brk_cnt], rcx
     jmp 2f
 1:  mov rcx, qword ptr [rip + cg_cnt_cnt]
+    cmp rcx, JUMPS_MAX; jae .Lcs_jumps_full
     mov r8, qword ptr [rip + cg_cnt_offs];   mov dword ptr [r8 + rcx * 4], eax
     mov r8, qword ptr [rip + cg_cnt_depths]; mov r9, qword ptr [rip + cg_loop_depth]
     mov dword ptr [r8 + rcx * 4], r9d
@@ -2919,11 +2921,14 @@ cg_case_var:
     call cg_loop_leave
     jmp .Lcs_ret
 
+.Lcs_jumps_full:
+    call backend_too_many_jumps
 .Lcs_break:
     mov edi, 0xE9; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_brk_cnt]
+    cmp rax, JUMPS_MAX; jae .Lcs_jumps_full
     mov rcx, qword ptr [rip + cg_brk_offs];   mov dword ptr [rcx + rax * 4], ebx
     mov rcx, qword ptr [rip + cg_brk_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx
@@ -2954,6 +2959,7 @@ cg_case_var:
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, qword ptr [rip + cg_cnt_cnt]
+    cmp rax, JUMPS_MAX; jae .Lcs_jumps_full
     mov rcx, qword ptr [rip + cg_cnt_offs];   mov dword ptr [rcx + rax * 4], ebx
     mov rcx, qword ptr [rip + cg_cnt_depths]; mov rdx, qword ptr [rip + cg_loop_depth]
     mov dword ptr [rcx + rax * 4], edx

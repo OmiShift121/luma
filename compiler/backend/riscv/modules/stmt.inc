@@ -333,8 +333,7 @@ rv_emit_stmt:
     jmp .Lrvs_ret
 
 .Lrvs_too_many_jumps:
-    mov rdi, r12; call backend_unsupported_expr
-    jmp .Lrvs_ret
+    call backend_too_many_jumps
 
 .Lrvs_return:
     mov rax, qword ptr [rip + rv_cur_fn_idx]
