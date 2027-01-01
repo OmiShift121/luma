@@ -1,0 +1,11 @@
+// expect-error: division by zero at div_precedence.lm:5:14
+// expect-release: division by zero in function 'divide' (defined at div_precedence.lm:3)
+function divide(n: i64, d: i64): i64 {
+    // The denominator is 7 ^ (4 | (d & 3)).
+    return n / (7 ^ (4 | d & 3));
+}
+
+function main() {
+    assert(divide(12, 0) == 4);
+    println(divide(12, 3));
+}

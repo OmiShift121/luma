@@ -1,6 +1,8 @@
 """Compare Linux runtime checks in the assembly and self-hosted compilers."""
 
 import argparse
+from itertools import product
+import operator
 from pathlib import Path
 import re
 import subprocess
@@ -20,6 +22,43 @@ def execute(compiler, source, work, flags, target=None):
                    cwd=source.parent, stdout=subprocess.DEVNULL, check=True, timeout=20)
     return subprocess.run([*([target] if target else []), binary], cwd=work,
                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+
+
+def mixed_operators(full, compiler, work, target):
+    # Use parameters to exercise runtime operations as well as literal folding
+    # in the shared operator_precedence fixture. Inputs keep all divisors
+    # positive and all shift counts in range.
+    ops = {"|": (1, operator.or_), "^": (2, operator.xor), "&": (3, operator.and_),
+           "<<": (4, operator.lshift), ">>": (4, operator.rshift),
+           "+": (5, operator.add), "-": (5, operator.sub),
+           "*": (6, operator.mul), "/": (6, operator.floordiv), "%": (6, operator.mod)}
+    relations = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+    expressions = []
+    answers = []
+    a, b, c = 22, 5, 2
+    for left, right in product(ops, repeat=2):
+        p, f = ops[left]
+        q, g = ops[right]
+        expressions.append(f"a {left} b {right} c")
+        answers.append(g(f(a, b), c) if p >= q else f(a, g(b, c)))
+    for left, eq, right in product(relations, ("==", "!="), relations):
+        expressions.append(f"a {left} b {eq} c {right} c")
+        same = relations[left](a, b) == relations[right](c, c)
+        answers.append(same if eq == "==" else not same)
+
+    source = work / "operators.lm"
+    source.write_text("function test(a: i64, b: i64, c: i64) {\n" +
+                      "".join(f"    println({expr});\n" for expr in expressions) +
+                      f"}}\nfunction main() {{ test({a}, {b}, {c}); }}\n")
+    expected = [str(v).lower().encode() for v in answers]
+    for tool in ([full, compiler] if full else [compiler]):
+        for runner in ([None, target] if target else [None]):
+            for flags in ([], ["--release"]):
+                result = execute(tool, source, work, flags, runner)
+                assert result.returncode == 0 and not result.stderr, result
+                for expr, actual, want in zip(expressions, result.stdout.splitlines(), expected, strict=True):
+                    assert actual == want, (tool, runner, flags, expr, actual, want)
+    print(f"Checked {len(expressions)} mixed operator expressions in debug and release")
 
 
 def fixtures(full, compiler, work, target):
@@ -150,6 +189,7 @@ if __name__ == "__main__":
     parser.add_argument("--qemu", help="also run generated ARM64 programs with qemu-aarch64")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
+        mixed_operators(args.full and args.full.resolve(), args.compiler.resolve(), Path(tmp), args.qemu)
         fixtures(args.full and args.full.resolve(), args.compiler.resolve(), Path(tmp), args.qemu)
         locations(args.compiler.resolve(), Path(tmp), None)
         indexed_stores(args.compiler.resolve(), Path(tmp), None)
