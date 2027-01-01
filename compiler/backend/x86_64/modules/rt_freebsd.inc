@@ -811,17 +811,23 @@
     neg rax
 1:  ret
 .Lfne_add:
-    xor r9d, r9d                            # is_mod = 0
+    xor r9d, r9d                            # add
     jmp .Lfne_ctl
 .Lfne_mod:
-    mov r9d, 1                              # is_mod = 1
+    mov r9d, 1                              # replace both filters
+    jmp .Lfne_ctl
+.Lfne_del:
+    mov r9d, 2                              # remove both filters
+    xor ecx, ecx
 .Lfne_ctl:
     push rbx; push r12; push r13; push r14; push r15
     sub rsp, 64                             # struct kevent (64B)
     mov r12, rsi                            # kq
     mov r13, rdx                            # fd
     mov r14d, ecx                           # ev mask
-    mov r15d, r9d                           # is_mod
+    mov r15d, r9d
+    cmp r15d, 2
+    je 2f                                   # delete never adds a filter
     test r14d, r14d
     jnz 1f
     mov r14d, 1                             # default EPOLLIN
@@ -854,8 +860,10 @@
     syscall
     jnc 4f
     test r14d, 1
-    jz 4f                                   # ignore ENOENT on EV_DELETE
-    neg rax
+    jnz 32f
+    cmp eax, 2                              # ignore ENOENT on EV_DELETE only
+    je 4f
+32: neg rax
     jmp 9f
 4:  # Filter 2: EVFILT_WRITE (-2)
     test r14d, 4
@@ -881,36 +889,14 @@
     syscall
     jnc 8f
     test r14d, 4
-    jz 8f
-    neg rax
+    jnz 52f
+    cmp eax, 2
+    je 8f
+52: neg rax
     jmp 9f
 8:  xor eax, eax
 9:  add rsp, 64
     pop r15; pop r14; pop r13; pop r12; pop rbx
-    ret
-.Lfne_del:
-    push r12; push r13
-    sub rsp, 64
-    mov r12, rsi; mov r13, rdx
-    # Delete EVFILT_READ (-1)
-    mov qword ptr [rsp + 0], r13
-    mov word ptr  [rsp + 8], -1
-    mov word ptr  [rsp + 10], 2             # EV_DELETE
-    mov dword ptr [rsp + 12], 0
-    mov qword ptr [rsp + 16], 0; mov qword ptr [rsp + 24], 0
-    mov qword ptr [rsp + 32], 0; mov qword ptr [rsp + 40], 0
-    mov qword ptr [rsp + 48], 0; mov qword ptr [rsp + 56], 0
-    mov rdi, r12; mov rsi, rsp; mov edx, 1; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
-    mov eax, 560; syscall
-    # Delete EVFILT_WRITE (-2)
-    mov qword ptr [rsp + 0], r13
-    mov word ptr  [rsp + 8], -2
-    mov word ptr  [rsp + 10], 2
-    mov rdi, r12; mov rsi, rsp; mov edx, 1; xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
-    mov eax, 560; syscall
-    xor eax, eax
-    add rsp, 64
-    pop r13; pop r12
     ret
 .Lfne_wait:
     # rsi=kq, rdx=out_fds_ptr, rcx=out_len, r8=timeout_ms

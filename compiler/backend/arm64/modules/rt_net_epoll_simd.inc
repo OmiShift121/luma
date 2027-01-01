@@ -297,60 +297,64 @@ a64_emit_net_epoll:
     xor edi, edi; mov esi, 362; call a64_emit_syscall_checked
     mov edi, 0xD65F03C0; call a64_emit32
 
-    # op 2/3: epollAdd/Mod -> kevent (64-byte struct kevent)
+    # op 2/3/4: add, modify or delete a descriptor. Each kevent filter is
+    # independent. Update both so a mask change also removes stale interest.
     mov edi, dword ptr [rbp - 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     mov edi, dword ptr [rbp - 20]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD10103FF; call a64_emit32    # sub sp, sp, #64
-    mov edi, 0xF90003E2; call a64_emit32    # ident = fd
-    mov edi, 0x92800009; call a64_emit32    # EVFILT_READ (-1)
-    mov edi, 0xF100107F; call a64_emit32    # cmp x3, #4 (EPOLLOUT?)
-    mov edi, 1; call a64_emit_bcond_ph; mov r12, rax
-    mov edi, 0x92800029; call a64_emit32    # EVFILT_WRITE (-2)
-    mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x790013E9; call a64_emit32    # filter @ +8
-    mov edi, 0xD28000A9; call a64_emit32    # EV_ADD | EV_ENABLE (5)
-    mov edi, 0x7201007F; call a64_emit32    # tst w3, #0x80000000 (EPOLLET?)
-    xor edi, edi; call a64_emit_bcond_ph; mov r12, rax
-    mov edi, 0xB27B0129; call a64_emit32    # orr x9, x9, #0x20 (EV_CLEAR)
-    mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0x790017E9; call a64_emit32    # flags @ +10
-    mov edi, 0xB9000FFF; call a64_emit32    # fflags = 0 @ +12
-    mov edi, 0xF9000BFF; call a64_emit32    # data = 0 @ +16
-    mov edi, 0xF9000FE2; call a64_emit32    # udata = fd @ +24
-    mov edi, 0xA9027FFF; call a64_emit32    # ext[0..1] = 0 @ +32
-    mov edi, 0xA9037FFF; call a64_emit32    # ext[2..3] = 0 @ +48
-    mov edi, 0xAA0103E0; call a64_emit32    # kq
-    mov edi, 0x910003E1; call a64_emit32    # changelist = sp
-    mov edi, 0xD2800022; call a64_emit32    # nchanges = 1
-    mov edi, 0xD2800003; call a64_emit32
-    mov edi, 0xD2800004; call a64_emit32
-    mov edi, 0xD2800005; call a64_emit32
-    xor edi, edi; mov esi, 560; call a64_emit_syscall_checked # FreeBSD SYS_kevent
-    mov edi, 0x910103FF; call a64_emit32    # add sp, sp, #64
-    mov edi, 0xD65F03C0; call a64_emit32
-
-    # op 4: epollDel -> kevent EV_DELETE
     mov edi, dword ptr [rbp - 24]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
-    mov edi, 0xD10103FF; call a64_emit32
-    mov edi, 0xF90003E2; call a64_emit32
-    mov edi, 0x92800009; call a64_emit32
-    mov edi, 0x790013E9; call a64_emit32
-    mov edi, 0xD2800049; call a64_emit32    # EV_DELETE (2)
-    mov edi, 0x790017E9; call a64_emit32
-    mov edi, 0xB9000FFF; call a64_emit32
-    mov edi, 0xF9000BFF; call a64_emit32
-    mov edi, 0xF9000FFF; call a64_emit32
-    mov edi, 0xA9027FFF; call a64_emit32
-    mov edi, 0xA9037FFF; call a64_emit32
-    mov edi, 0xAA0103E0; call a64_emit32
-    mov edi, 0x910003E1; call a64_emit32
-    mov edi, 0xD2800022; call a64_emit32
-    mov edi, 0xD2800003; call a64_emit32
-    mov edi, 0xD2800004; call a64_emit32
-    mov edi, 0xD2800005; call a64_emit32
-    xor edi, edi; mov esi, 560; call a64_emit_syscall_checked
-    mov edi, 0x910103FF; call a64_emit32
-    mov edi, 0xD65F03C0; call a64_emit32
+    mov edi, 0xA9BA53F3; call a64_emit32    # stp x19, x20, [sp, #-96]!
+    mov edi, 0xA9015BF5; call a64_emit32    # stp x21, x22, [sp, #16]
+    mov edi, 0xAA0103F3; call a64_emit32    # mov x19, x1               kqueue
+    mov edi, 0x2A0003F4; call a64_emit32    # mov w20, w0               operation
+    mov edi, 0x7100007F; call a64_emit32    # cmp w3, #0
+    mov edi, 0x1A9F1475; call a64_emit32    # csinc w21, w3, wzr, ne    A zero mask defaults to EPOLLIN.
+    mov edi, 0x7100129F; call a64_emit32    # cmp w20, #4
+    mov edi, 0x1A9503F5; call a64_emit32    # csel w21, wzr, w21, eq    epollDel removes both filters.
+    mov edi, 0x52800036; call a64_emit32    # mov w22, #1               EPOLLIN, then EPOLLOUT
+    mov edi, 0xF90013E2; call a64_emit32    # str x2, [sp, #32]         ident = fd
+    mov edi, 0xB9002FFF; call a64_emit32    # str wzr, [sp, #44]        fflags
+    mov edi, 0xA9037FFF; call a64_emit32    # stp xzr, xzr, [sp, #48]   data and udata
+    mov edi, 0xA9047FFF; call a64_emit32    # stp xzr, xzr, [sp, #64]
+    mov edi, 0xA9057FFF; call a64_emit32    # stp xzr, xzr, [sp, #80]
+    mov rbx, qword ptr [rip + g_code_len] # filter loop
+    mov edi, 0x710006DF; call a64_emit32    # cmp w22, #1
+    mov edi, 0x1A9F07E9; call a64_emit32    # cset w9, ne
+    mov edi, 0x2A2903E9; call a64_emit32    # mvn w9, w9                EVFILT_READ (-1) or EVFILT_WRITE (-2)
+    mov edi, 0x790053E9; call a64_emit32    # strh w9, [sp, #40]
+    mov edi, 0x528000A9; call a64_emit32    # mov w9, #5                EV_ADD | EV_ENABLE
+    mov edi, 0x528004AA; call a64_emit32    # mov w10, #37              additionally EV_CLEAR for EPOLLET
+    mov edi, 0x710002BF; call a64_emit32    # cmp w21, #0
+    mov edi, 0x1A89B149; call a64_emit32    # csel w9, w10, w9, lt
+    mov edi, 0x6A1602BF; call a64_emit32    # tst w21, w22
+    mov edi, 1; call a64_emit_bcond_ph; mov r12, rax # b.ne apply
+    mov edi, 0x71000A9F; call a64_emit32    # cmp w20, #2
+    mov edi, 0; call a64_emit_bcond_ph; mov r13, rax # b.eq next
+    mov edi, 0x52800049; call a64_emit32    # mov w9, #2                EV_DELETE
+    mov edi, r12d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0x790057E9; call a64_emit32    # strh w9, [sp, #42]
+    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
+    mov edi, 0x910083E1; call a64_emit32    # add x1, sp, #32           changelist
+    mov edi, 0xD2800022; call a64_emit32    # mov x2, #1
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
+    xor edi, edi; mov esi, 560; call a64_emit_syscall_checked # FreeBSD SYS_kevent
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0; call a64_emit_bcond_ph; mov r14, rax # b.eq next
+    mov edi, 0x6A1602BF; call a64_emit32    # tst w21, w22
+    mov edi, 0xBA420800; call a64_emit32    # ccmn x0, #2, #0, eq       Ignore ENOENT only when deleting.
+    mov edi, 1; call a64_emit_bcond_ph; mov r15, rax # b.ne done
+    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0x710012DF; call a64_emit32    # cmp w22, #4
+    mov edi, 0x52800096; call a64_emit32    # mov w22, #4
+    mov edi, 1; call a64_emit_bcond_ph # b.ne filter loop
+    mov edi, eax; mov esi, ebx; call a64_patch_b19
+    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xA9415BF5; call a64_emit32    # ldp x21, x22, [sp, #16]
+    mov edi, 0xA8C653F3; call a64_emit32    # ldp x19, x20, [sp], #96
+    mov edi, 0xD65F03C0; call a64_emit32    # ret
 
     # op 5: epollWait -> kevent (64 events * 64B = 4096B + 16B timespec)
     mov edi, dword ptr [rbp - 28]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
