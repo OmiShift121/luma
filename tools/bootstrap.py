@@ -26,20 +26,34 @@ def legacy_source(src, dest):
     """The 0.10.12 release predates Vec.zeroed and has a 131072-token arena."""
     shutil.copytree(src, dest)
     config = dest / "host_target.lm"
-    text, count = re.subn(
-        r"let (\w+) = Vec<(\w+)>.zeroed\((\d+)\);",
-        r"let \1 = Vec<\2>.new();\n    for (let i = 0; i < \3; i += 1) { \1.push(0); }",
-        config.read_text(),
-    )
-    if count != 3:
-        raise SystemExit("Unrecognized host arena layout for 0.10.12")
-    config.write_text(text)
+    # The legacy compiler passes at most six words. Use the fixed-arena
+    # driver for stage 1 since the tiered path passes up to nine words.
+    host = config.read_text()
+    helpers, marker, _ = host.partition("function hostLoadTier(")
+    if not marker or "export function hostDefaultTarget(" not in helpers:
+        raise SystemExit("Unrecognized host layout for 0.10.12")
+    config.write_text('''import * as fs from "fs";
+import { runDriverWithArenas } from "./entry/driver.lm";
+
+''' + helpers[helpers.index("export function hostDefaultTarget("):] + '''export function hostRun() {
+    let ir = Vec<i64>.new();
+    let mem = Vec<u8>.new();
+    let out = Vec<u8>.new();
+    for (let i = 0; i < 67108864; i += 1) { ir.push(0); }
+    for (let i = 0; i < 167772160; i += 1) { mem.push(0); out.push(0); }
+    runDriverWithArenas(ir, mem, out);
+}
+''')
     # Only this disposable seed needs to fit the legacy parser. It only
     # emits x86-64. Stages 2 and 3 compile the unmodified full source set.
     driver = dest / "entry/driver.lm"
+    before, start, rest = driver.read_text().partition("export function parseDriverCli64(")
+    _, end, fixed = rest.partition("export function runDriverWithArenas(")
+    if not start or not end:
+        raise SystemExit("Unrecognized driver layout for 0.10.12")
     text, modules = re.subn(r'^import .* from "../backend/(?:arm32|arm64|riscv)/codegen.lm";\n'
                             r'|^import .* from "../backend/arm32/win_arm32.lm";\n',
-                            "", driver.read_text(), flags=re.M)
+                            "", before + end + fixed, flags=re.M)
     text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem\);", "os.exit(1);", text)
     if (modules, calls) != (3, 4):
         raise SystemExit("Unrecognized backend list for 0.10.12")

@@ -3,13 +3,13 @@
 
 SEC_BSS
 .p2align 3
-a64_var_loc:        .space A64_MAX_VARS * 4     # i32: 0..31=xReg, 32..63=dReg, <0=stack ([x29 - a64_var_off[v]])
-a64_var_weight:     .space A64_MAX_VARS * 4     # u32 loop-weighted reference count
-a64_var_first:      .space A64_MAX_VARS * 4     # i32 first AST preorder timestamp (-1=unused)
-a64_var_last:       .space A64_MAX_VARS * 4     # i32 last AST preorder timestamp (-1=unused)
-a64_var_flags:      .space A64_MAX_VARS         # u8 bit0: addrOf, bit1: reassigned, bit2: klen stdlib init, bit3: ptr escaped
-a64_var_klen_off:   .space A64_MAX_VARS * 4     # i32 stack offset below x29 for shadow str len (0=none)
-a64_var_tried:      .space A64_MAX_VARS         # u8 scratch flag during interval regalloc
+a64_var_loc:        .quad 0                     # i32: 0..31=xReg, 32..63=dReg, <0=stack ([x29 - a64_var_off[v]])
+a64_var_weight:     .quad 0                     # u32 loop-weighted reference count
+a64_var_first:      .quad 0                     # i32 first AST preorder timestamp (-1=unused)
+a64_var_last:       .quad 0                     # i32 last AST preorder timestamp (-1=unused)
+a64_var_flags:      .quad 0                     # u8 bit0: addrOf, bit1: reassigned, bit2: klen stdlib init, bit3: ptr escaped
+a64_var_klen_off:   .quad 0                     # i32 stack offset below x29 for shadow str len (0=none)
+a64_var_tried:      .quad 0                     # u8 scratch flag during interval regalloc
 .p2align 3
 a64_scan_pos:       .quad 0                     # monotonic AST timestamp during a64_scan_node
 a64_hoist_f64_on:   .quad 0                     # 1 when d6 holds a loop-hoisted f64 constant
@@ -161,7 +161,7 @@ a64_try_freg:
     mov ecx, dword ptr [rax + NODE_OFF_SYM]
     cmp ecx, A64_MAX_VARS
     jae .Latf_no
-    lea rdx, [rip + a64_var_loc]
+    mov rdx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rdx + rcx * 4]
     cmp eax, 32
     jl .Latf_no
@@ -183,7 +183,7 @@ a64_try_ireg:
     mov ecx, dword ptr [rax + NODE_OFF_SYM]
     cmp ecx, A64_MAX_VARS
     jae .Lati_no
-    lea rdx, [rip + a64_var_loc]
+    mov rdx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rdx + rcx * 4]
     cmp eax, 0
     jl .Lati_no
@@ -203,7 +203,7 @@ a64_load_fvar:
     and r12d, 31
     cmp ebx, A64_MAX_VARS
     jae .Lalfv_stk
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0
     jl .Lalfv_stk
@@ -226,7 +226,7 @@ a64_load_fvar:
     call a64_emit32
     jmp .Lalfv_ret
 .Lalfv_stk:
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 255
     ja .Lalfv_big
@@ -257,7 +257,7 @@ a64_store_fvar:
     and r12d, 31
     cmp ebx, A64_MAX_VARS
     jae .Lasfv_stk
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0
     jl .Lasfv_stk
@@ -280,7 +280,7 @@ a64_store_fvar:
     call a64_emit32
     jmp .Lasfv_ret
 .Lasfv_stk:
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 255
     ja .Lasfv_big
@@ -308,7 +308,7 @@ a64_store_fvar:
 a64_add_weight:
     cmp edi, A64_MAX_VARS
     jae 9f
-    lea rcx, [rip + a64_var_weight]
+    mov rcx, qword ptr [rip + a64_var_weight]
     mov eax, dword ptr [rcx + rdi * 4]
     add eax, esi
     cmp eax, 0x3FFFFFFF
@@ -318,11 +318,11 @@ a64_add_weight:
     mov r8, qword ptr [rip + a64_scan_pos]
     inc r8
     mov qword ptr [rip + a64_scan_pos], r8
-    lea rcx, [rip + a64_var_first]
+    mov rcx, qword ptr [rip + a64_var_first]
     cmp dword ptr [rcx + rdi * 4], -1
     jne 2f
     mov dword ptr [rcx + rdi * 4], r8d
-2:  lea rcx, [rip + a64_var_last]
+2:  mov rcx, qword ptr [rip + a64_var_last]
     cmp r8d, dword ptr [rcx + rdi * 4]
     jle 9f
     mov dword ptr [rcx + rdi * 4], r8d
@@ -330,8 +330,8 @@ a64_add_weight:
 
 # a64_extend_loop_live(edi=loop_start, esi=loop_end): extend loop-carried vars across back-edge
 a64_extend_loop_live:
-    lea r8, [rip + a64_var_first]
-    lea r9, [rip + a64_var_last]
+    mov r8, qword ptr [rip + a64_var_first]
+    mov r9, qword ptr [rip + a64_var_last]
     xor ecx, ecx
 1:  cmp ecx, A64_REG_VARS
     jae 2f
@@ -429,7 +429,7 @@ a64_scan_node:
     call a64_add_weight
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lasn_ret
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     or byte ptr [rdx + rdi], 8              # pointer/value escapes beyond .len()!
     mov rcx, qword ptr [rip + a64_cur_vmeta]
     movzx eax, byte ptr [rcx + rdi * 4]
@@ -445,7 +445,7 @@ a64_scan_node:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lasn_a
     # Track known-length single-assignment strings (bit 1 = reassigned, bit 2 = known-len stdlib init)
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_ASSIGN
     jne .Lasn_chk_klen_let
     or byte ptr [rdx + rdi], 2
@@ -743,7 +743,7 @@ a64_scan_node:
     mov ecx, dword ptr [rax + NODE_OFF_SYM]
     cmp ecx, A64_MAX_VARS
     jae .Lasn_call_args
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     or byte ptr [rdx + rcx], 1              # addrOf taken -> force stack slot
     jmp .Lasn_call_args
 
@@ -771,7 +771,7 @@ a64_scan_node:
     jae .Lasn_ret
     mov edi, dword ptr [rbx + 16 + r12 * 4]
     cmp edi, A64_MAX_VARS; jae 2f
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     or byte ptr [rdx + rdi], 8
 2:  mov esi, r13d
     call a64_add_weight
@@ -785,7 +785,7 @@ a64_scan_node:
 1:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae 2f
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     or byte ptr [rdx + rdi], 8
 2:  mov esi, r13d
     call a64_add_weight
@@ -801,7 +801,7 @@ a64_scan_node:
 .Lasn_idx_asg:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae 2f
-    lea rdx, [rip + a64_var_flags]
+    mov rdx, qword ptr [rip + a64_var_flags]
     or byte ptr [rdx + rdi], 8
 2:  mov esi, r13d
     call a64_add_weight
@@ -841,7 +841,7 @@ a64_scan_node:
 a64_var_is_scalar_eligible:
     cmp edi, A64_MAX_VARS
     jae .Lave_stk
-    lea rcx, [rip + a64_var_flags]
+    mov rcx, qword ptr [rip + a64_var_flags]
     test byte ptr [rcx + rdi], 1
     jnz .Lave_stk                           # addrOf taken -> must stay on stack
     mov rcx, qword ptr [rip + a64_cur_vmeta]
@@ -886,13 +886,13 @@ a64_analyze_fn:
     # Initialize just the slots used by this function.
     test r13d, r13d
     jz .Laaf_tables_done
-    lea rdi, [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
-    lea rdi, [rip + a64_var_flags];  mov esi, r13d;             call mem_zero
-    lea rdi, [rip + a64_var_tried];  mov esi, r13d;             call mem_zero
-    lea rdi, [rip + a64_var_klen_off]; mov esi, r13d; shl esi, 2; call mem_zero
-    lea rcx, [rip + a64_var_loc]
-    lea r8,  [rip + a64_var_first]
-    lea r9,  [rip + a64_var_last]
+    mov rdi, qword ptr [rip + a64_var_weight]; mov esi, r13d; shl esi, 2; call mem_zero
+    mov rdi, qword ptr [rip + a64_var_flags];  mov esi, r13d;             call mem_zero
+    mov rdi, qword ptr [rip + a64_var_tried];  mov esi, r13d;             call mem_zero
+    mov rdi, qword ptr [rip + a64_var_klen_off]; mov esi, r13d; shl esi, 2; call mem_zero
+    mov rcx, qword ptr [rip + a64_var_loc]
+    mov r8, qword ptr [rip + a64_var_first]
+    mov r9, qword ptr [rip + a64_var_last]
     xor eax, eax
 2:  cmp eax, r13d
     jae .Laaf_tables_done
@@ -985,8 +985,10 @@ a64_analyze_fn:
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz 1f
     xor edi, edi; mov esi, 2; call a64_add_weight
-    mov dword ptr [rip + a64_var_first + 0], 0
-    mov dword ptr [rip + a64_var_last  + 0], 0x3FFFFFFF # sret_ptr live until every return!
+    mov rax, qword ptr [rip + a64_var_first]
+    mov dword ptr [rax], 0
+    mov rax, qword ptr [rip + a64_var_last]
+    mov dword ptr [rax], 0x3FFFFFFF # sret_ptr live until every return!
 1:  mov rbx, qword ptr [r14 + NODE_OFF_A]
 2:  cmp rbx, -1
     je 3f
@@ -998,8 +1000,8 @@ a64_analyze_fn:
     call a64_add_weight
     pop rcx
     cmp ecx, A64_MAX_VARS; jae 20f
-    lea rdx, [rip + a64_var_first]; mov dword ptr [rdx + rcx * 4], 0
-    lea rdx, [rip + a64_var_last];  mov dword ptr [rdx + rcx * 4], 1
+    mov rdx, qword ptr [rip + a64_var_first]; mov dword ptr [rdx + rcx * 4], 0
+    mov rdx, qword ptr [rip + a64_var_last];  mov dword ptr [rdx + rcx * 4], 1
 20: mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
     cmp ecx, TY_SLICE_BASE; jb 21f
@@ -1011,8 +1013,8 @@ a64_analyze_fn:
     call a64_add_weight
     pop rcx
     cmp ecx, A64_MAX_VARS; jae 21f
-    lea rdx, [rip + a64_var_first]; mov dword ptr [rdx + rcx * 4], 0
-    lea rdx, [rip + a64_var_last];  mov dword ptr [rdx + rcx * 4], 1
+    mov rdx, qword ptr [rip + a64_var_first]; mov dword ptr [rdx + rcx * 4], 0
+    mov rdx, qword ptr [rip + a64_var_last];  mov dword ptr [rdx + rcx * 4], 1
 21: pop rax
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 2b
@@ -1026,7 +1028,7 @@ a64_analyze_fn:
     mov rax, qword ptr [rip + a64_nrvo_var]
     cmp rax, 0
     jl .Laaf_fp_alloc
-    lea rcx, [rip + a64_var_weight]
+    mov rcx, qword ptr [rip + a64_var_weight]
     mov esi, dword ptr [rcx + rax * 4]
     xor edi, edi
     call a64_add_weight
@@ -1061,10 +1063,10 @@ a64_analyze_fn:
 .Laaf_fp_find:
     cmp r10d, r13d
     jae .Laaf_fp_pick
-    lea rcx, [rip + a64_var_tried]
+    mov rcx, qword ptr [rip + a64_var_tried]
     cmp byte ptr [rcx + r10], 0
     jne .Laaf_fp_fn
-    lea rcx, [rip + a64_var_weight]
+    mov rcx, qword ptr [rip + a64_var_weight]
     mov eax, dword ptr [rcx + r10 * 4]
     cmp eax, r9d
     jbe .Laaf_fp_fn
@@ -1083,7 +1085,7 @@ a64_analyze_fn:
 .Laaf_fp_pick:
     cmp r8d, -1
     je .Laaf_int_start
-    lea rcx, [rip + a64_var_tried]
+    mov rcx, qword ptr [rip + a64_var_tried]
     mov byte ptr [rcx + r8], 1
     # Find first pool dReg whose assigned vars do NOT overlap [first[r8], last[r8]]
     xor ebx, ebx                            # pool idx
@@ -1102,7 +1104,7 @@ a64_analyze_fn:
     inc ebx
     jmp .Laaf_fp_tryreg
 .Laaf_fp_assign:
-    lea rdx, [rip + a64_var_loc]
+    mov rdx, qword ptr [rip + a64_var_loc]
     mov dword ptr [rdx + r8 * 4], ecx
     cmp eax, 20
     jae .Laaf_fpl
@@ -1129,10 +1131,10 @@ a64_analyze_fn:
 .Laaf_int_find:
     cmp r10d, r13d
     jae .Laaf_int_pick
-    lea rcx, [rip + a64_var_tried]
+    mov rcx, qword ptr [rip + a64_var_tried]
     cmp byte ptr [rcx + r10], 0
     jne .Laaf_int_fn
-    lea rcx, [rip + a64_var_weight]
+    mov rcx, qword ptr [rip + a64_var_weight]
     mov eax, dword ptr [rcx + r10 * 4]
     cmp eax, r9d
     jbe .Laaf_int_fn
@@ -1151,7 +1153,7 @@ a64_analyze_fn:
 .Laaf_int_pick:
     cmp r8d, -1
     je .Laaf_save_calc
-    lea rcx, [rip + a64_var_tried]
+    mov rcx, qword ptr [rip + a64_var_tried]
     mov byte ptr [rcx + r8], 1
     xor ebx, ebx
 .Laaf_int_tryreg:
@@ -1168,7 +1170,7 @@ a64_analyze_fn:
     inc ebx
     jmp .Laaf_int_tryreg
 .Laaf_int_assign:
-    lea rdx, [rip + a64_var_loc]
+    mov rdx, qword ptr [rip + a64_var_loc]
     mov dword ptr [rdx + r8 * 4], eax
     cmp eax, 19
     jb .Laaf_il
@@ -1221,7 +1223,7 @@ a64_analyze_fn:
     xor r8d, r8d
 .Laaf_klen_loop:
     cmp r8d, r13d; jae .Laaf_klen_done
-    lea rcx, [rip + a64_var_flags]
+    mov rcx, qword ptr [rip + a64_var_flags]
     movzx eax, byte ptr [rcx + r8]
     and eax, 7
     cmp eax, 4; jne .Laaf_klen_next
@@ -1232,7 +1234,7 @@ a64_analyze_fn:
     lea rax, [r14 + r9 + 8]
     cmp rax, 255; ja .Laaf_klen_done
     add r9d, 8
-    lea rdx, [rip + a64_var_klen_off]
+    mov rdx, qword ptr [rip + a64_var_klen_off]
     mov dword ptr [rdx + r8 * 4], eax
 .Laaf_klen_next:
     inc r8d; jmp .Laaf_klen_loop
@@ -1247,7 +1249,7 @@ a64_analyze_fn:
     jae .Laaf_pnext
     cmp r8d, dword ptr [rip + a64_nrvo_var]
     je .Laaf_vnext                          # NRVO var lives directly in caller's sret_ptr!
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     cmp dword ptr [rcx + r8 * 4], -1
     jne .Laaf_vnext                         # already in hardware register
     mov rsi, qword ptr [rip + a64_cur_vmeta]
@@ -1272,11 +1274,11 @@ a64_analyze_fn:
     jne .Laaf_vnext
     add r9d, 8
     lea eax, [r9d + r14d]
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov dword ptr [rcx + r8 * 4], eax
     jmp .Laaf_vnext
 .Laaf_cls_agg:
-    lea rsi, [rip + a64_var_weight]
+    mov rsi, qword ptr [rip + a64_var_weight]
     cmp dword ptr [rsi + r8 * 4], 0
     je .Laaf_cls_agg_cold
     cmp r15d, 1
@@ -1288,7 +1290,7 @@ a64_analyze_fn:
 .Laaf_cls_agg_place:
     add r9d, ecx
     lea eax, [r9d + r14d]
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov dword ptr [rcx + r8 * 4], eax
     jmp .Laaf_vnext
 .Laaf_cls_array:
@@ -1309,7 +1311,7 @@ a64_analyze_fn:
     sub ecx, r14d
     mov r9d, ecx
 10: lea eax, [r9d + r14d]
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov dword ptr [rcx + r8 * 4], eax
 .Laaf_vnext:
     inc r8d
@@ -1374,7 +1376,7 @@ a64_field_root:
     jnz .Lafr_local
 .Lafr_byref:
     # BYREF struct pointer: either in xReg or on stack
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + r12 * 4]
     cmp eax, 0
     jl 3f
@@ -1389,7 +1391,7 @@ a64_field_root:
     mov edx, ebx
     pop r12; pop rbx; ret
 .Lafr_local:
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov edx, ebx
     sub edx, dword ptr [rcx + r12 * 4]      # signed offset from x29: field_off - var_off
     mov eax, -1
@@ -2113,7 +2115,9 @@ a64_emit_branch_false:
     cmp ebx, TOK_NEQ; jne .Labf_no_mod
 .Labf_mod_chk:
     cmp eax, TY_I64; je 101f
-    cmp eax, TY_U64; jne .Labf_no_mod
+    cmp eax, TY_U64; je 101f
+    cmp eax, TY_U8;  jb .Labf_no_mod
+    cmp eax, TY_U32; ja .Labf_no_mod
 101: mov rdi, qword ptr [r12 + NODE_OFF_A]
     shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
     cmp dword ptr [rdi + NODE_OFF_KIND], NODE_BINARY; jne .Labf_no_mod
@@ -2130,7 +2134,7 @@ a64_emit_branch_false:
     mov r10, qword ptr [r9 + NODE_OFF_A]
     test r10, r10; jle .Labf_no_mod
     lea r11, [r10 - 1]
-    test r10, r11; jnz .Labf_no_mod
+    test r10, r11; jnz .Labf_odd_mod
     # pow2 in r10 (1..2^63); decompose lhs into a base reg or x0
     push r10
     push rdi
@@ -2156,6 +2160,53 @@ a64_emit_branch_false:
     je 103f
     xor edi, edi
 103: call a64_emit_bcond_ph
+    jmp .Labf_rec
+
+# Lemire divisibility test for odd constant c >= 3 on u8/u16/u32:
+#   x % c == 0  <==>  (u32)(x * c^-1 mod 2^32) <= floor(0xFFFFFFFF / c)
+.Labf_odd_mod:
+    cmp eax, TY_U8;  jb .Labf_no_mod
+    cmp eax, TY_U32; ja .Labf_no_mod
+    cmp r10, 3; jl .Labf_no_mod
+    cmp r10, 0x7FFFFFFF; jg .Labf_no_mod
+    test r10d, 1; jz .Labf_no_mod
+    # Compute inv = c^-1 mod 2^32 (4 Newton steps)
+    mov eax, r10d
+    mov r8d, 4
+104: mov edx, r10d
+    imul edx, eax
+    mov esi, 2
+    sub esi, edx
+    imul eax, esi
+    dec r8d
+    jnz 104b
+    mov r14d, eax                            # inv
+    mov eax, 0xFFFFFFFF
+    xor edx, edx
+    div r10d
+    mov r15d, eax                            # lim = floor(0xFFFFFFFF / c)
+    push rdi
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    call a64_try_ireg
+    cmp eax, 0; jge 105f
+    mov rdi, qword ptr [rsp]
+    mov rdi, qword ptr [rdi + NODE_OFF_A]
+    call a64_emit_expr
+    xor eax, eax
+105: pop rdi
+    push rax
+    mov edi, 1; mov esi, r14d; call a64_mov_imm64 # w1 = inv
+    pop rax
+    shl eax, 5
+    mov edi, 0x1B017C00; or edi, eax         # mul w0, wN, w1
+    call a64_emit32
+    mov edi, 1; mov esi, r15d; call a64_mov_imm64 # w1 = lim
+    mov edi, 0x6B01001F; call a64_emit32     # cmp w0, w1
+    cmp ebx, TOK_EQ
+    mov edi, 8                               # b.hi (false when == 0)
+    je 106f
+    mov edi, 9                               # b.ls (false when != 0)
+106: call a64_emit_bcond_ph
     jmp .Labf_rec
 .Labf_no_mod:
 
@@ -2307,7 +2358,7 @@ a64_store_d0_at:
     mov r12d, esi
     test edx, edx
     jnz .Lasd_ptr
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov edx, r12d
     sub edx, dword ptr [rcx + rbx * 4]
     cmp edx, -256; jl .Lasd_loc_big
@@ -2322,7 +2373,7 @@ a64_store_d0_at:
     pop r12; pop rbx; ret
 .Lasd_ptr:
     cmp ebx, A64_MAX_VARS; jae .Lasd_ptr_ld
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0; jl .Lasd_ptr_ld
     cmp eax, 32; jge .Lasd_ptr_ld
@@ -2354,7 +2405,7 @@ a64_store_xzr_at:
     mov r13d, ecx
     test edx, edx
     jnz .Lasz_ptr
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov edx, r12d
     sub edx, dword ptr [rcx + rbx * 4]
     cmp edx, -256; jl .Lasz_loc_big
@@ -2377,7 +2428,7 @@ a64_store_xzr_at:
     pop r13; pop r12; pop rbx; ret
 .Lasz_ptr:
     cmp ebx, A64_MAX_VARS; jae .Lasz_ptr_ld
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0; jl .Lasz_ptr_ld
     cmp eax, 32; jge .Lasz_ptr_ld
@@ -2439,7 +2490,7 @@ a64_store_x0_at:
 .Lasx_qword:
     test r13d, r13d
     jnz .Lasx_ptr
-    lea rcx, [rip + a64_var_off]
+    mov rcx, qword ptr [rip + a64_var_off]
     mov edx, r12d
     sub edx, dword ptr [rcx + rbx * 4]
     cmp edx, -256; jl .Lasx_loc_big
@@ -2454,7 +2505,7 @@ a64_store_x0_at:
     pop r14; pop r13; pop r12; pop rbx; ret
 .Lasx_ptr:
     cmp ebx, A64_MAX_VARS; jae .Lasx_ptr_ld
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 0; jl .Lasx_ptr_ld
     cmp eax, 32; jge .Lasx_ptr_ld
@@ -3928,7 +3979,7 @@ a64_try_inline_body:
     mov rax, qword ptr [rip + a64_inl_d_cur];      mov qword ptr [rsp + 80], rax
     mov rax, qword ptr [rip + a64_inl_ret_active]; mov qword ptr [rsp + 88], rax
     mov rax, qword ptr [rip + a64_inl_ret_cnt];    mov qword ptr [rsp + 96], rax
-    lea rdi, [rsp + 104]; lea rsi, [rip + a64_var_loc]; mov edx, 128; call mem_copy
+    lea rdi, [rsp + 104]; mov rsi, qword ptr [rip + a64_var_loc]; mov edx, 128; call mem_copy
     cmp qword ptr [rsp + 88], 0; je 1f
     lea rdi, [rsp + 232]; lea rsi, [rip + a64_inl_ret_offs]; mov edx, 256; call mem_copy
 1:
@@ -3954,7 +4005,7 @@ a64_try_inline_body:
     xor ebx, ebx
 .Latib_alloc:
     cmp ebx, r14d; jae .Latib_params
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov dword ptr [rcx + rbx * 4], -1
     cmp byte ptr [rsp + 8 + rbx], 0; je .Latib_anext
     mov rsi, qword ptr [rip + a64_cur_vmeta]
@@ -4036,7 +4087,7 @@ a64_try_inline_body:
 
 .Latib_restore:
     # Restore caller state completely
-    lea rdi, [rip + a64_var_loc]; lea rsi, [rsp + 104]; mov edx, 128; call mem_copy
+    mov rdi, qword ptr [rip + a64_var_loc]; lea rsi, [rsp + 104]; mov edx, 128; call mem_copy
     cmp qword ptr [rsp + 88], 0; je 2f
     lea rdi, [rip + a64_inl_ret_offs]; lea rsi, [rsp + 232]; mov edx, 256; call mem_copy
 2:  mov rax, qword ptr [rsp + 48]; mov qword ptr [rip + a64_cur_fn_idx], rax
@@ -4188,7 +4239,7 @@ a64_try_if_fcsel:
     mov ebx, dword ptr [r14 + NODE_OFF_SYM]
     cmp ebx, dword ptr [r15 + NODE_OFF_SYM]; jne .Laif_no
     cmp ebx, A64_MAX_VARS; jae .Laif_no
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov r13d, dword ptr [rcx + rbx * 4]
     cmp r13d, 32; jl .Laif_no
     sub r13d, 32                            # target dReg
@@ -4502,6 +4553,8 @@ a64_node_uses_var:
     cmp eax, NODE_STRUCT_LIT; je .Lanuv_list
     cmp eax, NODE_ENUM_VAL;   je .Lanuv_list
     cmp eax, NODE_CALL;       je .Lanuv_list
+    cmp eax, NODE_BLOCK;      je .Lanuv_list
+    cmp eax, NODE_ASSIGN;     je .Lanuv_sym_a
     cmp eax, NODE_INT;   je .Lanuv_0
     cmp eax, NODE_FLOAT; je .Lanuv_0
     cmp eax, NODE_BOOL;  je .Lanuv_0
@@ -4540,9 +4593,9 @@ a64_node_uses_var:
 
 # a64_reg_conflicts(edi=var_v, esi=encoded_loc, edx=nvars) -> eax (1 if any var already in loc overlaps v)
 a64_reg_conflicts:
-    lea r8,  [rip + a64_var_first]
-    lea r9,  [rip + a64_var_last]
-    lea r10, [rip + a64_var_loc]
+    mov r8, qword ptr [rip + a64_var_first]
+    mov r9, qword ptr [rip + a64_var_last]
+    mov r10, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [r8 + rdi * 4]       # first[v]
     mov r11d, dword ptr [r9 + rdi * 4]      # last[v]
     xor ecx, ecx
@@ -4616,7 +4669,7 @@ a64_emit_unrolled_body:
     cmp dword ptr [rax + NODE_OFF_NEXT], -1; jne .Laeub_loop
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_ASSIGN; jne .Laeub_loop
     mov edi, dword ptr [rax + NODE_OFF_SYM]; cmp edi, A64_MAX_VARS; jae .Laeub_loop
-    lea rcx, [rip + a64_var_loc]; cmp dword ptr [rcx + rdi * 4], 32; jl .Laeub_loop
+    mov rcx, qword ptr [rip + a64_var_loc]; cmp dword ptr [rcx + rdi * 4], 32; jl .Laeub_loop
     mov rdi, qword ptr [rax + NODE_OFF_A]; mov esi, 5; call a64_fexpr_pure
     test eax, eax; jz .Laeub_loop
     mov rdi, r12; lea rsi, [rsp + 0]; call a64_find_first_f64_lit
@@ -4676,7 +4729,7 @@ a64_try_peel_div1:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_ASSIGN; jne .Latpd_no
     mov ebx, dword ptr [rax + NODE_OFF_SYM]
     cmp ebx, A64_MAX_VARS; jae .Latpd_no
-    lea rcx, [rip + a64_var_loc]; cmp dword ptr [rcx + rbx * 4], 32; jl .Latpd_no
+    mov rcx, qword ptr [rip + a64_var_loc]; cmp dword ptr [rcx + rbx * 4], 32; jl .Latpd_no
     mov rax, qword ptr [rax + NODE_OFF_A]; cmp rax, -1; je .Latpd_no
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_FLOAT; jne .Latpd_no
@@ -4758,7 +4811,7 @@ a64_try_peel_half_div:
     mov qword ptr [rsp + 88], rax
     mov ebx, dword ptr [rax + NODE_OFF_SYM] # v_id
     cmp ebx, A64_MAX_VARS; jae .Latphd_no
-    lea rcx, [rip + a64_var_loc]; cmp dword ptr [rcx + rbx * 4], 32; jl .Latphd_no
+    mov rcx, qword ptr [rip + a64_var_loc]; cmp dword ptr [rcx + rbx * 4], 32; jl .Latphd_no
     mov rdx, qword ptr [rax + NODE_OFF_A]; cmp rdx, -1; je .Latphd_no
     shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
     cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Latphd_no

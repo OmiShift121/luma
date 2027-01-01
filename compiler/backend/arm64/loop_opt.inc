@@ -1517,7 +1517,7 @@ a64_try_f64_matrix_jloop:
     cmp dword ptr [r15 + NODE_OFF_NEXT], -1; jne .Lafm_no
     mov ebx, dword ptr [r15 + NODE_OFF_SYM] # total_var
     cmp ebx, A64_MAX_VARS; jae .Lafm_no
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov eax, dword ptr [rcx + rbx * 4]
     cmp eax, 32; jl .Lafm_no
     sub eax, 32
@@ -2347,14 +2347,18 @@ a64_try_trial_div_while:
     # Peel d == 2 fast check (catches ALL 50% even numbers in 1 cycle tst with ZERO udiv!)
     # If xD == 2: if xN < 4 -> done (2, 3 are prime); if (xN & 1) == 0 -> break at d=2; else xD = 3!
     mov edi, r14d; shl edi, 5; or edi, 0xF100081F; call a64_emit32 # cmp xD, #2
-    mov edi, 1; call a64_emit_bcond_ph; push rax     # b.ne .after_peel2
+    mov edi, 1; call a64_emit_bcond_ph; push rax     # b.ne .after_peel2 (or slow64 if eff_step==2 && step==1!)
     mov edi, r15d; shl edi, 5; or edi, 0xF100101F; call a64_emit32 # cmp xN, #4
     mov edi, 11; call a64_emit_bcond_ph; push rax    # b.lt .peel_done_2 (need patch to .done!)
     mov edi, r15d; shl edi, 5; or edi, 0xF240001F; call a64_emit32 # tst xN, #1
     mov edi, 0; call a64_emit_bcond_ph; push rax     # b.eq .peel_hit_2
     mov edi, 0xD2800060; or edi, r14d; call a64_emit32 # mov xD, #3
-    # Now check d == 3 ONCE before entering 2x unrolled loop (catches 33% of odd numbers in 1 div!)
+    # If eff_step==2 was promoted from step==1, non-2 entry must take slow64 (not skip even divisors!)
+    mov eax, dword ptr [rsp + 48 + 24]
+    cmp eax, dword ptr [rsp + 48 + 8]
+    jne 101f
     mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # .after_peel2:
+101:
     # (Keep peel_done_2 at [rsp+8], peel_hit_2 at [rsp+0], dummy at [rsp+16])
     # Single-step peel for current d (usually 3!):
     mov edi, r14d; shl edi, 16; mov eax, r14d; shl eax, 5
@@ -2462,7 +2466,11 @@ a64_try_trial_div_while:
     mov rdi, qword ptr [rsp + 104]; mov rsi, r13; call a64_patch_b19 # [S1]
     mov rdi, qword ptr [rsp + 96];  mov rsi, r13; call a64_patch_b19 # [S2]
     mov rdi, qword ptr [rsp + 88];  mov rsi, r13; call a64_patch_b19 # [S3]
-    mov ebx, dword ptr [rsp + 112 + 8]      # original step (1 or 2)
+    mov eax, dword ptr [rsp + 112 + 24]
+    cmp eax, dword ptr [rsp + 112 + 8]
+    je 102f
+    mov rdi, qword ptr [rsp + 80];  mov rsi, r13; call a64_patch_b19 # [A2]
+102: mov ebx, dword ptr [rsp + 112 + 8]      # original step (1 or 2)
     mov r13, qword ptr [rip + g_code_len]
     mov edi, r14d; shl edi, 16; mov eax, r14d; shl eax, 5
     or edi, eax; or edi, 0x9B007C02; call a64_emit32

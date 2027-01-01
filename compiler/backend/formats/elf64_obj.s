@@ -17,7 +17,7 @@
 
 SEC_BSS
 .p2align 3
-eo_fn_sym:      .space EO_MAX_FNS * 4   # u32 symtab index for each extern fn_idx
+eo_fn_sym:      .quad 0                 # u32 symtab index for each extern fn_idx
 eo_text_off:    .quad 0
 eo_rodata_off:  .quad 0
 eo_symtab_off:  .quad 0
@@ -105,7 +105,12 @@ elf64_obj_emit:
     push r14
     push r15
 
-    mov r12, qword ptr [rip + g_out_buf]
+    cmp qword ptr [rip + eo_fn_sym], 0
+    jne 1f
+    mov rdi, EO_MAX_FNS * 4
+    call sys_mmap_anon
+    mov qword ptr [rip + eo_fn_sym], rax
+1:  mov r12, qword ptr [rip + g_out_buf]
     mov r13, qword ptr [rip + g_code_len]
     mov r14, qword ptr [rip + g_rodata_len]
 
@@ -229,7 +234,7 @@ elf64_obj_emit:
     jz .Leo_sc_next
     cmp rbx, EO_MAX_FNS
     jae .Leo_sc_next
-    lea rax, [rip + eo_fn_sym]
+    mov rax, qword ptr [rip + eo_fn_sym]
     mov dword ptr [rax + rbx * 4], r15d
     mov rdi, qword ptr [r13 + FN_OFF_NAME_PTR]
     mov esi, dword ptr [r13 + FN_OFF_NAME_LEN]
@@ -294,7 +299,7 @@ elf64_obj_emit:
 
 .Leo_r_extern:
     # R_X86_64_PLT32 against extern sym_idx, addend = -4
-    lea r9, [rip + eo_fn_sym]
+    mov r9, qword ptr [rip + eo_fn_sym]
     mov eax, dword ptr [r9 + r8 * 4]
     shl rax, 32
     or rax, R_X86_64_PLT32

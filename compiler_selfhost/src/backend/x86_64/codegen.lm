@@ -621,7 +621,7 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0x53); emit8(ir, mem, 0x41); emit8(ir, mem, 0x54); emit8(ir, mem, 0x41); emit8(ir, mem, 0x55); // push rbx, r12, r13
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFB);                            // mov rbx, rdi (sz)
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCC);                            // mov r12, rcx (&bss[0x2000])
-            emit8(ir, mem, 0xBE); emit32(ir, mem, 65536);                                                // mov esi, 65536
+            emit8(ir, mem, 0xBE); emit32(ir, mem, 16384);                                                // mov esi, 16384 (16 KiB min chunk)
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xF7);                            // cmp rdi, rsi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0x47); emit8(ir, mem, 0xF7);      // cmova rsi, rdi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC6); emit32(ir, mem, 4095);     // add rsi, 4095

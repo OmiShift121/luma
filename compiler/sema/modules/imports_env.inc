@@ -1,7 +1,7 @@
 # compiler/sema/modules/imports_env.inc — Function/import resolution, scopes & vars
 SEC_TEXT
 
-# sema_fn_hash(rdi=ptr, rsi=len, edx=mod) -> eax (0..4095)
+# sema_fn_hash(rdi=ptr, rsi=len, edx=mod) -> eax (masked by s_fn_ht_mask)
 sema_fn_hash:
     mov eax, 2166136261
     xor r8d, r8d
@@ -14,7 +14,7 @@ sema_fn_hash:
     jmp 1b
 2:  imul edx, edx, 16777619
     xor eax, edx
-    and eax, 65535
+    and eax, dword ptr [rip + s_fn_ht_mask]
     ret
 
 # sema_sync_fn_ht(): keeps O(1) s_fn_ht_slots in sync with g_fns[0..g_fn_count]
@@ -24,19 +24,37 @@ sema_sync_fn_ht:
     mov r15, qword ptr [rip + g_fns]
     cmp r14, 49152
     jae .Lsfht_done                         # >75% full: caller falls back to linear
-    mov rbx, qword ptr [rip + s_fn_ht_built]
+    # Choose smallest power-of-2 mask with <50% load factor (4 KiB / 32 KiB / 256 KiB)
+    mov eax, 1023
+    cmp r14, 512
+    jbe 10f
+    mov eax, 8191
+    cmp r14, 4096
+    jbe 10f
+    mov eax, 65535
+10: mov rbx, qword ptr [rip + s_fn_ht_built]
     cmp r15, qword ptr [rip + s_fn_ht_base]
     jne .Lsfht_reset
+    cmp rax, qword ptr [rip + s_fn_ht_mask]
+    ja .Lsfht_reset
     cmp r14, rbx
     jb .Lsfht_reset
     je .Lsfht_done
     jmp .Lsfht_ins_loop
 .Lsfht_reset:
+    # Fresh BSS starts zeroed: only clear previously used slots on subsequent compiles/resizes!
+    mov rcx, qword ptr [rip + s_fn_ht_mask]
+    cmp qword ptr [rip + s_fn_ht_base], 0
+    je 11f
+    inc rcx
+    shr rcx, 1                              # (old_mask + 1) * 4 / 8 qwords
+    push rax
     lea rdi, [rip + s_fn_ht_slots]
     xor eax, eax
-    mov ecx, 32768                          # 65536 * 4 / 8
     cld
     rep stosq
+    pop rax
+11: mov qword ptr [rip + s_fn_ht_mask], rax
     mov qword ptr [rip + s_fn_ht_base], r15
     xor ebx, ebx
 .Lsfht_ins_loop:
@@ -75,7 +93,7 @@ sema_sync_fn_ht:
     jnz .Lsfht_skip
 .Lsfht_next:
     inc r13d
-    and r13d, 65535
+    and r13d, dword ptr [rip + s_fn_ht_mask]
     jmp .Lsfht_probe
 .Lsfht_store:
     lea eax, [rbx + 1]
@@ -90,7 +108,7 @@ sema_sync_fn_ht:
     ret
 
 # find_fn(rdi=name_ptr, rsi=name_len) -> rax (fn_idx or -1)
-# O(1) hash lookup for g_cur_mod functions, fallback to imports (or linear if >=3072 fns).
+# Linear scan for <=32 fns (0 bytes HT touched!), O(1) dynamic hash table above 32 fns.
 .global sema_find_fn
 sema_find_fn:
     push rbx
@@ -100,6 +118,8 @@ sema_find_fn:
     mov r12, rdi
     mov r13, rsi
     mov r14, qword ptr [rip + g_fn_count]
+    cmp r14, 32
+    jbe .Lff_linear
     cmp r14, 49152
     jae .Lff_linear
     cmp r14, qword ptr [rip + s_fn_ht_built]
@@ -137,7 +157,7 @@ sema_find_fn:
 .Lff_ht_next:
     pop rax
     inc ebx
-    and ebx, 65535
+    and ebx, dword ptr [rip + s_fn_ht_mask]
     jmp .Lff_ht_probe
 .Lff_ht_hit:
     pop rax
@@ -175,7 +195,7 @@ sema_find_fn:
     test rax, rax
     js .Lff_none
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     movsxd rax, dword ptr [rcx + rax + IMP_OFF_FN]
     jmp .Lff_ret
 .Lff_none:
@@ -201,7 +221,7 @@ sema_find_import:
     jae .Lfi_none
     mov rax, rbx
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     add rax, rcx
     cmp dword ptr [rax + IMP_OFF_FN], 0
     jl .Lfi_next
@@ -247,7 +267,7 @@ sema_find_ns_import:
     jae .Lfni_none
     mov rax, rbx
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     add rax, rcx
     cmp dword ptr [rax + IMP_OFF_FN], -2
     jne .Lfni_next
@@ -354,7 +374,7 @@ resolve_imports:
     jae .Lri_done
     mov r12, rbx
     shl r12, IMP_SHIFT
-    lea rax, [rip + g_imp_tab]
+    mov rax, qword ptr [rip + g_imp_tab]
     add r12, rax                            # r12 = import entry
 
     # Namespace import (`import * as ns from "..."` / `import ns from "..."`)
@@ -415,7 +435,7 @@ resolve_imports:
     jmp .Lri_next
 .Lri_ns_dup:
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     mov r9d, dword ptr [rcx + rax + IMP_OFF_LOCAL]
     inc r9
     mov edi, dword ptr [r12 + IMP_OFF_LOCAL]
@@ -518,7 +538,7 @@ sema_def_tok_of:
     test rax, rax
     js 2f
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     mov eax, dword ptr [rcx + rax + IMP_OFF_LOCAL]
     ret
 2:  mov eax, edx

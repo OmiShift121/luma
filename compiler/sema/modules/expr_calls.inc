@@ -708,7 +708,7 @@ sema_expr:
     test rax, rax
     js .Lse_c_pre_args
     shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     cmp dword ptr [rcx + rax + IMP_OFF_TARGET], MOD_BUILTIN_SYNC
     je .Lse_bi_sync_spawn
 
@@ -978,7 +978,7 @@ sema_expr:
     mov qword ptr [r12 + NODE_OFF_B], 0
     jmp .Lse_c_user
 10: shl rax, IMP_SHIFT
-    lea rcx, [rip + g_imp_tab]
+    mov rcx, qword ptr [rip + g_imp_tab]
     mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
     cmp eax, MOD_BUILTIN_NET
     je .Lse_c_ns_net

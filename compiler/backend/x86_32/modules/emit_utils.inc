@@ -127,7 +127,7 @@ x32_emit_jcc_trap:
     mov ebx, esi
     call x32_emit_jcc_ph
     mov rcx, qword ptr [rip + x32_trap_cnt]
-    lea rdx, [rip + x32_trap_tab]
+    mov rdx, qword ptr [rip + x32_trap_tab]
     shl rcx, 4
     mov dword ptr [rdx + rcx + 0], eax
     mov dword ptr [rdx + rcx + 4], ebx
@@ -148,7 +148,7 @@ x32_flush_traps:
     xor r13d, r13d
 .Lx32ft_loop:
     cmp r13, r12; jae .Lx32ft_done
-    lea rbx, [rip + x32_trap_tab]
+    mov rbx, qword ptr [rip + x32_trap_tab]
     mov rax, r13; shl rax, 4
     mov edi, dword ptr [rbx + rax + 0]
     mov esi, dword ptr [rbx + rax + 4]

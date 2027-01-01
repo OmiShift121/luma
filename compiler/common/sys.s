@@ -124,6 +124,19 @@ sys_mmap_anon:
     syscall
     ret
 
+# sys_release_mem(rdi=ptr, rsi=len) -> Linux madvise(MADV_DONTNEED=4)
+.global sys_release_mem
+sys_release_mem:
+    test rdi, rdi; jz 1f
+    test rsi, rsi; jz 1f
+    add rsi, 4095
+    and rsi, -4096
+    mov edx, 4
+    mov eax, 28
+    syscall
+1:  xor eax, eax
+    ret
+
 # sys_mkdir(rdi=path, rsi=mode) -> rax
 .global sys_mkdir
 sys_mkdir:

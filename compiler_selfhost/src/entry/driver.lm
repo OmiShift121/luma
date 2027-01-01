@@ -7,7 +7,7 @@ import { hostDefaultTarget, hostTargetName, hostReadLine, hostBytesToStr } from 
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
-    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, ST_LARGE,
+    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
     ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "../common/defs.lm";
 import { compileFrontend } from "../frontend/frontend.lm";
@@ -284,7 +284,9 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
     }
 }
 
-function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 {
+function appendFileToSrc(mem: u8[], scratch: u8[], curAndMax: i64, path: str): i64 {
+    const curLen = curAndMax >> 28;
+    const maxSrc = curAndMax & 0xFFFFFFF;
     const nread = fs.readBytes(path, scratch) as i64;
     if (nread < 0) {
         print("error: could not read file '");
@@ -292,9 +294,8 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 
         println("'");
         return -1;
     }
-    if (curLen + nread + 2 > mem.len()) {
-        println("error: combined source exceeds self-hosted buffer");
-        return -1;
+    if (curLen + nread + 2 > maxSrc) {
+        return -2;
     }
     const dst = MEM_SRC() + curLen;
     for (let i: i64 = 0; i < nread; i = i + 1) {
@@ -305,6 +306,7 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 
 }
 
 // Load entry file + all transitively imported relative `.lm` modules via BFS
+// Returns >=0 totalSrc, -1 fatal error, -2 buffer overflow (retry in larger tier)
 function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: str): i64 {
     const maxSrc = maxAndLarge >> 1;
     const isLarge = maxAndLarge & 1;
@@ -352,20 +354,19 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
                 return -1;
             }
             if (nr + 2 >= maxSrc) {
-                println("error: combined source exceeds self-hosted buffer");
-                return -1;
+                return -2;
             }
             mem[nr] = 10;
             nextSrc = nr + 1;
         } else {
-            nextSrc = appendFileToSrc(mem, scratch, totalSrc, pstr);
-            if (nextSrc < 0) { return -1; }
+            nextSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, pstr);
+            if (nextSrc < 0) { return nextSrc; }
         }
         if (nextSrc >= maxSrc) {
             println("error: combined source exceeds self-hosted buffer");
             return -1;
         }
-        // The large arena reserves 728 bytes between source and rodata.
+        // Each dynamic tier reserves at least 513 bytes between source and rodata.
         // Store up to 128 exclusive module ends there until parsing finishes.
         for (let j = 0; j < 4; j += 1) {
             mem[maxSrc + 1 + 4 * qHead + j] = (nextSrc >> (8 * j)) as u8;
@@ -410,17 +411,19 @@ function resetCompilerState(ir: i64[]) {
 }
 
 function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
+    const maxSrc = fileArgIdx[65];
     const fileCnt = fileArgIdx[64];
     let totalSrc: i64 = 0;
     for (let f: i64 = 0; f < fileCnt; f = f + 1) {
         const fpath = os.argStr(fileArgIdx[f]);
-        totalSrc = appendFileToSrc(mem, scratch, totalSrc, fpath);
-        if (totalSrc < 0) { return -1; }
+        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, fpath);
+        if (totalSrc < 0) { return totalSrc; }
     }
     return totalSrc;
 }
 
 function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacked: i64): i64 {
+    const maxSrc = maxAndLarge >> 1;
     let tgt = flagsPacked & 255;
     const mode = (flagsPacked >> 8) & 255;
     const tgtExplicit = ((flagsPacked >> 16) & 1) != 0;
@@ -436,11 +439,11 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
         return -1;
     }
     let totalSrc: i64 = loadWithImports(mem, scratch, maxAndLarge, "src/main.lm");
-    if (totalSrc < 0) { return -1; }
+    if (totalSrc < 0) { return totalSrc; }
     if (fs.exists("src/lib.lm")) {
-        totalSrc = appendFileToSrc(mem, scratch, totalSrc, "src/lib.lm");
+        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, "src/lib.lm");
     }
-    if (totalSrc < 0) { return -1; }
+    if (totalSrc < 0) { return totalSrc; }
     return (totalSrc << 8) | (tgt & 255);
 }
 
@@ -512,17 +515,31 @@ function writeBinaryOutput(out: u8[], outLen: i64, modeAndTgt: i64, outPathIn: s
     println(" bytes, native self-hosted)");
 }
 
-export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
-    let isLarge: i64 = 0;
-    if ((mem.len() as i64) > 65535) { isLarge = 1; }
-    initArenaLayout(ir, isLarge);
+function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
+    if (tgt == TGT_LINUX_X64() || tgt == TGT_MACOS_X64() || tgt == TGT_WIN_X64()) {
+        codegenX64(ir, mem, release);
+    } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
+        codegenX32(ir, mem);
+    } else if (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64() || tgt == TGT_WIN_A64()) {
+        codegenA64(ir, mem);
+    } else if (tgt == TGT_LINUX_A32()) {
+        codegenA32(ir, mem);
+    } else if (tgt == TGT_WIN_A32()) {
+        codegenWA32(ir, mem);
+    } else if (tgt == TGT_RISCV64() || tgt == TGT_RISCV32()) {
+        codegenRiscv(ir, mem);
+    } else if (tgt == TGT_MBR()) {
+        codegenMBR(ir, mem);
+    }
+}
 
+// Handles CLI commands that need zero compiler arenas (--version, --help, init, new).
+export function runCliFastPath() {
     const argc = os.argc() as i64;
     if (argc < 2) {
         printHelp();
         os.exit(0);
     }
-
     const cmd = os.argStr(1);
     if (cmd == "--version" || cmd == "-V" || cmd == "version") {
         print("luma ");
@@ -555,6 +572,154 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         println("' (luma.toml, src/main.lm)");
         os.exit(0);
     }
+}
+
+// Parse CLI args for dynamic 64-bit driver: fills fileArgIdx[0..cnt-1], fileArgIdx[64]=cnt, fileArgIdx[66]=outArgIdx (-1 if none).
+// Returns flagsPacked = (batchFlag<<24) | (expFlag<<16) | (mode<<8) | (tgt & 255).
+export function parseDriverCli64(fileArgIdx: i64[]): i64 {
+    const argc = os.argc() as i64;
+    const cmd = os.argStr(1);
+    let mode: i64 = 0; // 1 = check, 2 = build, 3 = run
+    let argStart: i64 = 2;
+    if (cmd == "check") { mode = 1; }
+    else if (cmd == "build") { mode = 2; }
+    else if (cmd == "run") { mode = 3; }
+    else if (endsWithLm(cmd)) {
+        mode = 3;
+        argStart = 1;
+    } else {
+        print("error: unknown command '");
+        print(cmd);
+        println("' (run 'luma --help')");
+        os.exit(1);
+    }
+
+    let tgt = hostDefaultTarget();
+    let tgtExplicit: i64 = 0;
+    let batchMode: i64 = 0;
+    let release: i64 = 0;
+    let outArgIdx: i64 = -1;
+    let fileCnt: i64 = 0;
+    let i = argStart;
+    while (i < argc) {
+        const a = os.argStr(i);
+        if (a == "--target" && i + 1 < argc) {
+            i = i + 1;
+            const parsed = parseTarget(os.argStr(i));
+            if (parsed < 0) {
+                print("error[E0501]: unknown target '");
+                print(os.argStr(i));
+                println("'");
+                os.exit(1);
+            }
+            tgt = parsed;
+            tgtExplicit = 1;
+        } else if (a == "-o" && i + 1 < argc) {
+            i = i + 1;
+            outArgIdx = i;
+        } else if (a == "--batch") {
+            batchMode = 1;
+        } else if (a == "--release") {
+            release = 1;
+        } else if (a == "--single-core" || a == "--no-overflow-checks") {
+            // Accepted for CLI compatibility with full pure-ASM compiler
+        } else {
+            if (fileCnt >= 64) {
+                println("error[E0501]: the self-hosted compiler supports at most 64 input files");
+                os.exit(1);
+            }
+            fileArgIdx[fileCnt] = i;
+            fileCnt = fileCnt + 1;
+        }
+        i = i + 1;
+    }
+    fileArgIdx[64] = fileCnt;
+    fileArgIdx[66] = outArgIdx;
+    return (release << 25) | (batchMode << 24) | (tgtExplicit << 16) | (mode << 8) | (tgt & 255);
+}
+
+// Load sources into mem using caller-provided ephemeral scratch buffer.
+// Returns >=0 packed (totalSrc<<8)|tgt, -1 fatal error, -2 tier overflow.
+export function loadSourcesForTier(mem: u8[], scratch: u8[], fileArgIdx: i64[], flagsPacked: i64, maxSrc: i64): i64 {
+    const fileCnt = fileArgIdx[64];
+    const maxAndLarge = (maxSrc << 1) | 1;
+    if (fileCnt == 1) {
+        const ts = loadWithImports(mem, scratch, maxAndLarge, os.argStr(fileArgIdx[0]));
+        if (ts < 0) { return ts; }
+        return (ts << 8) | (flagsPacked & 255);
+    }
+    if (fileCnt == 0) {
+        return loadProjectFiles(mem, scratch, maxAndLarge, flagsPacked);
+    }
+    fileArgIdx[65] = maxSrc;
+    const ts2 = loadMultiFiles(mem, scratch, fileArgIdx);
+    if (ts2 < 0) { return ts2; }
+    return (ts2 << 8) | (flagsPacked & 255);
+}
+
+// Compile frontend + codegen into caller-provided `ir` & `mem`; copies header to `hdr[0..81]`.
+// Returns 0 = ok, 1 = compile error, 2 = tier limit exceeded (retry in next tier).
+export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loaded: i64, flagsPacked: i64): i64 {
+    const mode = (flagsPacked >> 8) & 255;
+    const release = ((flagsPacked >> 25) & 1) != 0;
+    initArenaLayout(ir, tier);
+    ir[ST_MAIN_FN()] = -1;
+    const totalSrc = loaded >> 8;
+    let tgt = loaded & 255;
+    if (mode == 3) { tgt = hostDefaultTarget(); }
+    ir[ST_SRC_LEN()] = totalSrc;
+    ir[ST_TARGET()] = tgt;
+
+    const errs = compileFrontend(ir, mem);
+    if (ir[ST_RETRY()] != 0) { return 2; }
+    if (errs > 0) { return 1; }
+
+    if (mode == 1) {
+        println("OK: passed type & memory-safety checks");
+        return 0;
+    }
+
+    if (ir[ST_MAIN_FN()] < 0 && tgt != TGT_MBR()) {
+        println("error[E0501]: no 'main' function or top-level statements found");
+        return 1;
+    }
+
+    dispatchCodegen(ir, mem, tgt, release);
+    if (ir[ST_RETRY()] != 0) { return 2; }
+    if (ir[ST_ERR_CNT()] != 0) { return 1; }
+
+    for (let k: i64 = 0; k < 82; k = k + 1) {
+        hdr[k] = ir[k];
+    }
+    return 0;
+}
+
+// Emit binary format into tightly-sized `out` after `ir` has already been freed!
+export function finishEmitTier(hdr: i64[], mem: u8[], out: u8[], mode: i64, outArgIdx: i64): i64 {
+    const tgt = hdr[ST_TARGET()];
+    emitBinaryFormat(hdr, mem, out);
+    if (hdr[ST_RETRY()] != 0) { return 2; }
+    if (hdr[ST_ERR_CNT()] != 0) { return 1; }
+    let outPath = "";
+    if (outArgIdx >= 0) { outPath = os.argStr(outArgIdx); }
+    writeBinaryOutput(out, hdr[ST_OUT_LEN()], (mode << 8) | tgt, outPath);
+    return 0;
+}
+
+export function runBatchCheckTier(ir: i64[], mem: u8[], tgt: i64) {
+    initArenaLayout(ir, 3);
+    runBatchCheck(ir, mem, tgt);
+}
+
+export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
+    let isLarge: i64 = 0;
+    if ((mem.len() as i64) > 65535) { isLarge = 3; }
+    initArenaLayout(ir, isLarge);
+
+    runCliFastPath();
+
+    const argc = os.argc() as i64;
+    const cmd = os.argStr(1);
 
     let mode: i64 = 0; // 1 = check, 2 = build, 3 = run
     let argStart: i64 = 2;
@@ -618,22 +783,28 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     }
 
     const maxSrc = SRC_MAX(ir);
-    const maxAndLarge = (maxSrc << 1) | isLarge;
+    let largeBit: i64 = 0;
+    if (isLarge != 0) { largeBit = 1; }
+    const maxAndLarge = (maxSrc << 1) | largeBit;
     let totalSrc: i64 = 0;
     if (isLarge != 0) { mem[maxSrc] = 0; }
     if (fileCnt == 1) {
         totalSrc = loadWithImports(mem, out, maxAndLarge, os.argStr(fileArgIdx[0]));
+        if (totalSrc == -2) { println("error: combined source exceeds self-hosted buffer"); os.exit(1); }
         if (totalSrc < 0) { os.exit(1); }
     } else if (fileCnt == 0) {
         let expFlag: i64 = 0;
         if (tgtExplicit) { expFlag = 1; }
         const packed = loadProjectFiles(mem, out, maxAndLarge, (expFlag << 16) | (mode << 8) | (tgt & 255));
+        if (packed == -2) { println("error: combined source exceeds self-hosted buffer"); os.exit(1); }
         if (packed < 0) { os.exit(1); }
         totalSrc = packed >> 8;
         tgt = packed & 255;
     } else {
         fileArgIdx[64] = fileCnt;
+        fileArgIdx[65] = maxSrc;
         totalSrc = loadMultiFiles(mem, out, fileArgIdx);
+        if (totalSrc == -2) { println("error: combined source exceeds self-hosted buffer"); os.exit(1); }
         if (totalSrc < 0) { os.exit(1); }
     }
 
@@ -663,22 +834,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
         os.exit(1);
     }
 
-    // Dispatch CPU codegen
-    if (tgt == TGT_LINUX_X64() || tgt == TGT_MACOS_X64() || tgt == TGT_WIN_X64()) {
-        codegenX64(ir, mem, release);
-    } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
-        codegenX32(ir, mem);
-    } else if (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64() || tgt == TGT_WIN_A64()) {
-        codegenA64(ir, mem);
-    } else if (tgt == TGT_LINUX_A32()) {
-        codegenA32(ir, mem);
-    } else if (tgt == TGT_WIN_A32()) {
-        codegenWA32(ir, mem);
-    } else if (tgt == TGT_RISCV64() || tgt == TGT_RISCV32()) {
-        codegenRiscv(ir, mem);
-    } else if (tgt == TGT_MBR()) {
-        codegenMBR(ir, mem);
-    }
+    dispatchCodegen(ir, mem, tgt, release);
 
     if (ir[ST_ERR_CNT()] != 0) { os.exit(1); }
     emitBinaryFormat(ir, mem, out);

@@ -5,6 +5,7 @@ riscv32_codegen:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
 
+    call r32_ensure_bufs
     mov qword ptr [rip + g_code_len], 0
     mov qword ptr [rip + g_rodata_len], 0
     mov qword ptr [rip + g_bss_size], 0
@@ -149,7 +150,7 @@ r32_mark_loop:
     mov rsi, qword ptr [rip + r32_cur_fn_idx]
     mov rdx, qword ptr [rip + r32_cur_vmeta]
     call cg_check_str_loop
-    test eax, eax; jz 1f
+    cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
     RV32_ADDI R32_SP, R32_SP, -32
     RV32_LW R32_T1, R32_T0, 0
@@ -163,7 +164,9 @@ r32_mark_loop:
     RV32_SW R32_SP, R32_T0, 24
     mov qword ptr [rip + r32_scope_active], 1
     mov eax, 1
-1:  ret
+    ret
+1:  xor eax, eax
+    ret
 
 # --- Function Emitter ---
 r32_emit_epilogue:

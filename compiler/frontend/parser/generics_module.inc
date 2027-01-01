@@ -24,11 +24,14 @@ parser_begin:
     mov qword ptr [rip + g_trait_count], 0
     mov qword ptr [rip + g_trait_meth_cnt], 0
     mov qword ptr [rip + g_gfn_bound_cnt], 0
+    cmp qword ptr [rip + g_trait_impls_dirty], 0
+    je 1f
     lea rdi, [rip + g_trait_impls]
     xor eax, eax
     mov ecx, (64 * 256) / 8
     rep stosq
-    ret
+    mov qword ptr [rip + g_trait_impls_dirty], 0
+1:  ret
 
 # expect_gt(): consumes `>`, or splits `>>` (TOK_SHR) into two `>` tokens (C++11/Rust/TS style)
 expect_gt:

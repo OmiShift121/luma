@@ -318,8 +318,8 @@ rv_emit_stmt:
     call rv_emit_j_ph
     mov rcx, qword ptr [rip + rv_brk_cnt]
     cmp rcx, RV_MAX_JUMPS; jae .Lrvs_too_many_jumps
-    lea rdx, [rip + rv_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + rv_brk_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
+    mov rdx, qword ptr [rip + rv_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + rv_brk_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + rv_brk_cnt]
     jmp .Lrvs_ret
 
@@ -327,8 +327,8 @@ rv_emit_stmt:
     call rv_emit_j_ph
     mov rcx, qword ptr [rip + rv_cnt_cnt]
     cmp rcx, RV_MAX_JUMPS; jae .Lrvs_too_many_jumps
-    lea rdx, [rip + rv_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
-    lea rdx, [rip + rv_cnt_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
+    mov rdx, qword ptr [rip + rv_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
+    mov rdx, qword ptr [rip + rv_cnt_depths]; mov r8, qword ptr [rip + rv_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + rv_cnt_cnt]
     jmp .Lrvs_ret
 
@@ -379,13 +379,13 @@ rv_patch_breaks:
     mov r12, qword ptr [rip + rv_loop_depth]
     xor ecx, ecx
 1:  cmp rcx, qword ptr [rip + rv_brk_cnt]; jae 3f
-    lea rdx, [rip + rv_brk_depths]
+    mov rdx, qword ptr [rip + rv_brk_depths]
     cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
     push rcx
-    lea rdx, [rip + rv_brk_offs]
+    mov rdx, qword ptr [rip + rv_brk_offs]
     mov edi, dword ptr [rdx + rcx * 4]; mov esi, ebx; call rv_patch_j
     pop rcx
-    lea rdx, [rip + rv_brk_depths]; mov dword ptr [rdx + rcx * 4], -1
+    mov rdx, qword ptr [rip + rv_brk_depths]; mov dword ptr [rdx + rcx * 4], -1
 2:  inc rcx; jmp 1b
 3:  pop r12; pop rbx; ret
 
@@ -395,13 +395,13 @@ rv_patch_continues:
     mov r12, qword ptr [rip + rv_loop_depth]
     xor ecx, ecx
 1:  cmp rcx, qword ptr [rip + rv_cnt_cnt]; jae 3f
-    lea rdx, [rip + rv_cnt_depths]
+    mov rdx, qword ptr [rip + rv_cnt_depths]
     cmp dword ptr [rdx + rcx * 4], r12d; jne 2f
     push rcx
-    lea rdx, [rip + rv_cnt_offs]
+    mov rdx, qword ptr [rip + rv_cnt_offs]
     mov edi, dword ptr [rdx + rcx * 4]; mov esi, ebx; call rv_patch_j
     pop rcx
-    lea rdx, [rip + rv_cnt_depths]; mov dword ptr [rdx + rcx * 4], -1
+    mov rdx, qword ptr [rip + rv_cnt_depths]; mov dword ptr [rdx + rcx * 4], -1
 2:  inc rcx; jmp 1b
 3:  pop r12; pop rbx; ret
 
