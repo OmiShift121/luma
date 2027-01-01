@@ -1,0 +1,16 @@
+function inc(x: i64): i64 { return x + 1; }
+async function next(x: i64): i64 { return x + 1; }
+
+function main() {
+    // The visible call alone gives an incomplete set of argument values.
+    println(inc(2));
+    println(match (1) { 1 => inc(7), _ => 0 });
+    println(match (2) { 1 => 0, _ => inc(8) });
+    println(match (inc(9)) { 10 => 10, _ => 0 });
+
+    const task = next(2);
+    println(await task);
+    println(await next(7));
+    println(await(next(9)));
+    println(await (next(11)));
+}

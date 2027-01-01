@@ -1,0 +1,9 @@
+// expect-error: division by zero at inline_argument.lm:7:
+// expect-release: division by zero in function 'main'
+function gate(a: bool, b: bool): bool { return a && b; }
+
+function main() {
+    for (const i of 0..1) {
+        println(gate(false, 10 / i > 1));
+    }
+}

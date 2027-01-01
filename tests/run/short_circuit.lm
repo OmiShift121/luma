@@ -8,6 +8,10 @@ function safeDivCheck(a: i64, b: i64): bool {
     return b != 0 && a / b > 1;
 }
 
+function both(a: bool, b: bool): bool { return a && b; }
+function either(a: bool, b: bool): bool { return a || b; }
+function twice(a: bool): bool { return a && a; }
+
 function main() {
     const f = false;
     const t = true;
@@ -16,4 +20,10 @@ function main() {
     if (f || side()) { println("or rhs ok"); }
     println(safeDivCheck(10, 0));
     println(safeDivCheck(10, 2));
+    // Arguments run once before the callee short-circuits, even in a loop.
+    for (const i of 0..1) {
+        println(both(false, side()));
+        println(either(true, side()));
+        println(twice(side()));
+    }
 }
