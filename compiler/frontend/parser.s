@@ -4,6 +4,7 @@
 
 SEC_BSS
 .p2align 3
+p_in_defer: .quad 0         # nesting depth while parsing a cleanup
 p_pos:      .quad 0         # current token index
 p_items:    .quad 0, 0      # head and tail of top-level items (directives + functions) of all files
 p_stmts:    .quad 0, 0      # head and tail of the main file's top-level script statements

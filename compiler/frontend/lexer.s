@@ -402,68 +402,100 @@ lexer_run:
     call emit_tok
     jmp .Llex_loop
 
-# --- Integer Literals (Decimal & 0x Hex) ---
+# --- Integer literals (decimal, hexadecimal, binary and octal) ---
 .Llex_num:
     mov r8, r14             # start pos
     mov r9d, ebx            # start col
     xor r10d, r10d          # accumulator
     mov byte ptr [rip + lx_num_ovf], 0
 
-    # Check 0x / 0X prefix
+    # Prefix letters are case insensitive. Leading zero alone stays decimal.
     cmp byte ptr [r12 + r14], '0'
     jne .Lnum_dec
     lea rax, [r14 + 1]
     cmp rax, r13
     jae .Lnum_dec
     movzx eax, byte ptr [r12 + rax]
+    or eax, 32
+    mov ecx, 16
     cmp al, 'x'
-    je .Lnum_hex_start
-    cmp al, 'X'
-    je .Lnum_hex_start
-    jmp .Lnum_dec
+    je .Lnum_base_start
+    mov ecx, 2
+    cmp al, 'b'
+    je .Lnum_base_start
+    mov ecx, 8
+    cmp al, 'o'
+    jne .Lnum_dec
 
-.Lnum_hex_start:
+.Lnum_base_start:
     add r14, 2
     add ebx, 2
-.Lnum_hex_loop:
+    xor esi, esi            # requires a digit after the prefix or separator
+.Lnum_base_loop:
     cmp r14, r13
-    jae .Lnum_done
+    jae .Lnum_base_done
     movzx eax, byte ptr [r12 + r14]
     cmp al, '_'
-    je .Lnum_hex_skip
+    je .Lnum_base_sep
     cmp al, '0'
-    jb .Lnum_done
+    jb .Lnum_base_done
     cmp al, '9'
-    jbe .Lnum_h_dig
+    jbe .Lnum_base_digit
+    or eax, 32
     cmp al, 'a'
-    jb .Lnum_h_up
-    cmp al, 'f'
-    jbe .Lnum_h_low
-    jmp .Lnum_done
-.Lnum_h_up:
-    cmp al, 'A'
-    jb .Lnum_done
-    cmp al, 'F'
-    ja .Lnum_done
-    sub eax, 'A' - 10
-    jmp .Lnum_h_acc
-.Lnum_h_low:
+    jb .Lnum_base_done
+    cmp al, 'z'
+    ja .Lnum_base_done
     sub eax, 'a' - 10
-    jmp .Lnum_h_acc
-.Lnum_h_dig:
+    jmp .Lnum_base_acc
+.Lnum_base_digit:
     sub eax, '0'
-.Lnum_h_acc:
-    mov r11, r10
-    shr r11, 60
-    jz .Lnum_h_shift
-    mov byte ptr [rip + lx_num_ovf], 1
-.Lnum_h_shift:
-    shl r10, 4
-    add r10, rax
-.Lnum_hex_skip:
+.Lnum_base_acc:
+    cmp eax, ecx
+    jae .Lnum_base_bad
+    mov esi, 1
+    mov r11, rax
+    mov rax, r10
+    mul rcx
+    jc .Lnum_base_big
+    # The base is a power of two, so a valid digit fits the low bits.
+    or rax, r11
+    mov r10, rax
+.Lnum_base_next:
     inc r14
     inc ebx
-    jmp .Lnum_hex_loop
+    jmp .Lnum_base_loop
+.Lnum_base_sep:
+    cmp ecx, 16             # preserve legacy hexadecimal separators
+    je .Lnum_base_next
+    test esi, esi
+    jz .Lnum_base_bad
+    xor esi, esi
+    jmp .Lnum_base_next
+.Lnum_base_done:
+    test esi, esi
+    jnz .Lnum_emit
+.Lnum_base_bad:
+    lea r10, [rip + .Lerr_base_title]
+    lea r11, [rip + .Lerr_base_cause]
+    lea rax, [rip + .Lerr_base_help]
+    jmp .Lnum_bad_tail
+.Lnum_base_big:
+    lea r10, [rip + .Lerr_big_title]
+    lea r11, [rip + .Lerr_big_cause]
+    lea rax, [rip + .Lerr_big_help]
+.Lnum_bad_tail:
+    # Underline the complete token and resume at the next delimiter.
+    lea rcx, [rip + .Llex_class]
+.Lnum_bad_next:
+    cmp r14, r13
+    jae .Lnum_error
+    movzx edx, byte ptr [r12 + r14]
+    test byte ptr [rcx + rdx], LX_IDENT
+    jz .Lnum_error
+    inc r14
+    inc ebx
+    jmp .Lnum_bad_next
 
 .Lnum_dec:
 .Lnum_dec_loop:
@@ -697,7 +729,8 @@ lexer_run:
 .Lnum_done:
     cmp byte ptr [rip + lx_num_ovf], 0
     je .Lnum_emit
-    # Literal does not fit in 64 bits -> E0001
+    jmp .Lnum_base_big
+.Lnum_error:
     push r8
     push r9
     mov edi, r15d
@@ -705,11 +738,10 @@ lexer_run:
     mov edx, r14d
     sub edx, r8d
     lea rcx, [rip + .Lerr_lex_code]
-    lea r8, [rip + .Lerr_big_title]
-    lea r9, [rip + .Lerr_big_cause]
+    mov r8, r10
+    mov r9, r11
     push 0
     push 0
-    lea rax, [rip + .Lerr_big_help]
     push rax
     call diag_report_loc
     add rsp, 24
@@ -1190,6 +1222,10 @@ SEC_RODATA
     .fill 26, 1, LX_IDENT                                     # a..z
     .byte 0, 0, 0, TOK_TILDE                                 # 123..126
     .fill 129, 1, 0
+.Lerr_base_title: .asciz "invalid prefixed integer literal"
+.Lerr_base_cause: .asciz "missing digit, invalid digit or misplaced separator"
+.Lerr_base_help:  .asciz "use 0b1010, 0o755 or 0xFF with optional underscores between digits"
+
 .Lerr_big_title: .asciz "integer literal is too large"
 .Lerr_big_cause: .asciz "the literal does not fit in 64 bits (largest is u64.MAX = 18446744073709551615)"
 .Lerr_big_help:  .asciz "use a smaller value"

@@ -447,6 +447,16 @@ pt_check_vec_elem:
 
 # `T[N]` (after consuming `T` and `[`)
 .Lpt_arr_len:
+    # A fixed array uses all 16 high bits for its length. A type parameter
+    # would overwrite the length before generic substitution.
+    test ebx, TY_TPARAM_FLAG
+    jz .Lpt_arr_count
+    mov rdi, qword ptr [rip + p_pos]
+    sub rdi, 2
+    lea rdx, [rip + .Lerr_arr_generic]
+    lea r8, [rip + .Lerr_arr_generic_help]
+    call .Lpce_report
+.Lpt_arr_count:
     call peek_kind
     cmp eax, TOK_INT
     jne .Lpt_len_err
@@ -496,10 +506,11 @@ pt_check_elem:
 .Lpce_bad:
     mov rdi, qword ptr [rip + p_pos]
     dec rdi
-    lea rsi, [rip + .Lerr_p_code]
     lea rdx, [rip + .Lerr_arr_elem]
-    lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_arr_elem_help]
+.Lpce_report:
+    lea rsi, [rip + .Lerr_p_code]
+    lea rcx, [rip + .Lerr_p_cause]
     xor r9d, r9d
     push 0
     call diag_report_tok

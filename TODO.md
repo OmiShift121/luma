@@ -2,7 +2,7 @@
 
 Start with [seven tested lessons](docs/human/learn/) or try the [local health endpoint](examples/healthcheck/README.md#serve-a-health-report). Follow the [service load test](examples/healthcheck/tests/soak.py) and the [matched performance comparisons](bench/compare/) to see what still needs measurement.
 
-The latest release is [Luma 0.11.0](docs/releases/v0.11.0.md). Open boxes include partial work. The milestones suggest an order for the remaining changes.
+See the [Luma 0.12.0 release notes](docs/releases/v0.12.0.md) for the changes in this tree. Open boxes include partial work. The milestones suggest an order for the remaining changes.
 
 | Proposed milestone | What a programmer should be able to do |
 | --- | --- |
@@ -10,7 +10,8 @@ The latest release is [Luma 0.11.0](docs/releases/v0.11.0.md). Open boxes includ
 | 0.10.11 (done) | Link a package that defines `close` without overriding the system function. |
 | 0.10.12 (done) | Recover from errors in loops and return borrowed containers by value on x86-64 and ARM64. |
 | 0.11.0 (done) | Build and test Healthcheck with bounded memory in Linux watch mode. |
-| 0.12.0 | Build one project for multiple systems, choose how it links native libraries and extend self-hosted compiler coverage. |
+| 0.12.0 | Use literal defaults, fixed-array returns and deferred cleanup in the full compiler. Build ESP32-S3 components. |
+| Follow-up | Choose native libraries per target in one project and extend self-hosted compiler coverage. |
 | 0.13.0 | Use packaged HTTP, TLS, WebSocket, JSON and database libraries together. |
 | 0.14.0 | Install a desktop chat client and recover a session after losing connectivity. |
 | Kernel work in parallel | Boot Linux with a tested Luma component and boot a separate Luma kernel in QEMU. |
@@ -28,6 +29,29 @@ luma run -- --check sample.conf
 ```
 
 The three tests should pass and the last command should print `valid config, 4 checks`. For a first change, add a test for a heartbeat counter that stays at 7. Check that [progress](examples/healthcheck/src/rules.lm) returns a delta of zero and that a minimum of one reports `insufficient_progress`. Follow the [worked exercise](examples/healthcheck/README.md#exercise-a-stalled-worker), then try the [stalled worker demo](examples/healthcheck/README.md).
+
+## Core language development in 0.12.0 and beyond
+
+- [x] Accept [binary and octal literals](tests/run/integer_bases.lm) in both compilers and check separators, ranges and invalid digits.
+- [x] Type-check [trailing literal defaults](tests/cli/default_arguments.py) at declaration time and expand omitted arguments in direct Luma calls.
+- [x] Return [fixed arrays by value](tests/cli/array_returns.py) and run [deferred cleanup](tests/cli/defer.py) on hosted x86-64 and ARM64. Check early exits, error propagation and returned values.
+- [x] Reject an explicit empty return from a function with a declared result in the full compiler.
+- [x] Pass [RISC-V 64 arguments](tests/cli/riscv_args.py) in registers and on the stack, including a slice split between them.
+- [x] Use Linux [socket helpers with native libraries](tests/net/native_link.py) in hosted x86-64 object builds.
+- [x] Resolve editor references by declaration in the current file and its imports.
+- [ ] Extend self-hosted and cross-target coverage for defaults, cleanup and aggregate returns. Compare diagnostics with the full compiler.
+- [ ] Specify borrowed slice lifetimes before permitting slice returns. Test nested arrays, nested owned vectors, tuple destructuring and recursive types.
+- [ ] Check trait implementations and generic bounds against method signatures, including mismatched return types and missing methods.
+- [ ] Define Unicode scalar literals and escapes, UTF-8 iteration and the distinction between byte and character indexing.
+- [ ] Add workspace references, rename with collision checks, debugger source locations and stepping tests.
+
+## Embedded development
+
+- [x] Generate an ESP-IDF component with `--target esp32s3-c`. Use signed saturating instructions for 8-bit and 16-bit arithmetic and keep the portable fallback testable on a host.
+- [x] Run the [ESP32-S3 benchmark](bench/esp32s3/#results-on-the-esp32-s3) in RAM. With verified outputs, saturated audio processing matched hand-tuned C at 26.001 cycles per sample and used 18.75% fewer cycles than C with explicit limits.
+- [ ] Expand the S3 benchmark to include contiguous buffers, filtering and integer reductions. Report cycles, code size and peak stack use alongside the fastest correct baseline.
+- [ ] Add ESP-IDF bindings for timers, GPIO and serial I/O. Track standalone Xtensa code generation separately from the component target.
+- [ ] Identify the Pico model before testing real hardware. Implement board-specific startup, memory layout and peripherals. Keep the Cortex-M3 QEMU demo separate.
 
 ## Memory and ownership
 

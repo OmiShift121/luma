@@ -135,6 +135,12 @@ else
     fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
 fi
 
+if python3 "$ROOT/tests/cli/defer.py" "$LUMA"; then
+    ok "Lexical defer on fallthrough, return, loop exits and error propagation"
+else
+    fail "Deferred cleanup execution or diagnostics"
+fi
+
 if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
     ok "Nested catches discard pending operands and handle more than 64 error sites"
 else
@@ -153,6 +159,18 @@ if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &
     ok "Auto-seeded x86-64 random reductions preserve their initial accumulator"
 else
     fail "Auto-seeded x86-64 random reduction"
+fi
+
+if python3 -B "$ROOT/tests/cli/default_arguments.py" "$LUMA"; then
+    ok "Default arguments on direct calls, imported functions and methods"
+else
+    fail "Default arguments"
+fi
+
+if python3 "$ROOT/tests/cli/riscv_args.py" "$LUMA"; then
+    ok "RISC-V 64 register and stack arguments, including split slices"
+else
+    fail "RISC-V 64 stack arguments"
 fi
 
 if python3 "$ROOT/tests/cli/bench_memory.py"; then
@@ -239,6 +257,15 @@ if echo "$ERR_OUT" | grep -q "error\[E0401\]" \
     ok "Diagnostics E0401 (type), E0301 (undeclared var), E0303 (arity)"
 else
     fail "Diagnostics check failed:\n$ERR_OUT"
+fi
+
+RC=0
+ERR_RETURN="$("$LUMA" check "$ROOT/tests/cli/bare_return_fail.lm" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -cF 'error[E0401]:' <<< "$ERR_RETURN")" -eq 7 ] &&
+        [ "$(grep -cF 'error[' <<< "$ERR_RETURN")" -eq 7 ]; then
+    ok "Bare returns require void functions and consistent lambda results"
+else
+    fail "Unexpected bare return diagnostics: $ERR_RETURN"
 fi
 
 # 11b. Safe range for-loop immutability (E0201) & break-outside-loop (E0203)
@@ -466,6 +493,12 @@ if LUMA="$LUMA" python3 -B "$ROOT/examples/linux_component/test_check_object.py"
     ok "Linux accounting object satisfies the ABI checks and invalid fixtures fail"
 else
     fail "Linux accounting component object"
+fi
+
+if python3 "$ROOT/tests/cli/esp32s3.py" "$LUMA"; then
+    ok "ESP32-S3 components check signed saturation and preserve portable arithmetic"
+else
+    fail "ESP32-S3 C target"
 fi
 
 if LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_c.py" \
@@ -1915,6 +1948,11 @@ else
 fi
 
 # 17. Built-in "net" module (TCP/UDP/HTTP, `import * as net`, `import { ... } from "net"`, `strEq`)
+if python3 "$ROOT/tests/net/native_link.py" "$LUMA"; then
+    ok "Hosted Linux socket calls with native dependencies and direct object linking"
+else
+    fail "Linux socket calls with native linking"
+fi
 if python3 "$ROOT/tests/net/linux_io.py" "$LUMA"; then
     ok "TCP receive polling, blocking fallback, partial sends and closed peers"
 else
@@ -3171,6 +3209,12 @@ else
     fail "Map/Set diagnostics or cross-compile failed"
 fi
 
+if python3 "$ROOT/tests/ffi/narrow_parameters.py" "$LUMA"; then
+    ok "C callers pass narrow arguments through registers and the stack"
+else
+    fail "Narrow System V arguments to exported Luma functions"
+fi
+
 if python3 "$ROOT/tests/ffi/visibility.py" "$LUMA"; then
     ok "Luma module exports cannot replace libc functions in native links"
 else
@@ -3377,8 +3421,18 @@ EOF
     fi
 fi
 
-# ARM Cortex-M Thumb-2 + RP2040 UF2 firmware (--target arm-cortex-m / pico) + embedded project + LIVE QEMU boot
+# Cortex-M3 UF2 demo for QEMU. A UF2 header alone does not make this a Pico port.
 CM_OK=1
+"$LUMA" targets list >"$TMP/cm_targets.txt"
+grep -q 'arm-cortex-m.*Cortex-M3.*lm3s6965evb' "$TMP/cm_targets.txt" || CM_OK=0
+echo 'println(1);' >"$TMP/xtensa_test.lm"
+for chip in esp32 xtensa; do
+    if "$LUMA" build --target "$chip" "$TMP/xtensa_test.lm" -o "$TMP/$chip.bin" >"$TMP/$chip.log" 2>&1; then
+        CM_OK=0
+    fi
+    grep -q 'error\[E0501\].*Xtensa' "$TMP/$chip.log" || CM_OK=0
+    [ ! -e "$TMP/$chip.bin" ] || CM_OK=0
+done
 (cd "$TMP" && "$LUMA" new pico_proj --template embedded >/dev/null && cd pico_proj && "$LUMA" build >/dev/null)
 [ -s "$TMP/pico_proj/build/debug/pico_proj.uf2" ] || CM_OK=0
 cat > "$TMP/cm_test.lm" <<'EOF'
@@ -3515,6 +3569,12 @@ if python3 -B "$ROOT/tests/cli/string_affixes.py" "$LUMA"; then
     ok "String prefixes and suffixes match Python across Linux targets"
 else
     fail "Prefix and suffix comparisons"
+fi
+
+if python3 -B "$ROOT/tests/cli/array_returns.py" "$LUMA"; then
+    ok "Fixed arrays return by value on x86-64 and ARM64 with checked bounds"
+else
+    fail "Fixed-array returns"
 fi
 
 if python3 -B "$ROOT/tests/cli/large_frames.py" "$LUMA"; then

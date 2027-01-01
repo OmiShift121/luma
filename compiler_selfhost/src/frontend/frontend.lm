@@ -243,6 +243,14 @@ function isDigit(c: i64): bool {
     return c >= 48 && c <= 57;
 }
 
+function integerRadix(prefix: i64): i64 {
+    const lower = prefix | 32;
+    if (lower == 120) { return 16; } // x
+    if (lower == 98) { return 2; }   // b
+    if (lower == 111) { return 8; }  // o
+    return 10;
+}
+
 function addTok(ir: i64[], kind: i64, pos: i64, len: i64, line: i64) {
     const n = ir[ST_TOK_CNT()];
     if (n < TOK_MAX(ir) - 1 || (kind == TK_EOF() && n < TOK_MAX(ir))) {
@@ -393,16 +401,35 @@ export function lexSource(ir: i64[], mem: u8[]) {
             continue;
         }
 
-        // Integer or float literal (decimal, float, or 0x hex)
+        // Integer prefixes take priority over decimal exponents.
         if (c >= 48 && c <= 57) {
             const start = i;
             let isFloat = false;
-            if (c == 48 && i + 1 < n && ((mem[MEM_SRC() + i + 1] as i64) == 120 || (mem[MEM_SRC() + i + 1] as i64) == 88)) {
-                i = i + 2;
+            let radix = 10;
+            if (c == 48 && i + 1 < n) { radix = integerRadix(mem[MEM_SRC() + i + 1] as i64); }
+            if (radix != 10) {
+                i += 2;
+                let needDigit = true;
                 while (i < n) {
                     const ch = mem[MEM_SRC() + i] as i64;
-                    if (!isDigit(ch) && ch != 95 && !(ch >= 65 && ch <= 70) && !(ch >= 97 && ch <= 102)) { break; }
-                    i = i + 1;
+                    if (!isDigit(ch) && !isAlpha(ch)) { break; }
+                    if (ch == 95) {
+                        // Preserve legacy hexadecimal separators.
+                        if (radix != 16) {
+                            if (needDigit) { break; }
+                            needDigit = true;
+                        }
+                    } else {
+                        const d = hexNibble(ch);
+                        needDigit = d < 0 || d >= radix;
+                        if (needDigit) { break; }
+                    }
+                    i += 1;
+                }
+                if (needDigit) {
+                    reportAt(ir, mem, start, "error[E0001]: invalid prefixed integer literal");
+                    println("  help: use 0b1010, 0o755 or 0xFF with optional underscores between digits");
+                    return;
                 }
             } else {
                 while (i < n && (isDigit(mem[MEM_SRC() + i] as i64) || mem[MEM_SRC() + i] == 95)) { i += 1; }
@@ -742,9 +769,9 @@ function parseIntVal(ir: i64[], mem: u8[], negative: bool): i64 {
     let i = MEM_SRC() + peekPos(ir);
     const end = i + peekLen(ir);
     let radix: i64 = 10;
-    if (i + 1 < end && mem[i] == 48 && (mem[i + 1] == 120 || mem[i + 1] == 88)) {
-        radix = 16;
-        i += 2;
+    if (i + 1 < end && mem[i] == 48) {
+        radix = integerRadix(mem[i + 1] as i64);
+        if (radix != 10) { i += 2; }
     }
     // The bootstrap stores one host word per IR operand, including on 32-bit hosts.
     // Bootstrap backends use signed division. Derive the unsigned word
@@ -755,25 +782,22 @@ function parseIntVal(ir: i64[], mem: u8[], negative: bool): i64 {
     const cutoff = (max / radix) * 2 + 1;
     const last = (max % radix) * 2 + 1 - radix;
     let v: i64 = 0;
-    let digits = 0;
     while (i < end) {
         const c = mem[i] as i64;
         i += 1;
         if (c == 95) { continue; }
-        let d = c - 48;
-        if (c >= 65) { d = (c | 32) - 87; }
-        const digit = d;
+        const digit = hexNibble(c);
         if (v < 0 || v > cutoff || (v == cutoff && digit > last)) {
             if (narrow) { compilerLimit(ir, "integer literal exceeds a 32-bit host word"); }
-            else { reportErr(ir, "E0001", "integer literal is too large", "use at most 64 bits", peekLine(ir)); }
+            else {
+                reportAt(ir, mem, peekPos(ir), "error[E0001]: integer literal is too large");
+                println("  help: use at most 64 bits");
+            }
             return 0;
         }
         v = v *% radix +% digit;
-        digits += 1;
     }
-    if (digits == 0) {
-        reportErr(ir, "E0001", "expected digits in integer literal", "use a hexadecimal digit after 0x", peekLine(ir));
-    } else if (!narrow && !isTarget64(ir[ST_TARGET()]) && (v < 0 || (v >> 16) > 65535)) {
+    if (!narrow && !isTarget64(ir[ST_TARGET()]) && (v < 0 || (v >> 16) > 65535)) {
         compilerLimit(ir, "integer literal exceeds the target word size");
     } else if (isTarget64(ir[ST_TARGET()]) && v < 0 && negative && v != -max - 1) {
         compilerLimit(ir, "integer literal exceeds the signed host word size");

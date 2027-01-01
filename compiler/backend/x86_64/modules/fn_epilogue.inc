@@ -637,7 +637,9 @@ cg_emit_fn:
     mov qword ptr [rip + cg_sw_done], 0
     test r14d, r14d
     jnz .Lcf_do_pushes
-    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
+    # Early guards assume Luma registers and full-width arguments. C
+    # parameters must first be normalized or copied from XMM registers.
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_EXPORT_C
     jnz .Lcf_do_pushes
     cmp qword ptr [rip + cg_has_frame], 0
     jne .Lcf_do_pushes
@@ -767,8 +769,8 @@ cg_emit_fn:
     mov eax, dword ptr [r12 + FN_OFF_NODE]
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
-    mov r13, rax                            # NODE_FN ptr
-    mov r14, qword ptr [r13 + NODE_OFF_A]   # param node idx
+    mov r14, qword ptr [rax + NODE_OFF_A]   # param node idx
+    mov r13d, dword ptr [rip + cg_spill_param_base]
     xor ebx, ebx                            # int ABI register index 0..5
     xor r15d, r15d                          # xmm ABI register index 0..7 (for export "C")
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
@@ -792,32 +794,66 @@ cg_emit_fn:
     cmp ecx, TY_F32; je .Lcf_ploop_xmm
     cmp ecx, TY_F64; jne .Lcf_ploop_int
 .Lcf_ploop_xmm:
-    cmp r15d, 8; jae .Lcf_pnext
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    cmp r15d, 8; jae .Lcf_xmm_spill
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_xmm_done
     # movq rax, xmm<r15d> (66 48 0F 7E <0xC0 | (r15d<<3)>)
     mov edi, 0x66; call emit_u8; mov edi, 0x48; call emit_u8
     mov edi, 0x0F; call emit_u8; mov edi, 0x7E; call emit_u8
     mov edi, r15d; shl edi, 3; or edi, 0xC0; call emit_u8
+.Lcf_xmm_store:
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
+.Lcf_xmm_done:
     inc r15d
     jmp .Lcf_pnext
+.Lcf_xmm_spill:
+    call .Lcf_load_spill
+    jc .Lcf_xmm_store
+    jmp .Lcf_xmm_done
 .Lcf_ploop_int:
     cmp ebx, 6
     jae .Lcf_ploop_spill
+    # System V C callers need only supply the declared low bits. In
+    # particular, a negative short in edi can have a zero high dword.
+    # Normalize before using the value as a full-width Luma integer.
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz .Lcf_ploop_copy
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_BOOL; je .Lcf_ploop_narrow
+    cmp ecx, TY_I8; jb .Lcf_ploop_copy
+    cmp ecx, TY_U32; ja .Lcf_ploop_copy
+.Lcf_ploop_narrow:
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_ploop_w1_done
+    lea rax, [rip + .Labi_hw]
+    movzx edi, byte ptr [rax + rbx]
+    call cg_rax_from_hw
+    jmp .Lcf_ploop_normalize
+.Lcf_ploop_copy:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     mov esi, ebx
     call cg_copy_abi_param
     jmp .Lcf_ploop_w1_done
 .Lcf_ploop_spill:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
-    call cg_get_var_loc
-    cmp eax, -0x1000000
-    je .Lcf_ploop_w1_done
-    # mov rax, [rbp + spill_base + (ebx - 6)*8]
-    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
-    lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
-    call emit_u32
+    call .Lcf_load_spill
+    jnc .Lcf_ploop_w1_done
+    test dword ptr [r12 + FN_OFF_FLAGS], FLAG_EXPORT_C
+    jz .Lcf_ploop_store
+.Lcf_ploop_normalize:
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_TYPE]
+    cmp edi, TY_BOOL
+    jne 1f
+    mov edi, TY_U8
+1:  call cg_emit_wrap
+.Lcf_ploop_store:
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
@@ -839,12 +875,8 @@ cg_emit_fn:
 .Lcf_ploop_sl_spill:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     inc edi
-    call cg_get_var_loc
-    cmp eax, -0x1000000
-    je .Lcf_ploop_sl_done
-    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
-    lea edi, [ebx - 6]; shl edi, 3; add edi, dword ptr [rip + cg_spill_param_base]
-    call emit_u32
+    call .Lcf_load_spill
+    jnc .Lcf_ploop_sl_done
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     inc edi
@@ -856,7 +888,23 @@ cg_emit_fn:
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lcf_ploop
 
+# Integer and XMM registers run out independently, but their stack slots
+# are interleaved in source order. Consume a slot even for an unused word.
+# edi = variable id, r13d = next rbp offset. CF set if a load was emitted.
+.Lcf_load_spill:
+    add r13d, 8
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je 1f
+    mov edi, 0x48; call emit_u8; mov edi, 0x8B; call emit_u8; mov edi, 0x85; call emit_u8
+    lea edi, [r13d - 8]; call emit_u32
+    stc
+    ret
+1:  clc
+    ret
+
 .Lcf_tre_init:
+    mov r13, qword ptr [rip + cg_cur_fn_node]
     # Zero-initialize owned local Vec<T>/StringBuilder {ptr, len, cap} slots so early returns are safe
     cmp qword ptr [rip + cg_cur_fn_has_drop], 0
     je .Lcf_zvec_done

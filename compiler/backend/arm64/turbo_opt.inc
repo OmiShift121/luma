@@ -1666,6 +1666,7 @@ a64_try_emit_tail_self_call:
     push rbx; push r12; push r13; push r14; push r15
     cmp qword ptr [rip + a64_tre_eligible], 0; je .Latsc_no
     cmp qword ptr [rip + a64_inl_depth], 0; jne .Latsc_no
+    cmp qword ptr [rip + backend_defer_frame], 0; jne .Latsc_no
     cmp qword ptr [rip + a64_try_frame], 0; jne .Latsc_no
     mov r12, rdi
     mov eax, dword ptr [r12 + NODE_OFF_SYM]

@@ -1,0 +1,4 @@
+// Fixed-point gain, mix and DC offset correction. Clip at each stage.
+export "C" function process16(sample: i16, gain: i16, mix: i16, offset: i16): i16 {
+    return ((sample *| gain) +| mix) -| offset;
+}

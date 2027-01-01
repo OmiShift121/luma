@@ -1,0 +1,181 @@
+import * as sync from "sync";
+
+struct Box { value: i64 }
+
+function save(n: i64): Box {
+    let b = Box { value: n };
+    // Returning the value must finish before the cleanup changes the local.
+    defer { b.value += 1; println(b.value); }
+    return b;
+}
+
+enum Payload { Empty, Value(i64) }
+
+function maybe(mut trace: Box, present: bool): i64? {
+    defer { trace.value += 1; }
+    if (present) { return trace.value; }
+    return null;
+}
+
+function tag(mut trace: Box): Payload {
+    defer { trace.value += 1; }
+    return Payload.Value(trace.value);
+}
+
+function owned(mut trace: Box): Vec<i64> {
+    let v = Vec<i64>.new();
+    v.push(7);
+    // The return transfers ownership before the deferred statement executes.
+    defer { trace.value = v.len(); }
+    return v;
+}
+
+function twice(n: f64): f64 {
+    defer println(2.0);
+    return n * 2.0;
+}
+
+function shadow(n: i64): i64 {
+    if (n == 0) { return 99; }
+    let value = n;
+    defer println(value);
+    value += 10;
+    {
+        let value = n + 1;
+        defer println(value);
+        defer { value += 100; }
+        return value;
+    }
+}
+
+function recurse(n: i64): i64 {
+    defer println(n);
+    if (n == 0) { return 50; }
+    return recurse(n - 1);
+}
+
+function loops() {
+    defer println("end");
+    for (let i of 0..4) {
+        defer println(i);
+        let j = 0;
+        while (j < 3) {
+            defer println(10 + j);
+            j += 1;
+            if (j == 1) { continue; }
+            if (j == 2) { break; }
+        }
+        if (i == 1) { continue; }
+        if (i == 2) { break; }
+        println("normal");
+    }
+    println("after loop");
+}
+
+function readHandle(): i64 {
+    const h = sync.atomicNew(42);
+    defer sync.atomicFree(h);
+    defer println(sync.atomicLoad(h));
+    return sync.atomicLoad(h);
+}
+
+function forward(r: Result<i64, i64>): Result<i64, i64> {
+    defer println("forward");
+    const v = r?;
+    return ok(v + 1);
+}
+
+function catchValue(r: Result<i64, i64>): i64 {
+    defer println("outer");
+    try {
+        defer println("try");
+        return 1 + forward(r)?;
+    } catch (e) {
+        defer println("catch");
+        println(e);
+        return -1;
+    }
+}
+
+// Existing programs can still call a function named defer.
+function defer(n: i64): i64 { return n + 1; }
+
+function cleanupBranch(stop: bool): i64 {
+    let x: i64? = 6;
+    if (x == null) { return 0; }
+    if (stop) {
+        defer { x = null; }
+        return 1;
+    } else {
+        assert(x + 1 == 7);
+    }
+    if (!stop) {
+        assert(x + 1 == 7);
+    } else {
+        x = null;
+        return 2;
+    }
+    if (stop) { x = null; return 3; }
+    const earlier = x + 1;
+    { defer { x = 8; } }
+    if (x != null) { return earlier + x; }
+    return 0;
+}
+
+function cleanupLoop(): i64 {
+    let x: i64? = 6;
+    let count = 0;
+    while (x != null) {
+        defer { x = null; }
+        count += x;
+    }
+    let y: i64? = 7;
+    if (y == null) { return 0; }
+    for (const i of 0..2) {
+        count += y;
+        if (i == 1) {
+            defer { y = null; }
+            break;
+        }
+    }
+    return count;
+}
+
+function main() {
+    defer println("last");
+    assert(cleanupBranch(true) == 1 && cleanupBranch(false) == 15);
+    assert(cleanupLoop() == 20);
+    let x: i64? = 6;
+    let y: i64? = 7;
+    if (x != null && y != null) {
+        defer {
+            assert(x + 1 == 7);
+            if (y != null) { assert(y + 1 == 10); }
+        }
+        y = 9;
+    }
+    let trace = Box { value: 10 };
+    const absent = maybe(trace, false);
+    assert(absent == null && trace.value == 11);
+    const present = maybe(trace, true);
+    assert((present ?? -1) == 11 && trace.value == 12);
+    const item = tag(trace);
+    switch (item) {
+        case Payload.Empty: panic("lost result");
+        case Payload.Value(v): assert(v == 12 && trace.value == 13);
+    }
+    const moved = owned(trace);
+    assert(moved.len() == 1 && moved[0] == 7 && trace.value == 0);
+    println(defer(4));
+    println(shadow(0));
+    println(shadow(2));
+    println(save(6).value);
+    println(twice(3.0));
+    println(recurse(2));
+    loops();
+    println(readHandle());
+    const success: Result<i64, i64> = ok(8);
+    const failure: Result<i64, i64> = err(17);
+    println(catchValue(success));
+    println(catchValue(failure));
+}

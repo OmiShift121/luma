@@ -639,8 +639,11 @@ luma_entry:
     test eax, eax
     jnz .Lexit_fail
     # Validate the portable subset for check without writing any output.
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je .Lcheck_component
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     jne 1f
+.Lcheck_component:
     call kernel_c_emit
     test rax, rax
     jnz .Lexit_fail
@@ -1440,6 +1443,8 @@ resolve_output:
     cmp qword ptr [rip + g_target], TARGET_ARM_CM
     je .Lro_set
     lea rax, [rip + .Ldef_out_c]
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je .Lro_set
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     je .Lro_set
     lea rax, [rip + .Ldef_out_o]
@@ -1500,6 +1505,8 @@ prepare_codegen:
     call run_frontend_and_sema
     test eax, eax
     jnz 1f
+    cmp qword ptr [rip + g_target], TARGET_ESP32S3_C
+    je 1f
     cmp qword ptr [rip + g_target], TARGET_KERNEL_C
     je 1f
     call opt_run
@@ -1894,12 +1901,13 @@ SEC_RODATA
     .ascii "freebsd-x86_64    ELF64     FreeBSD\n"
     .ascii "freebsd-arm64     ELF64     FreeBSD\n"
     .ascii "obj               ELF64     x86-64 object\n"
+    .ascii "esp32s3-c         GNU C     ESP32-S3 component for ESP-IDF (.c)\n"
     .ascii "linux-kernel-c    GNU C     freestanding component for Kbuild (.c)\n"
     .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
     .ascii "mbr               raw       x86 BIOS boot sector\n"
     .ascii "uefi              PE32+     x86-64 firmware\n"
     .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
-    .asciz "arm-cortex-m      UF2       RP2040\n"
+    .asciz "arm-cortex-m      UF2       Cortex-M3 (QEMU lm3s6965evb, pico alias)\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
@@ -1951,7 +1959,7 @@ SEC_RODATA
 .Lerr_noval1:   .asciz "error: '"
 .Lerr_noval2:   .asciz "' needs a value after it\n"
 .Lerr_target1:  .asciz "error: unknown target '"
-.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, esp32s3-c, uefi, uefi-arm64, mbr\n"
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
@@ -2062,7 +2070,7 @@ SEC_RODATA
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
     .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, esp32s3-c, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
     .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
@@ -2118,6 +2126,7 @@ SEC_RODATA
     .ascii "    - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)\n"
     .ascii "    - Type signature & doc hover (textDocument/hover)\n"
     .ascii "    - Go-to-definition across files (textDocument/definition)\n"
+    .ascii "    - Find references in a file and its imports (textDocument/references)\n"
     .ascii "    - Document outline symbols (textDocument/documentSymbol)\n"
     .ascii "    - Code completion including '.' members (textDocument/completion)\n"
     .asciz "    - In-memory formatting via luma fmt (textDocument/formatting)\n"

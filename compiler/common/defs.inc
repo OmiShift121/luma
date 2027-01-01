@@ -270,6 +270,7 @@
 .equ TOK_OFF_LEN,           12
 .equ TOK_OFF_PTR,           16
 .equ TOK_OFF_IVAL,          24
+.equ TOK_OFF_BINDING,       TOK_OFF_IVAL   # TOK_IDENT only in LSP mode: declaration token + 1, 0 unknown, -1 ambiguous
 .equ TOK_SIZE,              32
 .equ TOK_SHIFT,             5
 
@@ -373,9 +374,16 @@
 .equ SFIELD_SIZE,           32
 .equ SFIELD_SHIFT,          5
 
+# Offsets in a backend_defer_frame. Zero unwinds the entire chain.
+.equ DEFER_EXIT_RETURN,     0
+.equ DEFER_EXIT_LOOP,       16
+.equ DEFER_EXIT_CATCH,      24
+
 # --- Node Flags ---
 .equ FLAG_MUT,              1
 .equ FLAG_UNSAFE,           2
+.equ FLAG_DEFER,            4    # NODE_BLOCK cleanup before semantic lowering
+.equ FLAG_DEFER_SCOPE,      8    # NODE_BLOCK whose NEXT holds its cleanup
 .equ FLAG_CONST,            4
 .equ FLAG_EXPORT,           8
 .equ FLAG_PARAM,            16
@@ -407,7 +415,7 @@
 .equ NODE_PROGRAM,          1
 .equ NODE_DIRECTIVE,        2
 .equ NODE_FN,               3    # D = DLL name token pointer for named externs, otherwise 0
-.equ NODE_PARAM,            4
+.equ NODE_PARAM,            4    # A = default literal node index + 1, or 0 for a required parameter
 .equ NODE_BLOCK,            5
 .equ NODE_LET,              6
 .equ NODE_ASSIGN,           7
@@ -824,6 +832,7 @@
 .equ TARGET_KERNEL_C,       19   # Freestanding GNU C for the target kernel toolchain
 .equ TARGET_FREEBSD_X64,    20   # FreeBSD x86_64 (amd64) static ELF64 (EI_OSABI=9)
 .equ TARGET_FREEBSD_ARM64,  21   # FreeBSD ARM64 (aarch64) static ELF64 (EI_OSABI=9)
+.equ TARGET_ESP32S3_C,      22   # ESP-IDF component via Xtensa GCC
 
 # Keep ELF load segments separate on all Linux ARM64 kernels (4, 16 or 64 KiB).
 .equ LINUX_ARM64_ELF_ALIGN, 65536

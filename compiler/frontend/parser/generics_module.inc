@@ -235,6 +235,12 @@ gstruct_find:
 # ty_subst_raw(edi=ty, rsi=targs_ptr) -> eax=concrete type
 .global ty_subst_raw
 ty_subst_raw:
+    # Bit 30 is part of the length in a concrete fixed array.
+    cmp dil, TY_ARRAY_BASE
+    jb .Ltsr_substitute
+    cmp dil, TY_ARRAY_BASE + 16
+    jb 0f
+.Ltsr_substitute:
     test edi, TY_TPARAM_FLAG
     jnz 1f
     # Also substitute generic closure types `(T) => U`

@@ -56,7 +56,7 @@ luma new <name> --template mbr       # Create 512-byte MBR project
 luma new <name> --template kernel    # Create freestanding OS/kernel project
 luma new <name> --template uefi      # Create UEFI project
 luma new <name> --template lib       # Create library / FFI project
-luma new <name> --template embedded  # Create ARM Cortex-M / RP2040 UF2 project
+luma new <name> --template embedded  # Create Cortex-M3 UART project for QEMU
 luma targets list                    # List full compiler targets and file formats
 luma package [--all-targets]         # archive one release executable per target
 luma build --all-targets [--release] # Linux host, standalone desktop project
@@ -161,6 +161,20 @@ After a dot, the server uses the receiver's type to suggest fields and methods.
 Completion hides mutating methods on read-only collections. An incomplete
 expression may have no suggestions if the type cannot be determined.
 
+In 0.12.0, Find All References (`textDocument/references`) searches the
+requested file and its transitive imports. It uses compiler bindings for
+local variables, parameters and named functions. An imported function's
+references include the import name, any alias and qualified calls. Set
+`context.includeDeclaration` to include the original declaration. Locations
+use the same UTF-16 ranges and open-buffer URIs as Go to Definition.
+
+The search does not scan other files that import the requested file.
+The server returns `null` for files with analysis errors, unresolved or
+ambiguous names, compiler-generated declarations, unsupported symbols
+such as fields, types and builtins, or a result larger than the response
+buffer. A resolved name with no matching uses returns an empty list when
+declarations are excluded.
+
 `luma new` requires a new directory under an existing parent. For a nested
 path such as `apps/demo`, the project name is `demo`. If creation stops
 partway through, inspect the reported path before retrying.
@@ -215,15 +229,16 @@ the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.11.0 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.12.0 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.11.0 (hash date) linux/x86_64
+luma version                         # luma version 0.12.0 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
 `luma` with no arguments prints the help to stderr and exits with code 2.
 
-- All 6 templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` produces a RP2040 `.uf2` firmware image).
+- All 6 templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` produces a [Cortex-M3 UART demo for QEMU](baremetal.md#arm-cortex-m3-in-qemu)).
+- The development target [`esp32s3-c`](baremetal.md#esp32-s3-components) produces a GNU C component for ESP-IDF.
 - Targets: `x86_64`, `linux-arm64`, `linux-arm32` (`arm32`/`armv7`), `linux-x86` (`x86`/`i386`), `freebsd-x86_64` (`freebsd-x64`/`freebsd`), `freebsd-arm64` (`freebsd-aarch64`), `riscv64`, `riscv32`, `arm-cortex-m` (`pico`), `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `windows-x86` (`win32`), `windows-arm64`, `windows-arm32` (`windows-armnt`), `obj`, `linux-kernel`, `linux-kernel-c`, `uefi`, `uefi-arm64`, `mbr`.
 - `linux-kernel` writes an x86-64 ELF object. `linux-kernel-c` writes freestanding GNU C for [Kbuild](../../../tools/kernel/). Use fixed local integer arrays and pass them to internal functions as `T[]` or `readonly T[]`. Exports and external functions take scalar arguments. Check [the example](../../../tools/kernel/arrays.lm) for a mutable and a read-only slice.
   The [QEMU test](../../../examples/linux_component/) checks all four slots at boot and during three module loads. Set `TARGET=linux-kernel-c` on x86-64 to include the array checks. Cross-builds use that target by default.
@@ -243,7 +258,7 @@ compiler in a new calendar year keeps the same project defaults.
 | Compiler | Default `edition` for new projects |
 | --- | --- |
 | 0.10.x | `"2026"` |
-| 0.11.0 | `"2027"` |
+| 0.11.0 and 0.12.0 | `"2027"` |
 
 Use `luma -vV` on the full compiler to see its default. Building or
 checking an existing project leaves its manifest unchanged. Both

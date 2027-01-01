@@ -51,11 +51,15 @@ sema_run:
     cmp eax, NODE_FN
     jne .Ls1_next
 
+    # All specializations refer back to the same source declaration.
+    mov r14d, dword ptr [r13 + NODE_OFF_TOK]
+    SEM_LSP_DECLARE r14d
+    mov edi, r14d
+    call mod_of_tok
+
     # Generic function template: store in s_gfns (monomorphized on demand in Pass 2)
     test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_GENERIC
     jz .Ls1_non_generic
-    mov edi, dword ptr [r13 + NODE_OFF_TOK]
-    call mod_of_tok
     mov rdx, rax
     mov rbx, qword ptr [rip + s_gfn_count]
     cmp rbx, 1024
@@ -64,7 +68,7 @@ sema_run:
     shl rbx, 5                              # 32B per GFn entry
     lea rcx, [rip + s_gfns]
     add rcx, rbx
-    mov eax, dword ptr [r13 + NODE_OFF_TOK]
+    mov eax, r14d
     mov dword ptr [rcx + 20], eax           # def_tok
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -78,12 +82,8 @@ sema_run:
     mov dword ptr [rcx + 24], edx           # mod
     jmp .Ls1_next
 .Ls1_non_generic:
-
-    mov edi, dword ptr [r13 + NODE_OFF_TOK]
-    call mod_of_tok
     mov qword ptr [rip + g_cur_mod], rax
-    mov eax, dword ptr [r13 + NODE_OFF_TOK]
-    mov r14, rax                            # def_tok
+    mov eax, r14d
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
@@ -140,26 +140,9 @@ sema_run:
     mov rax, qword ptr [rip + g_cur_mod]
     mov byte ptr [r15 + FN_OFF_MOD], al
 
-    # Functions return scalars only for now
-    mov eax, dword ptr [r15 + FN_OFF_RET_TYPE]
-    movzx ecx, al
-    cmp ecx, TY_SLICE_BASE
-    jb .Ls1_ret_ok
-    cmp ecx, TY_ARRAY_BASE + 16
-    jae .Ls1_ret_ok
-    mov rdi, r14
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_arr_ret_title]
-    lea rcx, [rip + .Le_arr_ret_cause]
-    lea r8, [rip + .Le_arr_ret_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
-.Ls1_ret_ok:
     # Aggregate return values use a hidden sret pointer in ABI reg 0
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
-    call ty_agg_size
+    call ty_sret_size
     xor ebx, ebx                            # ABI slots
     test eax, eax
     jz .Ls1_no_sret
@@ -176,6 +159,15 @@ sema_run:
     mov rax, rcx
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
+    cmp qword ptr [rax + NODE_OFF_A], 0
+    je .Ls1_pt_type
+    push rdx
+    push rax
+    mov rdi, rax
+    call sema_check_default
+    pop rax
+    pop rdx
+.Ls1_pt_type:
     mov r8d, dword ptr [rax + NODE_OFF_TYPE]
     inc ebx
     movzx r9d, r8b
@@ -192,15 +184,7 @@ sema_run:
     push rax
     push rcx
     push rdx
-    mov edi, dword ptr [rax + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_arr_param_title]
-    lea rcx, [rip + .Le_arr_param_cause]
-    lea r8, [rip + .Le_arr_param_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call sema_array_param_error
     pop rdx
     pop rcx
     pop rax
@@ -262,14 +246,61 @@ sema_run:
     movzx edi, byte ptr [r13 + FN_OFF_MOD]
     call mod_set
 
+    # Check after resolving --target and @target. Only the hosted 64-bit
+    # generators implement the internal fixed-array result convention.
+    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_FN_CHECKED
+    jnz .Ls2_next
+    movzx eax, byte ptr [r13 + FN_OFF_RET_TYPE]
+    cmp eax, TY_SLICE_BASE
+    jb .Ls2_sig_ok
+    cmp eax, TY_ARRAY_BASE
+    jb .Ls2_bad_array                       # slices could outlive their source
+    cmp eax, TY_ARRAY_BASE + 16
+    jae .Ls2_sig_ok
+    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN | FLAG_EXPORT_C | FLAG_FN_ASYNC | FLAG_TEST
+    jnz .Ls2_bad_array
+    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_FN_SRET
+    jz .Ls2_bad_array
+    # The executable entry point has no caller-provided result slot.
+    cmp byte ptr [r13 + FN_OFF_MOD], 0
+    jne .Ls2_array_target
+    cmp dword ptr [r13 + FN_OFF_NAME_LEN], 4
+    jne .Ls2_array_target
+    mov rax, qword ptr [r13 + FN_OFF_NAME_PTR]
+    cmp dword ptr [rax], 0x6e69616d           # main
+    je .Ls2_bad_array
+.Ls2_array_target:
+    mov rax, qword ptr [rip + g_target]
+    cmp eax, TARGET_X86_64
+    je .Ls2_sig_ok
+    cmp eax, TARGET_OBJ
+    jb .Ls2_bad_array
+    cmp eax, TARGET_WINDOWS_X64
+    jbe .Ls2_sig_ok
+    cmp eax, TARGET_WINDOWS_ARM64
+    je .Ls2_sig_ok
+    cmp eax, TARGET_FREEBSD_X64
+    je .Ls2_sig_ok
+    cmp eax, TARGET_FREEBSD_ARM64
+    je .Ls2_sig_ok
+.Ls2_bad_array:
+    mov edi, dword ptr [r13 + FN_OFF_DEF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_arr_ret_title]
+    lea rcx, [rip + .Le_arr_ret_cause]
+    lea r8, [rip + .Le_arr_ret_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    jmp .Ls2_next
+.Ls2_sig_ok:
     # Extern declarations have a signature but no body.
     test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXTERN
-    jz 10f
+    jz .Ls2_defined_fn
     mov rdi, r13
     call sema_check_extern
     jmp .Ls2_next
-10: test dword ptr [r13 + FN_OFF_FLAGS], FLAG_FN_CHECKED
-    jnz .Ls2_next
 
 .Ls2_defined_fn:
     # Set current enclosing function for rich 'used by:' diagnostics
@@ -365,6 +396,26 @@ sema_run:
     mov rdi, qword ptr [r14 + NODE_OFF_B]   # body NODE_BLOCK idx
     call sema_block
 
+    # Never let an array result escape with an uninitialized caller slot.
+    movzx eax, byte ptr [r13 + FN_OFF_RET_TYPE]
+    cmp eax, TY_ARRAY_BASE
+    jb .Ls2_frame
+    cmp eax, TY_ARRAY_BASE + 16
+    jae .Ls2_frame
+    mov rdi, qword ptr [r14 + NODE_OFF_B]
+    call sema_array_returns
+    test eax, eax
+    jnz .Ls2_frame
+    mov edi, dword ptr [r13 + FN_OFF_DEF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_arr_no_ret]
+    lea rcx, [rip + .Le_arr_no_ret_cause]
+    lea r8, [rip + .Le_arr_no_ret_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+.Ls2_frame:
     # Compute 16-byte aligned stack frame size & store total unique var_ids
     mov rax, qword ptr [rip + s_fn_var_total]
     mov word ptr [r13 + FN_OFF_NVARS], ax
@@ -395,6 +446,19 @@ sema_run:
     pop r12
     pop rbx
     leave
+    ret
+
+# sema_array_param_error(rax=NODE_PARAM ptr)
+sema_array_param_error:
+    mov edi, dword ptr [rax + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_arr_param_title]
+    lea rcx, [rip + .Le_arr_param_cause]
+    lea r8, [rip + .Le_arr_param_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
     ret
 
 # sema_check_extern(rdi=FnSym): Windows x64 imports use simple DLL basenames

@@ -21,13 +21,14 @@ sema_block:
     mov r13, qword ptr [rip + g_var_count]
     push qword ptr [rip + s_narrow_cnt]
     push 0                         # owners freed in this block
+    xor r14d, r14d                 # narrowings invalidated before cleanup
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Lsb_walk                  # preserve declaration depth for the remainder
     inc qword ptr [rip + g_scope_depth]
 
     # Track unsafe block entry
-    xor r14d, r14d
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsb_walk
-    mov r14d, 1
     inc qword ptr [rip + s_in_unsafe]
 
 .Lsb_walk:
@@ -35,7 +36,43 @@ sema_block:
 .Lsb_loop:
     cmp rbx, -1
     je .Lsb_exit
+    # Lower "defer D; rest" to a guarded remainder block followed by D.
+    # The remainder's locals go out of scope before D is checked, and
+    # releases in D only become active after the remainder. Repeating this
+    # rewrite inside the guard puts multiple cleanups in reverse order.
+    mov rcx, rbx
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BLOCK
+    jne .Lsb_stmt
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_DEFER
+    jz .Lsb_stmt
+    push rcx
+    mov edi, NODE_BLOCK
+    mov esi, dword ptr [rcx + NODE_OFF_TOK]
+    call node_alloc
+    pop rcx
+    mov rdi, qword ptr [rcx + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rdi
+    movsxd rdi, dword ptr [rcx + NODE_OFF_NEXT]
+    mov qword ptr [rcx + NODE_OFF_A], rdi
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov dword ptr [rcx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+
+    # A write on any exit path invalidates an optional's earlier null check
+    # for this cleanup and any outer cleanups. Do not export new narrowings.
+    mov r14, qword ptr [rip + s_defer_writes]
+    mov qword ptr [rip + s_defer_writes], 0
     mov rdi, rbx
+    call sema_stmt
+    mov rcx, qword ptr [rip + s_defer_writes]
+    or qword ptr [rip + s_defer_writes], r14
+    mov r14, rcx
+    jmp .Lsb_activate
+.Lsb_stmt:
+    mov rdi, rbx
+    test r14, r14
+    jnz .Lsb_cleanup
     call sema_stmt
     # Activate releases for subsequent statements, including nested uses.
 .Lsb_activate:
@@ -54,6 +91,23 @@ sema_block:
     add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lsb_loop
+
+.Lsb_cleanup:
+    # A cleanup also runs on early exits. Include those writes while checking
+    # it, then propagate only continuing paths and the cleanup's own writes.
+    push qword ptr [rip + s_narrow_invalid]
+    push qword ptr [rip + s_defer_writes]
+    or qword ptr [rip + s_narrow_invalid], r14
+    mov qword ptr [rip + s_defer_writes], 0
+    call sema_stmt
+    mov rdx, qword ptr [rip + s_defer_writes]
+    pop rcx
+    or qword ptr [rip + s_defer_writes], rcx
+    pop rcx
+    or rdx, rcx
+    mov qword ptr [rip + s_narrow_invalid], rdx
+    xor r14d, r14d
+    jmp .Lsb_activate
 
 .Lsb_exit:
     # Undo this block's releases. Drop local constructors before their
@@ -77,12 +131,14 @@ sema_block:
     test rcx, rcx
     jnz .Lsb_restore
 .Lsb_restore_done:
-    test r14d, r14d
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsb_pop_scope
     dec qword ptr [rip + s_in_unsafe]
 .Lsb_pop_scope:
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz 1f
     dec qword ptr [rip + g_scope_depth]
-    pop qword ptr [rip + s_narrow_cnt]
+1:  pop qword ptr [rip + s_narrow_cnt]
     mov qword ptr [rip + g_var_count], r13
 .Lsb_ret:
     pop r14
@@ -90,6 +146,105 @@ sema_block:
     pop r12
     pop rbx
     leave
+    ret
+
+# sema_array_returns(rdi=stmt index) -> eax: definitely returns.
+# A return in a loop alone is insufficient because the loop may not run.
+sema_array_returns:
+    push rbx
+    mov rbx, rdi
+.Lsar_next:
+    xor eax, eax
+    cmp rbx, -1
+    je .Lsar_done
+    shl rbx, NODE_SHIFT
+    add rbx, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rbx + NODE_OFF_KIND]
+    cmp ecx, NODE_RETURN
+    je .Lsar_yes
+    cmp ecx, NODE_SWITCH
+    je .Lsar_switch
+    cmp ecx, NODE_EXPR_STMT
+    je .Lsar_expr
+    cmp ecx, NODE_TRY
+    je .Lsar_try
+    cmp ecx, NODE_BLOCK
+    jne .Lsar_if
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    call sema_array_returns
+    jmp .Lsar_test
+.Lsar_if:
+    cmp ecx, NODE_IF
+    jne .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_B]
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_C]
+    call sema_array_returns
+.Lsar_test:
+    test eax, eax
+    jnz .Lsar_done
+.Lsar_advance:
+    movsxd rbx, dword ptr [rbx + NODE_OFF_NEXT]
+    jmp .Lsar_next
+.Lsar_expr:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lsar_advance
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
+    jne .Lsar_advance
+    cmp dword ptr [rdi + NODE_OFF_SYM], BUILTIN_PANIC
+    je .Lsar_yes
+    jmp .Lsar_advance
+.Lsar_try:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_B]
+    call sema_array_returns
+    jmp .Lsar_test
+.Lsar_switch:
+    mov rdi, qword ptr [rbx + NODE_OFF_C]
+    cmp rdi, -1
+    je .Lsar_no_default
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    jmp .Lsar_cases
+.Lsar_no_default:
+    # sema_switch already requires exhaustive enum and Result arms.
+    mov eax, dword ptr [rbx + NODE_OFF_AUX]
+    cmp eax, TY_RES_BASE
+    jb .Lsar_advance
+    cmp eax, TY_STRUCT_BASE
+    jb .Lsar_cases
+    cmp eax, TY_ENUM_BASE
+    jb .Lsar_advance
+    cmp eax, TY_FN_BASE
+    jae .Lsar_advance
+.Lsar_cases:
+    mov rcx, qword ptr [rbx + NODE_OFF_B]
+.Lsar_case:
+    cmp rcx, -1
+    je .Lsar_yes
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov rdi, qword ptr [rcx + NODE_OFF_C]
+    push rcx
+    call sema_array_returns
+    pop rcx
+    test eax, eax
+    jz .Lsar_advance
+    movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp .Lsar_case
+.Lsar_yes:
+    mov eax, 1
+.Lsar_done:
+    pop rbx
     ret
 
 # sema_stmt(rdi=stmt_node_idx) -> rax = definitely freed owners, as above
@@ -144,6 +299,33 @@ sema_stmt:
     jmp .Lss_ret
 
 .Lss_block:
+    # Only a block statement list can own a cleanup (e.g. no for initializer).
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER
+    jnz .Lss_bad_defer
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz .Lss_block_check
+    mov eax, dword ptr [rip + g_target]
+    cmp eax, TARGET_X86_64; je .Lss_block_check
+    cmp eax, TARGET_OBJ; je .Lss_block_check
+    cmp eax, TARGET_FREEBSD_X64; je .Lss_block_check
+    cmp eax, TARGET_MACOS_X64; je .Lss_block_check
+    cmp eax, TARGET_WINDOWS_X64; je .Lss_block_check
+    cmp eax, TARGET_LINUX_ARM64; je .Lss_block_check
+    cmp eax, TARGET_FREEBSD_ARM64; je .Lss_block_check
+    cmp eax, TARGET_MACOS_ARM64; je .Lss_block_check
+    cmp eax, TARGET_WINDOWS_ARM64; je .Lss_block_check
+.Lss_bad_defer:
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_defer]
+    lea rcx, [rip + .Le_defer_cause]
+    lea r8, [rip + .Le_defer_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    jmp .Lss_ret
+.Lss_block_check:
     call sema_block
     jmp .Lss_freed
 
@@ -330,6 +512,7 @@ sema_stmt:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    SEM_LSP_USE r12, rbx, VAR_OFF_DEF_TOK
     mov ecx, dword ptr [rbx + VAR_OFF_ID]
     mov dword ptr [r12 + NODE_OFF_SYM], ecx # store unique per-function var_id
     mov ecx, dword ptr [rbx + VAR_OFF_STACKOFF]
@@ -392,9 +575,18 @@ sema_stmt:
     test eax, eax
     jz .Lss_ret
     mov edi, dword ptr [rbx + VAR_OFF_ID]
-    xor esi, esi
-    call sema_narrow_push
-    jmp .Lss_ret
+    # Remember writes even after leaving a nested branch or loop.
+    mov rcx, qword ptr [rip + s_narrow_cnt]
+    lea rdx, [rip + s_narrow_id]
+1:  test rcx, rcx
+    jz 2f
+    dec rcx
+    cmp dword ptr [rdx + rcx * 4], edi
+    jne 1b
+    bts qword ptr [rip + s_narrow_invalid], rcx
+    bts qword ptr [rip + s_defer_writes], rcx
+    jmp 1b
+2:  jmp .Lss_ret
 .Lss_as_type_err:
     mov r9d, dword ptr [rbx + VAR_OFF_DEF_TOK]
     inc r9
@@ -410,6 +602,58 @@ sema_stmt:
 
 .Lss_return:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov r13d, dword ptr [rip + s_cur_ret_type]
+    movzx ecx, r13b
+    cmp ecx, TY_ARRAY_BASE
+    jb .Lss_ret_normal
+    cmp ecx, TY_ARRAY_BASE + 16
+    jae .Lss_ret_normal
+    cmp rdi, -1
+    je .Lss_ret_ty_err
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_ARRAY_LIT
+    je .Lss_ret_array_lit
+    call sema_expr
+    cmp eax, r13d
+    jne .Lss_ret_ty_err
+    jmp .Lss_ret
+
+.Lss_ret_array_lit:
+    # Lower a literal to a typed, anonymous local followed by return.
+    # This uses the same element checks and initialization as a binding.
+    mov esi, r13d
+    call sema_array_lit
+    cmp eax, r13d
+    jne .Lss_ret_ty_err
+    mov edi, r13d
+    call sema_alloc_temp_var
+    mov r14d, eax
+
+    mov edi, NODE_IDENT
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], r14d
+    mov dword ptr [rdx + NODE_OFF_TYPE], r13d
+    mov rbx, rax
+    mov edi, NODE_RETURN
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rbx, rax
+    mov edi, NODE_LET
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_NEXT], ebx
+    mov dword ptr [rdx + NODE_OFF_SYM], r14d
+    mov dword ptr [rdx + NODE_OFF_TYPE], r13d
+    mov rcx, qword ptr [r12 + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_BLOCK
+    mov qword ptr [r12 + NODE_OFF_A], rax
+    jmp .Lss_ret
+.Lss_ret_normal:
     cmp rdi, -1
     je .Lss_ret_void
     call sema_hint_push
@@ -444,12 +688,19 @@ sema_stmt:
     add rsp, 8
     jmp .Lss_ret
 .Lss_ret_void:
+    # A bare return constrains inferred block closures to void as well.
+    cmp r13d, TY_VOID
+    je .Lss_ret
+    cmp r13d, TY_UNKNOWN
+    jne .Lss_ret_ty_err
+    mov qword ptr [rip + s_cur_ret_type], TY_VOID
     jmp .Lss_ret
 
 .Lss_if:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
     mov r13, qword ptr [rip + s_narrow_cnt]
+    mov r14, qword ptr [rip + s_narrow_invalid]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_true_cond
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -458,6 +709,17 @@ sema_stmt:
     cmp qword ptr [r12 + NODE_OFF_C], -1
     je .Lss_if_guard
 
+    # Check the else arm with the incoming facts. Assignments in an arm
+    # that returns still affect defer, but cannot reach the next statement.
+    push rax
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call sema_block_exits
+    test eax, eax
+    pop rax
+    mov rdx, qword ptr [rip + s_narrow_invalid]
+    mov qword ptr [rip + s_narrow_invalid], r14
+    cmovz r14, rdx
+    push r14
     # Both arms may release the same owners and overwrite their NEXT links.
     # Save the first list on the stack while checking the independent else.
     mov r14, rsp
@@ -475,8 +737,27 @@ sema_stmt:
     call sema_stmt
     mov qword ptr [rip + s_narrow_cnt], r13
 
+    mov r13, qword ptr [r14]
+    mov rdi, qword ptr [r12 + NODE_OFF_C]
+    mov rcx, rdi
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BLOCK
+    jne .Lss_if_join
+    push rax
+    call sema_block_exits
+    test eax, eax
+    pop rax
+    jnz .Lss_if_join_done
+.Lss_if_join:
+    or r13, qword ptr [rip + s_narrow_invalid]
+.Lss_if_join_done:
+    mov qword ptr [rip + s_narrow_invalid], r13
     cmp rsp, r14
-    je .Lss_ret                   # no releases in the first arm
+    jne .Lss_if_owners
+    pop rcx
+    jmp .Lss_ret                   # no releases in the first arm
+.Lss_if_owners:
     # Mark first-arm owners only after checking the else (possibly else if).
     # Intersect with the second list, then remove all temporary marks.
     mov rcx, rsp
@@ -503,31 +784,81 @@ sema_stmt:
     jmp .Lss_if_intersect
 .Lss_if_unmark:
     cmp rsp, r14
-    je .Lss_freed
+    je .Lss_if_done
     mov rcx, qword ptr [rsp]
     add rsp, 16
     mov dword ptr [rcx + SEM_SYNC_FREED], 0
     jmp .Lss_if_unmark
+.Lss_if_done:
+    pop rcx
+    jmp .Lss_freed
 .Lss_if_guard:
     # Early-exit guard: `if (p == null || q == null) { return ...; }` narrows for rest of block
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call sema_block_exits
     test eax, eax
     jz .Lss_ret
+    mov qword ptr [rip + s_narrow_invalid], r14
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_false_cond
     jmp .Lss_ret
 
+# Only checks made before the loop can become stale when execution
+# returns to its condition. A check made inside it runs again each time.
+.macro SEM_LOOP_BEGIN
+    mov r13, qword ptr [rip + s_narrow_cnt]
+    mov r14, qword ptr [rip + s_loop_reads]
+    mov rbx, qword ptr [rip + s_loop_again]
+    mov qword ptr [rip + s_loop_reads], 0
+    mov qword ptr [rip + s_loop_again], 0
+.endm
+
+.Lss_loop_body:
+    push rdi
+    push qword ptr [rip + s_defer_writes]
+    mov qword ptr [rip + s_defer_writes], 0
+    inc qword ptr [rip + s_loop_depth]
+    call sema_block
+    dec qword ptr [rip + s_loop_depth]
+    mov rdi, qword ptr [rsp + 8]
+    call sema_block_exits
+    mov rdx, qword ptr [rip + s_loop_again]
+    test eax, eax
+    jnz 1f
+    or rdx, qword ptr [rip + s_narrow_invalid]
+1:  mov qword ptr [rip + s_loop_again], rbx
+    mov rcx, qword ptr [rip + s_defer_writes]
+    or qword ptr [rip + s_narrow_invalid], rcx
+    pop rcx
+    or qword ptr [rip + s_defer_writes], rcx
+    pop rdi
+    and rdx, qword ptr [rip + s_loop_reads]
+    or qword ptr [rip + s_loop_reads], r14
+    # The lowest conflicting bit must belong to an outer check.
+    bsf rcx, rdx
+    jz 2f
+    cmp rcx, r13
+    jae 2f
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_loop_opt_title]
+    lea rcx, [rip + .Le_loop_opt_cause]
+    lea r8, [rip + .Le_loop_opt_help]
+    xor r9d, r9d
+    push qword ptr [rip + g_cur_fn_tok]
+    call diag_report_tok
+    add rsp, 8
+2:  ret
+
 .Lss_while:
+    SEM_LOOP_BEGIN
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_expr
     push qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call sema_narrow_from_true_cond
-    inc qword ptr [rip + s_loop_depth]
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_block
-    dec qword ptr [rip + s_loop_depth]
+    call .Lss_loop_body
     pop qword ptr [rip + s_narrow_cnt]
     jmp .Lss_ret
 
@@ -541,6 +872,7 @@ sema_stmt:
     je .Lss_for_cond
     call sema_stmt
 .Lss_for_cond:
+    SEM_LOOP_BEGIN
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     cmp rdi, -1
     je .Lss_for_step
@@ -551,10 +883,8 @@ sema_stmt:
     je .Lss_for_body
     call sema_stmt
 .Lss_for_body:
-    inc qword ptr [rip + s_loop_depth]
     mov rdi, qword ptr [r12 + NODE_OFF_D]
-    call sema_block
-    dec qword ptr [rip + s_loop_depth]
+    call .Lss_loop_body
 
     dec qword ptr [rip + g_scope_depth]
     pop qword ptr [rip + g_var_count]
@@ -625,10 +955,9 @@ sema_stmt:
     mov ecx, dword ptr [rax + VAR_OFF_STACKOFF]
     mov dword ptr [r12 + NODE_OFF_AUX], ecx
 
-    inc qword ptr [rip + s_loop_depth]
+    SEM_LOOP_BEGIN
     mov rdi, qword ptr [r12 + NODE_OFF_C]
-    call sema_block
-    dec qword ptr [rip + s_loop_depth]
+    call .Lss_loop_body
 
     dec qword ptr [rip + g_scope_depth]
     pop qword ptr [rip + g_var_count]
@@ -814,10 +1143,9 @@ sema_stmt:
     add rax, qword ptr [rip + g_vars]
     mov ecx, dword ptr [rax + VAR_OFF_ID]
     mov dword ptr [r12 + NODE_OFF_SYM], ecx
-    inc qword ptr [rip + s_loop_depth]
+    SEM_LOOP_BEGIN
     mov rdi, qword ptr [r12 + NODE_OFF_C]
-    call sema_block
-    dec qword ptr [rip + s_loop_depth]
+    call .Lss_loop_body
     dec qword ptr [rip + g_scope_depth]
     pop qword ptr [rip + g_var_count]
     jmp .Lss_ret
@@ -877,7 +1205,14 @@ sema_stmt:
     inc qword ptr [rip + s_try_depth]
     mov qword ptr [rip + s_try_err_ty], TY_UNKNOWN
     mov rdi, qword ptr [r12 + NODE_OFF_A]
+    # A ? before a return can still reach catch.
+    push qword ptr [rip + s_defer_writes]
+    mov qword ptr [rip + s_defer_writes], 0
     call sema_block
+    mov rcx, qword ptr [rip + s_defer_writes]
+    or qword ptr [rip + s_narrow_invalid], rcx
+    pop rcx
+    or qword ptr [rip + s_defer_writes], rcx
     mov r13, qword ptr [rip + s_try_err_ty]
     pop qword ptr [rip + s_try_err_ty]
     pop qword ptr [rip + s_try_depth]
