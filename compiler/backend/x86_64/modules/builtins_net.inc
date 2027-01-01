@@ -40,8 +40,7 @@ cg_emit_net_args:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0x50; call emit_u8                     # push rax (arg0)
     mov rdi, rbx; call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8 # mov rsi, rax
-    mov edi, 0x5F; call emit_u8                     # pop rdi (arg0)
+    mov edi, 0x5FC68948; call emit_u32  # mov rsi, rax ; pop rdi (arg0)
 .Lcc_net_args_done:
     mov rax, rbx
     add rsp, 8; pop r13; pop rbx
@@ -148,9 +147,7 @@ cg_known_binding_len:
     mov edi, 0x5FC28948; call emit_u32      # mov rdx, rax; pop rdi
     jmp .Lcc_net_call
 1:
-    mov edi, 0x83; call emit_u8             # or edx, -1
-    mov edi, 0xCA; call emit_u8
-    mov edi, 0xFF; call emit_u8
+    mov edi, 0xFFCA83; call emit_u24  # or edx, -1
 .Lcc_net_call:
     cmp r14d, HELPER_NET_RECV
     jne .Lcc_net_helper
@@ -218,29 +215,27 @@ cg_known_binding_len:
     je .Lcc_net_lb_2arg
     # 1-arg: (port) -> rdi = port, rsi = 0 (0.0.0.0)
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
+    mov edi, 0xC78948; call emit_u24  # mov rdi, rax
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
     jne 1f
-    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xCF; call emit_u8
-    mov edi, 0x10000; call emit_u32
-1:  mov edi, 0x31; call emit_u8; mov edi, 0xF6; call emit_u8                              # xor esi, esi
+    mov edi, 0xCF8148; call emit_u32; mov edi, 0x100; call emit_u24
+1:  mov edi, 0xF631; call emit_u16  # xor esi, esi
     mov edi, r14d; mov esi, r15d; call emit_call_helper
     jmp .Lce_ret
 .Lcc_net_lb_2arg:
     # 2-arg: (ip_str, port) -> parse_ipv4(ip) -> rsi, port -> rdi
     mov r13, qword ptr [r12 + NODE_OFF_A]
     mov rdi, r13; call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
+    mov edi, 0xC78948; call emit_u24  # mov rdi, rax
     mov edi, HELPER_NET_PARSE_IPV4; mov esi, HBIT_NET_PARSE_IPV4; call emit_call_helper
     mov edi, 0x50; call emit_u8                     # push rax (ip_net)
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax (port)
+    mov edi, 0xC78948; call emit_u24  # mov rdi, rax (port)
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
     jne 1f
-    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xCF; call emit_u8
-    mov edi, 0x10000; call emit_u32
+    mov edi, 0xCF8148; call emit_u32; mov edi, 0x100; call emit_u24
 1:  mov edi, 0x5E; call emit_u8                     # pop rsi (ip_net)
     mov edi, r14d; mov esi, r15d; call emit_call_helper
     jmp .Lce_ret
@@ -260,7 +255,7 @@ cg_known_binding_len:
     mov esi, eax; xor edi, edi; call emit_mov_abi_from_reg
     jmp .Lcc_net_call
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC7; call emit_u8 # mov rdi, rax
+    mov edi, 0xC78948; call emit_u24  # mov rdi, rax
     jmp .Lcc_net_call
 
 .Lcc_net_connect:
@@ -292,10 +287,7 @@ cg_known_binding_len:
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax (msg)
-    mov edi, 0x5A; call emit_u8                     # pop rdx (port)
-    mov edi, 0x5E; call emit_u8                     # pop rsi (ip)
-    mov edi, 0x5F; call emit_u8                     # pop rdi (fd)
+    mov edi, 0x5AC18948; call emit_u32; mov edi, 0x5F5E; call emit_u16  # mov rcx, rax (msg) ; pop rdx (port) ; pop rsi (ip) ; pop rdi (fd)
     mov edi, HELPER_NET_UDP_SENDTO; mov esi, HBIT_NET_UDP_SENDTO; call emit_call_helper
     jmp .Lce_ret
 

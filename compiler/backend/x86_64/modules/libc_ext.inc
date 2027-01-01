@@ -23,8 +23,7 @@ cg_lx_startup:
     test eax, eax
     jz 1f
     push rbx
-    mov edi, 0xE78948; call emit_u24        # mov rdi, rsp
-    mov edi, 0xBE; call emit_u8             # mov esi, imm32
+    mov edi, 0xBEE78948; call emit_u32  # mov rdi, rsp ; mov esi, imm32
     xor edi, edi
     cmp qword ptr [rip + cg_prog_is_mt], 0
     setne dil

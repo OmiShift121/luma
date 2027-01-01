@@ -99,18 +99,18 @@ r32_emit_stmt:
     mov esi, dword ptr [r12 + NODE_OFF_AUX]
     mov edx, 1
     call r32_emit_elem_addr
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_T2; xor r8d, r8d; call r32_s
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
+    RV_S 0x23, 2, R32_SP, R32_T2, 0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call r32_emit_expr
     mov edi, R32_T2; call r32_pop
     cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_ASSIGN; je 1f
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_is_64
     test eax, eax; jnz 10f
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A1, R32_A0, 0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_load_t2
     mov rdi, r12; call r32_set_loc
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_T2; xor r8d, r8d; call r32_s
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
+    RV_S 0x23, 2, R32_SP, R32_T2, 0
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; mov esi, dword ptr [r12 + NODE_OFF_TYPE]
     call r32_emit_binop
     mov edi, R32_T2; call r32_pop
@@ -130,17 +130,17 @@ r32_emit_stmt:
 .Lr32s_field_assign:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
     mov edi, R32_T0; mov esi, dword ptr [r12 + NODE_OFF_AUX]; call r32_li
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_T0; call r32_r
+    RV_R 0x33, 0, 0, R32_A0, R32_A0, R32_T0
     call r32_push_a0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call r32_emit_expr
     mov edi, R32_T2; call r32_pop
     cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_ASSIGN; je 1f
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_is_64
     test eax, eax; jnz 10f
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A1, R32_A0, 0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_load_t2
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_T2; xor r8d, r8d; call r32_s
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
+    RV_S 0x23, 2, R32_SP, R32_T2, 0
     mov rdi, r12; call r32_set_loc
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; mov esi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_emit_binop
     mov edi, R32_T2; call r32_pop
@@ -260,12 +260,12 @@ r32_emit_stmt:
     mov r15, qword ptr [rip + g_code_len]
     mov edi, ebx; call r32_is_64; test eax, eax; jnz 13f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, R32_A0; call r32_load_var
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i
+    RV_I 0x13, 0, R32_A0, R32_A0, 1
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, R32_A0; call r32_store_var
     jmp 14f
 13: mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, R32_A0; mov edx, R32_A1; call r32_load_var64
     RV32_ADDI R32_A0, R32_A0, 1
-    mov edi, 0x13; mov esi, 3; mov edx, R32_T0; mov ecx, R32_A0; mov r8d, 1; call r32_i # sltiu t0, a0, 1
+    RV_I 0x13, 3, R32_T0, R32_A0, 1 # sltiu t0, a0, 1
     RV32_ADD R32_A1, R32_A1, R32_T0
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, R32_A0; mov edx, R32_A1; call r32_store_var64
 14: cmp qword ptr [rsp], 0; je 8f
@@ -285,7 +285,7 @@ r32_emit_stmt:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
     mov ebx, dword ptr [rdi + NODE_OFF_SYM]
     mov edi, ebx; call r32_var_type; push rax
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A0, 0, 0
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     mov edi, eax; mov esi, R32_A0; call r32_store_var
     inc qword ptr [rip + r32_loop_depth]
@@ -306,7 +306,7 @@ r32_emit_stmt:
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     push rax
     mov edi, eax; mov esi, R32_A0; call r32_load_var
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i
+    RV_I 0x13, 0, R32_A0, R32_A0, 1
     pop rdi; mov esi, R32_A0; call r32_store_var
     call r32_emit_j_ph; mov edi, eax; mov esi, r13d; call r32_patch_j
     pop rax
@@ -354,13 +354,13 @@ r32_emit_stmt:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     cmp rdi, -1; je 1f
     call r32_emit_expr; jmp 2f
-1:  mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; xor ecx, ecx; xor r8d, r8d; call r32_i
+1:  RV_I 0x13, 0, R32_A0, 0, 0
+    RV_I 0x13, 0, R32_A1, 0, 0
 2:  call r32_emit_epilogue; jmp .Lr32s_ret
 .Lr32s_ret_sret:
     mov edi, dword ptr [rax + FN_OFF_RET_TYPE]; call r32_copy_size; mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call r32_emit_expr
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A0; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A1, R32_A0, 0
     xor edi, edi; mov esi, R32_A2; call r32_load_var
     mov edi, r13d; call r32_emit_copy_bytes
     xor edi, edi; mov esi, R32_A0; call r32_load_var
@@ -418,7 +418,7 @@ r32_emit_arr_init:
     lea rdx, [rip + .Lr32_ty_size]; movzx edx, byte ptr [rdx + r15]
     mov rcx, qword ptr [rsp]; imul rcx, rdx
     mov edi, R32_T0; mov esi, ecx; call r32_li
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T2; mov r9d, R32_T0; call r32_r
+    RV_R 0x33, 0, 0, R32_T2, R32_T2, R32_T0
     mov edi, r15d; call r32_store_t2
     pop rcx; inc rcx
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -434,7 +434,7 @@ r32_emit_arr_init:
     mov edi, r15d; call r32_store_t2
     lea rdx, [rip + .Lr32_ty_size]; movzx r8d, byte ptr [rdx + r15]
     mov edi, 0x13; xor esi, esi; mov edx, R32_T2; mov ecx, R32_T2; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_T1; mov ecx, R32_T1; mov r8d, -1; call r32_i
+    RV_I 0x13, 0, R32_T1, R32_T1, -1
     mov edi, 1; mov esi, R32_T1; mov edx, R32_ZERO; call r32_emit_b_long
     mov edi, eax; mov esi, ebx; call r32_patch_j
 .Lr32ai_done:
@@ -462,7 +462,7 @@ r32_emit_switch:
     mov edi, r13d; call r32_is_64; test eax, eax; jnz .Lr32sw_cmp64
 12: mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, R32_A0; call r32_load_var
     test r14d, r14d; jz 1f
-    mov edi, 0x03; mov esi, 2; mov edx, R32_A0; mov ecx, R32_A0; xor r8d, r8d; call r32_i # lw a0, 0(a0)
+    RV_I 0x03, 2, R32_A0, R32_A0, 0 # lw a0, 0(a0)
 1:  cmp qword ptr [r15 + NODE_OFF_A], -1
     je 2f
     test dword ptr [r15 + NODE_OFF_FLAGS], FLAG_CASE_ENUM
@@ -483,9 +483,9 @@ r32_emit_switch:
     shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
     mov rdx, qword ptr [rdi + NODE_OFF_A]
     mov edi, R32_A2; mov esi, R32_A3; call r32_li64
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 4, 0, R32_T0, R32_A0, R32_A2
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_R 0x33, 6, 0, R32_T0, R32_T0, R32_T1
     mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long
     push rax
 .Lr32sw_after_cmp:
@@ -613,7 +613,7 @@ r32_emit_binop:
     jmp 3f
 1:  RV32_ADDI R32_A2, R32_A1, 0
     cmp r12d, TY_U8; jae 2f
-    mov edi, 0x13; mov esi, 5; mov edx, R32_A3; mov ecx, R32_A1; mov r8d, 0x41F; call r32_i # srai a3, a1, 31
+    RV_I 0x13, 5, R32_A3, R32_A1, 0x41F # srai a3, a1, 31
     jmp 3f
 2:  RV32_ADDI R32_A3, R32_ZERO, 0
 3:  mov edi, 0x13; mov esi, 1; mov edx, R32_A1; mov ecx, R32_A0; mov r8d, r13d; call r32_i # slli a1, a0, shift
@@ -629,13 +629,13 @@ r32_emit_binop:
     jmp .Lr32b_ret
 
 .Lr32b_addw:
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 0, 0, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_wrap; jmp .Lr32b_ret
 .Lr32b_subw:
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 0, 0x20, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_wrap; jmp .Lr32b_ret
 .Lr32b_mulw:
-    mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 0, 1, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_wrap; jmp .Lr32b_ret
 
 .Lr32b_add:
@@ -645,19 +645,19 @@ r32_emit_binop:
     cmp r12d, TY_I32; je .Lr32b_addi32
     cmp r12d, TY_I64; jne 1f
 .Lr32b_addi32:
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 0, 0, R32_T2, R32_A0, R32_A1
+    RV_R 0x33, 4, 0, R32_T0, R32_A0, R32_T2
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_T2
+    RV_R 0x33, 7, 0, R32_T0, R32_T0, R32_T1
     mov edi, 4; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A0, R32_T2, 0
     jmp .Lr32b_ret
 .Lr32b_addu32:
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 0, 0, R32_T2, R32_A0, R32_A1
     mov edi, 6; mov esi, R32_T2; mov edx, R32_A0; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A0, R32_T2, 0
     jmp .Lr32b_ret
-1:  mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+1:  RV_R 0x33, 0, 0, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_norm_check; jmp .Lr32b_ret
 
 .Lr32b_sub:
@@ -667,18 +667,18 @@ r32_emit_binop:
     cmp r12d, TY_I32; je .Lr32b_subi32
     cmp r12d, TY_I64; jne 1f
 .Lr32b_subi32:
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A0; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 0, 0x20, R32_T2, R32_A0, R32_A1
+    RV_R 0x33, 4, 0, R32_T0, R32_A0, R32_A1
+    RV_R 0x33, 4, 0, R32_T1, R32_A0, R32_T2
+    RV_R 0x33, 7, 0, R32_T0, R32_T0, R32_T1
     mov edi, 4; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A0, R32_T2, 0
     jmp .Lr32b_ret
 .Lr32b_subu32:
     mov edi, 6; mov esi, R32_A0; mov edx, R32_A1; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 0, 0x20, R32_A0, R32_A0, R32_A1
     jmp .Lr32b_ret
-1:  mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+1:  RV_R 0x33, 0, 0x20, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_norm_check; jmp .Lr32b_ret
 
 .Lr32b_mul:
@@ -688,22 +688,22 @@ r32_emit_binop:
     cmp r12d, TY_I32; je .Lr32b_muli32
     cmp r12d, TY_I64; jne 1f
 .Lr32b_muli32:
-    mov edi, 0x33; mov esi, 1; mov edx, 1; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r # mulh
-    mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r # mul
-    mov edi, 0x13; mov esi, 5; mov edx, R32_T1; mov ecx, R32_A0; mov r8d, 0x41F; call r32_i # srai t1, a0, 31
+    RV_R 0x33, 1, 1, R32_T0, R32_A0, R32_A1 # mulh
+    RV_R 0x33, 0, 1, R32_A0, R32_A0, R32_A1 # mul
+    RV_I 0x13, 5, R32_T1, R32_A0, 0x41F # srai t1, a0, 31
     mov edi, 1; mov esi, R32_T0; mov edx, R32_T1; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     jmp .Lr32b_ret
 .Lr32b_mulu32:
-    mov edi, 0x33; mov esi, 3; mov edx, 1; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r # mulhu
-    mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 3, 1, R32_T0, R32_A0, R32_A1 # mulhu
+    RV_R 0x33, 0, 1, R32_A0, R32_A0, R32_A1
     cmp ebx, TOK_STAR_SAT; jne 2f
-    mov edi, 0; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, 8; call r32_emit_b_short # beq t0, zero, +8
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; mov r8d, -1; call r32_i # li a0, -1
+    RV_B 0, R32_T0, R32_ZERO, 8 # beq t0, zero, +8
+    RV_I 0x13, 0, R32_A0, 0, -1 # li a0, -1
     jmp .Lr32b_ret
 2:
     mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     jmp .Lr32b_ret
-1:  mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+1:  RV_R 0x33, 0, 1, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_norm_check; jmp .Lr32b_ret
 
 .Lr32b_div:
@@ -714,30 +714,37 @@ r32_emit_binop:
     cmp r12d, TY_I8;  jne 10f; mov esi, -128; jmp 11f
 10: cmp r12d, TY_I16; jne 11f; mov esi, -32768
 11: mov edi, R32_T0; call r32_li
-    mov edi, 1; mov esi, R32_A0; mov edx, R32_T0; mov ecx, 16; call r32_emit_b_short
+    RV_B 1, R32_A0, R32_T0, 16
     mov edi, R32_T1; mov esi, -1; call r32_li
     mov edi, 0; mov esi, R32_A1; mov edx, R32_T1; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
-1:  mov edi, 0x33; mov esi, 4; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
-2:  mov edi, 0x33; mov esi, 5; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+1:  RV_R 0x33, 4, 1, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
+2:  RV_R 0x33, 5, 1, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 
 .Lr32b_rem:
     mov edi, 0; mov esi, R32_A1; mov edx, R32_ZERO; mov ecx, TRAP_DIV0; call r32_emit_b_trap
     mov edi, r12d; call r32_is_unsigned; test eax, eax; jnz 1f
-    mov edi, 0x33; mov esi, 6; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
-1:  mov edi, 0x33; mov esi, 7; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 6, 1, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
+1:  RV_R 0x33, 7, 1, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 
 .Lr32b_and:
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 7, 0, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 .Lr32b_or:
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 6, 0, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 .Lr32b_xor:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 4, 0, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 
 .Lr32b_shl:
     lea rax, [rip + .Lr32_ty_size]; movzx esi, byte ptr [rax + r12]; shl esi, 3
     mov edi, R32_T0; call r32_li
     mov edi, 7; mov esi, R32_A1; mov edx, R32_T0; mov ecx, TRAP_SHIFT; call r32_emit_b_trap
-    mov edi, 0x33; mov esi, 1; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 1, 0, R32_A0, R32_A0, R32_A1
     mov edi, r12d; call r32_emit_wrap; jmp .Lr32b_ret
 
 .Lr32b_shr:
@@ -745,15 +752,19 @@ r32_emit_binop:
     mov edi, R32_T0; call r32_li
     mov edi, 7; mov esi, R32_A1; mov edx, R32_T0; mov ecx, TRAP_SHIFT; call r32_emit_b_trap
     mov edi, r12d; call r32_is_unsigned; test eax, eax; jnz 1f
-    mov edi, 0x33; mov esi, 5; mov edx, 0x20; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
-1:  mov edi, 0x33; mov esi, 5; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 5, 0x20, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
+1:  RV_R 0x33, 5, 0, R32_A0, R32_A0, R32_A1
+    jmp .Lr32b_ret
 
 .Lr32b_eq:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i; jmp .Lr32b_ret
+    RV_R 0x33, 4, 0, R32_A0, R32_A0, R32_A1
+    RV_I 0x13, 3, R32_A0, R32_A0, 1
+    jmp .Lr32b_ret
 .Lr32b_neq:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_ZERO; mov r9d, R32_A0; call r32_r; jmp .Lr32b_ret
+    RV_R 0x33, 4, 0, R32_A0, R32_A0, R32_A1
+    RV_R 0x33, 3, 0, R32_A0, R32_ZERO, R32_A0
+    jmp .Lr32b_ret
 .Lr32b_lt:
     mov edi, r12d; call r32_is_unsigned; mov esi, 2; test eax, eax; jz 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r; jmp .Lr32b_ret
@@ -763,11 +774,12 @@ r32_emit_binop:
 .Lr32b_le:
     mov edi, r12d; call r32_is_unsigned; mov esi, 2; test eax, eax; jz 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A1; mov r9d, R32_A0; call r32_r
-    mov edi, 0x13; mov esi, 4; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i; jmp .Lr32b_ret
+    RV_I 0x13, 4, R32_A0, R32_A0, 1
+    jmp .Lr32b_ret
 .Lr32b_ge:
     mov edi, r12d; call r32_is_unsigned; mov esi, 2; test eax, eax; jz 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
-    mov edi, 0x13; mov esi, 4; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i
+    RV_I 0x13, 4, R32_A0, R32_A0, 1
 .Lr32b_ret:
     pop r12; pop rbx; ret
 
@@ -801,14 +813,14 @@ r32_emit_binop64:
 
 .Lr32b64_addw:
     RV32_ADD R32_T0, R32_A0, R32_A2
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T0; mov r9d, R32_A0; call r32_r # sltu t1, t0, a0
+    RV_R 0x33, 3, 0, R32_T1, R32_T0, R32_A0 # sltu t1, t0, a0
     RV32_ADD R32_A1, R32_A1, R32_A3
     RV32_ADD R32_A1, R32_A1, R32_T1
     RV32_ADDI R32_A0, R32_T0, 0
     jmp .Lr32b64_ret
 
 .Lr32b64_subw:
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r # sltu t1, a0, a2
+    RV_R 0x33, 3, 0, R32_T1, R32_A0, R32_A2 # sltu t1, a0, a2
     RV32_SUB R32_A0, R32_A0, R32_A2
     RV32_SUB R32_A1, R32_A1, R32_A3
     RV32_SUB R32_A1, R32_A1, R32_T1
@@ -823,14 +835,14 @@ r32_emit_binop64:
     cmp ebx, TOK_PLUS_SAT; je 10f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lr32b64_addw
 10: RV32_ADD R32_T0, R32_A0, R32_A2
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T0; mov r9d, R32_A0; call r32_r
+    RV_R 0x33, 3, 0, R32_T1, R32_T0, R32_A0
     cmp r12d, TY_U64; je 1f
     # Signed i64 add: res_hi = a1 + a3 + carry; ovf iff ((a1^res_hi) & (a3^res_hi)) < 0
     RV32_ADD R32_T2, R32_A1, R32_A3
     RV32_ADD R32_T2, R32_T2, R32_T1
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T3; mov r8d, R32_A1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_A3; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T3; mov r8d, R32_T3; mov r9d, R32_T4; call r32_r
+    RV_R 0x33, 4, 0, R32_T3, R32_A1, R32_T2
+    RV_R 0x33, 4, 0, R32_T4, R32_A3, R32_T2
+    RV_R 0x33, 7, 0, R32_T3, R32_T3, R32_T4
     cmp ebx, TOK_PLUS_SAT; je .Lr32b64_sat_signed
     mov edi, 4; mov esi, R32_T3; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     RV32_ADDI R32_A0, R32_T0, 0
@@ -838,10 +850,10 @@ r32_emit_binop64:
     jmp .Lr32b64_ret
 1:  # Unsigned u64 add: trap if (a1+a3) carried or (a1+a3+t1) carried
     RV32_ADD R32_T3, R32_A1, R32_A3
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_T3; mov r9d, R32_A1; call r32_r
+    RV_R 0x33, 3, 0, R32_T4, R32_T3, R32_A1
     RV32_ADD R32_T2, R32_T3, R32_T1
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T2; mov r9d, R32_T3; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_T4; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 3, 0, R32_T1, R32_T2, R32_T3
+    RV_R 0x33, 6, 0, R32_T4, R32_T4, R32_T1
     cmp ebx, TOK_PLUS_SAT; je .Lr32b64_sat_unsigned
     mov edi, 1; mov esi, R32_T4; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     RV32_ADDI R32_A0, R32_T0, 0
@@ -851,15 +863,15 @@ r32_emit_binop64:
 .Lr32b64_sub:
     cmp ebx, TOK_MINUS_SAT; je 10f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lr32b64_subw
-10: mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
+10: RV_R 0x33, 3, 0, R32_T1, R32_A0, R32_A2
     RV32_SUB R32_T0, R32_A0, R32_A2
     cmp r12d, TY_U64; je 1f
     # Signed i64 sub: res_hi = a1 - a3 - borrow; ovf iff ((a1^a3) & (a1^res_hi)) < 0
     RV32_SUB R32_T2, R32_A1, R32_A3
     RV32_SUB R32_T2, R32_T2, R32_T1
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T3; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_A1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T3; mov r8d, R32_T3; mov r9d, R32_T4; call r32_r
+    RV_R 0x33, 4, 0, R32_T3, R32_A1, R32_A3
+    RV_R 0x33, 4, 0, R32_T4, R32_A1, R32_T2
+    RV_R 0x33, 7, 0, R32_T3, R32_T3, R32_T4
     cmp ebx, TOK_MINUS_SAT; je .Lr32b64_sat_signed
     mov edi, 4; mov esi, R32_T3; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     RV32_ADDI R32_A0, R32_T0, 0
@@ -867,10 +879,10 @@ r32_emit_binop64:
     jmp .Lr32b64_ret
 1:  # Unsigned u64 sub: trap if a1 <u a3 or (a1 - a3) <u borrow
     RV32_SUB R32_T3, R32_A1, R32_A3
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
+    RV_R 0x33, 3, 0, R32_T4, R32_A1, R32_A3
     RV32_SUB R32_T2, R32_T3, R32_T1
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T3; mov r9d, R32_T1; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_T4; mov r8d, R32_T4; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 3, 0, R32_T1, R32_T3, R32_T1
+    RV_R 0x33, 6, 0, R32_T4, R32_T4, R32_T1
     cmp ebx, TOK_MINUS_SAT; je .Lr32b64_sat_unsigned
     mov edi, 1; mov esi, R32_T4; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     RV32_ADDI R32_A0, R32_T0, 0
@@ -881,9 +893,9 @@ r32_emit_binop64:
 # then has the opposite sign to the mathematical result.
 .Lr32b64_sat_signed:
     mov edi, 5; mov esi, R32_T3; mov edx, R32_ZERO; call r32_emit_b_long; push rax
-    mov edi, 0x13; mov esi, 5; mov edx, R32_T0; mov ecx, R32_T2; mov r8d, 0x41F; call r32_i # srai t0, t2, 31
+    RV_I 0x13, 5, R32_T0, R32_T2, 0x41F # srai t0, t2, 31
     mov edi, R32_T2; mov esi, 0x80000000; call r32_li
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T0; mov r9d, R32_T2; call r32_r
+    RV_R 0x33, 4, 0, R32_T2, R32_T0, R32_T2
     jmp 2f
 .Lr32b64_sat_unsigned:
     xor edi, edi; mov esi, R32_T4; mov edx, R32_ZERO; call r32_emit_b_long; push rax
@@ -925,18 +937,18 @@ r32_emit_binop64:
     jmp .Lr32b64_ret
 
 .Lr32b64_and:
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_A1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
+    RV_R 0x33, 7, 0, R32_A0, R32_A0, R32_A2
+    RV_R 0x33, 7, 0, R32_A1, R32_A1, R32_A3
     jmp .Lr32b64_ret
 
 .Lr32b64_or:
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
+    RV_R 0x33, 6, 0, R32_A0, R32_A0, R32_A2
+    RV_R 0x33, 6, 0, R32_A1, R32_A1, R32_A3
     jmp .Lr32b64_ret
 
 .Lr32b64_xor:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_A1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
+    RV_R 0x33, 4, 0, R32_A0, R32_A0, R32_A2
+    RV_R 0x33, 4, 0, R32_A1, R32_A1, R32_A3
     jmp .Lr32b64_ret
 
 .Lr32b64_shl:
@@ -959,60 +971,60 @@ r32_emit_binop64:
     jmp .Lr32b64_ret
 
 .Lr32b64_eq:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_A0; mov ecx, R32_T0; mov r8d, 1; call r32_i
+    RV_R 0x33, 4, 0, R32_T0, R32_A0, R32_A2
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_R 0x33, 6, 0, R32_T0, R32_T0, R32_T1
+    RV_I 0x13, 3, R32_A0, R32_T0, 1
     jmp .Lr32b64_ret
 
 .Lr32b64_neq:
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_ZERO; mov r9d, R32_T0; call r32_r
+    RV_R 0x33, 4, 0, R32_T0, R32_A0, R32_A2
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_R 0x33, 6, 0, R32_T0, R32_T0, R32_T1
+    RV_R 0x33, 3, 0, R32_A0, R32_ZERO, R32_T0
     jmp .Lr32b64_ret
 
 .Lr32b64_lt:
     # (a1 < a3) | ((a1 == a3) & (a0 <u a2))
     mov esi, 2; cmp r12d, TY_U64; jne 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_T1; mov ecx, R32_T1; mov r8d, 1; call r32_i
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_I 0x13, 3, R32_T1, R32_T1, 1
+    RV_R 0x33, 3, 0, R32_T2, R32_A0, R32_A2
+    RV_R 0x33, 7, 0, R32_T1, R32_T1, R32_T2
+    RV_R 0x33, 6, 0, R32_A0, R32_T0, R32_T1
     jmp .Lr32b64_ret
 
 .Lr32b64_ge:
     mov esi, 2; cmp r12d, TY_U64; jne 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_T1; mov ecx, R32_T1; mov r8d, 1; call r32_i
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A0; mov r9d, R32_A2; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
-    mov edi, 0x13; mov esi, 4; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_I 0x13, 3, R32_T1, R32_T1, 1
+    RV_R 0x33, 3, 0, R32_T2, R32_A0, R32_A2
+    RV_R 0x33, 7, 0, R32_T1, R32_T1, R32_T2
+    RV_R 0x33, 6, 0, R32_A0, R32_T0, R32_T1
+    RV_I 0x13, 4, R32_A0, R32_A0, 1
     jmp .Lr32b64_ret
 
 .Lr32b64_gt:
     mov esi, 2; cmp r12d, TY_U64; jne 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A3; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_T1; mov ecx, R32_T1; mov r8d, 1; call r32_i
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A2; mov r9d, R32_A0; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_I 0x13, 3, R32_T1, R32_T1, 1
+    RV_R 0x33, 3, 0, R32_T2, R32_A2, R32_A0
+    RV_R 0x33, 7, 0, R32_T1, R32_T1, R32_T2
+    RV_R 0x33, 6, 0, R32_A0, R32_T0, R32_T1
     jmp .Lr32b64_ret
 
 .Lr32b64_le:
     mov esi, 2; cmp r12d, TY_U64; jne 1f; mov esi, 3
 1:  mov edi, 0x33; xor edx, edx; mov ecx, R32_T0; mov r8d, R32_A3; mov r9d, R32_A1; call r32_r
-    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r
-    mov edi, 0x13; mov esi, 3; mov edx, R32_T1; mov ecx, R32_T1; mov r8d, 1; call r32_i
-    mov edi, 0x33; mov esi, 3; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_A2; mov r9d, R32_A0; call r32_r
-    mov edi, 0x33; mov esi, 7; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T1; mov r9d, R32_T2; call r32_r
-    mov edi, 0x33; mov esi, 6; xor edx, edx; mov ecx, R32_A0; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
-    mov edi, 0x13; mov esi, 4; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 1; call r32_i
+    RV_R 0x33, 4, 0, R32_T1, R32_A1, R32_A3
+    RV_I 0x13, 3, R32_T1, R32_T1, 1
+    RV_R 0x33, 3, 0, R32_T2, R32_A2, R32_A0
+    RV_R 0x33, 7, 0, R32_T1, R32_T1, R32_T2
+    RV_R 0x33, 6, 0, R32_A0, R32_T0, R32_T1
+    RV_I 0x13, 4, R32_A0, R32_A0, 1
 .Lr32b64_ret:
     pop r12; pop rbx; ret
 

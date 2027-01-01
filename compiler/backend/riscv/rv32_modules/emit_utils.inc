@@ -161,12 +161,12 @@ r32_is_64:
 
 # r32_push_a0() / r32_pop(edi=rd): 16-byte aligned stack push/pop (4-byte sw/lw)
 r32_push_a0:
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
     mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A0; xor r8d, r8d; jmp r32_s
 
 r32_push_a0a1:
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A0; xor r8d, r8d; call r32_s
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
+    RV_S 0x23, 2, R32_SP, R32_A0, 0
     mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A1; mov r8d, 4; jmp r32_s
 
 r32_pop:
@@ -213,8 +213,7 @@ r32_load_var_off:
     call r32_i                                  # lw rd, -off(s0)
     pop r12; pop rbx; ret
 1:  mov edi, R32_T6; mov esi, r12d; call r32_li
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T6; mov r8d, R32_S0; mov r9d, R32_T6
-    call r32_r
+    RV_R 0x33, 0, 0, R32_T6, R32_S0, R32_T6
     mov edi, 0x03; mov esi, 2; mov edx, ebx; mov ecx, R32_T6; xor r8d, r8d
     call r32_i
     pop r12; pop rbx; ret
@@ -228,8 +227,7 @@ r32_store_var_off:
     call r32_s                                  # sw rs, -off(s0)
     pop r12; pop rbx; ret
 1:  mov edi, R32_T6; mov esi, r12d; call r32_li
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T6; mov r8d, R32_S0; mov r9d, R32_T6
-    call r32_r
+    RV_R 0x33, 0, 0, R32_T6, R32_S0, R32_T6
     mov edi, 0x23; mov esi, 2; mov edx, R32_T6; mov ecx, ebx; xor r8d, r8d
     call r32_s
     pop r12; pop rbx; ret
@@ -343,12 +341,12 @@ r32_emit_wrap:
     cmp edi, TY_U8;  je 3f
     cmp edi, TY_U16; je 4f
     ret
-1:  mov edi, 0x13; mov esi, 1; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 24; call r32_i
+1:  RV_I 0x13, 1, R32_A0, R32_A0, 24
     mov edi, 0x13; mov esi, 5; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 0x418; jmp r32_i
-2:  mov edi, 0x13; mov esi, 1; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 16; call r32_i
+2:  RV_I 0x13, 1, R32_A0, R32_A0, 16
     mov edi, 0x13; mov esi, 5; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 0x410; jmp r32_i
 3:  mov edi, 0x13; mov esi, 7; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 0xFF; jmp r32_i
-4:  mov edi, 0x13; mov esi, 1; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 16; call r32_i
+4:  RV_I 0x13, 1, R32_A0, R32_A0, 16
     mov edi, 0x13; mov esi, 5; mov edx, R32_A0; mov ecx, R32_A0; mov r8d, 16; jmp r32_i
 
 r32_emit_norm_check:
@@ -361,20 +359,20 @@ r32_emit_norm_check:
     ret
 1:  push rbx
     mov ebx, edi
-    mov edi, 0x13; xor esi, esi; mov edx, R32_T0; mov ecx, R32_A0; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_T0, R32_A0, 0
     cmp ebx, TY_I8;  je 2f
     cmp ebx, TY_I16; je 3f
     cmp ebx, TY_U8;  je 4f
-    mov edi, 0x13; mov esi, 1; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 16; call r32_i
-    mov edi, 0x13; mov esi, 5; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 16; call r32_i
+    RV_I 0x13, 1, R32_T0, R32_T0, 16
+    RV_I 0x13, 5, R32_T0, R32_T0, 16
     jmp 5f
-2:  mov edi, 0x13; mov esi, 1; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 24; call r32_i
-    mov edi, 0x13; mov esi, 5; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 0x418; call r32_i
+2:  RV_I 0x13, 1, R32_T0, R32_T0, 24
+    RV_I 0x13, 5, R32_T0, R32_T0, 0x418
     jmp 5f
-3:  mov edi, 0x13; mov esi, 1; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 16; call r32_i
-    mov edi, 0x13; mov esi, 5; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 0x410; call r32_i
+3:  RV_I 0x13, 1, R32_T0, R32_T0, 16
+    RV_I 0x13, 5, R32_T0, R32_T0, 0x410
     jmp 5f
-4:  mov edi, 0x13; mov esi, 7; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, 0xFF; call r32_i
+4:  RV_I 0x13, 7, R32_T0, R32_T0, 0xFF
 5:  mov edi, 1; mov esi, R32_A0; mov edx, R32_T0; mov ecx, TRAP_OVERFLOW
     call r32_emit_b_trap
     pop rbx; ret
@@ -413,8 +411,7 @@ r32_emit_elem_addr:
     lea rcx, [rip + .Lr32_size_log]
     movzx r8d, byte ptr [rcx + rax]
     mov edi, 0x13; mov esi, 1; mov edx, R32_T0; mov ecx, R32_A0; call r32_i
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T2; mov r9d, R32_T0
-    call r32_r
+    RV_R 0x33, 0, 0, R32_T2, R32_T2, R32_T0
     pop r14; pop r13; pop r12; pop rbx
     ret
 
@@ -430,7 +427,7 @@ r32_load_t2:
 4:  cmp edi, TY_U16;  jne 8f; mov esi, 5         # lhu
 8:  mov edi, 0x03; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d
     jmp r32_i
-9:  mov edi, 0x03; mov esi, 2; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d; call r32_i
+9:  RV_I 0x03, 2, R32_A0, R32_T2, 0
     mov edi, 0x03; mov esi, 2; mov edx, R32_A1; mov ecx, R32_T2; mov r8d, 4; jmp r32_i
 
 r32_store_t2:
@@ -447,7 +444,7 @@ r32_store_t2:
 2:  mov esi, 1                                   # sh
 8:  mov edi, 0x23; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d
     jmp r32_s
-9:  mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d; call r32_s
+9:  RV_S 0x23, 2, R32_T2, R32_A0, 0
     mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A1; mov r8d, 4; jmp r32_s
 
 # r32_copy_size(edi=type) -> eax=bytes in the value, zero for scalars.
@@ -474,11 +471,11 @@ r32_emit_copy_bytes:
     push rbx
     mov ebx, edi
     mov edi, R32_T0; mov esi, ebx; call r32_li
-    mov edi, 0x03; mov esi, 4; mov edx, R32_T1; mov ecx, R32_A1; xor r8d, r8d; call r32_i
-    mov edi, 0x23; mov esi, 0; mov edx, R32_A2; mov ecx, R32_T1; xor r8d, r8d; call r32_s
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; mov ecx, R32_A1; mov r8d, 1; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A2; mov ecx, R32_A2; mov r8d, 1; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, -1; call r32_i
-    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, -20; call r32_emit_b_short
+    RV_I 0x03, 4, R32_T1, R32_A1, 0
+    RV_S 0x23, 0, R32_A2, R32_T1, 0
+    RV_I 0x13, 0, R32_A1, R32_A1, 1
+    RV_I 0x13, 0, R32_A2, R32_A2, 1
+    RV_I 0x13, 0, R32_T0, R32_T0, -1
+    RV_B 1, R32_T0, R32_ZERO, -20
     pop rbx; ret
 

@@ -119,6 +119,11 @@ if python3 "$ROOT/tests/regressions/same_bytes.py" "$LUMA"; then
 else
     fail "Every build gives the same bytes twice"
 fi
+if python3 "$ROOT/tests/regressions/translator.py" "$LUMA"; then
+    ok "ARM64 translation keeps every statement"
+else
+    fail "ARM64 translation keeps every statement"
+fi
 if python3 "$ROOT/tests/regressions/libc_digests.py" "$LUMA"; then
     ok "C library digests on each level of x86-64 processor"
 else

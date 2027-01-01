@@ -1996,8 +1996,7 @@ cg_try_ifconv:
     jnz 3f
     mov qword ptr [rip + cg_guard_len], 3
     mov qword ptr [rip + cg_guard_buf], 0xF68440 # test sil, sil
-    mov edi, 0x40; call emit_u8
-    mov edi, 0x0F; call emit_u8
+    mov edi, 0xF40; call emit_u16
     mov rdi, qword ptr [rip + cg_ic_cc]
     or edi, 0x90
     call emit_u8
@@ -2128,15 +2127,12 @@ cg_try_ifconv:
     call emit_cmov_hw                       # cmovcc v, rdi
     jmp .Lic_facts
 6:  # test sil, sil; cmovnz v, rdi
-    mov edi, 0x40; call emit_u8
-    mov edi, 0x84; call emit_u8
-    mov edi, 0xF6; call emit_u8
+    mov edi, 0xF68440; call emit_u24
     mov edi, r15d
     shr edi, 3
     lea edi, [rdi * 4 + 0x48]
     call emit_u8
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x45; call emit_u8
+    mov edi, 0x450F; call emit_u16
     mov edi, r15d
     and edi, 7
     lea edi, [rdi * 8 + 0xC7]
@@ -2669,12 +2665,9 @@ cg_dot_base:
     call cg_emit_lea_rbp
     cmp dword ptr [rbx + 4], 0; je 1f
     mov edi, dword ptr [rbx]; call cg_load_var_rax
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x69; call emit_u8
-    mov edi, 0xC0; call emit_u8
+    mov edi, 0xC06948; call emit_u24
     mov edi, dword ptr [rbx + 4]; shl edi, 3; call emit_u32
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x01; call emit_u8
+    mov edi, 0x148; call emit_u16
     lea edi, [r12 + 0xC0]; call emit_u8
 1:  pop r12
     pop rbx

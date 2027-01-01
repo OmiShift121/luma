@@ -53,14 +53,14 @@ riscv64_codegen:
     mov qword ptr [rip + g_bss_size], 0x60040
 1:  mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call rv_emit_adr
     # Linux RV64 initial stack: [sp+0]=argc, [sp+8]=argv[0]..NULL, envp = argv + (argc+1)*8
-    mov edi, 0x03; mov esi, 3; mov edx, RV_T1; mov ecx, RV_SP; xor r8d, r8d; call rv_i # ld t1, 0(sp)
-    mov edi, 0x13; xor esi, esi; mov edx, RV_T2; mov ecx, RV_SP; mov r8d, 8; call rv_i # addi t2, sp, 8
-    mov edi, 0x13; xor esi, esi; mov edx, RV_T3; mov ecx, RV_T1; mov r8d, 1; call rv_i
-    mov edi, 0x13; mov esi, 1; mov edx, RV_T3; mov ecx, RV_T3; mov r8d, 3; call rv_i
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, RV_T3; mov r8d, RV_T2; mov r9d, RV_T3; call rv_r
-    mov edi, 0x23; mov esi, 3; mov edx, RV_T0; mov ecx, RV_T1; xor r8d, r8d; call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_T0; mov ecx, RV_T2; mov r8d, 8;   call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_T0; mov ecx, RV_T3; mov r8d, 16;  call rv_s
+    RV_I 0x03, 3, RV_T1, RV_SP, 0 # ld t1, 0(sp)
+    RV_I 0x13, 0, RV_T2, RV_SP, 8 # addi t2, sp, 8
+    RV_I 0x13, 0, RV_T3, RV_T1, 1
+    RV_I 0x13, 1, RV_T3, RV_T3, 3
+    RV_R 0x33, 0, 0, RV_T3, RV_T2, RV_T3
+    RV_S 0x23, 3, RV_T0, RV_T1, 0
+    RV_S 0x23, 3, RV_T0, RV_T2, 8
+    RV_S 0x23, 3, RV_T0, RV_T3, 16
 
 .Lrv_start_call:
     mov r12, qword ptr [rip + g_code_len]
@@ -69,8 +69,8 @@ riscv64_codegen:
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
 
     # exit_group(0): a0=0, a7=94, ecall
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; xor r8d, r8d; call rv_i
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A7; xor ecx, ecx; mov r8d, 94;  call rv_i
+    RV_I 0x13, 0, RV_A0, 0, 0
+    RV_I 0x13, 0, RV_A7, 0, 94
     mov edi, 0x00000073; call rv_emit32
 
     # --- Emit every user function ---
@@ -255,10 +255,10 @@ rv_emit_epilogue:
     call rv_emit_frame_sp
     mov edi, HELPER_STR_SCOPE; call rv_emit_call_helper
 1:
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_S0; xor r8d, r8d; call rv_i # mv sp, s0
-    mov edi, 0x03; mov esi, 3; mov edx, RV_RA; mov ecx, RV_SP; mov r8d, 8; call rv_i     # ld ra, 8(sp)
-    mov edi, 0x03; mov esi, 3; mov edx, RV_S0; mov ecx, RV_SP; xor r8d, r8d; call rv_i   # ld s0, 0(sp)
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 16; call rv_i  # addi sp, sp, 16
+    RV_I 0x13, 0, RV_SP, RV_S0, 0 # mv sp, s0
+    RV_I 0x03, 3, RV_RA, RV_SP, 8     # ld ra, 8(sp)
+    RV_I 0x03, 3, RV_S0, RV_SP, 0   # ld s0, 0(sp)
+    RV_I 0x13, 0, RV_SP, RV_SP, 16  # addi sp, sp, 16
     mov edi, 0x00008067; jmp rv_emit32                                                   # ret
 
 # Set sp to the bottom of the current frame, discarding any expression
@@ -339,10 +339,10 @@ rv_emit_fn:
     mov qword ptr [rip + rv_frame_sz], r9
 
     # Prologue: addi sp, sp, -16; sd ra, 8(sp); sd s0, 0(sp); mv s0, sp; sub sp, sp, frame_sz
-    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, -16; call rv_i
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_RA; mov r8d, 8; call rv_s
-    mov edi, 0x23; mov esi, 3; mov edx, RV_SP; mov ecx, RV_S0; xor r8d, r8d; call rv_s
-    mov edi, 0x13; xor esi, esi; mov edx, RV_S0; mov ecx, RV_SP; xor r8d, r8d; call rv_i
+    RV_I 0x13, 0, RV_SP, RV_SP, -16
+    RV_S 0x23, 3, RV_SP, RV_RA, 8
+    RV_S 0x23, 3, RV_SP, RV_S0, 0
+    RV_I 0x13, 0, RV_S0, RV_SP, 0
     test r9d, r9d; jz .Lrvf_params
     call rv_emit_frame_sp
 
@@ -380,7 +380,7 @@ rv_emit_fn:
 .Lrvf_body:
     mov rdi, qword ptr [r13 + NODE_OFF_B]
     call rv_emit_block
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; xor r8d, r8d; call rv_i
+    RV_I 0x13, 0, RV_A0, 0, 0
     call rv_emit_epilogue
     call rv_flush_traps
     pop r15; pop r14; pop r13; pop r12; pop rbx

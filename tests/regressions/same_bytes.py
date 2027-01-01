@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """The same source gives the same program, whichever computer compiles it.
 
-Builds every test and example for the three main targets, twice, and compares the two. With
+Builds every test and example for every target, twice, and compares the two. With
 --write FILE the SHA-256 of each build is saved, and with --compare FILE it is checked against
 the list another host wrote. Differences between hosts came from processor flags that the ARM64
-translation of the compiler lost, and from alignment inside routines that are copied as bytes.
+translation of the compiler lost, from alignment inside routines that are copied as bytes, and
+from statements the translation dropped.
 
 Usage: same_bytes.py COMPILER [--write FILE | --compare FILE]
 """
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,14 +19,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGETS = ("x86_64", "linux-arm64", "macos-arm64")
 
 
 def main():
     luma = str(Path(sys.argv[1]).resolve())
     mode, name = (sys.argv[2:4] + [None, None])[:2]
     sources = sorted(p for d in ("tests/run", "tests/fs", "tests/net", "examples") for p in (ROOT / d).rglob("*.lm"))
-    jobs = [(s, t, f) for s in sources for t in TARGETS for f in ((), ("--release",))]
+    listed = subprocess.run([luma, "targets", "list"], capture_output=True, text=True).stdout
+    targets = re.findall(r"^\s*([a-z][\w-]*)", listed, re.M)
+    jobs = [(s, t, f) for s in sources for t in targets for f in ((), ("--release",))]
 
     def build(job):
         source, target, flags = job
@@ -40,7 +43,7 @@ def main():
         label = " ".join((str(source.relative_to(ROOT)), target, *flags))
         return f"{label}: {found[0]}", found[0] == found[1]
 
-    with ThreadPoolExecutor(5) as pool:
+    with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(build, jobs))
     lines = [line for line, _ in results]
     bad = [f"two builds differ: {line}" for line, same in results if not same]

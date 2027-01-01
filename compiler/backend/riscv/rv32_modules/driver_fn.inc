@@ -36,18 +36,18 @@ riscv32_codegen:
     cmp qword ptr [rip + g_bss_size], 0x60040; jae 1f
     mov qword ptr [rip + g_bss_size], 0x60040
 1:  mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call r32_emit_adr
-    mov edi, 0x03; mov esi, 2; mov edx, R32_T1; mov ecx, R32_SP; xor r8d, r8d; call r32_i # lw argc
-    mov edi, 0x13; xor esi, esi; mov edx, R32_T2; mov ecx, R32_SP; mov r8d, 4; call r32_i # argv=sp+4
-    mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T1; xor r8d, r8d; call r32_s
-    mov edi, 0x23; mov esi, 2; mov edx, R32_T0; mov ecx, R32_T2; mov r8d, 4;   call r32_s
+    RV_I 0x03, 2, R32_T1, R32_SP, 0 # lw argc
+    RV_I 0x13, 0, R32_T2, R32_SP, 4 # argv=sp+4
+    RV_S 0x23, 2, R32_T0, R32_T1, 0
+    RV_S 0x23, 2, R32_T0, R32_T2, 4
 .Lr32_start_call:
     # _start: call main; li a0, 0; li a7, 94; ecall
     mov r12, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call r32_emit32
     mov edi, 0x000F80E7; call r32_emit32
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A7; xor ecx, ecx; mov r8d, 94;  call r32_i
+    RV_I 0x13, 0, R32_A0, 0, 0
+    RV_I 0x13, 0, R32_A7, 0, 94
     mov edi, 0x00000073; call r32_emit32
 
     xor r12d, r12d
@@ -174,10 +174,10 @@ r32_emit_epilogue:
     call r32_emit_frame_sp
     mov edi, HELPER_STR_SCOPE; call r32_emit_call_helper
 1:
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_S0; xor r8d, r8d; call r32_i
-    mov edi, 0x03; mov esi, 2; mov edx, R32_RA; mov ecx, R32_SP; mov r8d, 12; call r32_i
-    mov edi, 0x03; mov esi, 2; mov edx, R32_S0; mov ecx, R32_SP; mov r8d, 8;  call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, 16; call r32_i
+    RV_I 0x13, 0, R32_SP, R32_S0, 0
+    RV_I 0x03, 2, R32_RA, R32_SP, 12
+    RV_I 0x03, 2, R32_S0, R32_SP, 8
+    RV_I 0x13, 0, R32_SP, R32_SP, 16
     mov edi, 0x00008067; jmp r32_emit32
 
 # Set sp to the bottom of the current frame, discarding any expression
@@ -264,10 +264,10 @@ r32_emit_fn:
     mov qword ptr [rip + r32_frame_sz], r9
 
     # Prologue: addi sp, sp, -16; sw ra, 12(sp); sw s0, 8(sp); mv s0, sp; sub sp, frame
-    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_RA; mov r8d, 12; call r32_s
-    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_S0; mov r8d, 8;  call r32_s
-    mov edi, 0x13; xor esi, esi; mov edx, R32_S0; mov ecx, R32_SP; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_SP, R32_SP, -16
+    RV_S 0x23, 2, R32_SP, R32_RA, 12
+    RV_S 0x23, 2, R32_SP, R32_S0, 8
+    RV_I 0x13, 0, R32_S0, R32_SP, 0
     test r9d, r9d; jz .Lr32f_params
     call r32_emit_frame_sp
 
@@ -311,8 +311,8 @@ r32_emit_fn:
 .Lr32f_body:
     mov rdi, qword ptr [r13 + NODE_OFF_B]
     call r32_emit_block
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
-    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; xor ecx, ecx; xor r8d, r8d; call r32_i
+    RV_I 0x13, 0, R32_A0, 0, 0
+    RV_I 0x13, 0, R32_A1, 0, 0
     call r32_emit_epilogue
     call r32_flush_traps
     pop r15; pop r14; pop r13; pop r12; pop rbx

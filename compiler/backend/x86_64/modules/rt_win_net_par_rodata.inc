@@ -1095,7 +1095,7 @@ cg_try_emit_shrinkwrap:
 .Lsw_emit:
     mov qword ptr [rip + cg_sw_done], 1
     # Emit: cmp rdi, imm8 (48 83 FF <imm8>) -> j<inv_cc> .fall_to_prologue
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xFF; call emit_u8
+    mov edi, 0xFF8348; call emit_u24
     mov edi, r14d; call emit_u8
     mov edi, 0x0F; call emit_u8
     cmp ebx, TOK_LE; je .Lsw_jg
@@ -1119,8 +1119,7 @@ cg_try_emit_shrinkwrap:
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_INT
     je .Lsw_ret_imm
     # mov rax, rdi (48 89 F8); ret (C3)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xF8; call emit_u8
-    mov edi, 0xC3; call emit_u8
+    mov edi, 0xC3F88948; call emit_u32
     jmp .Lsw_patch
 .Lsw_ret_imm:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -1225,15 +1224,11 @@ cg_sw_second:
 .Lsw_emit_prefix:
     test ebx, ebx
     jz .Lsw_free
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x81; call emit_u8
-    mov edi, 0xFF; call emit_u8
+    mov edi, 0xFF8148; call emit_u24
     lea edi, [r12 + rbx]; call emit_u32    # cmp rdi, K + count
     mov edi, 0x7F; call emit_u8
     lea edi, [rbx * 8 + 12]; call emit_u8  # jg prologue
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x05; call emit_u8
+    mov edi, 0x58D48; call emit_u24
     lea edi, [r12 * 8 + 3]
     neg edi; call emit_u32                 # lea rax, [rip + 5 - 8*(K+1)]
     mov edi, 0xF8048B48; call emit_u32     # mov rax, [rax + rdi*8]
@@ -1886,11 +1881,11 @@ cg_emit_par_binrec_wrapper:
     #   lea rsi, [rip + step_disp32]   (48 8D 35 <disp32>)
     #   lea rdx, [rip + seq_disp32]    (48 8D 15 <disp32>)
     #   call __rt_par_binrec; ret
-    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x35; call emit_u8
+    mov edi, 0x358D48; call emit_u24
     mov r13, qword ptr [rip + g_code_len]   # step_lea_off
     xor edi, edi; call emit_u32
 
-    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x15; call emit_u8
+    mov edi, 0x158D48; call emit_u24
     mov r14, qword ptr [rip + g_code_len]   # seq_lea_off
     xor edi, edi; call emit_u32
 
@@ -1905,9 +1900,7 @@ cg_emit_par_binrec_wrapper:
     call cg_tre_shape
     mov rdi, rax
     call cg_set_loc
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x85; call emit_u8
-    mov edi, 0xD2; call emit_u8
+    mov edi, 0xD28548; call emit_u24
     mov edi, 0x74
     mov esi, TRAP_OVERFLOW
     call cg_emit_skip_trap
@@ -1925,10 +1918,7 @@ cg_emit_par_binrec_wrapper:
     mov dword ptr [rax], 4
 
     # push rbx (53); push r12 (41 54); mov rbx, rdi (48 89 FB); mov r12, rsi (49 89 F4)
-    mov edi, 0x53; call emit_u8
-    mov edi, 0x41; call emit_u8; mov edi, 0x54; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xFB; call emit_u8
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xF4; call emit_u8
+    movabs rdi, 0x8949FB8948544153; call emit_u64; mov edi, 0xF4; call emit_u8
 
     # Locate stmt1 (NODE_IF) and stmt2 (NODE_RETURN)
     mov eax, dword ptr [r12 + FN_OFF_NODE]
@@ -1946,7 +1936,7 @@ cg_emit_par_binrec_wrapper:
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     mov rdx, qword ptr [rcx + NODE_OFF_A]   # imm8
     push rdx
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xFB; call emit_u8
+    mov edi, 0xFB8348; call emit_u24
     pop rdi; call emit_u8
     mov edi, 0x0F; call emit_u8
     cmp ebx, TOK_LE; je .Lpbw_jg
@@ -1967,10 +1957,7 @@ cg_emit_par_binrec_wrapper:
     mov rdi, qword ptr [rax + NODE_OFF_A]   # base expr (var 0 or imm)
     call cg_emit_expr
     # mov rdx, rax (48 89 C2); xor eax, eax (31 C0); pop r12 (41 5C); pop rbx (5B); ret (C3)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8
-    mov edi, 0x31; call emit_u8; mov edi, 0xC0; call emit_u8
-    mov edi, 0x41; call emit_u8; mov edi, 0x5C; call emit_u8
-    mov edi, 0x5B; call emit_u8; mov edi, 0xC3; call emit_u8
+    movabs rdi, 0x5B5C41C031C28948; call emit_u64; mov edi, 0xC3; call emit_u8
 
     # .split: patch jcc_to_split_off
     mov rax, qword ptr [rip + g_code_len]
@@ -1997,22 +1984,18 @@ cg_emit_par_binrec_wrapper:
     shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [rbx + NODE_OFF_A]
     call cg_emit_expr
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8
-    mov edi, 0x04; call emit_u8; mov edi, 0x24; call emit_u8
+    mov edi, 0x24048949; call emit_u32
 
     # Eval e2 -> mov [r12 + 8], rax (49 89 44 24 08)
     shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [r15 + NODE_OFF_A]
     call cg_emit_expr
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8
-    mov edi, 0x44; call emit_u8; mov edi, 0x24; call emit_u8; mov edi, 0x08; call emit_u8
+    mov edi, 0x24448949; call emit_u32; mov edi, 0x8; call emit_u8
     mov rdi, r13
     call cg_fact_undo
 
     # mov eax, 1 (B8 01 00 00 00); pop r12; pop rbx; ret
-    mov edi, 0xB8; call emit_u8; mov edi, 1; call emit_u32
-    mov edi, 0x41; call emit_u8; mov edi, 0x5C; call emit_u8
-    mov edi, 0x5B; call emit_u8; mov edi, 0xC3; call emit_u8
+    movabs rdi, 0x5B5C4100000001B8; call emit_u64; mov edi, 0xC3; call emit_u8
 
     # Align sequential f_seq entry to 16 bytes & patch seq_lea_off
     call cg_align16
@@ -2347,38 +2330,31 @@ cg_emit_par_slice_dc_wrapper:
 
     # Entry stub: if (lo < 0 || hi >= len || hi - lo < 1024) jmp seq_fn
     # test rdx, rdx (48 85 D2); js seq (0F 88 <rel32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xD2; call emit_u8
-    mov edi, 0x0F; call emit_u8; mov edi, 0x88; call emit_u8
+    mov edi, 0xFD28548; call emit_u32; mov edi, 0x88; call emit_u8
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 0], rax
     xor edi, edi; call emit_u32
     # cmp rcx, rsi (48 39 F1); jge seq (0F 8D <rel32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x39; call emit_u8; mov edi, 0xF1; call emit_u8
-    mov edi, 0x0F; call emit_u8; mov edi, 0x8D; call emit_u8
+    mov edi, 0xFF13948; call emit_u32; mov edi, 0x8D; call emit_u8
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 8], rax
     xor edi, edi; call emit_u32
     # mov rax, rcx (48 89 C8); sub rax, rdx (48 29 D0); cmp rax, 1024 (48 3D 00 04 00 00); jl seq
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC8; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xD0; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x3D; call emit_u8; mov edi, 1024; call emit_u32
-    mov edi, 0x0F; call emit_u8; mov edi, 0x8C; call emit_u8
+    movabs rdi, 0x3D48D02948C88948; call emit_u64; mov edi, 0x400; call emit_u32; mov edi, 0x8C0F; call emit_u16
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 16], rax
     xor edi, edi; call emit_u32
     # lea r8, [rip + part_fn] (4C 8D 05 <disp32>); lea r9, [rip + seq_fn] (4C 8D 0D <disp32>)
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x05; call emit_u8
+    mov edi, 0x58D4C; call emit_u24
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 24], rax
-    xor edi, edi; call emit_u32
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x0D; call emit_u8
+    xor edi, edi; call emit_u32; mov edi, 0xD8D4C; call emit_u24
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 32], rax
     xor edi, edi; call emit_u32
     # mov r10d, elem_shift (41 BA <u32>); sub rsp, 8; call __rt_par_slice_dc; add rsp, 8; ret
-    mov edi, 0x41; call emit_u8; mov edi, 0xBA; call emit_u8
+    mov edi, 0xBA41; call emit_u16
     mov edi, dword ptr [rsp + 40]; call emit_u32
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xEC; call emit_u8; mov edi, 8; call emit_u8
+    mov edi, 0x8EC8348; call emit_u32
     mov edi, HELPER_PAR_SLICE_DC
     mov esi, HBIT_PAR_SLICE_DC | HBIT_PAR_FOR
     call emit_call_helper
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8; mov edi, 8; call emit_u8
-    mov edi, 0xC3; call emit_u8
+    mov edi, 0x8C48348; call emit_u32; mov edi, 0xC3; call emit_u8
 
     # --- Emit leaf part_fn(rdi=xs_ptr, rsi=xs_len, rdx=lo, rcx=hi) -> rax=mid ---
     call cg_align16
@@ -2450,15 +2426,14 @@ cg_emit_par_slice_dc_wrapper:
     test r9d, r9d; jz .Lpfs_params
     mov qword ptr [rip + cg_has_frame], 1
     push r9; push r10
-    mov edi, 0x55; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xE5; call emit_u8
+    mov edi, 0xE5894855; call emit_u32
     pop r10; pop r9
     inc r10d
     add r9d, 15; and r9d, -16
     test r10d, 1; jnz 2f
     add r9d, 8
 2:  mov qword ptr [rip + cg_frame_bytes], r9
-    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xEC; call emit_u8
+    mov edi, 0xEC8148; call emit_u24
     mov edi, r9d; call emit_u32
 .Lpfs_params:
     mov r14, qword ptr [r13 + NODE_OFF_A]

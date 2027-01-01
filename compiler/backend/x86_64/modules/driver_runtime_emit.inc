@@ -130,10 +130,7 @@ x86_64_codegen:
     je 10f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-10: mov edi, 0x48; call emit_u8
-    mov edi, 0x83; call emit_u8
-    mov edi, 0xE4; call emit_u8
-    mov edi, 0xF0; call emit_u8
+10: mov edi, 0xF0E48348; call emit_u32
 1:
     # Linux/macOS _start: call main -> sys_exit
     mov edi, 0xE8; call emit_u8
@@ -201,8 +198,7 @@ x86_64_codegen:
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne .Lcg_uefi_epilogue
     # void main -> return EFI_SUCCESS (0): xor eax, eax (31 C0)
-    mov edi, 0x31; call emit_u8
-    mov edi, 0xC0; call emit_u8
+    mov edi, 0xC031; call emit_u16
 
 .Lcg_uefi_epilogue:
     lea rdi, [rip + .Lrt_uefi_exit_start]
@@ -212,8 +208,7 @@ x86_64_codegen:
 
 .Lcg_win64_entry:
     # Windows x64 entry: sub rsp, 40 (16B align + 32B shadow) -> call main -> ExitProcess(rc)
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8
-    mov edi, 0xEC; call emit_u8; mov edi, 40; call emit_u8
+    mov edi, 0x28EC8348; call emit_u32
     test qword ptr [rip + g_os_used], 2
     jz .Lcg_win_call
     mov qword ptr [rip + g_bss_size], WIN_ARGS_TEXT + WIN_ARGS_BYTES
@@ -230,10 +225,10 @@ x86_64_codegen:
     mov rax, r12; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne 1f
-    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8   # xor ecx, ecx
+    mov edi, 0xC931; call emit_u16  # xor ecx, ecx
     jmp 2f
-1:  mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8   # mov ecx, eax
-2:  mov edi, 0xFF; call emit_u8; mov edi, 0x15; call emit_u8   # call qword ptr [rip + IAT_EXIT_PROCESS]
+1:  mov edi, 0xC189; call emit_u16  # mov ecx, eax
+2:  mov edi, 0x15FF; call emit_u16  # call qword ptr [rip + IAT_EXIT_PROCESS]
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov edi, ebx; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
@@ -451,9 +446,7 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8             # lea r9, [rip + path]
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, rbx
@@ -514,8 +507,7 @@ x86_64_codegen:
     jz .Lcg_kh4
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_PANIC * 8], rax
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x0B; call emit_u8
+    mov edi, 0xB0F; call emit_u16
 .Lcg_kh4:
     test rbx, HBIT_TRAP
     jz .Lcg_emit_common_helpers
@@ -531,8 +523,7 @@ x86_64_codegen:
     inc r8
     jmp 1b
 2:  # Freestanding kernel trap: ud2 (0F 0B), zero syscalls
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x0B; call emit_u8
+    mov edi, 0xB0F; call emit_u16
     jmp .Lcg_emit_common_helpers
 
 .Lcg_emit_helpers_uefi:
@@ -636,9 +627,7 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8             # lea r9, [rip + path]
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, rbx
@@ -967,7 +956,7 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24
     push qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
     mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]

@@ -456,6 +456,15 @@ class Preprocessor:
                 out.append(self.section_directive(stripped))
                 continue
 
+            # A macro with other statements on its line: one line each, or the last argument
+            # would take in everything after the semicolon.
+            if ";" in stripped:
+                parts = [x.strip() for x in split_semis(stripped) if x.strip()]
+                words = [re.sub(r"^(?:[A-Za-z0-9_.$]+:\s*)*", "", x).split(None, 1) for x in parts]
+                if len(parts) > 1 and any(w and w[0].lower() in self.macros for w in words):
+                    out.extend(self._process_lines(parts, cur_file))
+                    continue
+
             # Check for macro invocation (may have label prefix or be on a line)
             if stripped and not stripped.startswith("."):
                 m_lbl = re.match(r"^((?:[A-Za-z0-9_.$]+:\s*)*)(.*)$", stripped)
