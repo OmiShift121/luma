@@ -21,7 +21,7 @@ and the performance of generated programs.
 
 ### Language and platform changes
 
-The 0.11.0 development compiler defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
+Luma 0.11.0 defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both
 compilers. The change leaves existing source and manifest files alone.
@@ -157,7 +157,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (v0.11.0 development)
+## 2. Status (v0.11.0)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -225,7 +225,7 @@ flowchart LR
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
-    U --> V["v0.11.0 Edition 2027 and Linux services (in progress)"]
+    U --> V["v0.11.0 Edition 2027 and Linux services (done)"]
     V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
@@ -255,6 +255,7 @@ flowchart LR
 | **[v0.10.10 Temporary strings](../releases/v0.10.10.md)** | Nested loop cleanup, scalar helpers and continuous Healthcheck monitoring |
 | **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
 | **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** | Checked arithmetic, error recovery, container copies, desktop targets, native linking and kernel tests |
+| **[v0.11.0 Edition 2027](../releases/v0.11.0.md)** | Linux ARM64 page sizes, x86-64 C calls, checked self-hosted builds and bounded Healthcheck monitoring |
 
 ## 4. Target architectures
 

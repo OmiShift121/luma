@@ -23,10 +23,9 @@ println(total);
 Run `luma total.lm`. It prints `39`. For a project with a manifest and
 tests, run `luma new hello`, then `cd hello` and `luma run`.
 
-The [0.10.12 release](docs/releases/v0.10.12.md) creates Edition 2026
-projects. Starting with [0.11.0](docs/releases/v0.11.0.md), new projects use
-[Edition 2027](docs/ai/parts/cli.md#project-editions).
-Existing projects can keep their 2026 manifests.
+[Luma 0.11.0](docs/releases/v0.11.0.md) creates new projects with
+[Edition 2027](docs/ai/parts/cli.md#project-editions). Existing Edition 2026
+projects build without changes to their manifests.
 
 ## Built for people and AI
 
@@ -78,7 +77,7 @@ Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Performance
 
-The [Linux 0.11.0 development measurements](bench/compare/linux-2027-01-01/verified/)
+The [Linux 0.11.0 measurements](bench/compare/linux-2027-01-01/verified/)
 cover both compilers on x86-64 and ARM64, including compiler rebuilds,
 generated programs, file I/O, memory use and HTTP throughput.
 The [self-hosting comparison](bench/compare/linux-2027-01-01/selfhost/)
