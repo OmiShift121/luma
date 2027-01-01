@@ -171,6 +171,12 @@ x32_var_type:
     mov eax, dword ptr [rax + rdi * 4]
     ret
 
+x32_is_64:
+    cmp edi, TY_I64; je 1f
+    cmp edi, TY_U64; je 1f
+    xor eax, eax; ret
+1:  mov eax, 1; ret
+
 # x32_load_var(edi=var_id) -> eax = [ebp - off]
 x32_load_var:
     lea rax, [rip + backend_var_off]
@@ -180,6 +186,28 @@ x32_load_var:
     mov edi, 0x8B; call x32_u8
     mov edi, 0x85; call x32_u8
     pop rdi; jmp x32_u32
+
+# x32_load_var64(edi=var_id) -> edx:eax = [ebp - off .. +4]
+x32_load_var64:
+    lea rax, [rip + backend_var_off]
+    mov eax, dword ptr [rax + rdi * 4]
+    neg eax
+    push rax
+    mov edi, 0x8B; call x32_u8
+    mov edi, 0x85; call x32_u8
+    mov edi, dword ptr [rsp]; call x32_u32
+    mov edi, 0x8B; call x32_u8
+    mov edi, 0x95; call x32_u8
+    pop rdi; add edi, 4; jmp x32_u32
+
+# x32_load_var_typed(edi=var_id) -> eax or edx:eax
+x32_load_var_typed:
+    push rbx; mov ebx, edi
+    call x32_var_type
+    mov edi, eax; call x32_is_64
+    mov edi, ebx; pop rbx
+    test eax, eax; jnz x32_load_var64
+    jmp x32_load_var
 
 # x32_load_var_edx(edi=var_id) -> edx = [ebp - off]
 x32_load_var_edx:
@@ -191,6 +219,16 @@ x32_load_var_edx:
     mov edi, 0x95; call x32_u8
     pop rdi; jmp x32_u32
 
+# x32_load_var_ecx(edi=var_id) -> ecx = [ebp - off]
+x32_load_var_ecx:
+    lea rax, [rip + backend_var_off]
+    mov eax, dword ptr [rax + rdi * 4]
+    neg eax
+    push rax
+    mov edi, 0x8B; call x32_u8
+    mov edi, 0x8D; call x32_u8
+    pop rdi; jmp x32_u32
+
 # x32_store_var(edi=var_id) -> [ebp - off] = eax
 x32_store_var:
     lea rax, [rip + backend_var_off]
@@ -200,6 +238,28 @@ x32_store_var:
     mov edi, 0x89; call x32_u8
     mov edi, 0x85; call x32_u8
     pop rdi; jmp x32_u32
+
+# x32_store_var64(edi=var_id) -> [ebp - off] = eax, [ebp - off + 4] = edx
+x32_store_var64:
+    lea rax, [rip + backend_var_off]
+    mov eax, dword ptr [rax + rdi * 4]
+    neg eax
+    push rax
+    mov edi, 0x89; call x32_u8
+    mov edi, 0x85; call x32_u8
+    mov edi, dword ptr [rsp]; call x32_u32
+    mov edi, 0x89; call x32_u8
+    mov edi, 0x95; call x32_u8
+    pop rdi; add edi, 4; jmp x32_u32
+
+# x32_store_var_typed(edi=var_id) -> stores eax or edx:eax
+x32_store_var_typed:
+    push rbx; mov ebx, edi
+    call x32_var_type
+    mov edi, eax; call x32_is_64
+    mov edi, ebx; pop rbx
+    test eax, eax; jnz x32_store_var64
+    jmp x32_store_var
 
 # x32_lea_var(edi=var_id) -> eax = ebp - off
 x32_lea_var:
@@ -221,29 +281,47 @@ x32_lea_var_edx:
     mov edi, 0x95; call x32_u8
     pop rdi; jmp x32_u32
 
-# x32_load_edx(edi=elem_ty): eax = [edx]
-x32_load_edx:
+# x32_lea_var_ecx(edi=var_id) -> ecx = ebp - off
+x32_lea_var_ecx:
+    lea rax, [rip + backend_var_off]
+    mov eax, dword ptr [rax + rdi * 4]
+    neg eax
+    push rax
+    mov edi, 0x8D; call x32_u8
+    mov edi, 0x8D; call x32_u8
+    pop rdi; jmp x32_u32
+
+# x32_load_ecx(edi=elem_ty): eax (or edx:eax) = [ecx]
+x32_load_ecx:
+    cmp edi, TY_I64;  je 5f
+    cmp edi, TY_U64;  je 5f
     cmp edi, TY_I8;   je 1f
     cmp edi, TY_U8;   je 2f
     cmp edi, TY_BOOL; je 2f
     cmp edi, TY_I16;  je 3f
     cmp edi, TY_U16;  je 4f
-    mov edi, 0x8B; call x32_u8; mov edi, 0x02; jmp x32_u8
-1:  mov edi, 0x0F; call x32_u8; mov edi, 0xBE; call x32_u8; mov edi, 0x02; jmp x32_u8
-2:  mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x02; jmp x32_u8
-3:  mov edi, 0x0F; call x32_u8; mov edi, 0xBF; call x32_u8; mov edi, 0x02; jmp x32_u8
-4:  mov edi, 0x0F; call x32_u8; mov edi, 0xB7; call x32_u8; mov edi, 0x02; jmp x32_u8
+    mov edi, 0x8B; call x32_u8; mov edi, 0x01; jmp x32_u8
+1:  mov edi, 0x0F; call x32_u8; mov edi, 0xBE; call x32_u8; mov edi, 0x01; jmp x32_u8
+2:  mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x01; jmp x32_u8
+3:  mov edi, 0x0F; call x32_u8; mov edi, 0xBF; call x32_u8; mov edi, 0x01; jmp x32_u8
+4:  mov edi, 0x0F; call x32_u8; mov edi, 0xB7; call x32_u8; mov edi, 0x01; jmp x32_u8
+5:  mov edi, 0x8B; call x32_u8; mov edi, 0x01; call x32_u8         # mov eax, [ecx]
+    mov edi, 0x8B; call x32_u8; mov edi, 0x51; call x32_u8; mov edi, 4; jmp x32_u8 # mov edx, [ecx+4]
 
-# x32_store_edx(edi=elem_ty): [edx] = eax
-x32_store_edx:
+# x32_store_ecx(edi=elem_ty): [ecx] = eax (or edx:eax)
+x32_store_ecx:
+    cmp edi, TY_I64;  je 3f
+    cmp edi, TY_U64;  je 3f
     cmp edi, TY_I8;   je 1f
     cmp edi, TY_U8;   je 1f
     cmp edi, TY_BOOL; je 1f
     cmp edi, TY_I16;  je 2f
     cmp edi, TY_U16;  je 2f
-    mov edi, 0x89; call x32_u8; mov edi, 0x02; jmp x32_u8
-1:  mov edi, 0x88; call x32_u8; mov edi, 0x02; jmp x32_u8
-2:  mov edi, 0x66; call x32_u8; mov edi, 0x89; call x32_u8; mov edi, 0x02; jmp x32_u8
+    mov edi, 0x89; call x32_u8; mov edi, 0x01; jmp x32_u8
+1:  mov edi, 0x88; call x32_u8; mov edi, 0x01; jmp x32_u8
+2:  mov edi, 0x66; call x32_u8; mov edi, 0x89; call x32_u8; mov edi, 0x01; jmp x32_u8
+3:  mov edi, 0x89; call x32_u8; mov edi, 0x01; call x32_u8         # mov [ecx], eax
+    mov edi, 0x89; call x32_u8; mov edi, 0x51; call x32_u8; mov edi, 4; jmp x32_u8 # mov [ecx+4], edx
 
 x32_is_unsigned:
     cmp edi, TY_U8;  je 1f
@@ -283,40 +361,48 @@ x32_emit_norm_check:
 2:  mov edi, ebx; call x32_emit_wrap
     pop rbx; ret
 
-# x32_emit_elem_addr(edi=var_id, esi=arr_or_slice_ty, edx=check_bounds)
-# Input: eax = index. Output: edx = &base[index]
+# x32_emit_elem_addr(edi=var_id, esi=arr_or_slice_ty, edx=check_bounds, ecx=idx_is_64)
+# Input: eax (or edx:eax if idx_is_64) = index. Output: ecx = &base[index]
 x32_emit_elem_addr:
-    push rbx; push r12; push r13
-    mov ebx, edi; mov r12d, esi; mov r13d, edx
-    movzx eax, r12b
+    push rbx; push r12; push r13; push r14
+    mov ebx, edi; mov r12d, esi; mov r13d, edx; mov r14d, ecx
+    test r13d, r13d; jz 0f
+    test r14d, r14d; jz 0f
+    mov edi, 0x85; call x32_u8; mov edi, 0xD2; call x32_u8 # test edx, edx
+    mov edi, 0x85; mov esi, TRAP_INDEX; call x32_emit_jcc_trap # jnz trap (neg or >= 2^32)
+0:  movzx eax, r12b
     cmp eax, TY_ARRAY_BASE; jb .Lx32ea_slice
     # Fixed array: len = r12d >> 16, elem_ty = r12d & 15
     test r13d, r13d; jz 1f
     mov edi, 0x3D; call x32_u8                      # cmp eax, imm32
     mov edi, r12d; shr edi, 16; call x32_u32
     mov edi, 0x83; mov esi, TRAP_INDEX; call x32_emit_jcc_trap # jae trap
-1:  mov edi, ebx; call x32_lea_var_edx              # edx = base
+1:  mov edi, ebx; call x32_lea_var_ecx              # ecx = base
     jmp .Lx32ea_scale
 .Lx32ea_slice:
     test r13d, r13d; jz 1f
-    lea edi, [ebx + 1]; call x32_load_var_edx       # edx = len
-    mov edi, 0x39; call x32_u8; mov edi, 0xD0; call x32_u8 # cmp eax, edx
+    lea edi, [ebx + 1]; call x32_load_var_ecx       # ecx = len
+    mov edi, 0x39; call x32_u8; mov edi, 0xC8; call x32_u8 # cmp eax, ecx
     mov edi, 0x83; mov esi, TRAP_INDEX; call x32_emit_jcc_trap # jae trap
-1:  mov edi, ebx; call x32_load_var_edx             # edx = ptr
+1:  mov edi, ebx; call x32_load_var_ecx             # ecx = ptr
 .Lx32ea_scale:
     mov eax, r12d; and eax, 15
-    lea rcx, [rip + .Lx32_ty_size]
-    movzx eax, byte ptr [rcx + rax]
+    lea rdx, [rip + .Lx32_ty_size]
+    movzx eax, byte ptr [rdx + rax]
     cmp eax, 1; je 3f
     cmp eax, 2; je 2f
+    cmp eax, 8; je 4f
     # shl eax, 2 (C1 E0 02)
     mov edi, 0xC1; call x32_u8; mov edi, 0xE0; call x32_u8; mov edi, 2; call x32_u8
     jmp 3f
+4:  # shl eax, 3 (C1 E0 03)
+    mov edi, 0xC1; call x32_u8; mov edi, 0xE0; call x32_u8; mov edi, 3; call x32_u8
+    jmp 3f
 2:  # shl eax, 1 (D1 E0)
     mov edi, 0xD1; call x32_u8; mov edi, 0xE0; call x32_u8
-3:  # add edx, eax (01 C2)
-    mov edi, 0x01; call x32_u8; mov edi, 0xC2; call x32_u8
-    pop r13; pop r12; pop rbx
+3:  # add ecx, eax (01 C1)
+    mov edi, 0x01; call x32_u8; mov edi, 0xC1; call x32_u8
+    pop r14; pop r13; pop r12; pop rbx
     ret
 
 # x32_emit_init_agg(rdi=init_node, esi=dst_var_id, edx=dst_type)
@@ -369,15 +455,15 @@ x32_emit_init_agg:
     cmp r14, -1; je .Lx32ia_ret
     push rcx
     mov rdi, r14; call x32_emit_expr
-    mov edi, ebx; call x32_lea_var_edx
+    mov edi, ebx; call x32_lea_var_ecx
     pop rcx
     push rcx
     test ecx, ecx; jz 1f
     mov eax, ecx; imul eax, r13d
     push rax
-    mov edi, 0x81; call x32_u8; mov edi, 0xC2; call x32_u8 # add edx, imm32
+    mov edi, 0x81; call x32_u8; mov edi, 0xC1; call x32_u8 # add ecx, imm32
     pop rdi; call x32_u32
-1:  mov edi, r15d; call x32_store_edx
+1:  mov edi, r15d; call x32_store_ecx
     pop rcx
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
@@ -385,22 +471,26 @@ x32_emit_init_agg:
 
 .Lx32ia_rep:
     mov rdi, qword ptr [r14 + NODE_OFF_A]; call x32_emit_expr
-    mov edi, 0x50; call x32_u8                      # push fill_val
-    mov edi, ebx; call x32_lea_var_edx              # edx = base
-    mov edi, 1; mov esi, r13d; shr esi, 16; call x32_emit_mov_imm # ecx = count
-    mov edi, 0x58; call x32_u8                      # pop eax = fill_val
+    mov edi, 0x52; call x32_u8                      # push edx (fill_hi)
+    mov edi, 0x50; call x32_u8                      # push eax (fill_lo)
+    mov edi, 0x68; call x32_u8                      # push imm32 (count)
+    mov edi, r13d; shr edi, 16; call x32_u32
+    mov edi, ebx; call x32_lea_var_ecx              # ecx = base
+    mov edi, 0x8B; call x32_u8; mov edi, 0x44; call x32_u8; mov edi, 0x24; call x32_u8; mov edi, 4; call x32_u8 # mov eax, [esp+4]
+    mov edi, 0x8B; call x32_u8; mov edi, 0x54; call x32_u8; mov edi, 0x24; call x32_u8; mov edi, 8; call x32_u8 # mov edx, [esp+8]
     mov r15d, r13d; and r15d, 15
     lea rsi, [rip + .Lx32_ty_size]
     movzx r13d, byte ptr [rsi + r15]                # elem_sz
     mov r14, qword ptr [rip + g_code_len]           # loop_top
-    mov edi, 0x85; call x32_u8; mov edi, 0xC9; call x32_u8 # test ecx, ecx
+    mov edi, 0x83; call x32_u8; mov edi, 0x3C; call x32_u8; mov edi, 0x24; call x32_u8; xor edi, edi; call x32_u8 # cmp dword [esp], 0
     mov edi, 0x84; call x32_emit_jcc_ph; push rax   # je done
-    mov edi, r15d; call x32_store_edx               # [edx] = eax
-    mov edi, 0x83; call x32_u8; mov edi, 0xC2; call x32_u8; mov edi, r13d; call x32_u8 # add edx, elem_sz
-    mov edi, 0x49; call x32_u8                      # dec ecx
+    mov edi, r15d; call x32_store_ecx               # [ecx] = eax (or edx:eax)
+    mov edi, 0x83; call x32_u8; mov edi, 0xC1; call x32_u8; mov edi, r13d; call x32_u8 # add ecx, elem_sz
+    mov edi, 0xFF; call x32_u8; mov edi, 0x0C; call x32_u8; mov edi, 0x24; call x32_u8 # dec dword [esp]
     call x32_emit_jmp_ph
     mov edi, eax; mov esi, r14d; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    mov edi, 0x83; call x32_u8; mov edi, 0xC4; call x32_u8; mov edi, 12; call x32_u8 # add esp, 12
 .Lx32ia_ret:
     pop r15; pop r14; pop r13; pop r12; pop rbx
     leave; ret
