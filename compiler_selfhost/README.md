@@ -55,7 +55,9 @@ The self-hosted compiler formats Luma source in-process. It accepts
 file and exit 1, `--stdout` to print the formatted files in order, or
 `--stdin` to read and write a pipe. Without explicit files it uses
 `src/main.lm` in a project with a `luma.toml`. It checks all flags before
-writing and rejects inputs of 256 MiB or larger.
+writing and rejects inputs of 256 MiB or larger. Formatting preserves the
+contents of multiline templates, including spaces and line endings.
+`fmt --help` and `lsp --help` also accept `-h` and work without a companion.
 
 ```sh
 build/luma-selfhost fmt --check src/main.lm

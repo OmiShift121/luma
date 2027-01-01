@@ -9,6 +9,32 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_templates(work, compiler, full):
+    raw = (b'function main() {\n'
+           b'    println(`  one  \r\n  two  \r\n\r\n  three  `+"!");\n'
+           b'    println(`${"}" + `a=b`}`);\n'
+           b'    println(`x${1+/* } ` */ 2} a=b`);\n'
+           b'    println(`x${1+// } `\n2} a=b`);\n'
+           b'}\n')
+    expected = raw.replace(b'`+"!"', b'` + "!"')
+
+    def fmt(data):
+        return subprocess.check_output([compiler, "fmt", "--stdin"], input=data, cwd=work, timeout=10)
+
+    formatted = fmt(raw)
+    assert formatted == expected, (compiler, formatted)
+    assert fmt(formatted) == formatted, compiler
+    if full:
+        source, binary = work / "templates.lm", work / "templates"
+        for program in (raw, formatted):
+            source.write_bytes(program)
+            binary.unlink(missing_ok=True)
+            subprocess.run([full, "build", source, "-o", binary], cwd=work, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL)
+            output = subprocess.check_output([binary], cwd=work, timeout=5)
+            assert output == b"  one  \r\n  two  \r\n\r\n  three  !\n}a=b\nx3 a=b\nx3 a=b\n", output
+
+
 def test_commands(work, compiler, full):
     def run(*args, data=b"", status=0, stdout=subprocess.PIPE):
         result = subprocess.run([compiler, *args], cwd=work, input=data, stdout=stdout,
@@ -17,7 +43,14 @@ def test_commands(work, compiler, full):
         return result
 
     for command in ("fmt", "lsp"):
-        assert f"Usage: luma {command}".encode() in run("help", command).stdout
+        usage = f"Usage: luma {command}".encode()
+        assert usage in run("help", command).stdout
+        # Help must work before a sibling compiler is installed.
+        for flag in ("-h", "--help"):
+            assert usage in run(command, flag).stdout
+            if full:
+                assert usage in subprocess.check_output([full, command, flag], cwd=work,
+                                                        input=b"", timeout=10)
 
     raw = b'function  f(x:i64):i64{\r\nif(x==0){\nx+=1; // }\n}\nreturn x;\n}\n'
     formatted = b'function f(x: i64): i64 {\n    if (x == 0) {\n        x += 1; // }\n    }\n    return x;\n}\n'
@@ -114,8 +147,12 @@ def main():
         install.mkdir()
         compiler = install / "luma-selfhost"
         shutil.copy(args.compiler, compiler)
+        full = args.full.resolve() if args.full else None
+        test_templates(work, compiler, full)
+        if full:
+            test_templates(work, full, full)
         test_lowering(work, compiler)
-        test_commands(work, compiler, args.full.resolve() if args.full else None)
+        test_commands(work, compiler, full)
 
 
 if __name__ == "__main__":
