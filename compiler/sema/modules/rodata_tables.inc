@@ -91,6 +91,7 @@ SEC_RELRO
     .quad .Lbi_json_tab, .Lbi_regex_tab
     .quad .Lbi_crypto_tab, .Lbi_encoding_tab, .Lbi_time_tab
     .quad .Lbi_rand_tab, .Lbi_path_tab, .Lbi_gzip_tab, .Lbi_tls_tab
+    .quad .Lbi_uuid_tab, .Lbi_bits_tab, .Lbi_bytes_tab
 .Lbi_net_tab:
     .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
     .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
@@ -327,6 +328,18 @@ SEC_RELRO
     .quad .Lbi_c_edver;  .long BUILTIN_CRYPTO_ED25519_VERIFY,0
     .quad .Lbi_c_p2pub;  .long BUILTIN_CRYPTO_P256_PUB,      0
     .quad .Lbi_c_p2shr;  .long BUILTIN_CRYPTO_P256_SHARED,   0
+    .quad .Lbi_c_sha3_256; .long BUILTIN_CRYPTO_SHA3_256,       0
+    .quad .Lbi_c_sha3_512; .long BUILTIN_CRYPTO_SHA3_512,       0
+    .quad .Lbi_c_blake2b;  .long BUILTIN_CRYPTO_BLAKE2B,        0
+    .quad .Lbi_c_pbkdf2;   .long BUILTIN_CRYPTO_PBKDF2_SHA256,  0
+    .quad .Lbi_c_hmsha1;   .long BUILTIN_CRYPTO_HMAC_SHA1,      0
+    .quad .Lbi_c_hmmd5;    .long BUILTIN_CRYPTO_HMAC_MD5,       0
+    .quad .Lbi_c_a128ctr;  .long BUILTIN_CRYPTO_AES128_CTR_XOR, 0
+    .quad .Lbi_c_a256ctr;  .long BUILTIN_CRYPTO_AES256_CTR_XOR, 0
+    .quad .Lbi_c_a128cbce; .long BUILTIN_CRYPTO_AES128_CBC_ENC, 0
+    .quad .Lbi_c_a128cbcd; .long BUILTIN_CRYPTO_AES128_CBC_DEC, 0
+    .quad .Lbi_c_a256cbce; .long BUILTIN_CRYPTO_AES256_CBC_ENC, 0
+    .quad .Lbi_c_a256cbcd; .long BUILTIN_CRYPTO_AES256_CBC_DEC, 0
     .quad 0, 0
 .Lbi_gzip_tab:
     .quad .Lbi_gz_comp;  .long BUILTIN_GZIP_COMPRESS,        0
@@ -352,17 +365,63 @@ SEC_RELRO
     .quad .Lbi_t_dacc;   .long BUILTIN_TLS_DTLS_ACCEPT,      0
     .quad .Lbi_t_wrap;   .long BUILTIN_TLS_WRAP_FD,          0
     .quad 0, 0
+.Lbi_uuid_tab:
+    .quad .Lbi_u_v4;    .long BUILTIN_UUID_V4,        0
+    .quad .Lbi_u_v7;    .long BUILTIN_UUID_V7,        0
+    .quad .Lbi_u_nil;   .long BUILTIN_UUID_NIL,       0
+    .quad .Lbi_u_valid; .long BUILTIN_UUID_IS_VALID,  0
+    .quad .Lbi_u_ver;   .long BUILTIN_UUID_VERSION,   0
+    .quad .Lbi_u_var;   .long BUILTIN_UUID_VARIANT,   0
+    .quad .Lbi_u_v3;    .long BUILTIN_UUID_V3,        0
+    .quad .Lbi_u_v5;    .long BUILTIN_UUID_V5,        0
+    .quad .Lbi_u_tob;   .long BUILTIN_UUID_TO_BYTES,  0
+    .quad .Lbi_u_frb;   .long BUILTIN_UUID_FROM_BYTES,0
+    .quad 0, 0
+.Lbi_bits_tab:
+    .quad .Lbi_bt_pop;   .long BUILTIN_BITS_POPCOUNT,  0
+    .quad .Lbi_bt_clz;   .long BUILTIN_BITS_CLZ,       0
+    .quad .Lbi_bt_ctz;   .long BUILTIN_BITS_CTZ,       0
+    .quad .Lbi_bt_width; .long BUILTIN_BITS_WIDTH,     0
+    .quad .Lbi_bt_rotl;  .long BUILTIN_BITS_ROTL,      0
+    .quad .Lbi_bt_rotr;  .long BUILTIN_BITS_ROTR,      0
+    .quad .Lbi_bt_bswap; .long BUILTIN_BITS_BSWAP,     0
+    .quad .Lbi_bt_brev;  .long BUILTIN_BITS_BITREVERSE,0
+    .quad .Lbi_bt_pow2;  .long BUILTIN_BITS_IS_POW2,   0
+    .quad 0, 0
+.Lbi_bytes_tab:
+    .quad .Lbi_by_copy; .long BUILTIN_BYTES_COPY,      0
+    .quad .Lbi_by_fill; .long BUILTIN_BYTES_FILL,      0
+    .quad .Lbi_by_cmp;  .long BUILTIN_BYTES_COMPARE,   0
+    .quad .Lbi_by_eq;   .long BUILTIN_BYTES_EQUAL,     0
+    .quad .Lbi_by_find; .long BUILTIN_BYTES_FIND_BYTE, 0
+    .quad 0, 0
 .Lbi_encoding_tab:
     .quad .Lbi_e_b64e;  .long BUILTIN_ENC_B64_ENC,        0
     .quad .Lbi_e_b64d;  .long BUILTIN_ENC_B64_DEC,        0
     .quad .Lbi_e_hexe;  .long BUILTIN_ENC_HEX_ENC,        0
     .quad .Lbi_e_hexd;  .long BUILTIN_ENC_HEX_DEC,        0
+    .quad .Lbi_e_b64ue; .long BUILTIN_ENC_B64U_ENC,       0
+    .quad .Lbi_e_b64ud; .long BUILTIN_ENC_B64U_DEC,       0
+    .quad .Lbi_e_b32e;  .long BUILTIN_ENC_BASE32_ENC,     0
+    .quad .Lbi_e_b32d;  .long BUILTIN_ENC_BASE32_DEC,     0
+    .quad .Lbi_e_urle;  .long BUILTIN_ENC_URL_ENC,        0
+    .quad .Lbi_e_urld;  .long BUILTIN_ENC_URL_DEC,        0
     .quad 0, 0
 .Lbi_time_tab:
     .quad .Lbi_t_ns;    .long BUILTIN_TIME_NOW_NS,        0
     .quad .Lbi_t_ums;   .long BUILTIN_TIME_UNIX_MS,       0
     .quad .Lbi_t_usec;  .long BUILTIN_TIME_UNIX_SEC,      0
     .quad .Lbi_t_slpu;  .long BUILTIN_TIME_SLEEP_US,      0
+    .quad .Lbi_t_iso;   .long BUILTIN_TIME_ISO8601,       0
+    .quad .Lbi_t_year;  .long BUILTIN_TIME_YEAR,          0
+    .quad .Lbi_t_mon;   .long BUILTIN_TIME_MONTH,         0
+    .quad .Lbi_t_day;   .long BUILTIN_TIME_DAY,           0
+    .quad .Lbi_t_hour;  .long BUILTIN_TIME_HOUR,          0
+    .quad .Lbi_t_min;   .long BUILTIN_TIME_MINUTE,        0
+    .quad .Lbi_t_sec;   .long BUILTIN_TIME_SECOND,        0
+    .quad .Lbi_t_wday;  .long BUILTIN_TIME_WEEKDAY,       0
+    .quad .Lbi_t_yday;  .long BUILTIN_TIME_YEAR_DAY,      0
+    .quad .Lbi_t_dfc;   .long BUILTIN_TIME_DAYS_FROM_CIVIL,0
     .quad 0, 0
 .Lbi_rand_tab:
     .quad .Lbi_rn_seed; .long BUILTIN_RAND_SEED,          0
@@ -476,6 +535,58 @@ SEC_RELRO
 .Lbi_r_repl:  .asciz "replace"
 .Lbi_r_repla: .asciz "replaceAll"
 .Lbi_r_split: .asciz "split"
+.Lbi_u_v4:    .asciz "v4"
+.Lbi_u_v7:    .asciz "v7"
+.Lbi_u_nil:   .asciz "nil"
+.Lbi_u_valid: .asciz "isValid"
+.Lbi_u_ver:   .asciz "version"
+.Lbi_u_var:   .asciz "variant"
+.Lbi_u_v3:    .asciz "v3"
+.Lbi_u_v5:    .asciz "v5"
+.Lbi_u_tob:   .asciz "toBytes"
+.Lbi_u_frb:   .asciz "fromBytes"
+.Lbi_bt_pop:   .asciz "popcount"
+.Lbi_bt_clz:   .asciz "clz"
+.Lbi_bt_ctz:   .asciz "ctz"
+.Lbi_bt_width: .asciz "width"
+.Lbi_bt_rotl:  .asciz "rotl"
+.Lbi_bt_rotr:  .asciz "rotr"
+.Lbi_bt_bswap: .asciz "bswap"
+.Lbi_bt_brev:  .asciz "bitReverse"
+.Lbi_bt_pow2:  .asciz "isPow2"
+.Lbi_by_copy: .asciz "copy"
+.Lbi_by_fill: .asciz "fill"
+.Lbi_by_cmp:  .asciz "compare"
+.Lbi_by_eq:   .asciz "equal"
+.Lbi_by_find: .asciz "findByte"
+.Lbi_c_sha3_256: .asciz "sha3_256"
+.Lbi_c_sha3_512: .asciz "sha3_512"
+.Lbi_c_blake2b:  .asciz "blake2b"
+.Lbi_c_pbkdf2:   .asciz "pbkdf2Sha256"
+.Lbi_c_hmsha1:   .asciz "hmacSha1"
+.Lbi_c_hmmd5:    .asciz "hmacMd5"
+.Lbi_c_a128ctr:  .asciz "aes128CtrXor"
+.Lbi_c_a256ctr:  .asciz "aes256CtrXor"
+.Lbi_c_a128cbce: .asciz "aes128CbcEncrypt"
+.Lbi_c_a128cbcd: .asciz "aes128CbcDecrypt"
+.Lbi_c_a256cbce: .asciz "aes256CbcEncrypt"
+.Lbi_c_a256cbcd: .asciz "aes256CbcDecrypt"
+.Lbi_e_b64ue: .asciz "base64UrlEncode"
+.Lbi_e_b64ud: .asciz "base64UrlDecode"
+.Lbi_e_b32e:  .asciz "base32Encode"
+.Lbi_e_b32d:  .asciz "base32Decode"
+.Lbi_e_urle:  .asciz "urlEncode"
+.Lbi_e_urld:  .asciz "urlDecode"
+.Lbi_t_iso:   .asciz "iso8601"
+.Lbi_t_year:  .asciz "year"
+.Lbi_t_mon:   .asciz "month"
+.Lbi_t_day:   .asciz "day"
+.Lbi_t_hour:  .asciz "hour"
+.Lbi_t_min:   .asciz "minute"
+.Lbi_t_sec:   .asciz "second"
+.Lbi_t_wday:  .asciz "weekday"
+.Lbi_t_yday:  .asciz "yearDay"
+.Lbi_t_dfc:   .asciz "daysFromCivil"
 .balign 8
 .Lbi_uefi_tab:
     .quad .Lbi_uefi_arch;    .long BUILTIN_UEFI_ARCH,      0

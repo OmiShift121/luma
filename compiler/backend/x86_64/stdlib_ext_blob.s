@@ -52,6 +52,9 @@ _luma_x64_stdlib_ext_start:
     cmp rdi, 21; je Lxe_os_cpucount
     cmp rdi, 24; je Lxe_md5_str
     cmp rdi, 25; je Lxe_md5_bytes
+    cmp rdi, 28; je Lxe_b64u_dec
+    cmp rdi, 29; je Lxe_b32_dec
+    cmp rdi, 30; je Lxe_url_dec
     xor eax, eax
 
 Lxe_ret:
@@ -2462,6 +2465,289 @@ Lxb64_dec_lut:
     .byte 255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
     .byte  41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,255,255,255,255,255
     .fill 128, 1, 255
+
+# ============================================================================
+# Ops 28..30: base64UrlDecode / base32Decode / urlDecode  (optional str?)
+# out_opt = [rbp-72]: {hasVal, ptr}; alloc = [rbp-80]; a1 = [rbp-56]
+# ============================================================================
+Lxe_b64u_dec:
+    sub rsp, 64
+    mov r12, qword ptr [rbp - 56]
+    xor eax, eax
+    test r12, r12
+    jz 1f
+2:  cmp byte ptr [r12 + rax], 0
+    je 1f
+    inc rax
+    jmp 2b
+1:  mov r13, rax
+    xor ecx, ecx
+3:  test r13, r13
+    jz 4f
+    cmp byte ptr [r12 + r13 - 1], '='
+    jne 4f
+    dec r13
+    inc ecx
+    jmp 3b
+4:  cmp ecx, 2
+    ja .Lb64u_null
+    test ecx, ecx
+    jz 5f
+    test rax, 3
+    jnz .Lb64u_null
+5:  mov rcx, r13
+    and ecx, 3
+    cmp ecx, 1
+    je .Lb64u_null
+    lea rdi, [rax + 1]
+    call qword ptr [rbp - 80]
+    test rax, rax
+    jz .Lb64u_null
+    mov r14, rax
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+.Lb64u_loop:
+    cmp r8, r13
+    jae .Lb64u_end
+    movzx eax, byte ptr [r12 + r8]
+    cmp eax, 'A'; jb .Lb64u_l1
+    cmp eax, 'Z'; ja .Lb64u_l1
+    sub eax, 'A'
+    jmp .Lb64u_have
+.Lb64u_l1:
+    cmp eax, 'a'; jb .Lb64u_l2
+    cmp eax, 'z'; ja .Lb64u_l2
+    sub eax, 'a'
+    add eax, 26
+    jmp .Lb64u_have
+.Lb64u_l2:
+    cmp eax, '0'; jb .Lb64u_l3
+    cmp eax, '9'; ja .Lb64u_l3
+    sub eax, '0'
+    add eax, 52
+    jmp .Lb64u_have
+.Lb64u_l3:
+    cmp eax, '-'; je .Lb64u_62
+    cmp eax, '+'; je .Lb64u_62
+    cmp eax, '_'; je .Lb64u_63
+    cmp eax, '/'; je .Lb64u_63
+    jmp .Lb64u_bad
+.Lb64u_62:
+    mov eax, 62
+    jmp .Lb64u_have
+.Lb64u_63:
+    mov eax, 63
+.Lb64u_have:
+    shl r10d, 6
+    or r10d, eax
+    add r11d, 6
+    cmp r11d, 8
+    jb .Lb64u_next
+    sub r11d, 8
+    mov eax, r10d
+    mov ecx, r11d
+    shr eax, cl
+    mov byte ptr [r14 + r9], al
+    inc r9
+.Lb64u_next:
+    inc r8
+    jmp .Lb64u_loop
+.Lb64u_end:
+    test r11d, r11d
+    jz .Lb64u_ok
+    mov eax, 1
+    mov ecx, r11d
+    shl eax, cl
+    dec eax
+    test r10d, eax
+    jnz .Lb64u_bad
+.Lb64u_ok:
+    mov byte ptr [r14 + r9], 0
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 1
+    mov qword ptr [rax + 8], r14
+    add rsp, 64
+    jmp Lxe_ret
+.Lb64u_bad:
+.Lb64u_null:
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    add rsp, 64
+    jmp Lxe_ret
+
+Lxe_b32_dec:
+    sub rsp, 64
+    mov r12, qword ptr [rbp - 56]
+    xor eax, eax
+    test r12, r12
+    jz 1f
+2:  cmp byte ptr [r12 + rax], 0
+    je 1f
+    inc rax
+    jmp 2b
+1:  mov r15, rax                      # n
+    mov r13, rax                      # n2
+    xor ecx, ecx                      # pad
+3:  test r13, r13
+    jz 4f
+    cmp byte ptr [r12 + r13 - 1], '='
+    jne 4f
+    dec r13
+    inc ecx
+    jmp 3b
+4:  cmp ecx, 6
+    ja .Lb32d_null
+    test ecx, ecx
+    jz 5f
+    test r15, 7
+    jnz .Lb32d_null
+5:  mov rcx, r13
+    and ecx, 7
+    cmp ecx, 1
+    je .Lb32d_null
+    cmp ecx, 3
+    je .Lb32d_null
+    cmp ecx, 6
+    je .Lb32d_null
+    lea rdi, [r15 + 1]
+    call qword ptr [rbp - 80]
+    test rax, rax
+    jz .Lb32d_null
+    mov r14, rax
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+    xor r11d, r11d
+.Lb32d_loop:
+    cmp r8, r13
+    jae .Lb32d_end
+    movzx eax, byte ptr [r12 + r8]
+    cmp eax, 'A'; jb .Lb32d_l1
+    cmp eax, 'Z'; ja .Lb32d_l1
+    sub eax, 'A'
+    jmp .Lb32d_have
+.Lb32d_l1:
+    cmp eax, '2'; jb .Lb32d_bad
+    cmp eax, '7'; ja .Lb32d_bad
+    sub eax, '2'
+    add eax, 26
+.Lb32d_have:
+    shl r10d, 5
+    or r10d, eax
+    add r11d, 5
+    cmp r11d, 8
+    jb .Lb32d_next
+    sub r11d, 8
+    mov eax, r10d
+    mov ecx, r11d
+    shr eax, cl
+    mov byte ptr [r14 + r9], al
+    inc r9
+.Lb32d_next:
+    inc r8
+    jmp .Lb32d_loop
+.Lb32d_end:
+    test r11d, r11d
+    jz .Lb32d_ok
+    mov eax, 1
+    mov ecx, r11d
+    shl eax, cl
+    dec eax
+    test r10d, eax
+    jnz .Lb32d_bad
+.Lb32d_ok:
+    mov byte ptr [r14 + r9], 0
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 1
+    mov qword ptr [rax + 8], r14
+    add rsp, 64
+    jmp Lxe_ret
+.Lb32d_bad:
+.Lb32d_null:
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    add rsp, 64
+    jmp Lxe_ret
+
+Lxe_url_dec:
+    sub rsp, 64
+    mov r12, qword ptr [rbp - 56]
+    xor eax, eax
+    test r12, r12
+    jz 1f
+2:  cmp byte ptr [r12 + rax], 0
+    je 1f
+    inc rax
+    jmp 2b
+1:  mov r13, rax                      # n
+    lea rdi, [rax + 1]
+    call qword ptr [rbp - 80]
+    test rax, rax
+    jz .Lurld_null
+    mov r14, rax                      # out
+    xor r8d, r8d                      # src index
+    xor r9d, r9d                      # out index
+.Lurld_loop:
+    cmp r8, r13
+    jae .Lurld_done
+    movzx eax, byte ptr [r12 + r8]
+    cmp eax, '%'
+    je .Lurld_pct
+    mov byte ptr [r14 + r9], al
+    inc r8
+    inc r9
+    jmp .Lurld_loop
+.Lurld_pct:
+    lea rcx, [r8 + 2]
+    cmp rcx, r13
+    jae .Lurld_bad
+    movzx eax, byte ptr [r12 + r8 + 1]
+    # hex value -> edx
+    cmp eax, '0'; jb .Lurld_h1u
+    cmp eax, '9'; ja .Lurld_h1u
+    sub eax, '0'; jmp .Lurld_h1ok
+.Lurld_h1u:
+    or eax, 0x20
+    cmp eax, 'a'; jb .Lurld_bad
+    cmp eax, 'f'; ja .Lurld_bad
+    sub eax, 'a'; add eax, 10
+.Lurld_h1ok:
+    shl eax, 4
+    mov edx, eax
+    movzx eax, byte ptr [r12 + r8 + 2]
+    cmp eax, '0'; jb .Lurld_h2u
+    cmp eax, '9'; ja .Lurld_h2u
+    sub eax, '0'; jmp .Lurld_h2ok
+.Lurld_h2u:
+    or eax, 0x20
+    cmp eax, 'a'; jb .Lurld_bad
+    cmp eax, 'f'; ja .Lurld_bad
+    sub eax, 'a'; add eax, 10
+.Lurld_h2ok:
+    or edx, eax
+    mov byte ptr [r14 + r9], dl
+    inc r9
+    add r8, 3
+    jmp .Lurld_loop
+.Lurld_done:
+    mov byte ptr [r14 + r9], 0
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 1
+    mov qword ptr [rax + 8], r14
+    add rsp, 64
+    jmp Lxe_ret
+.Lurld_bad:
+.Lurld_null:
+    mov rax, qword ptr [rbp - 72]
+    mov qword ptr [rax], 0
+    mov qword ptr [rax + 8], 0
+    add rsp, 64
+    jmp Lxe_ret
+
 Lxhex_dec_lut:
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255

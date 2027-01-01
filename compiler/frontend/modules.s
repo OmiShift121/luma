@@ -413,6 +413,24 @@ mod_import:
     lea rdx, [rip + .Lmd_tls2];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_tls3];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid1]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid2]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid3]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits1]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits2]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits3]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
     # Bare "json" / "regex": honor explicit [dependencies] in luma.toml before falling back to builtin
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_json
@@ -530,6 +548,18 @@ mod_import:
 .Lmi_is_tls:
     add rsp, 24
     mov eax, MOD_BUILTIN_TLS
+    jmp .Lmi_ret
+.Lmi_is_uuid:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_UUID
+    jmp .Lmi_ret
+.Lmi_is_bits:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_BITS
+    jmp .Lmi_ret
+.Lmi_is_bytes:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_BYTES
     jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
@@ -802,3 +832,12 @@ SEC_RODATA
 .Lmd_tls1:      .asciz "tls"
 .Lmd_tls2:      .asciz "std/tls"
 .Lmd_tls3:      .asciz "luma/tls"
+.Lmd_uuid1:    .asciz "uuid"
+.Lmd_uuid2:    .asciz "std/uuid"
+.Lmd_uuid3:    .asciz "luma/uuid"
+.Lmd_bits1:    .asciz "bits"
+.Lmd_bits2:    .asciz "std/bits"
+.Lmd_bits3:    .asciz "luma/bits"
+.Lmd_bytes1:   .asciz "bytes"
+.Lmd_bytes2:   .asciz "std/bytes"
+.Lmd_bytes3:   .asciz "luma/bytes"

@@ -29,7 +29,7 @@ _luma_x64_prod_ext_start:
     mov r14, r10
     mov r15, r11
 
-    cmp rdi, 46
+    cmp rdi, 95
     ja .Lxpe_ret_neg1
     # 8-byte aligned branch table (each slot = `jmp rel32` (5B) + 3 NOPs = 8B, 0 relocations!)
     lea rax, [rip + .Lxpe_btab]
@@ -89,6 +89,55 @@ _luma_x64_prod_ext_start:
     XPE_J .Lxpe_op_dtls_listen
     XPE_J .Lxpe_op_dtls_accept
     XPE_J .Lxpe_op_tls_wrap_fd
+    XPE_J .Lxpe_op_uuid_v4
+    XPE_J .Lxpe_op_uuid_v7
+    XPE_J .Lxpe_op_uuid_nil
+    XPE_J .Lxpe_op_uuid_isvalid
+    XPE_J .Lxpe_op_uuid_version
+    XPE_J .Lxpe_op_uuid_variant
+    XPE_J .Lxpe_op_uuid_v3
+    XPE_J .Lxpe_op_uuid_v5
+    XPE_J .Lxpe_op_uuid_tobytes
+    XPE_J .Lxpe_op_uuid_frombytes
+    XPE_J .Lxpe_op_sha3_256
+    XPE_J .Lxpe_op_sha3_512
+    XPE_J .Lxpe_op_blake2b
+    XPE_J .Lxpe_op_pbkdf2
+    XPE_J .Lxpe_op_hmac_sha1
+    XPE_J .Lxpe_op_hmac_md5
+    XPE_J .Lxpe_op_aes128_ctr_xor
+    XPE_J .Lxpe_op_aes256_ctr_xor
+    XPE_J .Lxpe_op_aes128_cbc_enc
+    XPE_J .Lxpe_op_aes128_cbc_dec
+    XPE_J .Lxpe_op_aes256_cbc_enc
+    XPE_J .Lxpe_op_aes256_cbc_dec
+    XPE_J .Lxpe_op_bytes_copy
+    XPE_J .Lxpe_op_bytes_fill
+    XPE_J .Lxpe_op_bytes_compare
+    XPE_J .Lxpe_op_bytes_equal
+    XPE_J .Lxpe_op_bytes_findbyte
+    XPE_J .Lxpe_op_bits_popcount
+    XPE_J .Lxpe_op_bits_clz
+    XPE_J .Lxpe_op_bits_ctz
+    XPE_J .Lxpe_op_bits_width
+    XPE_J .Lxpe_op_bits_rotl
+    XPE_J .Lxpe_op_bits_rotr
+    XPE_J .Lxpe_op_bits_bswap
+    XPE_J .Lxpe_op_bits_bitreverse
+    XPE_J .Lxpe_op_bits_is_pow2
+    XPE_J .Lxpe_op_time_iso8601
+    XPE_J .Lxpe_op_time_year
+    XPE_J .Lxpe_op_time_month
+    XPE_J .Lxpe_op_time_day
+    XPE_J .Lxpe_op_time_hour
+    XPE_J .Lxpe_op_time_minute
+    XPE_J .Lxpe_op_time_second
+    XPE_J .Lxpe_op_time_weekday
+    XPE_J .Lxpe_op_time_yearday
+    XPE_J .Lxpe_op_time_days_from_civil
+    XPE_J .Lxpe_op_b64u_enc
+    XPE_J .Lxpe_op_base32_enc
+    XPE_J .Lxpe_op_url_enc
 
 .Lxpe_ret_neg1:
     mov rax, -1
@@ -248,6 +297,9 @@ xpe_getrandom:
 .include "compiler/backend/x86_64/prod_ext/tls_kdf.s"
 .include "compiler/backend/x86_64/prod_ext/tls_record.s"
 .include "compiler/backend/x86_64/prod_ext/tls.s"
+.include "compiler/backend/x86_64/prod_ext/extras.s"
+.include "compiler/backend/x86_64/prod_ext/sha3.s"
+.include "compiler/backend/x86_64/prod_ext/blake2b.s"
 
 .p2align 4
 .globl _luma_x64_prod_ext_end

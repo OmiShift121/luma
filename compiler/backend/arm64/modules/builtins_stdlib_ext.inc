@@ -313,10 +313,13 @@ a64_hoist_rand_exit:
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
-# 1-arg Optional<str> ops: b64Dec(5), hexDec(7)
+# 1-arg Optional<str> ops: b64Dec(5), hexDec(7), b64uDec(28), b32Dec(29), urlDec(30)
 .Lac_se_1arg_opt:
-    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;   je 1f
-    mov r14d, 7
+    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;    je 1f
+    mov r14d, 7;  cmp ebx, BUILTIN_ENC_HEX_DEC;    je 1f
+    mov r14d, 28; cmp ebx, BUILTIN_ENC_B64U_DEC;   je 1f
+    mov r14d, 29; cmp ebx, BUILTIN_ENC_BASE32_DEC; je 1f
+    mov r14d, 30
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 4; call a64_lea_var # x4 = &temp_opt
@@ -385,6 +388,63 @@ a64_hoist_rand_exit:
     xor edi, edi; mov esi, r14d; call a64_mov_imm64
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
+
+# ----------------------------------------------------------------------------
+# bits.* emitter: ProdArgs = { value, width, count }; width comes from the
+# argument's static type so counts/rotates respect the declared integer width.
+# ----------------------------------------------------------------------------
+.Lac_bits_ext:
+    mov r14d, ebx
+    sub r14d, BUILTIN_PROD_BASE
+    mov edi, 0xD100C3FF; call a64_emit32     # sub sp, sp, #48
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    mov edi, 0xF90003E0; call a64_emit32     # str x0, [sp]
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    mov r8d, 64
+    cmp ecx, TY_I8;  je .Lcbi_a_w8
+    cmp ecx, TY_U8;  je .Lcbi_a_w8
+    cmp ecx, TY_I16; je .Lcbi_a_w16
+    cmp ecx, TY_U16; je .Lcbi_a_w16
+    cmp ecx, TY_I32; je .Lcbi_a_w32
+    cmp ecx, TY_U32; je .Lcbi_a_w32
+    jmp .Lcbi_a_wdone
+.Lcbi_a_w8:  mov r8d, 8;  jmp .Lcbi_a_wdone
+.Lcbi_a_w16: mov r8d, 16; jmp .Lcbi_a_wdone
+.Lcbi_a_w32: mov r8d, 32
+.Lcbi_a_wdone:
+    xor edi, edi; mov esi, r8d; call a64_mov_imm64
+    mov edi, 0xF90007E0; call a64_emit32     # str x0, [sp, #8]
+    cmp ebx, BUILTIN_BITS_ROTL; je .Lcbi_a_arg1
+    cmp ebx, BUILTIN_BITS_ROTR; jne .Lcbi_a_call
+.Lcbi_a_arg1:
+    mov rax, qword ptr [r12 + NODE_OFF_A]; shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call a64_emit_expr
+    mov edi, 0xF9000BE0; call a64_emit32     # str x0, [sp, #16]
+.Lcbi_a_call:
+    mov edi, 0x910003E1; call a64_emit32     # mov x1, sp
+    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    mov edi, HELPER_PROD_EXT; xor esi, esi; call a64_emit_bl_helper2
+    mov edi, 0x9100C3FF; call a64_emit32     # add sp, sp, #48
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_I8;  je .Lcbi_a_i8
+    cmp eax, TY_U8;  je .Lcbi_a_u8
+    cmp eax, TY_BOOL; je .Lcbi_a_u8
+    cmp eax, TY_I16; je .Lcbi_a_i16
+    cmp eax, TY_U16; je .Lcbi_a_u16
+    cmp eax, TY_I32; je .Lcbi_a_i32
+    cmp eax, TY_U32; je .Lcbi_a_u32
+    jmp .Lae_ret
+.Lcbi_a_i8:  mov edi, 0x93401C00; call a64_emit32; jmp .Lae_ret
+.Lcbi_a_i16: mov edi, 0x93403C00; call a64_emit32; jmp .Lae_ret
+.Lcbi_a_i32: mov edi, 0x93407C00; call a64_emit32; jmp .Lae_ret
+.Lcbi_a_u8:  mov edi, 0x53001C00; call a64_emit32; jmp .Lae_ret
+.Lcbi_a_u16: mov edi, 0x53003C00; call a64_emit32; jmp .Lae_ret
+.Lcbi_a_u32: mov edi, 0x2A0003E0; call a64_emit32; jmp .Lae_ret
 
 # Generic dispatcher for all 47 Phase 3 & Phase 4 Production Builtins (0x10110..0x1013E)
 .Lac_prod_ext:

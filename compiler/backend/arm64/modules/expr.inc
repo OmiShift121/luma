@@ -2207,6 +2207,12 @@ a64_try_klen_off:
     cmp ebx, BUILTIN_PATH_BASENAME;   je .Lac_se_1arg
     cmp ebx, BUILTIN_PATH_DIRNAME;    je .Lac_se_1arg
     cmp ebx, BUILTIN_PATH_EXT;        je .Lac_se_1arg
+    cmp ebx, BUILTIN_BITS_POPCOUNT;   jb .Lac_chk_prod
+    cmp ebx, BUILTIN_BITS_IS_POW2;    jbe .Lac_bits_ext
+.Lac_chk_prod:
+    cmp ebx, BUILTIN_ENC_B64U_DEC;    je .Lac_se_1arg_opt
+    cmp ebx, BUILTIN_ENC_BASE32_DEC;  je .Lac_se_1arg_opt
+    cmp ebx, BUILTIN_ENC_URL_DEC;     je .Lac_se_1arg_opt
     cmp ebx, BUILTIN_PROD_BASE;       jb .Lac_not_jr
     cmp ebx, BUILTIN_PROD_LAST;       jbe .Lac_prod_ext
 .Lac_not_jr:

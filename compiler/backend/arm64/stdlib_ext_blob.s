@@ -121,6 +121,12 @@ _luma_a64_stdlib_ext_start:
     b.eq .Lse_path_ext
     cmp x19, #21
     b.eq .Lse_os_cpucount
+    cmp x19, #28
+    b.eq .Lse_b64u_dec
+    cmp x19, #29
+    b.eq .Lse_b32_dec
+    cmp x19, #30
+    b.eq .Lse_url_dec
     mov x0, #0
 
 .Lse_ret:
@@ -4180,6 +4186,270 @@ _luma_a64_stdlib_ext_start:
     .byte 255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
     .byte  41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,255,255,255,255,255
     .fill 128, 1, 255
+
+// ============================================================================
+// Ops 28..30: base64UrlDecode / base32Decode / urlDecode (optional str?)
+// x23 = out_opt {hasVal, ptr}; x24 = alloc; x20 = a1 (source str)
+// ============================================================================
+.Lse_b64u_dec:
+    sub sp, sp, #64
+    mov x27, #0
+    cbz x20, 1f
+2:  ldrb w9, [x20, x27]
+    cbz w9, 1f
+    add x27, x27, #1
+    b 2b
+1:  mov x28, x27
+    mov w9, #0
+3:  cbz x28, 4f
+    sub x10, x28, #1
+    ldrb w11, [x20, x10]
+    cmp w11, #'='
+    b.ne 4f
+    sub x28, x28, #1
+    add w9, w9, #1
+    b 3b
+4:  cmp w9, #2
+    b.hi .Lb64u_null
+    cbz w9, 5f
+    tst x27, #3
+    b.ne .Lb64u_null
+5:  and x10, x28, #3
+    cmp x10, #1
+    b.eq .Lb64u_null
+    add x0, x27, #1
+    blr x24
+    cbz x0, .Lb64u_null
+    mov x10, x0
+    mov x11, #0
+    mov x12, #0
+    mov x13, #0
+    mov w14, #0
+.Lb64u_loop:
+    cmp x11, x28
+    b.hs .Lb64u_end
+    ldrb w15, [x20, x11]
+    sub w0, w15, #'A'
+    cmp w0, #25
+    b.ls .Lb64u_have
+    sub w0, w15, #'a'
+    cmp w0, #25
+    b.ls .Lb64u_low
+    sub w0, w15, #'0'
+    cmp w0, #9
+    b.ls .Lb64u_dig
+    cmp w15, #'-'
+    b.eq .Lb64u_62
+    cmp w15, #'+'
+    b.eq .Lb64u_62
+    cmp w15, #'_'
+    b.eq .Lb64u_63
+    cmp w15, #'/'
+    b.eq .Lb64u_63
+    b .Lb64u_bad
+.Lb64u_low:
+    add w0, w0, #26
+    b .Lb64u_have
+.Lb64u_dig:
+    add w0, w0, #52
+    b .Lb64u_have
+.Lb64u_62:
+    mov w0, #62
+    b .Lb64u_have
+.Lb64u_63:
+    mov w0, #63
+.Lb64u_have:
+    lsl x13, x13, #6
+    orr x13, x13, x0
+    add w14, w14, #6
+    cmp w14, #8
+    b.lo .Lb64u_next
+    sub w14, w14, #8
+    lsr x0, x13, x14
+    strb w0, [x10, x12]
+    add x12, x12, #1
+.Lb64u_next:
+    add x11, x11, #1
+    b .Lb64u_loop
+.Lb64u_end:
+    cbz w14, .Lb64u_ok
+    mov w0, #1
+    lsl w0, w0, w14
+    sub w0, w0, #1
+    and w15, w13, w0
+    cbnz w15, .Lb64u_bad
+.Lb64u_ok:
+    strb wzr, [x10, x12]
+    mov x0, #1
+    str x0, [x23]
+    str x10, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+.Lb64u_bad:
+.Lb64u_null:
+    str xzr, [x23]
+    str xzr, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+
+.Lse_b32_dec:
+    sub sp, sp, #64
+    mov x27, #0
+    cbz x20, 1f
+2:  ldrb w9, [x20, x27]
+    cbz w9, 1f
+    add x27, x27, #1
+    b 2b
+1:  mov x28, x27
+    mov w9, #0
+3:  cbz x28, 4f
+    sub x10, x28, #1
+    ldrb w11, [x20, x10]
+    cmp w11, #'='
+    b.ne 4f
+    sub x28, x28, #1
+    add w9, w9, #1
+    b 3b
+4:  cmp w9, #6
+    b.hi .Lb32d_null
+    cbz w9, 5f
+    tst x27, #7
+    b.ne .Lb32d_null
+5:  and x10, x28, #7
+    cmp x10, #1
+    b.eq .Lb32d_null
+    cmp x10, #3
+    b.eq .Lb32d_null
+    cmp x10, #6
+    b.eq .Lb32d_null
+    add x0, x27, #1
+    blr x24
+    cbz x0, .Lb32d_null
+    mov x10, x0
+    mov x11, #0
+    mov x12, #0
+    mov x13, #0
+    mov w14, #0
+.Lb32d_loop:
+    cmp x11, x28
+    b.hs .Lb32d_end
+    ldrb w15, [x20, x11]
+    sub w0, w15, #'A'
+    cmp w0, #25
+    b.ls .Lb32d_have
+    sub w0, w15, #'2'
+    cmp w0, #5
+    b.hi .Lb32d_bad
+    add w0, w0, #26
+.Lb32d_have:
+    lsl x13, x13, #5
+    orr x13, x13, x0
+    add w14, w14, #5
+    cmp w14, #8
+    b.lo .Lb32d_next
+    sub w14, w14, #8
+    lsr x0, x13, x14
+    strb w0, [x10, x12]
+    add x12, x12, #1
+.Lb32d_next:
+    add x11, x11, #1
+    b .Lb32d_loop
+.Lb32d_end:
+    cbz w14, .Lb32d_ok
+    mov w0, #1
+    lsl w0, w0, w14
+    sub w0, w0, #1
+    and x15, x13, x0
+    cbnz x15, .Lb32d_bad
+.Lb32d_ok:
+    strb wzr, [x10, x12]
+    mov x0, #1
+    str x0, [x23]
+    str x10, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+.Lb32d_bad:
+.Lb32d_null:
+    str xzr, [x23]
+    str xzr, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+
+.Lse_url_dec:
+    sub sp, sp, #64
+    mov x27, #0
+    cbz x20, 1f
+2:  ldrb w9, [x20, x27]
+    cbz w9, 1f
+    add x27, x27, #1
+    b 2b
+1:  add x0, x27, #1
+    blr x24
+    cbz x0, .Lurld_null
+    mov x10, x0
+    mov x11, #0
+    mov x12, #0
+.Lurld_loop:
+    cmp x11, x27
+    b.hs .Lurld_done
+    ldrb w15, [x20, x11]
+    cmp w15, #'%'
+    b.eq .Lurld_pct
+    strb w15, [x10, x12]
+    add x12, x12, #1
+    add x11, x11, #1
+    b .Lurld_loop
+.Lurld_pct:
+    add x0, x11, #2
+    cmp x0, x27
+    b.hs .Lurld_bad
+    add x0, x20, x11
+    ldrb w1, [x0, #1]
+    sub w2, w1, #'0'
+    cmp w2, #9
+    b.ls .Lurld_h1ok
+    orr w2, w1, #0x20
+    sub w2, w2, #'a'
+    cmp w2, #5
+    b.hi .Lurld_bad
+    add w2, w2, #10
+.Lurld_h1ok:
+    lsl w2, w2, #4
+    ldrb w1, [x0, #2]
+    sub w3, w1, #'0'
+    cmp w3, #9
+    b.ls .Lurld_h2ok
+    orr w3, w1, #0x20
+    sub w3, w3, #'a'
+    cmp w3, #5
+    b.hi .Lurld_bad
+    add w3, w3, #10
+.Lurld_h2ok:
+    orr w2, w2, w3
+    strb w2, [x10, x12]
+    add x12, x12, #1
+    add x11, x11, #3
+    b .Lurld_loop
+.Lurld_done:
+    strb wzr, [x10, x12]
+    mov x0, #1
+    str x0, [x23]
+    str x10, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+.Lurld_bad:
+.Lurld_null:
+    str xzr, [x23]
+    str xzr, [x23, #8]
+    mov x0, x23
+    add sp, sp, #64
+    b .Lse_ret
+
 .Lhex_dec_lut:
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255

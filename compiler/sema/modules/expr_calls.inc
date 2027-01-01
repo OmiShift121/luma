@@ -1030,6 +1030,12 @@ sema_expr:
     je .Lse_c_ns_gzip
     cmp eax, MOD_BUILTIN_TLS
     je .Lse_c_ns_tls
+    cmp eax, MOD_BUILTIN_UUID
+    je .Lse_c_ns_uuid
+    cmp eax, MOD_BUILTIN_BITS
+    je .Lse_c_ns_bits
+    cmp eax, MOD_BUILTIN_BYTES
+    je .Lse_c_ns_bytes
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1131,6 +1137,30 @@ sema_expr:
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rip + .Lbi_tls_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_uuid:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_uuid_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_bits:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_bits_tab]
+    call sema_tab_builtin_by_name
+    test eax, eax
+    jnz .Lse_bi_net
+    jmp .Lse_c_undef
+.Lse_c_ns_bytes:
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rip + .Lbi_bytes_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -2555,7 +2585,13 @@ sema_cache_loop_len:
     cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
     cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_arity_err_bi
+    cmp ebx, BUILTIN_BITS_POPCOUNT;    jb .Lse_bi_chk_prod
+    cmp ebx, BUILTIN_BITS_IS_POW2;     jbe .Lsbx_bits_ext
+.Lse_bi_chk_prod:
+    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_bi_chk_enc
     cmp ebx, BUILTIN_PROD_LAST;        jbe .Lsbx_prod_ext
+.Lse_bi_chk_enc:
+    cmp ebx, BUILTIN_ENC_B64U_DEC;     jb .Lse_arity_err_bi
+    cmp ebx, BUILTIN_ENC_URL_DEC;      jbe .Lsbx_optstr_1str
     jmp .Lse_arity_err_bi
 

@@ -131,10 +131,13 @@
     jmp .Lce_ret
 
 
-# 1-arg Optional<str> ops: b64Dec(5), hexDec(7)
+# 1-arg Optional<str> ops: b64Dec(5), hexDec(7), b64uDec(28), b32Dec(29), urlDec(30)
 .Lcc_se_1arg_opt:
-    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;   je 1f
-    mov r14d, 7
+    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;    je 1f
+    mov r14d, 7;  cmp ebx, BUILTIN_ENC_HEX_DEC;    je 1f
+    mov r14d, 28; cmp ebx, BUILTIN_ENC_B64U_DEC;   je 1f
+    mov r14d, 29; cmp ebx, BUILTIN_ENC_BASE32_DEC; je 1f
+    mov r14d, 30
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
     mov edi, 0xC68948; call emit_u24        # mov rsi, rax
     mov edi, dword ptr [r12 + NODE_OFF_D]
@@ -223,6 +226,88 @@
     xor edi, edi; call emit_u32
     mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; xor ecx, ecx; call patch_add
     mov edi, 0x60C48348; call emit_u32      # add rsp, 96
+    jmp .Lce_ret
+
+# ----------------------------------------------------------------------------
+# bits.* emitter: ProdArgs = { value, width, count }. The width is known at
+# compile time from the argument's static type, so clz/ctz/popcount/rotate
+# use the programmer's intended width rather than always 64.
+# ----------------------------------------------------------------------------
+.Lcc_bits_ext:
+    mov r14d, ebx
+    sub r14d, BUILTIN_PROD_BASE
+    mov edi, 0x30EC8348; call emit_u32      # sub rsp, 48
+    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
+    mov edi, 0x24448948; call emit_u32; xor edi, edi; call emit_u8   # mov [rsp+0], rax
+    # width from the first argument's type
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    mov r8d, 64
+    cmp ecx, TY_I8;  je .Lcbi_w8
+    cmp ecx, TY_U8;  je .Lcbi_w8
+    cmp ecx, TY_I16; je .Lcbi_w16
+    cmp ecx, TY_U16; je .Lcbi_w16
+    cmp ecx, TY_I32; je .Lcbi_w32
+    cmp ecx, TY_U32; je .Lcbi_w32
+    jmp .Lcbi_wdone
+.Lcbi_w8:  mov r8d, 8;  jmp .Lcbi_wdone
+.Lcbi_w16: mov r8d, 16; jmp .Lcbi_wdone
+.Lcbi_w32: mov r8d, 32
+.Lcbi_wdone:
+    mov edi, 0x2444C748; call emit_u32; mov edi, 8; call emit_u8
+    mov edi, r8d; call emit_u32             # mov qword [rsp+8], width
+    # rotate count only for rotl/rotr
+    cmp ebx, BUILTIN_BITS_ROTL; je .Lcbi_arg1
+    cmp ebx, BUILTIN_BITS_ROTR; jne .Lcbi_call
+.Lcbi_arg1:
+    mov rax, qword ptr [r12 + NODE_OFF_A]; shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x24448948; call emit_u32; mov edi, 16; call emit_u8
+.Lcbi_call:
+    mov edi, 0xE68948; call emit_u24         # mov rsi, rsp
+    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    mov edi, 0xE8; call emit_u8
+    mov r8, qword ptr [rip + g_code_len]
+    xor edi, edi; call emit_u32
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; xor ecx, ecx
+    call patch_add
+    mov edi, 0x30C48348; call emit_u32       # add rsp, 48
+    # canonicalize narrow return values
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_I8;  je .Lcbi_ret_i8
+    cmp eax, TY_U8;  je .Lcbi_ret_u8
+    cmp eax, TY_BOOL; je .Lcbi_ret_u8
+    cmp eax, TY_I16; je .Lcbi_ret_i16
+    cmp eax, TY_U16; je .Lcbi_ret_u16
+    cmp eax, TY_I32; je .Lcbi_ret_i32
+    cmp eax, TY_U32; je .Lcbi_ret_u32
+    jmp .Lce_ret
+.Lcbi_ret_i8:
+    mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8
+    mov edi, 0xBE; call emit_u8; mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcbi_ret_i16:
+    mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8
+    mov edi, 0xBF; call emit_u8; mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcbi_ret_i32:
+    mov edi, 0x48; call emit_u8; mov edi, 0x63; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcbi_ret_u8:
+    mov edi, 0x0F; call emit_u8; mov edi, 0xB6; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcbi_ret_u16:
+    mov edi, 0x0F; call emit_u8; mov edi, 0xB7; call emit_u8
+    mov edi, 0xC0; call emit_u8
+    jmp .Lce_ret
+.Lcbi_ret_u32:
+    mov edi, 0x89; call emit_u8; mov edi, 0xC0; call emit_u8
     jmp .Lce_ret
 
 # ============================================================================

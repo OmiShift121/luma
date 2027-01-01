@@ -35,7 +35,7 @@ _luma_a64_prod_ext_start:
     mov x22, x7
 
     // Dispatch table via 4-byte branch table (0 relocations, 0 memory loads, O(1)!)
-    cmp x0, #46
+    cmp x0, #95
     b.hi .Lpe_ret_neg1
     adr x9, .Lpe_btab
     add x9, x9, x0, lsl #2
@@ -90,6 +90,55 @@ _luma_a64_prod_ext_start:
     b .Lpe_op_dtls_listen       // 44: tls.dtlsListen
     b .Lpe_op_dtls_accept       // 45: tls.dtlsAccept
     b .Lpe_op_tls_wrap_fd       // 46: tls.wrapFd
+    b .Lpe_op_uuid_v4       // 47
+    b .Lpe_op_uuid_v7       // 48
+    b .Lpe_op_uuid_nil       // 49
+    b .Lpe_op_uuid_isvalid       // 50
+    b .Lpe_op_uuid_version       // 51
+    b .Lpe_op_uuid_variant       // 52
+    b .Lpe_op_uuid_v3       // 53
+    b .Lpe_op_uuid_v5       // 54
+    b .Lpe_op_uuid_tobytes       // 55
+    b .Lpe_op_uuid_frombytes       // 56
+    b .Lpe_op_sha3_256       // 57
+    b .Lpe_op_sha3_512       // 58
+    b .Lpe_op_blake2b        // 59
+    b .Lpe_op_pbkdf2         // 60
+    b .Lpe_op_hmac_sha1      // 61
+    b .Lpe_op_hmac_md5       // 62
+    b .Lpe_op_aes128_ctr_xor       // 63
+    b .Lpe_op_aes256_ctr_xor       // 64
+    b .Lpe_op_aes128_cbc_enc       // 65
+    b .Lpe_op_aes128_cbc_dec       // 66
+    b .Lpe_op_aes256_cbc_enc       // 67
+    b .Lpe_op_aes256_cbc_dec       // 68
+    b .Lpe_op_bytes_copy       // 69
+    b .Lpe_op_bytes_fill       // 70
+    b .Lpe_op_bytes_compare       // 71
+    b .Lpe_op_bytes_equal       // 72
+    b .Lpe_op_bytes_findbyte       // 73
+    b .Lpe_op_bits_popcount       // 74
+    b .Lpe_op_bits_clz       // 75
+    b .Lpe_op_bits_ctz       // 76
+    b .Lpe_op_bits_width       // 77
+    b .Lpe_op_bits_rotl       // 78
+    b .Lpe_op_bits_rotr       // 79
+    b .Lpe_op_bits_bswap       // 80
+    b .Lpe_op_bits_bitreverse       // 81
+    b .Lpe_op_bits_is_pow2       // 82
+    b .Lpe_op_time_iso8601       // 83
+    b .Lpe_op_time_year       // 84
+    b .Lpe_op_time_month       // 85
+    b .Lpe_op_time_day       // 86
+    b .Lpe_op_time_hour       // 87
+    b .Lpe_op_time_minute       // 88
+    b .Lpe_op_time_second       // 89
+    b .Lpe_op_time_weekday       // 90
+    b .Lpe_op_time_yearday       // 91
+    b .Lpe_op_time_days_from_civil       // 92
+    b .Lpe_op_b64u_enc       // 93
+    b .Lpe_op_base32_enc       // 94
+    b .Lpe_op_url_enc       // 95
 
 .Lpe_ret_neg1:
     mov x0, #-1
@@ -343,6 +392,9 @@ pe_getrandom:
 .include "compiler/backend/arm64/prod_ext/tls_kdf.s"
 .include "compiler/backend/arm64/prod_ext/tls_record.s"
 .include "compiler/backend/arm64/prod_ext/tls.s"
+.include "compiler/backend/arm64/prod_ext/extras.s"
+.include "compiler/backend/arm64/prod_ext/sha3.s"
+.include "compiler/backend/arm64/prod_ext/blake2b.s"
 
 .p2align 2
 .globl _luma_a64_prod_ext_end

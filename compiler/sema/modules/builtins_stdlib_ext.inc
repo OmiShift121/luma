@@ -207,4 +207,101 @@ SEC_RODATA
     .byte TY_I64,  6, 1, 2, 1, 1, 2, 2   # 44: tls.dtlsListen(addr, port, certPem, keyPem, minVer, maxVer)
     .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 45: tls.dtlsAccept(srv)
     .byte TY_I64,  6, 2, 2, 1, 1, 2, 2   # 46: tls.wrapFd(fd, isServer, hostOrCert, keyPem, minVer, maxVer)
+    .byte TY_STR,  0, 0, 0, 0, 0, 0, 0   # 47: uuid.v4
+    .byte TY_STR,  0, 0, 0, 0, 0, 0, 0   # 48: uuid.v7
+    .byte TY_STR,  0, 0, 0, 0, 0, 0, 0   # 49: uuid.nil
+    .byte TY_BOOL,  1, 1, 0, 0, 0, 0, 0   # 50: uuid.isValid
+    .byte TY_I64,  1, 1, 0, 0, 0, 0, 0   # 51: uuid.version
+    .byte TY_I64,  1, 1, 0, 0, 0, 0, 0   # 52: uuid.variant
+    .byte TY_STR,  2, 1, 1, 0, 0, 0, 0   # 53: uuid.v3
+    .byte TY_STR,  2, 1, 1, 0, 0, 0, 0   # 54: uuid.v5
+    .byte TY_I64,  2, 1, 4, 0, 0, 0, 0   # 55: uuid.toBytes
+    .byte TY_STR,  1, 3, 0, 0, 0, 0, 0   # 56: uuid.fromBytes
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 57: crypto.sha3_256
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 58: crypto.sha3_512
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 59: crypto.blake2b
+    .byte TY_STR,  4, 1, 1, 2, 2, 0, 0   # 60: crypto.pbkdf2Sha256
+    .byte TY_STR,  2, 1, 1, 0, 0, 0, 0   # 61: crypto.hmacSha1
+    .byte TY_STR,  2, 1, 1, 0, 0, 0, 0   # 62: crypto.hmacMd5
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 63: crypto.aes128CtrXor
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 64: crypto.aes256CtrXor
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 65: crypto.aes128CbcEncrypt
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 66: crypto.aes128CbcDecrypt
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 67: crypto.aes256CbcEncrypt
+    .byte TY_I64,   5, 3, 3, 3, 2, 4, 0   # 68: crypto.aes256CbcDecrypt
+    .byte TY_I64,  3, 4, 3, 2, 0, 0, 0   # 69: bytes.copy
+    .byte TY_I64,  3, 4, 2, 2, 0, 0, 0   # 70: bytes.fill
+    .byte TY_I64,  2, 3, 3, 0, 0, 0, 0   # 71: bytes.compare
+    .byte TY_BOOL,  2, 3, 3, 0, 0, 0, 0   # 72: bytes.equal
+    .byte TY_I64,  3, 3, 2, 2, 0, 0, 0   # 73: bytes.findByte
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 74: bits.popcount
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 75: bits.clz
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 76: bits.ctz
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 77: bits.width
+    .byte TY_U64,  2, 2, 2, 0, 0, 0, 0   # 78: bits.rotl
+    .byte TY_U64,  2, 2, 2, 0, 0, 0, 0   # 79: bits.rotr
+    .byte TY_U64,  1, 2, 0, 0, 0, 0, 0   # 80: bits.bswap
+    .byte TY_U64,  1, 2, 0, 0, 0, 0, 0   # 81: bits.bitReverse
+    .byte TY_BOOL,  1, 2, 0, 0, 0, 0, 0   # 82: bits.isPow2
+    .byte TY_STR,  1, 2, 0, 0, 0, 0, 0   # 83: time.iso8601
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 84: time.year
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 85: time.month
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 86: time.day
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 87: time.hour
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 88: time.minute
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 89: time.second
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 90: time.weekday
+    .byte TY_I64,  1, 2, 0, 0, 0, 0, 0   # 91: time.yearDay
+    .byte TY_I64,  3, 2, 2, 2, 0, 0, 0   # 92: time.daysFromCivil
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 93: encoding.base64UrlEncode
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 94: encoding.base32Encode
+    .byte TY_STR,  1, 1, 0, 0, 0, 0, 0   # 95: encoding.urlEncode
 SEC_TEXT
+
+# bits.* custom type checker: accepts any integer width for the value/count,
+# returns i64 for counts, bool for isPow2, and the argument type for
+# rotl/rotr/bswap/bitReverse.
+.Lsbx_bits_ext:
+    mov ecx, 1
+    cmp ebx, BUILTIN_BITS_ROTL; je .Lsbxe_two
+    cmp ebx, BUILTIN_BITS_ROTR; jne .Lsbxe_chk_arity
+.Lsbxe_two:
+    mov ecx, 2
+.Lsbxe_chk_arity:
+    cmp r13d, ecx; jne .Lse_arity_err_bi
+    mov rdi, r14
+    call sema_expr
+    movzx eax, al
+    mov r15d, eax
+    cmp eax, TY_I64; je .Lsbxe_t0
+    cmp eax, TY_I8;  jb .Lsbn_tyerr
+    cmp eax, TY_I32; jbe .Lsbxe_t0
+    cmp eax, TY_U8;  jb .Lsbn_tyerr
+    cmp eax, TY_U64; ja .Lsbn_tyerr
+.Lsbxe_t0:
+    cmp r13d, 2; jne .Lsbxe_ret
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call sema_expr
+    movzx ecx, al
+    cmp ecx, TY_I64; je .Lsbxe_ret
+    cmp ecx, TY_I8;  jb .Lsbn_tyerr
+    cmp ecx, TY_I32; jbe .Lsbxe_ret
+    cmp ecx, TY_U8;  jb .Lsbn_tyerr
+    cmp ecx, TY_U64; ja .Lsbn_tyerr
+.Lsbxe_ret:
+    mov eax, r15d
+    cmp ebx, BUILTIN_BITS_POPCOUNT; je .Lsbxe_i64
+    cmp ebx, BUILTIN_BITS_CLZ;     je .Lsbxe_i64
+    cmp ebx, BUILTIN_BITS_CTZ;     je .Lsbxe_i64
+    cmp ebx, BUILTIN_BITS_WIDTH;   je .Lsbxe_i64
+    cmp ebx, BUILTIN_BITS_IS_POW2; je .Lsbxe_bool
+    jmp .Lsbxe_set
+.Lsbxe_i64:
+    mov eax, TY_I64
+    jmp .Lsbxe_set
+.Lsbxe_bool:
+    mov eax, TY_BOOL
+.Lsbxe_set:
+    mov dword ptr [r12 + NODE_OFF_TYPE], eax
+    jmp .Lse_ret

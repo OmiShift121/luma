@@ -13,7 +13,9 @@ import base64
 import hashlib
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -193,19 +195,40 @@ def write_byte_inc(path: Path, raw_len: int, comp: bytes, sha: str) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
+def _gnu_binutils_available() -> bool:
+    if not all(shutil.which(t) for t in ("as", "readelf", "objcopy")):
+        return False
+    try:
+        out = subprocess.check_output(["as", "--version"], text=True,
+                                      stderr=subprocess.DEVNULL)
+    except Exception:
+        return False
+    return "GNU assembler" in out or "GNU Binutils" in out
+
+
 def build_x86_prod() -> bytes:
     """Assemble one relocation-free runtime for both x86-64 emitters."""
     src = ROOT / "compiler/backend/x86_64/prod_ext/entry.s"
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / "prod.o"
         binary = Path(tmp) / "prod.bin"
-        subprocess.run(["as", "--64", "-o", obj, src], cwd=ROOT, check=True)
-        relocations = subprocess.check_output(["readelf", "-r", obj], text=True,
-                                              env={**os.environ, "LC_ALL": "C"})
-        if "There are no relocations" not in relocations:
-            raise SystemExit(f"Runtime requires relocations:\n{relocations}")
-        subprocess.run(["objcopy", "-j", ".text", "-O", "binary", obj, binary], check=True)
-        raw = binary.read_bytes()
+        if _gnu_binutils_available():
+            subprocess.run(["as", "--64", "-o", obj, src], cwd=ROOT, check=True)
+            relocations = subprocess.check_output(["readelf", "-r", obj], text=True,
+                                                  env={**os.environ, "LC_ALL": "C"})
+            if "There are no relocations" not in relocations:
+                raise SystemExit(f"Runtime requires relocations:\n{relocations}")
+            subprocess.run(["objcopy", "-j", ".text", "-O", "binary", obj, binary], check=True)
+            raw = binary.read_bytes()
+        else:
+            # macOS/LLVM hosts: assemble with clang's integrated assembler and
+            # extract .text (raises when .text carries relocations).
+            sys.path.insert(0, str(ROOT / "tools"))
+            from asm_to_blob import extract_elf64_text
+            subprocess.run(["clang", "-target", "x86_64-unknown-linux-gnu",
+                            "-x", "assembler", "-c", "-I", str(ROOT),
+                            str(src), "-o", str(obj)], check=True)
+            raw = extract_elf64_text(str(obj))
     lines = [f"# Generated from pure x86_64 assembly entry.s ({len(raw)} bytes, 0 relocations)"]
     for off in range(0, len(raw), 16):
         lines.append("    .byte " + ", ".join(f"0x{b:02x}" for b in raw[off:off + 16]))

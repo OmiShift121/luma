@@ -3052,6 +3052,12 @@ X64_VEC_PUSH 1, byte, sil
     cmp ebx, BUILTIN_PATH_BASENAME;   je .Lcc_se_1arg
     cmp ebx, BUILTIN_PATH_DIRNAME;    je .Lcc_se_1arg
     cmp ebx, BUILTIN_PATH_EXT;        je .Lcc_se_1arg
+    cmp ebx, BUILTIN_BITS_POPCOUNT;   jb .Lcc_chk_prod
+    cmp ebx, BUILTIN_BITS_IS_POW2;    jbe .Lcc_bits_ext
+.Lcc_chk_prod:
+    cmp ebx, BUILTIN_ENC_B64U_DEC;    je .Lcc_se_1arg_opt
+    cmp ebx, BUILTIN_ENC_BASE32_DEC;  je .Lcc_se_1arg_opt
+    cmp ebx, BUILTIN_ENC_URL_DEC;     je .Lcc_se_1arg_opt
     cmp ebx, BUILTIN_PROD_BASE;       jb .Lcc_not_jr
     cmp ebx, BUILTIN_PROD_LAST;       jbe .Lcc_prod_ext
 .Lcc_not_jr:
