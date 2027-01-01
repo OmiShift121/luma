@@ -2518,7 +2518,16 @@ SEC_RODATA
 .Lpool_nonleaf5: .byte 4, 5, 6, 7, 8
 .Lpool_caller4:  .byte 0, 1, 2, 3
 
-# SysV ABI C call reg load encodings: mov <rdi,rsi,rdx,rcx,r8,r9>, [rsp + disp8/32]
+# Save the incoming stack above the outgoing argument area. The duplicated
+# word keeps the stack aligned. A single pop rsp restores the exact original
+# pointer without touching the integer or floating-point return registers.
+.Lsysv_call_frame:
+    mov r10, rsp
+    and rsp, -16
+    push r10
+    push r10
+.Lsysv_call_frame_end:
+
 # Nested expressions may have pushed an odd number of words. Save the exact
 # stack pointer above all 16 argument slots, outside the callee's shadow space.
 .Lwin_call_frame:
