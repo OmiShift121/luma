@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare Luma compiler generations on the same sources (Linux x86-64)."""
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import random
 import statistics
@@ -17,6 +19,7 @@ SORT_OUTPUT = b"edge_cases_ok: true\nall_sorted_ok: true\nchecksum: 89674\n"
 
 def compare(compilers, work, rounds, include_sort=False):
     jobs = {}
+    results = {}
     reference = None
     for label, compiler in compilers.items():
         build = [compiler, "build", "--release", "--single-core"]
@@ -42,6 +45,13 @@ def compare(compilers, work, rounds, include_sort=False):
             jobs[label, "sort"] = ([sort], None, SORT_OUTPUT)
             sizes += f", {sort.stat().st_size} byte sort program"
         print(label, sizes)
+        results[label] = {
+            "compiler_sha256": hashlib.sha256(compiler.read_bytes()).hexdigest(),
+            "version": subprocess.check_output([compiler, "-V"], text=True, timeout=10).strip(),
+            "output_bytes": {"build": image.stat().st_size, "math": binary.stat().st_size},
+        }
+        if include_sort:
+            results[label]["output_bytes"]["sort"] = sort.stat().st_size
 
     rng = random.Random(2027)
     samples = {key: [] for key in jobs}
@@ -63,9 +73,11 @@ def compare(compilers, work, rounds, include_sort=False):
         tasks.append("sort")
     for label in compilers:
         print(label, *(f"{task} {statistics.median(samples[label, task]):.2f}" for task in tasks))
+        results[label]["runs_ms"] = {task: samples[label, task] for task in tasks}
     print("Minimum milliseconds")
     for label in compilers:
         print(label, *(f"{task} {min(samples[label, task]):.2f}" for task in tasks))
+    return results
 
 
 if __name__ == "__main__":
@@ -73,6 +85,7 @@ if __name__ == "__main__":
     parser.add_argument("--previous", type=Path, help="also time a previous self-built compiler")
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--sort", action="store_true", help="also verify and time the sorting benchmark")
+    parser.add_argument("--output", type=Path, help="write verified raw timings and compiler details as JSON")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("rounds must be positive")
@@ -80,4 +93,13 @@ if __name__ == "__main__":
     if args.previous:
         compilers["previous"] = args.previous.resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        compare(compilers, Path(tmp), args.rounds, args.sort)
+        results = compare(compilers, Path(tmp), args.rounds, args.sort)
+    if args.output:
+        report = {
+            "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "warmups": 2,
+            "rounds": args.rounds,
+            "build_flags": ["--release", "--single-core"],
+            "results": results,
+        }
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
