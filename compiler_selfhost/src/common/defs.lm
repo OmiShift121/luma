@@ -543,6 +543,13 @@ export function getHelperOff(ir: i64[], hid: i64): i64 {
     return ir[ST_H_PNL()];
 }
 
+// Linux ARM64 kernels can map 4, 16 or 64 KiB pages. Share the alignment
+// between the ELF headers and all generated references to writable data.
+export function elf64LoadAlign(tgt: i64): i64 {
+    if (tgt == TGT_LINUX_A64()) { return 65536; }
+    return 4096;
+}
+
 // Compute byte delta from code start (offset 0) to writable BSS globals (argc/argv/scratch)
 // Must match formats.lm layout 100% across all 12 targets!
 export function calcBssRelCode(tgt: i64, codeLen: i64, roLen: i64): i64 {
@@ -561,9 +568,9 @@ export function calcBssRelCode(tgt: i64, codeLen: i64, roLen: i64): i64 {
         return textSize - codeOff;
     }
     if (tgt == TGT_LINUX_X64() || tgt == TGT_LINUX_A64() || tgt == TGT_RISCV64()) {
-        // ELF64: 64B ehdr + 2*56B phdr = 176B header; RW .bss PT_LOAD at alignUp(176 + codeLen + roLen, 4096)
+        // ELF64 header and two program headers.
         const hdr: i64 = 176;
-        return alignUp(hdr + codeLen + roLen, 4096) - hdr;
+        return alignUp(hdr + codeLen + roLen, elf64LoadAlign(tgt)) - hdr;
     }
     // ELF32: 52B ehdr + 2*32B phdr = 116B header; RW .bss PT_LOAD at alignUp(116 + codeLen + roLen, 4096)
     const hdr32: i64 = 116;

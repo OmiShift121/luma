@@ -3862,6 +3862,11 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+if python3 tests/cli/arm64_pages.py --luma "$LUMA" --selfhost "$BOOTSTRAP"; then
+    ok "Both compilers separate Linux ARM64 ELF segments for 4, 16 and 64 KiB pages"
+else
+    fail "Linux ARM64 ELF segment alignment or generated output"
+fi
 if python3 tools/bootstrap.py --seed "$LUMA" --output "$TMP/verified" &&
         python3 tools/bootstrap.py --seed "$BOOTSTRAP" --output "$TMP/rebuilt" &&
         cmp "$TMP/verified" "$TMP/rebuilt" &&

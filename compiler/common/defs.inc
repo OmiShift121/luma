@@ -825,6 +825,9 @@
 .equ TARGET_FREEBSD_X64,    20   # FreeBSD x86_64 (amd64) static ELF64 (EI_OSABI=9)
 .equ TARGET_FREEBSD_ARM64,  21   # FreeBSD ARM64 (aarch64) static ELF64 (EI_OSABI=9)
 
+# Keep ELF load segments separate on all Linux ARM64 kernels (4, 16 or 64 KiB).
+.equ LINUX_ARM64_ELF_ALIGN, 65536
+
 # --- Builtin Function IDs (stored as negative or >= 0x10000 in NODE_OFF_SYM) ---
 .equ BUILTIN_PRINT,         0x10001
 .equ BUILTIN_PRINTLN,       0x10002

@@ -5,7 +5,7 @@ import {
     isTargetWin, compilerLimit,
     MEM_CODE, MEM_RO,
     ST_CODE_LEN, ST_RO_LEN, ST_OUT_LEN, ST_TARGET, ST_COPY_DST,
-    outPut16, outPut32, outPut32BE, outPut64, outPutStr, alignUp
+    outPut16, outPut32, outPut32BE, outPut64, outPutStr, alignUp, elf64LoadAlign
 } from "../../common/defs.lm";
 
 function zeroOut(out: u8[], n: i64) {
@@ -37,7 +37,8 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     let vaddr: i64 = 0x400000;
     if (tgt == TGT_LINUX_A64()) { mach = 183; }
     else if (tgt == TGT_RISCV64()) { mach = 243; vaddr = 0x10000; }
-    const bssVA = vaddr + alignUp(total, 4096);
+    const pageAlign = elf64LoadAlign(tgt);
+    const bssVA = vaddr + alignUp(total, pageAlign);
 
     out[0] = 0x7F; out[1] = 69; out[2] = 76; out[3] = 70;
     out[4] = 2; out[5] = 1; out[6] = 1; out[7] = 0;
@@ -58,17 +59,17 @@ function emitELF64(ir: i64[], mem: u8[], out: u8[]) {
     outPut64(out, 64 + 24, vaddr, 0);
     outPut64(out, 64 + 32, total, 0);
     outPut64(out, 64 + 40, total, 0);
-    outPut64(out, 64 + 48, 4096, 0);
+    outPut64(out, 64 + 48, pageAlign, 0);
 
     // PT_LOAD #1: RW zero-fill .bss (56 bytes at offset 120)
     outPut32(out, 120 + 0, 1);                                                // PT_LOAD
     outPut32(out, 120 + 4, 6);                                                // PF_R | PF_W
-    outPut64(out, 120 + 8, 0, 0);                                             // p_offset = 0 (aligned mod 4096)
+    outPut64(out, 120 + 8, 0, 0);                                             // p_offset = 0
     outPut64(out, 120 + 16, bssVA, 0);
     outPut64(out, 120 + 24, bssVA, 0);
     outPut64(out, 120 + 32, 0, 0);                                            // p_filesz = 0
     outPut64(out, 120 + 40, 16384, 0);                                        // p_memsz = 16384
-    outPut64(out, 120 + 48, 4096, 0);
+    outPut64(out, 120 + 48, pageAlign, 0);
 
     ir[ST_COPY_DST()] = hdr;
     copyCodeAndRo(ir, mem, out);
