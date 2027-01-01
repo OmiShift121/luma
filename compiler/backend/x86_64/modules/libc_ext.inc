@@ -124,6 +124,7 @@ cg_lx_emit:
     dec ecx
     test eax, eax
     js 7b
+    call cg_lx_target
     cmp dword ptr [rbx + rax * 4], 0
     jne 7b
     mov dword ptr [rbx + rax * 4], 1
@@ -150,14 +151,22 @@ cg_lx_emit:
     jae 15f
     cmp dword ptr [rbx + r12 * 4], 0
     je 14f
-    mov dword ptr [rbx + r12 * 4], r15d
     lea rdx, [rip + .Lx64_libc_ext_tab]
     mov rax, r12
     shl rax, 4
     add rdx, rax
+    movzx ecx, word ptr [rdx + 6]           # alignment: 1 or 16
+    dec ecx
+    mov rsi, qword ptr [rip + g_code_buf]
+32: test r15d, ecx
+    jz 33f
+    mov byte ptr [rsi + r15], 0xCC
+    inc r15
+    jmp 32b
+33: mov dword ptr [rbx + r12 * 4], r15d
     mov esi, dword ptr [rdx]
     add rsi, r14
-    mov ecx, dword ptr [rdx + 4]            # multiple of 16
+    movzx ecx, word ptr [rdx + 4]           # size; the packed section is padded to 16
     mov rdx, qword ptr [rip + g_code_buf]
     add rsi, rdx
     lea rdi, [rdx + r15]
@@ -169,7 +178,7 @@ cg_lx_emit:
     add rsi, 16
     add rdi, 16
     sub ecx, 16
-    jnz 13b
+    jg 13b
 14: inc r12d
     jmp 12b
 15: mov qword ptr [rip + g_code_len], r15
@@ -197,6 +206,7 @@ cg_lx_emit:
     add edi, r13d                           # site
     test eax, eax
     js 18f
+    call cg_lx_target
     mov eax, dword ptr [rbx + rax * 4]
     lea esi, [rdi + 4]
     sub eax, esi
@@ -275,6 +285,19 @@ cg_lx_section:
     jnz 2f
 1:  xor eax, eax
 2:  ret
+
+# rax = section a relocation names -> the one to use. LUMA_MALLOC_GUARD is for finding
+# errors, so release builds have one small routine in place of that mode.
+cg_lx_target:
+    cmp qword ptr [rip + g_release], 0
+    je 1f
+    push rcx
+    lea ecx, [rax - LX_GUARD_ON]
+    cmp ecx, LX_GUARD_FREE - LX_GUARD_ON
+    pop rcx
+    ja 1f
+    mov eax, LX_GUARD_OFF
+1:  ret
 
 # r12 = section -> rdx = its relocations, ecx = their number
 cg_lx_rels:

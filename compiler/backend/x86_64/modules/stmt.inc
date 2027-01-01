@@ -179,7 +179,7 @@ cg_emit_stmt:
     jmp .Lcs_as_done
 .Lcs_as_chk_reg:
     cmp eax, 0
-    jl .Lcs_as_generic                      # spilled dst -> generic path
+    jl .Lcs_as_spilled
     mov r13d, eax                           # dst hardware reg_id
 
     mov r14, qword ptr [r12 + NODE_OFF_A]   # rhs node idx
@@ -727,6 +727,45 @@ cg_emit_stmt:
     call cg_emit_expr
     jmp .Lcs_as_done
 
+.Lcs_as_spilled:
+    # `x = x + constant` in the frame: one instruction
+    mov r13d, eax                           # frame offset
+    cmp eax, -0x1000000; je .Lcs_as_generic
+    mov rcx, qword ptr [rip + cg_cur_vmeta]
+    cmp dword ptr [rcx + rbx * 4], TY_I64; jne .Lcs_as_generic
+    cmp rbx, qword ptr [rip + cg_par_acc_id]; je .Lcs_as_generic
+    mov r14, qword ptr [r12 + NODE_OFF_A]
+    cmp r14, -1; je .Lcs_as_generic
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lcs_as_generic
+    cmp dword ptr [rax + NODE_OFF_AUX], TY_I64; jne .Lcs_as_generic
+    xor esi, esi                            # /0 = add
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS; je 1f
+    mov esi, 5                              # /5 = sub
+    cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_MINUS; jne .Lcs_as_generic
+1:  mov rcx, qword ptr [rax + NODE_OFF_A]
+    cmp rcx, -1; je .Lcs_as_generic
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lcs_as_generic
+    cmp dword ptr [rcx + NODE_OFF_SYM], ebx; jne .Lcs_as_generic
+    mov rcx, qword ptr [rax + NODE_OFF_B]
+    cmp rcx, -1; je .Lcs_as_generic
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lcs_as_generic
+    mov r15, qword ptr [rcx + NODE_OFF_A]
+    movsxd rax, r15d
+    cmp rax, r15; jne .Lcs_as_generic
+    mov edx, r13d
+    mov edi, 0x83
+    movsx rax, r15b
+    cmp rax, r15; je 2f
+    mov edi, 0x81
+    call emit_frame_op
+    mov edi, r15d; call emit_u32
+    jmp .Lcs_as_inplace_chk
+2:  call emit_frame_op
+    mov edi, r15d; call emit_u8
+    jmp .Lcs_as_inplace_chk
 .Lcs_as_generic:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr
@@ -1488,7 +1527,8 @@ cg_case_var:
     call cg_loop_enter
     mov rbx, rax
     call cg_bchk_clear
-    call cg_align_loop
+    mov rdi, r12
+    call cg_align_body
     mov r13, qword ptr [rip + g_code_len]
     cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
@@ -1543,7 +1583,8 @@ cg_case_var:
     test eax, eax
     pop rax
     jnz .Lcs_while_sink
-1:  call cg_align_loop
+1:  mov rdi, r12
+    call cg_align_body
     mov r13, qword ptr [rip + g_code_len]   # body start
     cmp dword ptr [rbp - 40], 0; je 13f
     mov edi, 1; call cg_emit_str_scope_op
@@ -1579,7 +1620,8 @@ cg_case_var:
     mov edi, 0xE9; call emit_u8
     push qword ptr [rip + g_code_len]       # entry jump to the rest of the body
     xor edi, edi; call emit_u32
-    call cg_align_loop
+    mov rdi, r12
+    call cg_align_body
     mov r13, qword ptr [rip + g_code_len]
     push qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -1639,7 +1681,8 @@ cg_case_var:
     mov rdi, r12
     call cg_loop_enter
     mov rbx, rax
-    call cg_align_loop
+    mov rdi, r12
+    call cg_align_body
     mov r13, qword ptr [rip + g_code_len]
     cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
@@ -1822,7 +1865,8 @@ cg_case_var:
     call cg_guard_str_bytes
     mov r14, rax
 .Lfr_body:
-    call cg_align_loop
+    mov rdi, r12
+    call cg_align_body
     mov r13, qword ptr [rip + g_code_len]   # body start
     cmp dword ptr [rbp - 40], 0; je 11f
     mov edi, 1; call cg_emit_str_scope_op
@@ -2977,6 +3021,8 @@ cg_case_var:
     test eax, eax
     jnz .Lcs_ret
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov rax, rdi; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov qword ptr [rip + cg_unused_call], rax
     call cg_emit_expr
 
 .Lcs_ret:

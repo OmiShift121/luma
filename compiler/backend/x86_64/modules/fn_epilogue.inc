@@ -1906,7 +1906,8 @@ cg_emit_stmts:
     mov rdi, r14
     call cg_loop_enter
     push rax                                # save cg_loop_enter token
-    call cg_align_loop
+    mov rdi, r14
+    call cg_align_body
     mov r12, qword ptr [rip + g_code_len]   # do-while loop top
     push qword ptr [rip + cg_bchk_n]
     push qword ptr [rip + cg_fact_n]
@@ -2688,15 +2689,41 @@ emit_cmp_rax_imm:
     push rax
     mov rdi, r14; call cg_node_has_call
     test eax, eax; jnz 2f
+    push qword ptr [rip + g_code_len]
     mov rdi, r14; call cg_emit_expr
     pop rsi
+    cmp qword ptr [rip + cg_rax_kind], 3; jne 3f
+    mov rdi, rsi
+    call cg_rax_undo
+    test eax, eax; jz 3f
+    pop rax
+    lea rsi, [rip + .Lreg_hw]
+    movzx esi, byte ptr [rsi + rax]
+    jmp 4f                                  # cmp r_lhs, [rbp + slot]
+3:  pop rsi
     mov edi, 0x39; xor edx, edx; call emit_rex_op_rm # cmp r_lhs, rax
     jmp .Lbif_jcc_op
 2:  pop rax
 1:  mov rdi, r13; call cg_emit_expr
+    push qword ptr [rip + g_code_len]
     mov edi, 0x50; call emit_u8             # push rax
+    push qword ptr [rip + g_code_len]
     mov rdi, r14; call cg_emit_expr
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax
+    pop rsi
+    pop rdi
+    call cg_rax_undo
+    test eax, eax; jz 1f
+    xor esi, esi
+    cmp edx, 3; je 4f
+    mov edi, 1
+    call cg_rax_put
+    mov edi, 0xC83948; call emit_u24        # cmp rax, rcx
+    jmp .Lbif_jcc_op
+4:  mov edx, ecx                            # cmp esi, [rbp + slot]
+    mov edi, 0x3B
+    call emit_frame_op
+    jmp .Lbif_jcc_op
+1:  mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax
     mov edi, 0x58; call emit_u8             # pop rax
     mov edi, 0x48; call emit_u8; mov edi, 0x39; call emit_u8; mov edi, 0xC8; call emit_u8 # cmp rax, rcx
 

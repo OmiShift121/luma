@@ -114,6 +114,16 @@ if python3 "$ROOT/tests/regressions/guard_pages.py" "$LUMA"; then
 else
     fail "A library routine reads or writes past a buffer"
 fi
+if python3 "$ROOT/tests/regressions/same_bytes.py" "$LUMA"; then
+    ok "Every build gives the same bytes twice"
+else
+    fail "Every build gives the same bytes twice"
+fi
+if python3 "$ROOT/tests/regressions/libc_digests.py" "$LUMA"; then
+    ok "C library digests on each level of x86-64 processor"
+else
+    fail "C library digests on each level of x86-64 processor"
+fi
 if python3 "$ROOT/tests/regressions/cpu_features.py" "$LUMA"; then
     ok "Crypto on ARM64 processors without crypto instructions"
 else

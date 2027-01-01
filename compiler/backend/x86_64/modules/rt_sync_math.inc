@@ -849,6 +849,7 @@
 
 # --- Zero-Libc Pure-SSE2 Math Helper ("math": floor/ceil/round/trunc/fmod/sin/cos/tan/exp/ln/log2/log10/pow/atan/atan2/asin/acos) ---
 # HELPER_MATH_OP(edi=op, rsi=a_bits, rdx=b_bits) -> rax=res_bits (full IEEE-754 double precision)
+    .p2align 3                              # the constants inside must land the same way on every host
 .Lrt_math_op_start:
     movq xmm0, rsi
     movq xmm1, rdx

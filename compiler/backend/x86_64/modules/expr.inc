@@ -438,11 +438,14 @@ cg_emit_expr:
     mov rsi, qword ptr [r12 + NODE_OFF_B]
     call add_rodata_cstr
     mov rbx, rax
-    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x05; call emit_u8
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_RODATA; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    xor edi, edi
+    mov esi, ebx
+    call emit_lea_rodata
+    mov rdi, r13
+    mov esi, 4
+    mov edx, ebx
+    call cg_rax_note
     jmp .Lce_ret
 
 .Lce_ident:
@@ -2041,15 +2044,31 @@ cg_emit_expr:
     mov rdi, r14; call cg_expr_rdi_safe
     test eax, eax; jz .Lb_gen_do_push
     mov qword ptr [rip + cg_rdi_busy], 1
+    push qword ptr [rip + g_code_len]
     mov edi, 0xC78948; call emit_u24        # mov rdi, rax
+    push qword ptr [rip + g_code_len]
     mov rdi, r14; call cg_emit_expr
     mov qword ptr [rip + cg_rdi_busy], 0
+    pop rsi
+    pop rdi
+    call cg_rax_undo
+    test eax, eax; jnz .Lb_gen_single
     mov edi, 0xC18948; call emit_u24        # mov rcx, rax
     mov edi, 0xF88948; call emit_u24        # mov rax, rdi
     jmp .Lb_gen_ready
+.Lb_gen_single:
+    mov edi, 1                              # the operand is one instruction: load it into rcx
+    call cg_rax_put
+    jmp .Lb_gen_ready
 .Lb_gen_do_push:
+    push qword ptr [rip + g_code_len]
     mov edi, 0x50; call emit_u8
+    push qword ptr [rip + g_code_len]
     mov rdi, r14; call cg_emit_expr
+    pop rsi
+    pop rdi
+    call cg_rax_undo
+    test eax, eax; jnz .Lb_gen_single
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
     mov edi, 0x58; call emit_u8
 .Lb_gen_ready:
@@ -2156,11 +2175,17 @@ cg_emit_expr:
 
 .Lb_str_op:
     mov rdi, r13; call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push rax (s1)
+    mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_STR; jne 1f
+    mov edi, 7; call cg_rax_take            # a literal leaves rdi alone
     mov rdi, r14; call cg_emit_expr
-    # mov rsi, rax (48 89 C6); pop rdi (5F)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC6; call emit_u8
-    mov edi, 0x5F; call emit_u8
+    mov edi, 6; call cg_rax_take
+    jmp 2f
+1:  mov edi, 0x50; call emit_u8             # push rax (s1)
+    mov rdi, r14; call cg_emit_expr
+    mov edi, 6; call cg_rax_take            # s2
+    mov edi, 0x5F; call emit_u8             # pop rdi
+2:
     cmp ebx, TOK_PLUS
     je .Lb_str_concat
     mov edi, HELPER_STR_EQ; mov esi, HBIT_STR_EQ; call emit_call_helper
@@ -3216,6 +3241,33 @@ X64_VEC_PUSH 1, byte, sil
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]  # N = arg count
     test r14d, r14d
     jz .Lcc_ext_do_call_0
+    # Up to six arguments in general registers go there directly, as in Luma calls. That way
+    # pushes earlier arguments, so a call inside a later one would see a misaligned stack.
+    cmp r14d, 6
+    ja 4f
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r15d, r15d                          # an argument before this one needs code
+1:  cmp r13, -1
+    je .Lcc_args_stack
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rax + NODE_OFF_TYPE]
+    cmp ecx, TY_F64; je 4f
+    cmp ecx, TY_F32; je 4f
+    test r15d, r15d
+    jz 2f
+    mov rdi, r13
+    call cg_node_has_call
+    test eax, eax
+    jnz 4f
+2:  mov rdi, r13
+    call cg_arg_simple
+    test eax, eax
+    jnz 3f
+    mov r15d, 1
+3:  mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    jmp 1b
+4:
 
     # Pass 1: count int_regs (<=6), flt_regs (<=8), and stack overflow args (stk_cnt)
     xor r8d, r8d                            # int_cnt
@@ -3425,6 +3477,12 @@ X64_VEC_PUSH 1, byte, sil
 .Lcc_ext_do_call:
     test r8d, r8d
     jnz 1f
+    push r8
+    mov edi, ebx
+    call cg_lx_section
+    pop r8
+    test eax, eax
+    jnz 2f                                  # only C functions can be variadic
     mov edi, 0x31; call emit_u8; mov edi, 0xC0; call emit_u8
     jmp 2f
 1:  push r8
@@ -3446,6 +3504,7 @@ X64_VEC_PUSH 1, byte, sil
     mov eax, dword ptr [rax + FN_OFF_RET_TYPE]
     cmp eax, TY_F64;  je .Lce_ret_f64
     cmp eax, TY_F32;  je .Lce_ret_f32
+    cmp r12, qword ptr [rip + cg_unused_call]; je .Lce_ret
     cmp eax, TY_I8;   je .Lce_ret_i8
     cmp eax, TY_I16;  je .Lce_ret_i16
     cmp eax, TY_I32;  je .Lce_ret_i32
@@ -3802,19 +3861,39 @@ X64_VEC_PUSH 1, byte, sil
     mov r13, qword ptr [r12 + NODE_OFF_A]
     xor r14d, r14d
     xor r15d, r15d                          # number of arguments up to the last complex one
+    push 0                                  # bit n: argument n is complex
+    push 0                                  # one of them contains a call
 1:  cmp r13, -1
     je 2f
-    inc r14d
     mov rdi, r13
     call cg_arg_simple
     test eax, eax
     jnz 3f
-    mov r15d, r14d
-3:  shl r13, NODE_SHIFT
+    mov ecx, r14d
+    mov eax, 1
+    shl eax, cl
+    or qword ptr [rsp + 8], rax
+    lea r15d, [r14 + 1]
+    mov rdi, r13
+    call cg_node_has_call
+    or qword ptr [rsp], rax
+3:  inc r14d
+    shl r13, NODE_SHIFT
     add r13, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
     jmp 1b
-2:  mov r13, qword ptr [r12 + NODE_OFF_A]
+2:  pop rax
+    test eax, eax
+    jnz 2f
+    # Without a call nothing changes a variable, so simple arguments can be loaded last.
+    mov ecx, r15d
+    mov eax, 1
+    shl eax, cl
+    dec eax
+    cmp rax, qword ptr [rsp]
+    jne .Lcc_args_sparse
+2:  add rsp, 8
+    mov r13, qword ptr [r12 + NODE_OFF_A]
     xor r14d, r14d
 4:  cmp r14d, r15d
     jae 5f
@@ -3842,8 +3921,12 @@ X64_VEC_PUSH 1, byte, sil
     dec r14d
     jmp 1b
 2:  mov r14d, r15d
+    xor r15d, r15d
+.Lcc_args_simple:
 1:  cmp r13, -1
-    je .Lcc_emit_call
+    je .Lcc_args_done
+    bt r15d, r14d
+    jc 4f
     lea rcx, [rip + .Labi_hw]
     movzx edi, byte ptr [rcx + r14]
     mov rax, r13
@@ -4075,6 +4158,48 @@ X64_VEC_PUSH 1, byte, sil
     mov esi, .Lsysv_call_frame_end - .Lsysv_call_frame
     jmp emit_bytes
 
+# [rsp] = mask of the complex arguments, r15d = number of arguments up to the last of them
+.Lcc_args_sparse:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r14d, r14d
+1:  mov rax, qword ptr [rsp]
+    bt eax, r14d
+    jnc 3f
+    mov rdi, r13
+    call cg_emit_expr
+    lea eax, [r14 + 1]
+    cmp eax, r15d
+    je 2f
+    call cg_rax_push
+    jmp 3f
+2:  lea rcx, [rip + .Labi_hw]
+    movzx edi, byte ptr [rcx + r14]
+    call cg_rax_take
+3:  inc r14d
+    shl r13, NODE_SHIFT
+    add r13, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
+    cmp r14d, r15d
+    jb 1b
+    lea r14d, [r15 - 2]
+4:  test r14d, r14d
+    js 6f
+    mov rax, qword ptr [rsp]
+    bt eax, r14d
+    jnc 5f
+    lea rcx, [rip + .Labi_hw]
+    movzx edi, byte ptr [rcx + r14]
+    call emit_pop_hw
+5:  dec r14d
+    jmp 4b
+6:  pop r15                                 # the complex ones are done
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r14d, r14d
+    jmp .Lcc_args_simple
+.Lcc_args_done:
+    mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
+    jnz .Lcc_ext_do_call_0
 .Lcc_emit_call:
     call .Lcc_obj_frame
     mov edi, 0xE8; call emit_u8
@@ -4213,7 +4338,33 @@ X64_VEC_PUSH 1, byte, sil
     mov rdi, r13; call cg_emit_expr
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
+    # An address that is one load can wait until the value is there, if nothing in the
+    # value changes it. rbx and r12 to r15 survive every expression.
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; je 2f
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; je 2f
+    mov rax, qword ptr [rip + cg_rax_end]
+    cmp rax, qword ptr [rip + g_code_len]; jne 2f
+    cmp qword ptr [rip + cg_rax_kind], 3; je 1f
+    cmp qword ptr [rip + cg_rax_kind], 0; jne 2f
+    mov rax, qword ptr [rip + cg_rax_val]
+    cmp eax, 3; je 1f
+    cmp eax, 12; jb 2f
+1:  mov rdi, r13; call cg_node_has_call
+    test eax, eax; jnz 2f
+    call cg_rax_reuse
+    push rdx
+    push rcx
+    mov rdi, r13; call cg_emit_expr
+    pop rcx
+    pop rdx
+    mov edi, 7
+    call cg_rax_put
+    mov r14d, 7
+    xor r15d, r15d
+    mov qword ptr [rip + cg_rax_end], -1
+    jmp .Lcc_store_width
+2:  mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT
     jne .Lcc_store_expr
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64
@@ -4231,8 +4382,40 @@ X64_VEC_PUSH 1, byte, sil
     shl r15d, 2                             # REX.R for r8..r15, only rbx is low
     jmp .Lcc_store_width
 .Lcc_store_expr:
+    push qword ptr [rip + g_code_len]
     mov edi, 0x50; call emit_u8             # push rax
+    push qword ptr [rip + g_code_len]
     mov rdi, r13; call cg_emit_expr
+    pop rsi
+    pop rdi
+    call cg_rax_undo
+    test eax, eax; jz 2f
+    cmp edx, 1; jne 1f
+    movsxd rax, ecx
+    cmp rax, rcx; je .Lcc_store_imm
+1:  mov edi, 1
+    call cg_rax_put
+    mov r14d, 8                             # ModRM = rcx to [rax]
+    xor r15d, r15d
+    jmp .Lcc_store_width
+.Lcc_store_imm:
+    # mov [rax], constant
+    mov r13, rcx
+    mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp ebx, BUILTIN_MEM_WRITE8; jne 1f
+    mov edi, 0x00C6; call emit_u16
+    mov edi, r13d; call emit_u8
+    jmp .Lce_ret
+1:  cmp ebx, BUILTIN_MEM_WRITE16; jne 1f
+    mov edi, 0x00C766; call emit_u24
+    mov edi, r13d; call emit_u16
+    jmp .Lce_ret
+1:  cmp ebx, BUILTIN_MEM_WRITE; jne 1f
+    mov edi, 0x48; call emit_u8
+1:  mov edi, 0x00C7; call emit_u16
+    mov edi, r13d; call emit_u32
+    jmp .Lce_ret
+2:
     mov edi, 0x5F; call emit_u8             # pop rdi
     mov r14d, 7                             # ModRM = rax to [rdi]
     xor r15d, r15d

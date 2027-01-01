@@ -132,11 +132,13 @@ cg_fact_n:           .quad 0
 cg_rax_start:        .quad 0
 cg_rax_end:          .quad 0        # -1 when nothing is known
 cg_rax_kind:         .quad 0        # 0 = copy of hardware register cg_rax_val, 1 = constant,
-                                    # 2 = register cg_rax_val plus cg_rax_disp
+                                    # 2 = register cg_rax_val plus cg_rax_disp, 3 = frame slot cg_rax_val,
+                                    # 4 = address of the constant at cg_rax_val
 cg_rax_val:          .quad 0
 cg_rax_disp:         .quad 0
-cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax`, or -1
-cg_rax_copy_hw:      .quad 0        # hw reg that already matches rax at cg_rax_copy_end
+cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax` or a store to the frame, or -1
+cg_rax_copy_hw:      .quad 0        # hw reg, or frame offset if negative, that matches rax at cg_rax_copy_end
+cg_unused_call:      .quad 0        # node of the call whose result the current statement ignores
 cg_rel_le_a:         .quad 0        # var_id a where a <= b holds, or -1
 cg_rel_le_b:         .quad 0        # var_id b
 cg_bindings_used:    .quad 0        # scratch tables start zeroed in BSS

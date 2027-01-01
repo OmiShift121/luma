@@ -417,6 +417,9 @@ cg_rax_reuse:
     mov rdx, qword ptr [rip + cg_rax_kind]
     mov rcx, qword ptr [rip + cg_rax_val]
     inc eax
+    cmp edx, 4
+    jne 9f
+    dec qword ptr [rip + g_patch_count]     # the reference goes with its instruction
 9:  ret
 
 # cg_rax_take(edi=dst hardware reg): mov dst, rax where rax is dead afterwards
@@ -427,19 +430,7 @@ cg_rax_take:
     test eax, eax
     jz 1f
     mov edi, ebx
-    mov rsi, rcx
-    test edx, edx
-    jnz 2f
-    cmp ecx, ebx
-    je 9f
-    call emit_mov_hw
-    jmp 9f
-2:  cmp edx, 2
-    je 3f
-    call emit_mov_hw_imm
-    jmp 9f
-3:  mov rdx, qword ptr [rip + cg_rax_disp]
-    call emit_lea_hw
+    call cg_rax_put
     jmp 9f
 1:  mov edi, ebx
     xor esi, esi
@@ -450,6 +441,62 @@ cg_rax_take:
     mov qword ptr [rip + cg_rax_copy_hw], rax
 9:  pop rbx
     ret
+
+# cg_rax_put(edi=dst hardware reg, rdx=kind, rcx=value): what cg_rax_reuse removed, in dst
+cg_rax_put:
+    mov rsi, rcx
+    cmp edx, 1
+    je emit_mov_hw_imm
+    ja 2f
+    cmp esi, edi
+    jne emit_mov_hw
+    ret
+2:  cmp edx, 3
+    je 3f
+    ja emit_lea_rodata
+    mov rdx, qword ptr [rip + cg_rax_disp]
+    jmp emit_lea_hw
+3:  mov esi, edi
+    mov rdx, rcx
+    mov edi, 0x8B
+    jmp emit_frame_op
+
+# emit_lea_rodata(edi=dst hardware reg, esi=offset in the constants): lea dst, [rip + constant]
+emit_lea_rodata:
+    push rsi
+    push rdi
+    shr edi, 3
+    lea edi, [rdi * 4 + 0x48]
+    call emit_u8
+    mov edi, 0x8D; call emit_u8
+    pop rdi
+    and edi, 7
+    lea edi, [rdi * 8 + 0x05]
+    call emit_u8
+    pop rdx
+    push qword ptr [rip + g_code_len]
+    push rdx
+    xor edi, edi; call emit_u32
+    pop rdx
+    pop rdi
+    mov esi, PATCH_RODATA
+    xor ecx, ecx
+    jmp patch_add
+
+# cg_rax_undo(rdi=start): an operand was saved by the code at start and a second one evaluated
+# after it. rsi = where that one began. If it is a single instruction, remove both and return
+# eax = 1 with its kind and value in rdx and rcx.
+cg_rax_undo:
+    xor eax, eax
+    cmp rsi, qword ptr [rip + cg_rax_start]
+    jne 9f
+    push rdi
+    call cg_rax_reuse
+    pop rdi
+    test eax, eax
+    jz 9f
+    mov qword ptr [rip + g_code_len], rdi
+9:  ret
 
 # cg_arg_simple(rdi=expr idx, r12=call): a single move into the ABI register
 # suffices for constants and scalar locals outside the destination registers.
@@ -505,7 +552,7 @@ emit_pop_hw:
 # cg_rax_push(): push rax where rax is dead afterwards
 cg_rax_push:
     cmp qword ptr [rip + cg_rax_kind], 2
-    je 3f
+    jae 3f
     call cg_rax_reuse
     test eax, eax
     jz 3f
@@ -620,12 +667,24 @@ cg_load_var_rax:
     movzx edi, byte ptr [rcx + rax]
     jmp cg_rax_from_hw
 .Lclv_stack:
-    push rax
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x8B; call emit_u8
-    mov edi, 0x85
-    pop rsi
-    jmp emit_frame_disp
+    movsxd rdx, eax
+    mov rcx, qword ptr [rip + g_code_len]
+    cmp rcx, qword ptr [rip + cg_rax_copy_end]
+    jne 1f
+    cmp rdx, qword ptr [rip + cg_rax_copy_hw]
+    jne 1f                                  # else rax was just stored there
+    mov qword ptr [rip + cg_rax_copy_end], -1
+    mov qword ptr [rip + cg_rax_end], -1
+    ret
+1:  push rcx
+    push rdx
+    mov edi, 0x8B
+    xor esi, esi
+    call emit_frame_op
+    pop rdx
+    pop rdi
+    mov esi, 3
+    jmp cg_rax_note
 
 # cg_store_var_rax(edi=var_id) -> stores RAX into variable; RAX is dead afterwards
 cg_store_var_rax:
@@ -638,7 +697,7 @@ cg_store_var_rax:
 .Lcsv_stack:
     push rax
     cmp qword ptr [rip + cg_rax_kind], 2
-    je 3f
+    jae 3f
     call cg_rax_reuse
     test eax, eax
     jz 3f
@@ -674,11 +733,16 @@ cg_store_var_rax:
 4:  xor edi, edi
     mov rsi, rcx
     call emit_mov_hw_imm
-3:    mov edi, 0x48; call emit_u8
-    mov edi, 0x89; call emit_u8
-    mov edi, 0x85
-    pop rsi
-    jmp emit_frame_disp
+3:  mov edx, dword ptr [rsp]
+    mov edi, 0x89
+    xor esi, esi
+    call emit_frame_op
+    pop rdx
+    movsxd rdx, edx
+    mov qword ptr [rip + cg_rax_copy_hw], rdx   # the slot matches rax now
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + cg_rax_copy_end], rax
+    ret
 
 # emit_frame_op(edi=opcode, esi=hardware register or /extension, edx=frame offset)
 # REX.W with a possible extended register in the ModRM reg field.

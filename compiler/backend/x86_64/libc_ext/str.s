@@ -4,10 +4,10 @@
 # string are aligned, or checked so that they never enter another page.
 
 # memcpy shares memmove's code, so overlapping memcpy calls are harmless.
-LCFN memcpy
+LCFN memcpy, 4
     jmp lc_memmove
 
-LCFN memmove
+LCFN memmove, 4
     mov rax, rdi
     cmp rdx, 16
     jb 10f
@@ -148,7 +148,7 @@ LCFN memmove
     mov byte ptr [rdi + rdx], r8b
     ret
 
-LCFN memcmp
+LCFN memcmp, 4
     cmp rdx, 16
     jb 5f
     lea r8, [rdx - 16]          # offset of the last full block
@@ -271,7 +271,7 @@ LCFN memcmp
     jmp 1b
 
 # lc_zero(rdi = bytes, rdx = count >= 64). Preserves rax.
-LCFN zero
+LCFN zero, 4
     mov r8, rax
     lea rcx, [rdi + rdx - 64]
     CPU_FLAGS
@@ -302,7 +302,7 @@ LCFN zero
     movdqu xmmword ptr [rcx + 48], xmm0
     ret
 
-LCFN strlen
+LCFN strlen, 4
     mov rax, rdi
     and rax, -16
     pxor xmm0, xmm0
@@ -384,7 +384,7 @@ LCFN strnlen
     cmovb rax, r9
 9:  ret
 
-LCFN strcmp
+LCFN strcmp, 4
     xor ecx, ecx
     pxor xmm3, xmm3
 1:  lea eax, [rdi + rcx]
@@ -503,7 +503,7 @@ LCFN strncasecmp
     .fill 16, 1, 0x9A           # -128 + 26
     .fill 16, 1, 0x20
 
-LCFN strchr
+LCFN strchr, 4
     movzx eax, sil
     imul eax, eax, 0x01010101
     movd xmm1, eax
@@ -606,7 +606,7 @@ LCFN strstr
 # memmem: an SSE2 filter compares the first and last needle bytes and checks
 # candidates directly. Checking work is limited; once the limit is spent the
 # search continues with Two-Way, so the worst case stays linear.
-LCFN memmem
+LCFN memmem, 4
     test rcx, rcx
     jnz 1f
     mov rax, rdi
@@ -689,7 +689,7 @@ LCFN memmem
 
 # lc_twoway(rdi = text, rsi = last possible match, rdx = needle, rcx = size >= 2)
 # Crochemore-Perrin: linear time, constant space.
-LCFN twoway
+LCFN twoway, 4
     push rbx; push rbp; push r12; push r13; push r14; push r15
     mov r12, rdi
     mov r13, rsi
@@ -798,7 +798,7 @@ LCFN twoway
     ret
 
 # CRYPTO_memcmp(a, b, size): 0 when equal, in time that depends only on size.
-LCFN CRYPTO_memcmp
+LCFN CRYPTO_memcmp, 4
     xor eax, eax
     xor ecx, ecx
 1:  cmp rcx, rdx

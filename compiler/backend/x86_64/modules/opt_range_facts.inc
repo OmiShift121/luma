@@ -1310,6 +1310,8 @@ cg_trap_range:
     # Divisor in [lo2, hi2] with lo2 >= 1: x / y is monotonic in x and in y
     cmp r14, 1
     jl .Ltr_none
+    cmp r15, r14
+    jl .Ltr_none                            # no value at all: code that never runs
     mov rax, r12; cqo; idiv r14; mov r10, rax
     mov rax, r12; cqo; idiv r15
     cmp rax, r10; cmovg rax, r10

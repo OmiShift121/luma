@@ -5912,6 +5912,17 @@ cg_emit_jmp_back:
     pop rbx
     ret
 
+# cg_align_body(rdi=loop node): cg_align_loop for a loop without calls. Where its branch
+# sits does not matter to one that calls something, and the padding would only add size.
+cg_align_body:
+    mov qword ptr [rip + cg_rax_copy_end], -1
+    sub rdi, qword ptr [rip + g_nodes]
+    shr rdi, NODE_SHIFT
+    call cg_node_has_call
+    test eax, eax
+    jz cg_align_loop
+    ret
+
 # cg_align_loop(): pad a loop's body start to 16 bytes with at most two long NOPs.
 # They run once per loop entry; the body then spans as few 64-byte fetch lines as possible.
 cg_align_loop:

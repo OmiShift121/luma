@@ -6,9 +6,9 @@
 # Every routine follows the System V AMD64 ABI. None relies on the caller's
 # stack alignment. fs:0 points at the thread block: +0 self, +8 errno (i32).
 
-.macro LCFN name
+.macro LCFN name, align=0
     .section .text.lc_\name,"ax",@progbits
-    .p2align 4
+    .p2align \align
     .globl lc_\name
 lc_\name:
 .endm

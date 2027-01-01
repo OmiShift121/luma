@@ -280,7 +280,7 @@ LCFN grow
 
 # lc_take(rdi = chunk size) -> rax = user pointer or 0, edx = M_ZERO if the
 # data is zero apart from its first 16 and last 8 usable bytes. Lock held.
-LCFN take
+LCFN take, 4
     cmp rdi, QUICK_MAX
     ja 2f
     mov ecx, edi
@@ -385,7 +385,7 @@ LCFN take
 
 # lc_alloc(rdi = bytes) -> rax = pointer or 0 with ENOMEM, edx as in lc_take.
 # A mapping of its own returns edx = M_MAP: every byte is zero.
-LCFN alloc
+LCFN alloc, 4
     cmp dword ptr [rip + lcb_guard], 1
     jne 8f
 1:  cmp rdi, MAP_MIN
@@ -446,10 +446,10 @@ LCFN alloc
     xor eax, eax
     ret
 
-LCFN malloc
+LCFN malloc, 4
     jmp lc_alloc
 
-LCFN calloc
+LCFN calloc, 4
     mov rax, rdi
     mul rsi
     jc 9f
@@ -500,7 +500,7 @@ LCFN calloc
     xor eax, eax
     ret
 
-LCFN free
+LCFN free, 4
     test rdi, rdi
     jz 9f
     test dil, 15
@@ -574,7 +574,7 @@ LCFN free
     jz lc_heap_bad              # nothing was ever allocated
     jmp lc_guard_free
 
-LCFN realloc
+LCFN realloc, 4
     test rdi, rdi
     jnz 1f
     mov rdi, rsi
@@ -807,6 +807,13 @@ LCFN guard_on
 2:  dec eax
     ret
 3:  .ascii "LUMA_MALLOC_GUARD"
+
+# Release builds link this in place of the four other routines of the guard mode.
+LCFN guard_off
+    mov eax, 1
+    mov dword ptr [rip + lcb_guard], eax
+    dec eax
+    ret
 
 LCFN guard_alloc
     push rbx

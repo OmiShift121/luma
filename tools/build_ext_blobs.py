@@ -11,6 +11,9 @@ Packed table, all little-endian u16, and at the very end the size of the code (u
   sections + 1 x { size, alignment, first reference }     sections are in order
   operations x { operation, section, offset }              0xFFFF: dispatcher slot, see below
   references x { site, section, addend }                   value = section + addend - site
+Bits in the alignment of the parts of a dispatcher that compares:
+  0x4000  always part of the program
+  0x8000  only if the section of its first reference is
 If the first operation is 0xFFFF, section 1 is a table of branches, one for each
 operation, which the linker rebuilds with only the operations in use.
 """
@@ -50,11 +53,12 @@ def code(line):
 
 
 def split(arch, source):
-    """Return assembly text with a section for each part, and {operation: [labels]}."""
+    """Return assembly text with a section for each part, {operation: [labels]} and {section: bits}."""
     lines = expand(source)
     targets, ops, table, slot = set(), {}, None, 0
     pending, dispatch = None, True
-    for line in lines:
+    chain, compare = {}, None               # first line of a compare and branch: last line
+    for number, line in enumerate(lines):
         s = code(line)
         for part in s.split(";"):
             part = part.strip()
@@ -74,19 +78,22 @@ def split(arch, source):
             continue
         m = re.match(r"cmp\s+(?:rdi|x0|x19),\s*#?(\d+)\s*(?:;\s*je\s+(\w+))?$", s)
         if m:
-            pending = int(m.group(1))
+            pending, compare = int(m.group(1)), number
             if m.group(2):
                 ops.setdefault(pending, []).append(m.group(2))
+                chain[number] = number
             continue
         m = re.match(r"b\.eq\s+(\.L\w+)$", s)
         if m and pending is not None and not table:
             ops.setdefault(pending, []).append(m.group(1))
+            chain[compare] = number
         pending = None
     if table:
         ops = {op: labels[:1] for op, labels in ops.items()}
     targets |= {label for labels in ops.values() for label in labels}
 
     out, held, previous, number, depth, in_table = [], [], "", 0, 0, False
+    bits, inside, after = {}, -1, False
     flags = '"ax",%progbits'
     for i, line in enumerate(lines):
         s = code(line)
@@ -106,6 +113,13 @@ def split(arch, source):
                 in_table = m.group(1).endswith("_btab")
                 out.append(f".section .text.p{number:04d},{flags}")
                 number += 1
+        if i in chain and not table or after and s:
+            out.append(f".section .text.p{number:04d},{flags}")
+            bits[number] = 0x8000 if i in chain else 0x4000
+            number += 1
+            inside, after = chain.get(i, -1), False
+        if i == inside:
+            after = True
         if s and re.match(r"\.(p2align|align|balign|globl|global)\b", s) and not depth:
             held.append(line)           # belongs to the label that follows
             continue
@@ -120,7 +134,7 @@ def split(arch, source):
             depth -= 1
         elif s and not depth and not re.match(r"\.(intel_syntax|equ|set|arch|arch_extension|cpu|purgem)\b", s):
             previous = s
-    return "\n".join(out + held) + "\n", ops
+    return "\n".join(out + held) + "\n", ops, bits
 
 
 def assemble(arch, text, folder):
@@ -140,7 +154,7 @@ def assemble(arch, text, folder):
 
 
 def pack(arch, source):
-    text, ops = split(arch, source)
+    text, ops, bits = split(arch, source)
     with tempfile.TemporaryDirectory() as tmp:
         data = assemble(arch, text, Path(tmp))
     shoff, = struct.unpack_from("<Q", data, 40)
@@ -193,7 +207,9 @@ def pack(arch, source):
         while len(body) % align:
             body.append(0)
         body += data[sh[p][4]:sh[p][4] + size]
-        sections.append((size, align, first)); first += len(rels[n])
+        mark = bits.get(int(name(shstr, sh[p][0])[7:]), 0)
+        assert mark != 0x8000 or len(rels[n]) == 1, "a compare and branch has one target"
+        sections.append((size, align | mark, first)); first += len(rels[n])
     sections.append((0, 1, first))
     oplist = [(0xFFFF, 0, 0)] if table else []
     for op, labels in sorted(ops.items()):
@@ -207,13 +223,13 @@ def pack(arch, source):
     t += b"".join(struct.pack("<HHh", *r) for r in flat)
     t += struct.pack("<I", len(body))
     # Report code that no operation reaches.
-    live, todo = {0, 1} if table else {0}, [where[x][0] for labels in ops.values() for x in labels]
+    live, todo = ({0, 1} if table else {0}) | {n for n, x in enumerate(sections) if x[1] >= 0x4000}, [where[x][0] for labels in ops.values() for x in labels]
     while todo:
         n = todo.pop()
         if n not in live:
             live.add(n)
             todo += [r[1] for r in rels[n]]
-    first_label = [LABEL.match(next(x for x in p.split("\n")[1:] if LABEL.match(x))).group(1)
+    first_label = [next((LABEL.match(x).group(1) for x in p.split("\n")[1:] if LABEL.match(x)), "")
                    for p in re.split(r"^\.section ", text, flags=re.M)[1:]]
     names = {name(shstr, sh[p][0]): n for p, n in index.items()}
     unused = [(first_label[int(k[7:])], sections[n][0]) for k, n in names.items() if n not in live]

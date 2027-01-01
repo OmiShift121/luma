@@ -9,6 +9,8 @@
 .equ EXT_MAX_SECTIONS, 400
 .equ EXT_SEC,     6                         # section table: after three counts
 .equ EXT_ENTRY,   6                         # bytes in one table entry
+.equ EXT_ALWAYS,  0x4000                    # bits in the alignment of a section
+.equ EXT_COMPARE, 0x8000
 
 SEC_BSS
 .p2align 3
@@ -110,6 +112,18 @@ ext_link:
 5:  add rdx, EXT_ENTRY
     jmp 3b
 
+6:  # The parts of a dispatcher between its comparisons
+    xor r15d, r15d
+    lea rdx, [r12 + EXT_SEC]
+60: cmp r15, qword ptr [rbp - 80]
+    jae 6f
+    test word ptr [rdx + 2], EXT_ALWAYS
+    jz 61f
+    mov dword ptr [rbx + r15 * 4], 2
+61: add rdx, EXT_ENTRY
+    inc r15
+    jmp 60b
+
 6:  # Add everything they refer to.
     xor r14d, r14d                          # changed
     xor r15d, r15d
@@ -133,6 +147,21 @@ ext_link:
 10: test r14d, r14d
     jnz 6b
 
+    # A comparison belongs to the program if the operation it finds does.
+    xor r15d, r15d
+    lea r14, [r12 + EXT_SEC]
+62: cmp r15, qword ptr [rbp - 80]
+    jae 64f
+    test word ptr [r14 + 2], EXT_COMPARE
+    jz 63f
+    call ext_refs
+    movzx eax, word ptr [rdx + 2]
+    mov eax, dword ptr [rbx + rax * 4]
+    mov dword ptr [rbx + r15 * 4], eax
+63: add r14, EXT_ENTRY
+    inc r15
+    jmp 62b
+64:
     # Slide the wanted sections together.
     mov r8, qword ptr [rbp - 72]            # from
     mov r9, qword ptr [rbp - 64]            # to
@@ -143,6 +172,7 @@ ext_link:
     jae 18f
     movzx ecx, word ptr [rdx]               # size
     movzx eax, word ptr [rdx + 2]           # alignment
+    and eax, 0xFFF
     neg rax
     sub r8, rax
     dec r8

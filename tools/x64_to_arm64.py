@@ -592,6 +592,10 @@ def assemble_x86_blobs(blob_chunks, consts, host_os, x86_asm_cmd=None):
     chunk_meta = []  # (cid, start_lbl, end_lbl, [(lname, local_anchor), ...])
     for cid, mode, clines, clabels in blob_chunks:
         asm_lines.append(f".{mode}")
+        # Alignment inside a chunk counts from its start. Other chunks stay next to each other,
+        # because some of them jump into the next one.
+        if any(re.match(r"\s*\.(p2align|balign|align)\b", x) for x in clines):
+            asm_lines.append(".p2align 4")
         slbl = f".Lxb_s_{cid}"
         elbl = f".Lxb_e_{cid}"
         asm_lines.append(f"{slbl}:")
