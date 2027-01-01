@@ -449,7 +449,7 @@ cg_emit_expr:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_var_type
     mov edi, eax
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz .Lce_ident_scalar
     mov edi, dword ptr [r12 + NODE_OFF_SYM]

@@ -83,6 +83,12 @@ sema_expr:
     mov rdi, r13
     call sema_expr
 .Lse_await_typed:
+    # For arrays, the upper 16 bits (including bit 29) hold the length.
+    cmp al, TY_ARRAY_BASE
+    jb .Lse_await_future
+    cmp al, TY_ARRAY_BASE + 16
+    jb 1f
+.Lse_await_future:
     test eax, TY_FUTURE_FLAG
     jz 1f
     and eax, ~TY_FUTURE_FLAG

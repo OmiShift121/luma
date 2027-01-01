@@ -1078,7 +1078,7 @@ cg_try_construct:
     call cg_try_construct
     test eax, eax; jnz .Lcs_ret_epil
     mov edi, r14d
-    call ty_agg_size
+    call ty_sret_size
     mov r13d, eax
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_expr                       # rax = src aggregate ptr
@@ -2270,19 +2270,23 @@ cg_case_var:
     call emit_u8                            # jnz loop start
     jmp .Lcs_ret
 .Lcs_arr_copy:
-    # xs = ys: copy the whole array
-    mov edi, dword ptr [rax + NODE_OFF_SYM]
-    call cg_get_var_loc
-    mov esi, eax
-    mov edi, 6
-    call cg_emit_lea_rbp                    # lea rsi, [rbp + src]
+    # A local or an array-valued call yields a pointer to its own slot.
+    mov rdi, rbx
+    call cg_emit_expr
+    mov edi, 0x48
+    call emit_u8
+    mov edi, 0x89
+    call emit_u8
+    mov edi, 0xC6
+    call emit_u8                            # mov rsi, rax
     mov edi, 7
     mov esi, r14d
     call cg_emit_lea_rbp                    # lea rdi, [rbp + dst]
     mov edi, 0xB9; call emit_u8             # mov ecx, byte count
     mov eax, r13d
     shr eax, 16
-    mov rcx, qword ptr [rip + cg_arr_elem]
+    mov ecx, r13d
+    and ecx, 15
     lea rdx, [rip + g_ty_size]
     movzx ecx, byte ptr [rdx + rcx]
     imul eax, ecx

@@ -707,7 +707,7 @@ sema_alloc_temp_var:
     mov dword ptr [r8 + r9 * 4], r12d
     mov byte ptr [r8 + r9 + VMETA_IMM_OFF], 0
     mov edi, r12d
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz 1f
     mov r11, qword ptr [rip + s_cur_fnsym]

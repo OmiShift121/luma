@@ -4536,7 +4536,12 @@ a64_detect_nrvo:
     movzx edx, al
     cmp edx, TY_SB; jb 1f
     cmp edx, TY_SLICE_BASE; jb .Ladn_no     # skip Vec/SB/Map
-1:  mov dword ptr [rsp + 0], -1             # cand_var
+1:  cmp edx, TY_ARRAY_BASE
+    jb .Ladn_candidate
+    cmp edx, TY_ARRAY_BASE + 16
+    jb .Ladn_no                             # array operations require a local slot
+.Ladn_candidate:
+    mov dword ptr [rsp + 0], -1             # cand_var
     mov dword ptr [rsp + 4], 0              # ret_cnt
     mov dword ptr [rsp + 8], -1             # check_asg_var
     mov dword ptr [rsp + 12], 0             # has_asg

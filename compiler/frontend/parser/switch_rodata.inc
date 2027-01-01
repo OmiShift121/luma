@@ -673,6 +673,8 @@ SEC_RODATA
 .Lerr_exp_rbrack:       .asciz "expected ']'"
 .Lerr_arr_elem:         .asciz "array and slice elements must be integers, bool or str"
 .Lerr_arr_elem_help:    .asciz "use an element type such as i64, u8, bool or str (nested arrays are not supported yet)"
+.Lerr_arr_generic:      .asciz "a fixed array requires a concrete element type"
+.Lerr_arr_generic_help: .asciz "use a type such as i64[2] or pass a generic slice parameter T[]"
 .Lerr_arr_len:          .asciz "expected an array length between 1 and 65535"
 .Lerr_arr_len_help:     .asciz "write a fixed size, e.g. i64[8] or [0; 8]"
 .Lerr_arr_empty:        .asciz "array literals need at least one element"

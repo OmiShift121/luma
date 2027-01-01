@@ -2416,7 +2416,7 @@ a64_guard_vec_sum_loop:
 .Las_ret_sret:
     mov r14d, dword ptr [rax + FN_OFF_RET_TYPE]
     mov edi, r14d
-    call ty_agg_size
+    call ty_sret_size
     mov r13d, eax
     # NRVO / Copy Elision for non-Vec/SB/Map returns:
     #   return Struct { ... } -> construct directly into sret_ptr (var 0)!
@@ -3029,11 +3029,8 @@ a64_emit_arr_init:
     and r14d, 15                            # elem_type
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_ARRAY_LIT;    je .Laai_arrlit
-    cmp eax, NODE_IDENT;        je .Laai_copy
-    jmp .Laai_ret
-
-.Laai_arrlit:
+    cmp eax, NODE_ARRAY_LIT
+    jne .Laai_copy
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_ARR_REPEAT
     jnz .Laai_rep
 .Laai_lit:
@@ -3171,10 +3168,10 @@ a64_emit_arr_init:
     jmp .Laai_ret
 
 .Laai_copy:
-    # Copy N * elem_size bytes from src array var to dst array var
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]
-    mov esi, 1                              # x1 = src
-    call a64_lea_var
+    # rdi still holds the RHS index. Locals and calls yield an address.
+    call a64_emit_expr
+    mov edi, 0xAA0003E1
+    call a64_emit32                         # mov x1, x0
     mov edi, ebx
     mov esi, 3                              # x3 = dst
     call a64_lea_var

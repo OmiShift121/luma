@@ -1,0 +1,78 @@
+// Every invocation has its own result slot, even across recursion and reassignment.
+function pair(n: i64): i64[2] {
+    return [n, n + 1];
+}
+
+function reverse(xs: readonly i64[]): i64[2] {
+    let result = [xs[0], xs[0]];
+    result[0] = xs[1];
+    return result;
+}
+
+function forwarded(depth: i64): i64[2] {
+    if (depth == 0) {
+        return pair(41);
+    } else {
+        return forwarded(depth - 1);
+    }
+}
+
+function bytes(n: u8): u8[3] {
+    switch (n) {
+        case 0: return [0; 3];
+        default: return [n, 7, 251];
+    }
+}
+
+function checked(n: i64): Result<i64, str> {
+    if (n < 0) { return err("negative"); }
+    return ok(n);
+}
+
+function attempt(n: i64): i64[2] {
+    try {
+        const value = checked(n)?;
+        return pair(value);
+    } catch (_) {
+        return [-1; 2];
+    }
+}
+
+function values(n: i32): i32[7] { return [n; 7]; }
+function words(): str[2] { return ["hello", "world"]; }
+function flags(): bool[2] { return [true, false]; }
+function floats(): f64[2] { return [1.5, 2.5]; }
+
+// The upper bits of the length must survive generic specialization.
+function large<T>(seed: T): u8[65535] { return [27; 65535]; }
+
+function main() {
+    let first = pair(1);
+    const saved = first;
+    const second = pair(10);
+    first[1] = 99;
+    first = reverse(first);
+    const nested = forwarded(12);
+    assert(first[0] == 99 && first[1] == 1);
+    assert(saved[1] == 2 && second[0] == 10);
+    assert(nested[1] == 42 && nested.len() == 2);
+
+    const success = attempt(12);
+    const failure = attempt(-10);
+    assert(success[1] == 13 && failure[1] == -1);
+
+    let odd: u8[3] = bytes(0);
+    assert(odd[2] == 0);
+    odd = bytes(19);
+    assert(odd[0] == 19 && odd[1] == 7 && odd[2] == 251);
+    const repeated = values(-111);
+    assert(repeated[6] == -111);
+    const names = words();
+    const bits = flags();
+    const numbers = floats();
+    assert(names[1] == "world" && bits[0] && !bits[1]);
+    assert(numbers[0] == 1.5 && numbers[1] == 2.5);
+    const big = large(7);
+    assert(big.len() == 65535 && big[0] == 27 && big[65534] == 27);
+    println("array returns ok");
+}

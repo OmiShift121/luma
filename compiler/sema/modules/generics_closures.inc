@@ -479,7 +479,7 @@ sema_call_gfn:
     mov byte ptr [r15 + FN_OFF_MOD], al
     # Set FLAG_FN_SRET if aggregate return
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
-    call ty_agg_size
+    call ty_sret_size
     test eax, eax
     jz 7f
     or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SRET | FLAG_FN_HAS_ARR
@@ -491,7 +491,20 @@ sema_call_gfn:
     mov r8d, dword ptr [rax + NODE_OFF_TYPE]
     movzx r9d, r8b
     cmp r9d, TY_SLICE_BASE; jb 81f
-    cmp r9d, TY_ARRAY_BASE; jae 81f
+    cmp r9d, TY_ARRAY_BASE
+    jb .Lscg_slice_param
+    cmp r9d, TY_ARRAY_BASE + 16
+    jae 81f
+    # Type inference may specialize a bare T to an array. It has no
+    # by-value parameter convention, just like an explicit fixed array.
+    push rax
+    push rdx
+    call sema_array_param_error
+    pop rdx
+    pop rax
+    mov r8d, TY_I64
+    jmp 81f
+.Lscg_slice_param:
     or dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_SLICE_PARAMS
 81: cmp edx, 8; jae 82f
     mov byte ptr [r15 + FN_OFF_PTYPES + rdx], r8b

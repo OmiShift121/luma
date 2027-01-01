@@ -3538,6 +3538,12 @@ else
     fail "Prefix and suffix comparisons"
 fi
 
+if python3 -B "$ROOT/tests/cli/array_returns.py" "$LUMA"; then
+    ok "Fixed arrays return by value on x86-64 and ARM64 with checked bounds"
+else
+    fail "Fixed-array returns"
+fi
+
 if python3 -B "$ROOT/tests/cli/large_frames.py" "$LUMA"; then
     ok "x86-64 and ARM64 frame layout handles more than 256 locals"
 else

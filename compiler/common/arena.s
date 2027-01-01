@@ -281,6 +281,25 @@ arena_release_after_codegen:
     call sys_release_mem
 1:  ret
 
+# ty_sret_size(edi=type) -> eax: caller-owned result slot size.
+# Both hosted backends align array slots to 8 bytes. Keep arrays distinct
+# from ordinary aggregates for element initialization and slice conversion.
+.global ty_sret_size
+ty_sret_size:
+    movzx ecx, dil
+    cmp ecx, TY_ARRAY_BASE
+    jb ty_agg_size
+    cmp ecx, TY_ARRAY_BASE + 16
+    jae ty_agg_size
+    and ecx, 15
+    lea rax, [rip + g_ty_size]
+    movzx eax, byte ptr [rax + rcx]
+    shr edi, 16
+    imul eax, edi
+    add eax, 7
+    and eax, -8
+    ret
+
 # ty_agg_size(edi=type or vmeta) -> eax: inline byte size (multiple of 8) for optionals,
 # Results, structs & data-carrying enums; 0 for scalars, unit enums, slices, arrays, and VMETA_BYREF params.
 .global ty_agg_size

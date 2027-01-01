@@ -92,6 +92,105 @@ sema_block:
     leave
     ret
 
+# sema_array_returns(rdi=stmt index) -> eax: definitely returns.
+# A return in a loop alone is insufficient because the loop may not run.
+sema_array_returns:
+    push rbx
+    mov rbx, rdi
+.Lsar_next:
+    xor eax, eax
+    cmp rbx, -1
+    je .Lsar_done
+    shl rbx, NODE_SHIFT
+    add rbx, qword ptr [rip + g_nodes]
+    mov ecx, dword ptr [rbx + NODE_OFF_KIND]
+    cmp ecx, NODE_RETURN
+    je .Lsar_yes
+    cmp ecx, NODE_SWITCH
+    je .Lsar_switch
+    cmp ecx, NODE_EXPR_STMT
+    je .Lsar_expr
+    cmp ecx, NODE_TRY
+    je .Lsar_try
+    cmp ecx, NODE_BLOCK
+    jne .Lsar_if
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    call sema_array_returns
+    jmp .Lsar_test
+.Lsar_if:
+    cmp ecx, NODE_IF
+    jne .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_B]
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_C]
+    call sema_array_returns
+.Lsar_test:
+    test eax, eax
+    jnz .Lsar_done
+.Lsar_advance:
+    movsxd rbx, dword ptr [rbx + NODE_OFF_NEXT]
+    jmp .Lsar_next
+.Lsar_expr:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    cmp rdi, -1
+    je .Lsar_advance
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdi + NODE_OFF_KIND], NODE_CALL
+    jne .Lsar_advance
+    cmp dword ptr [rdi + NODE_OFF_SYM], BUILTIN_PANIC
+    je .Lsar_yes
+    jmp .Lsar_advance
+.Lsar_try:
+    mov rdi, qword ptr [rbx + NODE_OFF_A]
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    mov rdi, qword ptr [rbx + NODE_OFF_B]
+    call sema_array_returns
+    jmp .Lsar_test
+.Lsar_switch:
+    mov rdi, qword ptr [rbx + NODE_OFF_C]
+    cmp rdi, -1
+    je .Lsar_no_default
+    call sema_array_returns
+    test eax, eax
+    jz .Lsar_advance
+    jmp .Lsar_cases
+.Lsar_no_default:
+    # sema_switch already requires exhaustive enum and Result arms.
+    mov eax, dword ptr [rbx + NODE_OFF_AUX]
+    cmp eax, TY_RES_BASE
+    jb .Lsar_advance
+    cmp eax, TY_STRUCT_BASE
+    jb .Lsar_cases
+    cmp eax, TY_ENUM_BASE
+    jb .Lsar_advance
+    cmp eax, TY_FN_BASE
+    jae .Lsar_advance
+.Lsar_cases:
+    mov rcx, qword ptr [rbx + NODE_OFF_B]
+.Lsar_case:
+    cmp rcx, -1
+    je .Lsar_yes
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    mov rdi, qword ptr [rcx + NODE_OFF_C]
+    push rcx
+    call sema_array_returns
+    pop rcx
+    test eax, eax
+    jz .Lsar_advance
+    movsxd rcx, dword ptr [rcx + NODE_OFF_NEXT]
+    jmp .Lsar_case
+.Lsar_yes:
+    mov eax, 1
+.Lsar_done:
+    pop rbx
+    ret
+
 # sema_stmt(rdi=stmt_node_idx) -> rax = definitely freed owners, as above
 sema_stmt:
     push rbp
@@ -410,6 +509,58 @@ sema_stmt:
 
 .Lss_return:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
+    mov r13d, dword ptr [rip + s_cur_ret_type]
+    movzx ecx, r13b
+    cmp ecx, TY_ARRAY_BASE
+    jb .Lss_ret_normal
+    cmp ecx, TY_ARRAY_BASE + 16
+    jae .Lss_ret_normal
+    cmp rdi, -1
+    je .Lss_ret_ty_err
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_ARRAY_LIT
+    je .Lss_ret_array_lit
+    call sema_expr
+    cmp eax, r13d
+    jne .Lss_ret_ty_err
+    jmp .Lss_ret
+
+.Lss_ret_array_lit:
+    # Lower a literal to a typed, anonymous local followed by return.
+    # This uses the same element checks and initialization as a binding.
+    mov esi, r13d
+    call sema_array_lit
+    cmp eax, r13d
+    jne .Lss_ret_ty_err
+    mov edi, r13d
+    call sema_alloc_temp_var
+    mov r14d, eax
+
+    mov edi, NODE_IDENT
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_SYM], r14d
+    mov dword ptr [rdx + NODE_OFF_TYPE], r13d
+    mov rbx, rax
+    mov edi, NODE_RETURN
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], rbx
+    mov rbx, rax
+    mov edi, NODE_LET
+    mov esi, dword ptr [r12 + NODE_OFF_TOK]
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_NEXT], ebx
+    mov dword ptr [rdx + NODE_OFF_SYM], r14d
+    mov dword ptr [rdx + NODE_OFF_TYPE], r13d
+    mov rcx, qword ptr [r12 + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov dword ptr [r12 + NODE_OFF_KIND], NODE_BLOCK
+    mov qword ptr [r12 + NODE_OFF_A], rax
+    jmp .Lss_ret
+.Lss_ret_normal:
     cmp rdi, -1
     je .Lss_ret_void
     call sema_hint_push

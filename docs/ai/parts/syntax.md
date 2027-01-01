@@ -80,12 +80,17 @@ buf[1] += 1;
 println(xs.len());                // 3
 for (const v of xs) { println(v); }
 
+function pair(n: i64): i64[2] { return [n, n + 1]; }
+let result = pair(41);
+println(result[1]);               // 42
+
 function sum(xs: readonly i64[]): i64 { ... } // read-only slice parameter
 function sort(xs: i64[]) { ... }              // mutable slice parameter; caller passes a `let` array
 ```
 - A constant out-of-range index is a compile error (`E0403`). Dynamic accesses retain a runtime check unless the compiler proves the index is in range. On x86-64, fixed `i64` arrays can use an index register directly for reads, writes and counter updates.
-- Assigning one array variable to another copies the elements.
-- **Not supported:** returning fixed arrays, slice variables (`const s = xs[1..3]`), nested fixed arrays. For growable dynamic lists that can be returned from functions, use `Vec<T>` (`let v = Vec<i64>.new();`).
+- The full compiler supports fixed-array returns on hosted x86-64 and ARM64 targets. In a named synchronous Luma function, declare a concrete type such as `i64[2]` and return a matching local array, array literal or function result on every path. Assignment and return copy the elements into independent storage. Bind a call result before indexing it or passing it as a slice.
+- Array returns are unavailable for `main`, `@test` functions, C ABI functions, closures and indirect calls. Array parameters still use slices, and a function cannot return a borrowed slice.
+- **Not supported:** slice variables (`const s = xs[1..3]`), nested fixed arrays. For growable dynamic lists that can be returned from functions, use `Vec<T>` (`let v = Vec<i64>.new();`).
 
 ## Structs and Enums
 ```ts
