@@ -1270,6 +1270,7 @@ cg_emit_recv_len:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 1f
     mov rax, qword ptr [rax + NODE_OFF_A]
     dec rax
+    cmp rax, 63; jb .Lrl_short_emit
     cmp rax, 4095; jbe 2f
 1:  lea rdi, [rip + .Lrl_read]; mov esi, .Lrl_call - .Lrl_read; call emit_bytes
     mov edi, HELPER_NET_RECV; mov esi, HBIT_NET_RECV; call emit_call_helper
@@ -1278,6 +1279,13 @@ cg_emit_recv_len:
     lea rdi, [rip + .Lrl_skip]; mov esi, .Lrl_small - .Lrl_skip; call emit_bytes
 2:  lea rdi, [rip + .Lrl_small]; mov esi, .Lrl_end - .Lrl_small; call emit_bytes
     mov edi, .Lrl_end - .Lrl_sys; call cg_patch_tcp_read
+    pop r12
+    ret
+
+# A literal limit below 64 can never need the full-block loop.
+.Lrl_short_emit:
+    lea rdi, [rip + .Lrl_short_small]; mov esi, .Lrl_short_end - .Lrl_short_small; call emit_bytes
+    mov edi, .Lrl_short_end - .Lrl_short_sys; call cg_patch_tcp_read
     pop r12
     ret
 
@@ -1293,7 +1301,8 @@ cg_emit_recv_len:
     .byte 0xE8; .long 0
 .Lrl_skip:
     jmp .Lrl_end
-.Lrl_small:
+.macro X64_RECV_LEN prefix, full_blocks
+.L\prefix\()_small:
     # Round the reservation up so even the last SSE load is in bounds.
     # Both the read syscall and the optional probe helper preserve rdx.
     mov edx, esi
@@ -1301,7 +1310,7 @@ cg_emit_recv_len:
     and esi, -16
     sub rsp, rsi
     mov rsi, rsp
-.Lrl_sys:
+.L\prefix\()_sys:
     xor rax, rax
     syscall
     add edx, 15
@@ -1311,6 +1320,29 @@ cg_emit_recv_len:
     # Clamp the first NUL offset to the byte count on short reads.
     xor edi, edi
     pxor xmm0, xmm0
+    .if \full_blocks
+    # A zero anywhere in a full 64-byte block makes a lane minimum zero.
+    # Only rescan that block or the final fragment for the first NUL.
+    cmp eax, 64
+    jb 1f
+    lea esi, [rax - 64]
+5:  movdqu xmm1, xmmword ptr [rsp + rdi]
+    movdqu xmm2, xmmword ptr [rsp + rdi + 16]
+    pminub xmm1, xmm2
+    movdqu xmm2, xmmword ptr [rsp + rdi + 32]
+    movdqu xmm3, xmmword ptr [rsp + rdi + 48]
+    pminub xmm2, xmm3
+    pminub xmm1, xmm2
+    pcmpeqb xmm1, xmm0
+    pmovmskb ecx, xmm1
+    test ecx, ecx
+    jnz 1f
+    add edi, 64
+    cmp edi, esi
+    jbe 5b
+    cmp edi, eax
+    jae 4f
+    .endif
 1:  movdqu xmm1, xmmword ptr [rsp + rdi]
     pcmpeqb xmm1, xmm0
     pmovmskb ecx, xmm1
@@ -1327,7 +1359,10 @@ cg_emit_recv_len:
     jmp 4f
 3:  xor eax, eax
 4:  add rsp, rdx
-.Lrl_end:
+.L\prefix\()_end:
+.endm
+X64_RECV_LEN rl, 1
+X64_RECV_LEN rl_short, 0
 
 # cg_try_divmod_pair(r12, r14 = adjacent declarations) -> eax = 1 if fused.
 # div and idiv leave both results in registers. Only pair local integer
