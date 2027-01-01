@@ -20,6 +20,7 @@ PROGRAM = """function main() {
 }
 """
 EXPECTED = b"2147483647\n-65537\n10000000000\n1099511627776\ntrue\ntrue\ntrue\n"
+TESTS = Path(__file__).resolve().parents[1]
 
 
 def check(dist, work):
@@ -47,6 +48,14 @@ def check(dist, work):
             else:
                 offset, = struct.unpack_from("<I", data, 60)
                 assert data[:2] == b"MZ" and data[offset:offset + 6] == b"PE\0\0\x64\xaa", (arch, target, data[:2], data[offset:offset + 6])
+        if shutil.which("qemu-aarch64"):
+            for case in ("selfhost/arm64_loops", "run/contextual_names", "run/expression_calls"):
+                src = TESTS / (case + ".lm")
+                binary = work / f"{arch}-{src.stem}"
+                subprocess.run([*prefix, compiler, "build", "--target", "linux-arm64", src, "-o", binary],
+                               check=True, timeout=15, stdout=subprocess.DEVNULL)
+                output = subprocess.check_output(["qemu-aarch64", binary], timeout=10)
+                assert output == src.with_suffix(".out").read_bytes(), (arch, case, output)
         print(f"PASS linux-{arch} bootstrap built all three ARM64 targets")
 
 

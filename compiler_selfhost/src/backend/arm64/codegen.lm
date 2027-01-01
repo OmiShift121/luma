@@ -31,8 +31,6 @@ import {
     a64SlotReg, a64LoadStack, a64StoreStack, a64PickHybridSlots,
     a64EmitHybridPrologue, a64EmitHybridEpilogue, a64EmitExtHelpers, a64EmitExtOp
 } from "./runtime.lm";
-import { a64TryOptComputeFn } from "./opt.lm";
-import { a64TryOptMemFn } from "./opt_mem.lm";
 import { emitProdExtA64 } from "./prod_ext_blob.lm";
 
 // --- ARM64 (AArch64) Helpers (Linux, macOS, Windows ARM64) ---
@@ -967,14 +965,9 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             ir[ST_VSP()] = 0;
             nHoist = 0;
             nCold = 0;
-            // Fast linear-recursion elimination & high-speed ARM64 kernel optimizer!
+            // Skipping a function body requires matching its control flow and operands.
             if (a64IsFastFib(ir, i, n, a)) {
                 a64EmitFastFib(ir, mem);
-                while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i = i + 1; }
-                prevOp = OP_ENDFUNC();
-                continue;
-            }
-            if (a64TryOptComputeFn(ir, mem, i, n) || a64TryOptMemFn(ir, mem, i, n)) {
                 while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i = i + 1; }
                 prevOp = OP_ENDFUNC();
                 continue;
