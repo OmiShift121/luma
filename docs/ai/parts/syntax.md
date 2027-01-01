@@ -53,6 +53,7 @@ unsafe let ptr = 0xB8000;    // mutable, only usable inside unsafe { }
 ## Operators (precedence low → high, same as Rust)
 | Level | Operators |
 | :--- | :--- |
+| pipeline | `\|>` (left-associative, so `x ?? y \|> f` calls `f(x ?? y)`) |
 | coalescing | `??` (short-circuit nullish coalescing; unwraps `T?` to `T` or chains `T? ?? T?`) |
 | logical | `\|\|`, then `&&` (short-circuit; narrows `T?` on the right-hand side) |
 | comparison | `== !=` (also `T? == null` / `T? != null`), then `< <= > >=` (unsigned compare for unsigned types) |

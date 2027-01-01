@@ -16,6 +16,11 @@ function double(x: i64): i64 {
     return x * 2;
 }
 
+function fallback(): i64 {
+    println("fallback");
+    return 5;
+}
+
 function inc(x: i64): i64 {
     return x + 1;
 }
@@ -108,6 +113,13 @@ function main(): i64 {
     println(5 |> inc |> double);
     println(10 |> add(5) |> double);
     println(7 |> (v) => v * 3 |> (v) => v + 1);
+    // Casts bind to the right operand. Pipes chain left to right, after ??.
+    const absent: i64? = null;
+    const present: i64? = 9;
+    const byte: u8 = 3;
+    println(absent ?? 2 + byte as i32 as i64 * 4 |> add(1) |> double);
+    println(present ?? fallback() + 1);
+    println(absent ?? fallback() + 1 |> double);
 
     // 7. Chainable collection combinators on Vec<T> & fixed arrays
     let xs: Vec<i64> = Vec<i64>.new();

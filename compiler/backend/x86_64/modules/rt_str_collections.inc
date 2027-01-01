@@ -168,20 +168,46 @@
 4:  lea rdi, [rbx + r14 + 1]
     .byte 0xE8; .long 0
 .Lsc_p_alloc:
-    mov rdx, rax
     mov rdi, rax
     mov rsi, r12
     mov rcx, rbx
-    rep movsb
+    call .Lsc_copy
+    lea rdi, [rax + rbx]
     mov rsi, r13
-    mov rcx, r14
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, rdx
+    lea rcx, [r14 + 1]               # include trailing NUL
+    call .Lsc_copy
     pop r14
     pop r13
     pop r12
     pop rbx
+    ret
+
+# Short byte copies use overlapping ends within [src, src + length).
+.Lsc_copy:
+    cmp rcx, 8
+    jb 2f
+    cmp rcx, 16
+    ja 3f
+    mov rdx, qword ptr [rsi]
+    mov r8, qword ptr [rsi + rcx - 8]
+    mov qword ptr [rdi], rdx
+    mov qword ptr [rdi + rcx - 8], r8
+    ret
+2:  cmp rcx, 4
+    jb 4f
+    mov edx, dword ptr [rsi]
+    mov r8d, dword ptr [rsi + rcx - 4]
+    mov dword ptr [rdi], edx
+    mov dword ptr [rdi + rcx - 4], r8d
+    ret
+3:  cmp rcx, 32
+    ja 4f
+    movdqu xmm0, xmmword ptr [rsi]
+    movdqu xmm1, xmmword ptr [rsi + rcx - 16]
+    movdqu xmmword ptr [rdi], xmm0
+    movdqu xmmword ptr [rdi + rcx - 16], xmm1
+    ret
+4:  rep movsb
     ret
 .Lrt_str_concat_end:
 
@@ -313,87 +339,57 @@
     ret
 .Lrt_str_indexof_end:
 
-# __rt_i64_to_str(rdi=val) -> rax=str
-.Lrt_i64_to_str_start:
-    push rbp
-    mov rbp, rsp
-    sub rsp, 32
-    push rbx
-    push r12
-    mov r12, rdi
-    mov edi, 24
-    .byte 0xE8; .long 0
-.Li2s_p_alloc:
-    mov rbx, rax
-    mov rdi, rax
-    mov rax, r12
-    test rax, rax
+# __rt_{i64,u64}_to_str(rdi=value) -> rax=str
+# Format backwards in the arena. One block fits 14 decimal digits,
+# a sign and a terminator. Two blocks fit any i64 or u64.
+.macro X64_INT_TO_STR signed, alloc_site
+    push rdi
+    mov rcx, rdi
+.if \signed
+    test rcx, rcx
     jns 1f
-    mov byte ptr [rdi], '-'
-    inc rdi
-    neg rax
-1:  lea rcx, [rbp - 1]
-    mov r9d, 10
-2:  xor edx, edx
-    div r9
-    add dl, '0'
-    mov byte ptr [rcx], dl
-    dec rcx
+    neg rcx                                 # unsigned magnitude also fits for MIN
+.endif
+1:  mov rax, 100000000000000
+    cmp rcx, rax
+    mov edi, 16
+    jb 2f
+    mov edi, 32
+2:  .byte 0xE8; .long 0
+\alloc_site:
+    pop r8
+    dec rdi                                 # arena cursor just beyond our allocation
+    mov byte ptr [rdi], 0
+    mov rax, rcx
+    mov r9, 0xCCCCCCCCCCCCCCCD
+3:  mov rcx, rax
+    mul r9
+    shr rdx, 3                              # quotient = high64(value * ceil(2^67 / 10)) >> 3
+    lea rax, [rdx + rdx*4]
+    add eax, eax
+    sub ecx, eax
+    add cl, '0'
+    dec rdi
+    mov byte ptr [rdi], cl
+    mov rax, rdx
     test rax, rax
-    jnz 2b
-    inc rcx
-3:  cmp rcx, rbp
-    jae 4f
-    mov al, byte ptr [rcx]
-    mov byte ptr [rdi], al
-    inc rcx
-    inc rdi
-    jmp 3b
-4:  mov byte ptr [rdi], 0
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
+    jnz 3b
+.if \signed
+    test r8, r8
+    jns 4f
+    dec rdi
+    mov byte ptr [rdi], '-'
+.endif
+4:  mov rax, rdi
     ret
+.endm
+
+.Lrt_i64_to_str_start:
+    X64_INT_TO_STR 1, .Li2s_p_alloc
 .Lrt_i64_to_str_end:
 
-# __rt_u64_to_str(rdi=val) -> rax=str
 .Lrt_u64_to_str_start:
-    push rbp
-    mov rbp, rsp
-    sub rsp, 32
-    push rbx
-    push r12
-    mov r12, rdi
-    mov edi, 24
-    .byte 0xE8; .long 0
-.Lu2s_p_alloc:
-    mov rbx, rax
-    mov rdi, rax
-    mov rax, r12
-    lea rcx, [rbp - 1]
-    mov r9d, 10
-2:  xor edx, edx
-    div r9
-    add dl, '0'
-    mov byte ptr [rcx], dl
-    dec rcx
-    test rax, rax
-    jnz 2b
-    inc rcx
-3:  cmp rcx, rbp
-    jae 4f
-    mov al, byte ptr [rcx]
-    mov byte ptr [rdi], al
-    inc rcx
-    inc rdi
-    jmp 3b
-4:  mov byte ptr [rdi], 0
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
+    X64_INT_TO_STR 0, .Lu2s_p_alloc
 .Lrt_u64_to_str_end:
 
 # __rt_f64_to_str(rdi=f64_bits) -> rax=str (exact same formatting as println(f64))

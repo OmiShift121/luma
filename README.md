@@ -90,6 +90,9 @@ generated programs, file I/O, memory use and HTTP throughput.
 The [self-hosting comparison](bench/compare/linux-2027-01-01/selfhost/)
 times Luma and TinyCC rebuilding themselves and compares generated
 programs on the same eleven workloads.
+The [x86-64 runtime comparison](bench/compare/linux-2027-01-01/assembly/runtime/)
+measures compiler latency, temporary and retained strings, TCP reads and
+HTTP throughput with repeated and changing headers.
 
 The [benchmark guide](bench/compare/) explains how to run matched C,
 Rust and Luma workloads and check their output. See the latest

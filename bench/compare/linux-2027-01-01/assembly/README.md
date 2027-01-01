@@ -1,6 +1,7 @@
 # Main compiler measurements on Linux x86-64
 
 The [next comparison](latency/) covers the parser, vector allocation, compiler size and seven benchmark categories.
+The [runtime comparison](runtime/) covers compiler latency, string allocation, TCP reads and HTTP throughput on top of `b30bd4b`.
 
 On 1 January 2027 we compared release 0.10.12, [main at `5e6d0e4`](https://github.com/luma-lang/luma/commit/5e6d0e4)
 and [the patch at `2c033ff`](https://github.com/luma-lang/luma/commit/2c033ff793d30b9b40afb8648249b87e6fa2db97).

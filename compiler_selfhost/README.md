@@ -103,9 +103,10 @@ before a call on the right-hand side can have side effects. Explicit wrapping
 operators retain their wrapping behavior. A failed assertion evaluates its
 optional message only on failure.
 
-The [runtime tests](../tests/cli/selfhost_runtime.py) check 233 debug and
+The [runtime tests](../tests/cli/selfhost_runtime.py) check 235 debug and
 release cases, including panics. With the full compiler available they
-compare stdout, stderr and exit status 101 on both Linux targets.
+compare stdout, stderr and exit status 101 on both Linux targets. They
+also check 132 mixed expressions against the [operator precedence rules](../docs/ai/parts/syntax.md#operators-precedence-low--high-same-as-rust).
 The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
 the first error code, message, file, line and column on 19 invalid programs
 in both `check` and release builds. They also test nested imports, borrowed

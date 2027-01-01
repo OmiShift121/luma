@@ -17,6 +17,7 @@ def compile_case(compiler, work, src, mode, expected=None, *, detailed=False):
                             capture_output=True, text=True, timeout=10)
     if expected is not None:
         assert result.returncode == 0, (src, result)
+        assert "error[" not in result.stdout + result.stderr, (src, result)
         if mode == "build":
             assert subprocess.check_output([exe], cwd=work, timeout=5) == expected, src
         return None
@@ -49,6 +50,17 @@ def compare_fixtures(compiler, full, work):
                 assert actual == reference, (src, mode, reference, actual)
     print(f"Check and release rejected {len(fixtures)} negative fixtures" +
           (" with matching first error codes, messages and file locations" if full else ""))
+
+
+def retry_diagnostics(compiler, work):
+    # The first arena runs out of generic metadata inside a print argument.
+    # No diagnostic from that abandoned parse should reach the caller.
+    fixture = ROOT / "tests/run/functional.lm"
+    src = work / "retry.lm"
+    for mode in ("check", "build"):
+        compile_case(compiler, work, fixture, mode, fixture.with_suffix(".out").read_bytes())
+        src.write_text(fixture.read_text() + "\nfunction invalid() { println(println(12)); }\n")
+        assert compile_case(compiler, work, src, mode) == "E0401"
 
 
 def batch_sites(compiler, work):
@@ -245,5 +257,6 @@ if __name__ == "__main__":
         if args.full:
             variants(args.full.resolve(), work, full=True)
         compare_fixtures(args.compiler.resolve(), args.full and args.full.resolve(), work)
+        retry_diagnostics(args.compiler.resolve(), work)
         batch_sites(args.compiler.resolve(), work)
         variants(args.compiler.resolve(), work)

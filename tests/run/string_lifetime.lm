@@ -2,7 +2,29 @@ function retained(): str {
     return "keep".toUpper();
 }
 
+function shortStrings() {
+    // Keep adjacent allocations live across the 16-byte size boundary.
+    const narrow: i64 = -99999999999999;
+    const wide: i64 = -100000000000000;
+    const high: u64 = u64.MAX;
+    const a = narrow.toString();
+    const b = wide.toString();
+    const c = high.toString();
+    assert(a == "-99999999999999");
+    assert(b == "-100000000000000");
+    assert(c == "18446744073709551615");
+
+    // Exercise both sides of concatenation at every short copy width.
+    const text = "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (let i = 0; i <= text.len(); i += 1) {
+        const left = text.slice(0, i);
+        const right = text.slice(i, text.len());
+        assert(left + right == text);
+    }
+}
+
 function main() {
+    shortStrings();
     const saved = retained();
     let table = Map<str, i64>.new();
     table.set(saved, 42);
