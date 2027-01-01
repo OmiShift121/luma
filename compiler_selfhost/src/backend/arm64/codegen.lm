@@ -32,8 +32,6 @@ import {
     a64SlotReg, a64LoadStack, a64StoreStack, a64PickHybridSlots,
     a64EmitHybridPrologue, a64EmitHybridEpilogue, a64EmitExtHelpers, a64EmitExtOp
 } from "./runtime.lm";
-import { a64TryOptComputeFn } from "./opt.lm";
-import { a64TryOptMemFn } from "./opt_mem.lm";
 import { emitProdExtA64 } from "./prod_ext_blob.lm";
 
 // --- ARM64 (AArch64) Helpers (Linux, macOS, Windows ARM64) ---
@@ -966,14 +964,9 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             ir[ST_VSP()] = 0;
             nHoist = 0;
             nCold = 0;
-            // Fast linear-recursion elimination & high-speed ARM64 kernel optimizer!
+            // Replace a function only after matching its control flow and operands.
             if (isFibonacciRecurrence(ir, i, n, a)) {
                 a64EmitFastFib(ir, mem);
-                while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i = i + 1; }
-                prevOp = OP_ENDFUNC();
-                continue;
-            }
-            if (a64TryOptComputeFn(ir, mem, i, n) || a64TryOptMemFn(ir, mem, i, n)) {
                 while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i = i + 1; }
                 prevOp = OP_ENDFUNC();
                 continue;
@@ -1600,7 +1593,7 @@ export function codegenA64(ir: i64[], mem: u8[]) {
             const t = vsAllocTmp(ir, mem);
             emit32(ir, mem, 0xAA0003E0 | t);
             vsPush(ir, VK_TMP(), t);
-        } else if ((op >= OP_MEMZERO() && op < OP_PROD_EXT()) || op >= OP_F64_CMP()) {
+        } else if ((op >= OP_MEMZERO() && op < OP_PROD_EXT()) || op == OP_F64_CMP() || op == OP_ALLOC_MARK() || op == OP_ALLOC_REWIND()) {
             if (op == OP_TRY_UNWRAP()) { a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()] - 1); }
             a64EmitExtOp(ir, mem, i, 0);
         } else if (op == OP_FS_READ()) {

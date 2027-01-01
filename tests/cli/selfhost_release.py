@@ -189,6 +189,8 @@ function main() {
     const f = plus;
     println(plus(5));
     println(f(10));
+    const await: (i64) => i64 = (x) => x + 8;
+    println(await(34));
     let m = Map<str, i64>.new();
     m.set("zero", 0);
     println(m.get("zero") ?? fallback());
@@ -201,7 +203,7 @@ function main() {
 """)
     for release in (False, True):
         result = run(compiler, work, src, release)
-        assert result[:2] == (0, b"6\n11\n0\n4\n"), (release, result)
+        assert result[:2] == (0, b"6\n11\n42\n0\n4\n"), (release, result)
 
     for statement in ("const p = Pair { x: 1, x: 2 };",
                       "const f: (i64) => i64 = (x, y) => x + y;",

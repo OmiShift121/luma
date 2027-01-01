@@ -1,0 +1,10 @@
+// expect-error: integer overflow at inline_order.lm:8:
+// expect-release: integer overflow in function 'main'
+function sum(x: i64, y: i64): i64 { return 10 / (x - 1) + y; }
+
+function main() {
+    // The argument must overflow before the callee can divide by zero.
+    for (const i of 1..2) {
+        println(sum(i, i64.MAX + i));
+    }
+}

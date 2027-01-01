@@ -5,6 +5,10 @@ Status: v0.11.0 development. Everything on this page compiles today unless marke
 ## Naming
 `camelCase` for functions and variables, `PascalCase` for types (`struct` and `enum`).
 
+`match`, `async` and `await` are contextual keywords. You can use them as names
+in expressions such as `match - 2` and `await[0]`. If a function named `await`
+is in scope, `await(task)` calls it. Use `await task` to await the result.
+
 ## Comments
 ```ts
 // line comment

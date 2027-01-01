@@ -153,12 +153,6 @@ export function hostRun() {
 EOF
             ;;
     esac
-    # RISC-V jal has a signed +-1MB direct call range; keep ARM64 NEON loop opts on all
-    # other hosts while stubbing them in the temporary copy for riscv64/riscv32 hosts.
-    if [[ "$tgt" == "riscv64" || "$tgt" == "riscv32" ]]; then
-        printf 'export function a64TryOptComputeFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt.lm"
-        printf 'export function a64TryOptMemFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt_mem.lm"
-    fi
     # Diagnostics embed the source name. Keep the random directory out
     # of the binary and the macOS signature that covers it.
     rm -f "$DIST/$outname"

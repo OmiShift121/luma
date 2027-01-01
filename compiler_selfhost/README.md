@@ -23,7 +23,8 @@ make bootstrap BOOTSTRAP_SEED=/path/to/luma
 
 The Linux x86-64 release of 0.10.12 predates `Vec.zeroed` and has a smaller
 parser arena. For that release, the bootstrap tool builds a temporary
-Linux x86-64 first stage using explicit vector initialization. That stage
+Linux x86-64 first stage with fixed arenas and explicit vector initialization.
+This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
 do not need, including lambdas and generic specialization. Stages 2 and 3
 use the complete, unmodified sources. All temporary sources live
@@ -46,7 +47,7 @@ server.
 
 ## Current language coverage
 
-The Linux x86-64 bootstrap passes all 93 paired programs in `tests/run`
+The Linux x86-64 bootstrap passes all 97 paired programs in `tests/run`
 in both debug and release. The default suite discovers every `.out`
 fixture. Use `make selfhost-parity` to run those checks separately.
 
