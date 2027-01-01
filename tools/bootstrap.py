@@ -128,9 +128,12 @@ def bootstrap(seed, output, host):
     native = local_host()
     runner = []
     if host != native:
-        if native != "linux-x86_64" or host != "linux-arm64":
+        if native == "linux-x86_64" and host == "linux-arm64":
+            runner = ["qemu-aarch64"]
+        elif native == "macos-arm64" and host == "macos-x86_64":
+            runner = ["arch", "-x86_64"]
+        else:
             raise SystemExit(f"Cannot run {host} on {native}")
-        runner = ["qemu-aarch64"]
     tid, target = HOSTS[host]
     version = (ROOT / "VERSION").read_text().strip()
     seed_version = subprocess.check_output([seed, "-V"], timeout=10, text=True).strip()
