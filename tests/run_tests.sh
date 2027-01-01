@@ -3025,17 +3025,23 @@ EOF
     fi
 fi
 
-# Both RISC-V targets must evaluate an addrOf index once and retain
-# the bounds check on an indexed expression used to compute it.
-for target in riscv32 riscv64; do
-    runner="qemu-$target"
+# Evaluate an addrOf index once and retain checks in the index expression.
+for target in windows-x86 windows-arm32; do
+    "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target.exe" >/dev/null
+done
+for target in riscv32 riscv64 linux-x86 linux-arm32; do
+    case "$target" in
+        linux-x86) runner=qemu-i386; trap_message="runtime error" ;;
+        linux-arm32) runner=qemu-arm; trap_message="runtime error" ;;
+        *) runner="qemu-$target"; trap_message="index out of bounds" ;;
+    esac
     if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
     "$LUMA" build --target "$target" tests/run/addr_of.lm -o "$TMP/addr_$target" >/dev/null
     "$LUMA" build --target "$target" tests/runtime/index_address.lm -o "$TMP/addr_trap_$target" >/dev/null
     rc=0
     msg="$("$runner" "$TMP/addr_trap_$target" 2>&1)" || rc=$?
     if "$runner" "$TMP/addr_$target" | cmp - tests/run/addr_of.out \
-       && [[ "$rc" == 101 && "$msg" == *"index out of bounds"* ]]; then
+       && [[ "$rc" == 101 && "$msg" == *"$trap_message"* ]]; then
         ok "$target addrOf on elements, slices, strings and fields"
     else
         fail "$target addrOf (index trap rc=$rc, message=$msg)"
