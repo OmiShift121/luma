@@ -6,6 +6,9 @@
 
 .equ R32_MAX_JUMPS,  16384
 .equ R32_MAX_TRAPS,  65536
+.equ R32_HELPER_DIVMOD64, HELPER_PAR_FOR
+.equ R32_HELPER_MUL64,    HELPER_PAR_BINREC
+.equ R32_HELPER_SH64,     HELPER_PAR_SLICE_DC
 
 # RV32 register indices
 .equ R32_ZERO, 0
@@ -22,6 +25,7 @@
 .equ R32_A3,   13
 .equ R32_A4,   14
 .equ R32_A5,   15
+.equ R32_A6,   16
 .equ R32_A7,   17
 .equ R32_S2,   18
 .equ R32_S3,   19
@@ -29,6 +33,7 @@
 .equ R32_S5,   21
 .equ R32_T3,   28
 .equ R32_T4,   29
+.equ R32_T5,   30
 .equ R32_T6,   31
 
 # Short forms for the RV32 instructions used by the string runtime.

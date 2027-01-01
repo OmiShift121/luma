@@ -193,6 +193,17 @@ r32_emit_frame_sp:
 1:  mov edi, R32_T6; mov esi, r8d; call r32_li
     mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, R32_SP; mov r8d, R32_S0; mov r9d, R32_T6; jmp r32_r
 
+# r32_load_param_slot(edi=slot_idx, esi=dst_reg): loads incoming arg slot (0..7 from a0..a7, >=8 from stack)
+r32_load_param_slot:
+    cmp edi, 8; jae 1f
+    lea ecx, [edi + R32_A0]
+    cmp ecx, esi; je 2f
+    mov edx, esi; mov edi, 0x13; xor esi, esi; xor r8d, r8d; jmp r32_i
+1:  sub edi, 8
+    lea r8d, [edi * 4 + 16]
+    mov edx, esi; mov edi, 0x03; mov esi, 2; mov ecx, R32_S0; jmp r32_i
+2:  ret
+
 r32_emit_fn:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14; push r15
@@ -238,7 +249,12 @@ r32_emit_fn:
     mov dword ptr [r10 + r8 * 4], r9d
     jmp .Lr32f_lnext
 .Lr32f_lscalar:
-    add r9d, 4
+    cmp edx, TY_I64; je 10f
+    cmp edx, TY_U64; jne 11f
+10: add r9d, 8
+    mov dword ptr [r10 + r8 * 4], r9d
+    jmp .Lr32f_lnext
+11: add r9d, 4
     mov dword ptr [r10 + r8 * 4], r9d
 .Lr32f_lnext:
     inc r8d; jmp .Lr32f_layout
@@ -267,20 +283,26 @@ r32_emit_fn:
     mov ebx, 1
 .Lr32f_ploop:
     cmp r14, -1; je .Lr32f_body
-    cmp ebx, 6; jae .Lr32f_body
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     push rax
-    mov edi, dword ptr [rax + NODE_OFF_SYM]
-    lea esi, [ebx + R32_A0]
-    call r32_store_var
+    mov edi, dword ptr [rax + NODE_OFF_TYPE]; call r32_is_64
+    test eax, eax; jz 2f
+    mov edi, ebx; mov esi, R32_T0; call r32_load_param_slot
+    lea edi, [ebx + 1]; mov esi, R32_T1; call r32_load_param_slot
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; mov esi, R32_T0; mov edx, R32_T1; call r32_store_var64
+    add ebx, 2; jmp 1f
+2:  mov edi, ebx; mov esi, R32_T0; call r32_load_param_slot
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; mov esi, R32_T0; call r32_store_var
     inc ebx
     mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
     cmp ecx, TY_SLICE_BASE; jb 1f
     cmp ecx, TY_ARRAY_BASE; jae 1f
-    mov edi, dword ptr [rax + NODE_OFF_SYM]; inc edi
-    lea esi, [ebx + R32_A0]
-    call r32_store_var
+    mov edi, ebx; mov esi, R32_T0; call r32_load_param_slot
+    mov rax, qword ptr [rsp]
+    mov edi, dword ptr [rax + NODE_OFF_SYM]; inc edi; mov esi, R32_T0; call r32_store_var
     inc ebx
 1:  pop rax
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
@@ -290,6 +312,7 @@ r32_emit_fn:
     mov rdi, qword ptr [r13 + NODE_OFF_B]
     call r32_emit_block
     mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; xor r8d, r8d; call r32_i
+    mov edi, 0x13; xor esi, esi; mov edx, R32_A1; xor ecx, ecx; xor r8d, r8d; call r32_i
     call r32_emit_epilogue
     call r32_flush_traps
     pop r15; pop r14; pop r13; pop r12; pop rbx
