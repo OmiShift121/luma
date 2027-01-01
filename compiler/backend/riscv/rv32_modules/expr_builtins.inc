@@ -140,15 +140,19 @@ r32_emit_expr:
     # Propagate Err via sret (var_id 0)
     RV_I 0x13, 0, R32_A1, R32_A0, 0
     xor edi, edi; mov esi, R32_A2; call r32_load_var
+    WORDS
     RV_I 0x13, 0, R32_T0, 0, 1
     RV_S 0x23, 2, R32_A2, R32_T0, 0
     RV_I 0x13, 0, R32_A1, R32_A1, 8
     RV_I 0x13, 0, R32_A2, R32_A2, 8
+    WORDS_END
     mov edi, r14d; call ty_agg_size; test eax, eax; jnz 1f
+    WORDS
     RV_I 0x03, 2, R32_T1, R32_A1, 0
     RV_S 0x23, 2, R32_A2, R32_T1, 0
     RV_I 0x03, 2, R32_T1, R32_A1, 4
     RV_S 0x23, 2, R32_A2, R32_T1, 4
+    WORDS_END
     jmp 2f
 1:  mov edi, eax; call r32_emit_copy_bytes
 2:  xor edi, edi; mov esi, R32_A0; call r32_load_var
@@ -191,10 +195,12 @@ r32_emit_expr:
     RV_R 0x33, 0, 0x20, R32_A0, R32_ZERO, R32_A0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call r32_emit_wrap; jmp .Lr32e_ret
 3:  mov rdi, r12; call r32_set_loc
+    WORDS
     RV32_SUB R32_T0, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T1, R32_ZERO, R32_A0 # sltu t1, zero, a0
     RV32_SUB R32_T2, R32_ZERO, R32_A1
     RV32_SUB R32_T2, R32_T2, R32_T1
+    WORDS_END
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 4f
     RV_R 0x33, 7, 0, R32_T1, R32_A1, R32_T2 # and t1, a1, t2
     mov edi, 4; mov esi, R32_T1; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
@@ -445,10 +451,12 @@ r32_emit_expr:
     lea rdi, [rip + .Lr32_s_false]; mov esi, 5; call r32_add_rodata; mov r15d, eax
     mov edi, R32_T0; mov esi, PATCH_RODATA; mov edx, r14d; call r32_emit_adr
     mov edi, R32_T1; mov esi, PATCH_RODATA; mov edx, r15d; call r32_emit_adr
+    WORDS
     RV_B 0, R32_A0, R32_ZERO, 12 # beq a0, x0, +12
     RV_I 0x13, 0, R32_A0, R32_T0, 0
-    mov edi, 0x0080006F; call r32_emit32         # jal x0, +8
+    .long 0x0080006F         # jal x0, +8
     RV_I 0x13, 0, R32_A0, R32_T1, 0
+    WORDS_END
     jmp .Lr32e_ret
 
 .Lr32e_call:
@@ -641,11 +649,13 @@ r32_emit_expr:
     cmp qword ptr [rip + g_bss_size], 0x10040; jae 1f
     mov qword ptr [rip + g_bss_size], 0x10040
 1:  mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
+    WORDS
     RV32_LW R32_T1, R32_T0, 24
     RV32_SW R32_ZERO, R32_A0, 0
     RV32_SW R32_T1, R32_A0, 4
     RV32_SW R32_ZERO, R32_A0, 8
     RV32_SW R32_ZERO, R32_A0, 16
+    WORDS_END
     jmp .Lr32e_ret
 
 .Lr32c_str_eq:
@@ -732,12 +742,14 @@ r32_emit_expr:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call r32_emit_expr # a1:a0 = len
     mov edi, R32_A2; call r32_pop                # a2 = cap
-    RV32_B 5, R32_A1, R32_ZERO, 12               # bge a1, 0 -> check hi==0
-    RV32_ADDI R32_A2, R32_ZERO, 0                # negative -> 0
-    RV32_B 0, R32_ZERO, R32_ZERO, 16             # done clamp
-    RV32_B 1, R32_A1, R32_ZERO, 12               # hi > 0 -> keep cap
-    RV32_B 7, R32_A0, R32_A2, 8                  # a0 >=u cap -> keep cap
+    WORDS
+    RV32_B 5, R32_A1, R32_ZERO, 12 # bge a1, 0 -> check hi==0
+    RV32_ADDI R32_A2, R32_ZERO, 0 # negative -> 0
+    RV32_B 0, R32_ZERO, R32_ZERO, 16 # done clamp
+    RV32_B 1, R32_A1, R32_ZERO, 12 # hi > 0 -> keep cap
+    RV32_B 7, R32_A0, R32_A2, 8 # a0 >=u cap -> keep cap
     RV32_ADDI R32_A2, R32_A0, 0
+    WORDS_END
     mov edi, R32_A1; call r32_pop
     mov edi, R32_A0; call r32_pop
     mov edi, R32_A3; mov esi, r15d; call r32_li
@@ -899,39 +911,46 @@ r32_emit_strings:
     # clear and grow geometrically. The trailing NUL occupies one byte.
     bt rbx, HELPER_SB_APPEND; jnc .Lr32h_str_snapshot
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_SB_APPEND * 8], rax
+    WORDS
     RV32_ADDI R32_SP, R32_SP, -48
     RV32_SW R32_RA, R32_SP, 40
     RV32_SW R32_A0, R32_SP, 0
     RV32_SW R32_A1, R32_SP, 8
-    RV32_B 0, R32_A2, R32_ZERO, 20                # append(str)
-    RV32_SB R32_A1, R32_SP, 32                    # appendByte(u8)
+    RV32_B 0, R32_A2, R32_ZERO, 20 # append(str)
+    RV32_SB R32_A1, R32_SP, 32 # appendByte(u8)
     RV32_ADDI R32_A1, R32_SP, 32
     RV32_SW R32_A1, R32_SP, 8
     RV32_B 0, R32_ZERO, R32_ZERO, 20
     RV32_ADDI R32_A0, R32_A1, 0
+    WORDS_END
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper
+    WORDS
     RV32_ADDI R32_A2, R32_A0, 0
     RV32_SW R32_A2, R32_SP, 16
     RV32_LW R32_T0, R32_SP, 0
     RV32_LW R32_T1, R32_T0, 8
     RV32_ADD R32_T2, R32_T1, R32_A2
     RV32_B 7, R32_T2, R32_T1, 8
-    mov edi, 0x00100073; call r32_emit32
+    .long 0x00100073
     RV32_ADDI R32_T2, R32_T2, 1
     RV32_B 4, R32_ZERO, R32_T2, 8
-    mov edi, 0x00100073; call r32_emit32          # length overflow
+    .long 0x00100073         # length overflow
     RV32_LW R32_T3, R32_T0, 16
+    WORDS_END
     mov edi, 7; mov esi, R32_T3; mov edx, R32_T2; call r32_emit_b_long; push rax
+    WORDS
     RV32_ADD R32_A0, R32_T3, R32_T3
     RV32_B 5, R32_A0, R32_ZERO, 8
-    RV32_ADDI R32_A0, R32_T2, 0              # doubling exceeds a signed word
+    RV32_ADDI R32_A0, R32_T2, 0 # doubling exceeds a signed word
     RV32_B 1, R32_A0, R32_ZERO, 8
     RV32_ADDI R32_A0, R32_ZERO, 64
     RV32_B 7, R32_A0, R32_T2, 8
     RV32_ADDI R32_A0, R32_T2, 0
     RV32_SW R32_A0, R32_SP, 24
     RV32_LW R32_A1, R32_SP, 0
+    WORDS_END
     mov edi, HELPER_VEC_GROW; call r32_emit_call_helper
+    WORDS
     RV32_LW R32_T0, R32_SP, 0
     RV32_LW R32_T1, R32_T0, 8
     RV32_LW R32_T2, R32_T0, 0
@@ -939,7 +958,9 @@ r32_emit_strings:
     RV32_SW R32_T3, R32_T0, 16
     RV32_SW R32_A0, R32_T0, 0
     RV32_COPY R32_A0, R32_T2, R32_T1
+    WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
+    WORDS
     RV32_LW R32_T1, R32_T0, 8
     RV32_LW R32_T2, R32_T0, 0
     RV32_ADD R32_T2, R32_T2, R32_T1
@@ -951,7 +972,8 @@ r32_emit_strings:
     RV32_SB R32_ZERO, R32_T2, 0
     RV32_LW R32_RA, R32_SP, 40
     RV32_ADDI R32_SP, R32_SP, 48
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 
     # Snapshots, slices and trims share the same length-delimited copy.
 .Lr32h_str_snapshot:
@@ -967,6 +989,7 @@ r32_emit_strings:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_SLICE * 8], rax
     # Require 0 <= start <= end and stop at the first NUL. A null
     # result causes an index trap at the caller's source location.
+    WORDS
     RV32_B 6, R32_A2, R32_A1, 36
     RV32_ADDI R32_T0, R32_A0, 0
     RV32_ADDI R32_T1, R32_ZERO, 0
@@ -977,14 +1000,16 @@ r32_emit_strings:
     RV32_ADDI R32_T1, R32_T1, 1
     RV32_B 0, R32_ZERO, R32_ZERO, -20
     RV32_ADDI R32_A0, R32_ZERO, 0
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
     RV32_ADD R32_A0, R32_A0, R32_A1
     RV32_SUB R32_A1, R32_A2, R32_A1
+    WORDS_END
     call r32_emit_j_ph; mov r14, rax
 .Lr32h_str_trim:
     bt rbx, HELPER_STR_TRIM; jnc .Lr32h_str_copy
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_TRIM * 8], rax
     # Track the first byte and the byte after the last non-whitespace byte.
+    WORDS
     RV32_ADDI R32_T0, R32_A0, 0
     RV32_ADDI R32_A1, R32_A0, 0
     RV32_LBU R32_T1, R32_T0, 0
@@ -1005,6 +1030,7 @@ r32_emit_strings:
     RV32_ADDI R32_T0, R32_T0, 1
     RV32_B 0, R32_ZERO, R32_ZERO, -64
     RV32_SUB R32_A1, R32_A1, R32_A0
+    WORDS_END
 .Lr32h_str_copy:
     cmp r13d, -1; jne 1f
     cmp r14d, -1; jne 2f
@@ -1013,12 +1039,16 @@ r32_emit_strings:
 1:  mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
     cmp r14d, -1; je 3f
 2:  mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
-3:  RV32_ADDI R32_SP, R32_SP, -32
+3:
+    WORDS
+    RV32_ADDI R32_SP, R32_SP, -32
     RV32_SW R32_RA, R32_SP, 24
     RV32_SW R32_A0, R32_SP, 0
     RV32_SW R32_A1, R32_SP, 8
     RV32_ADDI R32_A0, R32_A1, 1
+    WORDS_END
     mov edi, HELPER_STR_ALLOC; call r32_emit_call_helper
+    WORDS
     RV32_LW R32_T0, R32_SP, 0
     RV32_LW R32_T1, R32_SP, 8
     RV32_ADDI R32_T2, R32_A0, 0
@@ -1026,29 +1056,35 @@ r32_emit_strings:
     RV32_SB R32_ZERO, R32_T2, 0
     RV32_LW R32_RA, R32_SP, 24
     RV32_ADDI R32_SP, R32_SP, 32
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 .Lr32h_str_done:
 
     # Concat saves both inputs and byte lengths before requesting storage.
     bt rbx, HELPER_STR_CONCAT; jnc .Lr32h_itoa
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_CONCAT * 8], rax
+    WORDS
     RV32_ADDI R32_SP, R32_SP, -32
     RV32_SW R32_RA, R32_SP, 28
     RV32_SW R32_A0, R32_SP, 0
     RV32_SW R32_A1, R32_SP, 4
+    WORDS_END
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper
     RV32_SW R32_A0, R32_SP, 8
     RV32_LW R32_A0, R32_SP, 4
     mov edi, HELPER_STR_LEN; call r32_emit_call_helper
+    WORDS
     RV32_SW R32_A0, R32_SP, 12
     RV32_LW R32_T0, R32_SP, 8
     RV32_ADD R32_A0, R32_A0, R32_T0
     RV32_B 7, R32_A0, R32_T0, 8
-    mov edi, 0x00100073; call r32_emit32
+    .long 0x00100073
     RV32_ADDI R32_A0, R32_A0, 1
     RV32_B 4, R32_ZERO, R32_A0, 8
-    mov edi, 0x00100073; call r32_emit32
+    .long 0x00100073
+    WORDS_END
     mov edi, HELPER_STR_ALLOC; call r32_emit_call_helper
+    WORDS
     RV32_ADDI R32_T2, R32_A0, 0
     RV32_LW R32_T0, R32_SP, 0
     RV32_LW R32_T1, R32_SP, 8
@@ -1059,13 +1095,15 @@ r32_emit_strings:
     RV32_SB R32_ZERO, R32_T2, 0
     RV32_LW R32_RA, R32_SP, 28
     RV32_ADDI R32_SP, R32_SP, 32
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 
     # a1:a0 is the 64-bit integer, a2 selects unsigned conversion. Format directly
     # into a 24-byte allocation backwards, including i64.MIN and u64.MAX.
 .Lr32h_itoa:
     bt rbx, HELPER_I64_TO_STR; jnc .Lr32h_scope
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_I64_TO_STR * 8], rax
+    WORDS
     RV32_ADDI R32_SP, R32_SP, -32
     RV32_SW R32_RA, R32_SP, 28
     RV32_SW R32_S1, R32_SP, 24
@@ -1074,32 +1112,40 @@ r32_emit_strings:
     RV32_SW R32_A1, R32_SP, 4
     RV32_SW R32_A2, R32_SP, 8
     RV32_ADDI R32_A0, R32_ZERO, 24
+    WORDS_END
     mov edi, HELPER_STR_ALLOC; call r32_emit_call_helper
-    RV32_ADDI R32_S1, R32_A0, 23                 # s1 = cursor at end
+    WORDS
+    RV32_ADDI R32_S1, R32_A0, 23 # s1 = cursor at end
     RV32_SB R32_ZERO, R32_S1, 0
     RV32_LW R32_A0, R32_SP, 0
     RV32_LW R32_A1, R32_SP, 4
-    RV32_LW R32_T0, R32_SP, 8                    # unsigned?
-    RV32_ADDI R32_S2, R32_ZERO, 0                # s2 = is_neg
-    RV32_B 1, R32_T0, R32_ZERO, 32               # unsigned -> skip neg
-    RV32_B 5, R32_A1, R32_ZERO, 28               # >= 0 -> skip neg
+    RV32_LW R32_T0, R32_SP, 8 # unsigned?
+    RV32_ADDI R32_S2, R32_ZERO, 0 # s2 = is_neg
+    RV32_B 1, R32_T0, R32_ZERO, 32 # unsigned -> skip neg
+    RV32_B 5, R32_A1, R32_ZERO, 28 # >= 0 -> skip neg
     RV32_ADDI R32_S2, R32_ZERO, 1
     RV32_SUB R32_T1, R32_ZERO, R32_A0
     RV_R 0x33, 3, 0, R32_T2, R32_ZERO, R32_A0
     RV32_SUB R32_A1, R32_ZERO, R32_A1
     RV32_SUB R32_A1, R32_A1, R32_T2
     RV32_ADDI R32_A0, R32_T1, 0
+    WORDS_END
     mov r13, qword ptr [rip + g_code_len]
+    WORDS
     RV32_ADDI R32_A2, R32_ZERO, 10
     RV32_ADDI R32_A3, R32_ZERO, 0
-    RV32_ADDI R32_A4, R32_ZERO, 1                # unsigned quot in a1:a0, rem in a3:a2
+    RV32_ADDI R32_A4, R32_ZERO, 1 # unsigned quot in a1:a0, rem in a3:a2
+    WORDS_END
     mov edi, R32_HELPER_DIVMOD64; call r32_emit_call_helper
+    WORDS
     RV32_ADDI R32_A2, R32_A2, 48
     RV32_ADDI R32_S1, R32_S1, -1
     RV32_SB R32_A2, R32_S1, 0
     RV_R 0x33, 6, 0, R32_T0, R32_A0, R32_A1
+    WORDS_END
     mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long
     mov edi, eax; mov esi, r13d; call r32_patch_j
+    WORDS
     RV32_B 0, R32_S2, R32_ZERO, 16
     RV32_ADDI R32_T0, R32_ZERO, 45
     RV32_ADDI R32_S1, R32_S1, -1
@@ -1109,7 +1155,8 @@ r32_emit_strings:
     RV32_LW R32_S1, R32_SP, 24
     RV32_LW R32_RA, R32_SP, 28
     RV32_ADDI R32_SP, R32_SP, 32
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 
 .Lr32h_scope:
     # The mark saves the allocation cursor, remaining bytes, slab head and
@@ -1119,14 +1166,15 @@ r32_emit_strings:
     RV32_ADDI R32_T6, R32_A0, 0
     RV32_ADDI R32_T5, R32_A1, 0
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
+    WORDS
     RV32_LW R32_T1, R32_SP, 16
     RV32_LW R32_T2, R32_T0, 16
     RV32_B 0, R32_T2, R32_T1, 28
     RV32_ADDI R32_A0, R32_T2, 0
     RV32_LW R32_A1, R32_T2, 8
     RV32_LW R32_T2, R32_T2, 0
-    RV32_ADDI R32_A7, R32_ZERO, 215              # munmap
-    mov edi, 0x00000073; call r32_emit32
+    RV32_ADDI R32_A7, R32_ZERO, 215 # munmap
+    .long 0x00000073
     RV32_B 0, R32_ZERO, R32_ZERO, -24
     RV32_SW R32_T1, R32_T0, 16
     RV32_LW R32_T2, R32_SP, 0
@@ -1138,7 +1186,8 @@ r32_emit_strings:
     RV32_ADDI R32_SP, R32_SP, 32
     RV32_ADDI R32_A0, R32_T6, 0
     RV32_ADDI R32_A1, R32_T5, 0
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 .Lr32h_no_scope:
 
     # HELPER_STR_ALLOC(a0=size): use the original BSS slab, then map fresh
@@ -1153,11 +1202,13 @@ r32_emit_strings:
     test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE; jz 1f
     bt rbx, HELPER_SB_APPEND; jnc 1f
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
+    WORDS
     RV32_LW R32_T1, R32_T0, 24
     RV32_B 0, R32_T1, R32_ZERO, 16
     RV32_LW R32_T2, R32_A1, 4
     RV32_B 0, R32_T2, R32_T1, 8
     RV32_ADDI R32_T0, R32_T0, 32
+    WORDS_END
     call r32_emit_j_ph; push rax
     jmp 3f
 1:  push -1
@@ -1167,12 +1218,14 @@ r32_emit_strings:
     mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
 4:  # Guard the signed byte count before adding alignment and slab metadata.
     mov edi, R32_T4; mov esi, 0x7fffffe8; call r32_li
+    WORDS
     RV32_B 7, R32_T4, R32_A0, 8
-    mov edi, 0x00100073; call r32_emit32
+    .long 0x00100073
     RV32_ADDI R32_T1, R32_A0, 7
     RV_I 0x13, 7, R32_T1, R32_T1, -8
-    RV32_LW R32_T2, R32_T0, 0                      # next byte
-    RV32_LW R32_T3, R32_T0, 8                      # remaining bytes
+    RV32_LW R32_T2, R32_T0, 0 # next byte
+    RV32_LW R32_T3, R32_T0, 8 # remaining bytes
+    WORDS_END
     mov edi, 1; mov esi, R32_T2; xor edx, edx; call r32_emit_b_long; push rax
     RV_I 0x13, 7, R32_T4, R32_T0, 32
     mov edi, 1; mov esi, R32_T4; xor edx, edx; call r32_emit_b_long; push rax
@@ -1183,33 +1236,39 @@ r32_emit_strings:
     mov edi, 7; mov esi, R32_T3; mov edx, R32_T1; call r32_emit_b_long; push rax
     # mmap2(NULL, max(aligned_size, 64 KiB), READ|WRITE, PRIVATE|ANON, -1, 0)
     mov edi, R32_T3; mov esi, 65536; call r32_li
+    WORDS
     RV32_B 7, R32_T3, R32_T1, 8
     RV32_ADDI R32_T3, R32_T1, 0
     RV32_ADDI R32_A0, R32_ZERO, 0
-    RV32_ADDI R32_A1, R32_T3, 16                 # previous slab and mapping size
+    RV32_ADDI R32_A1, R32_T3, 16 # previous slab and mapping size
     RV32_ADDI R32_A2, R32_ZERO, 3
     RV32_ADDI R32_A3, R32_ZERO, 34
     RV32_ADDI R32_A4, R32_ZERO, -1
     RV32_ADDI R32_A5, R32_ZERO, 0
     RV32_ADDI R32_A7, R32_ZERO, 222
-    mov edi, 0x00000073; call r32_emit32
+    .long 0x00000073
+    WORDS_END
     # RV32 mappings may use bit 31. Only the Linux errno range is invalid.
     mov edi, R32_T4; mov esi, -4095; call r32_li
+    WORDS
     RV32_B 0, R32_A0, R32_ZERO, 8
     RV32_B 6, R32_A0, R32_T4, 8
-    mov edi, 0x00100073; call r32_emit32          # allocation failed
+    .long 0x00100073         # allocation failed
     RV32_LW R32_T4, R32_T0, 16
     RV32_SW R32_T4, R32_A0, 0
     RV32_SW R32_A1, R32_A0, 8
     RV32_SW R32_A0, R32_T0, 16
     RV32_ADDI R32_T2, R32_A0, 16
+    WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
+    WORDS
     RV32_ADDI R32_A0, R32_T2, 0
     RV32_ADD R32_T2, R32_T2, R32_T1
     RV32_SUB R32_T3, R32_T3, R32_T1
     RV32_SW R32_T2, R32_T0, 0
     RV32_SW R32_T3, R32_T0, 8
-    mov edi, 0x00008067; call r32_emit32
+    .long 0x00008067
+    WORDS_END
 
 .Lr32h_str_return:
     ret

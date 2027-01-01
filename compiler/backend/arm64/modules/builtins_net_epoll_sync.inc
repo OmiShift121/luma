@@ -8,18 +8,23 @@
     jne 1f
     mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
     jmp .Lae_ret
-1:  mov edi, 0xD10083FF; call a64_emit32    # sub sp, sp, #32
-    mov edi, 0x52800209; call a64_emit32    # mov w9, #16
-    mov edi, 0xB90013E9; call a64_emit32    # str w9, [sp, #16]
-    mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
-    mov edi, 0x910043E2; call a64_emit32    # add x2, sp, #16
+1:
+    WORDS
+    .long 0xD10083FF         # sub sp, sp, #32
+    .long 0x52800209         # mov w9, #16
+    .long 0xB90013E9         # str w9, [sp, #16]
+    .long 0x910003E1         # mov x1, sp
+    .long 0x910043E2         # add x2, sp, #16
+    WORDS_END
     mov edi, 205; mov esi, 31; call a64_emit_syscall_checked # getpeername(fd, &sa, &len)
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 0x5400006B; call a64_emit32    # b.lt +12 (err)
-    mov edi, 0xB94007E0; call a64_emit32    # ldr w0, [sp, #4] (sin_addr.s_addr)
-    mov edi, 0x14000002; call a64_emit32    # b +8 (done)
-    mov edi, 0x92800000; call a64_emit32    # mov x0, #-1
-    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
+    WORDS
+    .long 0xF100001F         # cmp x0, #0
+    .long 0x5400006B         # b.lt +12 (err)
+    .long 0xB94007E0         # ldr w0, [sp, #4] (sin_addr.s_addr)
+    .long 0x14000002         # b +8 (done)
+    .long 0x92800000         # mov x0, #-1
+    .long 0x910083FF         # add sp, sp, #32
+    WORDS_END
     jmp .Lae_ret
 .Lac_net_ep_create:
     mov edi, 0xD2800020; call a64_emit32    # mov x0, #1
@@ -86,9 +91,8 @@
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (arg)
     xor edi, edi; mov esi, dword ptr [r12 + NODE_OFF_AUX]; call a64_emit_fn_addr # x0 = worker_fn
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (fn_ptr)
-    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0 (single-arg spawn)
-    mov edi, 0xD2800000; call a64_emit32    # mov x0, #0 (op=0: spawn)
+    WORD_PAIR 0xAA0003E1, 0xD2800003  # mov x1, x0 (fn_ptr) ; mov x3, #0 (single-arg spawn)
+    mov edi, 0xD2800000; call a64_emit32  # mov x0, #0 (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call a64_emit_bl_helper2
     jmp .Lae_ret
 .Lac_sync_0:

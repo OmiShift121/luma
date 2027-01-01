@@ -193,8 +193,8 @@ wa32_call_iat:
     push rbx
     mov ebx, edi
     mov edi, 12; mov esi, PATCH_IAT; mov edx, ebx; call wa32_mov_abs
-    mov edi, 0xF8DC; mov esi, 0xC000; call wa32_t2 # ldr.w r12, [r12, #0]
-    mov edi, 0x47E0; mov esi, 0xBF00; call wa32_t2 # blx r12; nop
+    mov edi, 0xC000F8DC; call emit_word  # ldr.w r12, [r12, #0]
+    mov edi, 0xBF0047E0; call emit_word  # blx r12; nop
     pop rbx; ret
 
 # wa32_emit_b_ph(edi=cond): emits placeholder T4 b.w (if W_AL) or T3 b<cond>.w -> eax=insn_off
@@ -275,7 +275,7 @@ wa32_emit_bl_helper:
     or qword ptr [rip + g_used_helpers2], rax
 2:  mov rdi, qword ptr [rip + g_code_len]
     push rdi
-    mov edi, 0xF000; mov esi, 0xD000; call wa32_t2
+    mov edi, 0xD000F000; call emit_word
     pop rdi
     mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
     call patch_add
@@ -452,7 +452,7 @@ wa32_load_r2:
 2:  mov edi, 0xF892; xor esi, esi; jmp wa32_t2      # ldrb.w r0, [r2, #0]
 3:  mov edi, 0xF9B2; xor esi, esi; jmp wa32_t2      # ldrsh.w r0, [r2, #0]
 4:  mov edi, 0xF8B2; xor esi, esi; jmp wa32_t2      # ldrh.w r0, [r2, #0]
-5:  mov edi, 0xF8D2; xor esi, esi; call wa32_t2     # ldr.w r0, [r2, #0]
+5:  mov edi, 0x0000F8D2; call emit_word  # ldr.w r0, [r2, #0]
     mov edi, 0xF8D2; mov esi, 0x1004; jmp wa32_t2   # ldr.w r1, [r2, #4]
 
 # wa32_store_r2(edi=elem_ty): [r2] = r1:r0 (or r0)
@@ -467,7 +467,7 @@ wa32_store_r2:
     mov edi, 0xF8C2; xor esi, esi; jmp wa32_t2      # str.w r0, [r2, #0]
 1:  mov edi, 0xF882; xor esi, esi; jmp wa32_t2      # strb.w r0, [r2, #0]
 2:  mov edi, 0xF8A2; xor esi, esi; jmp wa32_t2      # strh.w r0, [r2, #0]
-3:  mov edi, 0xF8C2; xor esi, esi; call wa32_t2     # str.w r0, [r2, #0]
+3:  mov edi, 0x0000F8C2; call emit_word  # str.w r0, [r2, #0]
     mov edi, 0xF8C2; mov esi, 0x1004; jmp wa32_t2   # str.w r1, [r2, #4]
 
 wa32_is_unsigned:
@@ -500,7 +500,7 @@ wa32_emit_norm_check:
     pop rbx; ret
 1:  mov edi, 12; xor esi, esi; call wa32_mov_rr     # mov r12, r0
     mov edi, ebx; call wa32_emit_wrap
-    mov edi, 0xEBB0; mov esi, 0x0F0C; call wa32_t2  # cmp.w r0, r12
+    mov edi, 0x0F0CEBB0; call emit_word  # cmp.w r0, r12
     mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     pop rbx; ret
 2:  mov edi, ebx; call wa32_emit_wrap
@@ -511,20 +511,20 @@ wa32_emit_elem_addr:
     mov ebx, edi; mov r12d, esi; mov r13d, edx; mov r14d, ecx
     test r13d, r13d; jz 0f
     test r14d, r14d; jz 0f
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_NE; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 0:  movzx eax, r12b
     cmp eax, TY_ARRAY_BASE; jb .Lwea_slice
     test r13d, r13d; jz 1f
     mov edi, 2; mov esi, r12d; shr esi, 16; call wa32_mov_imm32
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2  # cmp.w r0, r2
+    mov edi, 0x0F02EBB0; call emit_word  # cmp.w r0, r2
     mov edi, W_CS; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 1:  mov edi, ebx; mov esi, 2; call wa32_lea_var
     jmp .Lwea_scale
 .Lwea_slice:
     test r13d, r13d; jz 1f
     lea edi, [ebx + 1]; mov esi, 2; call wa32_load_var
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2
+    mov edi, 0x0F02EBB0; call emit_word
     mov edi, W_CS; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 1:  mov edi, ebx; mov esi, 2; call wa32_load_var
 .Lwea_scale:
@@ -534,13 +534,13 @@ wa32_emit_elem_addr:
     cmp eax, 1; je 3f
     cmp eax, 2; je 2f
     cmp eax, 8; je 4f
-    mov edi, 0xEB02; mov esi, 0x0280; call wa32_t2  # add.w r2, r2, r0, lsl #2
+    mov edi, 0x0280EB02; call emit_word  # add.w r2, r2, r0, lsl #2
     pop r14; pop r13; pop r12; pop rbx; ret
-4:  mov edi, 0xEB02; mov esi, 0x02C0; call wa32_t2  # add.w r2, r2, r0, lsl #3
+4:  mov edi, 0x02C0EB02; call emit_word  # add.w r2, r2, r0, lsl #3
     pop r14; pop r13; pop r12; pop rbx; ret
-2:  mov edi, 0xEB02; mov esi, 0x0240; call wa32_t2  # add.w r2, r2, r0, lsl #1
+2:  mov edi, 0x0240EB02; call emit_word  # add.w r2, r2, r0, lsl #1
     pop r14; pop r13; pop r12; pop rbx; ret
-3:  mov edi, 0xEB02; mov esi, 0x0200; call wa32_t2  # add.w r2, r2, r0
+3:  mov edi, 0x0200EB02; call emit_word  # add.w r2, r2, r0
     pop r14; pop r13; pop r12; pop rbx; ret
 
 wa32_emit_memcpy:
@@ -548,11 +548,13 @@ wa32_emit_memcpy:
     push r12
     mov esi, edi; mov edi, 3; call wa32_mov_imm32
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xF811; mov esi, 0x0B01; call wa32_t2  # ldrb.w r0, [r1], #1
-    mov edi, 0xF802; mov esi, 0x0B01; call wa32_t2  # strb.w r0, [r2], #1
-    mov edi, 0xF1A3; mov esi, 0x0301; call wa32_t2  # sub.w r3, r3, #1
+    WORDS
+    .long 0x0B01F811         # ldrb.w r0, [r1], #1
+    .long 0x0B01F802         # strb.w r0, [r2], #1
+    .long 0x0301F1A3         # sub.w r3, r3, #1
+    WORDS_END
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r12d; call wa32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
@@ -598,7 +600,7 @@ wa32_emit_init_agg:
     test ecx, ecx; jz 1f
     mov esi, ecx; imul esi, r13d
     mov edi, 3; call wa32_mov_imm32
-    mov edi, 0xEB02; mov esi, 0x0203; call wa32_t2  # add.w r2, r2, r3
+    mov edi, 0x0203EB02; call emit_word  # add.w r2, r2, r3
 1:  mov edi, r15d; call wa32_store_r2
     pop rcx
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -606,19 +608,19 @@ wa32_emit_init_agg:
     inc ecx; jmp .Lwia_lloop
 .Lwia_rep:
     mov rdi, qword ptr [r14 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xE92D; mov esi, 0x0003; call wa32_t2  # push.w {r0, r1}
+    mov edi, 0x0003E92D; call emit_word  # push.w {r0, r1}
     mov edi, ebx; mov esi, 2; call wa32_lea_var
     mov edi, 3; mov esi, r13d; shr esi, 16; call wa32_mov_imm32
-    mov edi, 0xE8BD; mov esi, 0x0003; call wa32_t2  # pop.w {r0, r1}
+    mov edi, 0x0003E8BD; call emit_word  # pop.w {r0, r1}
     mov r15d, r13d; and r15d, 15
     lea rsi, [rip + .Lwa32_ty_size]
     movzx r13d, byte ptr [rsi + r15]
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
     mov edi, r15d; call wa32_store_r2
     mov edi, 0xF102; mov esi, 0x0200; or esi, r13d; call wa32_t2 # add.w r2, r2, #elem_sz
-    mov edi, 0xF1A3; mov esi, 0x0301; call wa32_t2  # sub.w r3, r3, #1
+    mov edi, 0x0301F1A3; call emit_word  # sub.w r3, r3, #1
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r14d; call wa32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
@@ -659,7 +661,7 @@ win_arm32_codegen:
     mov rbx, rax
     # _start: bl main; mov r0, #0; call ExitProcess
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0xF000; mov esi, 0xD000; call wa32_t2
+    mov edi, 0xD000F000; call emit_word
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     xor edi, edi; xor esi, esi; call wa32_mov_imm32
     mov edi, WIN_IAT_EXIT_PROCESS; call wa32_call_iat
@@ -754,10 +756,10 @@ wa32_emit_epilogue:
     cmp qword ptr [rip + wa32_mark_bytes], 0; je 1f
     mov esi, dword ptr [rip + wa32_frame_sz]; add esi, 16
     mov edi, 12; call wa32_mov_imm32
-    mov edi, 0xEBAB; mov esi, 0x030C; call wa32_t2  # sub.w r3, r11, r12
-    mov edi, 0xE92D; mov esi, 0x0003; call wa32_t2  # push.w {r0, r1}
+    mov edi, 0x030CEBAB; call emit_word  # sub.w r3, r11, r12
+    mov edi, 0x0003E92D; call emit_word  # push.w {r0, r1}
     mov edi, HELPER_STR_SCOPE; call wa32_emit_bl_helper
-    mov edi, 0xE8BD; mov esi, 0x0003; call wa32_t2  # pop.w {r0, r1}
+    mov edi, 0x0003E8BD; call emit_word  # pop.w {r0, r1}
 1:
     mov edi, 13; mov esi, 11; call wa32_mov_rr      # mov sp, fp
     mov edi, 0xE8BD; mov esi, 0x8800; jmp wa32_t2   # pop.w {fp, pc}
@@ -818,28 +820,30 @@ wa32_emit_fn:
     mov qword ptr [rip + wa32_frame_sz], r9
 
     # Prologue: push.w {fp, lr}; mov fp, sp; sub sp, sp, frame (with >4KB Windows guard probe!)
-    mov edi, 0xE92D; mov esi, 0x4800; call wa32_t2  # push.w {fp, lr}
+    mov edi, 0x4800E92D; call emit_word  # push.w {fp, lr}
     mov edi, 11; mov esi, 13; call wa32_mov_rr      # mov fp, sp
     test r9d, r9d; jz .Lwf_params
     cmp r9d, 4096; ja .Lwf_probe
     mov edi, 12; mov esi, r9d; call wa32_mov_imm32
-    mov edi, 0xEBAD; mov esi, 0x0D0C; call wa32_t2  # sub.w sp, sp, r12
+    mov edi, 0x0D0CEBAD; call emit_word  # sub.w sp, sp, r12
     jmp .Lwf_params
 .Lwf_probe:
     # Windows ARM32 >4KB stack guard page probe loop (r0 = remaining, r12 = 4096)
     xor edi, edi; mov esi, r9d; call wa32_mov_imm32
     mov edi, 12; mov esi, 4096; call wa32_mov_imm32
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xEBB0; mov esi, 0x0F0C; call wa32_t2  # cmp.w r0, r12
+    mov edi, 0x0F0CEBB0; call emit_word  # cmp.w r0, r12
     mov edi, W_LS; call wa32_emit_b_ph; mov r15, rax
-    mov edi, 0xEBAD; mov esi, 0x0D0C; call wa32_t2  # sub.w sp, sp, r12 (4096)
-    mov edi, 0xF8CD; xor esi, esi; call wa32_t2     # str.w r0, [sp, #0] (probe page)
-    mov edi, 0xEBA0; mov esi, 0x000C; call wa32_t2  # sub.w r0, r0, r12
+    WORDS
+    .long 0x0D0CEBAD         # sub.w sp, sp, r12 (4096)
+    .long 0x0000F8CD         # str.w r0, [sp, #0] (probe page)
+    .long 0x000CEBA0         # sub.w r0, r0, r12
+    WORDS_END
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r14d; call wa32_patch_b
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xEBAD; mov esi, 0x0D00; call wa32_t2  # sub.w sp, sp, r0
-    mov edi, 0xF8CD; xor esi, esi; call wa32_t2     # str.w r0, [sp, #0]
+    mov edi, 0x0D00EBAD; call emit_word  # sub.w sp, sp, r0
+    mov edi, 0x0000F8CD; call emit_word  # str.w r0, [sp, #0]
 
 .Lwf_params:
     mov eax, dword ptr [r12 + FN_OFF_NODE]
@@ -849,7 +853,7 @@ wa32_emit_fn:
     xor ebx, ebx
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Lwf_ploop
-    mov edi, 0xF8DB; mov esi, 0x0008; call wa32_t2  # ldr.w r0, [fp, #8]
+    mov edi, 0x0008F8DB; call emit_word  # ldr.w r0, [fp, #8]
     xor edi, edi; xor esi, esi; call wa32_store_var
     mov ebx, 1
 .Lwf_ploop:
@@ -906,14 +910,14 @@ wa32_mark_strings:
     # Reserve a zero-initialized first block in .data. Even a zero-trip
     # loop needs no VirtualAlloc call. Existing allocations remain intact.
     mov edi, 3; mov esi, PATCH_BSS; xor edx, edx; call wa32_mov_abs
-    mov edi, 0xE893; mov esi, 0x0007; call wa32_t2  # ldm.w r3, {r0-r2}
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0007E893; call emit_word  # ldm.w r3, {r0-r2}
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF103; mov esi, 24; call wa32_t2      # add.w r0, r3, #24
+    mov edi, 0x0018F103; call emit_word  # add.w r0, r3, #24
     mov edi, 1; mov esi, 65536; call wa32_mov_imm32
-    mov edi, 0xE883; mov esi, 0x0003; call wa32_t2  # stm.w r3, {r0-r1}
+    mov edi, 0x0003E883; call emit_word  # stm.w r3, {r0-r1}
     pop rdi; call wa32_patch_here
-    mov edi, 0xE92D; mov esi, 0x000F; call wa32_t2  # push.w {r0-r3}
+    mov edi, 0x000FE92D; call emit_word  # push.w {r0-r3}
     add qword ptr [rip + wa32_mark_bytes], 16
     mov eax, 1
     ret
@@ -934,7 +938,7 @@ wa32_end_strings:
     test edi, edi; jz 1f
     mov edi, 3; mov esi, 13; call wa32_mov_rr
     mov edi, HELPER_STR_SCOPE; call wa32_emit_bl_helper
-    mov edi, 0xF10D; mov esi, 0x0D10; call wa32_t2  # add.w sp, sp, #16
+    mov edi, 0x0D10F10D; call emit_word  # add.w sp, sp, #16
     sub qword ptr [rip + wa32_mark_bytes], 16
 1:  ret
 
@@ -1032,9 +1036,9 @@ wa32_emit_stmt:
     call wa32_emit_binop
     mov edi, 2; call wa32_pop
     jmp 1f
-10: mov edi, 0xE92D; mov esi, 0x0007; call wa32_t2  # push.w {r0, r1, r2}
+10: mov edi, 0x0007E92D; call emit_word  # push.w {r0, r1, r2}
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_load_r2
-    mov edi, 0xE8BD; mov esi, 0x000C; call wa32_t2  # pop.w {r2, r3}
+    mov edi, 0x000CE8BD; call emit_word  # pop.w {r2, r3}
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]
     mov esi, dword ptr [r12 + NODE_OFF_TYPE]
     call wa32_emit_binop64
@@ -1047,7 +1051,7 @@ wa32_emit_stmt:
     mov ecx, dword ptr [r12 + NODE_OFF_AUX]
     test ecx, ecx; jz 1f
     mov edi, 1; mov esi, ecx; call wa32_mov_imm32
-    mov edi, 0xEB00; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001EB00; call emit_word
 1:  xor edi, edi; call wa32_push
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_expr
     mov edi, 2; call wa32_pop
@@ -1065,9 +1069,9 @@ wa32_emit_stmt:
     call wa32_emit_binop
     mov edi, 2; call wa32_pop
     jmp 2f
-10: mov edi, 0xE92D; mov esi, 0x0007; call wa32_t2  # push.w {r0, r1, r2}
+10: mov edi, 0x0007E92D; call emit_word  # push.w {r0, r1, r2}
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_load_r2
-    mov edi, 0xE8BD; mov esi, 0x000C; call wa32_t2  # pop.w {r2, r3}
+    mov edi, 0x000CE8BD; call emit_word  # pop.w {r2, r3}
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]
     mov esi, dword ptr [r12 + NODE_OFF_TYPE]
     call wa32_emit_binop64
@@ -1078,7 +1082,7 @@ wa32_emit_stmt:
 
 .Lws_if:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2  # cmp.w r0, #0
+    mov edi, 0x0F00F1B0; call emit_word  # cmp.w r0, #0
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_block
     cmp qword ptr [r12 + NODE_OFF_C], -1; je 1f
@@ -1095,7 +1099,7 @@ wa32_emit_stmt:
     inc qword ptr [rip + wa32_loop_depth]
     mov r13, qword ptr [rip + g_code_len]
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_block
     mov edi, dword ptr [rsp]; call wa32_next_iteration
@@ -1116,7 +1120,7 @@ wa32_emit_stmt:
     mov r14, -1
     mov rdi, qword ptr [r12 + NODE_OFF_B]; cmp rdi, -1; je 1f
     call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
 1:  mov rdi, qword ptr [r12 + NODE_OFF_D]; call wa32_emit_block
     mov edi, dword ptr [rsp]; call wa32_next_iteration
@@ -1145,7 +1149,7 @@ wa32_emit_stmt:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call wa32_load_var
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     mov edi, eax; mov esi, 1; call wa32_load_var
-    mov edi, 0xEBB0; mov esi, 0x0F01; call wa32_t2
+    mov edi, 0x0F01EBB0; call emit_word
     mov edi, ebx; call wa32_is_unsigned; test eax, eax; jnz 10f
     mov edi, W_GE
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 1f
@@ -1160,13 +1164,13 @@ wa32_emit_stmt:
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     mov edi, eax; mov esi, 2; mov edx, 3; call wa32_load_var64
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; jne 11f
-    mov edi, 0xEBB0; mov esi, 0x0C02; call wa32_t2  # subs.w r12, r0, r2
-    mov edi, 0xEB71; mov esi, 0x0C03; call wa32_t2  # sbcs.w r12, r1, r3
+    mov edi, 0x0C02EBB0; call emit_word  # subs.w r12, r0, r2
+    mov edi, 0x0C03EB71; call emit_word  # sbcs.w r12, r1, r3
     mov edi, W_GE
     cmp ebx, TY_U64; jne 12f
     mov edi, W_CS; jmp 12f
-11: mov edi, 0xEBB2; mov esi, 0x0C00; call wa32_t2  # subs.w r12, r2, r0
-    mov edi, 0xEB73; mov esi, 0x0C01; call wa32_t2  # sbcs.w r12, r3, r1
+11: mov edi, 0x0C00EBB2; call emit_word  # subs.w r12, r2, r0
+    mov edi, 0x0C01EB73; call emit_word  # sbcs.w r12, r3, r1
     mov edi, W_LT
     cmp ebx, TY_U64; jne 12f
     mov edi, W_CC
@@ -1176,12 +1180,12 @@ wa32_emit_stmt:
     mov edi, dword ptr [rsp]; call wa32_next_iteration
     mov edi, ebx; call wa32_is_64; test eax, eax; jnz 13f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call wa32_load_var
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2  # add.w r0, r0, #1
+    mov edi, 0x0001F100; call emit_word  # add.w r0, r0, #1
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call wa32_store_var
     jmp 14f
 13: mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; mov edx, 1; call wa32_load_var64
-    mov edi, 0xF110; mov esi, 0x0001; call wa32_t2  # adds.w r0, r0, #1
-    mov edi, 0xF141; mov esi, 0x0100; call wa32_t2  # adc.w r1, r1, #0
+    mov edi, 0x0001F110; call emit_word  # adds.w r0, r0, #1
+    mov edi, 0x0100F141; call emit_word  # adc.w r1, r1, #0
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; mov edx, 1; call wa32_store_var64
 14: mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
@@ -1207,7 +1211,7 @@ wa32_emit_stmt:
     cmp ecx, TY_ARRAY_BASE; jb 1f
     mov edi, 1; mov esi, r15d; shr esi, 16; call wa32_mov_imm32; jmp 2f
 1:  lea edi, [ebx + 1]; mov esi, 1; call wa32_load_var
-2:  mov edi, 0xEBB0; mov esi, 0x0F01; call wa32_t2
+2:  mov edi, 0x0F01EBB0; call emit_word
     mov edi, W_CS; call wa32_emit_b_ph; mov r14, rax
     mov edi, ebx; mov esi, r15d; xor edx, edx; xor ecx, ecx; call wa32_emit_elem_addr
     mov edi, r15d; and edi, 15; call wa32_load_r2
@@ -1216,7 +1220,7 @@ wa32_emit_stmt:
     mov rdi, qword ptr [rip + g_code_len]; call wa32_patch_continues
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     push rax; mov edi, eax; xor esi, esi; call wa32_load_var
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
     pop rdi; xor esi, esi; call wa32_store_var
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
@@ -1235,7 +1239,7 @@ wa32_emit_stmt:
     mov esi, dword ptr [rip + wa32_frame_sz]
     add esi, dword ptr [rip + wa32_mark_bytes]      # retain the enclosing loop marks
     mov edi, 12; call wa32_mov_imm32
-    mov edi, 0xEBAD; mov esi, 0x0D0C; call wa32_t2  # sub.w sp, sp, r12
+    mov edi, 0x0D0CEBAD; call emit_word  # sub.w sp, sp, r12
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     mov esi, dword ptr [r12 + NODE_OFF_TYPE]
     call wa32_bind_payload
@@ -1277,9 +1281,9 @@ wa32_emit_stmt:
     shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
     mov rdx, qword ptr [r13 + NODE_OFF_A]
     mov edi, 2; mov esi, 3; call wa32_mov_imm64_regs
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2  # cmp.w r0, r2
+    mov edi, 0x0F02EBB0; call emit_word  # cmp.w r0, r2
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xEBB1; mov esi, 0x0F03; call wa32_t2  # cmp.w r1, r3
+    mov edi, 0x0F03EBB1; call emit_word  # cmp.w r1, r3
     mov edi, W_NE; call wa32_emit_b_ph; mov r15, rax
     mov rdi, qword ptr [r14 + NODE_OFF_C]; call wa32_emit_block
     mov edi, W_AL; call wa32_emit_b_ph; mov r13, rax
@@ -1291,10 +1295,10 @@ wa32_emit_stmt:
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call wa32_load_var
     mov edi, dword ptr [r12 + NODE_OFF_AUX]; call ty_agg_size
     test eax, eax; jz 2f
-    mov edi, 0xF8D0; xor esi, esi; call wa32_t2     # ldr.w r0, [r0] (tag)
+    mov edi, 0x0000F8D0; call emit_word  # ldr.w r0, [r0] (tag)
 2:  mov esi, dword ptr [r14 + NODE_OFF_EXTRA]
 3:  mov edi, 1; call wa32_mov_imm32
-    mov edi, 0xEBB0; mov esi, 0x0F01; call wa32_t2
+    mov edi, 0x0F01EBB0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r15, rax
 
     test dword ptr [r14 + NODE_OFF_FLAGS], FLAG_CASE_ENUM; jz .Lws_case_body
@@ -1400,16 +1404,16 @@ wa32_bind_payload:
     test eax, eax; jnz 1f
     mov edi, r12d; call wa32_is_64
     test eax, eax; jnz 3f
-    mov edi, 0xF8D0; mov esi, 8; call wa32_t2       # ldr.w r0, [r0, #8]
+    mov edi, 0x0008F8D0; call emit_word  # ldr.w r0, [r0, #8]
     mov edi, ebx; xor esi, esi; call wa32_store_var
     pop r12; pop rbx; ret
-3:  mov edi, 0xF8D0; mov esi, 0x100C; call wa32_t2  # ldr.w r1, [r0, #12]
-    mov edi, 0xF8D0; mov esi, 0x0008; call wa32_t2  # ldr.w r0, [r0, #8]
+3:  mov edi, 0x100CF8D0; call emit_word  # ldr.w r1, [r0, #12]
+    mov edi, 0x0008F8D0; call emit_word  # ldr.w r0, [r0, #8]
     mov edi, ebx; xor esi, esi; mov edx, 1; call wa32_store_var64
     pop r12; pop rbx; ret
 1:  push rax
     mov edi, ebx; mov esi, 2; call wa32_lea_var
-    mov edi, 0xF100; mov esi, 0x0108; call wa32_t2  # add.w r1, r0, #8
+    mov edi, 0x0108F100; call emit_word  # add.w r1, r0, #8
     pop rdi; call wa32_emit_memcpy
     pop r12; pop rbx
 2:  ret
@@ -1485,7 +1489,7 @@ wa32_emit_binop:
     jmp 3f
 1:  mov edi, 2; mov esi, 1; call wa32_mov_rr
     cmp r12d, TY_U8; jae 2f
-    mov edi, 0xEA4F; mov esi, 0x73E1; call wa32_t2  # asr.w r3, r1, #31
+    mov edi, 0x73E1EA4F; call emit_word  # asr.w r3, r1, #31
     jmp 3f
 2:  mov edi, 3; xor esi, esi; call wa32_movw
 3:  mov edi, 0xEA4F; mov esi, 0x0100; or esi, r13d; call wa32_t2 # lsl.w r1, r0, shift
@@ -1503,17 +1507,17 @@ wa32_emit_binop:
     jmp .Lwb_ret
 
 .Lwb_addw:
-    mov edi, 0xEB00; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001EB00; call emit_word
     mov edi, r12d; call wa32_emit_wrap; jmp .Lwb_ret
 .Lwb_subw:
-    mov edi, 0xEBA0; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001EBA0; call emit_word
     mov edi, r12d; call wa32_emit_wrap; jmp .Lwb_ret
 .Lwb_mulw:
-    mov edi, 0xFB00; mov esi, 0xF001; call wa32_t2  # mul r0, r0, r1
+    mov edi, 0xF001FB00; call emit_word  # mul r0, r0, r1
     mov edi, r12d; call wa32_emit_wrap; jmp .Lwb_ret
 
 .Lwb_add:
-    mov edi, 0xEB10; mov esi, 0x0001; call wa32_t2  # adds.w r0, r0, r1
+    mov edi, 0x0001EB10; call emit_word  # adds.w r0, r0, r1
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
     cmp r12d, TY_U32; je 2f
     cmp r12d, TY_U64; je 2f
@@ -1524,7 +1528,7 @@ wa32_emit_binop:
 1:  mov edi, r12d; call wa32_emit_norm_check; jmp .Lwb_ret
 
 .Lwb_sub:
-    mov edi, 0xEBB0; mov esi, 0x0001; call wa32_t2  # subs.w r0, r0, r1
+    mov edi, 0x0001EBB0; call emit_word  # subs.w r0, r0, r1
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
     cmp r12d, TY_U32; je 2f
     cmp r12d, TY_U64; je 2f
@@ -1540,25 +1544,25 @@ wa32_emit_binop:
     cmp r12d, TY_U64; je .Lwb_umul
     cmp r12d, TY_I32; je 3f
     cmp r12d, TY_I64; jne 1f
-3:  mov edi, 0xFB80; mov esi, 0x2301; call wa32_t2  # smull r2, r3, r0, r1
+3:  mov edi, 0x2301FB80; call emit_word  # smull r2, r3, r0, r1
     xor edi, edi; mov esi, 2; call wa32_mov_rr
-    mov edi, 0xEBB3; mov esi, 0x7FE0; call wa32_t2  # cmp.w r3, r0, asr #31
+    mov edi, 0x7FE0EBB3; call emit_word  # cmp.w r3, r0, asr #31
     mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap; jmp .Lwb_ret
 .Lwb_umul:
-    mov edi, 0xFBA0; mov esi, 0x2301; call wa32_t2  # umull r2, r3, r0, r1
+    mov edi, 0x2301FBA0; call emit_word  # umull r2, r3, r0, r1
     xor edi, edi; mov esi, 2; call wa32_mov_rr
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     cmp ebx, TOK_STAR_SAT; jne 2f
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xF06F; xor esi, esi; call wa32_t2     # mvn.w r0, #0
+    mov edi, 0x0000F06F; call emit_word  # mvn.w r0, #0
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     jmp .Lwb_ret
 2:  mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap; jmp .Lwb_ret
-1:  mov edi, 0xFB00; mov esi, 0xF001; call wa32_t2
+1:  mov edi, 0xF001FB00; call emit_word
     mov edi, r12d; call wa32_emit_norm_check; jmp .Lwb_ret
 
 .Lwb_div:
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_EQ; mov esi, TRAP_DIV0; call wa32_emit_b_trap
     mov edi, r12d; call wa32_is_unsigned; test eax, eax; jnz 2f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
@@ -1566,24 +1570,24 @@ wa32_emit_binop:
     cmp r12d, TY_I8;  jne 10f; mov esi, -128; jmp 11f
 10: cmp r12d, TY_I16; jne 11f; mov esi, -32768
 11: mov edi, 2; call wa32_mov_imm32
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2
+    mov edi, 0x0F02EBB0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF111; mov esi, 0x0F01; call wa32_t2  # cmn.w r1, #1
+    mov edi, 0x0F01F111; call emit_word  # cmn.w r1, #1
     mov edi, W_EQ; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-1:  mov edi, 0xFB90; mov esi, 0xF0F1; call wa32_t2  # sdiv r0, r0, r1
+1:  mov edi, 0xF0F1FB90; call emit_word  # sdiv r0, r0, r1
     jmp .Lwb_ret
-2:  mov edi, 0xFBB0; mov esi, 0xF0F1; call wa32_t2  # udiv r0, r0, r1
+2:  mov edi, 0xF0F1FBB0; call emit_word  # udiv r0, r0, r1
     jmp .Lwb_ret
 
 .Lwb_rem:
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_EQ; mov esi, TRAP_DIV0; call wa32_emit_b_trap
     mov edi, r12d; call wa32_is_unsigned; test eax, eax; jnz 1f
-    mov edi, 0xFB90; mov esi, 0xF2F1; call wa32_t2  # sdiv r2, r0, r1
+    mov edi, 0xF2F1FB90; call emit_word  # sdiv r2, r0, r1
     jmp 2f
-1:  mov edi, 0xFBB0; mov esi, 0xF2F1; call wa32_t2  # udiv r2, r0, r1
-2:  mov edi, 0xFB02; mov esi, 0x0011; call wa32_t2  # mls r0, r2, r1, r0
+1:  mov edi, 0xF2F1FBB0; call emit_word  # udiv r2, r0, r1
+2:  mov edi, 0x0011FB02; call emit_word  # mls r0, r2, r1, r0
     jmp .Lwb_ret
 
 .Lwb_and: mov edi, 0xEA00; mov esi, 0x0001; call wa32_t2; jmp .Lwb_ret
@@ -1594,7 +1598,7 @@ wa32_emit_binop:
     lea rax, [rip + .Lwa32_ty_size]; movzx esi, byte ptr [rax + r12]; shl esi, 3
     mov edi, 0xF1B1; or esi, 0x0F00; call wa32_t2   # cmp.w r1, #width
     mov edi, W_CS; mov esi, TRAP_SHIFT; call wa32_emit_b_trap
-    mov edi, 0xFA00; mov esi, 0xF001; call wa32_t2  # lsl.w r0, r0, r1
+    mov edi, 0xF001FA00; call emit_word  # lsl.w r0, r0, r1
     mov edi, r12d; call wa32_emit_wrap; jmp .Lwb_ret
 
 .Lwb_shr:
@@ -1613,7 +1617,7 @@ wa32_emit_binop:
 .Lwb_ge:  mov edi, r12d; call wa32_is_unsigned; mov ebx, W_GE; test eax, eax; jz .Lwb_cmp; mov ebx, W_CS
 .Lwb_cmp:
     # cmp.w r0, r1; mov r0, #1; b<cc>.w +4; mov r0, #0
-    mov edi, 0xEBB0; mov esi, 0x0F01; call wa32_t2
+    mov edi, 0x0F01EBB0; call emit_word
     xor edi, edi; mov esi, 1; call wa32_movw
     mov edi, ebx; call wa32_emit_b_ph; push rax
     xor edi, edi; xor esi, esi; call wa32_movw
@@ -1650,13 +1654,13 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_addw:
-    mov edi, 0xEB10; mov esi, 0x0002; call wa32_t2  # adds.w r0, r0, r2
-    mov edi, 0xEB41; mov esi, 0x0103; call wa32_t2  # adc.w r1, r1, r3
+    mov edi, 0x0002EB10; call emit_word  # adds.w r0, r0, r2
+    mov edi, 0x0103EB41; call emit_word  # adc.w r1, r1, r3
     jmp .Lwb64_ret
 
 .Lwb64_subw:
-    mov edi, 0xEBB0; mov esi, 0x0002; call wa32_t2  # subs.w r0, r0, r2
-    mov edi, 0xEB61; mov esi, 0x0103; call wa32_t2  # sbc.w r1, r1, r3
+    mov edi, 0x0002EBB0; call emit_word  # subs.w r0, r0, r2
+    mov edi, 0x0103EB61; call emit_word  # sbc.w r1, r1, r3
     jmp .Lwb64_ret
 
 .Lwb64_mulw:
@@ -1665,8 +1669,8 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_add:
-    mov edi, 0xEB10; mov esi, 0x0002; call wa32_t2  # adds.w r0, r0, r2
-    mov edi, 0xEB51; mov esi, 0x0103; call wa32_t2  # adcs.w r1, r1, r3
+    mov edi, 0x0002EB10; call emit_word  # adds.w r0, r0, r2
+    mov edi, 0x0103EB51; call emit_word  # adcs.w r1, r1, r3
     cmp ebx, TOK_PLUS_SAT; je .Lwb64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lwb64_ret
     mov edi, W_VS
@@ -1676,8 +1680,8 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_sub:
-    mov edi, 0xEBB0; mov esi, 0x0002; call wa32_t2  # subs.w r0, r0, r2
-    mov edi, 0xEB71; mov esi, 0x0103; call wa32_t2  # sbcs.w r1, r1, r3
+    mov edi, 0x0002EBB0; call emit_word  # subs.w r0, r0, r2
+    mov edi, 0x0103EB71; call emit_word  # sbcs.w r1, r1, r3
     cmp ebx, TOK_MINUS_SAT; je .Lwb64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lwb64_ret
     mov edi, W_VS
@@ -1690,12 +1694,12 @@ wa32_emit_binop64:
 .Lwb64_sat:
     cmp r12d, TY_U64; je 1f
     mov edi, W_VC; call wa32_emit_b_ph; push rax
-    mov edi, 0xEA4F; mov esi, 0x70E1; call wa32_t2  # asr.w r0, r1, #31
-    mov edi, 0xF080; mov esi, 0x4100; call wa32_t2  # eor.w r1, r0, #0x80000000
+    mov edi, 0x70E1EA4F; call emit_word  # asr.w r0, r1, #31
+    mov edi, 0x4100F080; call emit_word  # eor.w r1, r0, #0x80000000
     jmp 3f
 1:  cmp ebx, TOK_MINUS_SAT; je 2f
     mov edi, W_CC; call wa32_emit_b_ph; push rax
-    mov edi, 0xF06F; xor esi, esi; call wa32_t2     # mvn.w r0, #0
+    mov edi, 0x0000F06F; call emit_word  # mvn.w r0, #0
     jmp 4f
 2:  mov edi, W_CS; call wa32_emit_b_ph; push rax
     xor edi, edi; xor esi, esi; call wa32_movw
@@ -1733,33 +1737,33 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_and:
-    mov edi, 0xEA00; mov esi, 0x0002; call wa32_t2  # and.w r0, r0, r2
-    mov edi, 0xEA01; mov esi, 0x0103; call wa32_t2  # and.w r1, r1, r3
+    mov edi, 0x0002EA00; call emit_word  # and.w r0, r0, r2
+    mov edi, 0x0103EA01; call emit_word  # and.w r1, r1, r3
     jmp .Lwb64_ret
 
 .Lwb64_or:
-    mov edi, 0xEA40; mov esi, 0x0002; call wa32_t2  # orr.w r0, r0, r2
-    mov edi, 0xEA41; mov esi, 0x0103; call wa32_t2  # orr.w r1, r1, r3
+    mov edi, 0x0002EA40; call emit_word  # orr.w r0, r0, r2
+    mov edi, 0x0103EA41; call emit_word  # orr.w r1, r1, r3
     jmp .Lwb64_ret
 
 .Lwb64_xor:
-    mov edi, 0xEA80; mov esi, 0x0002; call wa32_t2  # eor.w r0, r0, r2
-    mov edi, 0xEA81; mov esi, 0x0103; call wa32_t2  # eor.w r1, r1, r3
+    mov edi, 0x0002EA80; call emit_word  # eor.w r0, r0, r2
+    mov edi, 0x0103EA81; call emit_word  # eor.w r1, r1, r3
     jmp .Lwb64_ret
 
 .Lwb64_shl:
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_NE; mov esi, TRAP_SHIFT; call wa32_emit_b_trap
-    mov edi, 0xF1B2; mov esi, 0x0F40; call wa32_t2  # cmp.w r2, #64
+    mov edi, 0x0F40F1B2; call emit_word  # cmp.w r2, #64
     mov edi, W_CS; mov esi, TRAP_SHIFT; call wa32_emit_b_trap
     mov edi, 12; xor esi, esi; call wa32_movw
     mov edi, WA32_HELPER_SH64; call wa32_emit_bl_helper
     jmp .Lwb64_ret
 
 .Lwb64_shr:
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_NE; mov esi, TRAP_SHIFT; call wa32_emit_b_trap
-    mov edi, 0xF1B2; mov esi, 0x0F40; call wa32_t2  # cmp.w r2, #64
+    mov edi, 0x0F40F1B2; call emit_word  # cmp.w r2, #64
     mov edi, W_CS; mov esi, TRAP_SHIFT; call wa32_emit_b_trap
     mov esi, 1
     cmp r12d, TY_U64; jne 1f
@@ -1769,9 +1773,9 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_eq:
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2  # cmp.w r0, r2
+    mov edi, 0x0F02EBB0; call emit_word  # cmp.w r0, r2
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xEBB1; mov esi, 0x0F03; call wa32_t2  # cmp.w r1, r3
+    mov edi, 0x0F03EBB1; call emit_word  # cmp.w r1, r3
     mov edi, W_NE; call wa32_emit_b_ph; push rax
     xor edi, edi; mov esi, 1; call wa32_movw
     mov edi, W_AL; call wa32_emit_b_ph; mov r12, rax
@@ -1782,9 +1786,9 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_neq:
-    mov edi, 0xEBB0; mov esi, 0x0F02; call wa32_t2
+    mov edi, 0x0F02EBB0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xEBB1; mov esi, 0x0F03; call wa32_t2
+    mov edi, 0x0F03EBB1; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; push rax
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, W_AL; call wa32_emit_b_ph; mov r12, rax
@@ -1795,29 +1799,29 @@ wa32_emit_binop64:
     jmp .Lwb64_ret
 
 .Lwb64_lt:
-    mov edi, 0xEBB0; mov esi, 0x0C02; call wa32_t2  # subs.w r12, r0, r2
-    mov edi, 0xEB71; mov esi, 0x0C03; call wa32_t2  # sbcs.w r12, r1, r3
+    mov edi, 0x0C02EBB0; call emit_word  # subs.w r12, r0, r2
+    mov edi, 0x0C03EB71; call emit_word  # sbcs.w r12, r1, r3
     mov ebx, W_LT
     cmp r12d, TY_U64; jne .Lwb64_setcc
     mov ebx, W_CC; jmp .Lwb64_setcc
 
 .Lwb64_ge:
-    mov edi, 0xEBB0; mov esi, 0x0C02; call wa32_t2
-    mov edi, 0xEB71; mov esi, 0x0C03; call wa32_t2
+    mov edi, 0x0C02EBB0; call emit_word
+    mov edi, 0x0C03EB71; call emit_word
     mov ebx, W_GE
     cmp r12d, TY_U64; jne .Lwb64_setcc
     mov ebx, W_CS; jmp .Lwb64_setcc
 
 .Lwb64_gt:
-    mov edi, 0xEBB2; mov esi, 0x0C00; call wa32_t2  # subs.w r12, r2, r0
-    mov edi, 0xEB73; mov esi, 0x0C01; call wa32_t2  # sbcs.w r12, r3, r1
+    mov edi, 0x0C00EBB2; call emit_word  # subs.w r12, r2, r0
+    mov edi, 0x0C01EB73; call emit_word  # sbcs.w r12, r3, r1
     mov ebx, W_LT
     cmp r12d, TY_U64; jne .Lwb64_setcc
     mov ebx, W_CC; jmp .Lwb64_setcc
 
 .Lwb64_le:
-    mov edi, 0xEBB2; mov esi, 0x0C00; call wa32_t2
-    mov edi, 0xEB73; mov esi, 0x0C01; call wa32_t2
+    mov edi, 0x0C00EBB2; call emit_word
+    mov edi, 0x0C01EB73; call emit_word
     mov ebx, W_GE
     cmp r12d, TY_U64; jne .Lwb64_setcc
     mov ebx, W_CS
@@ -1882,7 +1886,7 @@ wa32_emit_expr:
     # Materialize the tag and each scalar field in the enum's temporary.
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
     mov edi, r13d; mov esi, 2; call wa32_lea_var
-    mov edi, 0xF8C2; xor esi, esi; call wa32_t2     # str.w r0, [r2, #0] (tag)
+    mov edi, 0x0000F8C2; call emit_word  # str.w r0, [r2, #0] (tag)
     mov r14, qword ptr [r12 + NODE_OFF_A]
     mov r15d, 8
 1:  cmp r14, -1; je 2f
@@ -1902,8 +1906,8 @@ wa32_emit_expr:
 
 .Lwe_try_op:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF8D0; mov esi, 0x1000; call wa32_t2  # ldr.w r1, [r0]
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x1000F8D0; call emit_word  # ldr.w r1, [r0]
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     cmp dword ptr [r12 + NODE_OFF_SYM], 0; je 1f
     mov edi, W_AL; call wa32_emit_b_ph
@@ -1923,10 +1927,10 @@ wa32_emit_expr:
     test eax, eax; jnz 4f
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jz 5f
-    mov edi, 0xF8D0; mov esi, 0x100C; call wa32_t2  # ldr.w r1, [r0, #12]
-5:  mov edi, 0xF8D0; mov esi, 8; call wa32_t2       # ldr.w r0, [r0, #8]
+    mov edi, 0x100CF8D0; call emit_word  # ldr.w r1, [r0, #12]
+5:  mov edi, 0x0008F8D0; call emit_word  # ldr.w r0, [r0, #8]
     jmp .Lwe_ret
-4:  mov edi, 0xF100; mov esi, 8; call wa32_t2       # add.w r0, r0, #8
+4:  mov edi, 0x0008F100; call emit_word  # add.w r0, r0, #8
     jmp .Lwe_ret
 
 .Lwe_result:
@@ -1940,23 +1944,23 @@ wa32_emit_expr:
     shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
     mov edi, dword ptr [r14 + NODE_OFF_TYPE]; call ty_agg_size
     test eax, eax; jnz 1f
-    mov edi, 0xF8C2; mov esi, 8; call wa32_t2       # str.w r0, [r2, #8]
+    mov edi, 0x0008F8C2; call emit_word  # str.w r0, [r2, #8]
     mov edi, dword ptr [r14 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jz 2f
-    mov edi, 0xF8C2; mov esi, 0x100C; call wa32_t2  # str.w r1, [r2, #12]
+    mov edi, 0x100CF8C2; call emit_word  # str.w r1, [r2, #12]
 2:  xor esi, esi
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_RES_ERR; sete sil
     mov edi, 1; call wa32_movw
-    mov edi, 0xF8C2; mov esi, 0x1000; call wa32_t2  # str.w r1, [r2, #0]
+    mov edi, 0x1000F8C2; call emit_word  # str.w r1, [r2, #0]
     xor edi, edi; mov esi, 2; call wa32_mov_rr
     jmp .Lwe_ret
 1:  push rax
     xor esi, esi
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_RES_ERR; sete sil
     mov edi, 1; call wa32_movw
-    mov edi, 0xF8C2; mov esi, 0x1000; call wa32_t2  # str.w r1, [r2, #0]
+    mov edi, 0x1000F8C2; call emit_word  # str.w r1, [r2, #0]
     mov edi, 1; xor esi, esi; call wa32_mov_rr
-    mov edi, 0xF102; mov esi, 0x0208; call wa32_t2  # add.w r2, r2, #8
+    mov edi, 0x0208F102; call emit_word  # add.w r2, r2, #8
     pop rdi; call wa32_emit_memcpy
     mov edi, r13d; xor esi, esi; call wa32_lea_var
     jmp .Lwe_ret
@@ -1971,7 +1975,7 @@ wa32_emit_expr:
     mov ecx, dword ptr [r15 + NODE_OFF_EXTRA]
     test ecx, ecx; jz 10f
     mov edi, 3; mov esi, ecx; call wa32_mov_imm32
-    mov edi, 0xEB02; mov esi, 0x0203; call wa32_t2
+    mov edi, 0x0203EB02; call emit_word
 10: mov edi, dword ptr [r15 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 11f; mov edi, TY_I32
 11: call wa32_store_r2
     movsxd r14, dword ptr [r15 + NODE_OFF_NEXT]; jmp 1b
@@ -1983,7 +1987,7 @@ wa32_emit_expr:
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     test ecx, ecx; jz 1f
     mov edi, 3; mov esi, ecx; call wa32_mov_imm32
-    mov edi, 0xEB02; mov esi, 0x0203; call wa32_t2
+    mov edi, 0x0203EB02; call emit_word
 1:  mov edi, dword ptr [r12 + NODE_OFF_TYPE]; cmp edi, TY_ENUM_BASE; jb 2f; mov edi, TY_I32
 2:  call wa32_load_r2; jmp .Lwe_ret
 
@@ -1994,25 +1998,25 @@ wa32_emit_expr:
     cmp eax, TOK_TILDE; je 2f
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jnz 3f
-    mov edi, 0xF1C0; xor esi, esi; call wa32_t2     # rsb.w r0, r0, #0
+    mov edi, 0x0000F1C0; call emit_word  # rsb.w r0, r0, #0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_emit_wrap; jmp .Lwe_ret
 3:  mov edi, 12; xor esi, esi; call wa32_movw       # movw r12, #0
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2     # rsbs.w r0, r0, #0
-    mov edi, 0xEB7C; mov esi, 0x0101; call wa32_t2  # sbcs.w r1, r12, r1
+    mov edi, 0x0000F1D0; call emit_word  # rsbs.w r0, r0, #0
+    mov edi, 0x0101EB7C; call emit_word  # sbcs.w r1, r12, r1
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lwe_ret
     mov edi, W_VS; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     jmp .Lwe_ret
-1:  mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2  # cmp.w r0, #0
+1:  mov edi, 0x0F00F1B0; call emit_word  # cmp.w r0, #0
     xor edi, edi; mov esi, 1; call wa32_movw
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
     xor edi, edi; xor esi, esi; call wa32_movw
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     jmp .Lwe_ret
-2:  mov edi, 0xEA6F; xor esi, esi; call wa32_t2     # mvn.w r0, r0
+2:  mov edi, 0x0000EA6F; call emit_word  # mvn.w r0, r0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jnz 4f
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call wa32_emit_wrap; jmp .Lwe_ret
-4:  mov edi, 0xEA6F; mov esi, 0x0101; call wa32_t2  # mvn.w r1, r1
+4:  mov edi, 0x0101EA6F; call emit_word  # mvn.w r1, r1
     jmp .Lwe_ret
 
 .Lwe_binary:
@@ -2034,25 +2038,25 @@ wa32_emit_expr:
 2:
     mov edi, HELPER_STR_EQ; call wa32_emit_bl_helper
     cmp ebx, TOK_NEQ; jne .Lwe_ret
-    mov edi, 0xF080; mov esi, 0x0001; call wa32_t2  # eor.w r0, r0, #1
+    mov edi, 0x0001F080; call emit_word  # eor.w r0, r0, #1
     jmp .Lwe_ret
 1:  mov edi, ebx; mov esi, r13d; call wa32_emit_binop; jmp .Lwe_ret
 
 .Lwe_binary64:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xE92D; mov esi, 0x0003; call wa32_t2  # push.w {r0, r1}
+    mov edi, 0x0003E92D; call emit_word  # push.w {r0, r1}
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_expr
     mov edi, 2; xor esi, esi; call wa32_mov_rr      # r2 = rhs lo
     mov edi, 3; mov esi, 1; call wa32_mov_rr        # r3 = rhs hi
-    mov edi, 0xE8BD; mov esi, 0x0003; call wa32_t2  # pop.w {r0, r1}
+    mov edi, 0x0003E8BD; call emit_word  # pop.w {r0, r1}
     mov edi, ebx; mov esi, r13d; call wa32_emit_binop64; jmp .Lwe_ret
 
 .Lwe_and:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     xor edi, edi; mov esi, 1; call wa32_movw
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
@@ -2062,10 +2066,10 @@ wa32_emit_expr:
 
 .Lwe_or:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, W_AL; call wa32_emit_b_ph; mov r15, rax
@@ -2106,7 +2110,7 @@ wa32_emit_expr:
     shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
     mov edi, dword ptr [r13 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jz 1f
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_NE; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 1:  xor edi, edi; call wa32_push
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call wa32_load_var
@@ -2114,9 +2118,9 @@ wa32_emit_expr:
     mov edi, HELPER_STR_LEN; call wa32_emit_bl_helper
     mov edi, 2; call wa32_pop
     mov edi, 1; call wa32_pop
-    mov edi, 0xEBB1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, r0
+    mov edi, 0x0F00EBB1; call emit_word  # cmp.w r1, r0
     mov edi, W_CS; mov esi, TRAP_INDEX; call wa32_emit_b_trap
-    mov edi, 0xF812; mov esi, 0x0001; call wa32_t2  # ldrb.w r0, [r2, r1]
+    mov edi, 0x0001F812; call emit_word  # ldrb.w r0, [r2, r1]
     jmp .Lwe_ret
 
 .Lwe_len:
@@ -2128,7 +2132,7 @@ wa32_emit_expr:
     test eax, VMETA_BYREF; jnz 4f
     call wa32_lea_var; jmp 5f
 4:  call wa32_load_var
-5:  mov edi, 0xF8D0; mov esi, 8; call wa32_t2       # builder length
+5:  mov edi, 0x0008F8D0; call emit_word  # builder length
     mov edi, 1; xor esi, esi; call wa32_movw
     jmp .Lwe_ret
 3:  cmp eax, TY_STR; je 1f
@@ -2176,7 +2180,7 @@ wa32_emit_expr:
 1:  mov edi, 2; mov esi, r14d; call wa32_movw
     mov edi, HELPER_I64_TO_STR; call wa32_emit_bl_helper; jmp .Lwe_ret
 .Lwm_bool_string:
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     lea rdi, [rip + .Lwa32_s_true]; mov esi, 4; call wa32_add_rodata
     xor edi, edi; mov esi, PATCH_RODATA; mov edx, eax; call wa32_mov_abs
@@ -2192,11 +2196,11 @@ wa32_emit_expr:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_SB; jne .Lwe_unsupported
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF8D0; mov esi, 8; call wa32_t2       # ldr.w r0, [r0, #8]
+    mov edi, 0x0008F8D0; call emit_word  # ldr.w r0, [r0, #8]
     cmp ebx, BUILTIN_VEC_IS_EMPTY; je 1f
     mov edi, 1; xor esi, esi; call wa32_movw        # i64 hi = 0
     jmp .Lwe_ret
-1:  mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+1:  mov edi, 0x0F00F1B0; call emit_word
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     xor edi, edi; mov esi, 1; call wa32_movw
@@ -2205,7 +2209,7 @@ wa32_emit_expr:
 .Lwm_sb_clear:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
     mov edi, 1; xor esi, esi; call wa32_movw
-    mov edi, 0xF8C0; mov esi, 0x1008; call wa32_t2
+    mov edi, 0x1008F8C0; call emit_word
     jmp .Lwe_ret
 .Lwm_sb_string:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
@@ -2244,7 +2248,7 @@ wa32_emit_expr:
     shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
     mov edi, dword ptr [r13 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jz 1f
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_NE; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 1:  xor edi, edi; call wa32_push
     movsxd r14, dword ptr [r13 + NODE_OFF_NEXT]
@@ -2252,7 +2256,7 @@ wa32_emit_expr:
     shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
     mov edi, dword ptr [r14 + NODE_OFF_TYPE]; call wa32_is_64
     test eax, eax; jz 2f
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_NE; mov esi, TRAP_INDEX; call wa32_emit_b_trap
 2:  mov edi, 2; xor esi, esi; call wa32_mov_rr
     mov edi, 1; call wa32_pop
@@ -2354,7 +2358,7 @@ wa32_emit_expr:
     pop rdi; call wa32_is_64; test eax, eax; jnz 33f
     xor edi, edi; call wa32_push
     pop r8; pop rcx; inc ecx; jmp 3b
-33: mov edi, 0xE92D; mov esi, 0x0003; call wa32_t2  # push.w {r0, r1}
+33: mov edi, 0x0003E92D; call emit_word  # push.w {r0, r1}
     pop r8; pop rcx; add ecx, 2; jmp 3b
 4:  test dword ptr [r14 + FN_OFF_FLAGS], FLAG_FN_SRET; jz 5f
     push rcx
@@ -2364,13 +2368,13 @@ wa32_emit_expr:
 5:  add rsp, 256
     push rcx
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF000; mov esi, 0xD000; call wa32_t2
+    mov edi, 0xD000F000; call emit_word
     mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
     pop rcx
     test ecx, ecx; jz .Lwe_ret
     shl ecx, 2
     mov edi, 12; mov esi, ecx; call wa32_mov_imm32
-    mov edi, 0xEB0D; mov esi, 0x0D0C; call wa32_t2  # add.w sp, sp, r12
+    mov edi, 0x0D0CEB0D; call emit_word  # add.w sp, sp, r12
     jmp .Lwe_ret
 
 .Lwc_print:   xor r14d, r14d; jmp 1f
@@ -2385,7 +2389,7 @@ wa32_emit_expr:
     cmp r15d, TY_U64;  je 23f
     cmp r15d, TY_I64;  je 24f
     mov edi, r15d; call wa32_is_unsigned; test eax, eax; jnz 25f
-    mov edi, 0xEA4F; mov esi, 0x71E0; call wa32_t2  # asr.w r1, r0, #31
+    mov edi, 0x71E0EA4F; call emit_word  # asr.w r1, r0, #31
 24: mov edi, HELPER_PRINT_I64;  call wa32_emit_bl_helper; jmp 3f
 25: mov edi, 1; xor esi, esi; call wa32_movw
 23: mov edi, HELPER_PRINT_U64;  call wa32_emit_bl_helper; jmp 3f
@@ -2404,15 +2408,17 @@ wa32_emit_expr:
 
 .Lwc_assert:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; xor esi, esi; call wa32_emit_b_trap; jmp .Lwe_ret
 
 .Lwc_sb_new:
     mov edi, dword ptr [r12 + NODE_OFF_D]; xor esi, esi; call wa32_lea_var
     mov edi, 1; xor esi, esi; call wa32_movw
-    mov edi, 0xF8C0; mov esi, 0x1000; call wa32_t2  # data
-    mov edi, 0xF8C0; mov esi, 0x1008; call wa32_t2  # length
-    mov edi, 0xF8C0; mov esi, 0x1010; call wa32_t2  # capacity
+    WORDS
+    .long 0x1000F8C0         # data
+    .long 0x1008F8C0         # length
+    .long 0x1010F8C0         # capacity
+    WORDS_END
     jmp .Lwe_ret
 
 .Lwc_str_eq:
@@ -2487,7 +2493,7 @@ wa32_emit_expr:
 .Lwc_os_exec:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call wa32_emit_expr
     mov edi, HELPER_OS_EXEC; call wa32_emit_bl_helper
-    mov edi, 0xEA4F; mov esi, 0x71E0; call wa32_t2  # asr.w r1, r0, #31
+    mov edi, 0x71E0EA4F; call emit_word  # asr.w r1, r0, #31
     jmp .Lwe_ret
 
 .Lwc_fs_exists:  mov r13d, 1;  jmp .Lwc_fs_test
@@ -2551,16 +2557,18 @@ wa32_emit_expr:
     mov edi, 3; mov esi, 1; call wa32_movw
     mov edi, HELPER_FS_RAW_IO; call wa32_emit_bl_helper
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 2; call wa32_lea_var
-    mov edi, 0xF110; mov esi, 0x0F01; call wa32_t2  # cmn r0, #1
+    mov edi, 0x0F01F110; call emit_word  # cmn r0, #1
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     xor edi, edi; mov esi, 1; call wa32_mov_rr      # r0 = error
     mov edi, 1; mov esi, 1; call wa32_movw
     mov edi, r13d; call wa32_patch_here
     mov edi, 3; xor esi, esi; call wa32_movw
-    mov edi, 0xF8C2; mov esi, 0x1000; call wa32_t2  # [r2+0] = tag
-    mov edi, 0xF8C2; mov esi, 0x3004; call wa32_t2  # [r2+4] = 0
-    mov edi, 0xF8C2; mov esi, 0x0008; call wa32_t2  # [r2+8] = bytes/err
-    mov edi, 0xF8C2; mov esi, 0x300C; call wa32_t2  # [r2+12] = 0
+    WORDS
+    .long 0x1000F8C2         # [r2+0] = tag
+    .long 0x3004F8C2         # [r2+4] = 0
+    .long 0x0008F8C2         # [r2+8] = bytes/err
+    .long 0x300CF8C2         # [r2+12] = 0
+    WORDS_END
     xor edi, edi; mov esi, 2; call wa32_mov_rr
     jmp .Lwe_ret
 
@@ -2574,7 +2582,7 @@ wa32_emit_expr:
     xor edi, edi; call wa32_pop
     mov edi, 3; xor esi, esi; call wa32_mov_imm32
     mov edi, HELPER_FS_RAW_IO; call wa32_emit_bl_helper
-    mov edi, 0xEA4F; mov esi, 0x71E0; call wa32_t2  # asr.w r1, r0, #31
+    mov edi, 0x71E0EA4F; call emit_word  # asr.w r1, r0, #31
     jmp .Lwe_ret
 
 .Lwc_fs_write_bytes:
@@ -2590,14 +2598,14 @@ wa32_emit_expr:
     mov edi, 2; call wa32_pop                       # r2 = ptr
     mov edi, 3; call wa32_pop                       # r3 = path
     # Clamp 64-bit signed len (r1:r0) to [0..r12] in r12
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 12; xor esi, esi; call wa32_movw       # negative -> 0
     mov edi, W_AL; call wa32_emit_b_ph; mov r13, rax
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # >2^32 -> keep cap
-    mov edi, 0xEBB0; mov esi, 0x0F0C; call wa32_t2  # cmp.w r0, r12
+    mov edi, 0x0F0CEBB0; call emit_word  # cmp.w r0, r12
     mov edi, W_CS; call wa32_emit_b_ph; push rax    # >= cap -> keep cap
     mov edi, 12; xor esi, esi; call wa32_mov_rr     # r12 = r0
     pop rdi; call wa32_patch_here
@@ -2609,7 +2617,7 @@ wa32_emit_expr:
     mov edi, 2; mov esi, 12; call wa32_mov_rr       # r2 = len
     mov edi, 3; mov esi, 1; call wa32_movw          # r3 = 1 (write)
     mov edi, HELPER_FS_RAW_IO; call wa32_emit_bl_helper
-    mov edi, 0xEA4F; mov esi, 0x71E0; call wa32_t2  # asr.w r1, r0, #31
+    mov edi, 0x71E0EA4F; call emit_word  # asr.w r1, r0, #31
     jmp .Lwe_ret
 .Lwe_unsupported:
     mov rdi, r12
@@ -2623,28 +2631,28 @@ wa32_emit_expr:
 # wa32_emit_write_fd(edi=std_handle: -11 stdout, -12 stderr): writes (r1=buf, r2=len)
 wa32_emit_write_fd:
     push rbx; mov ebx, edi
-    mov edi, 0xE92D; mov esi, 0x4030; call wa32_t2  # push.w {r4, r5, lr}
-    mov edi, 0xF1AD; mov esi, 0x0D14; call wa32_t2  # sub.w sp, sp, #20 (8B aligned: 12+20=32)
+    mov edi, 0x4030E92D; call emit_word  # push.w {r4, r5, lr}
+    mov edi, 0x0D14F1AD; call emit_word  # sub.w sp, sp, #20 (8B aligned: 12+20=32)
     mov edi, 4; mov esi, 1; call wa32_mov_rr        # r4 = buf
     mov edi, 5; mov esi, 2; call wa32_mov_rr        # r5 = len
     xor edi, edi; mov esi, ebx; call wa32_mov_imm32 # r0 = std_handle
     mov edi, WIN_IAT_GET_STD_HANDLE; call wa32_call_iat
     mov edi, 1; mov esi, 4; call wa32_mov_rr        # r1 = buf
     mov edi, 2; mov esi, 5; call wa32_mov_rr        # r2 = len
-    mov edi, 0xF10D; mov esi, 0x0308; call wa32_t2  # add.w r3, sp, #8 (&written)
+    mov edi, 0x0308F10D; call emit_word  # add.w r3, sp, #8 (&written)
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF8CD; mov esi, 0xC000; call wa32_t2  # str.w r12, [sp, #0] (lpOverlapped=NULL)
+    mov edi, 0xC000F8CD; call emit_word  # str.w r12, [sp, #0] (lpOverlapped=NULL)
     mov edi, WIN_IAT_WRITE_FILE; call wa32_call_iat
-    mov edi, 0xF10D; mov esi, 0x0D14; call wa32_t2  # add.w sp, sp, #20
-    mov edi, 0xE8BD; mov esi, 0x4030; call wa32_t2  # pop.w {r4, r5, lr}
+    mov edi, 0x0D14F10D; call emit_word  # add.w sp, sp, #20
+    mov edi, 0x4030E8BD; call emit_word  # pop.w {r4, r5, lr}
     pop rbx; ret
 
 # Luma expressions may leave a word on the stack. Align SP for the Win32 ABI
 # and restore the exact incoming SP even when called with stacked arguments.
 wa32_emit_api_enter:
-    mov edi, 0xE92D; mov esi, 0x4070; call wa32_t2  # push.w {r4-r6, lr}
+    mov edi, 0x4070E92D; call emit_word  # push.w {r4-r6, lr}
     mov edi, 6; mov esi, 13; call wa32_mov_rr
-    mov edi, 0xF026; mov esi, 0x0C07; call wa32_t2  # bic.w r12, r6, #7
+    mov edi, 0x0C07F026; call emit_word  # bic.w r12, r6, #7
     mov edi, 13; mov esi, 12; jmp wa32_mov_rr
 
 # Inlined calls with register arguments must also preserve the caller's SP.
@@ -2662,22 +2670,26 @@ wa32_emit_api_leave:
 # r4 = Result address, r1 = tag, r0 = lo (value or Win32 error code), r2 = hi
 wa32_emit_api_result:
     mov edi, 3; xor esi, esi; call wa32_movw
-    mov edi, 0xF8C4; mov esi, 0x1000; call wa32_t2  # [r4+0] = tag
-    mov edi, 0xF8C4; mov esi, 0x3004; call wa32_t2  # [r4+4] = 0
-    mov edi, 0xF8C4; mov esi, 0x0008; call wa32_t2  # [r4+8] = lo
-    mov edi, 0xF8C4; mov esi, 0x200C; call wa32_t2  # [r4+12] = hi
+    WORDS
+    .long 0x1000F8C4         # [r4+0] = tag
+    .long 0x3004F8C4         # [r4+4] = 0
+    .long 0x0008F8C4         # [r4+8] = lo
+    .long 0x200CF8C4         # [r4+12] = hi
+    WORDS_END
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     jmp wa32_emit_api_leave
 
 # Emit a byte copy from r1 to r0. r0 advances by r2, r2 becomes zero.
 wa32_emit_copy_span:
     push r13; push r14
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF811; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r1], #1
-    mov edi, 0xF800; mov esi, 0x3B01; call wa32_t2  # strb.w r3, [r0], #1
-    mov edi, 0xF1B2; mov esi, 0x0201; call wa32_t2  # subs.w r2, r2, #1
+    WORDS
+    .long 0x3B01F811         # ldrb.w r3, [r1], #1
+    .long 0x3B01F800         # strb.w r3, [r0], #1
+    .long 0x0201F1B2         # subs.w r2, r2, #1
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, r14d; call wa32_patch_here
@@ -2705,16 +2717,18 @@ wa32_emit_digits:
     mov edi, 3; xor esi, esi; call wa32_movw
     mov edi, 12; mov esi, 1; call wa32_movw         # unsigned quot, rem in r3:r2
     mov edi, WA32_HELPER_DIVMOD64; call wa32_emit_bl_helper
-    mov edi, 0xF102; mov esi, 0x0230; call wa32_t2  # add.w r2, r2, #'0'
-    mov edi, 0xF1A6; mov esi, 0x0601; call wa32_t2  # sub.w r6, r6, #1
-    mov edi, 0xF886; mov esi, 0x2000; call wa32_t2  # strb.w r2, [r6, #0]
-    mov edi, 0xEA50; mov esi, 0x0C01; call wa32_t2  # orrs.w r12, r0, r1
+    WORDS
+    .long 0x0230F102         # add.w r2, r2, #'0'
+    .long 0x0601F1A6         # sub.w r6, r6, #1
+    .long 0x2000F886         # strb.w r2, [r6, #0]
+    .long 0x0C01EA50         # orrs.w r12, r0, r1
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
-    mov edi, 0xF1B5; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B5; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
     mov edi, 1; mov esi, 45; call wa32_movw         # '-'
-    mov edi, 0xF1A6; mov esi, 0x0601; call wa32_t2
-    mov edi, 0xF886; mov esi, 0x1000; call wa32_t2
+    mov edi, 0x0601F1A6; call emit_word
+    mov edi, 0x1000F886; call emit_word
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     pop r13; ret
 
@@ -2736,72 +2750,80 @@ wa32_emit_runtime_helpers:
 .Lwh_mul64:
     bt rbx, WA32_HELPER_MUL64; jnc .Lwh_divmod64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + WA32_HELPER_MUL64 * 8], rax
-    mov edi, 0xE92D; mov esi, 0x41F0; call wa32_t2  # push.w {r4..r8, lr}
+    mov edi, 0x41F0E92D; call emit_word  # push.w {r4..r8, lr}
     mov edi, 8; mov esi, 12; call wa32_mov_rr       # r8 = mode
-    mov edi, 0xF018; mov esi, 0x0F03; call wa32_t2  # tst.w r8, #3 (signed?)
+    mov edi, 0x0F03F018; call emit_word  # tst.w r8, #3 (signed?)
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [1] not signed
-    mov edi, 0xEA81; mov esi, 0x0703; call wa32_t2  # eor.w r7, r1, r3
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0703EA81; call emit_word  # eor.w r7, r1, r3
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2     # rsbs.w r0, r0, #0
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2  # sbc.w r1, r12, r1
+    mov edi, 0x0000F1D0; call emit_word  # rsbs.w r0, r0, #0
+    mov edi, 0x0101EB6C; call emit_word  # sbc.w r1, r12, r1
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D2; mov esi, 0x0200; call wa32_t2  # rsbs.w r2, r2, #0
-    mov edi, 0xEB6C; mov esi, 0x0303; call wa32_t2  # sbc.w r3, r12, r3
+    mov edi, 0x0200F1D2; call emit_word  # rsbs.w r2, r2, #0
+    mov edi, 0x0303EB6C; call emit_word  # sbc.w r3, r12, r3
     pop rdi; call wa32_patch_here
-    mov edi, 0xF007; mov esi, 0x4700; call wa32_t2  # and.w r7, r7, #0x80000000
-    mov edi, 0xEA48; mov esi, 0x0807; call wa32_t2  # orr.w r8, r8, r7
-    mov edi, 0xF048; mov esi, 0x0804; call wa32_t2  # orr.w r8, r8, #4 (signed flag)
+    WORDS
+    .long 0x4700F007         # and.w r7, r7, #0x80000000
+    .long 0x0807EA48         # orr.w r8, r8, r7
+    .long 0x0804F048         # orr.w r8, r8, #4 (signed flag)
+    WORDS_END
     pop rdi; call wa32_patch_here                   # [1]
-    mov edi, 0xFBA0; mov esi, 0x4502; call wa32_t2  # umull r4, r5, r0, r2
-    mov edi, 0xFBA0; mov esi, 0x6703; call wa32_t2  # umull r6, r7, r0, r3
-    mov edi, 0xEB15; mov esi, 0x0506; call wa32_t2  # adds.w r5, r5, r6
-    mov edi, 0xF147; mov esi, 0x0700; call wa32_t2  # adc.w r7, r7, #0
-    mov edi, 0xFBA1; mov esi, 0x6C02; call wa32_t2  # umull r6, r12, r1, r2
-    mov edi, 0xEB15; mov esi, 0x0506; call wa32_t2  # adds.w r5, r5, r6
-    mov edi, 0xF14C; mov esi, 0x0C00; call wa32_t2  # adc.w r12, r12, #0
-    mov edi, 0xEA47; mov esi, 0x070C; call wa32_t2  # orr.w r7, r7, r12
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    WORDS
+    .long 0x4502FBA0         # umull r4, r5, r0, r2
+    .long 0x6703FBA0         # umull r6, r7, r0, r3
+    .long 0x0506EB15         # adds.w r5, r5, r6
+    .long 0x0700F147         # adc.w r7, r7, #0
+    .long 0x6C02FBA1         # umull r6, r12, r1, r2
+    .long 0x0506EB15         # adds.w r5, r5, r6
+    .long 0x0C00F14C         # adc.w r12, r12, #0
+    .long 0x070CEA47         # orr.w r7, r7, r12
+    .long 0x0F00F1B1         # cmp.w r1, #0
+    WORDS_END
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xEA47; mov esi, 0x0703; call wa32_t2  # orr.w r7, r7, r3
+    mov edi, 0x0703EA47; call emit_word  # orr.w r7, r7, r3
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1B8; mov esi, 0x0F02; call wa32_t2  # cmp.w r8, #2 (wrap?)
+    mov edi, 0x0F02F1B8; call emit_word  # cmp.w r8, #2 (wrap?)
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [2] wrap done
-    mov edi, 0xF1B7; mov esi, 0x0F00; call wa32_t2  # cmp.w r7, #0
+    mov edi, 0x0F00F1B7; call emit_word  # cmp.w r7, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [3] trap
-    mov edi, 0xF018; mov esi, 0x0F04; call wa32_t2  # tst.w r8, #4 (signed?)
+    mov edi, 0x0F04F018; call emit_word  # tst.w r8, #4 (signed?)
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [4] unsigned done
-    mov edi, 0xF1B8; mov esi, 0x0F00; call wa32_t2  # cmp.w r8, #0 (neg_sign?)
+    mov edi, 0x0F00F1B8; call emit_word  # cmp.w r8, #0 (neg_sign?)
     mov edi, W_MI; call wa32_emit_b_ph; push rax    # [5] negative result
-    mov edi, 0xF1B5; mov esi, 0x0F00; call wa32_t2  # cmp.w r5, #0
+    mov edi, 0x0F00F1B5; call emit_word  # cmp.w r5, #0
     mov edi, W_MI; call wa32_emit_b_ph; push rax    # [6] trap
     mov edi, W_AL; call wa32_emit_b_ph; push rax    # [7] done
     pop r15                                         # [7]
     pop r14                                         # [6]
     pop rdi; call wa32_patch_here                   # [5]
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D4; mov esi, 0x0400; call wa32_t2  # rsbs.w r4, r4, #0
-    mov edi, 0xEB6C; mov esi, 0x0505; call wa32_t2  # sbc.w r5, r12, r5
-    mov edi, 0xF1B5; mov esi, 0x0F00; call wa32_t2  # cmp.w r5, #0
+    WORDS
+    .long 0x0400F1D4         # rsbs.w r4, r4, #0
+    .long 0x0505EB6C         # sbc.w r5, r12, r5
+    .long 0x0F00F1B5         # cmp.w r5, #0
+    WORDS_END
     mov edi, W_MI; call wa32_emit_b_ph; push rax    # [8] done
-    mov edi, 0xEA54; mov esi, 0x0C05; call wa32_t2  # orrs.w r12, r4, r5
+    mov edi, 0x0C05EA54; call emit_word  # orrs.w r12, r4, r5
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [9] done (0)
     mov edi, r14d; call wa32_patch_here             # [6]
     mov rdi, qword ptr [rsp + 24]; call wa32_patch_here # [3]
-    mov edi, 0xF018; mov esi, 0x0F08; call wa32_t2  # tst.w r8, #8
+    mov edi, 0x0F08F018; call emit_word  # tst.w r8, #8
     mov edi, W_NE; call wa32_emit_b_ph; push rax
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, HELPER_TRAP; call wa32_emit_bl_helper
     pop rdi; call wa32_patch_here
-    mov edi, 0xEA6F; mov esi, 0x74E8; call wa32_t2  # mvn.w r4, r8, asr #31
-    mov edi, 0xF084; mov esi, 0x4500; call wa32_t2  # eor.w r5, r4, #0x80000000
-    mov edi, 0xF018; mov esi, 0x0F01; call wa32_t2  # tst.w r8, #1 (unsigned?)
+    WORDS
+    .long 0x74E8EA6F         # mvn.w r4, r8, asr #31
+    .long 0x4500F084         # eor.w r5, r4, #0x80000000
+    .long 0x0F01F018         # tst.w r8, #1 (unsigned?)
+    WORDS_END
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xF06F; mov esi, 0x0500; call wa32_t2  # mvn.w r5, #0
+    mov edi, 0x0500F06F; call emit_word  # mvn.w r5, #0
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here                   # [9]
     pop rdi; call wa32_patch_here                   # [8]
@@ -2811,95 +2833,105 @@ wa32_emit_runtime_helpers:
     pop rdi; call wa32_patch_here                   # [2]
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     mov edi, 1; mov esi, 5; call wa32_mov_rr
-    mov edi, 0xE8BD; mov esi, 0x81F0; call wa32_t2  # pop.w {r4..r8, pc}
+    mov edi, 0x81F0E8BD; call emit_word  # pop.w {r4..r8, pc}
 
     # --- WA32_HELPER_DIVMOD64(r1:r0=a, r3:r2=b, r12=flags) -> r1:r0=q/r (also r3:r2=urem when quot) ---
 .Lwh_divmod64:
     bt rbx, WA32_HELPER_DIVMOD64; jnc .Lwh_sh64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + WA32_HELPER_DIVMOD64 * 8], rax
-    mov edi, 0xE92D; mov esi, 0x47F0; call wa32_t2  # push.w {r4..r10, lr}
+    mov edi, 0x47F0E92D; call emit_word  # push.w {r4..r10, lr}
     mov edi, 8; mov esi, 12; call wa32_mov_rr       # r8 = flags
-    mov edi, 0xEA52; mov esi, 0x0403; call wa32_t2  # orrs.w r4, r2, r3
+    mov edi, 0x0403EA52; call emit_word  # orrs.w r4, r2, r3
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax # [trap1: div0]
     mov edi, 9; xor esi, esi; call wa32_movw        # r9 = q_neg
     mov edi, 10; xor esi, esi; call wa32_movw       # r10 = r_neg
-    mov edi, 0xF018; mov esi, 0x0F01; call wa32_t2  # tst.w r8, #1 (unsigned?)
+    mov edi, 0x0F01F018; call emit_word  # tst.w r8, #1 (unsigned?)
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [1] unsigned
-    mov edi, 0xF018; mov esi, 0x0F06; call wa32_t2  # tst.w r8, #6
+    mov edi, 0x0F06F018; call emit_word  # tst.w r8, #6
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [1b] skip min check
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2  # cmp.w r0, #0
+    mov edi, 0x0F00F1B0; call emit_word  # cmp.w r0, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF1B1; mov esi, 0x4F00; call wa32_t2  # cmp.w r1, #0x80000000
+    mov edi, 0x4F00F1B1; call emit_word  # cmp.w r1, #0x80000000
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF112; mov esi, 0x0F01; call wa32_t2  # cmn.w r2, #1
+    mov edi, 0x0F01F112; call emit_word  # cmn.w r2, #1
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF113; mov esi, 0x0F01; call wa32_t2  # cmn.w r3, #1
+    mov edi, 0x0F01F113; call emit_word  # cmn.w r3, #1
     mov edi, W_EQ; call wa32_emit_b_ph; mov r15, rax # [trap2: min/-1]
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here                   # [1b]
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2     # rsbs.w r0, r0, #0
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2  # sbc.w r1, r12, r1
-    mov edi, 0xF089; mov esi, 0x0901; call wa32_t2  # eor.w r9, r9, #1
+    WORDS
+    .long 0x0000F1D0         # rsbs.w r0, r0, #0
+    .long 0x0101EB6C         # sbc.w r1, r12, r1
+    .long 0x0901F089         # eor.w r9, r9, #1
+    WORDS_END
     mov edi, 10; mov esi, 1; call wa32_movw
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D2; mov esi, 0x0200; call wa32_t2  # rsbs.w r2, r2, #0
-    mov edi, 0xEB6C; mov esi, 0x0303; call wa32_t2  # sbc.w r3, r12, r3
-    mov edi, 0xF089; mov esi, 0x0901; call wa32_t2  # eor.w r9, r9, #1
+    WORDS
+    .long 0x0200F1D2         # rsbs.w r2, r2, #0
+    .long 0x0303EB6C         # sbc.w r3, r12, r3
+    .long 0x0901F089         # eor.w r9, r9, #1
+    WORDS_END
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here                   # [1]
     mov edi, 4; xor esi, esi; call wa32_movw
     mov edi, 5; xor esi, esi; call wa32_movw
     mov edi, 7; mov esi, 64; call wa32_movw
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xEB10; mov esi, 0x0000; call wa32_t2  # adds.w r0, r0, r0
-    mov edi, 0xEB51; mov esi, 0x0101; call wa32_t2  # adcs.w r1, r1, r1
-    mov edi, 0xEB54; mov esi, 0x0404; call wa32_t2  # adcs.w r4, r4, r4
-    mov edi, 0xEB55; mov esi, 0x0505; call wa32_t2  # adcs.w r5, r5, r5
+    WORDS
+    .long 0x0000EB10         # adds.w r0, r0, r0
+    .long 0x0101EB51         # adcs.w r1, r1, r1
+    .long 0x0404EB54         # adcs.w r4, r4, r4
+    .long 0x0505EB55         # adcs.w r5, r5, r5
+    WORDS_END
     mov edi, 6; xor esi, esi; call wa32_movw
-    mov edi, 0xF146; mov esi, 0x0600; call wa32_t2  # adc.w r6, r6, #0
-    mov edi, 0xEBB4; mov esi, 0x0C02; call wa32_t2  # subs.w r12, r4, r2
-    mov edi, 0xEB75; mov esi, 0x0C03; call wa32_t2  # sbcs.w r12, r5, r3
-    mov edi, 0xF176; mov esi, 0x0C00; call wa32_t2  # sbcs.w r12, r6, #0
+    WORDS
+    .long 0x0600F146         # adc.w r6, r6, #0
+    .long 0x0C02EBB4         # subs.w r12, r4, r2
+    .long 0x0C03EB75         # sbcs.w r12, r5, r3
+    .long 0x0C00F176         # sbcs.w r12, r6, #0
+    WORDS_END
     mov edi, W_CC; call wa32_emit_b_ph; push rax
-    mov edi, 0xEBB4; mov esi, 0x0402; call wa32_t2  # subs.w r4, r4, r2
-    mov edi, 0xEB65; mov esi, 0x0503; call wa32_t2  # sbc.w r5, r5, r3
-    mov edi, 0xF040; mov esi, 0x0001; call wa32_t2  # orr.w r0, r0, #1
+    WORDS
+    .long 0x0402EBB4         # subs.w r4, r4, r2
+    .long 0x0503EB65         # sbc.w r5, r5, r3
+    .long 0x0001F040         # orr.w r0, r0, #1
+    WORDS_END
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1B7; mov esi, 0x0701; call wa32_t2  # subs.w r7, r7, #1
+    mov edi, 0x0701F1B7; call emit_word  # subs.w r7, r7, #1
     mov edi, W_NE; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
-    mov edi, 0xF018; mov esi, 0x0F02; call wa32_t2  # tst.w r8, #2 (want_rem?)
+    mov edi, 0x0F02F018; call emit_word  # tst.w r8, #2 (want_rem?)
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [2] want_rem
     mov edi, 2; mov esi, 4; call wa32_mov_rr
     mov edi, 3; mov esi, 5; call wa32_mov_rr
-    mov edi, 0xF1B9; mov esi, 0x0F00; call wa32_t2  # cmp.w r9, #0
+    mov edi, 0x0F00F1B9; call emit_word  # cmp.w r9, #0
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [3] done
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2
+    mov edi, 0x0000F1D0; call emit_word
+    mov edi, 0x0101EB6C; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; push rax    # [4] done
     pop r13                                         # [4]
     mov rdi, qword ptr [rsp + 8]; call wa32_patch_here # [2]
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     mov edi, 1; mov esi, 5; call wa32_mov_rr
-    mov edi, 0xF1BA; mov esi, 0x0F00; call wa32_t2  # cmp.w r10, #0
+    mov edi, 0x0F00F1BA; call emit_word  # cmp.w r10, #0
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [5] done
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2
+    mov edi, 0x0000F1D0; call emit_word
+    mov edi, 0x0101EB6C; call emit_word
     pop rdi; call wa32_patch_here                   # [5]
     pop rdi; call wa32_patch_here                   # [3]
     pop rdi                                         # discard [2]
     mov edi, r13d; call wa32_patch_here             # [4]
-    mov edi, 0xE8BD; mov esi, 0x87F0; call wa32_t2  # pop.w {r4..r10, pc}
+    mov edi, 0x87F0E8BD; call emit_word  # pop.w {r4..r10, pc}
     mov edi, r14d; call wa32_patch_here
     mov edi, r15d; call wa32_patch_here
     xor edi, edi; xor esi, esi; call wa32_movw
@@ -2909,84 +2941,92 @@ wa32_emit_runtime_helpers:
 .Lwh_sh64:
     bt rbx, WA32_HELPER_SH64; jnc .Lwh_pstr
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + WA32_HELPER_SH64 * 8], rax
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2  # cmp.w r2, #0
+    mov edi, 0x0F00F1B2; call emit_word  # cmp.w r2, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2  # bx lr; nop
+    mov edi, 0xBF004770; call emit_word  # bx lr; nop
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1BC; mov esi, 0x0F00; call wa32_t2  # cmp.w r12, #0 (shl?)
+    mov edi, 0x0F00F1BC; call emit_word  # cmp.w r12, #0 (shl?)
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [1] not shl
-    mov edi, 0xF1D2; mov esi, 0x0320; call wa32_t2  # rsbs.w r3, r2, #32
+    mov edi, 0x0320F1D2; call emit_word  # rsbs.w r3, r2, #32
     mov edi, W_LE; call wa32_emit_b_ph; push rax
-    mov edi, 0xFA01; mov esi, 0xF102; call wa32_t2  # lsl.w r1, r1, r2
-    mov edi, 0xFA20; mov esi, 0xFC03; call wa32_t2  # lsr.w r12, r0, r3
-    mov edi, 0xEA41; mov esi, 0x010C; call wa32_t2  # orr.w r1, r1, r12
-    mov edi, 0xFA00; mov esi, 0xF002; call wa32_t2  # lsl.w r0, r0, r2
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    WORDS
+    .long 0xF102FA01         # lsl.w r1, r1, r2
+    .long 0xFC03FA20         # lsr.w r12, r0, r3
+    .long 0x010CEA41         # orr.w r1, r1, r12
+    .long 0xF002FA00         # lsl.w r0, r0, r2
+    .long 0xBF004770
+    WORDS_END
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1A2; mov esi, 0x0320; call wa32_t2  # sub.w r3, r2, #32
-    mov edi, 0xFA00; mov esi, 0xF103; call wa32_t2  # lsl.w r1, r0, r3
+    mov edi, 0x0320F1A2; call emit_word  # sub.w r3, r2, #32
+    mov edi, 0xF103FA00; call emit_word  # lsl.w r1, r0, r3
     xor edi, edi; xor esi, esi; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
     pop rdi; call wa32_patch_here                   # [1]
-    mov edi, 0xF1BC; mov esi, 0x0F02; call wa32_t2  # cmp.w r12, #2 (unsigned shr?)
+    mov edi, 0x0F02F1BC; call emit_word  # cmp.w r12, #2 (unsigned shr?)
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [2] signed sar
-    mov edi, 0xF1D2; mov esi, 0x0320; call wa32_t2  # rsbs.w r3, r2, #32
+    mov edi, 0x0320F1D2; call emit_word  # rsbs.w r3, r2, #32
     mov edi, W_LE; call wa32_emit_b_ph; push rax
-    mov edi, 0xFA20; mov esi, 0xF002; call wa32_t2  # lsr.w r0, r0, r2
-    mov edi, 0xFA01; mov esi, 0xFC03; call wa32_t2  # lsl.w r12, r1, r3
-    mov edi, 0xEA40; mov esi, 0x000C; call wa32_t2  # orr.w r0, r0, r12
-    mov edi, 0xFA21; mov esi, 0xF102; call wa32_t2  # lsr.w r1, r1, r2
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    WORDS
+    .long 0xF002FA20         # lsr.w r0, r0, r2
+    .long 0xFC03FA01         # lsl.w r12, r1, r3
+    .long 0x000CEA40         # orr.w r0, r0, r12
+    .long 0xF102FA21         # lsr.w r1, r1, r2
+    .long 0xBF004770
+    WORDS_END
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1A2; mov esi, 0x0320; call wa32_t2  # sub.w r3, r2, #32
-    mov edi, 0xFA21; mov esi, 0xF003; call wa32_t2  # lsr.w r0, r1, r3
+    mov edi, 0x0320F1A2; call emit_word  # sub.w r3, r2, #32
+    mov edi, 0xF003FA21; call emit_word  # lsr.w r0, r1, r3
     mov edi, 1; xor esi, esi; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
     pop rdi; call wa32_patch_here                   # [2]
-    mov edi, 0xF1D2; mov esi, 0x0320; call wa32_t2
+    mov edi, 0x0320F1D2; call emit_word
     mov edi, W_LE; call wa32_emit_b_ph; push rax
-    mov edi, 0xFA20; mov esi, 0xF002; call wa32_t2
-    mov edi, 0xFA01; mov esi, 0xFC03; call wa32_t2
-    mov edi, 0xEA40; mov esi, 0x000C; call wa32_t2
-    mov edi, 0xFA41; mov esi, 0xF102; call wa32_t2  # asr.w r1, r1, r2
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    WORDS
+    .long 0xF002FA20
+    .long 0xFC03FA01
+    .long 0x000CEA40
+    .long 0xF102FA41         # asr.w r1, r1, r2
+    .long 0xBF004770
+    WORDS_END
     pop rdi; call wa32_patch_here
-    mov edi, 0xF1A2; mov esi, 0x0320; call wa32_t2
-    mov edi, 0xFA41; mov esi, 0xF003; call wa32_t2  # asr.w r0, r1, r3
-    mov edi, 0xEA4F; mov esi, 0x71E1; call wa32_t2  # asr.w r1, r1, #31
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    WORDS
+    .long 0x0320F1A2
+    .long 0xF003FA41         # asr.w r0, r1, r3
+    .long 0x71E1EA4F         # asr.w r1, r1, #31
+    .long 0xBF004770
+    WORDS_END
 
     # --- HELPER_PRINT_STR(r0=cstr) ---
 .Lwh_pstr:
     bt rbx, HELPER_PRINT_STR; jnc .Lwh_nl
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_PRINT_STR * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4010; call wa32_t2  # push.w {r4, lr}
+    mov edi, 0x4010E92D; call emit_word  # push.w {r4, lr}
     mov edi, 1; xor esi, esi; call wa32_mov_rr      # r1 = cstr
     mov edi, 2; xor esi, esi; call wa32_movw        # r2 = len = 0
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF811; mov esi, 0x3002; call wa32_t2  # ldrb.w r3, [r1, r2]
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x3002F811; call emit_word  # ldrb.w r3, [r1, r2]
+    mov edi, 0x0F00F1B3; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xF102; mov esi, 0x0201; call wa32_t2
+    mov edi, 0x0201F102; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov edi, -11; call wa32_emit_write_fd
-    mov edi, 0xE8BD; mov esi, 0x8010; call wa32_t2  # pop.w {r4, pc}
+    mov edi, 0x8010E8BD; call emit_word  # pop.w {r4, pc}
 
 .Lwh_nl:
     bt rbx, HELPER_PRINT_NL; jnc .Lwh_pint
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_PRINT_NL * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4010; call wa32_t2
-    mov edi, 0xF1AD; mov esi, 0x0D08; call wa32_t2  # sub.w sp, sp, #8
+    mov edi, 0x4010E92D; call emit_word
+    mov edi, 0x0D08F1AD; call emit_word  # sub.w sp, sp, #8
     xor edi, edi; mov esi, 10; call wa32_movw
-    mov edi, 0xF88D; xor esi, esi; call wa32_t2     # strb.w r0, [sp, #0]
+    mov edi, 0x0000F88D; call emit_word  # strb.w r0, [sp, #0]
     mov edi, 1; mov esi, 13; call wa32_mov_rr       # r1 = sp
     mov edi, 2; mov esi, 1; call wa32_movw          # r2 = 1
     mov edi, -11; call wa32_emit_write_fd
-    mov edi, 0xF10D; mov esi, 0x0D08; call wa32_t2
-    mov edi, 0xE8BD; mov esi, 0x8010; call wa32_t2
+    mov edi, 0x0D08F10D; call emit_word
+    mov edi, 0x8010E8BD; call emit_word
 
 .Lwh_pint:
     bt rbx, HELPER_PRINT_I64; jc 1f
@@ -3002,34 +3042,34 @@ wa32_emit_runtime_helpers:
     mov edi, 2; mov esi, 1; call wa32_movw          # r2 = 1 (unsigned)
     bt rbx, HELPER_PRINT_I64; jnc 3f
     pop rdi; call wa32_patch_here
-3:  mov edi, 0xE92D; mov esi, 0x40F0; call wa32_t2  # push.w {r4, r5, r6, r7, lr}
-    mov edi, 0xF1AD; mov esi, 0x0D24; call wa32_t2  # sub.w sp, sp, #36 (20+36=56 -> 8B aligned)
+3:  mov edi, 0x40F0E92D; call emit_word  # push.w {r4, r5, r6, r7, lr}
+    mov edi, 0x0D24F1AD; call emit_word  # sub.w sp, sp, #36 (20+36=56 -> 8B aligned)
     mov edi, 5; xor esi, esi; call wa32_movw        # r5 = is_neg = 0
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2  # cmp.w r2, #0
+    mov edi, 0x0F00F1B2; call emit_word  # cmp.w r2, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_GE; call wa32_emit_b_ph; push rax
     mov edi, 5; mov esi, 1; call wa32_movw
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2     # rsbs.w r0, r0, #0
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2  # sbc.w r1, r12, r1
+    mov edi, 0x0000F1D0; call emit_word  # rsbs.w r0, r0, #0
+    mov edi, 0x0101EB6C; call emit_word  # sbc.w r1, r12, r1
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
-    mov edi, 0xF10D; mov esi, 0x0620; call wa32_t2  # add.w r6, sp, #32 (cursor)
+    mov edi, 0x0620F10D; call emit_word  # add.w r6, sp, #32 (cursor)
     call wa32_emit_digits
     mov edi, 1; mov esi, 6; call wa32_mov_rr        # r1 = buf
-    mov edi, 0xF10D; mov esi, 0x0220; call wa32_t2  # r2 = sp + 32
-    mov edi, 0xEBA2; mov esi, 0x0206; call wa32_t2  # sub.w r2, r2, r6 (len)
+    mov edi, 0x0220F10D; call emit_word  # r2 = sp + 32
+    mov edi, 0x0206EBA2; call emit_word  # sub.w r2, r2, r6 (len)
     mov edi, -11; call wa32_emit_write_fd
-    mov edi, 0xF10D; mov esi, 0x0D24; call wa32_t2
-    mov edi, 0xE8BD; mov esi, 0x80F0; call wa32_t2  # pop.w {r4..r7, pc}
+    mov edi, 0x0D24F10D; call emit_word
+    mov edi, 0x80F0E8BD; call emit_word  # pop.w {r4..r7, pc}
 
 .Lwh_pbool:
     bt rbx, HELPER_PRINT_BOOL; jnc .Lwh_concat
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_PRINT_BOOL * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4010; call wa32_t2
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x4010E92D; call emit_word
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     lea rdi, [rip + .Lwa32_s_true]; mov esi, 4; call wa32_add_rodata
     mov edi, 1; mov esi, PATCH_RODATA; mov edx, eax; call wa32_mov_abs
@@ -3041,13 +3081,13 @@ wa32_emit_runtime_helpers:
     mov edi, 2; mov esi, 5; call wa32_movw
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov edi, -11; call wa32_emit_write_fd
-    mov edi, 0xE8BD; mov esi, 0x8010; call wa32_t2
+    mov edi, 0x8010E8BD; call emit_word
 
 .Lwh_concat:
     bt rbx, HELPER_STR_CONCAT; jnc .Lwh_slice
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_CONCAT * 8], rax
-    mov edi, 0xE92D; mov esi, 0x41F0; call wa32_t2  # push.w {r4-r8, lr}
+    mov edi, 0x41F0E92D; call emit_word  # push.w {r4-r8, lr}
     mov edi, 4; xor esi, esi; call wa32_mov_rr
     mov edi, 5; mov esi, 1; call wa32_mov_rr
     mov edi, HELPER_STR_LEN; call wa32_emit_bl_helper
@@ -3055,7 +3095,7 @@ wa32_emit_runtime_helpers:
     xor edi, edi; mov esi, 5; call wa32_mov_rr
     mov edi, HELPER_STR_LEN; call wa32_emit_bl_helper
     mov edi, 7; xor esi, esi; call wa32_mov_rr      # right length
-    mov edi, 0xEB16; mov esi, 0x0007; call wa32_t2  # adds.w r0, r6, r7
+    mov edi, 0x0007EB16; call emit_word  # adds.w r0, r6, r7
     mov edi, W_CS; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     call wa32_alloc_text
     mov edi, 8; xor esi, esi; call wa32_mov_rr
@@ -3066,92 +3106,92 @@ wa32_emit_runtime_helpers:
     mov edi, 2; mov esi, 7; call wa32_mov_rr
     call wa32_emit_copy_span
     xor edi, edi; mov esi, 8; call wa32_mov_rr
-    mov edi, 0xE8BD; mov esi, 0x81F0; call wa32_t2
+    mov edi, 0x81F0E8BD; call emit_word
 
 .Lwh_slice:
     # Validate 0 <= start <= end <= byte length with unsigned comparisons.
     bt rbx, HELPER_STR_SLICE; jnc .Lwh_trim
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_SLICE * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4070; call wa32_t2
-    mov edi, 0xEBB2; mov esi, 0x0501; call wa32_t2  # subs.w r5, r2, r1
+    mov edi, 0x4070E92D; call emit_word
+    mov edi, 0x0501EBB2; call emit_word  # subs.w r5, r2, r1
     mov edi, W_CC; mov esi, TRAP_INDEX; call wa32_emit_b_trap
-    mov edi, 0xEB00; mov esi, 0x0401; call wa32_t2  # add.w r4, r0, r1
+    mov edi, 0x0401EB00; call emit_word  # add.w r4, r0, r1
     mov edi, 6; mov esi, 2; call wa32_mov_rr
     mov edi, HELPER_STR_LEN; call wa32_emit_bl_helper
-    mov edi, 0xEBB0; mov esi, 0x0F06; call wa32_t2  # cmp.w r0, r6
+    mov edi, 0x0F06EBB0; call emit_word  # cmp.w r0, r6
     mov edi, W_CC; mov esi, TRAP_INDEX; call wa32_emit_b_trap
     call wa32_emit_string_copy
-    mov edi, 0xE8BD; mov esi, 0x8070; call wa32_t2
+    mov edi, 0x8070E8BD; call emit_word
 
 .Lwh_trim:
     # Track the first and last non-whitespace bytes in a single pass.
     bt rbx, HELPER_STR_TRIM; jnc .Lwh_number
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_TRIM * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4070; call wa32_t2
+    mov edi, 0x4070E92D; call emit_word
     mov edi, 4; xor esi, esi; call wa32_movw
     mov edi, 5; xor esi, esi; call wa32_movw
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF890; mov esi, 0x1000; call wa32_t2  # ldrb.w r1, [r0]
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x1000F890; call emit_word  # ldrb.w r1, [r0]
+    mov edi, 0x0F00F1B1; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
     .irp byte, 9,10,13,32
         mov edi, 0xF1B1; mov esi, 0x0F00 + \byte; call wa32_t2
         mov edi, W_EQ; call wa32_emit_b_ph; push rax
     .endr
-    mov edi, 0xF1B4; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B4; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r15, rax
     mov edi, 4; xor esi, esi; call wa32_mov_rr
     mov edi, r15d; call wa32_patch_here
-    mov edi, 0xF100; mov esi, 0x0501; call wa32_t2  # add.w r5, r0, #1
+    mov edi, 0x0501F100; call emit_word  # add.w r5, r0, #1
     .rept 4
         pop rdi; call wa32_patch_here
     .endr
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, r14d; call wa32_patch_here
-    mov edi, 0xEBA5; mov esi, 0x0504; call wa32_t2  # sub.w r5, r5, r4
+    mov edi, 0x0504EBA5; call emit_word  # sub.w r5, r5, r4
     call wa32_emit_string_copy
-    mov edi, 0xE8BD; mov esi, 0x8070; call wa32_t2
+    mov edi, 0x8070E8BD; call emit_word
 
 .Lwh_number:
     # r1:r0 = 64-bit value, r2 = unsigned. 21 bytes fit "-9223372036854775808" and "18446744073709551615".
     bt rbx, HELPER_I64_TO_STR; jnc .Lwh_sb_append
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_I64_TO_STR * 8], rax
-    mov edi, 0xE92D; mov esi, 0x40F0; call wa32_t2  # push.w {r4, r5, r6, r7, lr}
+    mov edi, 0x40F0E92D; call emit_word  # push.w {r4, r5, r6, r7, lr}
     mov edi, 5; xor esi, esi; call wa32_movw        # r5 = is_neg = 0
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2  # cmp.w r2, #0 (signed?)
+    mov edi, 0x0F00F1B2; call emit_word  # cmp.w r2, #0 (signed?)
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_GE; call wa32_emit_b_ph; mov r15, rax
     mov edi, 5; mov esi, 1; call wa32_movw
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF1D0; xor esi, esi; call wa32_t2     # rsbs.w r0, r0, #0
-    mov edi, 0xEB6C; mov esi, 0x0101; call wa32_t2  # sbc.w r1, r12, r1
+    mov edi, 0x0000F1D0; call emit_word  # rsbs.w r0, r0, #0
+    mov edi, 0x0101EB6C; call emit_word  # sbc.w r1, r12, r1
     mov edi, r14d; call wa32_patch_here
     mov edi, r15d; call wa32_patch_here
     mov edi, 4; xor esi, esi; call wa32_mov_rr      # save lo in r4
     mov edi, 7; mov esi, 1; call wa32_mov_rr        # save hi in r7
     xor edi, edi; mov esi, 21; call wa32_movw
     call wa32_alloc_text
-    mov edi, 0xF100; mov esi, 0x0615; call wa32_t2  # r6 = r0 + 21 (end)
+    mov edi, 0x0615F100; call emit_word  # r6 = r0 + 21 (end)
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     mov edi, 1; mov esi, 7; call wa32_mov_rr
     call wa32_emit_digits
     xor edi, edi; mov esi, 6; call wa32_mov_rr
-    mov edi, 0xE8BD; mov esi, 0x80F0; call wa32_t2
+    mov edi, 0x80F0E8BD; call emit_word
 
 .Lwh_sb_append:
     # r0 = builder, r1 = string or byte, r2 = 1 for a byte.
     bt rbx, HELPER_SB_APPEND; jnc .Lwh_sb_string
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_SB_APPEND * 8], rax
-    mov edi, 0xE92D; mov esi, 0x45F2; call wa32_t2  # push.w {r1, r4-r8, r10, lr}
+    mov edi, 0x45F2E92D; call emit_word  # push.w {r1, r4-r8, r10, lr}
     mov edi, 4; xor esi, esi; call wa32_mov_rr
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     mov edi, 5; mov esi, 13; call wa32_mov_rr       # address of saved low byte
     mov edi, 7; mov esi, 1; call wa32_movw
@@ -3163,22 +3203,22 @@ wa32_emit_runtime_helpers:
     mov edi, 7; xor esi, esi; call wa32_mov_rr
     mov edi, r14d; call wa32_patch_here
 
-    mov edi, 0xF8D4; mov esi, 0x6008; call wa32_t2  # r6 = old length
-    mov edi, 0xEB16; mov esi, 0x0807; call wa32_t2  # adds.w r8, r6, r7
+    mov edi, 0x6008F8D4; call emit_word  # r6 = old length
+    mov edi, 0x0807EB16; call emit_word  # adds.w r8, r6, r7
     mov edi, W_CS; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     mov edi, W_MI; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
-    mov edi, 0xF8D4; mov esi, 0xA010; call wa32_t2  # r10 = old capacity
-    mov edi, 0xEBB8; mov esi, 0x0F0A; call wa32_t2
+    mov edi, 0xA010F8D4; call emit_word  # r10 = old capacity
+    mov edi, 0x0F0AEBB8; call emit_word
     mov edi, W_LS; call wa32_emit_b_ph; mov r13, rax
 
     # Grow geometrically, falling back to the requested size near INT_MAX.
-    mov edi, 0xEB1A; mov esi, 0x0A0A; call wa32_t2  # adds.w r10, r10, r10
+    mov edi, 0x0A0AEB1A; call emit_word  # adds.w r10, r10, r10
     mov edi, W_MI; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1BA; mov esi, 0x0F40; call wa32_t2
+    mov edi, 0x0F40F1BA; call emit_word
     mov edi, W_CS; call wa32_emit_b_ph; mov r15, rax
     mov edi, 10; mov esi, 64; call wa32_movw
     mov edi, r15d; call wa32_patch_here
-    mov edi, 0xEBBA; mov esi, 0x0F08; call wa32_t2
+    mov edi, 0x0F08EBBA; call emit_word
     mov edi, W_CS; call wa32_emit_b_ph; mov r15, rax
     mov edi, r14d; call wa32_patch_here
     mov edi, 10; mov esi, 8; call wa32_mov_rr
@@ -3186,31 +3226,35 @@ wa32_emit_runtime_helpers:
     xor edi, edi; mov esi, 10; call wa32_mov_rr
     mov edi, 1; mov esi, 12; call wa32_movw        # builder arena survives string rewinds
     mov edi, HELPER_STR_ALLOC; call wa32_emit_bl_helper
-    mov edi, 0xF8D4; mov esi, 0x1000; call wa32_t2  # r1 = old data
-    mov edi, 0xF8C4; xor esi, esi; call wa32_t2     # new data
-    mov edi, 0xF8C4; mov esi, 0xA010; call wa32_t2  # new capacity
+    WORDS
+    .long 0x1000F8D4         # r1 = old data
+    .long 0x0000F8C4         # new data
+    .long 0xA010F8C4         # new capacity
+    WORDS_END
     mov edi, 2; mov esi, 6; call wa32_mov_rr
     call wa32_emit_copy_span
 
     mov edi, r13d; call wa32_patch_here
-    mov edi, 0xF8D4; xor esi, esi; call wa32_t2
-    mov edi, 0xEB00; mov esi, 0x0006; call wa32_t2  # data + old length
+    mov edi, 0x0000F8D4; call emit_word
+    mov edi, 0x0006EB00; call emit_word  # data + old length
     mov edi, 1; mov esi, 5; call wa32_mov_rr
     mov edi, 2; mov esi, 7; call wa32_mov_rr
     call wa32_emit_copy_span
-    mov edi, 0xF8C4; mov esi, 0x8008; call wa32_t2
-    mov edi, 0xE8BD; mov esi, 0x85F2; call wa32_t2
+    mov edi, 0x8008F8C4; call emit_word
+    mov edi, 0x85F2E8BD; call emit_word
 
 .Lwh_sb_string:
     # toString takes a snapshot. Further appends or clear() cannot change it.
     bt rbx, HELPER_SB_TO_STR; jnc .Lwh_alloc
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_SB_TO_STR * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4070; call wa32_t2
-    mov edi, 0xF8D0; mov esi, 0x4000; call wa32_t2
-    mov edi, 0xF8D0; mov esi, 0x5008; call wa32_t2
+    WORDS
+    .long 0x4070E92D
+    .long 0x4000F8D0
+    .long 0x5008F8D0
+    WORDS_END
     call wa32_emit_string_copy
-    mov edi, 0xE8BD; mov esi, 0x8070; call wa32_t2
+    mov edi, 0x8070E8BD; call emit_word
 
 .Lwh_alloc:
     # HELPER_STR_ALLOC(r0 = length excluding NUL, r1 = arena offset).
@@ -3227,43 +3271,49 @@ wa32_emit_runtime_helpers:
 3:  mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_ALLOC * 8], rax
     call wa32_emit_api_enter
-    mov edi, 0xF100; mov esi, 0x0401; call wa32_t2  # add.w r4, r0, #1
-    mov edi, 0xF1B4; mov esi, 0x0F01; call wa32_t2  # signed length + NUL must be positive
+    mov edi, 0x0401F100; call emit_word  # add.w r4, r0, #1
+    mov edi, 0x0F01F1B4; call emit_word  # signed length + NUL must be positive
     mov edi, W_LT; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     mov edi, 5; mov esi, PATCH_BSS; xor edx, edx; call wa32_mov_abs
-    mov edi, 0xEB05; mov esi, 0x0501; call wa32_t2  # add.w r5, r5, r1
-    mov edi, 0xF8D5; mov esi, 0x1004; call wa32_t2
-    mov edi, 0xEBB1; mov esi, 0x0F04; call wa32_t2  # cmp.w r1, r4
+    WORDS
+    .long 0x0501EB05         # add.w r5, r5, r1
+    .long 0x1004F8D5
+    .long 0x0F04EBB1         # cmp.w r1, r4
+    WORDS_END
     mov edi, W_CS; call wa32_emit_b_ph; mov r13, rax
-    mov edi, 0xF114; mov esi, 0x0104; call wa32_t2  # adds.w r1, r4, #4 (block link)
+    mov edi, 0x0104F114; call emit_word  # adds.w r1, r4, #4 (block link)
     mov edi, W_MI; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     mov edi, 12; mov esi, 65536; call wa32_mov_imm32
-    mov edi, 0xEBB1; mov esi, 0x0F0C; call wa32_t2
+    mov edi, 0x0F0CEBB1; call emit_word
     mov edi, W_CS; call wa32_emit_b_ph; mov r14, rax
     mov edi, 1; mov esi, 12; call wa32_mov_rr
     mov edi, r14d; call wa32_patch_here
-    mov edi, 0xF8C5; mov esi, 0x1004; call wa32_t2  # remember size across the API call
+    mov edi, 0x1004F8C5; call emit_word  # remember size across the API call
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, 2; mov esi, 0x3000; call wa32_movw     # MEM_RESERVE | MEM_COMMIT
     mov edi, 3; mov esi, 4; call wa32_movw          # PAGE_READWRITE
     mov edi, WIN_IAT_VIRTUAL_ALLOC; call wa32_call_iat
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
-    mov edi, 0xF8D5; mov esi, 0x2008; call wa32_t2  # r2 = previous block
-    mov edi, 0xF8C0; mov esi, 0x2000; call wa32_t2  # link it from the new block
-    mov edi, 0xF8C5; mov esi, 8; call wa32_t2
-    mov edi, 0xF100; mov esi, 4; call wa32_t2       # skip the link
-    mov edi, 0xF8C5; xor esi, esi; call wa32_t2
-    mov edi, 0xF8D5; mov esi, 0x1004; call wa32_t2
-    mov edi, 0xF1A1; mov esi, 0x0104; call wa32_t2
+    WORDS
+    .long 0x2008F8D5         # r2 = previous block
+    .long 0x2000F8C0         # link it from the new block
+    .long 0x0008F8C5
+    .long 0x0004F100         # skip the link
+    .long 0x0000F8C5
+    .long 0x1004F8D5
+    .long 0x0104F1A1
+    WORDS_END
     mov edi, r13d; call wa32_patch_here
-    mov edi, 0xF8D5; xor esi, esi; call wa32_t2     # ldr.w r0, [r5]
-    mov edi, 0xEB00; mov esi, 0x0204; call wa32_t2  # add.w r2, r0, r4
-    mov edi, 0xEBA1; mov esi, 0x0104; call wa32_t2  # sub.w r1, r1, r4
-    mov edi, 0xF8C5; mov esi, 0x2000; call wa32_t2
-    mov edi, 0xF8C5; mov esi, 0x1004; call wa32_t2
+    WORDS
+    .long 0x0000F8D5         # ldr.w r0, [r5]
+    .long 0x0204EB00         # add.w r2, r0, r4
+    .long 0x0104EBA1         # sub.w r1, r1, r4
+    .long 0x2000F8C5
+    .long 0x1004F8C5
+    WORDS_END
     mov edi, 3; xor esi, esi; call wa32_movw
-    mov edi, 0xF802; mov esi, 0x3C01; call wa32_t2  # explicitly terminate reused bytes
+    mov edi, 0x3C01F802; call emit_word  # explicitly terminate reused bytes
     call wa32_emit_api_leave
 
     # r3 points at the saved cursor, remaining bytes, block and arena address.
@@ -3273,24 +3323,26 @@ wa32_emit_runtime_helpers:
     mov qword ptr [r12 + HELPER_STR_SCOPE * 8], rax
     call wa32_emit_api_enter
     mov edi, 4; mov esi, 3; call wa32_mov_rr
-    mov edi, 0xF8D4; mov esi, 0x500C; call wa32_t2  # r5 = arena
+    mov edi, 0x500CF8D4; call emit_word  # r5 = arena
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF8D5; mov esi, 8; call wa32_t2       # r0 = current block
-    mov edi, 0xF8D4; mov esi, 0x1008; call wa32_t2  # r1 = saved block
-    mov edi, 0xEBB0; mov esi, 0x0F01; call wa32_t2
+    WORDS
+    .long 0x0008F8D5         # r0 = current block
+    .long 0x1008F8D4         # r1 = saved block
+    .long 0x0F01EBB0
+    WORDS_END
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF8D0; mov esi, 0x1000; call wa32_t2  # r1 = previous block
-    mov edi, 0xF8C5; mov esi, 0x1008; call wa32_t2
+    mov edi, 0x1000F8D0; call emit_word  # r1 = previous block
+    mov edi, 0x1008F8C5; call emit_word
     mov edi, 1; xor esi, esi; call wa32_movw
     mov edi, 2; mov esi, 0x8000; call wa32_movw     # MEM_RELEASE
     mov edi, WIN_IAT_VIRTUAL_FREE; call wa32_call_iat
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap
     mov edi, W_AL; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, r14d; call wa32_patch_here
-    mov edi, 0xE894; mov esi, 0x0007; call wa32_t2  # ldm.w r4, {r0-r2}
-    mov edi, 0xE885; mov esi, 0x0007; call wa32_t2  # stm.w r5, {r0-r2}
+    mov edi, 0x0007E894; call emit_word  # ldm.w r4, {r0-r2}
+    mov edi, 0x0007E885; call emit_word  # stm.w r5, {r0-r2}
     call wa32_emit_api_leave
 .Lwh_flush_str:
     call wa32_flush_traps
@@ -3314,15 +3366,15 @@ wa32_emit_runtime_helpers:
     mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
     mov edi, 1; xor esi, esi; call wa32_movw        # r1 = 0
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF810; mov esi, 0x2001; call wa32_t2  # ldrb.w r2, [r0, r1]
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2001F810; call emit_word  # ldrb.w r2, [r0, r1]
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax
-    mov edi, 0xF101; mov esi, 0x0101; call wa32_t2
+    mov edi, 0x0101F101; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     xor edi, edi; mov esi, 1; call wa32_mov_rr
     mov edi, 1; xor esi, esi; call wa32_movw        # i64 hi = 0
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2  # bx lr; nop
+    mov edi, 0xBF004770; call emit_word  # bx lr; nop
 
 # r0=text, r1=prefix or suffix. Both paths compare unsigned bytes and
 # return a boolean in r0. Only volatile registers are touched.
@@ -3336,22 +3388,22 @@ wa32_emit_runtime_helpers:
     mov edi, 2; xor esi, esi; call wa32_mov_rr
     mov edi, 3; mov esi, 1; call wa32_mov_rr
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF813; mov esi, 0xCB01; call wa32_t2  # ldrb.w r12, [r3], #1
-    mov edi, 0xF1BC; mov esi, 0x0F00; call wa32_t2  # cmp.w r12, #0
+    mov edi, 0xCB01F813; call emit_word  # ldrb.w r12, [r3], #1
+    mov edi, 0x0F00F1BC; call emit_word  # cmp.w r12, #0
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF812; mov esi, 0xCB01; call wa32_t2  # ldrb.w r12, [r2], #1
-    mov edi, 0xF1BC; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0xCB01F812; call emit_word  # ldrb.w r12, [r2], #1
+    mov edi, 0x0F00F1BC; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     xor edi, edi; xor esi, esi; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
 
     # Keep the two cursors this far apart until r0 points at the tail.
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF812; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r2], #1
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
+    mov edi, 0x3B01F812; call emit_word  # ldrb.w r3, [r2], #1
+    mov edi, 0x0F00F1B3; call emit_word  # cmp.w r3, #0
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2  # add.w r0, r0, #1
+    mov edi, 0x0001F100; call emit_word  # add.w r0, r0, #1
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
 
@@ -3359,127 +3411,129 @@ wa32_emit_runtime_helpers:
     # The empty pattern succeeds before reading a byte of the text.
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
-    mov edi, 0xF811; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r1], #1
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x3B01F811; call emit_word  # ldrb.w r3, [r1], #1
+    mov edi, 0x0F00F1B3; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF810; mov esi, 0x2B01; call wa32_t2  # ldrb.w r2, [r0], #1
-    mov edi, 0xEBB2; mov esi, 0x0F03; call wa32_t2  # cmp.w r2, r3
+    mov edi, 0x2B01F810; call emit_word  # ldrb.w r2, [r0], #1
+    mov edi, 0x0F03EBB2; call emit_word  # cmp.w r2, r3
     mov edi, W_EQ; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     xor edi, edi; xor esi, esi; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     xor edi, edi; mov esi, 1; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
 
 .Lwh_seq:
     bt rbx, HELPER_STR_EQ; jnc .Lwh_argc
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_EQ * 8], rax
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF810; mov esi, 0x2B01; call wa32_t2  # ldrb.w r2, [r0], #1
-    mov edi, 0xF811; mov esi, 0x3B01; call wa32_t2  # ldrb.w r3, [r1], #1
-    mov edi, 0xEBB2; mov esi, 0x0F03; call wa32_t2  # cmp.w r2, r3
+    WORDS
+    .long 0x2B01F810         # ldrb.w r2, [r0], #1
+    .long 0x3B01F811         # ldrb.w r3, [r1], #1
+    .long 0x0F03EBB2         # cmp.w r2, r3
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     xor edi, edi; mov esi, 1; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     xor edi, edi; xor esi, esi; call wa32_movw
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2
+    mov edi, 0xBF004770; call emit_word
 
 .Lwh_argc:
     bt rbx, HELPER_OS_ARGC; jnc .Lwh_arg
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARGC * 8], rax
-    mov edi, 0xE92D; mov esi, 0x4010; call wa32_t2  # push.w {r4, lr}
+    mov edi, 0x4010E92D; call emit_word  # push.w {r4, lr}
     mov edi, WIN_IAT_GET_CMD_LINE_A; call wa32_emit_api_call
     mov edi, 1; xor esi, esi; call wa32_movw        # r1 = count = 0
     mov r13, qword ptr [rip + g_code_len]           # skip_ws:
-    mov edi, 0xF890; mov esi, 0x2000; call wa32_t2  # ldrb.w r2, [r0, #0]
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F890; call emit_word  # ldrb.w r2, [r0, #0]
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [1] done
-    mov edi, 0xF1B2; mov esi, 0x0F20; call wa32_t2  # ' '
+    mov edi, 0x0F20F1B2; call emit_word  # ' '
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1B2; mov esi, 0x0F09; call wa32_t2  # '\t'
+    mov edi, 0x0F09F1B2; call emit_word  # '\t'
     mov edi, W_NE; call wa32_emit_b_ph; mov r15, rax
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     # tok:
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xF101; mov esi, 0x0101; call wa32_t2  # count++
+    mov edi, 0x0101F101; call emit_word  # count++
     mov edi, 0xF1B2; mov esi, 0x0F22; call wa32_t2  # '"'
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
     mov r15, qword ptr [rip + g_code_len]
-    mov edi, 0xF890; mov esi, 0x2000; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F890; call emit_word
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [2] done
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F22; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
+    mov edi, 0x0F22F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r15d; call wa32_patch_b
     # unq:
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov r15, qword ptr [rip + g_code_len]
-    mov edi, 0xF890; mov esi, 0x2000; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F890; call emit_word
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [3] done
-    mov edi, 0xF1B2; mov esi, 0x0F20; call wa32_t2
+    mov edi, 0x0F20F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
-    mov edi, 0xF1B2; mov esi, 0x0F09; call wa32_t2
+    mov edi, 0x0F09F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
-    mov edi, 0xF100; mov esi, 0x0001; call wa32_t2
+    mov edi, 0x0001F100; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r15d; call wa32_patch_b
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
     xor edi, edi; mov esi, 1; call wa32_mov_rr
     mov edi, 1; xor esi, esi; call wa32_movw        # i64 hi = 0
-    mov edi, 0xE8BD; mov esi, 0x8010; call wa32_t2
+    mov edi, 0x8010E8BD; call emit_word
 
 .Lwh_arg:
     bt rbx, HELPER_OS_ARG; jnc .Lwh_fsraw
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARG * 8], rax
-    mov edi, 0xE92D; mov esi, 0x41F0; call wa32_t2  # push.w {r4..r8, lr}
+    mov edi, 0x41F0E92D; call emit_word  # push.w {r4..r8, lr}
     mov edi, 4; xor esi, esi; call wa32_mov_rr      # r4 = target_idx
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # [0] hi != 0 -> empty
-    mov edi, 0xF1B4; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B4; call emit_word
     mov edi, W_LT; call wa32_emit_b_ph; push rax    # [1] empty
     mov edi, WIN_IAT_GET_CMD_LINE_A; call wa32_emit_api_call
     mov edi, 5; xor esi, esi; call wa32_mov_rr      # r5 = p
     mov edi, 6; xor esi, esi; call wa32_movw        # r6 = cur_idx = 0
     mov r13, qword ptr [rip + g_code_len]           # skip_ws:
-    mov edi, 0xF895; mov esi, 0x2000; call wa32_t2  # ldrb.w r2, [r5]
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F895; call emit_word  # ldrb.w r2, [r5]
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [2] empty
-    mov edi, 0xF1B2; mov esi, 0x0F20; call wa32_t2
+    mov edi, 0x0F20F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1B2; mov esi, 0x0F09; call wa32_t2
+    mov edi, 0x0F09F1B2; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r15, rax
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xF105; mov esi, 0x0501; call wa32_t2
+    mov edi, 0x0501F105; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     # tok: r7 = start, scan -> r8 = end
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov edi, 0xF1B2; mov esi, 0x0F22; call wa32_t2  # '"'
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF105; mov esi, 0x0501; call wa32_t2
+    mov edi, 0x0501F105; call emit_word
     mov edi, 7; mov esi, 5; call wa32_mov_rr
     mov r15, qword ptr [rip + g_code_len]
-    mov edi, 0xF895; mov esi, 0x2000; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F895; call emit_word
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [3] q_nul
-    mov edi, 0xF1B2; mov esi, 0x0F22; call wa32_t2
+    mov edi, 0x0F22F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [4] q_end
-    mov edi, 0xF105; mov esi, 0x0501; call wa32_t2
+    mov edi, 0x0501F105; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r15d; call wa32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b # [4]
     mov edi, 8; mov esi, 5; call wa32_mov_rr
-    mov edi, 0xF105; mov esi, 0x0501; call wa32_t2
+    mov edi, 0x0501F105; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; push rax    # [5] have
     pop r15; pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b # [3]
     mov edi, 8; mov esi, 5; call wa32_mov_rr
@@ -3488,14 +3542,14 @@ wa32_emit_runtime_helpers:
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov edi, 7; mov esi, 5; call wa32_mov_rr
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xF895; mov esi, 0x2000; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x2000F895; call emit_word
+    mov edi, 0x0F00F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [7]
-    mov edi, 0xF1B2; mov esi, 0x0F20; call wa32_t2
+    mov edi, 0x0F20F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [8]
-    mov edi, 0xF1B2; mov esi, 0x0F09; call wa32_t2
+    mov edi, 0x0F09F1B2; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # [9]
-    mov edi, 0xF105; mov esi, 0x0501; call wa32_t2
+    mov edi, 0x0501F105; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r14d; call wa32_patch_b
     pop rdi; call wa32_patch_here
     pop rdi; call wa32_patch_here
@@ -3504,14 +3558,14 @@ wa32_emit_runtime_helpers:
     # have:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b # [6]
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xEBB6; mov esi, 0x0F04; call wa32_t2  # cmp r6, r4
+    mov edi, 0x0F04EBB6; call emit_word  # cmp r6, r4
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF106; mov esi, 0x0601; call wa32_t2
+    mov edi, 0x0601F106; call emit_word
     mov edi, W_AL; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     # Copy [r7..r8) into the same stable storage used by other strings.
     mov edi, r14d; call wa32_patch_here
     mov edi, 4; mov esi, 7; call wa32_mov_rr
-    mov edi, 0xEBA8; mov esi, 0x0507; call wa32_t2  # sub.w r5, r8, r7
+    mov edi, 0x0507EBA8; call emit_word  # sub.w r5, r8, r7
     call wa32_emit_string_copy
     mov edi, W_AL; call wa32_emit_b_ph; mov r15, rax
     # empty:
@@ -3521,7 +3575,7 @@ wa32_emit_runtime_helpers:
     lea rdi, [rip + .Lwa32_s_empty]; xor esi, esi; call wa32_add_rodata
     xor edi, edi; mov esi, PATCH_RODATA; mov edx, eax; call wa32_mov_abs
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
-    mov edi, 0xE8BD; mov esi, 0x81F0; call wa32_t2  # pop.w {r4..r8, pc}
+    mov edi, 0x81F0E8BD; call emit_word  # pop.w {r4..r8, pc}
 
 .Lwh_fsraw:
     bt rbx, HELPER_FS_RAW_IO; jnc .Lwh_fsex
@@ -3531,13 +3585,13 @@ wa32_emit_runtime_helpers:
     # Return (bytes, 0) or (-1, Win32 error). Preserve a failed transfer's
     # original error across CloseHandle and retry short successful writes.
     call wa32_emit_api_enter
-    mov edi, 0xE92D; mov esi, 0x0580; call wa32_t2  # push.w {r7, r8, r10}
-    mov edi, 0xF1AD; mov esi, 0x0D14; call wa32_t2  # stack args, IAT slot, transferred
+    mov edi, 0x0580E92D; call emit_word  # push.w {r7, r8, r10}
+    mov edi, 0x0D14F1AD; call emit_word  # stack args, IAT slot, transferred
     mov edi, 5; mov esi, 1; call wa32_mov_rr        # r5 = buffer
     mov edi, 7; mov esi, 2; call wa32_mov_rr        # r7 = length
     mov edi, 10; mov esi, 3; call wa32_mov_rr       # r10 = mode
     mov edi, 8; xor esi, esi; call wa32_movw        # r8 = total
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B3; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     mov edi, 1; mov esi, 0x80000000; call wa32_mov_imm32
     mov edi, 2; mov esi, .Lwin_read_share; call wa32_movw
@@ -3550,37 +3604,41 @@ wa32_emit_runtime_helpers:
     mov edi, 3; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call wa32_mov_abs
     mov edi, 12; mov esi, 2; call wa32_movw         # CREATE_ALWAYS
     mov edi, r14d; call wa32_patch_here
-    mov edi, 0xF8CD; mov esi, 0xC000; call wa32_t2
-    mov edi, 0xF8CD; mov esi, 0x300C; call wa32_t2  # [sp+12] = IAT slot
+    mov edi, 0xC000F8CD; call emit_word
+    mov edi, 0x300CF8CD; call emit_word  # [sp+12] = IAT slot
     mov edi, 12; mov esi, 0x80; call wa32_movw      # FILE_ATTRIBUTE_NORMAL
-    mov edi, 0xF8CD; mov esi, 0xC004; call wa32_t2
+    mov edi, 0xC004F8CD; call emit_word
     mov edi, 3; xor esi, esi; call wa32_movw
-    mov edi, 0xF8CD; mov esi, 0x3008; call wa32_t2
+    mov edi, 0x3008F8CD; call emit_word
     mov edi, WIN_IAT_CREATE_FILE_A; call wa32_call_iat
-    mov edi, 0xF110; mov esi, 0x0F01; call wa32_t2
+    mov edi, 0x0F01F110; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; push rax    # open error
     mov edi, 4; xor esi, esi; call wa32_mov_rr      # r4 = handle
     mov edi, 12; xor esi, esi; call wa32_movw
-    mov edi, 0xF8CD; mov esi, 0xC000; call wa32_t2  # lpOverlapped = NULL
+    mov edi, 0xC000F8CD; call emit_word  # lpOverlapped = NULL
 
     mov r13, qword ptr [rip + g_code_len]           # transfer loop
-    mov edi, 0xEBB8; mov esi, 0x0F07; call wa32_t2  # cmp.w r8, r7
+    mov edi, 0x0F07EBB8; call emit_word  # cmp.w r8, r7
     mov edi, W_CS; call wa32_emit_b_ph; mov r14, rax
     xor edi, edi; mov esi, 4; call wa32_mov_rr
-    mov edi, 0xEB05; mov esi, 0x0108; call wa32_t2  # r1 = buffer + total
-    mov edi, 0xEBA7; mov esi, 0x0208; call wa32_t2  # r2 = length - total
-    mov edi, 0xF10D; mov esi, 0x0310; call wa32_t2  # r3 = &transferred
-    mov edi, 0xF8DD; mov esi, 0xC00C; call wa32_t2
-    mov edi, 0xF8DC; mov esi, 0xC000; call wa32_t2
-    mov edi, 0x47E0; mov esi, 0xBF00; call wa32_t2  # blx ReadFile/WriteFile
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    WORDS
+    .long 0x0108EB05         # r1 = buffer + total
+    .long 0x0208EBA7         # r2 = length - total
+    .long 0x0310F10D         # r3 = &transferred
+    .long 0xC00CF8DD
+    .long 0xC000F8DC
+    .long 0xBF0047E0         # blx ReadFile/WriteFile
+    .long 0x0F00F1B0
+    WORDS_END
     mov edi, W_EQ; call wa32_emit_b_ph; mov r15, rax
-    mov edi, 0xF8DD; mov esi, 0x1010; call wa32_t2
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2
-    mov edi, 0xEB08; mov esi, 0x0801; call wa32_t2  # add.w r8, r8, r1 (flags unchanged)
+    WORDS
+    .long 0x1010F8DD
+    .long 0x0F00F1B1
+    .long 0x0801EB08         # add.w r8, r8, r1 (flags unchanged)
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
-    mov edi, 0xF1BA; mov esi, 0x0F00; call wa32_t2  # zero bytes: EOF or stalled write
+    mov edi, 0x0F00F1BA; call emit_word  # zero bytes: EOF or stalled write
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
     xor edi, edi; mov esi, 29; call wa32_movw       # ERROR_WRITE_FAULT
     mov edi, W_AL; call wa32_emit_b_ph; push rax
@@ -3597,7 +3655,7 @@ wa32_emit_runtime_helpers:
     mov edi, r14d; call wa32_patch_here             # full read/write
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     mov edi, WIN_IAT_CLOSE_HANDLE; call wa32_call_iat
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     xor edi, edi; mov esi, 8; call wa32_mov_rr
     mov edi, 1; xor esi, esi; call wa32_movw
     mov edi, W_NE; call wa32_emit_b_ph; mov r14, rax
@@ -3607,8 +3665,8 @@ wa32_emit_runtime_helpers:
     mov edi, r15d; call wa32_patch_here
     xor edi, edi; mov esi, -1; call wa32_mov_imm32
     mov edi, r14d; call wa32_patch_here
-    mov edi, 0xF10D; mov esi, 0x0D14; call wa32_t2
-    mov edi, 0xE8BD; mov esi, 0x0580; call wa32_t2
+    mov edi, 0x0D14F10D; call emit_word
+    mov edi, 0x0580E8BD; call emit_word
     call wa32_emit_api_leave
 
 .Lwh_fsex:
@@ -3619,13 +3677,13 @@ wa32_emit_runtime_helpers:
     call wa32_emit_api_enter
     mov edi, 4; mov esi, 1; call wa32_mov_rr
     mov edi, WIN_IAT_GET_FILE_ATTR; call wa32_call_iat
-    mov edi, 0xF110; mov esi, 0x0F01; call wa32_t2  # cmn r0, #1 (INVALID_FILE_ATTRIBUTES)
+    mov edi, 0x0F01F110; call emit_word  # cmn r0, #1 (INVALID_FILE_ATTRIBUTES)
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
-    mov edi, 0xF000; mov esi, 0x0010; call wa32_t2  # and.w r0, r0, #16
-    mov edi, 0xEBB0; mov esi, 0x0F04; call wa32_t2  # cmp.w r0, r4
+    mov edi, 0x0010F000; call emit_word  # and.w r0, r0, #16
+    mov edi, 0x0F04EBB0; call emit_word  # cmp.w r0, r4
     xor edi, edi; mov esi, 1; call wa32_movw
     mov edi, W_EQ; call wa32_emit_b_ph; mov r14, rax
-    mov edi, 0xF1B4; mov esi, 0x0F01; call wa32_t2  # cmp.w r4, #1
+    mov edi, 0x0F01F1B4; call emit_word  # cmp.w r4, #1
     mov edi, W_EQ; call wa32_emit_b_ph; mov r15, rax
     mov edi, r13d; call wa32_patch_here
     xor edi, edi; xor esi, esi; call wa32_movw
@@ -3640,24 +3698,24 @@ wa32_emit_runtime_helpers:
     mov qword ptr [r12 + HELPER_FS_STAT_OP * 8], rax
     call wa32_emit_api_enter
     mov edi, 4; mov esi, 1; call wa32_mov_rr
-    mov edi, 0xF1AD; mov esi, 0x0D28; call wa32_t2  # 36-byte WIN32_FILE_ATTRIBUTE_DATA, aligned
+    mov edi, 0x0D28F1AD; call emit_word  # 36-byte WIN32_FILE_ATTRIBUTE_DATA, aligned
     mov edi, 1; xor esi, esi; call wa32_movw
     mov edi, 2; mov esi, 13; call wa32_mov_rr
     mov edi, WIN_IAT_PE32_GET_FILE_ATTR_EX; call wa32_call_iat
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
     mov edi, WIN_IAT_GET_LAST_ERROR; call wa32_call_iat
     mov edi, W_AL; call wa32_emit_b_ph; push rax
     mov edi, r13d; call wa32_patch_here
-    mov edi, 0xF8DD; mov esi, 0x1000; call wa32_t2  # ldr.w r1, [sp]
-    mov edi, 0xF011; mov esi, 0x0F10; call wa32_t2  # tst.w r1, #FILE_ATTRIBUTE_DIRECTORY
+    mov edi, 0x1000F8DD; call emit_word  # ldr.w r1, [sp]
+    mov edi, 0x0F10F011; call emit_word  # tst.w r1, #FILE_ATTRIBUTE_DIRECTORY
     xor edi, edi; mov esi, 267; call wa32_movw      # ERROR_DIRECTORY
     mov edi, W_NE; call wa32_emit_b_ph; push rax
     # Full 64-bit file size (nFileSizeHigh:nFileSizeLow).
-    mov edi, 0xF8DD; mov esi, 0x201C; call wa32_t2  # r2 = nFileSizeHigh
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2  # signed i64 overflow (>= 2^63)?
+    mov edi, 0x201CF8DD; call emit_word  # r2 = nFileSizeHigh
+    mov edi, 0x0F00F1B2; call emit_word  # signed i64 overflow (>= 2^63)?
     mov edi, W_MI; call wa32_emit_b_ph; mov r13, rax
-    mov edi, 0xF8DD; mov esi, 0x0020; call wa32_t2  # r0 = nFileSizeLow
+    mov edi, 0x0020F8DD; call emit_word  # r0 = nFileSizeLow
     mov edi, 1; xor esi, esi; call wa32_movw        # tag = 0 (Ok)
     mov edi, W_AL; call wa32_emit_b_ph; mov r14, rax
     mov edi, r13d; call wa32_patch_here
@@ -3676,9 +3734,11 @@ wa32_emit_runtime_helpers:
     mov qword ptr [r12 + HELPER_FS_PATH_OP * 8], rax
     call wa32_emit_api_enter
     mov edi, 4; mov esi, 2; call wa32_mov_rr
-    mov edi, 0xF8D3; mov esi, 0xC000; call wa32_t2  # ldr.w r12, [r3]
-    mov edi, 0x47E0; mov esi, 0xBF00; call wa32_t2  # blx r12
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    WORDS
+    .long 0xC000F8D3         # ldr.w r12, [r3]
+    .long 0xBF0047E0         # blx r12
+    .long 0x0F00F1B0
+    WORDS_END
     xor edi, edi; xor esi, esi; call wa32_movw
     mov edi, 1; xor esi, esi; call wa32_movw
     mov edi, W_NE; call wa32_emit_b_ph; mov r13, rax
@@ -3693,22 +3753,22 @@ wa32_emit_runtime_helpers:
     test qword ptr [rip + g_used_helpers2], HBIT2_OS_MISC; jz .Lwh_osexec
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_MISC * 8], rax
-    mov edi, 0xF1B1; mov esi, 0x0F00; call wa32_t2  # cmp.w r1, #0
+    mov edi, 0x0F00F1B1; call emit_word  # cmp.w r1, #0
     mov edi, W_LT; call wa32_emit_b_ph; push rax
     mov edi, W_GT; call wa32_emit_b_ph; push rax
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2  # cmp.w r0, #0
+    mov edi, 0x0F00F1B0; call emit_word  # cmp.w r0, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax
     pop r14; pop r13; pop rdi; call wa32_patch_here
-    mov edi, 0x4770; mov esi, 0xBF00; call wa32_t2  # bx lr; nop
+    mov edi, 0xBF004770; call emit_word  # bx lr; nop
     mov edi, r13d; call wa32_patch_here
     mov edi, r14d; call wa32_patch_here
     call wa32_emit_api_enter
     mov edi, 4; xor esi, esi; call wa32_mov_rr      # r4 = ms lo
     mov edi, 5; mov esi, 1; call wa32_mov_rr        # r5 = ms hi
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF1B5; mov esi, 0x0F00; call wa32_t2  # cmp.w r5, #0
+    mov edi, 0x0F00F1B5; call emit_word  # cmp.w r5, #0
     mov edi, W_NE; call wa32_emit_b_ph; push rax    # chunk
-    mov edi, 0xF1B4; mov esi, 0x0F00; call wa32_t2  # cmp.w r4, #0 (signed < 0 means >= 2^31)
+    mov edi, 0x0F00F1B4; call emit_word  # cmp.w r4, #0 (signed < 0 means >= 2^31)
     mov edi, W_LT; call wa32_emit_b_ph; push rax    # chunk
     xor edi, edi; mov esi, 4; call wa32_mov_rr
     mov edi, WIN_IAT_SLEEP; call wa32_call_iat
@@ -3718,9 +3778,11 @@ wa32_emit_runtime_helpers:
     xor edi, edi; mov esi, 0x7FFFFFFF; call wa32_mov_imm32
     mov edi, WIN_IAT_SLEEP; call wa32_call_iat
     mov edi, 2; mov esi, 0x7FFFFFFF; call wa32_mov_imm32
-    mov edi, 0xEBB4; mov esi, 0x0402; call wa32_t2  # subs.w r4, r4, r2
-    mov edi, 0xF165; mov esi, 0x0500; call wa32_t2  # sbc.w r5, r5, #0
-    mov edi, 0xEA54; mov esi, 0x0C05; call wa32_t2  # orrs.w r12, r4, r5
+    WORDS
+    .long 0x0402EBB4         # subs.w r4, r4, r2
+    .long 0x0500F165         # sbc.w r5, r5, #0
+    .long 0x0C05EA54         # orrs.w r12, r4, r5
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph
     mov edi, eax; mov esi, r13d; call wa32_patch_b
     mov edi, r14d; call wa32_patch_here
@@ -3733,63 +3795,69 @@ wa32_emit_runtime_helpers:
     # r0=cmd -> CreateProcessA(NULL, "cmd.exe /c "+cmd, NULL, NULL, 0, 0, NULL, NULL, &si, &pi)
     # Reserve 640B on stack: [sp+0..23]=args4..9, [sp+24..91]=STARTUPINFOA(68B),
     # [sp+96..111]=PROCESS_INFORMATION(16B), [sp+112]=exit_code, [sp+128..639]=cmdline(512B)
-    mov edi, 0xE92D; mov esi, 0x4030; call wa32_t2  # push.w {r4, r5, lr}
+    mov edi, 0x4030E92D; call emit_word  # push.w {r4, r5, lr}
     mov edi, 12; mov esi, 644; call wa32_mov_imm32  # 12+644=656 (8B aligned)
-    mov edi, 0xEBAD; mov esi, 0x0D0C; call wa32_t2
+    mov edi, 0x0D0CEBAD; call emit_word
     mov edi, 4; xor esi, esi; call wa32_mov_rr      # r4 = cmd
     # Zero [sp..sp+128)
     mov edi, 1; mov esi, 13; call wa32_mov_rr
     mov edi, 2; mov esi, 128; call wa32_movw
     mov edi, 3; xor esi, esi; call wa32_movw
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xF801; mov esi, 0x3B01; call wa32_t2  # strb r3, [r1], #1
-    mov edi, 0xF1A2; mov esi, 0x0201; call wa32_t2
-    mov edi, 0xF1B2; mov esi, 0x0F00; call wa32_t2
+    WORDS
+    .long 0x3B01F801         # strb r3, [r1], #1
+    .long 0x0201F1A2
+    .long 0x0F00F1B2
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     # Copy "cmd.exe /c " + cmd into [sp+128]
-    mov edi, 0xF10D; mov esi, 0x0580; call wa32_t2  # add.w r5, sp, #128
+    mov edi, 0x0580F10D; call emit_word  # add.w r5, sp, #128
     lea rdi, [rip + .Lwa32_s_cmd]; mov esi, 11; call wa32_add_rodata
     mov edi, 1; mov esi, PATCH_RODATA; mov edx, eax; call wa32_mov_abs
     mov edi, 2; mov esi, 5; call wa32_mov_rr
     mov edi, 11; call wa32_emit_memcpy
     mov r13, qword ptr [rip + g_code_len]           # copy cmd
-    mov edi, 0xF814; mov esi, 0x3B01; call wa32_t2
-    mov edi, 0xF802; mov esi, 0x3B01; call wa32_t2
-    mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2
+    WORDS
+    .long 0x3B01F814
+    .long 0x3B01F802
+    .long 0x0F00F1B3
+    WORDS_END
     mov edi, W_NE; call wa32_emit_b_ph; mov edi, eax; mov esi, r13d; call wa32_patch_b
     # STARTUPINFOA.cb = 68 at [sp+24]
     mov edi, 12; mov esi, 68; call wa32_movw
-    mov edi, 0xF8CD; mov esi, 0xC018; call wa32_t2
+    WORDS
+    .long 0xC018F8CD
     # args 4..9 at [sp+0..20]: 0, 0, 0, 0, &si(sp+24), &pi(sp+96)
-    mov edi, 0xF10D; mov esi, 0x0C18; call wa32_t2  # r12 = sp+24
-    mov edi, 0xF8CD; mov esi, 0xC010; call wa32_t2  # [sp+16] = &si
-    mov edi, 0xF10D; mov esi, 0x0C60; call wa32_t2  # r12 = sp+96
-    mov edi, 0xF8CD; mov esi, 0xC014; call wa32_t2  # [sp+20] = &pi
+    .long 0x0C18F10D         # r12 = sp+24
+    .long 0xC010F8CD         # [sp+16] = &si
+    .long 0x0C60F10D         # r12 = sp+96
+    .long 0xC014F8CD         # [sp+20] = &pi
+    WORDS_END
     xor edi, edi; xor esi, esi; call wa32_movw      # r0 = NULL
     mov edi, 1; mov esi, 5; call wa32_mov_rr        # r1 = cmdline
     mov edi, 2; xor esi, esi; call wa32_movw
     mov edi, 3; xor esi, esi; call wa32_movw
     mov edi, WIN_IAT_CREATE_PROC_A; call wa32_call_iat
-    mov edi, 0xF1B0; mov esi, 0x0F00; call wa32_t2
+    mov edi, 0x0F00F1B0; call emit_word
     mov edi, W_EQ; call wa32_emit_b_ph; mov r13, rax
-    mov edi, 0xF8DD; mov esi, 0x0060; call wa32_t2  # r0 = pi.hProcess
+    mov edi, 0x0060F8DD; call emit_word  # r0 = pi.hProcess
     mov edi, 1; mov esi, -1; call wa32_mov_imm32    # INFINITE
     mov edi, WIN_IAT_WAIT_SINGLE; call wa32_call_iat
-    mov edi, 0xF8DD; mov esi, 0x0060; call wa32_t2
-    mov edi, 0xF10D; mov esi, 0x0170; call wa32_t2  # r1 = sp+112 (&exit_code)
+    mov edi, 0x0060F8DD; call emit_word
+    mov edi, 0x0170F10D; call emit_word  # r1 = sp+112 (&exit_code)
     mov edi, WIN_IAT_GET_EXIT_CODE; call wa32_call_iat
-    mov edi, 0xF8DD; mov esi, 0x0060; call wa32_t2
+    mov edi, 0x0060F8DD; call emit_word
     mov edi, WIN_IAT_CLOSE_HANDLE; call wa32_call_iat
-    mov edi, 0xF8DD; mov esi, 0x0064; call wa32_t2  # pi.hThread
+    mov edi, 0x0064F8DD; call emit_word  # pi.hThread
     mov edi, WIN_IAT_CLOSE_HANDLE; call wa32_call_iat
-    mov edi, 0xF8DD; mov esi, 0x0070; call wa32_t2  # r0 = exit_code
+    mov edi, 0x0070F8DD; call emit_word  # r0 = exit_code
     mov edi, W_AL; call wa32_emit_b_ph; mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     xor edi, edi; mov esi, -1; call wa32_mov_imm32
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
     mov edi, 12; mov esi, 644; call wa32_mov_imm32
-    mov edi, 0xEB0D; mov esi, 0x0D0C; call wa32_t2
-    mov edi, 0xE8BD; mov esi, 0x8030; call wa32_t2
+    mov edi, 0x0D0CEB0D; call emit_word
+    mov edi, 0x8030E8BD; call emit_word
 
 .Lwh_done:
     pop r15; pop r14; pop r13; pop r12; pop rbx

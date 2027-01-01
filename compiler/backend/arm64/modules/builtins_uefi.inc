@@ -31,26 +31,23 @@
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, data_page
     mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; xor ecx, ecx; call patch_add
-    mov edi, 0xF9400509; call a64_emit32    # ldr x9, [x8, #8]
-    mov edi, 0xB9400920; call a64_emit32    # ldr w0, [x9, #8]
-    mov edi, 0x53107C00; call a64_emit32    # lsr w0, w0, #16
+    WORD_PAIR 0xF9400509, 0xB9400920  # ldr x9, [x8, #8] ; ldr w0, [x9, #8]
+    mov edi, 0x53107C00; call a64_emit32  # lsr w0, w0, #16
     jmp .Lae_ret
 
 .Lac_uefi_spec_min:
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, data_page
     mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; xor ecx, ecx; call patch_add
-    mov edi, 0xF9400509; call a64_emit32    # ldr x9, [x8, #8]
-    mov edi, 0xB9400920; call a64_emit32    # ldr w0, [x9, #8]
-    mov edi, 0x12003C00; call a64_emit32    # and w0, w0, #0xFFFF
+    WORD_PAIR 0xF9400509, 0xB9400920  # ldr x9, [x8, #8] ; ldr w0, [x9, #8]
+    mov edi, 0x12003C00; call a64_emit32  # and w0, w0, #0xFFFF
     jmp .Lae_ret
 
 .Lac_uefi_fw_rev:
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, data_page
     mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; xor ecx, ecx; call patch_add
-    mov edi, 0xF9400509; call a64_emit32    # ldr x9, [x8, #8]
-    mov edi, 0xB9402120; call a64_emit32    # ldr w0, [x9, #32]
+    WORD_PAIR 0xF9400509, 0xB9402120  # ldr x9, [x8, #8] ; ldr w0, [x9, #32]
     jmp .Lae_ret
 
 .Lac_uefi_clear:
@@ -77,8 +74,7 @@
 
 .Lac_uefi_en_cursor:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
-    mov edi, 0xD2800060; call a64_emit32    # mov x0, #3
+    WORD_PAIR 0xAA0003E1, 0xD2800060  # mov x1, x0 ; mov x0, #3
     mov edi, HELPER_UEFI_CONCTL; mov esi, HBIT2_UEFI_CONCTL; call a64_emit_bl_helper2
     jmp .Lae_ret
 
@@ -295,10 +291,8 @@
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call .Lac_load_u8buf_x0_x1              # x0 = ptr, x1 = cap
-    mov edi, 0xAA0103E2; call a64_emit32    # mov x2, x1 (cap)
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ptr)
-    mov edi, 0xAA0303E0; call a64_emit32    # mov x0, x3 (path)
-    mov edi, 0xD2800083; call a64_emit32    # mov x3, #4
+    WORD_PAIR 0xAA0103E2, 0xAA0003E1  # mov x2, x1 (cap) ; mov x1, x0 (ptr)
+    WORD_PAIR 0xAA0303E0, 0xD2800083  # mov x0, x3 (path) ; mov x3, #4
     call .Lac_bl_uefi_fs_rw
     jmp .Lae_ret
 
@@ -310,13 +304,11 @@
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr                      # x0 = req_len
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 0x9A9FA000; call a64_emit32    # csel x0, x0, xzr, ge
-    mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0 (preserved by .Lac_load_u8buf_x0_x1)
+    WORD_PAIR 0xF100001F, 0x9A9FA000  # cmp x0, #0 ; csel x0, x0, xzr, ge
+    mov edi, 0xAA0003E2; call a64_emit32  # mov x2, x0 (preserved by .Lac_load_u8buf_x0_x1)
     mov rdi, r14; call .Lac_load_u8buf_x0_x1 # x0 = ptr, x1 = cap
-    mov edi, 0xEB01005F; call a64_emit32    # cmp x2, x1
-    mov edi, 0x9A813042; call a64_emit32    # csel x2, x2, x1, lo
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (ptr)
+    WORD_PAIR 0xEB01005F, 0x9A813042  # cmp x2, x1 ; csel x2, x2, x1, lo
+    mov edi, 0xAA0003E1; call a64_emit32  # mov x1, x0 (ptr)
     xor edi, edi; call a64_pop              # pop x0 (path)
     mov edi, 0xD28000A3; call a64_emit32    # mov x3, #5
     call .Lac_bl_uefi_fs_rw

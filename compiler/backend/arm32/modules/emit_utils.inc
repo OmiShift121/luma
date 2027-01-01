@@ -407,9 +407,8 @@ a32_emit_memcpy:
     mov r12, qword ptr [rip + g_code_len]
     mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
     mov edi, CC_EQ; call a32_emit_b_ph; push rax
-    mov edi, 0xE4D10001; call a32_emit32            # ldrb r0, [r1], #1
-    mov edi, 0xE4C20001; call a32_emit32            # strb r0, [r2], #1
-    mov edi, 0xE2433001; call a32_emit32            # sub r3, r3, #1
+    WORD_PAIR 0xE4D10001, 0xE4C20001  # ldrb r0, [r1], #1 ; strb r0, [r2], #1
+    mov edi, 0xE2433001; call a32_emit32  # sub r3, r3, #1
     mov edi, CC_AL; call a32_emit_b_ph
     mov edi, eax; mov esi, r12d; call a32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -430,8 +429,7 @@ a32_emit_init_agg:
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL; jne .La32ia_bad_sb
     cmp dword ptr [r14 + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .La32ia_bad_sb
     mov edi, ebx; xor esi, esi; call a32_lea_var
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
-    mov edi, 0xE5801008; call a32_emit32            # str r1, [r0, #8]
+    WORD_PAIR 0xE3A01000, 0xE5801008  # mov r1, #0 ; str r1, [r0, #8]
     jmp .La32ia_ret
 .La32ia_bad_sb:
     mov rdi, r14; call backend_unsupported_expr; jmp .La32ia_ret

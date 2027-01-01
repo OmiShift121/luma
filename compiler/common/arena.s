@@ -822,6 +822,42 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
     ret
 
+# emit_words(rdi=32-bit words, 0 at the end): append them to the code. See WORDS in defs.inc.
+.global emit_words
+emit_words:
+    mov rcx, qword ptr [rip + g_code_buf]
+    add rcx, qword ptr [rip + g_code_len]
+1:  mov eax, dword ptr [rdi]
+    add rdi, 4
+    test eax, eax
+    jz 2f
+    mov dword ptr [rcx], eax
+    add rcx, 4
+    jmp 1b
+2:  sub rcx, qword ptr [rip + g_code_buf]
+    mov qword ptr [rip + g_code_len], rcx
+    ret
+
+# emit_word(edi): append 4 bytes
+.global emit_word
+emit_word:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov dword ptr [rcx + rax], edi
+    add rax, 4
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
+# emit_word_pair(rdi): append 8 bytes
+.global emit_word_pair
+emit_word_pair:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov qword ptr [rcx + rax], rdi
+    add rax, 8
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
 # emit_lz_code(rdi=src): decode a blob packed by tools/huff_lz.py, where the format is
 # described, into g_code_buf + g_code_len.
 # r8 = next input, rbx = unread bits from the top, ebp = how many, r12 = bytes written,

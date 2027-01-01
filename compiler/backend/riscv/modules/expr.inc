@@ -43,16 +43,20 @@ rv_emit_binop:
 
 .Lrvb_adds:
     cmp r12d, TY_U64; jne 1f
+    WORDS
     RV_R 0x33, 0, 0, RV_T2, RV_A0, RV_A1
-    RV_B 7, RV_T2, RV_A0, 8 # bgeu t2, a0, +8
+    RV_B 7, RV_T2, RV_A0, 8  # bgeu t2, a0, +8
     RV_I 0x13, 0, RV_T2, 0, -1
     RV_I 0x13, 0, RV_A0, RV_T2, 0
+    WORDS_END
     jmp .Lrvb_ret
 1:  cmp r12d, TY_I64; jne 2f
+    WORDS
     RV_R 0x33, 0, 0, RV_T2, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T0, RV_A0, RV_T2
     RV_R 0x33, 4, 0, RV_T1, RV_A1, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
+    WORDS_END
     mov edi, 5; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bge t0, 0, ok
     mov edi, RV_T2; mov rsi, 0x7FFFFFFFFFFFFFFF; call rv_li
     RV_I 0x13, 5, RV_T0, RV_A1, 0x43F # srai t0, a1, 63
@@ -65,21 +69,27 @@ rv_emit_binop:
 
 .Lrvb_subs:
     cmp r12d, TY_U64; jne 1f
+    WORDS
     RV_R 0x33, 0, 0x20, RV_T2, RV_A0, RV_A1
-    RV_B 7, RV_A0, RV_A1, 8 # bgeu a0, a1, +8
+    RV_B 7, RV_A0, RV_A1, 8  # bgeu a0, a1, +8
     RV_I 0x13, 0, RV_T2, 0, 0
     RV_I 0x13, 0, RV_A0, RV_T2, 0
+    WORDS_END
     jmp .Lrvb_ret
 1:  cmp r12d, TY_I64; jne 2f
+    WORDS
     RV_R 0x33, 0, 0x20, RV_T2, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T0, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T1, RV_A0, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
+    WORDS_END
     mov edi, 5; mov esi, RV_T0; mov edx, RV_ZERO; call rv_emit_b_long; push rax # bge t0, 0, ok
     mov edi, RV_T2; mov rsi, 0x7FFFFFFFFFFFFFFF; call rv_li
+    WORDS
     RV_I 0x13, 5, RV_T0, RV_A1, 0x43F
     RV_I 0x13, 4, RV_T0, RV_T0, -1
     RV_R 0x33, 4, 0, RV_T2, RV_T2, RV_T0
+    WORDS_END
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     RV_I 0x13, 0, RV_A0, RV_T2, 0
     jmp .Lrvb_ret
@@ -88,16 +98,20 @@ rv_emit_binop:
 
 .Lrvb_muls:
     cmp r12d, TY_U64; jne 1f
+    WORDS
     RV_R 0x33, 3, 1, RV_T0, RV_A0, RV_A1 # mulhu
     RV_R 0x33, 0, 1, RV_A0, RV_A0, RV_A1
     RV_B 0, RV_T0, RV_ZERO, 8 # beq t0, 0, +8
     RV_I 0x13, 0, RV_A0, 0, -1
+    WORDS_END
     jmp .Lrvb_ret
 1:  cmp r12d, TY_I64; jne 2f
+    WORDS
     RV_R 0x33, 4, 0, RV_T2, RV_A0, RV_A1
     RV_R 0x33, 1, 1, RV_T0, RV_A0, RV_A1 # mulh
     RV_R 0x33, 0, 1, RV_A0, RV_A0, RV_A1
     RV_I 0x13, 5, RV_T1, RV_A0, 0x43F
+    WORDS_END
     mov edi, 0; mov esi, RV_T0; mov edx, RV_T1; call rv_emit_b_long; push rax # beq t0, t1, ok
     mov edi, RV_A0; mov rsi, 0x7FFFFFFFFFFFFFFF; call rv_li
     RV_I 0x13, 5, RV_T2, RV_T2, 0x43F
@@ -107,10 +121,12 @@ rv_emit_binop:
 2:  RV_R 0x33, 0, 1, RV_A0, RV_A0, RV_A1
     cmp r12d, TY_U32; jne 3f
     # Check the upper word before a signed clamp can misinterpret bit 63.
+    WORDS
     RV_I 0x13, 5, RV_T0, RV_A0, 32 # srli t0, a0, 32
     RV_B 0, RV_T0, RV_ZERO, 12 # beq t0, zero, +12
     RV_I 0x13, 0, RV_A0, 0, -1 # li a0, -1
     RV_I 0x13, 5, RV_A0, RV_A0, 32 # srli a0, a0, 32
+    WORDS_END
     jmp .Lrvb_ret
 3:  mov edi, r12d; call rv_emit_clamp; jmp .Lrvb_ret
 
@@ -120,10 +136,12 @@ rv_emit_binop:
     cmp r12d, TY_U64; je .Lrvb_addu64
     cmp r12d, TY_I64; jne 1f
     # Signed 64-bit add overflow: t2 = a0+a1; ((a0^t2)&(a1^t2)) < 0 -> trap
+    WORDS
     RV_R 0x33, 0, 0, RV_T2, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T0, RV_A0, RV_T2
     RV_R 0x33, 4, 0, RV_T1, RV_A1, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
+    WORDS_END
     mov edi, 4; mov esi, RV_T0; mov edx, RV_ZERO; mov ecx, TRAP_OVERFLOW; call rv_emit_b_trap
     RV_I 0x13, 0, RV_A0, RV_T2, 0
     jmp .Lrvb_ret
@@ -141,10 +159,12 @@ rv_emit_binop:
     jne 1f
     cmp r12d, TY_U64; je .Lrvb_subu64
     cmp r12d, TY_I64; jne 1f
+    WORDS
     RV_R 0x33, 0, 0x20, RV_T2, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T0, RV_A0, RV_A1
     RV_R 0x33, 4, 0, RV_T1, RV_A0, RV_T2
     RV_R 0x33, 7, 0, RV_T0, RV_T0, RV_T1
+    WORDS_END
     mov edi, 4; mov esi, RV_T0; mov edx, RV_ZERO; mov ecx, TRAP_OVERFLOW; call rv_emit_b_trap
     RV_I 0x13, 0, RV_A0, RV_T2, 0
     jmp .Lrvb_ret
@@ -161,9 +181,11 @@ rv_emit_binop:
     jne 1f
     cmp r12d, TY_U64; je .Lrvb_mulu64
     cmp r12d, TY_I64; jne 1f
+    WORDS
     RV_R 0x33, 1, 1, RV_T0, RV_A0, RV_A1 # mulh
     RV_R 0x33, 0, 1, RV_A0, RV_A0, RV_A1 # mul
     RV_I 0x13, 5, RV_T1, RV_A0, 0x43F # srai t1, a0, 63
+    WORDS_END
     mov edi, 1; mov esi, RV_T0; mov edx, RV_T1; mov ecx, TRAP_OVERFLOW; call rv_emit_b_trap
     jmp .Lrvb_ret
 .Lrvb_mulu64:
@@ -455,10 +477,12 @@ rv_emit_expr:
     mov r13d, dword ptr [r12 + NODE_OFF_SYM]
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call rv_emit_expr
     mov edi, r13d; mov esi, RV_T2; call rv_lea_var
+    WORDS
     RV_S 0x23, 3, RV_T2, RV_A0, 8
     RV_I 0x13, 0, RV_T0, 0, 1
     RV_S 0x23, 3, RV_T2, RV_T0, 0
     RV_I 0x13, 0, RV_A0, RV_T2, 0
+    WORDS_END
     jmp .Lrve_ret
 
 .Lrve_opt_unwrap:
@@ -518,10 +542,12 @@ rv_emit_expr:
     # Propagate Err via sret (var_id 0)
     RV_I 0x13, 0, RV_A1, RV_A0, 0
     xor edi, edi; mov esi, RV_A2; call rv_load_var
+    WORDS
     RV_I 0x13, 0, RV_T0, 0, 1
     RV_S 0x23, 3, RV_A2, RV_T0, 0
     RV_I 0x13, 0, RV_A1, RV_A1, 8
     RV_I 0x13, 0, RV_A2, RV_A2, 8
+    WORDS_END
     mov edi, r14d; call ty_agg_size; test eax, eax; jnz 1f
     RV_I 0x03, 3, RV_T1, RV_A1, 0
     RV_S 0x23, 3, RV_A2, RV_T1, 0
@@ -574,13 +600,19 @@ rv_emit_expr:
 2:  RV_I 0x13, 4, RV_A0, RV_A0, -1 # xori -1
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call rv_emit_wrap
     jmp .Lrve_ret
-3:  RV_R 0x53, 0, 0x79, 10, RV_A0, 0
+3:
+    WORDS
+    RV_R 0x53, 0, 0x79, 10, RV_A0, 0
     RV_R 0x53, 1, 0x11, 10, 10, 10
     RV_R 0x53, 0, 0x71, RV_A0, 10, 0
+    WORDS_END
     jmp .Lrve_ret
-4:  RV_R 0x53, 0, 0x78, 10, RV_A0, 0
+4:
+    WORDS
+    RV_R 0x53, 0, 0x78, 10, RV_A0, 0
     RV_R 0x53, 1, 0x10, 10, 10, 10
     RV_R 0x53, 0, 0x70, RV_A0, 10, 0
+    WORDS_END
     jmp .Lrve_ret
 
 .Lrve_binary:
@@ -655,9 +687,11 @@ rv_emit_expr:
     jmp .Lrve_ret
 .Lrve_to_f64:
     cmp r13d, TY_F32; jne 1f
+    WORDS
     RV_R 0x53, 0, 0x78, 10, RV_A0, 0
     RV_R 0x53, 0, 0x21, 10, 10, 0 # fcvt.d.s
     RV_R 0x53, 0, 0x71, RV_A0, 10, 0
+    WORDS_END
     jmp .Lrve_ret
 1:  mov r9d, 2; cmp r13d, TY_U64; jne 2f; mov r9d, 3
 2:  mov edi, 0x53; xor esi, esi; mov edx, 0x69; mov ecx, 10; mov r8d, RV_A0; call rv_r
@@ -665,9 +699,11 @@ rv_emit_expr:
     jmp .Lrve_ret
 .Lrve_to_f32:
     cmp r13d, TY_F64; jne 1f
+    WORDS
     RV_R 0x53, 0, 0x79, 10, RV_A0, 0
     RV_R 0x53, 0, 0x20, 10, 10, 1 # fcvt.s.d
     RV_R 0x53, 0, 0x70, RV_A0, 10, 0
+    WORDS_END
     jmp .Lrve_ret
 1:  mov r9d, 2; cmp r13d, TY_U64; jne 2f; mov r9d, 3
 2:  mov edi, 0x53; xor esi, esi; mov edx, 0x68; mov ecx, 10; mov r8d, RV_A0; call rv_r
@@ -792,9 +828,11 @@ rv_emit_expr:
     mov edi, RV_A0; call rv_pop
     test r13d, r13d; jnz 1f
     # Use the scalar's low bytes as the source for the generic copy.
+    WORDS
     RV64_ADDI RV_SP, RV_SP, -16
     RV64_SD RV_A1, RV_SP, 0
     RV64_ADDI RV_A1, RV_SP, 0
+    WORDS_END
     mov edi, dword ptr [r12 + NODE_OFF_AUX]; call ty_elem_stride
     test eax, eax; jz .Lrve_unsupported
     cmp eax, 8; ja .Lrve_unsupported
@@ -869,9 +907,11 @@ rv_emit_expr:
     lea rdi, [rip + .Lrv_s_false]; mov esi, 5; call rv_add_rodata; mov r15d, eax
     mov edi, RV_T0; mov esi, PATCH_RODATA; mov edx, r14d; call rv_emit_adr
     mov edi, RV_T1; mov esi, PATCH_RODATA; mov edx, r15d; call rv_emit_adr
+    WORDS
     RV_B 0, RV_A0, RV_ZERO, 12 # beq a0, x0, +12
     RV_I 0x13, 0, RV_A0, RV_T0, 0
-    mov edi, 0x0080006F; call rv_emit32         # jal x0, +8
+    .long 0x0080006F         # jal x0, +8
     RV_I 0x13, 0, RV_A0, RV_T1, 0
+    WORDS_END
     jmp .Lrve_ret
 

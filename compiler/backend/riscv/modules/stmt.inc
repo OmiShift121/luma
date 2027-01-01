@@ -277,9 +277,11 @@ rv_emit_stmt:
     cmp ecx, TY_SLICE_BASE; jae 3f
     RV64_ADDI RV_A1, RV_A0, 0
     mov edi, ebx; call rv_emit_vec_addr
+    WORDS
     RV64_LD RV_T0, RV_A0, 8
     RV64_ADDI RV_A0, RV_A1, 0
     RV64_ADDI RV_A1, RV_T0, 0
+    WORDS_END
     jmp 2f
 3:  cmp ecx, TY_ARRAY_BASE; jb 1f
     mov edi, RV_A1; mov esi, eax; shr esi, 16; call rv_li

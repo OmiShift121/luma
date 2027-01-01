@@ -36,19 +36,23 @@ riscv32_codegen:
     cmp qword ptr [rip + g_bss_size], 0x60040; jae 1f
     mov qword ptr [rip + g_bss_size], 0x60040
 1:  mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call r32_emit_adr
+    WORDS
     RV_I 0x03, 2, R32_T1, R32_SP, 0 # lw argc
     RV_I 0x13, 0, R32_T2, R32_SP, 4 # argv=sp+4
     RV_S 0x23, 2, R32_T0, R32_T1, 0
     RV_S 0x23, 2, R32_T0, R32_T2, 4
+    WORDS_END
 .Lr32_start_call:
     # _start: call main; li a0, 0; li a7, 94; ecall
     mov r12, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call r32_emit32
     mov edi, 0x000F80E7; call r32_emit32
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    WORDS
     RV_I 0x13, 0, R32_A0, 0, 0
     RV_I 0x13, 0, R32_A7, 0, 94
-    mov edi, 0x00000073; call r32_emit32
+    .long 0x00000073
+    WORDS_END
 
     xor r12d, r12d
 .Lr32_fn_loop:
@@ -152,6 +156,7 @@ r32_mark_loop:
     call cg_check_str_loop
     cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, R32_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call r32_emit_adr
+    WORDS
     RV32_ADDI R32_SP, R32_SP, -32
     RV32_LW R32_T1, R32_T0, 0
     RV32_SW R32_T1, R32_SP, 0
@@ -162,6 +167,7 @@ r32_mark_loop:
     RV32_LW R32_T1, R32_T0, 24
     RV32_SW R32_T1, R32_SP, 24
     RV32_SW R32_SP, R32_T0, 24
+    WORDS_END
     mov qword ptr [rip + r32_scope_active], 1
     mov eax, 1
     ret
@@ -174,10 +180,12 @@ r32_emit_epilogue:
     call r32_emit_frame_sp
     mov edi, HELPER_STR_SCOPE; call r32_emit_call_helper
 1:
+    WORDS
     RV_I 0x13, 0, R32_SP, R32_S0, 0
     RV_I 0x03, 2, R32_RA, R32_SP, 12
     RV_I 0x03, 2, R32_S0, R32_SP, 8
     RV_I 0x13, 0, R32_SP, R32_SP, 16
+    WORDS_END
     mov edi, 0x00008067; jmp r32_emit32
 
 # Set sp to the bottom of the current frame, discarding any expression
@@ -264,10 +272,12 @@ r32_emit_fn:
     mov qword ptr [rip + r32_frame_sz], r9
 
     # Prologue: addi sp, sp, -16; sw ra, 12(sp); sw s0, 8(sp); mv s0, sp; sub sp, frame
+    WORDS
     RV_I 0x13, 0, R32_SP, R32_SP, -16
     RV_S 0x23, 2, R32_SP, R32_RA, 12
     RV_S 0x23, 2, R32_SP, R32_S0, 8
     RV_I 0x13, 0, R32_S0, R32_SP, 0
+    WORDS_END
     test r9d, r9d; jz .Lr32f_params
     call r32_emit_frame_sp
 

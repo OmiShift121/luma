@@ -217,8 +217,7 @@ a64_emit_number_helpers:
     call emit_bytes
     lea edi, [rbx + 36]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
     lea edi, [rbx + 108]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    mov edi, 0xD280000D; call a64_emit32    # mov x13, #0
-    mov edi, 0x17FFFF88; call a64_emit32    # b number
+    WORD_PAIR 0xD280000D, 0x17FFFF88  # mov x13, #0 ; b number
     pop rbx
     ret
 

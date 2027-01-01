@@ -713,12 +713,14 @@ rv_emit_agg_copy:
     shr ebx, 3
     mov edi, RV_T0; mov esi, ebx; call rv_li
     # loop: ld t1, 0(a1); sd t1, 0(a2); addi a1, a1, 8; addi a2, a2, 8; addi t0, t0, -1; bne t0, x0, -20
+    WORDS
     RV_I 0x03, 3, RV_T1, RV_A1, 0
     RV_S 0x23, 3, RV_A2, RV_T1, 0
     RV_I 0x13, 0, RV_A1, RV_A1, 8
     RV_I 0x13, 0, RV_A2, RV_A2, 8
     RV_I 0x13, 0, RV_T0, RV_T0, -1
     RV_B 1, RV_T0, RV_ZERO, -20
+    WORDS_END
     pop rbx
     ret
 
@@ -732,7 +734,8 @@ rv_emit_assign_copy:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne 2f
     mov edi, dword ptr [rcx + NODE_OFF_SYM]; call rv_var_type
     test eax, VMETA_BYREF; jnz 3f               # borrowed sources need a clone
-    RV64_B 0, RV_A1, RV_A2, 40                  # self-assignment
+    WORDS
+    RV64_B 0, RV_A1, RV_A2, 40 # self-assignment
     RV64_LD RV_T0, RV_A1, 0
     RV64_LD RV_T1, RV_A1, 8
     RV64_LD RV_T2, RV_A1, 16
@@ -742,6 +745,7 @@ rv_emit_assign_copy:
     RV64_SD RV_ZERO, RV_A1, 0
     RV64_SD RV_ZERO, RV_A1, 8
     RV64_SD RV_ZERO, RV_A1, 16
+    WORDS_END
     ret
 2:  mov edi, r13d; jmp rv_emit_agg_copy
 3:  mov rdi, r12; jmp backend_unsupported_expr
@@ -751,12 +755,14 @@ rv_emit_agg_copy_bytes:
     push rbx
     mov ebx, edi
     mov edi, RV_T0; mov esi, ebx; call rv_li
+    WORDS
     RV_I 0x03, 4, RV_T1, RV_A1, 0 # lbu t1, 0(a1)
     RV_S 0x23, 0, RV_A2, RV_T1, 0 # sb t1, 0(a2)
     RV_I 0x13, 0, RV_A1, RV_A1, 1
     RV_I 0x13, 0, RV_A2, RV_A2, 1
     RV_I 0x13, 0, RV_T0, RV_T0, -1
     RV_B 1, RV_T0, RV_ZERO, -20
+    WORDS_END
     pop rbx
     ret
 

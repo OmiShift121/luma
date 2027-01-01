@@ -53,6 +53,7 @@ riscv64_codegen:
     mov qword ptr [rip + g_bss_size], 0x60040
 1:  mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x60000; call rv_emit_adr
     # Linux RV64 initial stack: [sp+0]=argc, [sp+8]=argv[0]..NULL, envp = argv + (argc+1)*8
+    WORDS
     RV_I 0x03, 3, RV_T1, RV_SP, 0 # ld t1, 0(sp)
     RV_I 0x13, 0, RV_T2, RV_SP, 8 # addi t2, sp, 8
     RV_I 0x13, 0, RV_T3, RV_T1, 1
@@ -61,6 +62,7 @@ riscv64_codegen:
     RV_S 0x23, 3, RV_T0, RV_T1, 0
     RV_S 0x23, 3, RV_T0, RV_T2, 8
     RV_S 0x23, 3, RV_T0, RV_T3, 16
+    WORDS_END
 
 .Lrv_start_call:
     mov r12, qword ptr [rip + g_code_len]
@@ -69,9 +71,11 @@ riscv64_codegen:
     mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
 
     # exit_group(0): a0=0, a7=94, ecall
+    WORDS
     RV_I 0x13, 0, RV_A0, 0, 0
     RV_I 0x13, 0, RV_A7, 0, 94
-    mov edi, 0x00000073; call rv_emit32
+    .long 0x00000073
+    WORDS_END
 
     # --- Emit every user function ---
     xor r12d, r12d
@@ -215,6 +219,7 @@ rv_mark_loop:
     call cg_check_str_loop
     cmp eax, 1; jne 1f                    # only plain rewind (no HELPER_STR_EVAC here)
     mov edi, RV_T0; mov esi, PATCH_BSS; mov edx, 0x10000; call rv_emit_adr
+    WORDS
     RV64_ADDI RV_SP, RV_SP, -32
     RV64_LD RV_T1, RV_T0, 0
     RV64_SD RV_T1, RV_SP, 0
@@ -225,6 +230,7 @@ rv_mark_loop:
     RV64_LD RV_T1, RV_T0, 24
     RV64_SD RV_T1, RV_SP, 24
     RV64_SD RV_SP, RV_T0, 24
+    WORDS_END
     lea rdi, [rip + rv_scope_locals]; mov esi, RV_SCOPE_VARS; call mem_zero
     mov qword ptr [rip + rv_scope_active], 1
     mov eax, 1
@@ -255,10 +261,12 @@ rv_emit_epilogue:
     call rv_emit_frame_sp
     mov edi, HELPER_STR_SCOPE; call rv_emit_call_helper
 1:
+    WORDS
     RV_I 0x13, 0, RV_SP, RV_S0, 0 # mv sp, s0
-    RV_I 0x03, 3, RV_RA, RV_SP, 8     # ld ra, 8(sp)
-    RV_I 0x03, 3, RV_S0, RV_SP, 0   # ld s0, 0(sp)
-    RV_I 0x13, 0, RV_SP, RV_SP, 16  # addi sp, sp, 16
+    RV_I 0x03, 3, RV_RA, RV_SP, 8 # ld ra, 8(sp)
+    RV_I 0x03, 3, RV_S0, RV_SP, 0 # ld s0, 0(sp)
+    RV_I 0x13, 0, RV_SP, RV_SP, 16 # addi sp, sp, 16
+    WORDS_END
     mov edi, 0x00008067; jmp rv_emit32                                                   # ret
 
 # Set sp to the bottom of the current frame, discarding any expression
@@ -339,10 +347,12 @@ rv_emit_fn:
     mov qword ptr [rip + rv_frame_sz], r9
 
     # Prologue: addi sp, sp, -16; sd ra, 8(sp); sd s0, 0(sp); mv s0, sp; sub sp, sp, frame_sz
+    WORDS
     RV_I 0x13, 0, RV_SP, RV_SP, -16
     RV_S 0x23, 3, RV_SP, RV_RA, 8
     RV_S 0x23, 3, RV_SP, RV_S0, 0
     RV_I 0x13, 0, RV_S0, RV_SP, 0
+    WORDS_END
     test r9d, r9d; jz .Lrvf_params
     call rv_emit_frame_sp
 

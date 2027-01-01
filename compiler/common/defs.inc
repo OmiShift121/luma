@@ -1251,3 +1251,24 @@
 .equ BUILTIN_ENC_B64U_DEC,         0x100200
 .equ BUILTIN_ENC_BASE32_DEC,       0x100201
 .equ BUILTIN_ENC_URL_DEC,          0x100202
+
+# Fixed machine code of a target with 32-bit instructions. Write .long lines, or the RV_ macros of
+# riscv/encode.inc, between WORDS and WORDS_END; none may be 0. Clobbers rax, rcx, rdi.
+.equ in_words, 0
+.macro WORDS
+    lea rdi, [rip + 770f]
+    call emit_words
+    SEC_RODATA
+770:
+    .set in_words, 1
+.endm
+.macro WORDS_END
+    .long 0
+    .set in_words, 0
+    SEC_TEXT
+.endm
+# Two instructions: smaller than WORDS for up to four
+.macro WORD_PAIR first, second
+    movabs rdi, (\second << 32) | \first
+    call emit_word_pair
+.endm

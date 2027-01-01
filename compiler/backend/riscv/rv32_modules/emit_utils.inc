@@ -471,11 +471,13 @@ r32_emit_copy_bytes:
     push rbx
     mov ebx, edi
     mov edi, R32_T0; mov esi, ebx; call r32_li
+    WORDS
     RV_I 0x03, 4, R32_T1, R32_A1, 0
     RV_S 0x23, 0, R32_A2, R32_T1, 0
     RV_I 0x13, 0, R32_A1, R32_A1, 1
     RV_I 0x13, 0, R32_A2, R32_A2, 1
     RV_I 0x13, 0, R32_T0, R32_T0, -1
     RV_B 1, R32_T0, R32_ZERO, -20
+    WORDS_END
     pop rbx; ret
 
