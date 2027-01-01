@@ -487,7 +487,6 @@
     cmp dword ptr [rdx + FN_OFF_NPARAMS], 1; jne .Lse_fp_bad
     cmp byte ptr [rdx + FN_OFF_PTYPES], TY_I64; jne .Lse_fp_bad
     cmp dword ptr [rdx + FN_OFF_RET_TYPE], TY_I64; jne .Lse_fp_bad
-    inc dword ptr [rdx + FN_OFF_CALLED]
     mov dword ptr [r12 + NODE_OFF_AUX], eax # worker fn_idx
     mov qword ptr [r12 + NODE_OFF_A], r14   # replace arg list with arg1
     mov qword ptr [r12 + NODE_OFF_B], 0

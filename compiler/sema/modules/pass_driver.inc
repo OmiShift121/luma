@@ -141,9 +141,8 @@ sema_run:
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
     mov dword ptr [r15 + FN_OFF_VMETA], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 0
     mov rax, qword ptr [rip + g_cur_mod]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
 
     # Functions return scalars only for now
     mov eax, dword ptr [r15 + FN_OFF_RET_TYPE]
@@ -264,7 +263,7 @@ sema_run:
     mov r13, r12
     shl r13, FN_SHIFT
     add r13, qword ptr [rip + g_fns]        # r13 = FnSym ptr
-    movzx edi, byte ptr [r13 + FN_OFF_MOD]
+    movzx edi, word ptr [r13 + FN_OFF_MOD]
     call mod_set
 
     # Extern declarations have a signature but no body.

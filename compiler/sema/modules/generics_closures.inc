@@ -476,9 +476,8 @@ sema_call_gfn:
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
     mov dword ptr [r15 + FN_OFF_VMETA], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 0
     mov eax, dword ptr [r12 + 24]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
     # Set FLAG_FN_SRET if aggregate return
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
     call ty_agg_size
@@ -544,8 +543,7 @@ sema_find_struct_method:
     mov r12, qword ptr [rcx + STRUCT_OFF_NAME_PTR]
     mov r13d, dword ptr [rcx + STRUCT_OFF_NAME_LEN]
     mov ebx, dword ptr [rcx + STRUCT_OFF_FLAGS]
-    shr ebx, 16
-    and ebx, 0xFF                           # struct's defining module id
+    shr ebx, 16                             # struct's defining module id
     lea eax, [r13d + edx + 1]
     cmp eax, 256
     jae .Lsfsm_none
@@ -585,7 +583,6 @@ sema_find_struct_method:
     mov rbx, rax
     shl rbx, FN_SHIFT
     add rbx, qword ptr [rip + g_fns]
-    inc dword ptr [rbx + FN_OFF_CALLED]
 
     # Safety check: calling `unsafe fn` outside `unsafe { ... }`
     test dword ptr [rbx + FN_OFF_FLAGS], FLAG_UNSAFE
@@ -1590,9 +1587,8 @@ sema_find_struct_method:
     mov al, byte ptr [rsp + 116]; mov byte ptr [r15 + FN_OFF_PTYPES + 4], al
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 1
     mov rax, qword ptr [rip + g_cur_mod]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
 
     # Save rollback checkpoints & clone body if return type needs inference
     mov rax, qword ptr [rip + g_vmeta_count];  mov qword ptr [rsp + 56], rax
@@ -2139,7 +2135,6 @@ sema_make_fn_thunk:
     add r12, qword ptr [rip + g_fns]        # orig FnSym
     mov r13d, dword ptr [r12 + FN_OFF_NPARAMS]
     mov r14d, dword ptr [r12 + FN_OFF_RET_TYPE]
-    inc dword ptr [r12 + FN_OFF_CALLED]
 
     # Param 0: __env: i64
     lea rdi, [rip + .Lstr_env_name]
@@ -2273,9 +2268,8 @@ sema_make_fn_thunk:
     mov dword ptr [r9 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r9 + FN_OFF_FRAME], 0
     mov dword ptr [r9 + FN_OFF_VMETA], 0
-    mov dword ptr [r9 + FN_OFF_CALLED], 1
-    mov al, byte ptr [r12 + FN_OFF_MOD]
-    mov byte ptr [r9 + FN_OFF_MOD], al
+    movzx eax, word ptr [r12 + FN_OFF_MOD]
+    mov word ptr [r9 + FN_OFF_MOD], ax
     push r9
     mov edi, r14d
     call ty_agg_size
@@ -3887,8 +3881,7 @@ sema_get_comb_fn:
 3:  mov dword ptr [r9 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r9 + FN_OFF_FRAME], 0
     mov dword ptr [r9 + FN_OFF_VMETA], 0
-    mov dword ptr [r9 + FN_OFF_CALLED], 1
-    mov rax, qword ptr [rip + g_cur_mod]; mov byte ptr [r9 + FN_OFF_MOD], al
+    mov rax, qword ptr [rip + g_cur_mod]; mov word ptr [r9 + FN_OFF_MOD], ax
     # Set FLAG_FN_SLICE_PARAMS if param0 OR param1 is readonly T[]
     movzx eax, byte ptr [rsp + 8]
     cmp eax, TY_SLICE_BASE; jb 41f

@@ -3868,8 +3868,8 @@ a64_inl_check_fn:
     # Same module check (preserves exact module name on traps)
     mov rax, qword ptr [rip + a64_cur_fn_idx]
     shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
-    mov cl, byte ptr [rax + FN_OFF_MOD]
-    cmp cl, byte ptr [r12 + FN_OFF_MOD]; jne .Laic_no
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
+    cmp cx, word ptr [r12 + FN_OFF_MOD]; jne .Laic_no
     # Reject owned Vec/SB/Map return type
     mov eax, dword ptr [r12 + FN_OFF_RET_TYPE]
     movzx eax, al

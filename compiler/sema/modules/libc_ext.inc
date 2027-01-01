@@ -84,9 +84,8 @@ sema_libc_builtin:
     or ecx, edx
     mov dword ptr [rax + FN_OFF_FRAME], ecx
     mov dword ptr [rax + FN_OFF_VMETA], 0
-    mov dword ptr [rax + FN_OFF_CALLED], 0
     mov rcx, qword ptr [rip + g_cur_mod]
-    mov byte ptr [rax + FN_OFF_MOD], cl
+    mov word ptr [rax + FN_OFF_MOD], cx
     mov qword ptr [rip + g_libc_used], 1
     test byte ptr [rbx], 2
     jz 5f

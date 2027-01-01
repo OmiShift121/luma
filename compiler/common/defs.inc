@@ -148,7 +148,8 @@
 .equ VMETA_IMM_OFF,         VMETA_CAP  # then 1 byte per entry: 1 if the binding is never reassigned
 
 # --- Source files (modules): the main file is module 0, imported files follow ---
-.equ MOD_MAX,               255
+.equ MOD_MAX,               16384      # also in .Lerr_files_full
+.equ PK_MAX,                255        # packages in one program
 .equ MOD_BUILTIN_NET,       0x7FFF0001
 .equ MOD_BUILTIN_FS,        0x7FFF0002
 .equ MOD_BUILTIN_OS,        0x7FFF0003
@@ -393,7 +394,7 @@
 .equ STRUCT_OFF_FSTART,     16
 .equ STRUCT_OFF_FCOUNT,     20
 .equ STRUCT_OFF_SIZE,       24   # byte size (aligned to max_align, or packed)
-.equ STRUCT_OFF_FLAGS,      28   # bit 0 = packed, bits 8..15 = align, bits 16..23 = mod
+.equ STRUCT_OFF_FLAGS,      28   # bit 0 = packed, bits 8..15 = align, bits 16..31 = mod
 .equ STRUCT_SIZE,           32
 .equ STRUCT_SHIFT,          5
 
@@ -517,14 +518,13 @@
 .equ FN_OFF_CODE_OFF,       40
 .equ FN_OFF_FRAME,          44
 .equ FN_OFF_VMETA,          48   # u32: index of this function's entries in g_var_meta
-.equ FN_OFF_CALLED,         52
+.equ FN_OFF_MOD,            52   # u16: source file (module) the function is defined in
 .equ FN_OFF_NVARS,          56   # u16: total unique var_ids in function
 .equ FN_OFF_IS_LEAF,        58   # u8:  x86-64 leaf register allocation is allowed
 .equ FN_OFF_TRE_KIND,       59   # u8:  0=none, 1=direct tail rec, 2=additive tail rec
 .equ FN_OFF_IS_PURE,        60   # u8:  1 if side-effect-free (safe for parallel loops)
 .equ FN_OFF_LOOP_CTX,       61   # u8:  1 if (transitively) called repeatedly (from a loop or recursion)
 .equ FN_OFF_SELF_REC,       62   # u8:  1 if the function calls itself
-.equ FN_OFF_MOD,            63   # u8:  source file (module) the function is defined in
 .equ FN_SIZE,               64
 .equ FN_SHIFT,              6
 

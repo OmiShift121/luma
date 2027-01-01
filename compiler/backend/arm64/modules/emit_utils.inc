@@ -780,7 +780,7 @@ a64_flush_traps:
     mov eax, dword ptr [r13 + 8]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx r14d, byte ptr [rax + FN_OFF_MOD]
+    movzx r14d, word ptr [rax + FN_OFF_MOD]
     lea rcx, [rip + a64_mod_trap]
     mov dword ptr [rcx + r14 * 4], 1
     mov r8, qword ptr [rip + g_code_len]

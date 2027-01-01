@@ -675,3 +675,5 @@ SEC_RODATA
 .Ldsig_fpe:     .asciz " (SIGFPE: integer division by zero or overflow)\n"
 .Ldsig_segv:    .asciz " (SIGSEGV: invalid memory access or stack overflow)\n"
 .Ldsig_other:   .asciz "\n"
+
+.include "compiler/common/sha256_x64.inc"

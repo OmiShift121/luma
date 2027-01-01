@@ -728,3 +728,5 @@ SEC_RODATA
     .asciz " (SIGSEGV: invalid memory access or stack overflow)\n"
 .Lsig_other:
     .asciz "\n"
+
+.include "compiler/common/sha256_x64.inc"

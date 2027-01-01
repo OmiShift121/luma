@@ -129,6 +129,13 @@ if python3 "$ROOT/tests/regressions/translator.py" "$LUMA"; then
 else
     fail "ARM64 translation keeps every statement"
 fi
+
+if python3 "$ROOT/tests/regressions/many_files.py" "$LUMA"; then
+    ok "programs with hundreds of source files"
+else
+    fail "programs with hundreds of source files"
+fi
+
 if python3 "$ROOT/tests/regressions/libc_digests.py" "$LUMA"; then
     ok "C library digests on each level of x86-64 processor"
 else

@@ -17,7 +17,7 @@ g_src_text:     .quad 0         # text of the module being lexed or reported on
 g_imp_count:    .quad 0
 # Module m owns the half-open interval [start[m], start[m + 1]).
 .global g_mod_imp_start
-g_mod_imp_start: .space (MOD_MAX + 1) * 4
+g_mod_imp_start: .space (MOD_MAX + 2) * 4     # one more than needed: keeps 8-byte alignment
 md_src_used:    .quad 0
 md_path_len:    .quad 0
 .global g_mod_tab

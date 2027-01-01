@@ -40,7 +40,7 @@ SEC_TEXT
 eo_is_global:
     test dword ptr [rdi + FN_OFF_FLAGS], FLAG_EXPORT_C
     jnz 2f
-    cmp byte ptr [rdi + FN_OFF_MOD], 0
+    cmp word ptr [rdi + FN_OFF_MOD], 0
     jne 1f
     cmp qword ptr [rip + g_native_link], 0
     jne 3f

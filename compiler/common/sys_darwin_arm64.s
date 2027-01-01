@@ -56,6 +56,11 @@ multicore_detect:
     ret
 
 // sys_write(x1=fd, x2=buf, x3=len) -> x0 (direct XNU write_nocancel #397)
+// Every Apple chip has the SHA-2 instructions.
+.global sys_sha256_blocks
+sys_sha256_blocks:
+.include "compiler/common/sha256_arm64.inc"
+
 .global sys_write
 sys_write:
     mov x0, x1

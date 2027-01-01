@@ -89,7 +89,7 @@ pkg_open:
     test rax, rax
     jnz .Lpko_done
     mov rax, qword ptr [rip + pk_count]
-    cmp rax, MOD_MAX
+    cmp rax, PK_MAX
     jae .Lpko_limit
     imul rcx, rax, PK_SIZE
     mov rbx, qword ptr [rip + pk_tab]
@@ -1124,14 +1124,14 @@ pkg_ensure_bufs:
     cmp qword ptr [rip + pk_tab], 0
     jne 1f
     push rdi; push rsi; push rdx; push rcx; push r8; push r9
-    mov rdi, (MOD_MAX * PK_SIZE) + (PK_DEPS * DEP_SIZE) + (MOD_MAX * (PK_CAP * 2)) + (PK_DEPS * PG_PATH_CAP) + PG_LOCK_CAP + PG_LOCK_CAP + PS_CAP
+    mov rdi, (PK_MAX * PK_SIZE) + (PK_DEPS * DEP_SIZE) + (PK_MAX * (PK_CAP * 2)) + (PK_DEPS * PG_PATH_CAP) + PG_LOCK_CAP + PG_LOCK_CAP + PS_CAP
     call sys_mmap_anon
     mov qword ptr [rip + pk_tab], rax
-    add rax, MOD_MAX * PK_SIZE
+    add rax, PK_MAX * PK_SIZE
     mov qword ptr [rip + pk_deps], rax
     add rax, PK_DEPS * DEP_SIZE
     mov qword ptr [rip + pk_storage], rax
-    add rax, MOD_MAX * (PK_CAP * 2)
+    add rax, PK_MAX * (PK_CAP * 2)
     mov qword ptr [rip + pg_paths], rax
     add rax, PK_DEPS * PG_PATH_CAP
     mov qword ptr [rip + pg_lock], rax

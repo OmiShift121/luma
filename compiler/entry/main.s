@@ -738,7 +738,7 @@ luma_entry:
     mov rax, r12
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    cmp byte ptr [rax + FN_OFF_MOD], 0
+    cmp word ptr [rax + FN_OFF_MOD], 0
     jne .Lct_scan_next
     cmp dword ptr [rax + FN_OFF_NPARAMS], 0
     jne .Lct_scan_next

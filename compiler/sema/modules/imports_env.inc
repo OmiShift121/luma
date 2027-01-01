@@ -66,7 +66,7 @@ sema_sync_fn_ht:
     add r12, r15
     mov rdi, qword ptr [r12 + FN_OFF_NAME_PTR]
     mov esi, dword ptr [r12 + FN_OFF_NAME_LEN]
-    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    movzx edx, word ptr [r12 + FN_OFF_MOD]
     call sema_fn_hash
     mov r13d, eax
     lea r9, [rip + s_fn_ht_slots]
@@ -77,8 +77,8 @@ sema_sync_fn_ht:
     dec eax
     shl rax, FN_SHIFT
     add rax, r15
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
-    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
+    movzx edx, word ptr [r12 + FN_OFF_MOD]
     cmp ecx, edx
     jne .Lsfht_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -141,7 +141,7 @@ sema_find_fn:
     push rax
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lff_ht_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -169,7 +169,7 @@ sema_find_fn:
     mov rax, rbx
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lff_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -387,7 +387,7 @@ resolve_imports:
     mov rax, r13
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp ecx, dword ptr [r12 + IMP_OFF_TARGET]
     jne .Lri_missing                        # imported there, not defined there
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT
@@ -503,7 +503,7 @@ sema_def_tok_of:
     mov rax, r13
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     mov edx, dword ptr [rax + FN_OFF_DEF_TOK]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne 1f

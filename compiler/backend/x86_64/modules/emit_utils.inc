@@ -1175,7 +1175,7 @@ cg_trap_call:
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ebx, byte ptr [rax + FN_OFF_MOD]
+    movzx ebx, word ptr [rax + FN_OFF_MOD]
     lea rax, [rip + cg_mod_trap]
     mov dword ptr [rax + rbx * 4], 1
     mov edi, 0xE8

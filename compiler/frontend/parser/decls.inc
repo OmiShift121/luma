@@ -171,6 +171,11 @@ parse_import:
     lea rdx, [rip + .Lerr_pkg_title]
     mov rcx, qword ptr [rip + g_mod_last_path]
     mov r8, qword ptr [rip + g_pkg_error]
+1:  cmp qword ptr [rip + g_mod_count], MOD_MAX
+    jb 1f
+    lea rdx, [rip + .Lerr_files_full]
+    xor ecx, ecx
+    xor r8d, r8d
 1:
     xor r9d, r9d
     push 0

@@ -649,6 +649,7 @@ SEC_RODATA
 .Lerr_mod_code:         .asciz "E0305"
 .Lerr_pkg_title:        .asciz "cannot resolve local package"
 .Lerr_mod_title:        .asciz "cannot find the imported file"
+.Lerr_files_full:       .asciz "too many source files in one program (the limit is 16384)"
 .Lerr_mod_cause:        .asciz "could not read "
 .Lerr_mod_help:         .asciz "import paths are relative to the importing file, e.g. import { f } from \"./util.lm\";"
 .Lerr_exp_fn:           .asciz "expected 'function' (or 'fn') keyword"

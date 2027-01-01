@@ -1039,7 +1039,7 @@ sema_expr:
     mov rcx, rax
     shl rcx, FN_SHIFT
     add rcx, qword ptr [rip + g_fns]
-    movzx edx, byte ptr [rcx + FN_OFF_MOD]
+    movzx edx, word ptr [rcx + FN_OFF_MOD]
     cmp edx, ebx
     jne .Lse_c_undef
     test dword ptr [rcx + FN_OFF_FLAGS], FLAG_EXPORT

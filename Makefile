@@ -159,7 +159,7 @@ $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	clang -arch arm64 -x assembler -c -I . -o $@ $<
 
-$(A64_SYS_OBJ): compiler/common/sys_darwin_arm64.s
+$(A64_SYS_OBJ): compiler/common/sys_darwin_arm64.s compiler/common/sha256_arm64.inc
 	@mkdir -p $(dir $@)
 	clang -arch arm64 -x assembler -c -I . -o $@ $<
 
@@ -257,7 +257,7 @@ $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	$(AS) -I . -o $@ $<
 
-$(A64_SYS_OBJ): compiler/common/sys_linux_arm64.s
+$(A64_SYS_OBJ): compiler/common/sys_linux_arm64.s compiler/common/sha256_arm64.inc
 	@mkdir -p $(dir $@)
 	$(AS) -I . -o $@ $<
 
@@ -333,6 +333,7 @@ uefi-arm64-selftest: $(TARGET)
 endif
 
 # Rebuild the affected emitters when their assembly includes change.
+$(OBJ_DIR)/compiler/common/sys.o $(OBJ_DIR)/compiler/common/sys_darwin.o $(OBJ_DIR)/compiler/common/sys_freebsd.o $(OBJ_DIR)/compiler/common/sys_win64.o: compiler/common/sha256_x64.inc
 $(OBJ_DIR)/compiler/common/arena.o $(OBJ_DIR)/arm64/compiler/common/arena.o: compiler/common/texts.lz.inc
 $(OBJ_DIR)/compiler/frontend/parser.o: $(wildcard compiler/frontend/parser/*.inc)
 $(OBJ_DIR)/compiler/sema/sema.o: $(wildcard compiler/sema/modules/*.inc)
