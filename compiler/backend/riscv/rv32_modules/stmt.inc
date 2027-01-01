@@ -591,9 +591,40 @@ r32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lr32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lr32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lr32b_mulw
+    cmp ebx, TOK_PLUS_SAT;   je .Lr32b_sat
+    cmp ebx, TOK_MINUS_SAT;  je .Lr32b_sat
     cmp ebx, TOK_STAR_SAT;   jne .Lr32b_ret
     cmp r12d, TY_U32; je .Lr32b_mulu32
     cmp r12d, TY_U64; je .Lr32b_mulu32
+
+# Align the N-bit value to the top of a 64-bit word, so saturation
+# at either endpoint also gives the N-bit endpoint after shifting back.
+# Scale both add/sub operands, but only one factor for multiplication.
+.Lr32b_sat:
+    push r13
+    lea rax, [rip + g_ty_width]
+    movzx ecx, byte ptr [rax + r12]
+    mov r13d, 32
+    sub r13d, ecx
+    cmp ebx, TOK_STAR_SAT; je 1f
+    mov edi, 0x13; mov esi, 1; mov edx, R32_A3; mov ecx, R32_A1; mov r8d, r13d; call r32_i # slli a3, a1, shift
+    RV32_ADDI R32_A2, R32_ZERO, 0
+    jmp 3f
+1:  RV32_ADDI R32_A2, R32_A1, 0
+    cmp r12d, TY_U8; jae 2f
+    mov edi, 0x13; mov esi, 5; mov edx, R32_A3; mov ecx, R32_A1; mov r8d, 0x41F; call r32_i # srai a3, a1, 31
+    jmp 3f
+2:  RV32_ADDI R32_A3, R32_ZERO, 0
+3:  mov edi, 0x13; mov esi, 1; mov edx, R32_A1; mov ecx, R32_A0; mov r8d, r13d; call r32_i # slli a1, a0, shift
+    RV32_ADDI R32_A0, R32_ZERO, 0
+    mov esi, TY_I64
+    cmp r12d, TY_U8; jb 4f
+    mov esi, TY_U64
+4:  mov edi, ebx; call r32_emit_binop64
+    cmp r12d, TY_U8; jae 5f
+    or r13d, 0x400                                  # arithmetic right shift
+5:  mov edi, 0x13; mov esi, 5; mov edx, R32_A0; mov ecx, R32_A1; mov r8d, r13d; call r32_i
+    pop r13
     jmp .Lr32b_ret
 
 .Lr32b_addw:

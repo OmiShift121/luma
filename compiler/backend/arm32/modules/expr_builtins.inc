@@ -22,13 +22,47 @@ a32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .La32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .La32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .La32b_mulw
+    cmp ebx, TOK_PLUS_SAT;   je .La32b_sat
+    cmp ebx, TOK_MINUS_SAT;  je .La32b_sat
     cmp ebx, TOK_STAR_SAT;   jne .La32b_ret
     cmp r12d, TY_U32; je 1f
-    cmp r12d, TY_U64; jne .La32b_ret
+    cmp r12d, TY_U64; jne .La32b_sat
 1:  mov edi, 0xE0832190; call a32_emit32            # umull r2, r3, r0, r1
     mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
     mov edi, 0x01A00002; call a32_emit32            # moveq r0, r2
     mov edi, 0x13E00000; call a32_emit32            # mvnne r0, #0
+    jmp .La32b_ret
+
+# Align the N-bit value to the top of a 64-bit word, so saturation
+# at either endpoint also gives the N-bit endpoint after shifting back.
+# Scale both add/sub operands, but only one factor for multiplication.
+.La32b_sat:
+    push r13
+    lea rax, [rip + g_ty_width]
+    movzx ecx, byte ptr [rax + r12]
+    mov r13d, 32
+    sub r13d, ecx
+    shl r13d, 7                                     # ARM shift immediate
+    cmp ebx, TOK_STAR_SAT; je 1f
+    mov edi, 0xE1A03001; or edi, r13d; call a32_emit32 # lsl r3, r1, shift
+    mov edi, 0xE3A02000; call a32_emit32             # mov r2, #0
+    jmp 3f
+1:  mov edi, 0xE1A02001; call a32_emit32             # mov r2, r1
+    mov edi, 0xE1A03FC1; cmp r12d, TY_U8; jb 2f     # asr r3, r1, #31
+    mov edi, 0xE3A03000                              # mov r3, #0
+2:  call a32_emit32
+3:  mov edi, 0xE1A01000; or edi, r13d; call a32_emit32 # lsl r1, r0, shift
+    mov edi, 0xE3A00000; call a32_emit32             # mov r0, #0
+    mov esi, TY_I64
+    cmp r12d, TY_U8; jb 4f
+    mov esi, TY_U64
+4:  mov edi, ebx; call a32_emit_binop64
+    mov edi, 0xE1A00001                              # mov r0, r1 if shift is zero
+    test r13d, r13d; jz 5f
+    mov edi, 0xE1A00041; cmp r12d, TY_U8; jb 5f     # asr r0, r1, shift
+    mov edi, 0xE1A00021                              # lsr r0, r1, shift
+5:  or edi, r13d; call a32_emit32
+    pop r13
     jmp .La32b_ret
 
 .La32b_addw:

@@ -3544,6 +3544,12 @@ function main() {
     if (top *| 3 != top || top +| 1 != top || (top -| top) -| 1 != 0) { os.exit(59); }
     const copy = a;
     if (copy[3] != 40) { os.exit(60); }
+    let byte: u8 = 250;
+    let half: i16 = -30000;
+    let word: i32 = i32.MIN;
+    if (byte +| 10 != 255 || byte -| 255 != 0) { os.exit(61); }
+    if (half *| 2 != i16.MIN || half *| -2 != i16.MAX) { os.exit(62); }
+    if (word -| 1 != i32.MIN || word *| -1 != i32.MAX) { os.exit(63); }
     // 55 + 10 + 17 + 25 = 107
     if (os.argc() > 999) {
         fs.mkdir("unused");

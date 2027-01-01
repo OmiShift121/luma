@@ -528,6 +528,33 @@ function main() {
                 raise AssertionError((target, "64bit trap", trap_src, result))
 
 
+def check_narrow_saturation(luma, work, target, runner, live):
+    # Exercise both signed endpoints, unsigned underflow and ordinary
+    # arithmetic. Function arguments keep the operands dynamic in release.
+    functions, calls, expected = [], [], []
+    for bits in (8, 16, 32):
+        for signed in (False, True):
+            ty = ("i" if signed else "u") + str(bits)
+            low = -(1 << (bits - 1)) if signed else 0
+            high = (1 << (bits - int(signed))) - 1
+            functions.append(f"function sat_{ty}(a: {ty}, b: {ty}) {{ "
+                             "println(a +| b); println(a -| b); println(a *| b); }")
+            values = [low, low + 1, 2, 10, high - 5, high]
+            for a in values:
+                for b in values:
+                    calls.append(f"sat_{ty}({a}, {b});")
+                    expected.extend(str(max(low, min(high, n))) for n in (a + b, a - b, a * b))
+    source = "\n".join([*functions, "function main() {", *calls, "}"])
+    for release in (False, True):
+        exe = build(luma, work, target, release, source)
+        if live:
+            cmd = [runner, exe] if runner else [exe]
+            output = subprocess.check_output(cmd, cwd=work, timeout=15, text=True).splitlines()
+            assert len(output) == len(expected), (target, release, len(output))
+            for i, (actual, want) in enumerate(zip(output, expected)):
+                assert actual == want, (target, release, calls[i // 3], i % 3, actual, want)
+
+
 def check_unsupported(luma, work, target):
     if target == "riscv64":
         return
@@ -578,6 +605,7 @@ def exercise(luma, root):
                 check_riscv64_storage(luma, work, runner)
         check_delay(luma, work, target, runner, live)
         check_64bit_time_and_math(luma, work, target, runner, live)
+        check_narrow_saturation(luma, work, target, runner, live)
         check_unsupported(luma, work, target)
         print(f"{target} debug and release: {'passed' if live else 'built only'}")
 
