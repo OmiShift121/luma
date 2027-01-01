@@ -30,9 +30,9 @@ def main():
         for args in ((), ("other",), ("list", "extra")):
             run("targets", *args, status=2, error="targets list")
         rows = run("targets", "list").splitlines()[1:]
-        assert len({row.split()[0] for row in rows}) == 21
+        assert len({row.split()[0] for row in rows}) == 22
         assert {"x86_64", "windows-arm64", "freebsd-x86_64", "freebsd-arm64",
-                "linux-kernel", "linux-kernel-c", "uefi-arm64"} <= {
+                "linux-kernel", "linux-kernel-c", "esp32s3-c", "uefi-arm64"} <= {
             row.split()[0] for row in rows}
         run("new", "portable")
         root = root / "portable"

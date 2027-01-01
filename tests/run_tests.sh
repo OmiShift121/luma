@@ -480,6 +480,12 @@ else
     fail "Linux accounting component object"
 fi
 
+if python3 "$ROOT/tests/cli/esp32s3.py" "$LUMA"; then
+    ok "ESP32-S3 components check signed saturation and preserve portable arithmetic"
+else
+    fail "ESP32-S3 C target"
+fi
+
 if LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_c.py" \
    && LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_expressions.py" \
    && LUMA="$LUMA" python3 -B "$ROOT/tests/cli/kernel_arrays.py"; then

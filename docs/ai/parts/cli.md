@@ -238,6 +238,7 @@ luma help [COMMAND]                  # short help, or help for one command (same
 `luma` with no arguments prints the help to stderr and exits with code 2.
 
 - All 6 templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` produces a [Cortex-M3 UART demo for QEMU](baremetal.md#arm-cortex-m3-in-qemu)).
+- The development target [`esp32s3-c`](baremetal.md#esp32-s3-components) produces a GNU C component for ESP-IDF.
 - Targets: `x86_64`, `linux-arm64`, `linux-arm32` (`arm32`/`armv7`), `linux-x86` (`x86`/`i386`), `freebsd-x86_64` (`freebsd-x64`/`freebsd`), `freebsd-arm64` (`freebsd-aarch64`), `riscv64`, `riscv32`, `arm-cortex-m` (`pico`), `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `windows-x86` (`win32`), `windows-arm64`, `windows-arm32` (`windows-armnt`), `obj`, `linux-kernel`, `linux-kernel-c`, `uefi`, `uefi-arm64`, `mbr`.
 - `linux-kernel` writes an x86-64 ELF object. `linux-kernel-c` writes freestanding GNU C for [Kbuild](../../../tools/kernel/). Use fixed local integer arrays and pass them to internal functions as `T[]` or `readonly T[]`. Exports and external functions take scalar arguments. Check [the example](../../../tools/kernel/arrays.lm) for a mutable and a read-only slice.
   The [QEMU test](../../../examples/linux_component/) checks all four slots at boot and during three module loads. Set `TARGET=linux-kernel-c` on x86-64 to include the array checks. Cross-builds use that target by default.

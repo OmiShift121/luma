@@ -849,7 +849,7 @@ SEC_RODATA
 .Le_fork_cause:      .asciz "Luma supports fork only on Linux and macOS for x86_64 and ARM64"
 .Le_fork_help:       .asciz "choose x86_64, linux-arm64, macos-x86_64 or macos-arm64, or start workers separately"
 .Le_fsos_title:      .asciz "'fs' and 'os' modules require a hosted OS target"
-.Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, linux-kernel-c, mbr, uefi) have no hosted filesystem or process environment"
+.Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, linux-kernel-c, esp32s3-c, mbr, uefi) have no hosted filesystem or process environment"
 .Le_fsos_help:       .asciz "compile for a hosted target (x86_64, linux-arm64, macos-arm64, macos-x86_64, or windows-x86_64)"
 .Lbi_uefi_arch:      .asciz "arch"
 .Lbi_uefi_vendor:    .asciz "vendor"

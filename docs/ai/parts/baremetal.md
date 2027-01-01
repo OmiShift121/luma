@@ -71,5 +71,20 @@ boot code and peripheral initialization.
 - `windows-x86` (`win32`, `windows-i386`): Standalone 32-bit Windows PE32 Console `.exe` (`Machine = 0x014C`, `PE32 = 0x010B`, `ImageBase = 0x00400000`, 32-bit `kernel32.dll` IAT, >4 KB stack guard probe).
 - `linux-arm32` (`arm32`, `armv7`): Native static ARMv7-A A32 Linux ELF32 (`EM_ARM = 40`, `EF_ARM_EABI_VER5 = 0x05000000`, `svc #0`, universal software `divmod`, verified live on `qemu-arm`).
 
-## Planned MCU Targets
-- `xtensa`: ESP32, ESP32-S2 and ESP32-S3. The `xtensa` and `esp32` aliases both report `E0501` until the backend is implemented.
+## ESP32-S3 components
+
+The development compiler emits freestanding GNU C for ESP-IDF. The
+[ESP32-S3 benchmark](../../../bench/esp32s3/) has a complete project.
+To generate just the Luma component, run the following from the repository root.
+
+```sh
+build/luma build --target esp32s3-c --release bench/esp32s3/main/audio.lm -o audio.c
+```
+
+Compile `audio.c` with the ESP32-S3 toolchain and call its exported function
+from the application. ESP-IDF provides startup, drivers and the runtime. The
+component uses the [portable subset](../../../tools/kernel/#what-luma-compiles)
+with scalar integer and boolean interfaces. Signed 8-bit and 16-bit saturating
+addition, subtraction and multiplication use Xtensa CLAMPS on the S3. Host
+tests use the portable implementation. The direct `xtensa` and `esp32`
+firmware targets still report `E0501`.

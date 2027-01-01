@@ -832,6 +832,7 @@
 .equ TARGET_KERNEL_C,       19   # Freestanding GNU C for the target kernel toolchain
 .equ TARGET_FREEBSD_X64,    20   # FreeBSD x86_64 (amd64) static ELF64 (EI_OSABI=9)
 .equ TARGET_FREEBSD_ARM64,  21   # FreeBSD ARM64 (aarch64) static ELF64 (EI_OSABI=9)
+.equ TARGET_ESP32S3_C,      22   # ESP-IDF component via Xtensa GCC
 
 # Keep ELF load segments separate on all Linux ARM64 kernels (4, 16 or 64 KiB).
 .equ LINUX_ARM64_ELF_ALIGN, 65536

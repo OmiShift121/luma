@@ -2,6 +2,7 @@
 # --- Built-in "fs" and "os" module type checking ---
 .Lsbf_check_hosted:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_ESP32S3_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL;     je .Lsbf_freestand
     cmp rax, TARGET_MBR;        je .Lsbf_freestand
@@ -10,6 +11,7 @@
     ret
 .Lsbf_check_alloc:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_ESP32S3_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL_C;   je .Lsbf_freestand
     cmp rax, TARGET_KERNEL;     je .Lsbf_freestand
     cmp rax, TARGET_MBR;        je .Lsbf_freestand

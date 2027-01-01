@@ -1343,6 +1343,7 @@ sema_expr:
 
 .Lse_bi_x86_check:
     mov rax, qword ptr [rip + g_target]
+    cmp rax, TARGET_ESP32S3_C;      je 1f
     cmp rax, TARGET_KERNEL_C;      je 1f
     cmp rax, TARGET_LINUX_ARM64;   je 1f
     cmp rax, TARGET_MACOS_ARM64;   je 1f
