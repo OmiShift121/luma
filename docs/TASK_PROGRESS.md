@@ -56,7 +56,7 @@ Bugs found and fixed on the way, all older than this work:
 5. 32-bit x86, 32-bit ARM and Cortex-M: `addrOf(a[i])` and `addrOf(s.field)` crashed the compiler.
    They now give error E0501. Supporting them there is still open.
 
-Tests added: `tests/cli/{ext_isolation,bytes_ops,entry_guard,rebuild_after_run,no_crash}.py`.
+Tests added: `tests/cli/{ext_isolation,bytes_ops,entry_guard}.py`, `tests/regressions/{rebuild_after_run,no_crash}.py`.
 
 ## Original phase
 

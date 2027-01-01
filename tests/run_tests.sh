@@ -64,7 +64,7 @@ if python3 "$ROOT/tests/cli/busy_output.py" "$LUMA"; then
 else
     fail "Rebuilding a busy executable"
 fi
-if python3 "$ROOT/tests/cli/rebuild_after_run.py" "$LUMA"; then
+if python3 "$ROOT/tests/regressions/rebuild_after_run.py" "$LUMA"; then
     ok "A rebuilt program runs while another process holds the old file"
 else
     fail "Running a rebuilt program"
@@ -79,10 +79,45 @@ if python3 "$ROOT/tests/cli/entry_guard.py" "$LUMA"; then
 else
     fail "Recursive base cases"
 fi
-if python3 "$ROOT/tests/cli/no_crash.py" "$LUMA"; then
+if python3 "$ROOT/tests/regressions/no_crash.py" "$LUMA"; then
     ok "The compiler never crashes on any target"
 else
     fail "Compiler crash on some target"
+fi
+if python3 "$ROOT/tests/regressions/hidden_calls.py" "$LUMA"; then
+    ok "Registers survive string joins and comparisons"
+else
+    fail "Registers are lost in string joins or comparisons"
+fi
+if python3 "$ROOT/tests/regressions/new_project.py" "$LUMA"; then
+    ok "New projects run on this computer"
+else
+    fail "New projects do not run on this computer"
+fi
+if python3 "$ROOT/tests/cli/if_divide.py" "$LUMA"; then
+    ok "Divisions in a branch-free if"
+else
+    fail "Divisions in a branch-free if"
+fi
+if python3 "$ROOT/tests/regressions/loop_memory.py" "$LUMA"; then
+    ok "Loops reuse string memory and keep strings that leave"
+else
+    fail "Loops keep memory or lose strings"
+fi
+if python3 "$ROOT/tests/regressions/limits.py" "$LUMA"; then
+    ok "Very large and very deep programs run or give a named error"
+else
+    fail "Very large and very deep programs"
+fi
+if python3 "$ROOT/tests/fuzz/hostile.py" "$LUMA" --count 2000; then
+    ok "Damaged source files never crash or hang the compiler"
+else
+    fail "Damaged source files crash or hang the compiler"
+fi
+if python3 "$ROOT/tests/fuzz/programs.py" "$LUMA" --count 400; then
+    ok "Random programs give the calculated results in every build mode"
+else
+    fail "Random programs give wrong results"
 fi
 if python3 "$ROOT/tests/cli/ext_isolation.py" "$LUMA"; then
     ok "Every crypto, encoding, time, path and network extension works on its own"
