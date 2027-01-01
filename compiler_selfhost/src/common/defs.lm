@@ -242,6 +242,7 @@ export function PAT_RO(): i64     { return 3; }
 export function PAT_HELPER(): i64 { return 4; }
 export function PAT_IAT(): i64    { return 5; }
 export function PAT_BSS(): i64    { return 6; }
+export function PAT_INDEX(): i64  { return 7; } // Linux x64 checked index and length
 
 // Helper IDs
 export function HLP_PINT(): i64     { return 0; }

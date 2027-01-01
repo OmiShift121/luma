@@ -11,7 +11,7 @@ import {
     ST_RO_TRAP, ST_RO_EMPTY,
     usesHelper, isFibonacciRecurrence,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
-    PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS,
+    PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS, PAT_INDEX,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
     HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR, HLP_FS_RLINE, HLP_OS_EXEC, HLP_VEC_Z, HLP_VEC_FREE,
     HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_SHIFT, HLP_ZERO, HLP_BOUNDS, HLP_INDEX_DETAIL, arithmeticSlot,
@@ -31,9 +31,9 @@ import {
 import { emitBoundsLinuxX64, emitFilesLinuxX64, emitExecLinuxX64, emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
-import { checkResult, checked, checkShift } from "./checked.lm";
+import { checkResult, checked, checkShift, emitIndexStubs } from "./checked.lm";
 import { reusableText, textCursor } from "./text_scope.lm";
-import { stridedDot, fixedIndex, initialCapacity } from "./opt_arrays.lm";
+import { stridedDot, fixedIndex, initialCapacity, maskedFold, registerLoop, loopFrame } from "./opt_arrays.lm";
 import { inlineConstants } from "../../common/inline.lm";
 import { compareIndex, localImmediate, reduceSlice, repeatedStep, byteCopy, countedHalves, positiveUpdate, remainderLoop, constantDivision, selectHalf, directIndex, registerCount, recursiveRegisters, recursiveCall, spillLocals, markPositiveLoop, loadLocal, storeLocal, dividePow2, jumpFalse, emitRecurrence } from "./opt.lm";
 
@@ -885,6 +885,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     const n = ir[ST_IR_CNT()];
     const start = IR_BASE(ir);
     const end = start + n * 3;
+    // Loop registers, count, dirty mask, highest address-taken slot
+    // and half-open range of remapped IR operands.
+    let slots: i64[13] = [0; 13];
+    let loopEnd = 0;
     let fnStart = start;
     let textBody = -1;
     let textMark = 0;
@@ -1125,6 +1129,19 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             if (skip > 0) { i += skip; acc = true; continue; }
         }
 
+        // parseAnd/parseExpr materialize a boolean at their private join.
+        // If the only consumer is JZ, true already falls through. Thread
+        // every incoming false edge to the consumer's target at fixup.
+        if (release && op == OP_PUSH_INT() && a == 1 && b == 0 && p >= fnStart + 6 && p + 17 < end &&
+            ir[p + 3] == OP_JMP() && ir[p + 6] == OP_LABEL() &&
+            ir[p + 9] == OP_PUSH_INT() && ir[p + 10] == 0 && ir[p + 11] == 0 &&
+            ir[p + 12] == OP_LABEL() && ir[p + 13] == ir[p + 4] && ir[p + 15] == OP_JZ() &&
+            ((ir[p - 3] == OP_JZ() && ir[p - 2] == ir[p + 7]) ||
+             (ir[p - 3] == OP_LABEL() && ir[p - 6] == OP_JZ() && ir[p - 5] == ir[p + 7]))) {
+            ir[LBL_BASE(ir) + ir[p + 7]] = -1 - ir[p + 16];
+            i += 5;
+            continue;
+        }
         if (release && op == OP_PUSH_INT() && p + 8 < end && ir[p + 3] == OP_NOT() && ir[p + 6] == OP_JZ()) {
             if (a != 0) {
                 const target = ir[LBL_BASE(ir) + ir[p + 7]];
@@ -1229,8 +1246,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             }
             // A declaration in a skipped branch must leave a null
             // descriptor for the common cleanup at function exit.
+            slots[10] = -1;
             if (ir[ST_USE_REG()] == 0) {
                 for (let q = p + 3; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
+                    if (ir[q] == OP_LEA_SLOT() && ir[q + 1] > slots[10]) { slots[10] = ir[q + 1]; }
                     if (ir[q] == OP_VEC_NEW() || ir[q] == OP_VEC_ZEROED()) {
                         emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
                         if (ir[q] == OP_VEC_NEW() && ir[q + 2] == 4) { storeLocal(ir, mem, ir[q + 1] + 2); }
@@ -1685,6 +1704,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 (op == OP_DIV() && b > 1 && b < 64)) { checkResult(ir, mem, b); }
             if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_LABEL()) {
+            if (p == loopEnd) { loopEnd = loopFrame(ir, mem, slots); }
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
             if (p == textBody) {
                 textCursor(ir, mem, textMark, true);
@@ -1693,8 +1713,14 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         } else if (op == OP_JMP()) {
             if (release && p >= start + 6 && byteCopy(ir, mem, p, end)) { i += 23; continue; }
             if (release && p >= start + 6 && stridedDot(ir, mem, p, end)) { i += 32; continue; }
+            if (release && p >= fnStart + 9 && ir[ST_USE_REG()] > 0 && loopEnd == 0) {
+                const skip = maskedFold(ir, mem, p, end);
+                if (skip != 0) { i += skip; continue; }
+            }
             if (release && countedHalves(ir, mem, p, end)) { i += 30; continue; }
             if (release && remainderLoop(ir, mem, p, end)) { i += 15; continue; }
+            if (release && ir[ST_USE_REG()] == 0 && p >= fnStart + 9 && b == 0 &&
+                registerLoop(ir, slots, p, end)) { loopEnd = loopFrame(ir, mem, slots); }
             if (release && tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0 &&
                 ir[ST_USE_REG()] == 0 &&
                 // Check whole-program flags again after parsing all callees.
@@ -1849,6 +1875,17 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                     storeLocal(ir, mem, a);
                     emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xD0);
                     storeLocal(ir, mem, a + 2);
+                    // This preallocation feeds a full linear write. For
+                    // large buffers, invite Linux to fault them in as THPs.
+                    // The mapping and capacity are valid either way.
+                    const bytes = (reserve >> 2) << (reserve & 3);
+                    if (bytes >= 2097152) {
+                        loadLocal(ir, mem, a, 7);
+                        x64LoadInt(ir, mem, bytes, 6);
+                        x64LoadInt(ir, mem, 14, 2); // MADV_HUGEPAGE
+                        x64LoadInt(ir, mem, 28, 0); // madvise
+                        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+                    }
                     mem[MEM_CODE() + failed] = (ir[ST_CODE_LEN()] - failed - 1) as u8;
                 }
             }
@@ -2057,6 +2094,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     }
 
     emitX64Helpers(ir, mem, tgt);
+    if (usesHelper(ir, HLP_INDEX_DETAIL())) { emitIndexStubs(ir, mem); }
 
     // Patch all RIP-relative displacements
     const codeLen = ir[ST_CODE_LEN()];
@@ -2073,7 +2111,14 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         const targ = ir[pb + 2];
         let dest: i64 = 0;
         if (kind == PAT_FN())         { dest = ir[FN_BASE(ir) + targ * 6 + 5]; }
-        else if (kind == PAT_LBL())   { dest = ir[LBL_BASE(ir) + targ]; }
+        else if (kind == PAT_LBL()) {
+            dest = ir[LBL_BASE(ir) + targ];
+            if (dest < 0) {
+                while (dest < 0) { dest = ir[LBL_BASE(ir) - 1 - dest]; }
+                ir[LBL_BASE(ir) + targ] = dest;
+            }
+        }
+        else if (kind == PAT_INDEX()) { dest = targ; }
         else if (kind == PAT_RO())    { dest = codeLen + targ; }
         else if (kind == PAT_HELPER()) { dest = getHelperOff(ir, targ); }
         else if (kind == PAT_IAT())   { dest = idataRelText + targ * 8; }

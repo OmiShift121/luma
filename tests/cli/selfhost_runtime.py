@@ -61,6 +61,27 @@ def indexed_stores(compiler, work):
                 detail = f"index out of bounds (index {expected}, length 1)".encode()
                 assert result.returncode == 101 and detail in result.stderr, (ty, index, flags, result)
                 assert not result.stdout, (ty, index, flags, result)
+    # A register-to-register slice copy still checks its destination first.
+    # Exercise both invalid indices, a bad source alone, and valid reads.
+    for ty in ("u8", "i64"):
+        for left, right, expected in ((3, -2, (3, 1)), (0, -2, (-2, 2)), (0, 1, None)):
+            source.write_text(f"""
+function assign(a: {ty}[], b: {ty}[], i: i64, j: i64) {{ a[i] = b[j]; }}
+function main() {{
+    let a: {ty}[1] = [4];
+    let b: {ty}[2] = [6, 8];
+    assign(a, b, {left}, {right});
+    println(a[0]);
+}}
+""")
+            for flags in ([], ["--release"]):
+                result = execute(compiler, source, work, flags, None)
+                if expected is None:
+                    assert (result.returncode, result.stdout) == (0, b"8\n"), (ty, flags, result)
+                else:
+                    detail = "index out of bounds (index %d, length %d)" % expected
+                    assert result.returncode == 101 and detail.encode() in result.stderr, (ty, flags, result)
+                    assert not result.stdout
     print("Checked store destinations before side effects for four element widths")
 
 

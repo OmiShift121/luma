@@ -32,7 +32,8 @@ export function registerCount(ir: i64[], p: i64, end: i64): i64 {
             return 0;
         }
         if (tail && (op == OP_JMP() || op == OP_JZ())) { return 0; }
-        if (op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST() ||
+        if (op == OP_IDX_DEST() || (op == OP_MEM_WRITE() && ir[j + 2] == 1) ||
+            op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST() ||
             op == OP_CAST() || op == OP_BITNOT()) { continue; }
         if (op > OP_POP() || op == OP_FUNC()) { return 0; }
     }
@@ -297,6 +298,9 @@ function registerIndex(ir: i64[], mem: u8[], p: i64, storeOffset: i64) {
         emit8(ir, mem, 0x4D); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC0 | (length << 3) | index);
         indexGuard(ir, mem, index + 8, length + 8);
     }
+    // A checked slice copy must validate the destination first. Only
+    // plain local loads intervene, so its address can stay in registers.
+    if (storeOffset == 9) { registerIndex(ir, mem, p + 12, 0); }
     let scale = 0;
     if (storeOffset < 0) {
         emit8(ir, mem, 0x4F); emit8(ir, mem, 0x39); // cmp [base + index*8], reg
@@ -445,7 +449,14 @@ export function directIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
             registerIndex(ir, mem, p, 12);
             return -4;
         }
-
+        if (p + 26 < end && ir[p + 9] == OP_IDX_DEST() &&
+            ir[p + 12] == OP_LOAD() && ir[p + 13] < count &&
+            ir[p + 15] == OP_LOAD() && ir[p + 16] < count &&
+            ir[p + 18] == OP_LOAD() && ir[p + 19] < count &&
+            ir[p + 21] == OP_IDX_LOAD() && ir[p + 24] == OP_MEM_WRITE() && ir[p + 26] == 1) {
+            registerIndex(ir, mem, p, 9);
+            return -8;
+        }
     }
     if (next == OP_PUSH_INT() && index == 0 && p + 17 < end && ir[p + 12] == OP_ADD() && ir[p + 15] != OP_IDX_LOAD()) {
         return offsetIndex(ir, mem, p, end);
@@ -520,6 +531,26 @@ export function constantDivision(ir: i64[], mem: u8[], p: i64, start: i64): bool
         } else { emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC8); }
         return true;
     }
+    // For 0 <= x < 2^30, ceil(2^k / d) fits a signed imm32 and
+    // x * ceil(2^k / d) fits i64. Its rounding error after shifting is
+    // < 2^30 / 2^k <= 1/d, so it gives the exact integer quotient.
+    // Keep the full-width signed path for large and negative dividends.
+    // Only add the branch for divisors small enough that the sum of
+    // two reduced nonnegative terms always stays on the fast path.
+    let fast = 0;
+    if (op == OP_MOD() && d < 536870912) {
+        const k = shift + 31;
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x3D); emit32(ir, mem, 1073741823);
+        emit8(ir, mem, 0x77);
+        const wide = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC8); emit32(ir, mem, (1 << k) / d + 1);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, 0xE9); emit8(ir, mem, k);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC9); emit32(ir, mem, d);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC8);
+        emit8(ir, mem, 0xEB);
+        fast = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+        mem[MEM_CODE() + wide] = (ir[ST_CODE_LEN()] - wide - 1) as u8;
+    }
     let multiplier = 0;
     for (let i = 0; i < 64; i += 1) {
         rem *= 2;
@@ -547,6 +578,7 @@ export function constantDivision(ir: i64[], mem: u8[], p: i64, start: i64): bool
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC1);
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC8);
     }
+    if (fast > 0) { mem[MEM_CODE() + fast] = (ir[ST_CODE_LEN()] - fast - 1) as u8; }
     return true;
 }
 
@@ -800,7 +832,7 @@ export function byteCopy(ir: i64[], mem: u8[], p: i64, end: i64): bool {
         ir[p + 18] != OP_ADD() ||
         ir[p + 21] != OP_IDX_DEST() || ir[p + 22] != 1 || ir[p + 24] != OP_LOAD() || ir[p + 27] != OP_LOAD() ||
         ir[p + 30] != OP_LOAD() || ir[p + 33] != OP_IDX_LOAD() || ir[p + 34] != 1 ||
-        ir[p + 36] != OP_MEM_WRITE() || ir[p + 37] != 1 || ir[p + 39] != OP_LABEL() ||
+        ir[p + 36] != OP_MEM_WRITE() || ir[p + 37] != 1 || ir[p + 38] != 1 || ir[p + 39] != OP_LABEL() ||
         ir[p + 42] != OP_LOAD() || ir[p + 45] != OP_PUSH_INT() || ir[p + 46] != 1 ||
         ir[p + 48] != OP_ADD() || ir[p + 51] != OP_STORE() || ir[p + 54] != OP_LABEL() ||
         ir[p + 55] != ir[p + 1] || ir[p + 57] != OP_LOAD() || ir[p + 60] != OP_LOAD() ||

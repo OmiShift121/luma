@@ -6582,7 +6582,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                             let width = stride;
                             if (width == 0) { width = 8; }
                             if (width < 0) { width = -width; }
-                            emitIR(ir, OP_MEM_WRITE(), width, 0);
+                            // Distinguish a checked indexed store from a raw
+                            // pointer write for the x86-64 register allocator.
+                            emitIR(ir, OP_MEM_WRITE(), width, 1);
                         } else { indexedOp(ir, OP_IDX_STORE(), stride); }
                     } else {
                         const idxTmp = allocSlots(ir, 1);
