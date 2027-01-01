@@ -1,0 +1,5 @@
+Compiler size 1287240 B
+scripts/hello.lm 16673 B
+scripts/fib.lm 16673 B
+50 builds, median 2.259 ms, min 2.022 ms
+mbr_boot/src/main.lm 512 B

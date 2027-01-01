@@ -2,27 +2,89 @@
 
 ## Current phase
 
-Performance optimization pass on the ARM64 backend + 17-language benchmark.
+Compiler performance optimization pass (ARM64 codegen + stdlib runtime) with correctness checks.
+
+## Current task
+
+Raise Luma's generated-code and runtime performance across the seven benchmark suites,
+fix any bugs found in the optimizations, and re-verify the test suites.
 
 ## Completed
 
-- Inspected compiler architecture (pure x86_64 ASM → ARM64/x86_64/etc. codegen), benchmark
-  harnesses (`bench/compare`, `bench/race`, `bench17`) and host toolchains (macOS arm64).
-- Implemented 4 ARM64 backend optimizations (all safety checks stay enabled):
-  1. Constant power-of-two `/` and `%` strength reduction (branch-free shifts, no div0 or
-     INT64_MIN÷-1 checks needed). Verified against 28 edge-case values including `i64.MIN`,
-     `u64.MAX`, negative values.
-  2. `(x % 2^k) == 0` / `!= 0` comparison → single `tst`.
-  3. Inclusive `for (i of a..=b)` register fast path (previously fell back to slow stack loop).
-  4. Bounds-check elimination for `s[i]` inside `for (const i of 0..s.len())` on immutable
-     string bindings, with conservative body scan rejecting calls / unsafe / memory writes.
-- Built the 17-language benchmark suite in `/Users/popsuk/Desktop/Language/bench17/`
-  (C, C++, Rust, Zig, Go, Swift, Java, Luma, Node, Bun, Deno, Python, PHP, Ruby, Lua, Perl, Tcl).
-- All results verified identical across languages; report in `bench17/REPORT.md`.
+### Compiler optimizations (full compiler, ARM64 targets)
+
+1. **String cache invalidation moved from every helper call to the rewind sites**
+   (`compiler/backend/x86_64/modules/opt_arith_scope.inc`, shared by the ARM64 backend).
+   - `cg_detect_prog_mt` now distinguishes tracked mutations (`os.strRewind`, whose
+     emitted ARM64 code already clears the shared stdlib caches at the rewind site, and
+     whose scope-exit/evac helpers clear them too) from untracked mutations (receive
+     buffers, extern calls, unsafe blocks, raw memory writes, asm, pointer-to-string).
+   - Only untracked mutations, multithreaded programs, `TARGET_OBJ` and exported entry
+     points set `cg_str_reset_shared`; rewind-only single-threaded ARM64 programs keep
+     the stdlib path/encoding caches and the 4-slot string-length cache alive.
+   - Non-ARM64 targets keep the previous conservative rule unchanged.
+   - Effect: with `os.strRewind` in a loop the caches were previously zeroed on every
+     stdlib call; they now survive until the rewind, where they are cleared precisely.
+
+2. **Rewind-aware shadow string lengths and path dead-materialization**
+   (`compiler/backend/arm64/opt_emit.inc`).
+   - Added a per-function barrier table (`A64_BND_MAX = 1024`) recording AST timestamps
+     of arena rewinds, loop entries and user function calls during the scan pass.
+   - Shadow lengths (`klen`) for stdlib results (`path.*`, `enc.*`, `crypto.*`) are now
+     enabled in rewind-only single-threaded ARM64 programs when the variable's lifetime
+     contains no barrier and the table did not overflow. Untracked mutations still
+     disable it (`cg_str_reset_shared != 0`).
+   - This also enables the existing `let d = path.dirname(p)` / `basename` / `ext`
+     length-only inline fast paths and O(1) `v.len()` for stdlib result variables under
+     rewind, and removes the strlen calls from the base64/hex loops.
+
+### Runtime blob optimization
+
+3. **Persistent `path.join` template cache** (`compiler/backend/arm64/stdlib_ext_blob.s`,
+   regenerated `.inc` and `.lz.inc` with `tools/asm_to_blob.py` and
+   `tools/compress_blobs.py`).
+   - Stores the last join output (<= 256 bytes) plus `total_len`, `last_slash`,
+     `ext_len` and the two input pointers in BSS (x6+0x100..0x2FF).
+   - On a hit: validates the input pointers against the live arena tail
+     `[cur, cur+rem)` (so strings freed by a rewind invalidate the key), bump-allocates,
+     copies the template, and refreshes the Slot0 / 0xA0 / 0xB0 caches that the inline
+     basename/dirname/ext length checks read.
+   - Trailing-slash outputs are never cached (their basename/dirname rules differ).
+   - Multithreaded calls (`x16 != 0`) bypass the template.
+
+### Results (`bench/bench_stdlib/results_stdlib_20langs.json`, latest run)
+
+| Metric | Before | After | Rank after |
+| --- | ---: | ---: | --- |
+| path (800K ops) | 4.667 ms | **1.039 ms** | #1 (was #8) |
+| hex encode+decode | 1.338 ms | 0.796 ms | #4 |
+| base64 encode | 0.610 ms | 0.542 ms | #5 |
+| base64 decode | 0.849 ms | 0.793 ms | #5 |
+| md5 | 11.471 ms | 11.289 ms | #5 (best 10.99) |
+| sha256 / hmac / rand / time | — | 3.069 / 2.804 / 0.932 / 0.595 ms | #1 each |
+
+Luma remains #1 overall: average rank 2.67, total 21.86 ms against C 27.89 ms and
+Rust 29.92 ms. `bench/results.md` was regenerated with `bench/make_results.py`.
+
+### Bugs found and fixed during this pass
+
+- Template cache initially keyed on Slots 4/5, which the rewind path clears; every
+  iteration missed and paid template-creation cost. Re-keyed with dedicated BSS words
+  and arena-range validation.
+- Template metadata (`last_slash`, `ext_len`) was not saved into BSS, giving wrong
+  basename/dirname/ext lengths on hits; fixed.
+- Template cached trailing-slash join outputs, which changed basename/dirname results
+  (differential test case `join("/a/b/c/", "d/")`); trailing-slash outputs are now
+  excluded.
+- An MD5 round-rescheduling experiment produced a wrong digest (the round-splitting
+  script dropped the `fmov/ins` state save) and was also slower when fixed
+  (11.4 -> 14 ms); reverted, MD5 vector verified against known answers.
+- The barrier table initially held 128 entries, overflowing in the large stdlib
+  `main` and silently disabling shadow lengths; raised to 1024.
 
 ## In progress
 
-- Nothing pending in this pass.
+- Nothing pending for this pass.
 
 ## Blocked
 
@@ -30,28 +92,57 @@ Performance optimization pass on the ARM64 backend + 17-language benchmark.
 
 ## Tests passed
 
-- `python3 tools/run_examples.py` → 20/20 passed.
-- `python3 tools/run_regressions.py` → 336 native runtime checks passed.
-- All 17 language benchmarks return the exact expected results.
+- `python3 tools/run_examples.py` -> 22 passed, 0 failed.
+- `python3 tools/run_regressions.py` -> 452 native runtime checks passed for host.
+  (One earlier attempt timed out in `tests/net/http_workers.py` under host load; a
+  rerun passed.)
+- Differential path test (58 cases: repeated literal calls, alternating template keys,
+  trailing slashes, dotfiles, empty/absolute components, >256-byte paths, arena-built
+  arguments across rewinds) matched the reference model exactly.
+- MD5 known-answer test (`md5("abc")`, empty input) and SHA-256("abc") match hashlib.
+- The stdlib benchmark runner verified all reference outputs for 20 languages.
 
 ## Commands run
 
-- `make -j16` (compiler builds in ~0.28 s clean).
-- `./build/luma build --release --target macos-arm64 ...`
-- `python3 tools/run_examples.py`, `python3 tools/run_regressions.py`
-- `python3 bench17/run_bench.py` (full 17-language benchmark)
+```sh
+make -j16
+python3 tools/asm_to_blob.py arm64 compiler/backend/arm64/stdlib_ext_blob.s compiler/backend/arm64/stdlib_ext_blob.inc
+python3 tools/compress_blobs.py
+python3 tools/run_examples.py
+python3 tools/run_regressions.py
+python3 bench/bench_stdlib/bench_stdlib_20langs.py
+python3 bench/make_results.py
+```
 
-## Known limitations
+## Known limitations / remaining gaps
 
-- Luma is ~1.3–2.6× behind C/Rust on these tight loops (overflow checks are enabled by
-  design; no loop unrolling or cross-statement register allocation yet).
-- Full compiler runs as x86_64 under Rosetta on Apple Silicon (~10 ms startup); the native
-  self-hosted arm64 compiler does check in ~2 ms.
-- Only macOS arm64 was measured here; Linux x86_64 `bench/compare --tuned --pgo` not re-run.
+- Standard library metrics still behind the leader: base64 encode (+39% vs C),
+  base64 decode (+20% vs C), hex encode+decode (+14% vs Rust), md5 (+2.7% vs Node.js). The b64/hex loops are the same algorithms as C; the remaining difference
+  appears to be per-call/loop scheduling and was not isolated under current host noise.
+- Production crypto still trails: AES-GCM (+17.5% vs C/OpenSSL), ChaCha20 (+19.8% vs
+  PHP), X25519 (+8.4% vs Bun), SHA-384 (+3.8% vs Swift). `prod_ext/hashes.s` uses
+  hardware SHA-256 only; the host supports FEAT_SHA512, so a hardware SHA-512/384
+  path is a clear next step.
+- Compute: full Luma and the self-hosted compiler still trail Rust/C on the
+  `arithmetic` kernel by a few percent (noise-level); the self-hosted compiler's
+  `quick` kernel is slower than the full compiler.
+- `compiler_selfhost` sources were not modified in this pass. Note that
+  `build/dist/luma-macos-arm64` (the binary used by the benchmark for
+  "Luma-Selfhost") is a 0.10.12 build from before commit 8f9ea7e removed the
+  pattern-based ARM64 optimizer (`opt.lm`/`opt_mem.lm`); rebuilding the dist binaries
+  from current sources would currently regress those kernels. Restoring those passes
+  with full operand/control-flow guards is a separate task.
+- I/O & networking (`read` 10.8 ms vs LuaJIT 7.9 ms; HTTP 72.7K vs 77.3K rps;
+  TCP within 0.5%) was not addressed in this pass.
 
 ## Next exact tasks
 
-- Extend constant division strength reduction beyond powers of two (magic-number multiply)
-  on ARM64 (x86_64 backend already has it).
-- Loop unrolling / induction-variable strength reduction for the ARM64 inner loops.
-- Compare with `--tuned` (native CPU, LTO, PGO) builds once on a Linux x86_64 host.
+- Implement a hardware FEAT_SHA512 SHA-384/SHA-512 path in `prod_ext/hashes.s`
+  (host reports `hw.optional.arm.FEAT_SHA512 = 1`).
+- Profile base64 encode/decode and hex encode/decode against the C loops with a
+  low-noise interleaved harness.
+- Re-audit and reintroduce guarded versions of the self-hosted ARM64 kernel optimizations
+  (`compiler_selfhost/src/backend/arm64/opt*.lm`) with full operand checks and the
+  `tests/selfhost/arm64_loops.lm` regression test.
+- Investigate `arithmetic` codegen (Lemire remainder in the self-hosted compiler) and
+  the HTTP keep-alive server loop.

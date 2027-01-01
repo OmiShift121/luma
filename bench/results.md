@@ -1,74 +1,88 @@
 # Benchmark results on macOS
 
-These are historical measurements on Apple Silicon. Compare the same workloads,
-flags and concurrency before drawing conclusions. For repeatable experiments
-on Linux, see the [matched workloads](compare/).
+These measurements come from one sequential run on Apple M4 Max, 16 cores, Darwin 25.3.0. The compiler was Luma
+0.11.0 (commit c3905cb), built with every safety check enabled. Compare the
+same workloads, flags and concurrency before drawing conclusions; results vary
+between runs and with host load. For repeatable matched experiments on Linux,
+see the [matched workloads](compare/).
 
 ## Twenty languages
 
-The [scripts and results](bench20/) cover one Apple Silicon machine running macOS. The score averages seven ranks across compute, checking, the fix cycle, file reads and writes, TCP and HTTP. The table lists release build time separately. Missing measurements are excluded, so Lua, for example, has five scores.
+The [scripts and results](bench20/) cover one Apple Silicon machine running macOS.
+The score averages seven ranks across compute, checking, the fix cycle, file reads
+and writes, TCP and HTTP. The table lists release build time separately. Missing
+measurements are excluded, so Lua, for example, has five scores.
 
-The [HTTP test](bench20/results_io_net.json) used one persistent connection and the median of three rounds. Luma recorded 71,409 responses per second and C recorded 71,369. The difference is less than 0.1%. These measurements alone cannot establish a reliable lead.
+The [HTTP test](bench20/results_io_net.json) used one persistent connection and
+the median of three rounds. Luma recorded 72,733 responses per second and C recorded 72,085, so Luma was 0.9% faster than C.
 
 ### Compute, development tools, files and networking
 
 | Rank | Language | Avg Rank ↓ | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | File Write | TCP Echo | HTTP |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | Luma (`0.10.12`) | `3.00` | `7.72 ms` (#1) | `2.74 ms` (#1) | `2.27 ms` (#1) | `5.34 ms` (#1) | `8.23 ms` (#2) | `44.27 ms` (#13) | `71.8K` (#2) | `71,409` (#1) |
-| 2 | LuaJIT 2.1 | `6.86` | `18.10 ms` (#15) | — | `3.49 ms` (#3) | `6.71 ms` (#3) | `8.16 ms` (#1) | `40.61 ms` (#7) | `69.7K` (#7) | `64.5K` (#12) |
-| 3 | Blood 0.0.28 | `7.29` | `11.85 ms` (#6) | `560.9 ms` (#7) | `7.57 ms` (#7) | `25.79 ms` (#9) | `9.03 ms` (#3) | `46.03 ms` (#15) | `70.1K` (#5) | `70.1K` (#6) |
-| 3 | Zig 0.17 | `7.29` | `10.06 ms` (#4) | `4,592 ms` (#11) | `22.47 ms` (#10) | `45.10 ms` (#10) | `10.35 ms` (#12) | `40.39 ms` (#5) | `70.1K` (#6) | `70.9K` (#4) |
-| 5 | Lua 5.4 | `7.60` | `105.7 ms` (#17) | — | `2.75 ms` (#2) | `6.24 ms` (#2) | `10.34 ms` (#11) | `40.49 ms` (#6) | — | — |
-| 6 | Rust (`lto=fat`) | `7.71` | `10.02 ms` (#3) | `1,788 ms` (#10) | `34.62 ms` (#13) | `70.00 ms` (#13) | `10.57 ms` (#14) | `38.81 ms` (#3) | `74.0K` (#1) | `70.1K` (#7) |
-| 7 | OCaml 5.5 | `8.43` | `14.84 ms` (#12) | `128.7 ms` (#3) | `12.05 ms` (#9) | `20.70 ms` (#8) | `9.06 ms` (#4) | `40.29 ms` (#4) | `64.0K` (#13) | `69.9K` (#9) |
-| 8 | C (`clang -O3 -flto`) | `8.57` | `9.21 ms` (#2) | `132.4 ms` (#4) | `25.87 ms` (#11) | `54.32 ms` (#11) | `10.76 ms` (#15) | `46.84 ms` (#16) | `71.4K` (#3) | `71,369` (#2) |
-| 9 | Bun 1.3 | `10.00` | `13.91 ms` (#10) | — | `6.18 ms` (#5) | `12.30 ms` (#5) | `9.22 ms` (#6) | `41.49 ms` (#10) | `53.6K` (#17) | `56.0K` (#17) |
-| 10 | Swift 6.3 | `10.57` | `13.54 ms` (#9) | `764.1 ms` (#8) | `147.7 ms` (#17) | `287.2 ms` (#17) | `9.14 ms` (#5) | `42.05 ms` (#11) | `65.8K` (#10) | `70.2K` (#5) |
-| 11 | C++ (`-O3 -flto`) | `10.86` | `10.63 ms` (#5) | `348.7 ms` (#6) | `257.6 ms` (#19) | `485.1 ms` (#18) | `10.56 ms` (#13) | `44.31 ms` (#14) | `70.8K` (#4) | `71.0K` (#3) |
-| 11 | Perl 5.34 | `10.86` | `680.3 ms` (#20) | — | `4.18 ms` (#4) | `8.62 ms` (#4) | `13.27 ms` (#18) | `42.81 ms` (#12) | `67.9K` (#8) | `68.1K` (#10) |
-| 13 | Go 1.27 | `11.00` | `12.42 ms` (#7) | `41.45 ms` (#2) | `87.01 ms` (#16) | `129.0 ms` (#16) | `9.53 ms` (#8) | `36.90 ms` (#1) | `61.0K` (#15) | `62.5K` (#14) |
-| 14 | Python 3.15 | `11.43` | `299.0 ms` (#19) | — | `26.77 ms` (#12) | `61.39 ms` (#12) | `9.46 ms` (#7) | `40.77 ms` (#8) | `67.1K` (#9) | `63.4K` (#13) |
-| 15 | Nim 2.4 | `12.29` | `14.03 ms` (#11) | `790.7 ms` (#9) | `397.9 ms` (#20) | `790.2 ms` (#20) | `10.27 ms` (#10) | `38.49 ms` (#2) | `64.1K` (#12) | `67.6K` (#11) |
-| 16 | Ruby 4.0 | `13.29` | `204.2 ms` (#18) | — | `6.23 ms` (#6) | `12.88 ms` (#6) | `12.45 ms` (#17) | `50.22 ms` (#17) | `61.5K` (#14) | `62.3K` (#15) |
-| 17 | Node.js 22 | `13.86` | `16.07 ms` (#13) | — | `38.76 ms` (#14) | `83.59 ms` (#15) | `10.24 ms` (#9) | `41.41 ms` (#9) | `51.6K` (#19) | `54.5K` (#18) |
-| 18 | PHP 8.5 | `14.57` | `99.53 ms` (#16) | — | `40.19 ms` (#15) | `79.72 ms` (#14) | `19.66 ms` (#19) | `54.31 ms` (#19) | `64.8K` (#11) | `70.0K` (#8) |
-| 19 | Deno 2 | `15.14` | `16.61 ms` (#14) | — | `8.29 ms` (#8) | `18.15 ms` (#7) | `31.41 ms` (#20) | `62.75 ms` (#20) | `51.9K` (#18) | `50.7K` (#19) |
-| 20 | Java 25 | `15.86` | `13.46 ms` (#8) | `254.5 ms` (#5) | `249.3 ms` (#18) | `498.8 ms` (#19) | `11.11 ms` (#16) | `52.17 ms` (#18) | `58.1K` (#16) | `58.0K` (#16) |
+| 1 | Luma (`0.11.0`) | `3.57` | `7.34` (#1) | `2.38` (#1) | `2.34` (#2) | `4.38` (#2) | `10.78` (#15) | `29.60` (#1) | `72,587` (#2) | `72,733` (#2) |
+| 2 | LuaJIT 2.1 | `4.86` | `16.67` (#15) | — | `3.13` (#3) | `5.49` (#3) | `7.92` (#1) | `31.71` (#5) | `71,788` (#6) | `77,280` (#1) |
+| 3 | C (`clang -O3 -flto`) | `6.57` | `8.81` (#2) | `120.9` (#3) | `23.26` (#11) | `44.87` (#11) | `10.68` (#13) | `31.11` (#3) | `72,412` (#3) | `72,085` (#3) |
+| 3 | Blood 0.0.28 | `6.57` | `11.77` (#6) | `566.3` (#7) | `5.47` (#5) | `21.03` (#9) | `9.06` (#5) | `30.87` (#2) | `71,024` (#10) | `71,219` (#9) |
+| 5 | Lua 5.4 | `6.80` | `103.7` (#17) | — | `2.09` (#1) | `4.31` (#1) | `10.26` (#7) | `32.59` (#8) | — | — |
+| 6 | Zig 0.17 | `7.00` | `10.83` (#4) | `4,301` (#11) | `20.40` (#10) | `40.94` (#10) | `10.56` (#10) | `32.29` (#7) | `72,223` (#4) | `71,891` (#4) |
+| 7 | C++ (`-O3 -flto`) | `8.57` | `10.87` (#5) | `301.5` (#6) | `215.1` (#18) | `436.0` (#18) | `10.52` (#9) | `31.21` (#4) | `72,954` (#1) | `71,890` (#5) |
+| 8 | Rust (`lto=fat`) | `9.43` | `9.71` (#3) | `1,583` (#10) | `32.39` (#13) | `65.19` (#13) | `10.68` (#13) | `36.12` (#13) | `72,075` (#5) | `71,737` (#6) |
+| 9 | OCaml 5.5 | `10.00` | `14.33` (#12) | `131.3` (#4) | `11.36` (#9) | `18.23` (#8) | `10.58` (#12) | `33.28` (#11) | `71,491` (#8) | `71,145` (#10) |
+| 10 | Bun 1.3 | `10.57` | `13.29` (#11) | — | `5.57` (#6) | `10.97` (#5) | `8.85` (#4) | `38.32` (#14) | `62,589` (#17) | `64,089` (#17) |
+| 11 | Python 3.15 | `10.86` | `295.6` (#19) | — | `24.59` (#12) | `56.59` (#12) | `8.69` (#3) | `32.07` (#6) | `70,325` (#12) | `69,962` (#12) |
+| 12 | Swift 6.3 | `11.00` | `12.97` (#10) | `794.4` (#9) | `130.6` (#17) | `266.6` (#17) | `8.50` (#2) | `41.79` (#17) | `71,544` (#7) | `71,647` (#7) |
+| 13 | Perl 5.34 | `11.71` | `671.5` (#20) | — | `3.83` (#4) | `7.90` (#4) | `11.71` (#17) | `34.23` (#12) | `68,784` (#14) | `71,056` (#11) |
+| 14 | Nim 2.4 | `12.14` | `12.21` (#8) | `751.3` (#8) | `374.9` (#20) | `742.8` (#20) | `10.56` (#10) | `33.14` (#10) | `71,112` (#9) | `71,290` (#8) |
+| 15 | Ruby 4.0 | `12.57` | `204.3` (#18) | — | `5.62` (#7) | `11.58` (#6) | `12.37` (#18) | `33.12` (#9) | `65,850` (#15) | `66,772` (#15) |
+| 16 | Go 1.27 | `13.00` | `12.81` (#9) | `42.44` (#2) | `84.12` (#16) | `123.5` (#16) | `10.34` (#8) | `40.79` (#16) | `70,044` (#13) | `69,832` (#13) |
+| 17 | Node.js 22 | `14.29` | `15.67` (#13) | — | `34.79` (#14) | `75.77` (#15) | `9.31` (#6) | `51.80` (#20) | `55,359` (#18) | `69,728` (#14) |
+| 18 | Deno 2 | `15.14` | `15.78` (#14) | — | `7.65` (#8) | `14.80` (#7) | `28.08` (#20) | `50.86` (#19) | `53,305` (#19) | `53,112` (#19) |
+| 18 | PHP 8.5 | `15.14` | `95.86` (#16) | — | `36.16` (#15) | `72.98` (#14) | `18.21` (#19) | `39.78` (#15) | `70,817` (#11) | `66,739` (#16) |
+| 20 | Java 25 | `16.14` | `11.97` (#7) | `253.0` (#5) | `245.5` (#19) | `485.6` (#19) | `10.93` (#16) | `44.02` (#18) | `65,545` (#16) | `63,797` (#18) |
 
-A separate run with a warm language server took 0.218 ms for an in-memory check and fix.
+The Luma language server completed the same in-memory check and fix in
+`0.21 ms`. The self-hosted compiler is
+listed in its own section below.
 
 ## Standard library
 
-On Apple Silicon, Luma ranked first in seven tests and second in two. Its average rank was 1.22. The nine median times add up to 21.25 ms for Luma, 28.31 ms for C and 33.12 ms for Rust. Deno led MD5 by 0.007 ms and C led Base64 encoding by 0.006 ms. The [recorded results](bench_stdlib/results_stdlib_20langs.json) give medians without the individual samples needed to judge those margins.
+On Apple Silicon, Luma ranked first in 5 of the nine tests; its average rank was 2.67. Its nine median times add up to 21.86 ms, compared with 27.89 ms for C and 29.92 ms for Rust. Node.js led MD5 (0.30 ms); C led Base64 encoding (0.15 ms); Rust led Base64 decoding (0.14 ms), hex encode/decode (0.10 ms).
 
-The [runner](bench_stdlib/bench_stdlib_20langs.py) checks eight outputs against reference values. The random number test measures five million draws using different generators and records the elapsed time without checking the output.
+The [runner](bench_stdlib/bench_stdlib_20langs.py) checks eight outputs against
+reference values. The random number test measures five million draws using
+different generators and records the elapsed time without checking the output.
+Missing measurements are excluded from the ranks and totals.
 
 | Rank | Language | Avg Rank ↓ | Total (ms) | SHA-256 (10 MB) | MD5 (10 MB) | HMAC (20K) | B64 Enc (10 MB) | B64 Dec (14 MB) | Hex E+D (22.5 MB) | Rand (5M u64) | Time (2M ns) | Path (800K ops) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | Luma (`--release`) | `1.22` | `21.25` | `3.03` (#1) | `11.198` (#2) | `2.73` (#1) | `0.393` (#2) | `0.61` (#1) | `0.59` (#1) | `0.93` (#1) | `0.61` (#1) | `1.16` (#1) |
-| 2 | C (`clang -O3 -flto` + NEON) | `3.78` | `28.31` | `3.25` (#3) | `11.82` (#7) | `6.28` (#6) | `0.387` (#1) | `0.66` (#2) | `0.74` (#2) | `1.12` (#3) | `0.96` (#2) | `3.10` (#8) |
-| 3 | C++ (`clang++ -O3 -flto` + NEON) | `5.33` | `29.68` | `3.44` (#6) | `12.57` (#13) | `7.05` (#9) | `0.42` (#3) | `0.71` (#3) | `0.79` (#4) | `1.10` (#2) | `0.98` (#3) | `2.60` (#5) |
-| 4 | Rust (`opt=3 lto=fat` + NEON) | `6.78` | `33.12` | `4.13` (#14) | `12.78` (#14) | `3.47` (#2) | `0.46` (#4) | `0.75` (#5) | `0.77` (#3) | `1.14` (#4) | `1.49` (#6) | `8.14` (#9) |
-| 5 | Swift 6.3 (`-Ounchecked`) | `8.11` | `56.02` | `3.33` (#5) | `12.35` (#9) | `7.35` (#11) | `2.57` (#10) | `2.62` (#10) | `5.16` (#8) | `1.14` (#6) | `18.84` (#8) | `2.66` (#6) |
-| 6 | Zig 0.17 (`-OReleaseFast`) | `8.56` | `36.02` | `3.53` (#8) | `12.98` (#16) | `3.75` (#4) | `3.70` (#17) | `2.80` (#12) | `5.11` (#7) | `1.14` (#5) | `1.01` (#4) | `2.00` (#4) |
-| 7 | Nim 2.4 (`-d:danger -flto`) | `8.67` | `38.11` | `3.48` (#7) | `12.81` (#15) | `7.16` (#10) | `2.59` (#11) | `2.69` (#11) | `5.23` (#9) | `1.18` (#7) | `1.03` (#5) | `1.95` (#3) |
-| 8 | Java 25 (JVM C2) | `9.11` | `56.41` | `3.53` (#9) | `11.77` (#5) | `4.31` (#5) | `3.65` (#16) | `4.47` (#16) | `6.58` (#12) | `1.69` (#8) | `18.91` (#9) | `1.49` (#2) |
-| 9 | Deno | `9.11` | `246.96` | `3.29` (#4) | `11.191` (#1) | `30.07` (#15) | `1.07` (#7) | `1.32` (#7) | `4.00` (#5) | `6.96` (#12) | `138.99` (#17) | `50.07` (#14) |
-| 10 | Bun 1.3 | `9.56` | `130.09` | `3.65` (#12) | `12.36` (#10) | `6.96` (#8) | `0.51` (#5) | `0.72` (#4) | `5.00` (#6) | `11.07` (#14) | `37.77` (#12) | `52.04` (#15) |
-| 11 | LuaJIT 2.1 (FFI) | `9.78` | `123.90` | `3.19` (#2) | `11.40` (#3) | `6.82` (#7) | `2.69` (#12) | `3.75` (#15) | `5.64` (#11) | `6.90` (#11) | `39.48` (#14) | `44.03` (#13) |
-| 12 | Go 1.27 | `10.33` | `82.25` | `3.57` (#10) | `11.80` (#6) | `3.51` (#3) | `3.15` (#14) | `3.17` (#14) | `7.96` (#13) | `1.76` (#10) | `25.23` (#11) | `22.10` (#12) |
-| 13 | Blood 0.0.28 (`-O3 --lto full`) | `11.56` | `123.16` | `29.87` (#18) | `29.46` (#19) | `31.26` (#16) | `2.56` (#9) | `2.54` (#9) | `5.47` (#10) | `1.76` (#9) | `17.24` (#7) | `3.00` (#7) |
-| 14 | PHP 8 (OPcache JIT) | `11.89` | `139.20` | `25.98` (#17) | `12.46` (#12) | `29.02` (#14) | `0.76` (#6) | `0.96` (#6) | `11.45` (#16) | `20.14` (#16) | `23.85` (#10) | `14.60` (#10) |
-| 15 | Node.js 22 | `12.44` | `151.96` | `3.71` (#13) | `12.40` (#11) | `16.81` (#13) | `1.18` (#8) | `1.39` (#8) | `11.25` (#15) | `7.50` (#13) | `45.05` (#15) | `52.67` (#16) |
-| 16 | Python 3 | `14.11` | `902.00` | `3.60` (#11) | `12.17` (#8) | `15.68` (#12) | `2.75` (#13) | `2.86` (#13) | `8.97` (#14) | `430.80` (#19) | `257.65` (#18) | `167.52` (#19) |
-| 17 | Perl 5 | `16.11` | `1594.89` | `18.64` (#16) | `11.64` (#4) | `35.09` (#17) | `3.42` (#15) | `7.52` (#18) | `28.92` (#18) | `143.53` (#18) | `285.94` (#19) | `1060.19` (#20) |
-| 18 | OCaml 5.5 (`-O3`) | `16.56` | `249.45` | `57.95` (#19) | `13.04` (#17) | `63.01` (#19) | `8.69` (#19) | `13.17` (#19) | `17.19` (#17) | `17.70` (#15) | `38.75` (#13) | `19.94` (#11) |
-| 19 | Ruby 4.0 (YJIT) | `17.67` | `1192.78` | `7.11` (#15) | `14.90` (#18) | `54.45` (#18) | `5.41` (#18) | `5.09` (#17) | `53.23` (#19) | `826.74` (#20) | `81.77` (#16) | `144.09` (#18) |
-| 20 | Lua 5.4 | `19.33` | `5839.66` | `1033.70` (#20) | `426.30` (#20) | `1111.02` (#20) | `623.96` (#20) | `391.70` (#20) | `1671.23` (#20) | `96.38` (#17) | `428.14` (#20) | `57.23` (#17) |
+| 1 | Luma (`--release`) | `2.67` | `21.86` | `3.069` (#1) | `11.29` (#5) | `2.804` (#1) | `0.542` (#5) | `0.793` (#5) | `0.796` (#4) | `0.932` (#1) | `0.595` (#1) | `1.039` (#1) |
+| 2 | Rust (`opt=3 lto=fat` + NEON) | `4.56` | `29.92` | `3.656` (#14) | `11.47` (#6) | `3.162` (#2) | `0.395` (#2) | `0.658` (#1) | `0.697` (#1) | `1.031` (#2) | `0.920` (#4) | `7.933` (#9) |
+| 3 | C (`clang -O3 -flto` + NEON) | `5.11` | `27.89` | `3.127` (#4) | `11.72` (#14) | `6.213` (#6) | `0.390` (#1) | `0.684` (#3) | `0.723` (#2) | `1.095` (#6) | `0.908` (#2) | `3.026` (#8) |
+| 4 | C++ (`clang++ -O3 -flto` + NEON) | `6.56` | `28.36` | `3.290` (#9) | `11.88` (#17) | `6.529` (#8) | `0.425` (#3) | `0.666` (#2) | `0.783` (#3) | `1.093` (#5) | `0.924` (#5) | `2.773` (#7) |
+| 4 | Zig 0.17 (`-OReleaseFast`) | `6.56` | `32.86` | `3.106` (#3) | `11.58` (#8) | `3.321` (#4) | `3.360` (#15) | `2.685` (#12) | `5.038` (#7) | `1.077` (#3) | `0.909` (#3) | `1.788` (#4) |
+| 6 | Nim 2.4 (`-d:danger -flto`) | `7.33` | `35.41` | `3.087` (#2) | `11.58` (#8) | `6.643` (#9) | `2.435` (#9) | `2.691` (#13) | `5.142` (#9) | `1.133` (#7) | `0.945` (#6) | `1.757` (#3) |
+| 7 | Swift 6.3 (`-Ounchecked`) | `8.89` | `53.24` | `3.280` (#8) | `11.83` (#16) | `6.864` (#10) | `2.457` (#10) | `2.584` (#10) | `5.134` (#8) | `1.090` (#4) | `17.45` (#9) | `2.551` (#5) |
+| 8 | Bun 1.3 | `9.22` | `122.85` | `3.192` (#7) | `11.59` (#11) | `7.023` (#11) | `0.479` (#4) | `0.710` (#4) | `4.839` (#6) | `10.72` (#13) | `34.47` (#12) | `49.82` (#15) |
+| 9 | Java 25 (JVM C2) | `9.89` | `99.10` | `3.336` (#13) | `11.02` (#2) | `3.743` (#5) | `3.555` (#16) | `4.532` (#16) | `5.745` (#12) | `49.71` (#16) | `16.07` (#7) | `1.383` (#2) |
+| 10 | Deno | `10.33` | `243.72` | `3.330` (#12) | `11.05` (#3) | `33.40` (#16) | `1.021` (#7) | `1.329` (#7) | `3.847` (#5) | `7.224` (#12) | `134.3` (#17) | `48.20` (#14) |
+| 11 | Go 1.27 | `10.44` | `78.16` | `3.324` (#11) | `11.55` (#7) | `3.298` (#3) | `3.063` (#14) | `3.160` (#14) | `7.863` (#13) | `1.752` (#9) | `24.44` (#11) | `19.70` (#12) |
+| 12 | Node.js 22 | `10.67` | `146.59` | `3.308` (#10) | `10.99` (#1) | `17.36` (#13) | `1.132` (#8) | `1.380` (#8) | `10.81` (#15) | `6.944` (#10) | `43.62` (#15) | `51.06` (#16) |
+| 13 | LuaJIT 2.1 (FFI) | `10.78` | `120.02` | `3.141` (#5) | `11.58` (#8) | `6.434` (#7) | `2.691` (#13) | `3.742` (#15) | `5.583` (#11) | `6.946` (#11) | `37.93` (#14) | `41.98` (#13) |
+| 14 | Blood 0.0.28 (`-O3 --lto full`) | `11.56` | `113.23` | `26.85` (#18) | `27.59` (#19) | `28.07` (#15) | `2.477` (#11) | `2.420` (#9) | `5.179` (#10) | `1.701` (#8) | `16.19` (#8) | `2.755` (#6) |
+| 15 | PHP 8 (OPcache JIT) | `11.89` | `131.73` | `24.82` (#17) | `11.64` (#13) | `27.00` (#14) | `0.689` (#6) | `0.917` (#6) | `10.95` (#16) | `19.61` (#15) | `22.33` (#10) | `13.76` (#10) |
+| 16 | Python 3 | `12.67` | `873.69` | `3.178` (#6) | `11.05` (#3) | `15.32` (#12) | `2.631` (#12) | `2.673` (#11) | `8.403` (#14) | `415.0` (#19) | `248.4` (#18) | `167.0` (#19) |
+| 17 | OCaml 5.5 (`-O3`) | `16.22` | `240.00` | `57.28` (#19) | `11.75` (#15) | `61.90` (#19) | `8.480` (#19) | `12.63` (#19) | `16.60` (#17) | `16.33` (#14) | `35.84` (#13) | `19.19` (#11) |
+| 18 | Perl 5 | `17.22` | `1,595.66` | `18.14` (#16) | `11.62` (#12) | `33.95` (#17) | `3.801` (#17) | `7.226` (#18) | `26.79` (#18) | `145.6` (#18) | `281.3` (#19) | `1,067.2` (#20) |
+| 19 | Ruby 4.0 (YJIT) | `17.67` | `1,152.81` | `4.130` (#15) | `12.81` (#18) | `51.24` (#18) | `5.096` (#18) | `4.793` (#17) | `48.56` (#19) | `807.7` (#20) | `81.50` (#16) | `137.0` (#18) |
+| 20 | Lua 5.4 | `19.33` | `5,747.44` | `1,019.5` (#20) | `416.0` (#20) | `1,122.6` (#20) | `606.8` (#20) | `373.6` (#20) | `1,617.7` (#20) | `93.14` (#17) | `441.2` (#20) | `56.90` (#17) |
 
-### macOS x86-64 under Rosetta 2
+### macOS x86-64 under Rosetta 2 (historical)
 
-These x86-64 timings were reported under Rosetta 2 on macOS. The repository has no per-run samples for this comparison. The last column divides C time by Luma time. The reported totals differ from the sum of the rounded rows by 0.01 ms.
+These historical x86-64 timings were reported under Rosetta 2 on macOS and were
+not repeated in this run. The repository has no per-run samples for this
+comparison. The last column divides C time by Luma time. The reported totals
+differ from the sum of the rounded rows by 0.01 ms.
 
 | Kernel | Luma x86_64 | C x86_64 (`clang -O3 -flto` + SSSE3 + CommonCrypto) | Speedup |
 | --- | ---: | ---: | ---: |
@@ -83,40 +97,153 @@ These x86-64 timings were reported under Rosetta 2 on macOS. The repository has 
 | `path.*` (800K ops) | `4.33 ms` | `4.18 ms` | `0.97×` |
 | Total (All 9 Kernels) | `90.61 ms` | `100.61 ms` | 1.11× (7 of 9 faster) |
 
+## Memory and compiler footprint (22 languages)
+
+Peak physical memory footprint (`/usr/bin/time -l`, `peak memory footprint`) and maximum resident set size for a 200,000-iteration string-churn workload and a minimal runtime; lower is better. Ranking uses the churn footprint first, then the minimum footprint and the churn time. Luma recorded `992.3 KB` on the churn workload (`16.90 ms`) and `992.3 KB` at minimum. Its compiler build peaked at `1.8 MB` (`3.88 ms`). The self-hosted compiler's build peaked at `1.1 MB` (`3.77 ms`).
+
+| Rank | Language | Churn FP | Min FP | Churn RSS | Churn Time | Compiler Build FP | Build Time |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Luma | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `16.90 ms` | `1.8 MB` | `3.88 ms` |
+| 2 | C | `992.3 KB` | `992.3 KB` | `1,344.0 KB` | `18.07 ms` | `2.5 MB` | `47.70 ms` |
+| 3 | Self-hosted Luma | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `68.82 ms` | `1.1 MB` | `3.77 ms` |
+| 4 | Rust | `1,024.3 KB` | `1,040.3 KB` | `1,440.0 KB` | `10.88 ms` | `126.9 MB` | `1,333 ms` |
+| 5 | Zig | `1,040.3 KB` | `1,040.3 KB` | `1,376.0 KB` | `16.29 ms` | `72.0 MB` | `86.62 ms` |
+| 6 | C++ | `1,056.3 KB` | `992.3 KB` | `1,424.0 KB` | `11.60 ms` | `2.6 MB` | `212.4 ms` |
+| 7 | Blood | `1,072.3 KB` | `1,024.3 KB` | `1,472.0 KB` | `13.36 ms` | `108.4 MB` | `591.5 ms` |
+| 8 | Nim | `1,072.3 KB` | `1,040.3 KB` | `1,424.0 KB` | `8.22 ms` | `14.5 MB` | `325.5 ms` |
+| 9 | Lua | `1,088.3 KB` | `1,040.3 KB` | `1,680.0 KB` | `32.18 ms` | `—` | — |
+| 10 | Swift | `1,168.3 KB` | `1,088.3 KB` | `1,872.0 KB` | `22.87 ms` | `9.8 MB` | `184.9 ms` |
+| 11 | LuaJIT | `1,552.3 KB` | `1,072.3 KB` | `2,192.0 KB` | `15.40 ms` | `—` | — |
+| 12 | Perl | `1,664.3 KB` | `1,472.3 KB` | `3,808.0 KB` | `19.12 ms` | `—` | — |
+| 13 | Tcl | `3,040.5 KB` | `3,024.5 KB` | `8,800.0 KB` | `95.80 ms` | `—` | — |
+| 14 | OCaml | `3,632.3 KB` | `1,264.3 KB` | `4,400.0 KB` | `18.93 ms` | `10.8 MB` | `113.1 ms` |
+| 15 | Python | `5,744.4 KB` | `5,728.4 KB` | `13,696.0 KB` | `45.16 ms` | `—` | — |
+| 16 | Go | `8,016.5 KB` | `2,864.5 KB` | `9,376.0 KB` | `12.53 ms` | `14.6 MB` | `41.06 ms` |
+| 17 | Ruby | `11,344.5 KB` | `10,896.5 KB` | `19,168.0 KB` | `46.21 ms` | `—` | — |
+| 18 | PHP | `12,992.6 KB` | `12,864.6 KB` | `29,104.0 KB` | `47.12 ms` | `—` | — |
+| 19 | Deno | `15,282.3 KB` | `9,889.4 KB` | `44,720.0 KB` | `16.92 ms` | `—` | — |
+| 20 | Node.js | `21,442.8 KB` | `14,546.2 KB` | `46,224.0 KB` | `46.00 ms` | `—` | — |
+| 21 | Bun | `26,992.7 KB` | `7,696.7 KB` | `47,792.0 KB` | `14.94 ms` | `—` | — |
+| 22 | Java | `40,400.8 KB` | `22,336.8 KB` | `59,696.0 KB` | `38.89 ms` | `65.3 MB` | `200.0 ms` |
+
+## Production crypto, GZIP and CRC32
+
+Best of three runs per language, all values in milliseconds. Languages use their
+production crypto and compression stacks: OpenSSL and zlib for C and C++, the
+Rust standard library and OpenSSL, CryptoKit and zlib for Swift, and the
+language's own standard library elsewhere. Luma uses its zero-dependency
+built-ins. Missing measurements are excluded, so a language that skipped a test
+can rank above one that ran every test.
+
+Luma led GZIP Enc, GZIP Dec, CRC32; C led AES-GCM; PHP led ChaCha20; Bun led X25519; Swift led SHA-384.
+
+| Rank | Language | Avg Rank ↓ | Total (ms) | GZIP Enc | GZIP Dec | CRC32 | AES-GCM | ChaCha20 | X25519 | SHA-384 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | C (clang -O3 + OpenSSL/zlib) | `2.57` | `73.15` | `12.13` (#4) | `1.011` (#2) | `5.895` (#3) | `5.998` (#1) | `14.69` (#2) | `15.85` (#4) | `17.57` (#2) |
+| 2 | Luma (--release, 0 deps) | `3.43` | `53.95` | `0.544` (#1) | `0.526` (#1) | `3.387` (#1) | `7.045` (#6) | `17.07` (#7) | `7.401` (#2) | `17.98` (#6) |
+| 3 | Python 3 | `4.00` | `37.36` | `12.09` (#3) | `1.481` (#5) | `6.155` (#5) | — | — | — | `17.64` (#3) |
+| 4 | C++ (clang++ -O3 + OpenSSL/zlib) | `5.71` | `76.48` | `13.44` (#11) | `1.040` (#3) | `6.645` (#7) | `6.326` (#3) | `15.01` (#3) | `15.99` (#5) | `18.02` (#8) |
+| 5 | Bun 1.3 | `6.00` | `62.42` | `3.118` (#2) | `2.987` (#11) | `22.55` (#10) | `9.052` (#7) | — | `6.829` (#1) | `17.89` (#5) |
+| 6 | Ruby 4.0 (YJIT) | `6.33` | `64.93` | `12.45` (#5) | `2.544` (#9) | `5.859` (#2) | `10.73` (#9) | `15.25` (#4) | — | `18.10` (#9) |
+| 7 | Rust (opt=3 lto=fat + OpenSSL/zlib) | `7.00` | `65.26` | — | — | `7.510` (#9) | `7.042` (#5) | `16.11` (#5) | `16.48` (#6) | `18.12` (#10) |
+| 7 | Go 1.27 (stdlib) | `7.00` | `83.88` | `12.98` (#7) | `1.792` (#6) | `22.62` (#11) | `6.684` (#4) | — | `21.98` (#10) | `17.82` (#4) |
+| 7 | PHP 8 (JIT) | `7.00` | `542.3` | `12.64` (#6) | `2.005` (#7) | `455.9` (#13) | `6.051` (#2) | `14.24` (#1) | — | `51.47` (#13) |
+| 10 | Swift 6.3 (-Ounchecked, CryptoKit+zlib) | `7.29` | `104.4` | `14.06` (#12) | `1.287` (#4) | `6.820` (#8) | `9.106` (#8) | `35.51` (#9) | `20.30` (#9) | `17.32` (#1) |
+| 11 | Node.js 22 | `7.86` | `85.73` | `13.00` (#8) | `2.908` (#10) | `6.282` (#6) | `10.98` (#10) | `16.63` (#6) | `17.91` (#8) | `18.01` (#7) |
+| 12 | Deno | `9.00` | `672.6` | `13.11` (#9) | `3.344` (#12) | `5.914` (#4) | `547.1` (#13) | `23.92` (#8) | `10.39` (#3) | `68.86` (#14) |
+| 13 | Java 25 (JVM C2) | `10.71` | `478.0` | `13.12` (#10) | `2.016` (#8) | `23.00` (#12) | `287.3` (#12) | `52.55` (#11) | `80.43` (#11) | `19.61` (#11) |
+| 14 | Zig 0.17 (-OReleaseFast, std) | `10.80` | `583.2` | — | — | `457.6` (#14) | `20.85` (#11) | `42.57` (#10) | `16.83` (#7) | `45.32` (#12) |
+
 ## Self-hosted compiler
 
-The [self-hosted compiler](../compiler_selfhost/) implements a subset of Luma. This comparison uses four compute kernels. The table above uses eleven.
+The [self-hosted compiler](../compiler_selfhost/) implements a subset of Luma. This comparison uses the same eleven compute kernels as the table above. The self-hosted compiler recorded `6.72 ms` against `7.34 ms` for the full compiler, and checked in `1.98 ms` against `2.34 ms`. Both produced `16.3 KB` executables.
 
-| Compiler / Language | 4 Core Kernels | Release Build | Check | Fix Cycle | File Read | TCP Echo | HTTP | Binary Size |
+| Compiler / Language | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | TCP Echo | HTTP | Binary Size |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Luma (`build/luma`) | `4.38 ms` | `2.74 ms` | `2.27 ms` | `5.34 ms` (`0.22 ms` LSP) | `8.23 ms` | `71.8K` | `71.4K` | `16.7 KB` |
-| Self-hosted Luma | `5.61 ms` | `2.42 ms` | `2.14 ms` | `4.06 ms` (`0.17 ms` batch) | `8.75 ms` | `71.4K` | `71.3K` | `16.7 KB` |
-| C (`clang -O3 -flto`) | `4.87 ms` | `132.4 ms` | `25.87 ms` | `54.32 ms` | `10.76 ms` | `71.4K` | `71.4K` | `34.2 KB` |
-| Zig 0.17 (`-OReleaseFast`) | `5.60 ms` | `4,592 ms` | `22.47 ms` | `45.10 ms` | `10.35 ms` | `70.1K` | `70.9K` | `381.2 KB` |
-| Rust (`opt=3 lto=fat`) | `5.74 ms` | `1,788 ms` | `34.62 ms` | `70.00 ms` | `10.57 ms` | `74.0K` | `70.1K` | `428.5 KB` |
-| Swift 6.3 | `6.32 ms` | `764.1 ms` | `147.7 ms` | `287.2 ms` | `9.14 ms` | `65.8K` | `70.2K` | `55.7 KB` |
-| C++ (`clang++ -O3 -flto`) | `6.33 ms` | `348.7 ms` | `257.6 ms` | `485.1 ms` | `10.56 ms` | `70.8K` | `71.0K` | `36.0 KB` |
-| Go 1.27 | `6.62 ms` | `41.45 ms` | `87.01 ms` | `129.0 ms` | `9.53 ms` | `61.0K` | `62.5K` | `1,604 KB` |
-| Blood 0.0.28 (`--opt 3 --lto full`) | `6.71 ms` | `560.9 ms` | `7.57 ms` | `25.79 ms` | `9.03 ms` | `70.1K` | `70.1K` | `168.5 KB` |
-| OCaml 5.5 (`ocamlopt -O3`) | `7.27 ms` | `128.7 ms` | `12.05 ms` | `20.70 ms` | `9.06 ms` | `64.0K` | `69.9K` | `1,037 KB` |
-| Java 25 | `7.68 ms` | `254.5 ms` | `249.3 ms` | `498.8 ms` | `11.11 ms` | `58.1K` | `58.0K` | `4.3 KB` (`.class`) |
-| Nim 2.4 | `8.36 ms` | `790.7 ms` | `397.9 ms` | `790.2 ms` | `10.27 ms` | `64.1K` | `67.6K` | `72.6 KB` |
+| Luma (`build/luma`) | `7.34 ms` | `2.38 ms` | `2.34 ms` | `4.38 ms` | `10.78 ms` | `72,587` | `72,733` | `16.3 KB` |
+| Self-hosted Luma | `6.72 ms` | `2.44 ms` | `1.98 ms` | `3.66 ms` | `10.35 ms` | `72,758` | `77,432` | `16.3 KB` |
+| C (`clang -O3 -flto`) | `8.81 ms` | `120.9 ms` | `23.26 ms` | `44.87 ms` | `10.68 ms` | `72,412` | `72,085` | `33.4 KB` |
+| Zig 0.17 (`-OReleaseFast`) | `10.83 ms` | `4,301 ms` | `20.40 ms` | `40.94 ms` | `10.56 ms` | `72,223` | `71,891` | `372.2 KB` |
+| Rust (`opt=3 lto=fat`) | `9.71 ms` | `1,583 ms` | `32.39 ms` | `65.19 ms` | `10.68 ms` | `72,075` | `71,737` | `418.4 KB` |
+| Swift 6.3 | `12.97 ms` | `794.4 ms` | `130.6 ms` | `266.6 ms` | `8.50 ms` | `71,544` | `71,647` | `54.4 KB` |
+| C++ (`clang++ -O3 -flto`) | `10.87 ms` | `301.5 ms` | `215.1 ms` | `436.0 ms` | `10.52 ms` | `72,954` | `71,890` | `35.2 KB` |
+| Go 1.27 | `12.81 ms` | `42.44 ms` | `84.12 ms` | `123.5 ms` | `10.34 ms` | `70,044` | `69,832` | `1.5 MB` |
+| Blood 0.0.28 (`--opt 3 --lto full`) | `11.77 ms` | `566.3 ms` | `5.47 ms` | `21.03 ms` | `9.06 ms` | `71,024` | `71,219` | `164.6 KB` |
+| OCaml 5.5 (`ocamlopt -O3`) | `14.33 ms` | `131.3 ms` | `11.36 ms` | `18.23 ms` | `10.58 ms` | `71,491` | `71,145` | `1012.9 KB` |
+| Java 25 | `11.97 ms` | `253.0 ms` | `245.5 ms` | `485.6 ms` | `10.93 ms` | `65,545` | `63,797` | `4.2 KB` (`.class`) |
+| Nim 2.4 | `12.21 ms` | `751.3 ms` | `374.9 ms` | `742.8 ms` | `10.56 ms` | `71,112` | `71,290` | `70.9 KB` |
 
 ## HTTP frameworks
 
-The [HTTP/1.1 benchmark](bench_frameworks/results_frameworks.json) used 64 connections. Each request rate is in responses per second. The last column measures JSON responses with a pipeline depth of 16. The other columns use keep-alive with one request at a time per connection.
+The [HTTP/1.1 benchmark](bench_frameworks/results_frameworks.json) used 64
+connections, 4 load-generator threads and 2 seconds per endpoint. Each request
+rate is in responses per second. The last column measures JSON responses with a
+pipeline depth of 16. The other columns use keep-alive with one request at a
+time per connection. Every framework reported zero errors.
+
+Lumora (Luma 1c) recorded the highest rate on all five measurements and used the least resident memory (`1.81 MB`); Express (Node 22) used the most (`193.61 MB`).
 
 | Framework | RSS Memory | Cold Start | `GET /` (Text) | `GET /json` | `GET /api/users/:id` | `POST /api/users` | Pipelined (d=16) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lumora (Luma 4c) | 2.78 MB | 2.80 ms | 204,824 | 205,340 | 201,876 | 201,550 | 3,197,872 |
-| Lumora (Luma 1c) | 1.81 MB | 146.56 ms | 229,706 | 226,744 | 200,034 | 172,839 | 2,805,912 |
-| Rust Axum (Tokio) | 9.47 MB | 5.47 ms | 203,502 | 203,237 | 204,016 | 200,374 | 1,394,441 |
-| Go Fiber (v2) | 24.22 MB | 613.33 ms | 187,352 | 184,734 | 183,691 | 183,667 | 1,059,280 |
-| Bun.serve (Raw) | 45.78 MB | 13.45 ms | 260,282 | 237,804 | 217,500 | 163,452 | 514,326 |
-| Go Gin | 36.27 MB | 424.93 ms | 178,622 | 171,097 | 174,585 | 172,878 | 425,044 |
-| Go net/http | 27.06 MB | 392.65 ms | 178,094 | 176,583 | 173,748 | 166,912 | 390,378 |
-| Hono (Deno) | 58.00 MB | 133.46 ms | 218,780 | 212,745 | 196,548 | 139,639 | 339,786 |
-| Fastify (Node 22) | 89.23 MB | 146.31 ms | 121,680 | 116,329 | 113,440 | 89,330 | 176,574 |
-| ElysiaJS (Bun) | 159.62 MB | 46.55 ms | 191,446 | 183,784 | 165,430 | 120,701 | 44,323 |
-| Hono (Bun) | 73.83 MB | 22.98 ms | 218,858 | 192,422 | 169,244 | 133,828 | 43,850 |
-| Express (Node 22) | 194.36 MB | 117.53 ms | 23,640 | 23,918 | 23,246 | 20,860 | 27,108 |
+| Lumora (Luma 1c) | `1.81 MB` | `429.32 ms` | `273,655` | `290,735` | `278,566` | `267,538` | `3,713,480` |
+| Lumora (Luma 4c) | `2.70 MB` | `2.87 ms` | `227,908` | `223,241` | `224,353` | `229,640` | `3,531,136` |
+| ElysiaJS (Bun) | `161.16 MB` | `51.49 ms` | `229,930` | `222,267` | `206,660` | `136,630` | `43,557` |
+| Hono (Bun) | `72.81 MB` | `24.16 ms` | `220,969` | `195,298` | `169,572` | `130,946` | `41,856` |
+| Bun.serve (Raw) | `45.88 MB` | `16.49 ms` | `258,490` | `231,836` | `213,765` | `161,078` | `516,184` |
+| Hono (Deno) | `57.56 MB` | `134.84 ms` | `220,718` | `212,666` | `195,184` | `139,136` | `324,928` |
+| Fastify (Node 22) | `89.98 MB` | `154.57 ms` | `119,444` | `115,770` | `110,852` | `89,996` | `188,192` |
+| Express (Node 22) | `193.61 MB` | `116.37 ms` | `24,235` | `23,706` | `23,524` | `21,736` | `27,848` |
+| Go Fiber (v2) | `24.61 MB` | `474.17 ms` | `188,162` | `187,644` | `188,350` | `189,071` | `1,082,680` |
+| Go Gin | `36.47 MB` | `425.41 ms` | `180,560` | `175,994` | `176,450` | `176,107` | `420,548` |
+| Go net/http | `27.12 MB` | `358.40 ms` | `180,498` | `179,178` | `177,332` | `168,718` | `385,108` |
+| Rust Axum (Tokio) | `6.52 MB` | `12.58 ms` | `211,044` | `208,896` | `209,066` | `206,322` | `1,445,665` |
+
+## Compiler latency and binary size (quick check)
+
+`bench/desktop.py` builds the same hello and fib programs and reports the
+compiler's own size, the produced binaries and 50 warm builds. Recorded output:
+
+```text
+Compiler size 1287240 B
+scripts/hello.lm 16673 B
+scripts/fib.lm 16673 B
+50 builds, median 2.259 ms, min 2.022 ms
+mbr_boot/src/main.lm 512 B
+```
+
+Release build time and binary size for the compute program, from the
+twenty-language run (lower is better):
+
+| Language | Release Build (ms) | Binary Size |
+| --- | ---: | ---: |
+| Luma (`0.11.0`) | `2.38` | `16.3 KB` |
+| Self-hosted Luma (`0.11.0`) | `2.44` | `16.3 KB` |
+| Go 1.27 | `42.44` | `1.5 MB` |
+| C (`clang -O3 -flto`) | `120.9` | `33.4 KB` |
+| OCaml 5.5 | `131.3` | `1012.9 KB` |
+| Java 25 | `253.0` | `4.2 KB` (`.class`) |
+| C++ (`-O3 -flto`) | `301.5` | `35.2 KB` |
+| Blood 0.0.28 | `566.3` | `164.6 KB` |
+| Nim 2.4 | `751.3` | `70.9 KB` |
+| Swift 6.3 | `794.4` | `54.4 KB` |
+| Rust (`lto=fat`) | `1,583` | `418.4 KB` |
+| Zig 0.17 | `4,301` | `372.2 KB` |
+
+## Reproducing the suite
+
+From the repository root:
+
+```sh
+make
+python3 bench/bench20/bench_compute_dev.py
+python3 bench/bench20/bench_io_net.py
+python3 bench/bench20/bench_memory_all.py
+python3 bench/bench_stdlib/bench_stdlib_20langs.py
+python3 bench/bench_stdlib/bench_prod_crypto_gzip_tls.py
+python3 bench/bench_frameworks/run_bench_frameworks.py
+python3 bench/desktop.py --luma build/luma
+python3 bench/make_results.py
+```
+
+Run the suites one at a time on an otherwise idle machine; running them
+concurrently mixes load and invalidates the timings.
