@@ -3434,6 +3434,35 @@ else
     fail "Strings, filesystem operations and Result handling"
 fi
 
+# The i64 overflow fixture used to require an unsupported-target diagnostic.
+# Now it must build on every 32-bit target and trap before the sum cancels.
+for target in linux-x86 linux-arm32 riscv32 windows-x86 windows-arm32; do
+    case "$target" in
+        linux-x86) runner=qemu-i386 ;;
+        linux-arm32) runner=qemu-arm ;;
+        riscv32) runner=qemu-riscv32 ;;
+        *) runner="" ;;
+    esac
+    result="builds"
+    for opt in "" --release; do
+        if ! "$LUMA" build --target "$target" $opt "$ROOT/tests/runtime/overflow_parallel_prefix.lm" -o "$TMP/prefix-$target" >/dev/null; then
+            result=failed
+            break
+        fi
+        if [[ -n "$runner" ]] && command -v "$runner" >/dev/null; then
+            rc=0
+            "$runner" "$TMP/prefix-$target" >/dev/null 2>&1 || rc=$?
+            if [[ $rc != 101 ]]; then result=failed; break; fi
+            result="traps on"
+        fi
+    done
+    if [[ $result == failed ]]; then
+        fail "$target overflow_parallel_prefix $opt"
+    else
+        ok "$target $result overflow_parallel_prefix in debug and release"
+    fi
+done
+
 # v0.7.0+: 32-bit runtime safety traps on qemu-i386, qemu-arm, and qemu-riscv32 (exit 101)
 TR32_OK=1
 for tsrc in \
