@@ -2755,6 +2755,7 @@ opt_inline_walk:
     # Collect args into opt_inl_args[] and verify exact arity & zero double-evaluation
     mov rbx, qword ptr [r12 + NODE_OFF_A]
     xor edx, edx                            # arg count
+    xor r8d, r8d                            # prior identifier argument
     lea r9, [rip + opt_inl_args]
 .Liw_arg_loop:
     cmp rbx, -1; je .Liw_arg_done
@@ -2762,10 +2763,17 @@ opt_inline_walk:
     mov qword ptr [r9 + rdx * 8], rbx
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov r10d, dword ptr [rax + NODE_OFF_KIND]
-    cmp r10d, NODE_IDENT; je .Liw_arg_ok
+    cmp r10d, NODE_IDENT; jne 1f
+    mov r8d, 1
+    jmp .Liw_arg_ok
+1:
     cmp r10d, NODE_INT;   je .Liw_arg_ok
     cmp r10d, NODE_BOOL;  je .Liw_arg_ok
     cmp r10d, NODE_FLOAT; je .Liw_arg_ok
+    # A later expression may mutate an earlier local through a pointer.
+    # Substituting the expression at the first leaf would delay that read.
+    test r8d, r8d
+    jnz .Liw_ret
     # Substitution must preserve the eager evaluation of the argument.
     mov r11, r13; shl r11, 3; add r11, rdx
     mov r10, qword ptr [rip + opt_inl_eager]
