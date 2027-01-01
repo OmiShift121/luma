@@ -114,6 +114,11 @@ if python3 "$ROOT/tests/regressions/guard_pages.py" "$LUMA"; then
 else
     fail "A library routine reads or writes past a buffer"
 fi
+if python3 "$ROOT/tests/regressions/cpu_features.py" "$LUMA"; then
+    ok "Crypto on ARM64 processors without crypto instructions"
+else
+    fail "Crypto needs instructions that some ARM64 processors lack"
+fi
 if python3 "$ROOT/tests/cli/digest_lengths.py" "$LUMA"; then
     ok "SHA-1 and Base64 of every length"
 else

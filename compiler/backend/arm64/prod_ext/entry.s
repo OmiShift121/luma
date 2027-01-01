@@ -385,6 +385,9 @@ pe_getrandom:
     ret
 
 // Modular Pure-Assembly Subsystems
+.equ PE_HWCAP, 2576             // offset in the state block of what pe_hwcap found
+.include "compiler/backend/arm64/hwcap.inc"
+HWCAP pe_hwcap, x22
 .include "compiler/backend/arm64/prod_ext/hashes.s"
 .include "compiler/backend/arm64/prod_ext/aead.s"
 .include "compiler/backend/arm64/prod_ext/ecc.s"

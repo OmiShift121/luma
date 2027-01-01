@@ -518,11 +518,12 @@ pe_uuid_empty:
     ldr x19, [x11, #0]              // password ptr
     ldr x9, [x11, #16]
     str x9, [sp, #80]               // salt ptr
-    ldr x22, [x11, #32]             // iterations
+    ldr x9, [x11, #32]
+    str x9, [sp, #104]              // iterations
     ldr x23, [x11, #48]             // dkLen
     mov x0, x19
     bl pe_strlen
-    mov x21, x0                     // password len
+    str x0, [sp, #96]               // password len
     ldr x0, [sp, #80]
     bl pe_strlen
     mov x25, x0                     // salt len
@@ -549,7 +550,7 @@ pe_uuid_empty:
     rev w13, w27
     str w13, [x12]
     mov x0, x19
-    mov x1, x21
+    ldr x1, [sp, #96]
     ldr x2, [sp, #112]
     add x3, x25, #4
     mov x4, sp
@@ -562,10 +563,11 @@ pe_uuid_empty:
     mov x28, #1
 
 .Lpb_inner:
-    cmp x28, x22
+    ldr x9, [sp, #104]
+    cmp x28, x9
     b.hs .Lpb_xor
     mov x0, x19
-    mov x1, x21
+    ldr x1, [sp, #96]
     mov x2, sp
     mov x3, #32
 
@@ -666,14 +668,16 @@ pe_aes_ctr_apply:
     // [sp+0..239]=rk, [sp+240..255]=ctr, [256..303]=c1..c3, [304..319]=keystream
     mov x19, x0
     mov x20, x1
-    mov x21, x2
-    mov x22, x3
+    mov x27, x2
+    mov x28, x3
     mov x23, x4
     mov x24, x5
     mov x26, x5
     add x1, sp, #0
     mov x2, x20
     bl pe_aes_keyexp
+    mov x21, x27
+    mov x22, x28
     mov x25, #10
 
     cbz x20, 1f
@@ -932,9 +936,11 @@ pe_aes_cbc_apply:
 
 // ---- Op handlers ----
 .Lpe_op_aes128_ctr_xor:
+    bl pe_need_aes
     mov w9, #0
     b .Lpe_aes_ctr_common
 .Lpe_op_aes256_ctr_xor:
+    bl pe_need_aes
     mov w9, #1
 .Lpe_aes_ctr_common:
     mov x10, #16
@@ -967,18 +973,22 @@ pe_aes_cbc_apply:
     b .Lpe_ret
 
 .Lpe_op_aes128_cbc_enc:
+    bl pe_need_aes
     mov w8, #0
     mov w9, #0
     b .Lpe_aes_cbc_common
 .Lpe_op_aes128_cbc_dec:
+    bl pe_need_aes
     mov w8, #0
     mov w9, #1
     b .Lpe_aes_cbc_common
 .Lpe_op_aes256_cbc_enc:
+    bl pe_need_aes
     mov w8, #1
     mov w9, #0
     b .Lpe_aes_cbc_common
 .Lpe_op_aes256_cbc_dec:
+    bl pe_need_aes
     mov w8, #1
     mov w9, #1
 .Lpe_aes_cbc_common:
