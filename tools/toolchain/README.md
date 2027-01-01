@@ -5,20 +5,20 @@ the computer that will **run the compiler**. You can download a compiler
 for a second machine without running it on the first one.
 
 ```sh
-python3 tools/toolchain/install.py 0.11.0 --list
-python3 tools/toolchain/install.py 0.11.0 linux-x86_64 --into .tools/0.11.0
-.tools/0.11.0/luma --version
-.tools/0.11.0/luma examples/scripts/hello.lm
+python3 tools/toolchain/install.py 0.12.0 --list
+python3 tools/toolchain/install.py 0.12.0 linux-x86_64 --into .tools/0.12.0
+.tools/0.12.0/luma --version
+.tools/0.12.0/luma examples/scripts/hello.lm
 ```
 
 For Windows x64, run the following in PowerShell.
 
 ```powershell
-python tools/toolchain/install.py 0.11.0 windows-x86_64 --into .tools/0.11.0
-.\.tools\0.11.0\luma.exe --version
+python tools/toolchain/install.py 0.12.0 windows-x86_64 --into .tools/0.12.0
+.\.tools\0.12.0\luma.exe --version
 ```
 
-The list comes from the [checksums](0.11.0.sha256) committed here.
+The list comes from the [checksums](0.12.0.sha256) committed here.
 Only an explicit install without `--offline` contacts GitHub. The tool
 verifies the exact bytes before creating `luma` or `luma.exe` in your
 chosen directory. It leaves existing files, your PATH and your editor
@@ -29,10 +29,10 @@ To install offline, put an unmodified release file such as
 `luma-linux-x86_64` in a local directory. Keep its original name.
 
 ```sh
-python3 tools/toolchain/install.py 0.11.0 linux-x86_64 --offline downloads --into .tools/offline
+python3 tools/toolchain/install.py 0.12.0 linux-x86_64 --offline downloads --into .tools/offline
 ```
 
-Use the [release page](https://github.com/luma-lang/luma/releases/tag/v0.11.0)
+Use the [release page](https://github.com/luma-lang/luma/releases/tag/v0.12.0)
 to compare the asset names. The full compiler and the smaller self-hosted
 builds differ in supported features. On Apple Silicon use `macos-x86_64`
 with Rosetta for the full compiler. Native library projects also need
