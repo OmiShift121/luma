@@ -272,7 +272,7 @@ mbr_codegen:
     out dx, al
     jmp 1b
 2:
-    ret
+    .byte 0xC3                              # ret; the assembler of macOS would make it a 32-bit one
 .Lmbr16_puts_end:
 .code64
 

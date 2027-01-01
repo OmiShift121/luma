@@ -79,6 +79,16 @@ if python3 "$ROOT/tests/cli/entry_guard.py" "$LUMA"; then
 else
     fail "Recursive base cases"
 fi
+if python3 "$ROOT/tests/regressions/saved_registers.py" "$LUMA"; then
+    ok "Functions keep the register values of their callers"
+else
+    fail "Register values lost across a call"
+fi
+if python3 "$ROOT/tests/regressions/boot_sector.py" "$LUMA"; then
+    ok "A boot sector prints every line"
+else
+    fail "Boot sector output"
+fi
 if python3 "$ROOT/tests/regressions/no_crash.py" "$LUMA"; then
     ok "The compiler never crashes on any target"
 else
