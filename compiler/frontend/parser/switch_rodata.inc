@@ -639,6 +639,10 @@ SEC_RODATA
 .Lty_ptr:       .asciz "ptr"
 
 .Lerr_p_code:           .asciz "E0002"
+.Lerr_default_order:    .asciz "required parameter follows a default parameter"
+.Lerr_default_context:  .asciz "defaults are unavailable on mut parameters, generic functions and C ABI declarations"
+.Lerr_default_literal:  .asciz "parameter default must be a literal"
+.Lerr_default_help:     .asciz "use trailing literal defaults such as (name: str, count: i32 = 1) in a Luma function"
 .Lerr_p_cause:          .asciz "syntax did not match the expected Luma grammar rule"
 .Lerr_p_help:           .asciz "insert or fix the missing punctuation or keyword at the highlighted position"
 .Lerr_exp_ident:        .asciz "expected an identifier"

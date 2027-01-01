@@ -605,6 +605,63 @@ sema_find_struct_method:
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, dword ptr [rbx + FN_OFF_NPARAMS]
     je .Lse_cu_ptypes
+    ja .Lse_cu_bad_arity
+    # The callee has been resolved, including imports and desugared methods.
+    # Walk the supplied prefix and append private copies of the remaining
+    # literals. Each caller needs independent NEXT links and optional slots.
+    mov eax, dword ptr [rbx + FN_OFF_NODE]
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov r15, qword ptr [rax + NODE_OFF_A]
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    xor r14d, r14d                       # previous argument pointer, or 0
+.Lse_cu_skip_supplied:
+    cmp r15, -1
+    je .Lse_cu_bad_arity
+    shl r15, NODE_SHIFT
+    add r15, qword ptr [rip + g_nodes]
+    cmp r13, -1
+    je .Lse_cu_default
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    mov r14, r13
+    shl r14, NODE_SHIFT
+    add r14, qword ptr [rip + g_nodes]
+    movsxd r13, dword ptr [r14 + NODE_OFF_NEXT]
+    jmp .Lse_cu_skip_supplied
+.Lse_cu_default:
+    mov r13, qword ptr [r15 + NODE_OFF_A]
+    test r13, r13
+    jz .Lse_cu_bad_arity
+    dec r13
+    shl r13, NODE_SHIFT
+    add r13, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [r13 + NODE_OFF_KIND]
+    mov esi, dword ptr [r13 + NODE_OFF_TOK]
+    call node_alloc
+    mov ecx, dword ptr [r13 + NODE_OFF_FLAGS]
+    mov dword ptr [rdx + NODE_OFF_FLAGS], ecx
+    mov ecx, dword ptr [r13 + NODE_OFF_TYPE]
+    mov dword ptr [rdx + NODE_OFF_TYPE], ecx
+    mov rcx, qword ptr [r13 + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rcx
+    mov rcx, qword ptr [r13 + NODE_OFF_B]
+    mov qword ptr [rdx + NODE_OFF_B], rcx
+    test r14, r14
+    jz .Lse_cu_default_head
+    mov dword ptr [r14 + NODE_OFF_NEXT], eax
+    jmp .Lse_cu_default_next
+.Lse_cu_default_head:
+    mov qword ptr [r12 + NODE_OFF_A], rax
+.Lse_cu_default_next:
+    mov r14, rdx
+    inc dword ptr [r12 + NODE_OFF_EXTRA]
+    movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
+    cmp r15, -1
+    je .Lse_cu_ptypes
+    shl r15, NODE_SHIFT
+    add r15, qword ptr [rip + g_nodes]
+    jmp .Lse_cu_default
+.Lse_cu_bad_arity:
     mov r9d, dword ptr [rbx + FN_OFF_DEF_TOK]
     inc r9
     mov edi, dword ptr [r12 + NODE_OFF_TOK]

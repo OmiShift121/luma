@@ -113,6 +113,51 @@ is_lit_node:
 .Lisl_ret:
     ret
 
+# Validate a default even when no call omits the argument. For an optional
+# check only the payload here. The wrapper and its stack slot belong to the
+# caller and are created by ordinary argument coercion on each literal copy.
+# rdi = NODE_PARAM pointer
+sema_check_default:
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, qword ptr [rbx + NODE_OFF_A]
+    dec r12
+    mov rdi, r12
+    call sema_expr
+    mov edi, dword ptr [rbx + NODE_OFF_TYPE]
+    call ty_opt_inner
+    mov esi, dword ptr [rbx + NODE_OFF_TYPE]
+    test eax, eax
+    jz .Ldefault_coerce
+    mov esi, eax
+    mov rcx, r12
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_NULL
+    je .Ldefault_done
+.Ldefault_coerce:
+    mov rdi, r12
+    call sema_coerce
+    cmp eax, -1
+    jne .Ldefault_done
+    shl r12, NODE_SHIFT
+    add r12, qword ptr [rip + g_nodes]
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_default_title]
+    lea rcx, [rip + .Le_default_cause]
+    lea r8, [rip + .Le_default_help]
+    mov r9d, dword ptr [rbx + NODE_OFF_TOK]
+    inc r9
+    push 0
+    call diag_report_tok
+    add rsp, 8
+.Ldefault_done:
+    pop r12
+    pop rbx
+    ret
+
 # sema_coerce(rdi=expr_idx, esi=target_type) -> eax
 #   0 = ok (literals are retyped to the target), -1 = type mismatch (caller reports),
 #   -2 = literal out of range (already reported as E0402)

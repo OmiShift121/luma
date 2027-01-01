@@ -599,6 +599,9 @@ SEC_RODATA
 .Le_arity_help:      .asciz "add or remove arguments so the call matches the function signature shown at 'defined at'"
 
 .Le_ty_code:         .asciz "E0401"
+.Le_default_title:   .asciz "parameter default has the wrong type"
+.Le_default_cause:   .asciz "the literal does not match the declared parameter type"
+.Le_default_help:    .asciz "use a matching literal or change the parameter type"
 .Le_ty_let_title:    .asciz "type mismatch in variable initialization"
 .Le_ty_let_cause:    .asciz "the initializer expression type does not match the explicit type annotation"
 .Le_ty_let_help:     .asciz "update the type annotation or change the initializer expression to match"

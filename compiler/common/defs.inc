@@ -407,7 +407,7 @@
 .equ NODE_PROGRAM,          1
 .equ NODE_DIRECTIVE,        2
 .equ NODE_FN,               3    # D = DLL name token pointer for named externs, otherwise 0
-.equ NODE_PARAM,            4
+.equ NODE_PARAM,            4    # A = default literal node index + 1, or 0 for a required parameter
 .equ NODE_BLOCK,            5
 .equ NODE_LET,              6
 .equ NODE_ASSIGN,           7

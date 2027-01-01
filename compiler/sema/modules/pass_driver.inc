@@ -176,6 +176,15 @@ sema_run:
     mov rax, rcx
     shl rax, NODE_SHIFT
     add rax, qword ptr [rip + g_nodes]
+    cmp qword ptr [rax + NODE_OFF_A], 0
+    je .Ls1_pt_type
+    push rdx
+    push rax
+    mov rdi, rax
+    call sema_check_default
+    pop rax
+    pop rdx
+.Ls1_pt_type:
     mov r8d, dword ptr [rax + NODE_OFF_TYPE]
     inc ebx
     movzx r9d, r8b
