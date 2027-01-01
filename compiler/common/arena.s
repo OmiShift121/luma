@@ -805,6 +805,9 @@ str_pool_alloc:
     ret
 
 # patch_add(edi=code_off, esi=kind, edx=target_idx, ecx=extra)
+.global patch_add_plain
+patch_add_plain:                            # extra = 0
+    xor ecx, ecx
 .global patch_add
 patch_add:
     mov rax, qword ptr [rip + g_patch_count]

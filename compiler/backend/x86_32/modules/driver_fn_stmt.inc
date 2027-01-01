@@ -42,7 +42,7 @@ x86_32_codegen:
     mov edi, 0xE8; call x32_u8                      # call main
     mov r12, qword ptr [rip + g_code_len]
     xor edi, edi; call x32_u32
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     # xor ebx, ebx; mov eax, 252 (SYS_exit_group); int 0x80
     mov edi, 0xDB31; call x32_u16
     xor edi, edi; mov esi, 252; call x32_emit_mov_imm
@@ -59,7 +59,7 @@ x86_32_codegen:
     mov edi, 0xE8; call x32_u8                      # call main
     mov r12, qword ptr [rip + g_code_len]
     xor edi, edi; call x32_u32
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     # push 0; call [IAT ExitProcess]
     mov edi, 0x6A; call x32_u16
     mov edi, WIN_IAT_EXIT_PROCESS; call x32_emit_call_iat

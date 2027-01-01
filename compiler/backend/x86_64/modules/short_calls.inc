@@ -107,3 +107,28 @@ emit_mov_edx_op:
 emit_and_eax_op:
     mov edi, 37
     jmp emit_u8
+
+cg_first_arg_push:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+cg_expr_r13_push:
+    call cg_expr_r13
+    jmp emit_push_rax
+
+# Mov rsi, rax; pop rdi
+cg_args_to_rsi_rdi:
+    call cg_expr_a_push
+    call cg_expr_b
+    mov edi, 0x5FC68948
+    jmp emit_u32
+
+cg_expr_a_to_rdi:
+    call cg_expr_a
+    jmp emit_mov_rdi_rax
+
+cg_store_checked:
+    call cg_set_loc
+    jmp cg_jno_trap
+
+emit_mov_edi_r14:
+    mov edi, 0xBF
+    jmp emit_op_r14

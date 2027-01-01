@@ -91,7 +91,7 @@
 5:  mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call rv_emit32         # auipc t6, 0
     mov edi, 0x000F80E7; call rv_emit32         # jalr ra, t6, 0
-    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     jmp .Lrve_ret
 
 .Lrvc_print:

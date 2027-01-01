@@ -6,17 +6,14 @@
 .Lcc_os_chdir:
     mov r14d, 3
 .Lcc_fs_path_1arg:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_lea_var_rdx  # rdx = &out_res
     call emit_mov_ecx_op; mov edi, r14d; call emit_u32                             # mov ecx, op
     mov edi, HELPER_FS_PATH_OP; mov esi, HBIT2_FS_PATH_OP; call emit_call_helper2
     jmp .Lce_ret
 
 .Lcc_fs_rename:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax                                                           # push from
+    call cg_first_arg_push  # push from
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_expr_to_rsi  # mov rsi, to ; pop rdi (from)
@@ -30,23 +27,20 @@
 .Lcc_fs_is_file:
     mov r14d, 1
 .Lcc_fs_stat_bool:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, path
+    call cg_expr_a_to_rdi  # mov rdi, path
     call emit_mov_edx_op; mov edi, r14d; call emit_u32                             # mov edx, op
     mov edi, HELPER_FS_STAT_OP; mov esi, HBIT2_FS_STAT_OP; call emit_call_helper2
     jmp .Lce_ret
 
 .Lcc_fs_file_size:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, path
+    call cg_expr_a_to_rdi  # mov rdi, path
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_lea_var_rsi  # rsi = &out_res
     call emit_mov_edx_op; mov edi, 2; call emit_u32                                # mov edx, 2
     mov edi, HELPER_FS_STAT_OP; mov esi, HBIT2_FS_STAT_OP; call emit_call_helper2
     jmp .Lce_ret
 
 .Lcc_fs_list_dir:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, path
+    call cg_expr_a_to_rdi  # mov rdi, path
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_lea_var_rsi  # rsi = &out_vec
     mov edi, HELPER_FS_LIST_DIR; mov esi, HBIT2_FS_LIST_DIR; call emit_call_helper2
     jmp .Lce_ret
@@ -200,7 +194,7 @@
 .Lcc_jo_noopt:
     mov edi, 0xC03145; call emit_u24        # xor r8d, r8d
 .Lcc_jo_call:
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_JSON_OP; mov esi, HBIT2_JSON_OP; call emit_call_helper2
     jmp .Lce_ret
 
@@ -209,9 +203,7 @@
     mov r14d, ebx
     sub r14d, BUILTIN_REGEX_TEST
     mov r15d, dword ptr [r12 + NODE_OFF_EXTRA]
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13         # pat
-    call emit_push_rax
+    call cg_first_arg_push  # pat
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     call cg_expr_r13         # text
@@ -234,7 +226,7 @@
 .Lcc_ro_noout:
     mov edi, 0xC931; call emit_u16          # xor ecx, ecx
 .Lcc_ro_call:
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_REGEX_OP; mov esi, HBIT2_REGEX_OP; call emit_call_helper2
     jmp .Lce_ret
 
@@ -279,8 +271,7 @@
 1:  jmp .Lce_ret
 
 .Lcc_os_str_alloc:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     mov edi, HELPER_STR_ALLOC
     mov esi, HBIT_STR_ALLOC
     call emit_call_helper
@@ -308,8 +299,7 @@
     jmp .Lce_ret
 
 .Lcc_os_exec_out:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, cmd
+    call cg_expr_a_to_rdi  # mov rdi, cmd
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_lea_var_rsi  # rsi = &out_res
     call emit_mov_edx_op; mov edi, 1; call emit_u32                                # mov edx, 1
     mov edi, HELPER_OS_EXEC; mov esi, HBIT2_OS_EXEC; call emit_call_helper2
@@ -402,7 +392,6 @@
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, dword ptr [r12 + NODE_OFF_AUX]
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     jmp .Lce_ret
 

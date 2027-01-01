@@ -157,8 +157,7 @@ wa32_mov_abs:
     mov edi, ebx; call wa32_movw_0
     mov edi, ebx; xor esi, esi; call wa32_movt
     pop rdi
-    mov esi, r12d; mov edx, r13d; xor ecx, ecx
-    call patch_add
+    mov esi, r12d; mov edx, r13d; call patch_add_plain
     pop r13; pop r12; pop rbx; ret
 
 # wa32_patch_movwt(edi=code_off, esi=abs_val32): patches movw+movt pair preserving rd
@@ -277,8 +276,7 @@ wa32_emit_bl_helper:
     push rdi
     mov edi, 0xD000F000; call emit_word
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx; ret
 
 # wa32_emit_b_trap(edi=cond, esi=trap_code)
@@ -661,7 +659,7 @@ win_arm32_codegen:
     # _start: bl main; mov r0, #0; call ExitProcess
     mov r12, qword ptr [rip + g_code_len]
     mov edi, 0xD000F000; call emit_word
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     xor edi, edi; xor esi, esi; call wa32_mov_imm32
     mov edi, WIN_IAT_EXIT_PROCESS; call wa32_call_iat
 
@@ -2380,7 +2378,7 @@ wa32_emit_expr:
     push rcx
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xD000F000; call emit_word
-    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     pop rcx
     test ecx, ecx; jz .Lwe_ret
     shl ecx, 2

@@ -41,7 +41,7 @@ arm32_codegen:
     # bl main; mov r0, #0; mov r7, #248 (SYS_exit_group); svc #0
     mov r12, qword ptr [rip + g_code_len]
     mov edi, 0xEB000000; call a32_emit32
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     WORD_PAIR 0xE3A00000, 0xE3A070F8  # mov r0, #0 ; mov r7, #248
     mov edi, 0xEF000000; call a32_emit32  # svc #0
 

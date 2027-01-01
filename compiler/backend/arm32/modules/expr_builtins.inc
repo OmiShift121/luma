@@ -871,7 +871,7 @@ a32_emit_expr:
     push rcx
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xEB000000; call a32_emit32
-    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     pop rcx
     test ecx, ecx; jz .La32e_ret
     shl ecx, 2

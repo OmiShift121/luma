@@ -53,15 +53,14 @@
     mov r13d, eax
     mov edi, 0x58D48; call emit_u32; xor edi, edi; call emit_u24
     mov rdi, qword ptr [rip + g_code_len]; sub rdi, 4
-    mov esi, PATCH_RODATA; mov edx, r13d; xor ecx, ecx; call patch_add
+    mov esi, PATCH_RODATA; mov edx, r13d; call patch_add_plain
     mov edi, 0x10C48348; call emit_u32
     jmp .Lce_ret
 
 # Persistent Linux file descriptors. Templates have only local branches;
 # copying them inline needs no relocation or runtime allocation.
 .Lcc_stream_open:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     je .Lcc_so_fbsd
     mov r14d, 0x80000                       # Linux O_RDONLY | O_CLOEXEC
@@ -94,15 +93,12 @@
     jmp .Lce_ret
 
 .Lcc_stream_io:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT] # named buffer
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push offset
+    call cg_expr_r13_push  # push offset
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_expr_push # count ; push count
     # Scalar argument calls can resize a Vec. Load its current storage only
@@ -128,9 +124,7 @@
     jmp .Lce_ret
 
 .Lcc_fs_read_bytes:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax
+    call cg_first_arg_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call .Lcc_push_u8buf
@@ -164,16 +158,14 @@
     mov esi, .Lwin_rvb_end - .Lwin_rvb
     call emit_bytes
     lea edi, [r13 + .Lwin_rvb_recv - .Lwin_rvb - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_RECV; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_RECV; call patch_add_plain
     jmp .Lce_ret
 
 .Lcc_fs_write_bytes:
     mov r15d, 0644; jmp 1f
 .Lcc_fs_write_exec:
     mov r15d, 0755
-1:  mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax
+1:  call cg_first_arg_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r14; call .Lcc_push_u8buf
@@ -209,8 +201,7 @@
     mov rdi, r13; call .Lcc_push_u8buf      # push dst_ptr, dst_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push dstOff
+    call cg_expr_r13_push  # push dstOff
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lcc_push_u8buf      # push src_ptr, src_cap
@@ -227,8 +218,7 @@
     mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push start
+    call cg_expr_r13_push  # push start
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
@@ -237,9 +227,7 @@
     jmp .Lce_ret
 
 .Lcc_net_udp_recv_from:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
@@ -262,16 +250,13 @@
     jmp .Lce_ret
 
 .Lcc_net_udp_send_bytes:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lcc_push_u8buf      # push buf_ptr, buf_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push req_len
+    call cg_expr_r13_push  # push req_len
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call .Lcc_push_u8buf                    # push peer_ptr, peer_cap
@@ -291,9 +276,7 @@
     jmp .Lce_ret
 
 .Lcc_net_udp_recv_batch:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lcc_push_u8buf      # push bufs_ptr, bufs_cap
@@ -313,9 +296,7 @@
     jmp .Lce_ret
 
 .Lcc_net_udp_send_batch:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call .Lcc_push_u8buf      # push bufs_ptr, bufs_cap
@@ -327,8 +308,7 @@
     mov rdi, r13; call .Lcc_push_u8buf      # push lens_ptr, lens_cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push req_count
+    call cg_expr_r13_push  # push req_count
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr                       # rax = stride
@@ -355,8 +335,7 @@
     mov rdi, r13; call .Lcc_push_u8buf
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax # push off
+    call cg_expr_r13_push  # push off
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
@@ -383,8 +362,7 @@
     mov rdi, r13; call .Lcc_push_u8buf
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax # push off
+    call cg_expr_r13_push  # push off
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
@@ -399,12 +377,10 @@
     mov rdi, r13; call .Lcc_push_u8buf
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax # push offA
+    call cg_expr_r13_push  # push offA
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax # push offB
+    call cg_expr_r13_push  # push offB
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
@@ -442,8 +418,7 @@
 .Lcc_os_env:
     mov r14d, HELPER_OS_ENV
 .Lcc_fo_1arg_sret:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     mov edi, dword ptr [r12 + NODE_OFF_D]; call cg_lea_var_rsi  # rsi = &out_slot
     cmp r14d, HELPER_FS_READ_FILE
     jne 2f
@@ -465,9 +440,7 @@
     jmp .Lce_ret
 
 .Lcc_fs_write_file:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax                     # push path
+    call cg_first_arg_push  # push path
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r14
@@ -503,8 +476,7 @@
 .Lcc_os_exit:
     mov r14d, HELPER_OS_EXIT
 .Lcc_fo_1arg_plain:
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     mov edi, r14d; call cg_helper_direct
     jmp .Lce_ret
 

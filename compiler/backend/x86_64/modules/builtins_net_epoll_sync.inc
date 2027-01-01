@@ -46,40 +46,33 @@
 .Lcc_ep_1:
     call cg_expr_a
     call emit_mov_rsi_rax  # mov rsi, rax
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_ep_2:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push a1
+    call cg_first_arg_push  # push a1
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
     mov edi, 0x5EC28948; call emit_u32  # mov rdx, rax ; pop rsi
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_ep_3:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push a1
+    call cg_first_arg_push  # push a1
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax             # push a2
+    call cg_expr_r13_push  # push a2
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
     mov edi, 0x5AC18948; call emit_u32; mov edi, 0x5E; call emit_u8  # mov rcx, rax ; pop rdx ; pop rsi
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_NET_EPOLL; mov esi, HBIT2_NET_EPOLL; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_net_ep_wait:
     # (ep: i64, outFds: i64[], timeoutMs: i64) -> HELPER_NET_EPOLL(5, ep, ptr, len, timeoutMs)
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push ep
+    call cg_first_arg_push  # push ep
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r14; call .Lcc_push_u8buf      # pushes ptr, then len
@@ -97,49 +90,44 @@
     mov edi, 0x48C28948; call emit_u32; mov edi, 0x358D; call emit_u16  # mov rdx, rax ; lea rsi, [rip + 0]
     mov rbx, qword ptr [rip + g_code_len]
     call emit_zero32
-    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; xor ecx, ecx; call patch_add
+    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, dword ptr [r12 + NODE_OFF_AUX]; call patch_add_plain
     mov edi, 0xFF31C931; call emit_u32  # xor ecx, ecx (single-arg) ; xor edi, edi (op=0: spawn)
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_sync_0:
     # op = ebx - BUILTIN_SYNC_SPAWN
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_sync_1:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
     call cg_expr_a
     call emit_mov_rsi_rax  # mov rsi, rax
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_sync_2:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax
+    call cg_first_arg_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
     mov edi, 0x5EC28948; call emit_u32  # mov rdx, rax ; pop rsi
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_sync_3:
     lea r14d, [ebx - BUILTIN_SYNC_SPAWN]
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax
+    call cg_first_arg_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax
+    call cg_expr_r13_push
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr
     mov edi, 0x5AC18948; call emit_u32; mov edi, 0x5E; call emit_u8  # mov rcx, rax ; pop rdx ; pop rsi
-    mov edi, 0xBF; call emit_op_r14
+    call emit_mov_edi_r14
     mov edi, HELPER_SYNC_OP; mov esi, HBIT2_SYNC_OP; call emit_call_helper2
     jmp .Lce_ret
 .Lcc_sync_chan_recv:
@@ -159,9 +147,7 @@
 
 # x86 bare-metal port I/O: outb(port: u16, val: u8): void -> out dx, al
 .Lcc_outb:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax             # push port
+    call cg_first_arg_push  # push port
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr                       # al = val

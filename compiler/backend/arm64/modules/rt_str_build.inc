@@ -215,8 +215,8 @@ a64_emit_number_helpers:
     lea rdi, [rip + .La64_number_code]
     mov esi, .La64_number_code_end - .La64_number_code
     call emit_bytes
-    lea edi, [rbx + 36]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [rbx + 108]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [rbx + 36]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [rbx + 108]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     WORD_PAIR 0xD280000D, 0x17FFFF88  # mov x13, #0 ; b number
     pop rbx
     ret
@@ -230,8 +230,8 @@ a64_emit_concat_helper:
     lea rdi, [rip + .La64_concat_code]
     mov esi, .La64_concat_code_end - .La64_concat_code
     call emit_bytes
-    lea edi, [rbx + 12]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [rbx + 24]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [rbx + 40]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [rbx + 12]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [rbx + 24]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [rbx + 40]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     pop rbx
     ret

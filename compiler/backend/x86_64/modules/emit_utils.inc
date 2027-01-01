@@ -91,8 +91,7 @@ emit_call_helper:
     pop rdx
     mov edi, r8d
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     ret
 
 emit_call_helper2:
@@ -106,8 +105,7 @@ emit_call_helper2:
     pop rdx
     mov edi, ebx
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -1188,8 +1186,7 @@ cg_trap_call:
     pop rdi
     mov esi, PATCH_TRAP_MOD
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -1383,8 +1380,7 @@ cg_flush_traps:
     mov edi, r14d
     mov esi, PATCH_RODATA
     mov edx, eax
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 5:  call cg_trap_call
     jmp 4f
 2:  mov rax, r15                            # jmp back to the shared tail (short when in range)

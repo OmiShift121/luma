@@ -17,8 +17,7 @@ a64_emit_win_call:
     mov edi, ebx
     mov esi, PATCH_IAT
     mov edx, r12d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     mov edi, r12d
     shl edi, 10
     or edi, 0xF9400210                      # ldr x16, [x16, #(slot * 8)]

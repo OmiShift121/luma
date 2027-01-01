@@ -2287,10 +2287,7 @@ a64_emit_branch_false:
     pop rcx
     xor r15d, r15d
     jmp 4f
-3:  call a64_expr_a_push
-    call a64_expr_b
-    call a64_mov_x1_x0
-    xor edi, edi; call a64_pop
+3:  call a64_args_to_x1_x0
     xor r15d, r15d; mov ecx, 1
 4:  shl ecx, 16
     shl r15d, 5
@@ -3314,8 +3311,7 @@ a64_emit_user_call:
     mov edi, r8d
     mov esi, PATCH_CALL_FN
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     jmp .Laeuc_done
 
 .Laeuc_many_args:
@@ -3472,8 +3468,7 @@ a64_emit_user_call:
     mov edi, r8d
     mov esi, PATCH_CALL_FN
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     # Release call frame on sp (preserves x0/d0 return value)
     mov rax, qword ptr [rsp + 80]
     cmp rax, 4095; ja 7f
@@ -4791,7 +4786,7 @@ a64_try_peel_div1:
     mov rdi, qword ptr [r13 + NODE_OFF_C]; call a64_emit_block
     mov qword ptr [rip + a64_div1_var], -1
     # Patch b -> rest
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r14d; call a64_patch_b26_here
     # Emit remaining (N - 1) unrolled iterations with hoisted d6 constant!
     mov rdi, qword ptr [r13 + NODE_OFF_C]
     mov esi, dword ptr [rsp + 80]; dec esi
@@ -4952,7 +4947,7 @@ a64_try_peel_half_div:
     mov eax, dword ptr [rsp + 72]; mov dword ptr [rip + a64_div1_var], eax
     mov rdi, qword ptr [r13 + NODE_OFF_C]; call a64_emit_block
     mov qword ptr [rip + a64_div1_var], -1
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r14d; call a64_patch_b26_here
     # Emit remaining (N - 1) unrolled iterations with hoisted constant in d6!
     mov rdi, qword ptr [r13 + NODE_OFF_C]
     mov esi, dword ptr [rsp + 80]; dec esi

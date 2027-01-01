@@ -81,8 +81,7 @@ a64_emit_fn_addr:
     mov rdi, qword ptr [rip + g_code_len]
     mov esi, PATCH_CALL_FN
     mov edx, r12d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     mov edi, 0x10000000
     cmp qword ptr [rip + g_node_count], A64_ADR_NODES
     ja 1f
@@ -157,8 +156,7 @@ a64_emit_bl_helper:
     pop rdx
     mov edi, r8d
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     ret
 
 # a64_emit_bl_helper2(edi=helper_id >= 64, esi=HBIT2_*)
@@ -172,8 +170,7 @@ a64_emit_bl_helper2:
     pop rdx
     mov edi, ebx
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -198,8 +195,7 @@ a64_emit_adr_rodata:
     pop rdx
     mov edi, r8d
     mov esi, PATCH_RODATA
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -646,8 +642,7 @@ a64_trap_island:
     mov ebx, eax
     call a64_flush_traps
     mov edi, ebx
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b26
+    call a64_patch_b26_here
     pop rbx
 9:  ret
 
@@ -794,8 +789,7 @@ a64_flush_traps:
     mov edi, r8d
     mov esi, PATCH_TRAP_MOD
     mov edx, r14d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     jmp .Laft_next
 
 .Laft_call_single:
@@ -1182,8 +1176,7 @@ a64_emit_binop:
     mov edi, 0                              # b.eq trap_ovf
     call a64_trap_ne
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
 .Lab_sdiv:
     mov edi, 0x9AC10C02; call a64_emit32    # sdiv x2, x0, x1
     jmp .Lab_div_fin
@@ -1254,8 +1247,7 @@ a64_emit_binop:
     call a64_mov_imm64
     mov edi, 0xCA81FC40; call a64_emit32    # eor x0, x2, x1, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 
 .Lab_subs:
@@ -1274,8 +1266,7 @@ a64_emit_binop:
     call a64_mov_imm64
     mov edi, 0xCAA1FC40; call a64_emit32    # eon x0, x2, x1, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 
 .Lab_muls:
@@ -1303,8 +1294,7 @@ a64_emit_binop:
     call a64_mov_imm64
     mov edi, 0xCA84FC40; call a64_emit32    # eor x0, x2, x4, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 .Lab_muls_narrow:
     mov edi, 0x9B017C00; call a64_emit32    # mul x0, x0, x1

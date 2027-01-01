@@ -7,7 +7,7 @@ import * as bits from "bits";
 function main() {
     println(popcount(255));
     println(leadingZeros(1) == bits.clz(1));
-    println(v4().length);
+    println(v4().len());
     let a = Vec<u8>.new();
     a.push(7);
     println(equal(a, a));

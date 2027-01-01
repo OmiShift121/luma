@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def main():
     luma = str(Path(sys.argv[1]).resolve())
     mode, name = (sys.argv[2:4] + [None, None])[:2]
-    sources = sorted(p for d in ("tests/run", "tests/fs", "tests/net", "examples") for p in (ROOT / d).rglob("*.lm"))
+    sources = sorted(p for d in ("tests/run", "tests/regressions", "tests/fs", "tests/net", "examples") for p in (ROOT / d).rglob("*.lm"))
     listed = subprocess.run([luma, "targets", "list"], capture_output=True, text=True).stdout
     targets = re.findall(r"^\s*([a-z][\w-]*)", listed, re.M)
     jobs = [(s, t, f) for s in sources for t in targets for f in ((), ("--release",))]

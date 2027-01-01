@@ -105,8 +105,7 @@ r32_emit_call_helper:
     mov edi, 0x000F80E7                         # jalr ra, t6, 0
     call r32_emit32
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 
@@ -118,8 +117,7 @@ r32_emit_adr:
     mov edi, 0x17; mov esi, ebx; xor edx, edx; call r32_u     # auipc rd, 0
     mov edi, 0x13; xor esi, esi; mov edx, ebx; mov ecx, ebx; xor r8d, r8d; call r32_i
     pop rdi
-    mov esi, r12d; mov edx, r13d; xor ecx, ecx
-    call patch_add
+    mov esi, r12d; mov edx, r13d; call patch_add_plain
     pop r13; pop r12; pop rbx
     ret
 

@@ -95,8 +95,7 @@ x32_emit_call_helper:
     push rdi
     xor edi, edi; call x32_u32
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 

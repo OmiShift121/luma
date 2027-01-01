@@ -242,8 +242,7 @@ rv_emit_call_helper:
     pop rdi
     mov esi, PATCH_HELPER
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -271,8 +270,7 @@ rv_emit_adr:
     pop rdi
     mov esi, r12d
     mov edx, r13d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop r13
     pop r12
     pop rbx

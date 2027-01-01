@@ -20,7 +20,7 @@ def main():
     if not targets:
         text = subprocess.run([luma, "targets", "list"], capture_output=True, text=True).stdout
         targets = [t for t in re.findall(r"^\s*([a-z][\w-]*)", text, re.M)]
-    sources = sorted(p for d in ("tests/run", "tests/runtime", "examples") for p in (ROOT / d).rglob("*.lm"))
+    sources = sorted(p for d in ("tests/run", "tests/regressions", "tests/runtime", "examples") for p in (ROOT / d).rglob("*.lm"))
     if not targets or not sources:
         sys.exit("no_crash: nothing to compile")
 

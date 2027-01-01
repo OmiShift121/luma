@@ -34,8 +34,7 @@ cg_lx_startup:
     mov edi, ebx
     mov esi, PATCH_HELPER
     mov edx, HELPER_LIBC_EXT
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
 1:  ret
 
@@ -217,8 +216,7 @@ cg_lx_emit:
     push rdx
     lea edx, [rax + r14]
     mov esi, PATCH_BSS
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rdx
     pop rcx
     jmp 17b

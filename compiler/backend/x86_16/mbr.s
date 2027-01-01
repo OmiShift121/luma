@@ -168,8 +168,7 @@ mbr_codegen:
     mov edi, r8d
     mov esi, PATCH_RODATA
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
     # Emit 16-bit: call bios_puts (E8 <rel16>) - patch with helper 0
     mov edi, 0xE8
@@ -180,8 +179,7 @@ mbr_codegen:
     mov edi, r8d
     mov esi, PATCH_HELPER
     xor edx, edx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
 .Lmbr_next_stmt:
     movsxd r12, dword ptr [r13 + NODE_OFF_NEXT]

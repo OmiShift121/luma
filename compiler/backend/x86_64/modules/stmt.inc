@@ -396,8 +396,7 @@ cg_emit_stmt:
     pop rdi
     test eax, eax
     jnz .Lcs_as_done                        # proven in range
-    call cg_set_loc
-    call cg_jno_trap
+    call cg_store_checked
     jmp .Lcs_as_done
 
 .Lcs_as_chk_scale:
@@ -595,8 +594,7 @@ cg_emit_stmt:
     mov rdi, r14
     shl rdi, NODE_SHIFT
     add rdi, qword ptr [rip + g_nodes]
-    call cg_set_loc
-    call cg_jno_trap
+    call cg_store_checked
     jmp .Lcs_as_done
 .Lcs_as_lea:
     # Emit 1-instruction `lea dst_hw, [src_hw + disp8]` (4 bytes, or 5 if src_hw & 7 == 4)
@@ -798,8 +796,7 @@ cg_emit_stmt:
     xor edx, edx
     call emit_rex_op_rm
     mov rdi, r12
-    call cg_set_loc
-    call cg_jno_trap
+    call cg_store_checked
 
 .Lcs_ret_tre_jump:
     # Evaluate self_call args and store into param var_ids 0..k-1
@@ -885,8 +882,7 @@ cg_emit_stmt:
     mov rdi, qword ptr [rip + cg_tre_add_ret]
     test rdi, rdi
     cmovz rdi, r12
-    call cg_set_loc
-    call cg_jno_trap
+    call cg_store_checked
     jmp .Lcs_ret_epil
 .Lcs_ret_zero:
     mov edi, 0xC031; call emit_u16

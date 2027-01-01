@@ -561,7 +561,7 @@ r32_emit_expr:
 5:  mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call r32_emit32
     mov edi, 0x000F80E7; call r32_emit32
-    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     jmp .Lr32e_ret
 .Lr32c_many_args:
     # Slots 0..7 -> a0..a7; slots 8..N-1 -> contiguous stack args at 0(sp), 4(sp), ...
@@ -605,7 +605,7 @@ r32_emit_expr:
 9:  mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x00000F97; call r32_emit32
     mov edi, 0x000F80E7; call r32_emit32
-    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     mov esi, r15d; shl esi, 4; add esi, r14d    # total = N*16 + stack_bytes
     mov edi, R32_T0; call r32_li
     RV32_ADD R32_SP, R32_SP, R32_T0

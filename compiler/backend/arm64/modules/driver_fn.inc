@@ -112,7 +112,7 @@ arm64_codegen:
     mov qword ptr [rip + g_bss_size], 0x61000
     mov rbx, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, bss_page
-    mov edi, ebx; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, ebx; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     mov edi, 0x91418108; call a64_emit32    # add x8, x8, #0x60, lsl #12
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .La64_os_save_mac
@@ -154,8 +154,7 @@ arm64_codegen:
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, r12d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
     mov rax, r12
     shl rax, FN_SHIFT
@@ -190,7 +189,7 @@ arm64_codegen:
     # Store ImageHandle, SystemTable, SystemTable->ConOut ([x1, #0x40]), and saved sp into .data
     mov rbx, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, data_page
-    mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, ebx; mov esi, PATCH_DATA; xor edx, edx; call patch_add_plain
     WORDS
     .long 0xF9000100         # str x0, [x8, #0]   (UEFI_DATA_IMGH)
     .long 0xF9000501         # str x1, [x8, #8]   (UEFI_DATA_SYSTAB)
@@ -202,7 +201,7 @@ arm64_codegen:
 
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x94000000; call a64_emit32    # bl main
-    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, r12d; xor ecx, ecx; call patch_add
+    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, r12d; call patch_add_plain
 
     mov rax, r12; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
@@ -828,8 +827,7 @@ a64_emit_entry_guard:
     call a64_emit32
 4:  call a64_ret    # ret
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     mov rax, qword ptr [rip + a64_cur_fn_idx]
     mov qword ptr [rip + a64_guard_fn], rax
     mov rax, qword ptr [rip + g_code_len]
@@ -893,8 +891,7 @@ a64_emit_guarded_call:
     mov rsi, qword ptr [rip + a64_guard_body]
     call a64_patch_b26
     mov rdi, r12
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     mov eax, 1
     pop r12
     pop rbx
@@ -1018,7 +1015,7 @@ a64_emit_fn:
     WORD_PAIR 0xD14007FF, 0xF90003FF  # sub sp, sp, #4096 ; str xzr, [sp]
     mov edi, 0xD1400529; call a64_word_b  # sub x9, x9, #4096
     call a64_patch_b26_r14
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r15d; call a64_patch_b19_here
     WORD_PAIR 0xCB2963FF, 0xF90003FF  # sub sp, sp, x9 ; str xzr, [sp]
     jmp .Laf_params
 .Laf_sub_big_plain:
@@ -1183,7 +1180,7 @@ a64_emit_fn:
     mov qword ptr [rip + a64_tre_eligible], 0
     mov r14, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, bss_page
-    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     WORDS
     .long 0x91404108         # add x8, x8, #0x10000
     .long 0xA9402909         # ldp x9, x10, [x8]
@@ -1255,7 +1252,7 @@ a64_mark_loop_strings:
     inc edx; jmp 11b
 2:  mov r14, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, bss_page
-    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     WORDS
     .long 0x91404108         # add x8, x8, #0x10000
     .long 0xA9402909         # ldp x9, x10, [x8]

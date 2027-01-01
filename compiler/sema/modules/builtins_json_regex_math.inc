@@ -3,13 +3,13 @@
 .Lsbj_bool_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL; jmp .Lse_ret
 .Lsbj_bool_2str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -19,13 +19,13 @@
 .Lsbj_i64_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lse_i64
 .Lsbj_i64_2str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -35,11 +35,11 @@
 .Lsbj_i64_3str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 3; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -49,17 +49,17 @@
 .Lsbj_str_1str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR; jmp .Lse_ret
 .Lsbj_str_3str:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_STR
     cmp r13d, 3; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -78,7 +78,7 @@
     call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -90,7 +90,7 @@
     call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
@@ -103,7 +103,7 @@
     call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; call sema_want_str
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]

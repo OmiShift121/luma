@@ -212,8 +212,7 @@ cg_known_binding_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     je .Lcc_net_lb_2arg
     # 1-arg: (port) -> rdi = port, rsi = 0 (0.0.0.0)
-    call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+    call cg_expr_a_to_rdi  # mov rdi, rax
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
     jne 1f
     mov edi, 0xCF8148; call emit_u32; mov edi, 0x100; call emit_u24
@@ -252,8 +251,7 @@ cg_known_binding_len:
     js 1f
     mov esi, eax; xor edi, edi; call emit_mov_abi_from_reg
     jmp .Lcc_net_call
-1:  call cg_expr_a
-    call emit_mov_rdi_rax  # mov rdi, rax
+1:  call cg_expr_a_to_rdi  # mov rdi, rax
     jmp .Lcc_net_call
 
 .Lcc_net_connect:
@@ -271,17 +269,13 @@ cg_known_binding_len:
 
 .Lcc_net_udp_sendto:
     # (fd, ip, port, msg) -> rdi, rsi, rdx, rcx
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call cg_expr_r13
-    call emit_push_rax                     # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax                     # push ip
+    call cg_expr_r13_push  # push ip
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    call cg_expr_r13
-    call emit_push_rax                     # push port
+    call cg_expr_r13_push  # push port
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call cg_emit_expr

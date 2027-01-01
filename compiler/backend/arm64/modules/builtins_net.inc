@@ -56,8 +56,7 @@
     jmp .Lac_net_2arg
 
 .Lac_net_udp_sendto:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call a64_expr_r13_push          # fd
+    call a64_sym_r13_push  # fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     call a64_expr_r13_push          # ip

@@ -13,8 +13,7 @@
     jmp .Lae_ret
 
 .Lac_fs_rename:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call a64_expr_r13_push                    # push from
+    call a64_sym_r13_push  # push from
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_binary_args  # mov x1, x0 (to) ; pop x0 (from)
@@ -222,8 +221,7 @@
     mov r14d, ebx
     sub r14d, BUILTIN_REGEX_TEST            # op = 0..7
     mov r15d, dword ptr [r12 + NODE_OFF_EXTRA]
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    call a64_expr_r13_push        # pat
+    call a64_sym_r13_push  # pat
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
     mov rdi, r13; call a64_emit_expr        # text
@@ -237,7 +235,7 @@
     call a64_pop_x1                # x1 = pat
     jmp .Lac_ro_call
 .Lac_ro_2:
-    mov edi, 0xAA0003E2; call a64_emit32    # x2 = text
+    call a64_mov_x2_x0    # x2 = text
     call a64_pop_x1                # x1 = pat
     # Ops using NODE_OFF_D (out_opt / out_vec): 1,2,4,7 (mask = 0x96)
     mov eax, 1
@@ -289,7 +287,7 @@
     or qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE
     mov r14, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, bss_page
-    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     WORDS
     .long 0x91404108         # add x8, x8, #0x10000
     .long 0xA9402909         # ldp x9, x10, [x8]
@@ -319,7 +317,7 @@
     # Invalidate output str-len cache slots 0..3; range-check input slots 4..5 against [cur, cur+rem)
     mov r15, qword ptr [rip + g_code_len]
     mov edi, 0x9000000C; call a64_emit32    # adrp x12, bss_page
-    mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     WORDS
     .long 0x9141818C         # add x12, x12, #0x60, lsl #12
     .long 0x9105018C         # add x12, x12, #0x140
@@ -342,14 +340,14 @@
     WORDS_END
     call a64_emit_b_ph; mov r14, rax        # b done_rewind
     # Slow path: free extra slabs via HELPER_STR_SCOPE and clear ALL 6 str-len cache slots
-    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r13d; call a64_patch_b19_here
     WORD_PAIR 0xA9BE2BE9, 0xA90123EB  # stp x9, x10, [sp, #-32]! ; stp x11, x8, [sp, #16]
     mov edi, HELPER_STR_SCOPE
     mov esi, HBIT2_STR_SCOPE
     call a64_emit_bl_helper2
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
     # HELPER_STR_SCOPE already resets all shared string and path keys.
-    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    mov edi, r14d; call a64_patch_b26_here
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz 1f

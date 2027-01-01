@@ -4194,7 +4194,7 @@ cg_save_main_args:
     mov esi, .Lrt_os_save_mac_end - .Lrt_os_save_mac_start
     call emit_bytes
     lea edi, [r13 + .Losm_bss - .Lrt_os_save_mac_start + 3]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     pop r13
     ret
 

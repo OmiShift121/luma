@@ -84,8 +84,7 @@ a32_mov_abs:
     mov edi, ebx; xor esi, esi; call a32_movw
     mov edi, ebx; xor esi, esi; call a32_movt
     pop rdi
-    mov esi, r12d; mov edx, r13d; xor ecx, ecx
-    call patch_add
+    mov esi, r12d; mov edx, r13d; call patch_add_plain
     pop r13; pop r12; pop rbx
     ret
 
@@ -133,8 +132,7 @@ a32_emit_bl_helper:
     push rdi
     mov edi, 0xEB000000; call a32_emit32
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 

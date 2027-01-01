@@ -21,3 +21,11 @@ sema_temp_for:
     mov dword ptr [r12 + NODE_OFF_TYPE], r15d
     mov edi, r15d
     jmp sema_alloc_temp_var
+
+sema_r14_want_i64:
+    mov rdi, r14
+    jmp sema_want_i64
+
+sema_r14_want_str:
+    mov rdi, r14
+    jmp sema_want_str

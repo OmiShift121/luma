@@ -119,6 +119,11 @@ if python3 "$ROOT/tests/regressions/same_bytes.py" "$LUMA"; then
 else
     fail "Every build gives the same bytes twice"
 fi
+if python3 "$ROOT/tools/pack_texts.py" --check; then
+    ok "Packed texts match compiler/texts"
+else
+    fail "Packed texts match compiler/texts"
+fi
 if python3 "$ROOT/tests/regressions/translator.py" "$LUMA"; then
     ok "ARM64 translation keeps every statement"
 else
@@ -378,7 +383,7 @@ else
 fi
 
 # 11d. Output must be identical with default multi-core and --single-core
-for SRC in "$ROOT"/tests/run/*.lm; do
+for SRC in "$ROOT"/tests/run/*.lm "$ROOT"/tests/regressions/*.lm; do
     NAME="$(basename "$SRC" .lm)"
     EXPECTED="$(cat "${SRC%.lm}.out")"
     MC_RC=0; MC_OUT="$("$LUMA" "$SRC" 2>&1)" || MC_RC=$?

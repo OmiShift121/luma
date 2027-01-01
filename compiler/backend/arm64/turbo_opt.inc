@@ -837,12 +837,12 @@ a64_emit_inline_vec_push:
     push rax
 
     # .slow: mov x2, #elem_size; bl HELPER_VEC_PUSH
-    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r15d; call a64_patch_b19_here
     mov edi, 2; mov esi, r14d; call a64_mov_imm64
     mov edi, HELPER_VEC_PUSH; call a64_helper_direct
 
     # .done:
-    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
+    pop rdi; call a64_patch_b26_here
     mov eax, 1
     pop r15; pop r14; pop r13; pop rbx
     ret
@@ -1020,7 +1020,7 @@ a64_try_emit_additive_rec:
     call a64_patch_b19_r14
     mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
     # .ret:
-    mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, r13d; call a64_patch_b19_here
     call a64_ret    # ret
     call a64_flush_traps
     mov eax, 1

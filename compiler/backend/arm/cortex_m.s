@@ -210,8 +210,7 @@ cm_emit_bl_helper:
     push rax
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 
@@ -438,7 +437,7 @@ cortex_m_codegen:
     # --- Reset_Handler at 0x40 (8 bytes) ---
     mov r12, qword ptr [rip + g_code_len]       # 0x40
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2 # bl main
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     mov edi, 0xBF30; call cm_emit16             # wfi
     mov edi, 0xE7FD; call cm_emit16             # b -4 (halt loop)
 
@@ -1156,7 +1155,7 @@ cm_emit_expr:
     dec r13d; mov edi, r13d; call cm_pop_reg; jmp 4b
 5:  mov r14, qword ptr [rip + g_code_len]
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2 # bl fn
-    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     jmp .Lcme_ret
 
 .Lcmc_print:

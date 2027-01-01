@@ -305,9 +305,9 @@ x32_emit_runtime_helpers:
     lea rcx, [rip + .Lx32_linux_stat_end]
     jmp 2f
 1:  lea rdi, [r13 + .Lx32_stat_attrs - .Lx32_win_stat]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_PE32_GET_FILE_ATTR_EX; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_PE32_GET_FILE_ATTR_EX; call patch_add_plain
     lea rdi, [r13 + .Lx32_stat_error - .Lx32_win_stat]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
     lea rsi, [rip + .Lx32_win_stat]
     lea rcx, [rip + .Lx32_win_stat_end]
 2:  sub rcx, rsi
@@ -325,15 +325,15 @@ x32_emit_runtime_helpers:
     jmp 2f
 1:
     lea rdi, [r13 + .Lx32_write_open - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; call patch_add_plain
     lea rdi, [r13 + .Lx32_read_data - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_data - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_close - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_error - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
     lea rsi, [rip + .Lx32_win_io]
     lea rcx, [rip + .Lx32_win_io_end]
 2:  sub rcx, rsi
@@ -350,9 +350,9 @@ x32_emit_runtime_helpers:
     lea rcx, [rip + .Lx32_sleep_end]
     jmp 2f
 1:  lea rdi, [r13 + .Lx32_win_sleep_iat - .Lx32_win_sleep]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; call patch_add_plain
     lea rdi, [r13 + .Lx32_win_sleep_iat2 - .Lx32_win_sleep]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; call patch_add_plain
     lea rsi, [rip + .Lx32_win_sleep]
     lea rcx, [rip + .Lx32_win_sleep_end]
 2:  sub rcx, rsi
@@ -392,7 +392,7 @@ x32_emit_runtime_helpers:
     lea rax, [r13 + .Lx32m_sh64 - .Lx32m_start]
     mov qword ptr [r12 + X32_HELPER_SH64 * 8], rax
     lea rdi, [r13 + .Lx32m_trap - .Lx32m_start]
-    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; call patch_add_plain
 
     # --- HELPER_OS_EXEC(eax=cmd) -> eax=exit_code ---
 .Lx32h_osexec:
@@ -501,9 +501,9 @@ x32_emit_runtime_helpers:
     lea rax, [r13 + .Lx32t_rewind - .Lx32t_text]
     mov qword ptr [r12 + HELPER_STR_SCOPE * 8], rax
     lea rdi, [r13 + .Lx32t_base - .Lx32t_text]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     lea rdi, [r13 + .Lx32t_trap - .Lx32t_text]
-    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; call patch_add_plain
     lea rdi, [r13 + .Lx32t_unmap - .Lx32t_text]
     mov rsi, qword ptr [rip + g_code_len]
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 2f
@@ -516,13 +516,13 @@ x32_emit_runtime_helpers:
     call x32_patch_rel32
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_exit - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_vf - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; call patch_add_plain
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_va - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; call patch_add_plain
     lea rsi, [rip + .Lx32t_win_map]
     lea rcx, [rip + .Lx32t_win_end]
 1:  sub rcx, rsi

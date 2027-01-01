@@ -253,3 +253,42 @@ a64_bl_to:
     mov edi, ebx
     mov esi, r12d
     jmp a64_patch_b26
+
+a64_word_b_to_r13:
+    call a64_word_b
+    jmp a64_patch_b26_r13
+
+# System call, then a branch for a negative result
+a64_syscall_or:
+    call a64_emit_syscall_checked
+    mov edi, 0xF100001F
+    jmp a64_word_b_lt
+
+a64_args_to_x1_x0:
+    call a64_expr_a_push
+    call a64_expr_b
+    call a64_mov_x1_x0
+    xor edi, edi
+    jmp a64_pop
+
+a64_sym_r13_push:
+    mov r13, qword ptr [r12 + NODE_OFF_A]
+    jmp a64_expr_r13_push
+
+# X0 = AT_FDCWD
+a64_at_cwd:
+    xor edi, edi
+    mov rsi, -100
+    jmp a64_mov_imm64
+
+a64_patch_b19_here:
+    mov rsi, qword ptr [rip + g_code_len]
+    jmp a64_patch_b19
+
+a64_patch_b26_here:
+    mov rsi, qword ptr [rip + g_code_len]
+    jmp a64_patch_b26
+
+a64_mov_x2_x0:
+    mov edi, 0xAA0003E2
+    jmp a64_emit32
