@@ -1,5 +1,18 @@
 # compiler/backend/x86_64/modules/fn_epilogue.inc — Function prologue, regalloc & epilogue
 # Function Prologue / Register Allocation / Epilogue
+
+# IDs are dense within each function. Initialize just the active prefix
+# of each optimization table, even when compiling a much smaller function
+# after one that exceeded the register allocator's tracking capacity.
+.macro CG_CLEAR_VARS table, shift
+    lea rdi, [rip + \table]
+    mov esi, dword ptr [rip + cg_tracked_vars]
+    .if \shift
+        shl esi, \shift
+    .endif
+    call mem_zero
+.endm
+
 cg_emit_epilogue:
     push rbx
     cmp qword ptr [rip + cg_str_active], 0
@@ -116,6 +129,11 @@ cg_emit_fn:
     mov rcx, qword ptr [rip + g_var_meta]
     lea rdx, [rcx + rax * 4]
     mov qword ptr [rip + cg_cur_vmeta], rdx
+    movzx eax, word ptr [r12 + FN_OFF_NVARS]
+    cmp eax, CG_MAX_VARS
+    jbe 1f
+    mov eax, CG_MAX_VARS
+1:  mov qword ptr [rip + cg_tracked_vars], rax
     call cg_facts_reset
     mov edi, dword ptr [r12 + FN_OFF_DEF_TOK]
     call cg_set_loc_tok
@@ -145,21 +163,11 @@ cg_emit_fn:
     movzx r15d, byte ptr [r12 + FN_OFF_TRE_KIND]
 
     # Wrappers can emit local bindings before the ordinary allocation pass.
-    lea rdi, [rip + cg_read_buf]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
-    lea rdi, [rip + cg_wrap_buf]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
-    lea rdi, [rip + cg_case_buf]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
-    lea rdi, [rip + cg_local_len]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
-    lea rdi, [rip + cg_var_init]
-    mov esi, CG_MAX_VARS * 8
-    call mem_zero
+    CG_CLEAR_VARS cg_read_buf, 2
+    CG_CLEAR_VARS cg_wrap_buf, 2
+    CG_CLEAR_VARS cg_case_buf, 2
+    CG_CLEAR_VARS cg_local_len, 2
+    CG_CLEAR_VARS cg_var_init, 3
 
     # If pure binary recursive (tre_kind == 3), emit parallel fork-join wrapper + step_fn,
     # then emit fast sequential additive-TRE body (`tre_kind = 2`) at cg_cur_seq_off
@@ -303,9 +311,7 @@ cg_emit_fn:
     # Analyze which variables in this non-leaf function are live across calls
     push rbx
     push rcx
-    lea rdi, [rip + cg_var_call_live]
-    mov esi, CG_MAX_VARS
-    call mem_zero
+    CG_CLEAR_VARS cg_var_call_live, 0
     # Count incoming ABI param regs (slices take 2, sret takes 1) and mark all param slots call-live
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rax, qword ptr [rax + NODE_OFF_A]
@@ -347,25 +353,21 @@ cg_emit_fn:
     # Mark every referenced variable and accumulate loop-depth weights; dead 0-read vars get 0 regs/stack
     push rbx; push rcx; push rdx
     mov qword ptr [rip + cg_range_depth], 0
-    lea rdi, [rip + cg_range_level]
-    mov esi, CG_MAX_VARS * 2
+    CG_CLEAR_VARS cg_range_level, 0
+    # cg_range_reg is indexed by a byte-sized depth, not a variable ID.
+    lea rdi, [rip + cg_range_reg]
+    mov esi, 256
     call mem_zero
     mov qword ptr [rip + cg_body_calls], 0
-    lea rdi, [rip + cg_str_range]
-    mov esi, CG_MAX_VARS * 8                # cg_str_range and cg_str_stride
-    call mem_zero
-    lea rdi, [rip + cg_var_read]
-    mov esi, CG_MAX_VARS
-    call mem_zero
+    CG_CLEAR_VARS cg_str_range, 2
+    CG_CLEAR_VARS cg_str_stride, 2
+    CG_CLEAR_VARS cg_var_read, 0
+    # Several alias checks scan this entire table.
     lea rdi, [rip + cg_var_addr]
     mov esi, CG_MAX_VARS
     call mem_zero
-    lea rdi, [rip + cg_var_is_param]
-    mov esi, CG_MAX_VARS
-    call mem_zero
-    lea rdi, [rip + cg_var_weight]
-    mov esi, CG_MAX_VARS * 4
-    call mem_zero
+    CG_CLEAR_VARS cg_var_is_param, 0
+    CG_CLEAR_VARS cg_var_weight, 2
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rbx, qword ptr [rax + NODE_OFF_A]
     lea rcx, [rip + cg_var_read]

@@ -141,6 +141,7 @@ cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax`, or -
 cg_rax_copy_hw:      .quad 0        # hw reg that already matches rax at cg_rax_copy_end
 cg_rel_le_a:         .quad 0        # var_id a where a <= b holds, or -1
 cg_rel_le_b:         .quad 0        # var_id b
+cg_tracked_vars:     .quad 0        # min(current function's variable count, CG_MAX_VARS)
 cg_var_call_live:    .space CG_MAX_VARS
 cg_var_read:         .space CG_MAX_VARS
 cg_var_addr:         .space CG_MAX_VARS
