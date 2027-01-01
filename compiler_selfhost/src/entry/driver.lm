@@ -284,12 +284,12 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
     }
 }
 
-function appendFileToSrc(mem: u8[], scratch: u8[], curAndMax: i64, path: str): i64 {
-    const curLen = curAndMax >> 28;
-    const maxSrc = curAndMax & 0xFFFFFFF;
+// Pass the length as one machine word so compact 32-bit hosts can append
+// a second source. The caller checks the tier limit before parsing.
+function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 {
     const nread = fs.readBytes(path, scratch) as i64;
     if (nread < 0) { return -1; }
-    if (curLen + nread + 2 > maxSrc) {
+    if (curLen + nread + 2 > mem.len()) {
         return -2;
     }
     const dst = MEM_SRC() + curLen;
@@ -354,7 +354,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
             mem[nr] = 10;
             nextSrc = nr + 1;
         } else {
-            nextSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, pstr);
+            nextSrc = appendFileToSrc(mem, scratch, totalSrc, pstr);
             if (nextSrc == -1) {
                 print("error[E0305]: cannot find the imported file '");
                 print(pstr);
@@ -362,10 +362,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
             }
             if (nextSrc < 0) { return nextSrc; }
         }
-        if (nextSrc >= maxSrc) {
-            println("error: combined source exceeds self-hosted buffer");
-            return -1;
-        }
+        if (nextSrc >= maxSrc) { return -2; }
         // Each dynamic tier reserves at least 513 bytes between source and rodata.
         // Store up to 128 exclusive module ends there until parsing finishes.
         for (let j = 0; j < 4; j += 1) {
@@ -416,7 +413,8 @@ function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
     let totalSrc: i64 = 0;
     for (let f: i64 = 0; f < fileCnt; f = f + 1) {
         const fpath = os.argStr(fileArgIdx[f]);
-        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, fpath);
+        totalSrc = appendFileToSrc(mem, scratch, totalSrc, fpath);
+        if (totalSrc >= maxSrc) { return -2; }
         if (totalSrc == -1) {
             print("error: could not read file '");
             print(fpath);
@@ -446,7 +444,8 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
     let totalSrc: i64 = loadWithImports(mem, scratch, maxAndLarge, "src/main.lm");
     if (totalSrc < 0) { return totalSrc; }
     if (fs.exists("src/lib.lm")) {
-        totalSrc = appendFileToSrc(mem, scratch, (totalSrc << 28) | maxSrc, "src/lib.lm");
+        totalSrc = appendFileToSrc(mem, scratch, totalSrc, "src/lib.lm");
+        if (totalSrc >= maxSrc) { return -2; }
         if (totalSrc == -1) { println("error: could not read file 'src/lib.lm'"); }
     }
     if (totalSrc < 0) { return totalSrc; }

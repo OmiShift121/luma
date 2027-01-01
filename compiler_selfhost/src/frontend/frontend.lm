@@ -2,20 +2,20 @@
 import { compilerVersion } from "../build_info.lm";
 import { hostDefaultTarget } from "../host_target.lm";
 import {
-    isTarget64, isTargetWin, TGT_LINUX_X64, TGT_MACOS_X64, TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_X64, TGT_MBR,
+    isTarget64, TGT_LINUX_X64, TGT_MACOS_X64, TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_X64, TGT_MBR,
     MEM_SRC, MEM_RO, RO_MAX, SRC_MAX, ST_LARGE,
     ST_SRC_LEN, ST_TOK_CNT, ST_TOK_POS, ST_TOK_KIND, ST_FN_CNT, ST_SYM_CNT, ST_ERR_CNT,
     ST_RO_LEN, ST_TARGET, ST_IR_CNT, ST_LBL_CNT, ST_IN_UNSAFE, ST_CUR_FN, ST_LOOP_DEP,
     ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_NEED_EXTRA, TEXT_MAY_ESCAPE, ST_DECL_ARR_LEN,
     ST_CATCH_LBL, ST_VEC_CNT, ST_VEC_SLOT0,
     TOK_BASE, FN_BASE, SYM_BASE, STRUCT_BASE, FIELD_BASE, IR_BASE, PAT_BASE, LBL_BASE,
-    TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX, IR_MAX,
+    TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX, IR_MAX, LBL_MAX,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
-    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_IDX_LOAD, OP_IDX_STORE,
+    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_IDX_DEST, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
@@ -808,7 +808,7 @@ function fieldType(ir: i64[], sid: i64, fidx: i64): i64 {
 // receive a snapshot. A mut parameter receives the original field address.
 // Calls returning a struct pass caller-owned storage as their final argument.
 function recordTarget(ir: i64[]): bool {
-    return ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_MACOS_X64();
+    return ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_MACOS_X64() || ir[ST_TARGET()] == TGT_LINUX_A64();
 }
 
 // Signatures grow up from PAT_BASE. Layout metadata grows down from
@@ -926,7 +926,7 @@ function parseIntegerResult(ir: i64[], mem: u8[], t: i64): i64 {
     adv(ir);
     emitIR(ir, OP_PUSH_INT(), intLimit(t, false), 0);
     emitIR(ir, OP_PUSH_INT(), intLimit(t, true), 0);
-    emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, 0);
+    emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, -2);
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 16384;
     let unsigned = 0;
     if (unsignedInt(t)) { unsigned = 1; }
@@ -1044,7 +1044,7 @@ function enumLiteral(ir: i64[], mem: u8[], id: i64): i64 {
         else { adv(ir); }
     }
     if (i != count) { reportErr(ir, "E0401", "missing enum argument", "provide each payload value", peekLine(ir)); }
-    emitIR(ir, OP_LEA_SLOT(), base, 0);
+    emitIR(ir, OP_LEA_SLOT(), base, -1 - count);
     return t;
 }
 
@@ -1125,7 +1125,7 @@ function snapshotRecord(ir: i64[], t: i64) {
 function recordCall(ir: i64[], fid: i64, words: i64): i64 {
     const result = ir[FN_BASE(ir) + fid * 6 + 2];
     if (result < 0) {
-        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 3) + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 3) + 2, -3);
         emitIR(ir, OP_CALL(), fid, words + 1);
     } else if (result >= TY_STRUCT_BASE() && recordTarget(ir)) {
         emitIR(ir, OP_LEA_SLOT(), recordStorage(ir, result), 0);
@@ -1596,7 +1596,10 @@ function namedValue(ir: i64[], fid: i64): i64 {
         params = params | (spec << (8 * i));
     }
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 16;
-    emitIR(ir, OP_CLOSURE(), fid, 0);
+    // ARM64 passes arguments in registers. Named functions need an
+    // adapter to discard the closure environment before tail-calling.
+    if (ir[ST_TARGET()] == TGT_LINUX_A64()) { emitIR(ir, OP_CLOSURE(), fid, -1); }
+    else { emitIR(ir, OP_CLOSURE(), fid, 0); }
     return callableType(ir, params, ir[f + 2]);
 }
 
@@ -1833,7 +1836,7 @@ function coerceOptional(ir: i64[], to: i64, from: i64): i64 {
     if (from == TY_OPT_STR()) { emitIR(ir, OP_PUSH_INT(), 0, 0); }
     else { emitIR(ir, OP_PUSH_INT(), 1, 0); }
     emitIR(ir, OP_STORE(), slot + 1, 0);
-    emitIR(ir, OP_LEA_SLOT(), slot + 1, 0);
+    emitIR(ir, OP_LEA_SLOT(), slot + 1, -2);
     return to;
 }
 
@@ -1902,7 +1905,7 @@ function mapType(ir: i64[], mem: u8[]): i64 {
 
 function mapAddress(ir: i64[], sb: i64) {
     if ((ir[sb + 2] & 256) != 0) { emitIR(ir, OP_LOAD(), ir[sb + 4], 0); }
-    else { emitIR(ir, OP_LEA_SLOT(), ir[sb + 4] + 2, 0); }
+    else { emitIR(ir, OP_LEA_SLOT(), ir[sb + 4] + 2, -3); }
 }
 
 function mapOp(ir: i64[], op: i64, key: i64) {
@@ -1914,7 +1917,7 @@ function mapOp(ir: i64[], op: i64, key: i64) {
 
 function dropContainer(ir: i64[], desc: i64) {
     if ((desc >> 24) == 4) {
-        emitIR(ir, OP_LEA_SLOT(), (desc & 0xFFFFFF) + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), (desc & 0xFFFFFF) + 2, -3);
         mapOp(ir, 4, 0);
     } else { emitIR(ir, OP_VEC_FREE(), desc & 0xFFFFFF, desc >> 24); }
 }
@@ -1972,7 +1975,7 @@ function mapMethod(ir: i64[], mem: u8[], sb: i64, ln: i64): i64 {
         if (peekK(ir) != TK_QQ()) { compilerLimit(ir, "map get without a fallback"); return TY_VOID(); }
         adv(ir);
         const out = allocSlots(ir, 2);
-        emitIR(ir, OP_LEA_SLOT(), out + 1, 0);
+        emitIR(ir, OP_LEA_SLOT(), out + 1, -2);
         mapOp(ir, op, key);
         emitIR(ir, OP_POP(), 0, 0);
         const miss = newLabel(ir);
@@ -1995,7 +1998,7 @@ function mapMethod(ir: i64[], mem: u8[], sb: i64, ln: i64): i64 {
 // Negative result types identify an owned vector by its element type.
 // The caller provides three contiguous words for capacity, length and data.
 function resultType(ir: i64[], mem: u8[]): i64 {
-    if (ir[ST_TARGET()] == TGT_LINUX_X64() && peekNextK(ir) == TK_LT() &&
+    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) && peekNextK(ir) == TK_LT() &&
         (srcEqStr(mem, peekPos(ir), peekLen(ir), "Map") || srcEqStr(mem, peekPos(ir), peekLen(ir), "Set"))) {
         return -mapType(ir, mem);
     }
@@ -2189,12 +2192,12 @@ function parseSystem(ir: i64[], mem: u8[], id: i64, line: i64): i64 {
     if (id <= 70 || id == 74 || id == 79) {
         if (id == 70 || id == 79) { result = TY_STR(); }
         result = resultId(ir, result, TY_INT());
-        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, 0);
+        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, -2);
     } else if (id == 71) {
         result = -TY_STR();
         const slot = allocSlots(ir, 3);
         emitIR(ir, OP_VEC_NEW(), slot, 0);
-        emitIR(ir, OP_LEA_SLOT(), slot + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), slot + 2, -3);
         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 8192;
     } else if (id == 72 || id == 73) { result = TY_BOOL(); }
     else if (id == 76) { result = TY_VOID(); }
@@ -2219,6 +2222,11 @@ function socketId(mem: u8[], p: i64, l: i64): i64 {
     if (srcEqStr(mem, p, l, "recvBytes")) { return 10; }
     if (srcEqStr(mem, p, l, "sendBytes")) { return 11; }
     return -1;
+}
+
+function linuxSocket(target: i64, mem: u8[], id: i64, p: i64, l: i64): bool {
+    if (target == TGT_LINUX_X64()) { return true; }
+    return target == TGT_LINUX_A64() && id != 8 && id != 9 && !srcEqStr(mem, p, l, "udpRecv");
 }
 
 function parseSocket(ir: i64[], mem: u8[], id: i64, line: i64): i64 {
@@ -2257,6 +2265,12 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, line: i64): i64 {
     }
     if (peekK(ir) == TK_RPAREN()) { adv(ir); }
     if (id == 7) { emitIR(ir, OP_STR_EQ(), 0, 0); return TY_BOOL(); }
+    if (ir[ST_TARGET()] == TGT_LINUX_A64()) {
+        if (id == 0) { emitIR(ir, OP_NET_LISTEN(), argc, 0); return TY_INT(); }
+        if (id == 2) { emitIR(ir, OP_NET_ACCEPT(), 0, 0); return TY_INT(); }
+        if (id == 3) { emitIR(ir, OP_NET_SEND(), 0, 0); return TY_INT(); }
+        if (id == 5) { emitIR(ir, OP_NET_CLOSE(), 0, 0); return TY_INT(); }
+    }
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 512 | 16;
     emitIR(ir, OP_SOCKET(), id, argc);
     if (id == 4) { return TY_STR(); }
@@ -2280,10 +2294,9 @@ function findFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
                     const id = mathId(mem, ir[t + 1], ir[t + 2]);
                     if (id >= 0) { return -2 - id; }
                 }
-                if (path < end && ir[path] == TK_STR() && ir[ST_TARGET()] == TGT_LINUX_X64() &&
-                    srcEqStr(mem, ir[path + 1], ir[path + 2], "net")) {
+                if (path < end && ir[path] == TK_STR() && srcEqStr(mem, ir[path + 1], ir[path + 2], "net")) {
                     const netId = socketId(mem, ir[t + 1], ir[t + 2]);
-                    if (netId >= 0) { return -100 - netId; }
+                    if (netId >= 0 && linuxSocket(ir[ST_TARGET()], mem, netId, ir[t + 1], ir[t + 2])) { return -100 - netId; }
                 }
                 if (path < end && ir[path] == TK_STR() && ir[ST_TARGET()] == TGT_LINUX_X64()) {
                     const system = srcEqStr(mem, ir[path + 1], ir[path + 2], "os");
@@ -2420,6 +2433,14 @@ function vecField(ir: i64[], sb: i64, field: i64, read: bool) {
     if (read) { emitIR(ir, OP_MEM_READ(), 8, 0); }
 }
 
+// Only word vectors may borrow storage from the ARM64 word cache.
+function emptyVector(ir: i64[], slot: i64, shift: i64) {
+    if (shift < 3 && ir[ST_TARGET()] == TGT_LINUX_A64()) {
+        emitIR(ir, OP_PUSH_INT(), 0, 0);
+        emitIR(ir, OP_VEC_ZEROED(), slot, shift);
+    } else { emitIR(ir, OP_VEC_NEW(), slot, 0); }
+}
+
 function pushBorrowed(ir: i64[], sb: i64, shift: i64) {
     const slot = allocSlots(ir, 3);
     for (let i = 0; i < 3; i += 1) {
@@ -2442,10 +2463,7 @@ function cloneVector(ir: i64[], src: i64): i64 {
     const index = allocSlots(ir, 1);
     const byte = elementWidth(ir, ir[src + 7]);
     const shift = elementShift(byte);
-    if (shift == 0 && ir[ST_TARGET()] == TGT_LINUX_A64()) {
-        emitIR(ir, OP_PUSH_INT(), 0, 0);
-        emitIR(ir, OP_VEC_ZEROED(), slot, 0);
-    } else { emitIR(ir, OP_VEC_NEW(), slot, shift); }
+    emptyVector(ir, slot, shift);
     emitIR(ir, OP_PUSH_INT(), 0, 0);
     emitIR(ir, OP_STORE(), index, 0);
     const top = newLabel(ir);
@@ -2497,13 +2515,7 @@ function newVector(ir: i64[], mem: u8[], spec: i64, baseSlot: i64): i64 {
     adv(ir);
     if (isZeroed) {
         emitIR(ir, OP_VEC_ZEROED(), baseSlot, elemShift);
-    } else if (elemShift == 0 && ir[ST_TARGET()] == TGT_LINUX_A64()) {
-        // Even empty byte vectors must use the ARM64 byte buffer cache.
-        emitIR(ir, OP_PUSH_INT(), 0, 0);
-        emitIR(ir, OP_VEC_ZEROED(), baseSlot, 0);
-    } else {
-        emitIR(ir, OP_VEC_NEW(), baseSlot, 0);
-    }
+    } else { emptyVector(ir, baseSlot, elemShift); }
     return elemTy;
 }
 
@@ -2616,8 +2628,8 @@ function parseByteCall(ir: i64[], mem: u8[], op: i64, mode: i64) {
     if (ir[ST_ERR_CNT()] != errors) { return; }
     if (file) {
         const tgt = ir[ST_TARGET()];
-        if (tgt == TGT_MBR() || (isTargetWin(tgt) && tgt != TGT_WIN_X64())) {
-            reportErr(ir, "E0501", "file I/O is unavailable on this target", "use the full compiler or target Linux, macOS or Windows x64", line);
+        if (tgt == TGT_MBR()) {
+            reportErr(ir, "E0501", "file I/O is unavailable on this target", "target Linux, macOS or Windows", line);
             return;
         }
         emitIR(ir, op, mode, 0);
@@ -2691,14 +2703,14 @@ function parseLibrary(ir: i64[], mem: u8[], regex: bool, line: i64): i64 {
         if (id == 3 || id == 18) { result = TY_OPTION() + TY_INT(); }
         if (id == 4) { result = TY_OPTION() + TY_F64(); }
         if (id == 5) { result = TY_OPTION() + TY_BOOL(); }
-        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, 0);
+        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, -2);
         if (regex) { count += 1; }
         else { count = count | 4; }
     } else if (id == 20 || id == 23) {
         result = -TY_STR();
         const slot = allocSlots(ir, 3);
         emitIR(ir, OP_VEC_NEW(), slot, 0);
-        emitIR(ir, OP_LEA_SLOT(), slot + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), slot + 2, -3);
         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 8192;
         count += 1;
     }
@@ -2783,8 +2795,8 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
         if (argc || srcEqStr(mem, fnPos, fnLen, "argStr")) {
             if (!argc) { parseExpr(ir, mem); }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            if (isTargetWin(ir[ST_TARGET()]) || ir[ST_TARGET()] == TGT_MBR()) {
-                reportErr(ir, "E0501", "command-line arguments are unavailable on this target", "use the full compiler or target Linux or macOS", ln);
+            if (ir[ST_TARGET()] == TGT_MBR()) {
+                reportErr(ir, "E0501", "command-line arguments are unavailable on this target", "target Linux, macOS or Windows", ln);
             }
             if (argc) {
                 emitIR(ir, OP_OS_ARGC(), 0, 0);
@@ -2838,9 +2850,8 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
         }
         if (srcEqStr(mem, fnPos, fnLen, "readLine")) {
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            const tgt = ir[ST_TARGET()];
-            if (tgt != TGT_LINUX_X64() && tgt != TGT_MACOS_X64()) {
-                emitPosixA64Call(ir, OP_FS_READ_LINE(), "fs.readLine is unavailable on this target", ln);
+            if (ir[ST_TARGET()] == TGT_MBR()) {
+                reportErr(ir, "E0501", "fs.readLine is unavailable on this target", "select a native target", ln);
             } else { emitIR(ir, OP_FS_READ_LINE(), 0, 0); }
             return TY_STR();
         }
@@ -2855,7 +2866,7 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
 
     if (srcEqStr(mem, mp, ml, "net")) {
         const id = socketId(mem, fnPos, fnLen);
-        if (id >= 0 && ir[ST_TARGET()] == TGT_LINUX_X64()) { return parseSocket(ir, mem, id, ln); }
+        if (id >= 0 && linuxSocket(ir[ST_TARGET()], mem, id, fnPos, fnLen)) { return parseSocket(ir, mem, id, ln); }
         if (id == 8 || id == 9 || srcEqStr(mem, fnPos, fnLen, "udpRecv")) {
             reportErr(ir, "E0501", "unsupported UDP operation on this target", "use the full compiler or target linux-x86_64", ln);
             return TY_VOID();
@@ -3181,9 +3192,8 @@ function parseMemory(ir: i64[], mem: u8[], width: i64, line: i64): i64 {
 }
 
 function textOp(ir: i64[], id: i64) {
-    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64()) {
-        compilerLimit(ir, "text formatting on this target");
-    }
+    if (!recordTarget(ir)) { compilerLimit(ir, "text formatting on this target"); }
+    if (id == 3 && ir[ST_TARGET()] == TGT_LINUX_A64()) { ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 64; }
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 256 | 16;
     emitIR(ir, OP_TEXT(), id, 0);
 }
@@ -3247,7 +3257,7 @@ function joinText(ir: i64[], mem: u8[], sb: i64): i64 {
     const done = newLabel(ir);
     if (sb == 0) { emitIR(ir, OP_STORE(), count, 0); }
     emitIR(ir, OP_STORE(), text, 0);
-    emitIR(ir, OP_VEC_NEW(), buf, 0);
+    emptyVector(ir, buf, 0);
     emitIR(ir, OP_PUSH_INT(), 0, 0);
     emitIR(ir, OP_STORE(), index, 0);
     emitIR(ir, OP_LABEL(), top, 0);
@@ -3302,7 +3312,7 @@ function splitText(ir: i64[]): i64 {
     emitIR(ir, OP_VEC_PUSH(), slot, 3);
     emitIR(ir, OP_JMP(), next, 0);
     emitIR(ir, OP_LABEL(), done, 0);
-    emitIR(ir, OP_LEA_SLOT(), slot + 2, 0);
+    emitIR(ir, OP_LEA_SLOT(), slot + 2, -3);
     return -TY_STR();
 }
 
@@ -3335,7 +3345,7 @@ function indexResult(ir: i64[], contains: bool): i64 {
     emitIR(ir, OP_NEQ(), 0, 0);
     if (contains) { return TY_BOOL(); }
     emitIR(ir, OP_STORE(), slot + 1, 0);
-    emitIR(ir, OP_LEA_SLOT(), slot + 1, 0);
+    emitIR(ir, OP_LEA_SLOT(), slot + 1, -2);
     return TY_OPTION() + TY_INT();
 }
 
@@ -3440,8 +3450,7 @@ function mathId(mem: u8[], pos: i64, len: i64): i64 {
 }
 
 function parseNumeric(ir: i64[], mem: u8[], id: i64, line: i64): i64 {
-    const armRandom = ir[ST_TARGET()] == TGT_LINUX_A64() && id >= 26 && id <= 28;
-    if (ir[ST_TARGET()] != TGT_LINUX_X64() && !armRandom) { compilerLimit(ir, "numeric runtime on this target"); }
+    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) { compilerLimit(ir, "numeric runtime on this target"); }
     let expected = 1;
     if (id == 4 || id == 12 || id == 14 || id == 19 || id == 20) { expected = 2; }
     if (id == 23 || id == 24 || id >= 27) { expected = 0; }
@@ -3633,7 +3642,7 @@ function functionalCall(ir: i64[], mem: u8[], elem: i64, op: i64): i64 {
     emitIR(ir, OP_STORE(), cb, 0);
     if (op == 1 || op == 2) {
         if (op == 1) { result = elem; } else { result = ret; }
-        emitIR(ir, OP_VEC_NEW(), out, 0);
+        emptyVector(ir, out, elementShift(elementWidth(ir, result)));
     } else if (op != 3) {
         if (op == 5) { emitIR(ir, OP_PUSH_INT(), 1, 0); }
         else { emitIR(ir, OP_PUSH_INT(), 0, 0); }
@@ -3697,9 +3706,9 @@ function functionalCall(ir: i64[], mem: u8[], elem: i64, op: i64): i64 {
     emitIR(ir, OP_JMP(), top, 0);
     emitIR(ir, OP_LABEL(), done, 0);
     if (op == 7) { return TY_VOID(); }
-    if (op == 1 || op == 2) { emitIR(ir, OP_LEA_SLOT(), out + 2, 0); return -result; }
+    if (op == 1 || op == 2) { emitIR(ir, OP_LEA_SLOT(), out + 2, -3); return -result; }
     if (op == 6 || op == 8) {
-        emitIR(ir, OP_LEA_SLOT(), out + 1, 0);
+        emitIR(ir, OP_LEA_SLOT(), out + 1, -2);
         if (op == 6) { return optionalType(ir, elem); }
         return optionalType(ir, ret);
     }
@@ -3716,7 +3725,7 @@ function chainedValue(ir: i64[], mem: u8[], ty: i64): i64 {
         adv(ir);
         if (t < 0 && t > -256 && id != 0) {
             const vec = allocSlots(ir, 3);
-            emitIR(ir, OP_LEA_SLOT(), vec + 2, 0);
+            emitIR(ir, OP_LEA_SLOT(), vec + 2, -3);
             emitIR(ir, OP_RECORD_COPY(), 24, 1);
             emitIR(ir, OP_POP(), 0, 0);
             emitIR(ir, OP_LOAD(), vec, 0);
@@ -3870,7 +3879,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
         pushSlicePair(ir, sb);
         emitIR(ir, OP_STORE(), data, 0);
         emitIR(ir, OP_STORE(), len, 0);
-        emitIR(ir, OP_LEA_SLOT(), len, 0);
+        emitIR(ir, OP_LEA_SLOT(), len, -2);
         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 32768;
         emitIR(ir, OP_LIBRARY(), 56, op);
         return TY_VOID();
@@ -3893,7 +3902,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
     emitIR(ir, OP_STORE(), len, 0);
     emitIR(ir, OP_STORE(), data, 0);
     if (id == 8) {
-        emitIR(ir, OP_VEC_NEW(), out, 0);
+        emptyVector(ir, out, shift);
         emitIR(ir, OP_LOAD(), data, 0);
         emitIR(ir, OP_LOAD(), len, 0);
         appendRange(ir, out, width);
@@ -3901,7 +3910,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
         appendRange(ir, out, width);
         if (peekK(ir) != TK_RPAREN()) { compilerLimit(ir, "concat arguments"); }
         else { adv(ir); }
-        emitIR(ir, OP_LEA_SLOT(), out + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), out + 2, -3);
         return -elem;
     }
     if (id == 7) {
@@ -3915,7 +3924,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
     adv(ir);
     const indexResult = id == 3 || id == 5 || id == 6;
     const reverse = id == 6 || id == 9;
-    if (id >= 7) { emitIR(ir, OP_VEC_NEW(), out, 0); }
+    if (id >= 7) { emptyVector(ir, out, shift); }
     else {
         let initial = 0;
         if (indexResult) { initial = -1; }
@@ -3950,7 +3959,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
     indexedOp(ir, OP_IDX_LOAD(), width);
     if (id == 10) {
         const tmp = allocSlots(ir, 3);
-        emitIR(ir, OP_LEA_SLOT(), tmp + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), tmp + 2, -3);
         emitIR(ir, OP_CALL(), callback, 2);
         emitIR(ir, OP_POP(), 0, 0);
         emitIR(ir, OP_LOAD(), tmp, 0);
@@ -3984,7 +3993,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
     }
     emitIR(ir, OP_JMP(), top, 0);
     emitIR(ir, OP_LABEL(), end, 0);
-    if (id >= 7) { emitIR(ir, OP_LEA_SLOT(), out + 2, 0); return -elem; }
+    if (id >= 7) { emitIR(ir, OP_LEA_SLOT(), out + 2, -3); return -elem; }
     emitIR(ir, OP_LOAD(), out, 0);
     if (indexResult) { return TY_INT(); }
     return TY_BOOL();
@@ -4023,7 +4032,7 @@ function popVector(ir: i64[], mem: u8[], sb: i64, line: i64): i64 {
     emitIR(ir, OP_PUSH_INT(), 0, 0);
     emitIR(ir, OP_LABEL(), done, 0);
     emitIR(ir, OP_STORE(), result + 1, 0);
-    emitIR(ir, OP_LEA_SLOT(), result + 1, 0);
+    emitIR(ir, OP_LEA_SLOT(), result + 1, -2);
     return optionalType(ir, elem);
 }
 
@@ -4281,7 +4290,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
             else { reportErr(ir, "E0002", "expected a call", "add parentheses", ln); }
             return parseNumeric(ir, mem, id, ln);
         }
-        if (peekK(ir) == TK_DOT() && ir[ST_TARGET()] == TGT_LINUX_X64() &&
+        if (peekK(ir) == TK_DOT() && (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) &&
             (srcEqStr(mem, p, l, "json") || srcEqStr(mem, p, l, "regex"))) {
             adv(ir);
             return parseLibrary(ir, mem, l == 5, ln);
@@ -4353,7 +4362,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                     } else if (aty == TY_STR() || aty == TY_OPT_STR()) { emitIR(ir, OP_PRINT_STR(), 0, 0); }
                     else if (aty == TY_BOOL()) { emitIR(ir, OP_PRINT_BOOL(), 0, 0); }
                     else if (aty == TY_F64()) {
-                        if (ir[ST_TARGET()] != TGT_LINUX_X64()) { compilerLimit(ir, "printing floats on this target"); }
+                        if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) { compilerLimit(ir, "printing floats on this target"); }
                         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 64;
                         emitIR(ir, OP_NUMERIC(), 25, 1);
                     }
@@ -4447,7 +4456,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         // Indexing: xs[idx], vec[idx], or str[idx]
         if (peekK(ir) == TK_LBRACK()) {
             adv(ir);
-            if ((flags & 32) != 0 && ir[sb + 7] != TY_U8() && ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && (flags & 256) == 0) {
+            if ((flags & 32) != 0 && ir[sb + 7] != TY_U8() && !recordTarget(ir) && (flags & 256) == 0) {
                 parseExpr(ir, mem);
                 if (peekK(ir) == TK_RBRACK()) { adv(ir); }
                 emitIR(ir, OP_VEC_LOAD(), ir[sb + 4], 0);
@@ -5481,11 +5490,11 @@ function vectorResult(ir: i64[], mem: u8[], expected: i64, line: i64) {
     let slot = ir[sb + 4];
     const borrowed = (ir[sb + 2] & 384) != 0;
     if (borrowed) { slot = cloneVector(ir, sb); }
-    emitIR(ir, OP_LEA_SLOT(), slot + 2, 0);
+    emitIR(ir, OP_LEA_SLOT(), slot + 2, -3);
     emitIR(ir, OP_LOAD(), ir[LBL_BASE(ir) - 1], 0);
     emitIR(ir, OP_RECORD_COPY(), 24, 1);
     // Move the descriptor out of the local before normal return cleanup.
-    if (!borrowed) { emitIR(ir, OP_VEC_NEW(), slot, 0); }
+    if (!borrowed) { emptyVector(ir, slot, elementShift(elementWidth(ir, ir[sb + 7]))); }
 }
 
 function parseVarDecl(ir: i64[], mem: u8[], isMutIn: i64, isUnsafe: i64) {
@@ -5526,7 +5535,7 @@ function parseVarDecl(ir: i64[], mem: u8[], isMutIn: i64, isUnsafe: i64) {
         return;
     }
 
-    if (ir[ST_TARGET()] == TGT_LINUX_X64() && peekK(ir) == TK_IDENT() &&
+    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) && peekK(ir) == TK_IDENT() &&
         (srcEqStr(mem, peekPos(ir), peekLen(ir), "Map") || srcEqStr(mem, peekPos(ir), peekLen(ir), "Set"))) {
         const set = srcEqStr(mem, peekPos(ir), peekLen(ir), "Set");
         let kind = -spec;
@@ -5684,7 +5693,7 @@ function parseVarDecl(ir: i64[], mem: u8[], isMutIn: i64, isUnsafe: i64) {
         ownVector(ir, dest, -valTy, slot);
         if (valTy <= -256) { emitIR(ir, OP_VEC_NEW(), slot, 4); }
         else { emitIR(ir, OP_VEC_NEW(), slot, 0); }
-        emitIR(ir, OP_LEA_SLOT(), slot + 2, 0);
+        emitIR(ir, OP_LEA_SLOT(), slot + 2, -3);
         emitIR(ir, OP_RECORD_COPY(), 24, 1);
         emitIR(ir, OP_POP(), 0, 0);
         return;
@@ -5804,6 +5813,60 @@ function parseUpdate(ir: i64[], mem: u8[], elem: i64, op: i64) {
     else if (op == TK_XOREQ()) { emitIR(ir, OP_XOR(), 0, 0); }
     else if (add) { emitIR(ir, OP_ADD(), 0, bits); }
     else { emitIR(ir, OP_SUB(), 0, bits); }
+}
+
+// ARM64 has one saved arena cursor. Mark each iteration after its condition
+// and rewind at the step label, including when the body uses continue.
+// Reject calls (which can set another mark) and all forms of pointer
+// publication. Stores to older slots must target a known scalar variable.
+function armTextBody(ir: i64[], start: i64, first: i64, cond: i64) {
+    if (ir[ST_TARGET()] != TGT_LINUX_A64() || ir[ST_LOOP_DEP()] != 1) { return; }
+    const end = ir[ST_IR_CNT()];
+    if (end + 3 >= IR_MAX(ir) || ir[ST_LBL_CNT()] >= LBL_MAX(ir)) { return; }
+    let alloc = false;
+    let redirect = false;
+    for (let i = start; i < end; i += 1) {
+        const p = IR_BASE(ir) + i * 3;
+        const op = ir[p];
+        const a = ir[p + 1];
+        if (op == OP_JMP() && a == cond) { redirect = true; }
+        if (op == OP_STORE() && a < first) {
+            let scalar = false;
+            for (let j = 0; j < ir[ST_SYM_CNT()]; j += 1) {
+                const sb = SYM_BASE(ir) + j * 8;
+                if (ir[sb + 4] == a && ir[sb + 2] <= 1) {
+                    const ty = ir[sb + 3];
+                    scalar = isIntTy(ty) || ty == TY_BOOL() || ty == TY_F64();
+                }
+            }
+            if (!scalar) { return; }
+        }
+        if (op >= OP_PUSH_INT() && op <= OP_JZ()) { continue; }
+        if (op >= OP_POP() && op <= OP_CAST()) { continue; }
+        if (op >= OP_STR_LEN() && op <= OP_STR_EQ()) { continue; }
+        if (op == OP_SB_APP_BYTE() || op == OP_TRAP() || op == OP_PANIC()) { continue; }
+        if (op == OP_SB_TO_STR() || op == OP_ASCII_CASE() || (op == OP_TEXT() && a != 11)) {
+            alloc = true;
+            continue;
+        }
+        return;
+    }
+    if (!alloc) { return; }
+    ir[ST_IR_CNT()] = end + 1;
+    const base = IR_BASE(ir) + start * 3;
+    for (let j = IR_BASE(ir) + end * 3 - 1; j >= base; j -= 1) { ir[j + 3] = ir[j]; }
+    ir[base] = OP_ALLOC_MARK();
+    ir[base + 1] = 0;
+    ir[base + 2] = 0;
+    if (redirect) {
+        // A while loop normally continues straight to the condition.
+        const rewind = newLabel(ir);
+        for (let p = base + 3; p < IR_BASE(ir) + (end + 1) * 3; p += 3) {
+            if (ir[p] == OP_JMP() && ir[p + 1] == cond) { ir[p + 1] = rewind; }
+        }
+        emitIR(ir, OP_LABEL(), rewind, 0);
+    }
+    emitIR(ir, OP_ALLOC_REWIND(), 0, 0);
 }
 
 // A while body may discard all its temporary allocations on re-entry
@@ -5995,7 +6058,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
             emitIR(ir, OP_JMP(), lCond, 0);
             emitIR(ir, OP_LABEL(), lBody, 0);
             const first = ir[ST_SLOT_NEXT()];
+            const body = ir[ST_IR_CNT()];
             parseBlock(ir, mem);
+            armTextBody(ir, body, first, lCond);
             emitIR(ir, OP_LABEL(), lCond, 0);
             for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
                 emitIR(ir, condBuf[ci * 3 + 0], condBuf[ci * 3 + 1], condBuf[ci * 3 + 2]);
@@ -6124,8 +6189,11 @@ function parseStmt(ir: i64[], mem: u8[]) {
 
                 emitIR(ir, OP_JMP(), lCond, 0);
                 emitIR(ir, OP_LABEL(), lBody, 0);
+                const first = ir[ST_SLOT_NEXT()];
+                const body = ir[ST_IR_CNT()];
                 parseBlock(ir, mem);
                 emitIR(ir, OP_LABEL(), lStep, 0);
+                armTextBody(ir, body, first, -1);
                 emitIR(ir, OP_LOAD(), slot, 0);
                 emitIR(ir, OP_PUSH_INT(), 1, 0);
                 emitIR(ir, OP_ADD(), 0, 0);
@@ -6209,8 +6277,8 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 const bodyIrStart = ir[ST_IR_CNT()];
                 parseBlock(ir, mem);
                 const bodyIrEnd = ir[ST_IR_CNT()];
-                // Only the ARM64 runtime implements these arena opcodes.
-                if (ir[ST_LOOP_DEP()] == 1 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64())) {
+                // Linux checks the complete body below, including stores to containers.
+                if (ir[ST_LOOP_DEP()] == 1 && ir[ST_TARGET()] == TGT_MACOS_A64()) {
                     let hasAlloc = false;
                     let canRewind = true;
                     for (let bi = bodyIrStart; bi < bodyIrEnd; bi = bi + 1) {
@@ -6254,6 +6322,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
                     }
                 }
                 emitIR(ir, OP_LABEL(), lStep, 0);
+                armTextBody(ir, bodyIrStart, markSlot, -1);
                 for (let si: i64 = 0; si < stepCnt; si = si + 1) {
                     emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
                 }
@@ -6469,7 +6538,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
                     }
                     adv(ir); // ident
                     adv(ir); // '['
-                    if ((ir[sb + 2] & 32) != 0 && ir[sb + 7] != TY_U8() && ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && (ir[sb + 2] & 256) == 0) {
+                    if ((ir[sb + 2] & 32) != 0 && ir[sb + 7] != TY_U8() && !recordTarget(ir) && (ir[sb + 2] & 256) == 0) {
                         if (afterK == TK_ASSIGN()) {
                             parseExpr(ir, mem);
                             if (peekK(ir) == TK_RBRACK()) { adv(ir); }
@@ -6497,12 +6566,26 @@ function parseStmt(ir: i64[], mem: u8[]) {
                         parseExpr(ir, mem);
                         if (peekK(ir) == TK_RBRACK()) { adv(ir); }
                         adv(ir); // '='
+                        // A complex RHS can trap or perform I/O. Check and
+                        // save its destination first. Plain local and literal
+                        // stores still use the compact indexed instruction.
+                        const target = ir[ST_TARGET()];
+                        const early = (target == TGT_LINUX_X64() || target == TGT_MACOS_X64() ||
+                            target == TGT_WIN_X64()) && peekNextK(ir) != TK_SEMI();
+                        if (early) { indexedOp(ir, OP_IDX_DEST(), stride); }
                         const actual = parseExpr(ir, mem);
                         if (ir[sb + 7] >= TY_STRUCT_BASE()) {
                             if (actual != ir[sb + 7]) { compilerLimit(ir, "indexed record assignment"); }
                             boxRecord(ir, actual);
                         }
-                        indexedOp(ir, OP_IDX_STORE(), stride);
+                        if (early) {
+                            let width = stride;
+                            if (width == 0) { width = 8; }
+                            if (width < 0) { width = -width; }
+                            // Distinguish a checked indexed store from a raw
+                            // pointer write for the x86-64 register allocator.
+                            emitIR(ir, OP_MEM_WRITE(), width, 1);
+                        } else { indexedOp(ir, OP_IDX_STORE(), stride); }
                     } else {
                         const idxTmp = allocSlots(ir, 1);
                         parseExpr(ir, mem);

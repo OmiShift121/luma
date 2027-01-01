@@ -117,6 +117,10 @@ function main() {
         partial.push(t);
     }
     assert(partial.len() == 60 && partial[59] == 119);
+    let large = Vec<i64>.new();
+    for (const i of 0..262145) { large.push(i - 1); }
+    large.push(77);
+    assert(large.len() == 262146 && large[0] == -1 && large[262144] == 262143 && large[262145] == 77);
 }
 """)
     for release in (False, True):
@@ -184,10 +188,91 @@ function main() {
                 assert run(compiler, work, src, release)[0] == 101, (expr, i, release)
 
 
+def check_masked_loops(compiler, work):
+    # Cover the grouped path, its full-width fallback, short ranges, masks
+    # with gaps, and a state-dependent term which cannot be grouped.
+    src = work / "masked.lm"
+    functions, calls, expected = [], [], []
+    for j, (term, factor, mask, count) in enumerate((
+        ("i", 7, 255, 32), ("i & x", 11, 1023, 40),
+        ("x | i", 2147483647, 2147483647, 72), ("i ^ x", 13, 63, 80),
+        ("x ^ i", 5, 7, 24), ("i ^ x", 17, 127, 35),
+        ("i", 9, 0b101111, 64), ("i ^ h", 19, 511, 48),
+    )):
+        functions.append(f"""
+function fold{j}(h0: i64, x: i64): i64 {{
+    let h = h0;
+    for (const i of 0..{count}) {{ h = (h * {factor} + ({term})) & {mask}; }}
+    return h;
+}}""")
+        for x in (-123456789123, -1, 0, 177, 2147483647, 2147483648, 4294967301):
+            calls.append(f"println(fold{j}(-11, {x}));")
+            h = -11
+            for i in range(count):
+                value = {"i": i, "i & x": i & x, "x | i": x | i,
+                         "i ^ x": i ^ x, "x ^ i": x ^ i, "i ^ h": i ^ h}[term]
+                h = (h * factor + value) & mask
+            expected.append(h)
+    src.write_text("\n".join(functions) + "\nfunction main() {\n" + "\n".join(calls) + "\n}")
+    for release in (False, True):
+        status, output, _ = run(compiler, work, src, release)
+        assert status == 0 and list(map(int, output.splitlines())) == expected, release
+
+    # The last add first overflows at i=8, after a whole valid block.
+    for args in ("i64.MAX, 0", "1, i64.MAX", "0, 9223372036854775799"):
+        src.write_text("""
+function fold(seed: i64, x: i64): i64 {
+    let h = seed;
+    for (const i of 0..40) { h = (h * 2 + (i | x)) & 3; }
+    return h;
+}
+""" + f"function main() {{ println(fold({args})); }}")
+        for release in (False, True):
+            assert run(compiler, work, src, release)[0] == 101, (args, release)
+
+
+def check_loop_registers(compiler, work):
+    src = work / "loop-registers.lm"
+    src.write_text("""
+function mark(i: i64): bool { println(i); return i > 0; }
+function main() {
+    let a = [0; 80];
+    let total = 10;
+    for (const i of 0..80) { a[i] = i; }
+    for (const i of 0..80) {
+        if (i < 3 || i >= 79) { continue; }
+        if (a[i] > 5 && a[i] < 10 && i != 7) { total += a[i]; }
+    }
+    for (const i of 0..0) { total += a[i]; }
+    println(total);
+    for (const i of 0..80) {
+        if (i == 3) { break; }
+        total += a[i];
+    }
+    println(total);
+    if (mark(0) && mark(1) && mark(2)) { panic("bad and"); }
+    if ((mark(3) || mark(4)) && mark(5)) { println(6); }
+    if (mark(0) || mark(0) || mark(7)) { println(8); }
+}
+""")
+    for release in (False, True):
+        assert run(compiler, work, src, release)[:2] == (
+            0, b"33\n36\n0\n3\n5\n6\n0\n0\n7\n8\n"), release
+    for value, body in (("1", "total += a[i];"), ("1", "total += a[2 - i];"),
+                        ("1", "a[i] = total;"), ("i64.MAX", "a[i] += 1;"),
+                        ("i64.MAX", "total += a[i] * 2;")):
+        src.write_text(f"function main() {{ let a = [{value}; 3]; let total = 0; "
+                       + f"for (const i of 0..4) {{ {body} }} println(total); }}")
+        for release in (False, True):
+            assert run(compiler, work, src, release)[0] == 101, (body, release)
+
+
 def check_optimizations(compiler, work):
     """Use an independent integer oracle, including both signed endpoints."""
-    divisors = (3, 5, 7, 10, 31, 33, 125, 257, 65535, 65537, 1000000007, 2147483647, 2147483648)
+    divisors = (3, 5, 7, 10, 31, 33, 125, 257, 65535, 65537,
+                536870911, 536870913, 1000000007, 1073741825, 2147483647, 2147483648)
     inputs = [-(1 << 63), -(1 << 63) + 1, -1, 0, 1, (1 << 63) - 1]
+    inputs.extend(((1 << 30) - 1, 1 << 30, (1 << 30) + 1))
     for d in divisors:
         inputs.extend((d - 1, d, d + 1, -d - 1, -d, -d + 1))
     expected = []
@@ -594,6 +679,8 @@ def test(compiler, work, fixtures):
     check_register_expressions(compiler, work)
     check_fill(compiler, work)
     check_fixed_arrays(compiler, work)
+    check_masked_loops(compiler, work)
+    check_loop_registers(compiler, work)
     check_optimizations(compiler, work)
     check_values(compiler, work)
     check_extensions(compiler, work)
