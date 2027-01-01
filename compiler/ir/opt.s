@@ -931,7 +931,7 @@ opt_analyze_fn:
 
     cmp eax, NODE_CALL;      je .Loaf_call
     cmp eax, NODE_RETURN;    je .Loaf_return
-    cmp eax, NODE_BLOCK;     je .Loaf_list_a
+    cmp eax, NODE_BLOCK;     je .Loaf_block
     cmp eax, NODE_LET;       je .Loaf_binding
     cmp eax, NODE_ASSIGN;    je .Loaf_binding
     cmp eax, NODE_EXPR_STMT; je .Loaf_a
@@ -973,6 +973,13 @@ opt_analyze_fn:
     jne .Loaf_a
     inc qword ptr [rip + opt_call_cnt]
     jmp .Loaf_a
+
+.Loaf_block:
+    # The recursive call must complete before this scope's cleanup runs.
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz .Loaf_list_a
+    mov qword ptr [rip + opt_tre_bad], 1
+    jmp .Loaf_list_a
 
 .Loaf_binding:
     # Assignment through a mutable parameter can call free/clone without
@@ -1046,6 +1053,8 @@ opt_analyze_fn:
     add rax, qword ptr [rip + g_nodes]
     mov ecx, dword ptr [rax + NODE_OFF_KIND]
 
+    cmp qword ptr [rip + opt_tre_bad], 0
+    jne .Loaf_ret
     # Case 1: Direct tail call `return self(...)`
     cmp ecx, NODE_CALL
     jne .Loaf_ret_chk_add
@@ -1424,7 +1433,7 @@ opt_check_fn_pure:
     jmp .Lcfp_ret
 
 .Lcfp_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jz .Lcfp_list_a
     mov qword ptr [rip + opt_fn_pure_ok], 0
     jmp .Lcfp_ret
@@ -1802,7 +1811,7 @@ opt_check_par_body:
     jmp .Lcpb_ret
 
 .Lcpb_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcpb_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 .Lcpb_bloop:
@@ -2267,7 +2276,7 @@ opt_check_sdc_node:
     cmp eax, NODE_FOR;          je .Lcsn_abcd
     jmp .Lcsn_ret
 .Lcsn_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcsn_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 1:  cmp rbx, -1; je .Lcsn_ret
@@ -2403,7 +2412,7 @@ opt_check_acc_node:
     je .Lcan_bad
     jmp .Lcan_ret
 .Lcan_block:
-    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE | FLAG_DEFER_SCOPE
     jnz .Lcan_bad
     mov rbx, qword ptr [r12 + NODE_OFF_A]
 1:  cmp rbx, -1; je .Lcan_ret

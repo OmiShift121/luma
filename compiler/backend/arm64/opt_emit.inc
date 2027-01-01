@@ -3700,6 +3700,8 @@ a64_inl_scan_node:
     jmp .Laisn_ret_eax
 
 .Laisn_block:
+    test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Laisn_no
     mov rdi, qword ptr [r13 + NODE_OFF_A]; mov rsi, r12
     call a64_inl_scan_list
     jmp .Laisn_ret_eax
@@ -4494,6 +4496,9 @@ a64_nrvo_scan:
     mov dword ptr [r12 + 12], 1             # candidate was reassigned!
     jmp .Lanrs_done
 .Lanrs_blk:
+    # Cleanup may mutate the local after the result has been copied.
+    test dword ptr [rbx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Lanrs_bad
     mov rdi, qword ptr [rbx + NODE_OFF_A]; mov rsi, r12; call a64_nrvo_scan_list
     jmp .Lanrs_done
 .Lanrs_if:

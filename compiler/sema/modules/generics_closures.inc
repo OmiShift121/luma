@@ -4121,7 +4121,14 @@ sema_block_exits:
 1:  mov rdx, rcx
     shl rdx, NODE_SHIFT
     add rdx, qword ptr [rip + g_nodes]
-    movsxd r8, dword ptr [rdx + NODE_OFF_NEXT]
+    # A defer guard ends the source list. Its cleanup cannot exit.
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BLOCK
+    jne 4f
+    test dword ptr [rdx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz 4f
+    mov rdi, rcx
+    jmp sema_block_exits
+4:  movsxd r8, dword ptr [rdx + NODE_OFF_NEXT]
     cmp r8, -1
     je 2f
     mov rcx, r8

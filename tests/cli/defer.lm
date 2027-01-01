@@ -1,0 +1,96 @@
+import * as sync from "sync";
+
+struct Box { value: i64 }
+
+function save(n: i64): Box {
+    let b = Box { value: n };
+    // Returning the value must finish before the cleanup changes the local.
+    defer { b.value += 1; println(b.value); }
+    return b;
+}
+
+function twice(n: f64): f64 {
+    defer println(2.0);
+    return n * 2.0;
+}
+
+function shadow(n: i64): i64 {
+    if (n == 0) { return 99; }
+    let value = n;
+    defer println(value);
+    value += 10;
+    {
+        let value = n + 1;
+        defer println(value);
+        defer { value += 100; }
+        return value;
+    }
+}
+
+function recurse(n: i64): i64 {
+    defer println(n);
+    if (n == 0) { return 50; }
+    return recurse(n - 1);
+}
+
+function loops() {
+    defer println("end");
+    for (let i of 0..4) {
+        defer println(i);
+        let j = 0;
+        while (j < 3) {
+            defer println(10 + j);
+            j += 1;
+            if (j == 1) { continue; }
+            if (j == 2) { break; }
+        }
+        if (i == 1) { continue; }
+        if (i == 2) { break; }
+        println("normal");
+    }
+    println("after loop");
+}
+
+function readHandle(): i64 {
+    const h = sync.atomicNew(42);
+    defer sync.atomicFree(h);
+    defer println(sync.atomicLoad(h));
+    return sync.atomicLoad(h);
+}
+
+function forward(r: Result<i64, i64>): Result<i64, i64> {
+    defer println("forward");
+    const v = r?;
+    return ok(v + 1);
+}
+
+function catchValue(r: Result<i64, i64>): i64 {
+    defer println("outer");
+    try {
+        defer println("try");
+        return 1 + forward(r)?;
+    } catch (e) {
+        defer println("catch");
+        println(e);
+        return -1;
+    }
+}
+
+// Existing programs can still call a function named defer.
+function defer(n: i64): i64 { return n + 1; }
+
+function main() {
+    defer println("last");
+    println(defer(4));
+    println(shadow(0));
+    println(shadow(2));
+    println(save(6).value);
+    println(twice(3.0));
+    println(recurse(2));
+    loops();
+    println(readHandle());
+    const success: Result<i64, i64> = ok(8);
+    const failure: Result<i64, i64> = err(17);
+    println(catchValue(success));
+    println(catchValue(failure));
+}

@@ -538,6 +538,7 @@ a64_emit_expr:
 2:  xor edi, edi
     xor esi, esi
     call a64_load_var                       # x0 = sret_ptr
+    call a64_emit_deferred_return
     call a64_emit_epilogue
     jmp .Lae_to_ok
 
@@ -563,6 +564,9 @@ a64_emit_expr:
     pop rdi
     call a64_emit_agg_copy
 .Lae_to_jmp:
+    mov rsi, r15
+    mov edi, DEFER_EXIT_CATCH
+    call backend_emit_deferred
     # Link pending error branches through the word reserved for each B.
     mov eax, dword ptr [rip + g_code_len]
     mov edi, dword ptr [r15 + 24]

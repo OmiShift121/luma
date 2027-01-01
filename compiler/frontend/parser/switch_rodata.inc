@@ -638,6 +638,11 @@ SEC_RODATA
 .Lty_void:      .asciz "void"
 .Lty_ptr:       .asciz "ptr"
 
+.Lkw_defer:            .asciz "defer"
+.Lerr_defer:           .asciz "Invalid defer statement"
+.Lerr_defer_control:   .asciz "A cleanup cannot contain return, break, continue, ? or another defer."
+.Lerr_defer_expr:      .asciz "Expected a call or a block after defer."
+.Lerr_defer_help:      .asciz "Use defer cleanup(); or defer { ... } with a body that falls through."
 .Lerr_p_code:           .asciz "E0002"
 .Lerr_default_order:    .asciz "required parameter follows a default parameter"
 .Lerr_default_context:  .asciz "defaults are unavailable on mut parameters, generic functions and C ABI declarations"

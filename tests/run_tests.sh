@@ -135,6 +135,12 @@ else
     fail "Expected four conflicting vector borrows and the parameter declaration: $ERR_BORROW"
 fi
 
+if python3 "$ROOT/tests/cli/defer.py" "$LUMA"; then
+    ok "Lexical defer on fallthrough, return, loop exits and error propagation"
+else
+    fail "Deferred cleanup execution or diagnostics"
+fi
+
 if python3 "$ROOT/tests/cli/catch_stack.py" "$LUMA"; then
     ok "Nested catches discard pending operands and handle more than 64 error sites"
 else

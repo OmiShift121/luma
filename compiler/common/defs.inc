@@ -373,9 +373,16 @@
 .equ SFIELD_SIZE,           32
 .equ SFIELD_SHIFT,          5
 
+# Offsets in a backend_defer_frame. Zero unwinds the entire chain.
+.equ DEFER_EXIT_RETURN,     0
+.equ DEFER_EXIT_LOOP,       16
+.equ DEFER_EXIT_CATCH,      24
+
 # --- Node Flags ---
 .equ FLAG_MUT,              1
 .equ FLAG_UNSAFE,           2
+.equ FLAG_DEFER,            4    # NODE_BLOCK cleanup before semantic lowering
+.equ FLAG_DEFER_SCOPE,      8    # NODE_BLOCK whose NEXT holds its cleanup
 .equ FLAG_CONST,            4
 .equ FLAG_EXPORT,           8
 .equ FLAG_PARAM,            16

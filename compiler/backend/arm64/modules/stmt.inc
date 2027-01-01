@@ -1,4 +1,17 @@
 # compiler/backend/arm64/modules/stmt.inc — Statements, control flow & NEON loops
+# Preserve both potential result registers across arbitrary cleanup calls.
+a64_emit_deferred_return:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je 1f
+    call a64_push_x0
+    mov edi, 0xFD0007E0; call a64_emit32    # str d0, [sp, #8]
+    mov edi, DEFER_EXIT_RETURN
+    call backend_emit_deferred
+    mov edi, 0xFD4007E0; call a64_emit32    # ldr d0, [sp, #8]
+    xor edi, edi
+    call a64_pop
+1:  ret
+
 # --- Statements ---
 a64_emit_block:
     cmp rdi, -1
@@ -12,6 +25,8 @@ a64_emit_stmts:
 1:  cmp rbx, -1
     je 2f
     mov rdi, rbx
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne 11f                                 # fused exits would skip cleanup
     call a64_try_fcsel_ret_chain
     cmp rax, -2
     je 10f
@@ -925,10 +940,12 @@ a64_try_shifted_ireg:
     jmp .Las_ret
 
 .Las_while:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne 1f
     call a64_try_while_opt
     test eax, eax
     jnz .Las_ret
-    sub rsp, 72
+1:  sub rsp, 72
     inc qword ptr [rip + a64_loop_depth]
     call a64_mark_loop_strings
     mov dword ptr [rbp - 48], eax
@@ -1884,6 +1901,8 @@ a64_guard_vec_sum_loop:
     ret
 
 .Las_for_range:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne .Lafr_nounroll
     # A=start, B=end, C=body, SYM=i_var, D>>32=end_var, EXTRA&1=inclusive
     call a64_guard_vec_sum_loop
     test eax, eax
@@ -2328,6 +2347,9 @@ a64_guard_vec_sum_loop:
     jmp .Las_ret
 
 .Las_break:
+    mov rsi, qword ptr [rip + a64_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call backend_emit_deferred
     call a64_emit_b_ph
     mov rcx, qword ptr [rip + a64_brk_cnt]
     cmp rcx, A64_MAX_JUMPS
@@ -2341,6 +2363,9 @@ a64_guard_vec_sum_loop:
     jmp .Las_ret
 
 .Las_continue:
+    mov rsi, qword ptr [rip + a64_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call backend_emit_deferred
     call a64_emit_b_ph
     mov rcx, qword ptr [rip + a64_cnt_cnt]
     cmp rcx, A64_MAX_JUMPS
@@ -2410,7 +2435,8 @@ a64_guard_vec_sum_loop:
     mov dword ptr [rdx + rcx * 4], eax
     inc qword ptr [rip + a64_inl_ret_cnt]
     jmp .Las_ret
-3:  call a64_emit_epilogue
+3:  call a64_emit_deferred_return
+    call a64_emit_epilogue
     jmp .Las_ret
 
 .Las_ret_sret:
@@ -2644,7 +2670,14 @@ a64_guard_vec_sum_loop:
     jmp .Las_ret
 
 .Las_block:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz 1f
+    mov rsi, qword ptr [rip + a64_loop_depth]
+    mov rdx, qword ptr [rip + a64_try_frame]
+    lea rcx, [rip + a64_emit_block]
+    call backend_emit_defer_scope
+    jmp .Las_ret
+1:  mov rdi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_stmts
 
 .Las_ret:

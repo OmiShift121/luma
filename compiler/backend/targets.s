@@ -8,8 +8,64 @@ SEC_BSS
 .p2align 3
 .global backend_var_off
 backend_var_off: .space 65536 * 4
+.global backend_defer_frame
+backend_defer_frame: .quad 0
 
 SEC_TEXT
+
+# Emit a guarded block (rdi=node index, rsi=loop depth, rdx=try frame,
+# rcx=backend block emitter). Its normal cleanup follows it in the AST.
+# Frames live on the compiler stack, with no runtime registration cost.
+.global backend_emit_defer_scope
+backend_emit_defer_scope:
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rax, dword ptr [rax + NODE_OFF_NEXT]
+    push rcx
+    push rdx
+    push rsi
+    push rax
+    push qword ptr [rip + backend_defer_frame]
+    mov qword ptr [rip + backend_defer_frame], rsp
+    call rcx
+    pop qword ptr [rip + backend_defer_frame]
+    add rsp, 32
+    ret
+
+# Emit cleanups on a nonlocal exit, innermost first. edi=DEFER_EXIT_*,
+# rsi=current loop depth or try frame when leaving only that region.
+.global backend_emit_deferred
+backend_emit_deferred:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je .Lde_ret
+    push rbx
+    push r12
+    push r13
+    push r15
+    mov rbx, qword ptr [rip + backend_defer_frame]
+    push rbx
+    mov qword ptr [rip + backend_defer_frame], 0
+    mov r12d, edi
+    mov r13, rsi
+.Lde_loop:
+    test r12d, r12d
+    jz 1f
+    cmp qword ptr [rbx + r12], r13
+    jne .Lde_done
+1:  mov rdi, qword ptr [rbx + 8]
+    call qword ptr [rbx + 32]
+    mov rbx, qword ptr [rbx]
+    test rbx, rbx
+    jnz .Lde_loop
+.Lde_done:
+    pop qword ptr [rip + backend_defer_frame]
+    pop r15
+    pop r13
+    pop r12
+    pop rbx
+.Lde_ret:
+    ret
 
 # target_parse_slice(rdi=ptr, rsi=len) -> rax (TARGET_* or -1)
 .global target_parse_slice

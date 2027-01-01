@@ -1425,6 +1425,7 @@ p_is_lambda:
     je .Lpp_pf_call
     cmp eax, TOK_QUESTION
     jne .Lpp_pf_done
+    call parse_check_defer_control
     call advance            # consume '?'
     mov esi, eax
     mov edi, NODE_TRY_OP

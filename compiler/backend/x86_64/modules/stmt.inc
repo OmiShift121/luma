@@ -1,4 +1,29 @@
 # compiler/backend/x86_64/modules/stmt.inc — Statements, loops, parallel-for & arrays
+cg_emit_deferred_return:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je 1f
+    # Save the evaluated result across calls, preserving stack alignment.
+    mov edi, 0x50; call emit_u8
+    mov edi, 0x50; call emit_u8
+    mov edi, DEFER_EXIT_RETURN
+    call cg_emit_deferred
+    mov edi, 0x58; call emit_u8
+    mov edi, 0x58; call emit_u8
+1:  ret
+
+cg_emit_deferred:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    je 1f
+    push qword ptr [rip + cg_list_stmt]
+    push qword ptr [rip + cg_fact_n]
+    call backend_emit_deferred
+    # Facts from the exiting branch cannot be used on a ? success path.
+    pop rdi
+    call cg_fact_undo
+    call cg_bchk_clear
+    pop qword ptr [rip + cg_list_stmt]
+1:  ret
+
 cg_emit_stmt:
     push rbp
     mov rbp, rsp
@@ -47,7 +72,14 @@ cg_emit_stmt:
     jmp .Lcs_ret
 
 .Lcs_block:
-    call cg_emit_block
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz 1f
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov rdx, qword ptr [rip + cg_try_frame]
+    lea rcx, [rip + cg_emit_block]
+    call backend_emit_defer_scope
+    jmp .Lcs_ret
+1:  call cg_emit_block
     jmp .Lcs_ret
 
 # --- Optimized Let / Assignment (Direct reg moves, imm loads, in-place += / -= / ++) ---
@@ -741,6 +773,8 @@ cg_emit_stmt:
 
 # --- Return (including Direct & Additive Tail-Recursion Loop Jumps) ---
 .Lcs_return:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne .Lcs_ret_normal                     # cleanup must follow the recursive call
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_TRE_RET
     jz .Lcs_ret_normal
     cmp qword ptr [rip + cg_cur_tre_kind], 0
@@ -874,6 +908,7 @@ cg_emit_stmt:
 .Lcs_ret_epil:
     cmp qword ptr [rip + cg_inl_active], 0
     jne .Lcs_ret                            # the inlined copy's result stays in rax
+    call cg_emit_deferred_return
     # Exported functions returning f32/f64 also populate xmm0 for C ABI callers
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
@@ -1105,6 +1140,8 @@ cg_try_construct:
 # Facts learned inside a branch stay there; variables assigned in it get the union of the
 # ranges at the end of each branch that falls through
 .Lcs_if:
+    cmp qword ptr [rip + backend_defer_frame], 0
+    jne .Lcs_if_normal                      # fused exits would skip cleanup
     # Single-branch fast path for `if (cond) { break; }` and `if (cond) { continue; }`
     cmp qword ptr [r12 + NODE_OFF_C], -1
     jne .Lcs_if_normal
@@ -2921,6 +2958,9 @@ cg_case_var:
     jmp .Lcs_ret
 
 .Lcs_break:
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call cg_emit_deferred
     mov edi, 0xE9; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
     xor edi, edi; call emit_u32
@@ -2932,6 +2972,9 @@ cg_case_var:
     jmp .Lcs_ret
 
 .Lcs_continue:
+    mov rsi, qword ptr [rip + cg_loop_depth]
+    mov edi, DEFER_EXIT_LOOP
+    call cg_emit_deferred
     # Duplicate the normal increment and test once near the top of a
     # range. This avoids a forward jump on each pass through a common
     # early continue. Only exhaustion jumps forward to the shared exit.

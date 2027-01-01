@@ -205,6 +205,31 @@ for (let i = 0; i < 10; i += 2) { ... }
 ```
 `break` and `continue` work in all loops. **Not supported:** `do-while`, labeled `break`.
 
+### Deferred cleanup
+
+In the full compiler on hosted x86_64 and ARM64 targets, `defer` schedules a
+call or block when execution reaches it. Each block runs its cleanups in
+reverse order when it ends, including on `return`, `break`, `continue` and
+error propagation with `?`. A jump to `catch` only leaves the scopes inside
+the matching `try`.
+
+```ts
+function example(): i64 {
+    let n = 1;
+    defer println(n);
+    defer { n += 10; }
+    n = 2;
+    return n;                    // prints 12 and returns 2
+}
+```
+
+Names must be in scope at the `defer` statement. The call and its arguments
+are evaluated during cleanup, after the return value has been computed.
+Normal move semantics apply, so a returned owned vector has already moved
+out of its local slot. A cleanup body must fall through and cannot contain
+`return`, `break`, `continue`, `?` or another `defer`. Panics, traps and process
+termination skip cleanup.
+
 ## Directives
 - `@luma("0.11.0")`: minimum compiler version (`E0502` if older).
 - `@packed`: pack struct fields with 1-byte alignment (placed immediately before `struct`).

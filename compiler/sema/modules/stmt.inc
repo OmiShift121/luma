@@ -21,10 +21,12 @@ sema_block:
     mov r13, qword ptr [rip + g_var_count]
     push qword ptr [rip + s_narrow_cnt]
     push 0                         # owners freed in this block
+    xor r14d, r14d
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz .Lsb_walk                  # preserve declaration depth for the remainder
     inc qword ptr [rip + g_scope_depth]
 
     # Track unsafe block entry
-    xor r14d, r14d
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsb_walk
     mov r14d, 1
@@ -35,6 +37,29 @@ sema_block:
 .Lsb_loop:
     cmp rbx, -1
     je .Lsb_exit
+    # Lower "defer D; rest" to a guarded remainder block followed by D.
+    # The remainder's locals go out of scope before D is checked, and
+    # releases in D only become active after the remainder. Repeating this
+    # rewrite inside the guard puts multiple cleanups in reverse order.
+    mov rcx, rbx
+    shl rcx, NODE_SHIFT
+    add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BLOCK
+    jne .Lsb_stmt
+    test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_DEFER
+    jz .Lsb_stmt
+    push rcx
+    mov edi, NODE_BLOCK
+    mov esi, dword ptr [rcx + NODE_OFF_TOK]
+    call node_alloc
+    pop rcx
+    mov rdi, qword ptr [rcx + NODE_OFF_A]
+    mov qword ptr [rdx + NODE_OFF_A], rdi
+    movsxd rdi, dword ptr [rcx + NODE_OFF_NEXT]
+    mov qword ptr [rcx + NODE_OFF_A], rdi
+    mov dword ptr [rcx + NODE_OFF_NEXT], eax
+    mov dword ptr [rcx + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+.Lsb_stmt:
     mov rdi, rbx
     call sema_stmt
     # Activate releases for subsequent statements, including nested uses.
@@ -81,8 +106,10 @@ sema_block:
     jz .Lsb_pop_scope
     dec qword ptr [rip + s_in_unsafe]
 .Lsb_pop_scope:
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jnz 1f
     dec qword ptr [rip + g_scope_depth]
-    pop qword ptr [rip + s_narrow_cnt]
+1:  pop qword ptr [rip + s_narrow_cnt]
     mov qword ptr [rip + g_var_count], r13
 .Lsb_ret:
     pop r14
@@ -243,6 +270,33 @@ sema_stmt:
     jmp .Lss_ret
 
 .Lss_block:
+    # Only a block statement list can own a cleanup (e.g. no for initializer).
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER
+    jnz .Lss_bad_defer
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_DEFER_SCOPE
+    jz .Lss_block_check
+    mov eax, dword ptr [rip + g_target]
+    cmp eax, TARGET_X86_64; je .Lss_block_check
+    cmp eax, TARGET_OBJ; je .Lss_block_check
+    cmp eax, TARGET_FREEBSD_X64; je .Lss_block_check
+    cmp eax, TARGET_MACOS_X64; je .Lss_block_check
+    cmp eax, TARGET_WINDOWS_X64; je .Lss_block_check
+    cmp eax, TARGET_LINUX_ARM64; je .Lss_block_check
+    cmp eax, TARGET_FREEBSD_ARM64; je .Lss_block_check
+    cmp eax, TARGET_MACOS_ARM64; je .Lss_block_check
+    cmp eax, TARGET_WINDOWS_ARM64; je .Lss_block_check
+.Lss_bad_defer:
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_fsos_code]
+    lea rdx, [rip + .Le_defer]
+    lea rcx, [rip + .Le_defer_cause]
+    lea r8, [rip + .Le_defer_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+    jmp .Lss_ret
+.Lss_block_check:
     call sema_block
     jmp .Lss_freed
 

@@ -228,6 +228,22 @@ parse_assign_or_update:
     leave
     ret
 
+# A cleanup must fall through to the next cleanup or to the pending exit.
+parse_check_defer_control:
+    cmp qword ptr [rip + p_in_defer], 0
+    je 1f
+    lea rcx, [rip + .Lerr_defer_control]
+parse_defer_error:
+    mov rdi, qword ptr [rip + p_pos]
+    lea rsi, [rip + .Lerr_p_code]
+    lea rdx, [rip + .Lerr_defer]
+    lea r8, [rip + .Lerr_defer_help]
+    xor r9d, r9d
+    push 0
+    call diag_report_tok
+    add rsp, 8
+1:  ret
+
 # parse_stmt() -> rax (node idx or -1)
 parse_stmt:
     push rbp
@@ -268,11 +284,70 @@ parse_stmt:
     jne .Lps_expr
     mov edi, 1
     call peek_kind_n
+    cmp eax, TOK_IDENT
+    je .Lps_maybe_defer
+    cmp eax, TOK_LBRACE
+    je .Lps_maybe_defer
     mov edi, eax
     call is_assign_op
     test eax, eax
     jnz .Lps_assign
     jmp .Lps_expr
+
+# Contextual keyword so existing identifiers and calls named defer still work.
+.Lps_maybe_defer:
+    mov rax, qword ptr [rip + p_pos]
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    lea rdx, [rip + .Lkw_defer]
+    call slice_eq_cstr
+    test eax, eax
+    jz .Lps_expr
+    call parse_check_defer_control
+    call advance
+    mov rbx, rax
+    inc qword ptr [rip + p_in_defer]
+    call peek_kind
+    cmp eax, TOK_LBRACE
+    jne .Lps_defer_call
+    mov edi, FLAG_DEFER
+    call parse_block
+    dec qword ptr [rip + p_in_defer]
+    jmp .Lps_ret
+.Lps_defer_call:
+    call parse_expr
+    dec qword ptr [rip + p_in_defer]
+    cmp rax, -1
+    je .Lps_err
+    mov r12, rax
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    mov eax, dword ptr [rax + NODE_OFF_KIND]
+    cmp eax, NODE_CALL
+    je .Lps_defer_wrap
+    cmp eax, NODE_CALL_IND
+    je .Lps_defer_wrap
+    cmp eax, NODE_METHOD
+    je .Lps_defer_wrap
+    lea rcx, [rip + .Lerr_defer_expr]
+    call parse_defer_error
+.Lps_defer_wrap:
+    mov edi, TOK_SEMI
+    lea rsi, [rip + .Lerr_exp_semi]
+    call expect
+    mov edi, NODE_EXPR_STMT
+    mov esi, ebx
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r12
+    mov r12, rax
+    mov edi, NODE_BLOCK
+    mov esi, ebx
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r12
+    mov dword ptr [rdx + NODE_OFF_FLAGS], FLAG_DEFER
+    jmp .Lps_ret
 
 # --- unsafe { ... } OR unsafe const/let ... ---
 .Lps_unsafe:
@@ -391,6 +466,7 @@ parse_stmt:
 
 # --- Return ---
 .Lps_return:
+    call parse_check_defer_control
     call advance
     mov rbx, rax            # 'return' tok
     mov r12, -1
@@ -649,6 +725,7 @@ parse_stmt:
 
 # --- Break / Continue ---
 .Lps_break:
+    call parse_check_defer_control
     call advance
     mov rbx, rax
     mov edi, TOK_SEMI
@@ -660,6 +737,7 @@ parse_stmt:
     jmp .Lps_ret
 
 .Lps_continue:
+    call parse_check_defer_control
     call advance
     mov rbx, rax
     mov edi, TOK_SEMI

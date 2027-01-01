@@ -1,0 +1,64 @@
+"""Lexical cleanup on normal and nonlocal exits in the full compiler."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+EXPECTED = (
+    "5\n99\n103\n12\n3\n"
+    "7\n6\n2\n6\n"
+    "0\n1\n2\n50\n"
+    "11\n12\nnormal\n0\n11\n12\n1\n11\n12\n2\nafter loop\nend\n"
+    "42\n42\n"
+    "forward\ntry\nouter\n10\n"
+    "forward\ntry\n17\ncatch\nouter\n-1\nlast\n"
+)
+
+
+def main():
+    compiler = sys.argv[1]
+    source = Path(__file__).with_suffix(".lm")
+    with tempfile.TemporaryDirectory() as tmp:
+        for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
+            if runner and not shutil.which(runner[0]):
+                continue
+            exe = Path(tmp) / target
+            for flags in ([], ["--release"]):
+                subprocess.run([compiler, "build", "--target", target, *flags, source, "-o", exe],
+                               check=True, timeout=15, stdout=subprocess.DEVNULL)
+                got = subprocess.check_output([*runner, exe], text=True, timeout=10)
+                assert got == EXPECTED, (target, flags, got)
+
+        invalid = Path(tmp) / "invalid.lm"
+        for body, code in [
+            ("defer { return; }", "E0002"),
+            ("defer { break; }", "E0002"),
+            ("defer { continue; }", "E0002"),
+            ('defer { i64.parse("1")?; }', "E0002"),
+            ("defer { defer println(1); }", "E0002"),
+            ("let x = 3; defer x;", "E0002"),
+            ("for (defer println(1); false; ) {}", "E0501"),
+            ("defer println(x); let x = 3;", "E0301"),
+            ("let x = 1; defer println(x); let x = 2;", "E0202"),
+            ("const h = sync.atomicNew(1); defer sync.atomicFree(h); sync.atomicFree(h);", "E0204"),
+            ("const h = sync.atomicNew(1); { defer sync.atomicFree(h); } sync.atomicLoad(h);", "E0204"),
+        ]:
+            invalid.write_text('import * as sync from "sync";\nfunction main() { ' + body + ' }\n')
+            result = subprocess.run([compiler, "check", invalid], text=True, timeout=10,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            assert result.returncode == 1 and f"error[{code}]" in result.stdout, (body, result)
+
+        # An unsupported backend must never emit a cleanup as a plain block.
+        invalid.write_text("function main() { defer println(1); }\n")
+        output = Path(tmp) / "unsupported"
+        result = subprocess.run([compiler, "build", "--target", "riscv64", invalid, "-o", output],
+                                text=True, timeout=10, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert result.returncode == 1 and "Unsupported defer" in result.stdout, result
+        assert not output.exists()
+
+
+if __name__ == "__main__":
+    main()

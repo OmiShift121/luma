@@ -950,6 +950,7 @@ cg_emit_expr:
     jmp 2f
 1:  mov edi, eax; call cg_emit_rep_movsq
 2:  xor edi, edi; call cg_load_var_rax
+    call cg_emit_deferred_return
     call cg_emit_epilogue
     jmp .Lce_to_ok
 
@@ -977,6 +978,9 @@ cg_emit_expr:
     mov esi, eax; mov edi, 7; call cg_emit_lea_rbp
     pop rdi; call cg_emit_rep_movsq
 .Lce_to_jmp:
+    mov rsi, r15
+    mov edi, DEFER_EXIT_CATCH
+    call cg_emit_deferred
     # Chain unresolved jumps through their rel32 fields until catch is emitted.
     mov edi, 0xE9; call emit_u8
     mov rax, qword ptr [rip + g_code_len]
