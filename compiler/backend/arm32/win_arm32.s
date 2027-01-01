@@ -1463,6 +1463,9 @@ wa32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lwb_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lwb_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lwb_mulw
+    cmp ebx, TOK_STAR_SAT;   jne .Lwb_ret
+    cmp r12d, TY_U32; je .Lwb_umul
+    cmp r12d, TY_U64; je .Lwb_umul
     jmp .Lwb_ret
 
 .Lwb_addw:
@@ -1499,18 +1502,24 @@ wa32_emit_binop:
 
 .Lwb_mul:
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
-    cmp r12d, TY_U32; je 2f
-    cmp r12d, TY_U64; je 2f
+    cmp r12d, TY_U32; je .Lwb_umul
+    cmp r12d, TY_U64; je .Lwb_umul
     cmp r12d, TY_I32; je 3f
     cmp r12d, TY_I64; jne 1f
 3:  mov edi, 0xFB80; mov esi, 0x2301; call wa32_t2  # smull r2, r3, r0, r1
     xor edi, edi; mov esi, 2; call wa32_mov_rr
     mov edi, 0xEBB3; mov esi, 0x7FE0; call wa32_t2  # cmp.w r3, r0, asr #31
     mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap; jmp .Lwb_ret
-2:  mov edi, 0xFBA0; mov esi, 0x2301; call wa32_t2  # umull r2, r3, r0, r1
+.Lwb_umul:
+    mov edi, 0xFBA0; mov esi, 0x2301; call wa32_t2  # umull r2, r3, r0, r1
     xor edi, edi; mov esi, 2; call wa32_mov_rr
     mov edi, 0xF1B3; mov esi, 0x0F00; call wa32_t2  # cmp.w r3, #0
-    mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap; jmp .Lwb_ret
+    cmp ebx, TOK_STAR_SAT; jne 2f
+    mov edi, W_EQ; call wa32_emit_b_ph; push rax
+    mov edi, 0xF06F; xor esi, esi; call wa32_t2     # mvn.w r0, #0
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call wa32_patch_b
+    jmp .Lwb_ret
+2:  mov edi, W_NE; mov esi, TRAP_OVERFLOW; call wa32_emit_b_trap; jmp .Lwb_ret
 1:  mov edi, 0xFB00; mov esi, 0xF001; call wa32_t2
     mov edi, r12d; call wa32_emit_norm_check; jmp .Lwb_ret
 

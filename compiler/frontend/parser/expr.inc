@@ -246,8 +246,8 @@ parse_unary:
     jz 2f
     mov edi, 1
     call peek_kind_n
+    # Parse await[i] as indexing. Resolve await(x) after name lookup.
     cmp eax, TOK_IDENT;    je .Lpu_await
-    cmp eax, TOK_LPAREN;   je .Lpu_await
     cmp eax, TOK_INT;      je .Lpu_await
     cmp eax, TOK_FLOAT;    je .Lpu_await
     cmp eax, TOK_STRING;   je .Lpu_await
@@ -257,7 +257,6 @@ parse_unary:
     cmp eax, TOK_FALSE;    je .Lpu_await
     cmp eax, TOK_BANG;     je .Lpu_await
     cmp eax, TOK_TILDE;    je .Lpu_await
-    cmp eax, TOK_LBRACKET; je .Lpu_await
 2:  pop r12
     pop rbx
     jmp parse_primary
@@ -538,51 +537,44 @@ parse_primary:
     jmp .Lpp_postfix
 
 .Lpp_ident:
-    # Contextual keyword `match`: `match (expr) { ... }` or `match expr { ... }`
-    mov rax, qword ptr [rip + p_pos]
-    shl rax, TOK_SHIFT
-    add rax, qword ptr [rip + g_toks]
-    mov rdi, qword ptr [rax + TOK_OFF_PTR]
-    mov esi, dword ptr [rax + TOK_OFF_LEN]
-    lea rdx, [rip + .Lstr_match]
-    call slice_eq_cstr
+    xor edi, edi
+    call p_match_head
     test eax, eax
+    jg .Lpp_match
     jz .Lpp_ident_plain
-    mov edi, 1
-    call peek_kind_n
-    cmp eax, TOK_LPAREN
-    je .Lpp_chk_match_paren
-    cmp eax, TOK_IDENT;    je .Lpp_match
-    cmp eax, TOK_INT;      je .Lpp_match
-    cmp eax, TOK_FLOAT;    je .Lpp_match
-    cmp eax, TOK_STRING;   je .Lpp_match
-    cmp eax, TOK_TRUE;     je .Lpp_match
-    cmp eax, TOK_FALSE;    je .Lpp_match
-    cmp eax, TOK_MINUS;    je .Lpp_match
-    cmp eax, TOK_LBRACKET; je .Lpp_match
-    jmp .Lpp_ident_plain
-.Lpp_chk_match_paren:
-    mov rbx, 1
-    mov r12d, 0
+    # `match - x` is subtraction unless it owns a block of arms. Each
+    # nested match consumes its own block before the outer one can start.
+    mov ebx, 2
+    xor r12d, r12d                          # delimiter depth
+    xor r13d, r13d                          # pending nested matches
 1:  mov edi, ebx
     call peek_kind_n
-    cmp eax, TOK_EOF
-    je .Lpp_ident_plain
-    cmp eax, TOK_LPAREN
-    jne 2f
-    inc r12d
-    jmp 3f
-2:  cmp eax, TOK_RPAREN
-    jne 3f
-    dec r12d
-    jz 4f
-3:  inc rbx
-    jmp 1b
-4:  inc rbx
+    cmp eax, TOK_EOF; je .Lpp_ident_plain
+    cmp eax, TOK_LPAREN; je 2f
+    cmp eax, TOK_LBRACKET; je 2f
+    cmp eax, TOK_RPAREN; je 3f
+    cmp eax, TOK_RBRACKET; je 3f
+    cmp eax, TOK_RBRACE; je 3f
+    cmp eax, TOK_LBRACE; je 5f
+    test r12d, r12d; jnz 4f
+    cmp eax, TOK_SEMI; je .Lpp_ident_plain
+    cmp eax, TOK_COMMA; je .Lpp_ident_plain
+    cmp eax, TOK_FAT_ARROW; je .Lpp_ident_plain
+    cmp eax, TOK_IDENT; jne 4f
     mov edi, ebx
-    call peek_kind_n
-    cmp eax, TOK_LBRACE
-    je .Lpp_match
+    call p_match_head
+    test eax, eax; jz 4f
+    inc r13d
+    jmp 4f
+5:  test r12d, r12d; jnz 2f
+    test r13d, r13d; jz .Lpp_match
+    dec r13d
+2:  inc r12d
+    jmp 4f
+3:  test r12d, r12d; jz .Lpp_ident_plain
+    dec r12d
+4:  inc rbx
+    jmp 1b
 .Lpp_ident_plain:
     call advance
     mov rbx, rax            # ident tok idx
@@ -1342,6 +1334,52 @@ parse_primary:
     mov qword ptr [rdx + NODE_OFF_C], rcx
     mov dword ptr [rdx + NODE_OFF_EXTRA], r14d
     jmp .Lpp_postfix
+
+# p_match_head(rdi=identifier offset): 1 for a match, 0 for an ordinary
+# name, -1 for the ambiguous `match -` prefix. Leave p_pos unchanged.
+p_match_head:
+    mov rax, qword ptr [rip + p_pos]
+    add rax, rdi
+    shl rax, TOK_SHIFT
+    add rax, qword ptr [rip + g_toks]
+    mov esi, dword ptr [rax + TOK_OFF_LEN]
+    cmp esi, 5; jne 8f
+    push rdi
+    mov rdi, qword ptr [rax + TOK_OFF_PTR]
+    lea rdx, [rip + .Lstr_match]
+    call slice_eq_cstr
+    pop rdi
+    test eax, eax; jz 8f
+    inc rdi
+    call peek_kind_n
+    cmp eax, TOK_MINUS; je 7f
+    cmp eax, TOK_IDENT; je 6f
+    cmp eax, TOK_INT; je 6f
+    cmp eax, TOK_FLOAT; je 6f
+    cmp eax, TOK_STRING; je 6f
+    cmp eax, TOK_TRUE; je 6f
+    cmp eax, TOK_FALSE; je 6f
+    cmp eax, TOK_LPAREN; jne 8f
+    # `match(...)` is a function call unless followed by `{`.
+    mov ecx, 1
+1:  inc rdi
+    call peek_kind_n
+    cmp eax, TOK_EOF; je 8f
+    cmp eax, TOK_LPAREN; jne 2f
+    inc ecx
+    jmp 1b
+2:  cmp eax, TOK_RPAREN; jne 1b
+    dec ecx
+    jnz 1b
+    inc rdi
+    call peek_kind_n
+    cmp eax, TOK_LBRACE; jne 8f
+6:  mov eax, 1
+    ret
+7:  mov eax, -1
+    ret
+8:  xor eax, eax
+    ret
 
 # p_is_lambda() -> eax (1 if `(...) =>` or `(...): T =>` starts at p_pos == '('; zero side effects)
 p_is_lambda:

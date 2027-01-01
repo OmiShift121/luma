@@ -2230,6 +2230,8 @@ cg_node_has_call:
     je .Lnhc_yes
     cmp eax, NODE_CALL_IND
     je .Lnhc_yes
+    cmp eax, NODE_AWAIT
+    je .Lnhc_yes
     cmp eax, NODE_CLOSURE
     jne 201f
     cmp dword ptr [r12 + NODE_OFF_AUX], 0

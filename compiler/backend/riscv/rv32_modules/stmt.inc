@@ -591,6 +591,9 @@ r32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lr32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lr32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lr32b_mulw
+    cmp ebx, TOK_STAR_SAT;   jne .Lr32b_ret
+    cmp r12d, TY_U32; je .Lr32b_mulu32
+    cmp r12d, TY_U64; je .Lr32b_mulu32
     jmp .Lr32b_ret
 
 .Lr32b_addw:
@@ -661,6 +664,11 @@ r32_emit_binop:
 .Lr32b_mulu32:
     mov edi, 0x33; mov esi, 3; mov edx, 1; mov ecx, R32_T0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r # mulhu
     mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r
+    cmp ebx, TOK_STAR_SAT; jne 2f
+    mov edi, 0; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, 8; call r32_emit_b_short # beq t0, zero, +8
+    mov edi, 0x13; xor esi, esi; mov edx, R32_A0; xor ecx, ecx; mov r8d, -1; call r32_i # li a0, -1
+    jmp .Lr32b_ret
+2:
     mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; mov ecx, TRAP_OVERFLOW; call r32_emit_b_trap
     jmp .Lr32b_ret
 1:  mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, R32_A0; mov r8d, R32_A0; mov r9d, R32_A1; call r32_r

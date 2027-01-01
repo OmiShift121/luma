@@ -1,0 +1,30 @@
+function divisibility(a: u8, b: u16, c: u32): i64 {
+    let flags = 0;
+    if (a % 3 == 0 && b % 5 != 0) { flags += 1; }
+    if ((c ^ 1) % 3 == 0) { flags += 2; }
+    return flags;
+}
+
+function product(a: u32, b: u32) {
+    const result = a *| b;
+    println(result);
+    println(result == u32.MAX);
+}
+
+function main() {
+    println(divisibility(6, 7, 4294967294));
+    println(divisibility(6, 10, 8));
+    println(divisibility(7, 7, 9));
+
+    // The product can set bit 63 before saturation.
+    product(u32.MAX, 0);
+    product(60000, 60000);
+    product(65536, 65536);
+    product(u32.MAX, 2147483648);
+    product(u32.MAX, 2147483649);
+    product(u32.MAX, u32.MAX);
+    println(u32.MAX *% u32.MAX);
+    println(u32.MAX);
+    println(-1);
+    println(i32.MIN);
+}

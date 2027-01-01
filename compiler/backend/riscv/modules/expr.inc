@@ -105,7 +105,14 @@ rv_emit_binop:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     jmp .Lrvb_ret
 2:  mov edi, 0x33; xor esi, esi; mov edx, 1; mov ecx, RV_A0; mov r8d, RV_A0; mov r9d, RV_A1; call rv_r
-    mov edi, r12d; call rv_emit_clamp; jmp .Lrvb_ret
+    cmp r12d, TY_U32; jne 3f
+    # Check the upper word before a signed clamp can misinterpret bit 63.
+    mov edi, 0x13; mov esi, 5; mov edx, RV_T0; mov ecx, RV_A0; mov r8d, 32; call rv_i # srli t0, a0, 32
+    mov edi, 0; mov esi, RV_T0; mov edx, RV_ZERO; mov ecx, 12; call rv_emit_b_short # beq t0, zero, +12
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; xor ecx, ecx; mov r8d, -1; call rv_i # li a0, -1
+    mov edi, 0x13; mov esi, 5; mov edx, RV_A0; mov ecx, RV_A0; mov r8d, 32; call rv_i # srli a0, a0, 32
+    jmp .Lrvb_ret
+3:  mov edi, r12d; call rv_emit_clamp; jmp .Lrvb_ret
 
 .Lrvb_add:
     cmp qword ptr [rip + g_no_ovf_checks], 0

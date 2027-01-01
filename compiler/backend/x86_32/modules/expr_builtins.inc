@@ -22,6 +22,12 @@ x32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lx32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lx32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lx32b_mulw
+    cmp ebx, TOK_STAR_SAT;   jne .Lx32b_ret
+    cmp r12d, TY_U32; je 1f
+    cmp r12d, TY_U64; jne .Lx32b_ret
+1:  mov edi, 0xE1F7; call x32_u16                   # mul ecx
+    mov edi, 0xC919; call x32_u16                   # sbb ecx, ecx (all ones if high word != 0)
+    mov edi, 0xC809; call x32_u16                   # or eax, ecx
     jmp .Lx32b_ret
 
 .Lx32b_addw:

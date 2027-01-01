@@ -97,9 +97,6 @@ function TK_TRY(): i64      { return 68; }
 function TK_CATCH(): i64    { return 69; }
 function TK_QUESTION(): i64 { return 70; }
 function TK_QQ(): i64       { return 71; }
-function TK_MATCH(): i64    { return 72; }
-function TK_ASYNC(): i64    { return 73; }
-function TK_AWAIT(): i64    { return 74; }
 function TK_FATARROW(): i64 { return 75; }
 
 // Integer arithmetic uses a word, but slice arguments require exact element types.
@@ -271,9 +268,6 @@ export function lexSource(ir: i64[], mem: u8[]) {
             else if (srcEqStr(mem, start, l, "as"))       { k = TK_AS(); }
             else if (srcEqStr(mem, start, l, "try"))      { k = TK_TRY(); }
             else if (srcEqStr(mem, start, l, "catch"))    { k = TK_CATCH(); }
-            else if (srcEqStr(mem, start, l, "match"))    { k = TK_MATCH(); }
-            else if (srcEqStr(mem, start, l, "async"))    { k = TK_ASYNC(); }
-            else if (srcEqStr(mem, start, l, "await"))    { k = TK_AWAIT(); }
             addTok(ir, k, start, l, line);
             continue;
         }
@@ -402,6 +396,63 @@ function peekNextK(ir: i64[]): i64 {
     if (p >= ir[ST_TOK_CNT()]) { return TK_EOF(); }
     return ir[TOK_BASE() + p * 4 + 0];
 }
+
+function startsAsyncFn(ir: i64[], mem: u8[], offset: i64): bool {
+    const pos = ir[ST_TOK_POS()] + offset;
+    if (pos + 1 >= ir[ST_TOK_CNT()]) { return false; }
+    const tok = TOK_BASE() + pos * 4;
+    return ir[tok] == TK_IDENT() && ir[tok + 4] == TK_FN() &&
+        srcEqStr(mem, ir[tok + 1], ir[tok + 2], "async");
+}
+
+// `match(x)` is a call unless the closing parenthesis is followed by a block.
+function matchHead(ir: i64[], pos: i64): bool {
+    if (pos + 1 >= ir[ST_TOK_CNT()]) { return false; }
+    const next = ir[TOK_BASE() + (pos + 1) * 4];
+    if (next != TK_LPAREN()) {
+        return next == TK_IDENT() || next == TK_INT() || next == TK_FLOAT() ||
+            next == TK_STR() || next == TK_TRUE() || next == TK_FALSE() || next == TK_MINUS();
+    }
+    let depth = 1;
+    for (let i = pos + 2; i < ir[ST_TOK_CNT()]; i = i + 1) {
+        const k = ir[TOK_BASE() + i * 4];
+        if (k == TK_LPAREN()) { depth = depth + 1; }
+        if (k == TK_RPAREN()) { depth = depth - 1; }
+        if (depth == 0) {
+            return i + 1 < ir[ST_TOK_CNT()] && ir[TOK_BASE() + (i + 1) * 4] == TK_LBRACE();
+        }
+    }
+    return false;
+}
+
+function startsMatch(ir: i64[], mem: u8[]): bool {
+    if (peekNextK(ir) != TK_MINUS()) { return matchHead(ir, ir[ST_TOK_POS()]); }
+    // `match - x` needs its own block, beyond any nested match arms.
+    let depth = 0;
+    let pending = 0;
+    for (let i = ir[ST_TOK_POS()] + 2; i < ir[ST_TOK_CNT()]; i = i + 1) {
+        const tok = TOK_BASE() + i * 4;
+        const k = ir[tok];
+        if (k == TK_LPAREN() || k == TK_LBRACK()) { depth = depth + 1; }
+        else if (k == TK_RPAREN() || k == TK_RBRACK() || k == TK_RBRACE()) {
+            if (depth == 0) { return false; }
+            depth = depth - 1;
+        } else if (k == TK_LBRACE()) {
+            if (depth == 0) {
+                if (pending == 0) { return true; }
+                pending = pending - 1;
+            }
+            depth = depth + 1;
+        } else if (depth == 0) {
+            if (k == TK_SEMI() || k == TK_COMMA() || k == TK_FATARROW()) { return false; }
+            if (k == TK_IDENT() && srcEqStr(mem, ir[tok + 1], ir[tok + 2], "match") && matchHead(ir, i)) {
+                pending = pending + 1;
+            }
+        }
+    }
+    return false;
+}
+
 function adv(ir: i64[]) {
     if (ir[ST_TOK_POS()] + 1 < ir[ST_TOK_CNT()]) {
         ir[ST_TOK_POS()] = ir[ST_TOK_POS()] + 1;
@@ -1133,7 +1184,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         if (peekK(ir) == TK_RPAREN()) { adv(ir); }
         return t;
     }
-    if (k == TK_MATCH()) {
+    if (k == TK_IDENT() && l == 5 && srcEqStr(mem, p, l, "match") && startsMatch(ir, mem)) {
         adv(ir);
         let hadParen = false;
         if (peekK(ir) == TK_LPAREN()) { hadParen = true; adv(ir); }
@@ -1456,9 +1507,14 @@ function parseCast(ir: i64[], mem: u8[]): i64 {
 }
 
 function parseUnary(ir: i64[], mem: u8[]): i64 {
-    if (peekK(ir) == TK_AWAIT()) {
-        adv(ir);
-        return parseUnary(ir, mem);
+    if (peekK(ir) == TK_IDENT() && peekLen(ir) == 5 && srcEqStr(mem, peekPos(ir), 5, "await")) {
+        const next = peekNextK(ir);
+        if (next == TK_IDENT() || next == TK_INT() || next == TK_FLOAT() || next == TK_STR() ||
+            next == TK_TRUE() || next == TK_FALSE() || next == TK_BANG() || next == TK_TILDE() ||
+            (next == TK_LPAREN() && findFn(ir, mem, peekPos(ir), 5) < 0)) {
+            adv(ir);
+            return parseUnary(ir, mem);
+        }
     }
     if (peekK(ir) == TK_MINUS()) {
         adv(ir);
@@ -2929,7 +2985,7 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
                 if (peekK(ir) == TK_EXPORT()) { adv(ir); continue; }
                 let mUnsafe: i64 = 0;
                 if (peekK(ir) == TK_UNSAFE()) { mUnsafe = 1; adv(ir); }
-                if (peekK(ir) == TK_ASYNC()) { adv(ir); }
+                if (startsAsyncFn(ir, mem, 0)) { adv(ir); }
                 if (peekK(ir) == TK_FN()) {
                     const mfid = fidCursor;
                     fidCursor = fidCursor + 1;
@@ -2996,11 +3052,11 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
         }
         // Optional `unsafe` / `async` before `fn`/`function`
         let fnUnsafe: i64 = 0;
-        if (peekK(ir) == TK_UNSAFE() && (peekNextK(ir) == TK_FN() || peekNextK(ir) == TK_ASYNC())) {
+        if (peekK(ir) == TK_UNSAFE() && (peekNextK(ir) == TK_FN() || startsAsyncFn(ir, mem, 1))) {
             fnUnsafe = 1;
             adv(ir);
         }
-        if (peekK(ir) == TK_ASYNC() && peekNextK(ir) == TK_FN()) {
+        if (startsAsyncFn(ir, mem, 0)) {
             adv(ir);
         }
         if (peekK(ir) == TK_FN()) {
