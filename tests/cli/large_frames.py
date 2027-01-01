@@ -40,6 +40,29 @@ def check(compiler):
                     if result != f"{sum(range(513)) + 256 + 512}\n".encode():
                         raise AssertionError(result)
 
+        # x86-64 tracks at most 4096 variables for register allocation and
+        # range analysis. Cross the limit, then shrink and regrow the set.
+        def with_locals(name, count):
+            return (
+                f"function {name}(seed: i64): i64 {{\n"
+                + "".join(f"    let v{i} = seed + {i};\n" for i in range(count))
+                + f"    let pair = [v0, v{count - 1}];\n"
+                + "    return pair[0] + pair[1];\n}\n"
+            )
+
+        source.write_text(
+            with_locals("wide", 4100)
+            + "function tiny(): i64 { return 3; }\n"
+            + with_locals("narrow", 9)
+            + "function main() { println(wide(1) + tiny() + narrow(2)); }\n"
+        )
+        for flags in ([], ["--release"]):
+            subprocess.run([compiler, "build", "--target", "x86_64", *flags,
+                            source, "-o", root / "app"], check=True, stdout=subprocess.DEVNULL)
+            result = subprocess.check_output([root / "app"], timeout=10)
+            if result != b"4116\n":
+                raise AssertionError(result)
+
 
 if __name__ == "__main__":
     check(sys.argv[1])

@@ -386,15 +386,6 @@ multicore_detect:
 1:  mov qword ptr [rip + g_cpu_count], rax
     leave; ret
 
-.global multicore_spawn_and_join
-multicore_spawn_and_join:
-    push rbp; mov rbp, rsp
-    mov rax, rdi
-    mov rdi, rsi
-    call rax
-    xor eax, eax
-    leave; ret
-
 .global write_cstr
 write_cstr:
     push rbx; push r12; sub rsp, 8

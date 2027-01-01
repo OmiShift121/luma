@@ -95,6 +95,20 @@ def test_packages(compiler, root):
     source.write_text('import { factor } from "units";\nimport { area } from "geometry";\n'
                       'println(area(6) + factor());\n')
     assert invoke(app, "run") == "50"
+
+    # Both modules bind the same namespace, with an import-free module
+    # between them in load order. Each must resolve its own dependency.
+    helper = library / "src/helper.lm"
+    original_source = source.read_text()
+    original_helper = helper.read_text()
+    helper.write_text('import * as units from "units";\n'
+                      'export function height(): i64 { return units.factor(); }\n')
+    source.write_text('import * as units from "units";\nimport { area } from "geometry";\n'
+                      'println(area(6) + units.factor());\n')
+    assert invoke(app, "run", "--release") == "50"
+    source.write_text(original_source)
+    helper.write_text(original_helper)
+
     invoke(app, "install", "--path", "../support files", error="already in use")
     shadow.write_text("export function area(n: i64): i64 { return n; }\n")
     invoke(app, "check", error="ambiguous import")

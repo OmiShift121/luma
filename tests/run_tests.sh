@@ -348,6 +348,12 @@ if command -v qemu-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if python3 -B "$ROOT/tests/cli/checked_loops.py" "$LUMA"; then
+    ok "Constant remainders, checked overflow and vector reuse"
+else
+    fail "Constant remainders or vector storage"
+fi
+
 rc=0
 math_errors="$("$LUMA" check "$ROOT/tests/diagnostics/math_fail.lm" 2>&1)" || rc=$?
 if [[ "$rc" == 1 && "$math_errors" == *"error[E0401]"* && "$math_errors" == *"error[E0303]"* ]]; then
@@ -3503,6 +3509,12 @@ if python3 -B "$ROOT/tests/cli/arm64_conditions.py"; then
     ok "ARM64 compiler selects the correct x86 runtime and Linux packaging code"
 else
     fail "ARM64 assembly conditions"
+fi
+
+if python3 -B "$ROOT/tests/cli/arm64_strings.py" "$LUMA"; then
+    ok "ARM64 string hash overflow, wrapping and index checks"
+else
+    fail "ARM64 string optimizations"
 fi
 
 if python3 -B "$ROOT/tests/cli/file_results.py" "$LUMA"; then

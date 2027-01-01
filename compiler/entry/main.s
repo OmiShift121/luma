@@ -686,7 +686,7 @@ luma_entry:
     jmp .Lexit_fail
 
 .Lct_run_file:
-    call run_frontend_and_sema
+    call prepare_codegen
     test eax, eax
     jnz .Lexit_fail
     call require_runnable_target
@@ -1493,31 +1493,65 @@ check_build_output:
     mov edi, STDERR_FD; lea rsi, [rip + .Lerr_collision2]; call write_cstr
     jmp .Lexit_fail
 
-# run_frontend_and_sema() -> loads file, runs lexer, parser, sema, opt
+# Builds and tests consume the optimized tree. A check only needs the
+# frontend and target validation. Kernel C keeps its checked expressions.
+prepare_codegen:
+    call run_frontend_and_sema
+    test eax, eax
+    jnz 1f
+    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
+    je 1f
+    call opt_run
+    xor eax, eax
+1:  ret
+
+# The stages depend on each other. Run them on the caller's stack instead
+# of handing the parsed tree to a worker and immediately joining it.
 run_frontend_and_sema:
     push rbx
     call arena_reset
-
     mov rdi, qword ptr [rip + m_in_file]
     call modules_load
     cmp rax, -2
     je .Lrfs_open_err
     test rax, rax
     jnz .Lrfs_err
+    mov rdi, qword ptr [rip + m_cli_target]
+    call sema_run
+    test rax, rax
+    jnz .Lrfs_err
+    call arena_release_after_sema
 
-    # Execute sema + optimizer via multicore dispatcher (runs on worker thread when
-    # multi-core is enabled, or inline when --single-core / @single_core is set)
-    lea rdi, [rip + sema_and_opt_worker]
-    xor esi, esi
-    call multicore_spawn_and_join
-
-    cmp qword ptr [rip + g_err_count], 0
-    jne .Lrfs_err
-
+    # Directives and CLI overrides have now selected the final platform.
+    # Only the optimizer and backend need the intermediate object target.
+    cmp qword ptr [rip + g_native_link], 0
+    je .Lrfs_spin
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne .Lrfs_bad_link
+    mov edi, TARGET_X86_64
+    call sys_is_runnable_target
+    test eax, eax
+    jz .Lrfs_bad_link
+    mov qword ptr [rip + g_target], TARGET_OBJ
+.Lrfs_spin:
+    cmp qword ptr [rip + g_tcp_spin], 0; je .Lrfs_ok
+    cmp qword ptr [rip + m_link_count], 0; jne .Lrfs_bad_spin
+    cmp qword ptr [rip + g_target], TARGET_X86_64; jne .Lrfs_bad_spin
+.Lrfs_ok:
     xor eax, eax
     pop rbx
     ret
 
+.Lrfs_bad_spin:
+    lea rsi, [rip + .Lerr_spin_target]
+    jmp .Lrfs_target_err
+.Lrfs_bad_link:
+    lea rsi, [rip + .Lerr_link_target]
+.Lrfs_target_err:
+    inc qword ptr [rip + g_err_count]
+    mov edi, STDERR_FD
+    call write_cstr
+    jmp .Lrfs_err
 .Lrfs_open_err:
     mov edi, STDERR_FD; lea rsi, [rip + .Lerr_open1]; call write_cstr
     mov edi, STDERR_FD; mov rsi, qword ptr [rip + m_in_file]; call write_cstr
@@ -1526,45 +1560,6 @@ run_frontend_and_sema:
     mov eax, 1
     pop rbx
     ret
-
-sema_and_opt_worker:
-    mov rdi, qword ptr [rip + m_cli_target]
-    call sema_run
-    test rax, rax
-    jnz .Lsow_done
-    call arena_release_after_sema
-    # Directives and CLI overrides have now selected the final platform.
-    # Only the optimizer and backend need the intermediate object target.
-    cmp qword ptr [rip + g_native_link], 0
-    je .Lsow_opt
-    cmp qword ptr [rip + g_target], TARGET_X86_64
-    jne .Lsow_bad_link
-    mov edi, TARGET_X86_64
-    call sys_is_runnable_target
-    test eax, eax
-    jz .Lsow_bad_link
-    mov qword ptr [rip + g_target], TARGET_OBJ
-.Lsow_opt:
-    cmp qword ptr [rip + g_tcp_spin], 0; je 1f
-    cmp qword ptr [rip + m_link_count], 0; jne .Lsow_bad_spin
-    cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
-.Lsow_bad_spin:
-    inc qword ptr [rip + g_err_count]
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_spin_target]
-    jmp write_cstr
-1:
-    # The target C compiler optimizes the original checked expressions.
-    cmp qword ptr [rip + g_target], TARGET_KERNEL_C
-    je .Lsow_done
-    call opt_run
-.Lsow_done:
-    ret
-.Lsow_bad_link:
-    inc qword ptr [rip + g_err_count]
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_link_target]
-    jmp write_cstr
 
 # compile_pipeline() -> runs full frontend + sema + opt + target backend
 compile_pipeline:
@@ -1575,7 +1570,7 @@ compile_pipeline:
     je 1f
     mov qword ptr [rip + g_native_link], 1
 1:
-    call run_frontend_and_sema
+    call prepare_codegen
     test eax, eax
     jnz .Lcp_err
     call backend_emit_for_target

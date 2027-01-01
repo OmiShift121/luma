@@ -43,10 +43,13 @@ def run(args, work):
         "selfhost": [args.selfhost, "build", "--release", "race.lm"],
         "clang": ["clang", "-O3", "race.c"],
     }
+    if args.baseline:
+        commands["baseline"] = [args.baseline, "build", "--release", "race.lm"]
     for name, cmd in commands.items():
         version = capture(cmd[0], "--version" if name == "clang" else "-V").splitlines()[0]
         if name != "clang":
-            if not version.startswith(f"luma {args.version} (") or ("native self-hosted" in version) != (name == "selfhost"):
+            prefix = "luma " if name == "baseline" else f"luma {args.version} ("
+            if not version.startswith(prefix) or ("native self-hosted" in version) != (name == "selfhost"):
                 raise SystemExit(f"Unexpected {name} compiler: {version}")
         binary = work / name
         subprocess.run([*cmd, "-o", binary], timeout=60, check=True)
@@ -55,7 +58,7 @@ def run(args, work):
             rows[name]["compiler_sha256"] = hashlib.sha256(cmd[0].read_bytes()).hexdigest()
     # Rotate execution order and discard a complete warmup for each entrant.
     names = list(commands)
-    for r in range(7):
+    for r in range(1 + 2 * len(names)):
         start = r % len(names)
         for name in names[start:] + names[:start]:
             t0 = time.perf_counter_ns()
@@ -78,9 +81,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--luma", type=Path, default=build.ROOT / "build/luma")
     parser.add_argument("--selfhost", type=Path, default=build.ROOT / "build/luma-selfhost")
+    parser.add_argument("--baseline", type=Path, help="also time an earlier assembly compiler")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.luma, args.selfhost = args.luma.resolve(), args.selfhost.resolve()
+    if args.baseline:
+        args.baseline = args.baseline.resolve()
     args.version = (build.ROOT / "VERSION").read_text().strip()
     original = Path.cwd()
     with tempfile.TemporaryDirectory() as directory:

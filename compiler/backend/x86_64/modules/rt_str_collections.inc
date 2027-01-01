@@ -682,6 +682,7 @@
     pause
     jmp .Lvg_lock
 .Lvg_have:
+    cmp r14, 262144; ja .Lvg_large
     xor ebx, ebx                            # best slot ptr (0 = none)
     mov r9, -1                              # best slot size
     lea rcx, [r8 + 16]
@@ -707,6 +708,7 @@
     mov qword ptr [rbx], 0
     mov qword ptr [rbx + 8], 0
     sub qword ptr [r8 + 8], r9
+.Lvg_reuse:
     mov dword ptr [r8], 0
     mov r14, r9
     cmp qword ptr [r12 + 8], 0
@@ -719,6 +721,15 @@
     rep stosq
     pop rax
     jmp .Lvg_have_mem
+.Lvg_large:
+    # One separate slot in the 128-byte cache header. The kernel can
+    # discard any page, including the old header, until it is rewritten.
+    mov r9, qword ptr [r8 + 88]
+    cmp r9, r14; jb .Lvg_cache_miss
+    mov rax, qword ptr [r8 + 80]
+    mov qword ptr [r8 + 80], 0
+    mov qword ptr [r8 + 88], 0
+    jmp .Lvg_reuse
 .Lvg_cache_miss:
     mov dword ptr [r8], 0
 .Lvg_alloc:
@@ -918,10 +929,18 @@
     mov dword ptr [rdi + 8], 0              # release static BSS scratch lock (0 syscalls!)
     pop rax
     ret
-2:  cmp rsi, 262144
+2:  cmp rsi, 4194304
     ja .Lvf_unmap
 .Lvf_vcache:
     lea r8, [rip + 0]
+    cmp rsi, 262144; jbe .Lvf_lock
+    # MADV_FREE can recycle cold pages under memory pressure. Keep at
+    # most one large region and never hold the spin lock across a syscall.
+    cmp qword ptr [r8 + 80], 0; jne .Lvf_unmap
+    mov edx, 8
+    mov eax, 28                             # SYS_madvise
+    syscall
+    test eax, eax; jnz .Lvf_unmap
 .Lvf_lock:
     lock bts dword ptr [r8], 0
     jnc .Lvf_have
@@ -929,6 +948,7 @@
     jmp .Lvf_lock
 .Lvf_have:
     mov rdx, qword ptr [r8 + 8]
+    cmp rsi, 262144; ja .Lvf_large
     add rdx, rsi
     cmp rdx, 524288
     ja .Lvf_unlock_unmap
@@ -940,6 +960,10 @@
     add rcx, 16
     cmp rcx, r9
     jb .Lvf_scan
+    jmp .Lvf_unlock_unmap
+.Lvf_large:
+    lea rcx, [r8 + 80]
+    cmp qword ptr [rcx], 0; je .Lvf_store
 .Lvf_unlock_unmap:
     mov dword ptr [r8], 0
 .Lvf_unmap:

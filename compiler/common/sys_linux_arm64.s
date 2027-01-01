@@ -80,16 +80,6 @@ multicore_detect:
     str x10, [x9]
     ret
 
-.global multicore_spawn_and_join
-multicore_spawn_and_join:
-    mov x16, x1
-    mov x1, x2
-    str x30, [x28, #-8]!
-    blr x16
-    ldr x30, [x28], #8
-    mov x0, #0
-    ret
-
 // Bridge for the inline x86_64 system calls in compiler/entry/main.s.
 //   x0=35 (SYS_NANOSLEEP) sleeps for the requested interval in x1.
 //   x0=84 (SYS_RMDIR): unlinkat(AT_FDCWD, x1=path, AT_REMOVEDIR)

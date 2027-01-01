@@ -1152,7 +1152,13 @@ a64_emit_expr:
 
 .Lae_arith:
     mov rdi, r12
-    call a64_set_loc
+    mov rcx, qword ptr [rip + a64_tre_return]
+    test rcx, rcx; jz 1f
+    mov rax, qword ptr [rcx + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp rax, r12; jne 1f
+    mov rdi, rcx
+1:  call a64_set_loc
     mov edi, ebx
     mov esi, dword ptr [r12 + NODE_OFF_AUX]
     call a64_emit_binop

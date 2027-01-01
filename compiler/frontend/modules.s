@@ -15,6 +15,9 @@ g_cur_mod:      .quad 0         # module whose names are visible to sema_find_fn
 g_src_text:     .quad 0         # text of the module being lexed or reported on
 .global g_imp_count
 g_imp_count:    .quad 0
+# Module m owns the half-open interval [start[m], start[m + 1]).
+.global g_mod_imp_start
+g_mod_imp_start: .space (MOD_MAX + 1) * 4
 md_src_used:    .quad 0
 md_path_len:    .quad 0
 .global g_mod_tab
@@ -71,6 +74,7 @@ modules_load:
     test rax, rax
     js .Lml_open_err
 .Lml_run_parser:
+    mov dword ptr [rip + g_mod_imp_start], 0
     call parser_begin
     xor ebx, ebx
 .Lml_loop:
@@ -96,6 +100,11 @@ modules_load:
     mov edi, dword ptr [rcx + MOD_OFF_TOK0]
     mov esi, ebx
     call parser_module
+    # Parsing appends imports in module order. Store an end even when
+    # the current file imports nothing or an earlier request had more.
+    mov eax, dword ptr [rip + g_imp_count]
+    lea rcx, [rip + g_mod_imp_start]
+    mov dword ptr [rcx + rbx * 4 + 4], eax
     cmp qword ptr [rip + g_err_count], 0
     jne .Lml_err
     inc rbx
