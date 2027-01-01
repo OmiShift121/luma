@@ -251,6 +251,13 @@ jobs:
           python3 tools/run_examples.py --luma ./build/luma
           python3 tools/run_regressions.py --luma ./build/luma
 
+      - name: Check the Intel compiler itself under Rosetta
+        run: |
+          make NATIVE_ARM64=0 BUILD_DIR=build/intel
+          test "$(lipo -archs build/intel/luma)" = x86_64
+          ./build/intel/luma -vV
+          ./build/intel/luma examples/scripts/hello.lm
+
       - name: Verify runnable and build-only examples targeting macOS x86_64
         run: |
           python3 tools/run_examples.py --luma ./build/luma --target macos-x86_64 --skip-direct
