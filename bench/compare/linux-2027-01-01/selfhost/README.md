@@ -1,5 +1,57 @@
 # Luma self-hosting measurements on Linux
 
+## Development build on Linux x86-64
+
+[Revision `fd10b0b`](https://github.com/luma-lang/luma/commit/fd10b0bc0d869791b1d2abbf6994938dcce76862) ran
+on logical CPU 12 of an AMD Ryzen 9 5950X with Linux 7.4.0. Both Luma
+compilers report version 0.11.0. The development build includes the new
+diagnostics, worker support and editor commands.
+
+### Rebuilding the same compiler
+
+Each row uses the same source tree and one compiler process per command.
+The [40 recorded rounds](samples/rebuild-fd10b0b.json) followed two warmups.
+We measured process launch through exit, checked every binary against its
+compiler's first output and excluded the verification time.
+
+| Compiler | Median check | Median rebuild | Rebuilt binary |
+| --- | ---: | ---: | ---: |
+| Assembly compiler | 49.66 ms | 61.50 ms | 907,073 B |
+| Self-hosted compiler | 34.22 ms | 50.65 ms | 1,149,323 B |
+
+### Running the generated programs
+
+[Ten measured launches](samples/programs-fd10b0b.json) followed one warmup
+for each program. Each program ran in each position twice. Each launch
+included startup, file reads, eleven workloads with fourteen seeds each,
+and output. All 154 answers matched the Python reference on every launch.
+These whole-program times include more work than the individual kernel
+timings below. Compare programs within this table.
+
+| Program | Median runtime | Executable |
+| --- | ---: | ---: |
+| Luma, assembly compiler | 103.11 ms | 8,495 B |
+| Luma, self-hosted compiler | 141.98 ms | 9,045 B |
+| C, Clang `-O3` | 156.25 ms | 28,920 B |
+| Rust, `rustc -O` | 157.22 ms | 544,080 B |
+| Go, `go build` | 205.02 ms | 2,501,937 B |
+
+The self-hosted compiler rebuilt itself faster. The assembly compiler
+produced the fastest and smallest executable in this run. Times vary by
+machine, workload and compiler flags. The C, Rust and Go binaries use
+their toolchains' default linking and debug information settings.
+
+From the repository root, build and test the revision above, then run
+
+```sh
+make
+make bootstrap BOOTSTRAP_SEED=build/luma
+taskset -c 12 python3 -B bench/race/compare_compilers.py --rust --go --output build/programs.json
+taskset -c 12 python3 -B bench/selfhost.py --rounds 40 --sort --output build/rebuild.json
+```
+
+## Earlier measurements
+
 On January 1, 2027 we timed [ab5a0f4](https://github.com/luma-lang/luma/commit/ab5a0f44a2dc00d8bb7df270ffbd349f00bd5393)
 on a Ryzen 9 5950X running Linux 7.4.0. Each run used one logical CPU.
 The first run used CPU 5. Its sibling thread was busy during a spot check,
