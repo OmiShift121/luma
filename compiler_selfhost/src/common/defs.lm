@@ -130,28 +130,28 @@ export function initArenaLayout(ir: i64[], isLarge: i64) {
         ir[80] = 1024;      // LBL_MAX
         ir[81] = 7600;      // IR_MAX
     } else if (isLarge == 2) {
-        // Tier 2 (64-bit medium: 14 MiB ir + 4 MiB mem)
+        // Tier 2 (64-bit medium: 16 MiB ir + 4 MiB mem)
         ir[61] = 3145728;   // MEM_RO (3 MiB code/src, 1 MiB rodata)
         ir[62] = 3145000;   // SRC_MAX
         ir[63] = 3145000;   // CODE_MAX
         ir[64] = 1048000;   // RO_MAX
-        ir[65] = 902272;    // FN_BASE (TOK 96..902240 = 225536 tokens)
-        ir[66] = 914624;    // SYM_BASE (2048 fns * 6 = 12288)
-        ir[67] = 980224;    // STRUCT_BASE (8192 syms * 8 = 65536)
-        ir[68] = 982336;    // FIELD_BASE (512 structs * 4 = 2048)
-        ir[69] = 990592;    // PAT_BASE (2048 fields * 4 = 8192)
-        ir[70] = 1252800;   // LBL_BASE (65536 patches * 4 = 262144)
-        ir[71] = 1285632;   // IR_BASE (16384 labels * 2 = 32768)
-        ir[72] = 1825792;   // VS_BASE (180000 IR * 3 = 540000 -> 1825632)
-        ir[73] = 1834112;   // HS_BASE (4096 VS slots * 2 = 8192)
-        ir[74] = 225536;    // TOK_MAX
+        ir[65] = 1048704;   // FN_BASE (TOK 96..1048672 = 262144 tokens)
+        ir[66] = 1061056;   // SYM_BASE (2048 fns * 6 = 12288)
+        ir[67] = 1126656;   // STRUCT_BASE (8192 syms * 8 = 65536)
+        ir[68] = 1128768;   // FIELD_BASE (512 structs * 4 = 2048)
+        ir[69] = 1137024;   // PAT_BASE (2048 fields * 4 = 8192)
+        ir[70] = 1399232;   // LBL_BASE (65536 patches * 4 = 262144)
+        ir[71] = 1448448;   // IR_BASE (24576 labels * 2 = 49152)
+        ir[72] = 2087584;   // VS_BASE (212992 IR * 3 = 638976 -> 2087424)
+        ir[73] = 2095904;   // HS_BASE (4096 VS slots * 2 = 8192)
+        ir[74] = 262144;    // TOK_MAX
         ir[75] = 2048;      // FN_MAX
         ir[76] = 8192;      // SYM_MAX
         ir[77] = 512;       // STRUCT_MAX
         ir[78] = 2048;      // FIELD_MAX
         ir[79] = 65536;     // PAT_MAX
-        ir[80] = 16384;     // LBL_MAX
-        ir[81] = 180000;    // IR_MAX
+        ir[80] = 24576;     // LBL_MAX
+        ir[81] = 212992;    // IR_MAX
     } else if (isLarge != 0) {
         // Tier 3 (64-bit full unlimited: 512 MiB ir + 160 MiB mem)
         ir[61] = 134217728; // MEM_RO (128 MiB code/src, 32 MiB rodata -> 160 MiB mem)
@@ -273,11 +273,14 @@ export function HLP_SHIFT(): i64     { return 25; }
 export function HLP_ZERO(): i64      { return 26; }
 export function HLP_BOUNDS(): i64    { return 27; }
 
-// The loop parser is finished before helper offsets are recorded.
+export function HLP_INDEX_DETAIL(): i64 { return 28; }
+
+// Parsing is finished before helper offsets are recorded.
 export function arithmeticSlot(hid: i64): i64 {
     if (hid == HLP_OVERFLOW()) { return ST_LOOP_DEP(); }
     if (hid == HLP_SHIFT()) { return ST_BRK_LBL(); }
     if (hid == HLP_ZERO()) { return ST_CNT_LBL(); }
+    if (hid == HLP_INDEX_DETAIL()) { return ST_IN_UNSAFE(); }
     return ST_COPY_DST();
 }
 
@@ -378,6 +381,7 @@ export function OP_BOX(): i64          { return 100; } // a=owned copy size
 export function OP_LIBRARY(): i64      { return 97; }  // JSON 0..12, regex 16..23
 export function OP_MAP(): i64          { return 96; }  // a=set/get/has/remove/free/clone, b=string key
 export function OP_SOCKET(): i64       { return 95; }  // a=operation, b=argument count
+export function OP_IDX_DEST(): i64     { return 103; } // checked element address for a pending store
 export function OP_INDEX_TYPED(): i64  { return 94; }  // a=load/store/addr opcode, b=signed element width
 export function OP_RECORD_COPY(): i64  { return 93; }  // a=size, b=1 for source followed by destination, returning destination
 export function OP_TEXT(): i64         { return 92; }  // 0=concat, 1..3=format i64/u64/f64, 4=join, 5=dirname
@@ -555,7 +559,7 @@ export function getHelperOff(ir: i64[], hid: i64): i64 {
     if (hid == HLP_VEC_Z())    { return ir[ST_H_VEC_Z()]; }
     if (hid == HLP_PROD_EXT()) { return ir[ST_H_PROD_EXT()]; }
     if (hid == HLP_ALLOC())    { return ir[ST_H_ALLOC()]; }
-    if (hid >= HLP_OVERFLOW() && hid <= HLP_BOUNDS()) { return ir[arithmeticSlot(hid)]; }
+    if (hid >= HLP_OVERFLOW() && hid <= HLP_INDEX_DETAIL()) { return ir[arithmeticSlot(hid)]; }
     return ir[ST_H_PNL()];
 }
 
@@ -572,8 +576,8 @@ export function calcBssRelCode(tgt: i64, codeLen: i64, roLen: i64): i64 {
     if (isTargetWin(tgt)) {
         let tv = codeLen + roLen;
         if (tv == 0) { tv = 1; }
-        // Windows .idata starts at alignUp(tv, 4096) relative to .text; writable scratch at .idata + 0x180
-        return alignUp(tv, 4096) + 0x180;
+        // Windows .idata starts at alignUp(tv, 4096) relative to .text; writable scratch at .idata + 0x400
+        return alignUp(tv, 4096) + 0x400;
     }
     if (tgt == TGT_MACOS_A64() || tgt == TGT_MACOS_X64()) {
         const codeOff: i64 = 0x2C0;

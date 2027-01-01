@@ -183,6 +183,7 @@ split_copy:
     ret
 """)
     chunks["Text"] = "\n".join(dispatch + ["ud2"] + bodies)
+    chunks["BoundsLinux"] = (OUTPUT.parent / "bounds_linux.s").read_text()
     chunks["Socket"] = (OUTPUT.parent / "socket_linux.s").read_text()
     maps = [(OUTPUT.parent / "map_linux.s").read_text(),
             section("modules/rt_str_net_epoll.inc", ".Lrt_str_eq_start", ".Lrt_str_eq_end")]

@@ -50,7 +50,7 @@ server.
 
 ## Current language coverage
 
-The Linux x86-64 bootstrap passes all 97 paired programs in `tests/run`
+Linux x86-64 and ARM64 pass all 97 paired programs in `tests/run`
 in both debug and release. The default suite discovers every `.out`
 fixture. Use `make selfhost-parity` to run those checks separately.
 
@@ -64,15 +64,17 @@ The x86-64 and ARM64 Linux backends check arithmetic overflow, division
 by zero, shifts and indexing in both profiles. Explicit wrapping operators
 retain their wrapping behavior. The [runtime tests](../tests/cli/selfhost_runtime.py)
 check exit status 101 and the error category for 215 debug and release
-cases. Errors still lack the full compiler's source locations and bounds
-details. The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
+cases. On Linux x86-64 the tests compare the index and length when the
+reference emits bounds details. An invalid array or slice destination
+traps before a call on the right-hand side can have side effects.
+Some fused checks still report only the category. Runtime source
+locations and function names remain open work. The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
 the first error code on 19 invalid programs in both `check` and release builds.
 They also test valid programs near those error cases.
 
-Linux ARM64 currently runs 66 of the 97 output fixtures in both profiles.
-The [ARM64 runner](../tests/cli/selfhost_arm64_pairs.py) reports unsupported
-fixtures by compiler error and fails if a previously working program
-regresses. To test an ARM64 compiler on an x86-64 Linux machine, run
+The [ARM64 runner](../tests/cli/selfhost_arm64_pairs.py) tests both
+profiles and identifies regressions by fixture name. To test the compiler
+itself under QEMU on a Linux x86-64 machine, run
 
 ```sh
 python3 tools/bootstrap.py --seed build/luma-selfhost --host linux-arm64 --output build/luma-arm64
@@ -135,6 +137,36 @@ checked-in source and need no runtime code generator.
 The x86-64 production routines have a separate generator.
 Run `python3 tools/compress_blobs.py --x86-prod` after editing the assembly
 in `compiler/backend/x86_64/prod_ext/`.
+
+The ARM64 and cross-platform host runtime generators are
+`python3 tools/selfhost_arm64.py` and `python3 tools/selfhost_hosts.py`.
+Run them after editing the corresponding assembly sources in
+`src/backend/arm64` or `src/backend/host`. The ARM64 backend emits
+only the helpers the program needs.
+
+## Building host images for 0.12 development
+
+On Linux x86-64, build the verified compiler, then use it to produce
+all 12 host images in a separate directory.
+
+```sh
+make bootstrap
+LUMA=build/luma-selfhost DIST=build/selfhost-dist bash tools/build_dist_compilers.sh
+python3 tests/cli/selfhost_hosts.py --dist build/selfhost-dist
+```
+
+The host test checks executable formats and Windows imports. With QEMU
+installed on Linux it also exercises the x86, ARM32 and RISC-V compilers
+on programs with multiple files, command-line arguments and file I/O.
+Run the same test on Windows with the images from Linux to exercise the
+local architecture. The x64 and ARM64 tests also rebuild the compiler
+twice and compare each generation with the cross-built image.
+
+Compact images use smaller, fixed buffers. Build them with the Luma seed
+for `check --batch`. The assembly seed lacks the required line reader on
+these targets, so those images diagnose the unsupported command.
+Building a host image does not establish that it can rebuild itself or
+run the complete language suite.
 
 ## Testing and benchmarks
 

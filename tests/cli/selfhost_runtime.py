@@ -39,11 +39,29 @@ def fixtures(full, compiler, work, target):
             for runner in ([None, target] if target else [None]):
                 result = execute(compiler, source, work, flags, runner)
                 assert result.returncode == 101 and kind in result.stderr, (source, flags, runner, kind, result)
+                if not runner:
+                    detail = re.search(rb"index out of bounds \(index -?\d+, length \d+\)", messages[0])
+                    if detail:
+                        assert detail[0] in result.stderr, (source, flags, detail[0], result)
                 if reference:
                     assert result.stdout == reference.stdout, (source, flags, runner, reference, result)
             count += 1
     assert count
     print(f"Matched error category and status for {count} debug/release cases")
+
+
+def indexed_stores(compiler, work):
+    source = work / "store.lm"
+    for ty in ("u8", "i16", "u32", "i64"):
+        for index, expected in (("i64.MIN", -9223372036854775808), ("1", 1), ("4294967296", 4294967296)):
+            source.write_text(f"function value(): {ty} {{ println(42); return 7; }}\n"
+                              f"function main() {{ let a: {ty}[1] = [3]; let i = {index}; a[i] = value(); }}\n")
+            for flags in ([], ["--release"]):
+                result = execute(compiler, source, work, flags, None)
+                detail = f"index out of bounds (index {expected}, length 1)".encode()
+                assert result.returncode == 101 and detail in result.stderr, (ty, index, flags, result)
+                assert not result.stdout, (ty, index, flags, result)
+    print("Checked store destinations before side effects for four element widths")
 
 
 def integers(compiler, work, target):
@@ -97,6 +115,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         fixtures(args.full and args.full.resolve(), args.compiler.resolve(), Path(tmp), args.qemu)
+        indexed_stores(args.compiler.resolve(), Path(tmp))
         integers(args.compiler.resolve(), Path(tmp), None)
         if args.qemu:
             integers(args.compiler.resolve(), Path(tmp), args.qemu)

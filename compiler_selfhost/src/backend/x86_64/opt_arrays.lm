@@ -6,7 +6,7 @@ import {
     OP_JMP, OP_VEC_PUSH, OP_AND, OP_OR, OP_XOR, OP_CAST,
     ST_CODE_LEN, PAT_HELPER, HLP_BOUNDS, emit8, emit32, addPatch
 } from "../../common/defs.lm";
-import { checkResult, checked } from "./checked.lm";
+import { checkResult, checked, indexGuard } from "./checked.lm";
 import { loadLocal, storeLocal } from "./opt.lm";
 
 // An array base is a fixed frame displacement. Check the final subscript
@@ -43,9 +43,7 @@ export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         checkResult(ir, mem, ir[p + 14]);
     } else { loadLocal(ir, mem, ir[p + 7], 1); }
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, ir[p + 4]);
-    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83);
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
-    emit32(ir, mem, 0);
+    indexGuard(ir, mem, 1, -1 - ir[p + 4]);
     const disp = -(ir[p + 1] + 1) * 8;
     if (update) {
         // add/sub qword [rbp + rcx*8 + disp32], imm8

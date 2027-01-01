@@ -14,10 +14,11 @@ track rebuild times separately from the performance of generated code.
 On Linux x86-64, an existing Luma compiler can build and test the next
 version without assembling a new compiler. See the [bootstrap guide](../../compiler_selfhost/)
 and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
-The assembly compiler remains the default for releases. The remaining
-work includes complete runtime diagnostics, Linux ARM64 language and
-library coverage, distribution builds for every host, editor tooling
-and the performance of generated programs.
+The 0.12 development branch builds all 12 compiler images from a
+Luma-built seed. The Linux x86-64 and ARM64 compilers pass all 97
+output fixtures in debug and release. The assembly compiler remains
+the default for releases while work continues on runtime diagnostics,
+long-running programs, native platform testing and editor tooling.
 
 ### Language and platform changes
 

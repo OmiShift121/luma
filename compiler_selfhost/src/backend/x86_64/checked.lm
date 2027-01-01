@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {
-    ST_CODE_LEN, PAT_HELPER, HLP_OVERFLOW, HLP_SHIFT, emit8, emit32, addPatch
+    ST_CODE_LEN, ST_TARGET, TGT_LINUX_X64, MEM_CODE, HLP_BOUNDS, HLP_INDEX_DETAIL, PAT_HELPER, HLP_OVERFLOW, HLP_SHIFT, emit8, emit32, addPatch
 } from "../../common/defs.lm";
 
 export function checked(bits: i64): bool {
@@ -38,4 +38,41 @@ export function checkShift(ir: i64[], mem: u8[], bits: i64) {
     // cmp rcx,width / jae also rejects a negative count.
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF9); emit8(ir, mem, width);
     trapIf(ir, mem, 0x83, HLP_SHIFT());
+}
+
+// Materialize arguments only on the failing branch. Negative operands
+// encode small nonnegative constants as -1 - value.
+function errorArg(ir: i64[], mem: u8[], dst: i64, src: i64) {
+    if (dst == src) { return; }
+    if (src < 0) {
+        emit8(ir, mem, 0xB8 + dst); emit32(ir, mem, -1 - src);
+    } else {
+        emit8(ir, mem, 0x48 | ((src >> 3) << 2)); emit8(ir, mem, 0x89);
+        emit8(ir, mem, 0xC0 | ((src & 7) << 3) | dst);
+    }
+}
+
+// The caller has already compared the index and length unsigned.
+// The length must reside outside rcx when moving the index there.
+export function indexGuard(ir: i64[], mem: u8[], index: i64, length: i64) {
+    // cmp index,length uses jae. A constant index is the immediate
+    // operand in cmp length,index, so use jbe in that case.
+    let cc = 0x83;
+    if (index < 0) { cc = 0x86; }
+    if (ir[ST_TARGET()] != TGT_LINUX_X64()) {
+        trapIf(ir, mem, cc, HLP_BOUNDS());
+        return;
+    }
+    if (index == 1 && length == 2) {
+        trapIf(ir, mem, cc, HLP_INDEX_DETAIL());
+        return;
+    }
+    emit8(ir, mem, (cc ^ 1) - 16); // short branch on success
+    const skip = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+    errorArg(ir, mem, 1, index);
+    errorArg(ir, mem, 2, length);
+    emit8(ir, mem, 0xE9);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_INDEX_DETAIL(), 0);
+    emit32(ir, mem, 0);
+    mem[MEM_CODE() + skip] = (ir[ST_CODE_LEN()] - skip - 1) as u8;
 }

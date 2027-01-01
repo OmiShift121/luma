@@ -89,6 +89,23 @@ function append(mut bytes: Vec<u8>) {
     let bytes = Vec<u8>.zeroed(514);
     append(bytes);
     assert(bytes[0] == 42 && bytes[514] == 255);
+    // Snapshots escaping a loop must survive reuse of the string arena.
+    let saved = Vec<str>.new();
+    let builder = StringBuilder.new();
+    for (let i = 0; i < 3; i += 1) {
+        builder.appendByte((65 + i) as u8);
+        saved.push(builder.toString());
+    }
+    assert(saved[0] == "A" && saved[1] == "AB" && saved[2] == "ABC");
+    let i = 0;
+    let total = 0;
+    while (i < 120) {
+        i += 1;
+        const t = "n" + i.toString();
+        if (i % 2 == 0) { continue; }
+        total += t.len();
+    }
+    assert(total == 185);
     assert(byteShift(255, 7) == 254);
     assert(i64.MIN % -1 == 0);
     assert(u64.MAX / 3 == 6148914691236517205);

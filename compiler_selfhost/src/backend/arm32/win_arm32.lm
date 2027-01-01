@@ -1,7 +1,9 @@
 // compiler_selfhost/src/backend_win_arm32.lm - Direct Windows ARM32 (ARMNT 0x01C4, 100% Thumb-2) Backend
+import { emitWindowsArm32 } from "../host/runtime.lm";
 import {
     TGT_WIN_A32, MEM_CODE,
     ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_IR_CNT, ST_MAIN_FN,
+    ST_H_OS_EXEC, HLP_OS_EXEC, usesHelper,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_RO_TRAP,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
@@ -13,6 +15,7 @@ import {
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
+    OP_OS_ARGC, OP_FS_READ_LINE, OP_FS_READ, OP_FS_WRITE, OP_FS_EXISTS, OP_OS_EXEC,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_TRAP,
     emit16, addPatch, addRodataStr, alignUp, getHelperOff, compilerLimit
 } from "../../common/defs.lm";
@@ -445,6 +448,22 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
             t2PushR0(ir, mem);
         } else if (op == OP_OS_EXIT()) {
             t2PopReg(ir, mem, 0); t2BHelper(ir, mem, HLP_EXIT());
+        } else if (op == OP_FS_READ_LINE() || (op >= OP_OS_ARGC() && op <= OP_FS_WRITE()) ||
+                   (op >= OP_FS_EXISTS() && op <= OP_OS_EXEC())) {
+            if (op == OP_FS_WRITE()) {
+                t2PopReg(ir, mem, 2); t2PopReg(ir, mem, 3);
+                emit16(ir, mem, 0x2A00); // cmp r2,#0
+                emit16(ir, mem, 0xBF48); emit16(ir, mem, 0x2200); // it mi, movmi r2,#0
+                emit16(ir, mem, 0x429A); // cmp r2,r3
+                emit16(ir, mem, 0xBF88); emit16(ir, mem, 0x461A); // it hi, movhi r2,r3
+                t2PopReg(ir, mem, 1);
+            } else if (op == OP_FS_READ()) {
+                t2PopReg(ir, mem, 2); t2PopReg(ir, mem, 1);
+            }
+            if (op != OP_OS_ARGC() && op != OP_FS_READ_LINE()) { t2PopReg(ir, mem, 0); }
+            t2MovImm32(ir, mem, 3, op);
+            t2BlHelper(ir, mem, HLP_OS_EXEC());
+            t2PushR0(ir, mem);
         } else if (op == OP_TRAP()) {
             t2BHelper(ir, mem, HLP_TRAP());
         } else if (op == OP_ENDFUNC()) {
@@ -455,6 +474,14 @@ export function codegenWA32(ir: i64[], mem: u8[]) {
         }
     }
 
+    if (usesHelper(ir, HLP_OS_EXEC())) {
+        const entry = ir[ST_CODE_LEN()];
+        ir[ST_H_OS_EXEC()] = entry;
+        t2MovWT(ir, mem, 12, 0);
+        t2MovWT(ir, mem, 12 | 256, 0);
+        addPatch(ir, entry, PAT_IAT(), 0, 12);
+        emitWindowsArm32(ir, mem);
+    }
     emitWA32Helpers(ir, mem);
 
     const codeLen = ir[ST_CODE_LEN()];

@@ -10,6 +10,15 @@ mkdir -p "$DIST"
 DIST="$(cd "$DIST" && pwd)"
 if [[ "$LUMA" == */* && "$LUMA" != /* ]]; then LUMA="$PWD/$LUMA"; fi
 
+# The full compiler cannot lower fs.readLine on compact targets. Keep
+# those builds available and diagnose --batch instead of silently ignoring input.
+compact_read='println("error[E0501]: batch checking needs a compact host built with a self-hosted seed");
+    os.exit(1);
+    return "";'
+if [[ "$("$LUMA" -V)" == *"native self-hosted"* ]]; then
+    compact_read='return fs.readLine() ?? "";'
+fi
+
 # Each build gets its own isolated copy so all 12 platforms compile safely in parallel.
 tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/luma-host.XXXXXXXX")"
 trap 'rm -rf "$tmp_root"' EXIT
@@ -47,6 +56,8 @@ build_one() {
             ;;
         *)
             cat > "$HOST_FILE" <<EOF
+import * as fs from "fs";
+import * as os from "os";
 import { runDriverWithArenas } from "./entry/driver.lm";
 
 export function hostDefaultTarget(): i64 {
@@ -58,7 +69,7 @@ export function hostTargetName(): str {
 }
 
 export function hostReadLine(): str {
-    return "";
+    $compact_read
 }
 
 export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
