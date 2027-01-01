@@ -1448,6 +1448,7 @@ cg_lstr_walk:
 cg_loop_str_reclaim_ok:
     cmp qword ptr [rip + g_target], TARGET_X86_64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_OBJ; jne .Llsr_no
 1:  cmp qword ptr [rip + cg_inl_active], 0; jne .Llsr_no

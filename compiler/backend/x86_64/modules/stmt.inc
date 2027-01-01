@@ -2663,6 +2663,7 @@ cg_case_var:
     # A checked sum must keep its sequential intermediate overflow checks.
     cmp qword ptr [rip + g_target], TARGET_X86_64; je .Lfe_check
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je .Lfe_check
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je .Lfe_check
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; jne .Lfe_normal
 .Lfe_check:
     movzx eax, byte ptr [r12 + NODE_OFF_AUX]

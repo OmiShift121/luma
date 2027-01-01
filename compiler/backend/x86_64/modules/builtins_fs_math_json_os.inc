@@ -284,8 +284,13 @@ emit_u24:
     lea rdi, [rip + .Llinux_fork]
     mov esi, .Llinux_fork_end - .Llinux_fork
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-    lea rdi, [rip + .Lmac_fork]
+    lea rdi, [rip + .Lfbsd_fork]
+    mov esi, .Lfbsd_fork_end - .Lfbsd_fork
+    jmp 1f
+2:  lea rdi, [rip + .Lmac_fork]
     mov esi, .Lmac_fork_end - .Lmac_fork
 1:  call emit_bytes
     jmp .Lce_ret

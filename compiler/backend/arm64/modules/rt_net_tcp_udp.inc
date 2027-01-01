@@ -40,6 +40,8 @@
     mov edi, 0xD2800021; call a64_emit32    # mov x1, #1
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 11f
     # Linux ppoll takes a timespec in seconds and nanoseconds.
     mov edi, 0xD2807D09; call a64_emit32    # mov x9, #1000
     mov edi, 0x9AC9084A; call a64_emit32    # udiv x10, x2, x9
@@ -51,7 +53,9 @@
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
     mov edi, 0xD2800104; call a64_emit32    # mov x4, #8
 1:  mov edi, 73; mov esi, 230; call a64_emit_syscall_checked
-    mov edi, 0x79400FE9; call a64_emit32    # ldrh w9, [sp, #6]
+    jmp 12f
+11: mov edi, 73; mov esi, 209; call a64_emit_syscall_checked # FreeBSD SYS_poll = 209
+12: mov edi, 0x79400FE9; call a64_emit32    # ldrh w9, [sp, #6]
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
     mov edi, 0x721B013F; call a64_emit32    # tst w9, #0x20
     mov edi, 0x54000040; call a64_emit32    # b.eq done (no POLLNVAL)
@@ -122,6 +126,8 @@
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xD2800021; call a64_emit32    # SOL_SOCKET = 1
     mov edi, 0xD2800042; call a64_emit32    # SO_REUSEADDR = 2
     jmp 2f
@@ -136,6 +142,8 @@
     mov r15, rax
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     je 3f
     mov edi, 0xD2800021; call a64_emit32    # SOL_SOCKET = 1
     mov edi, 0xD28001E2; call a64_emit32    # SO_REUSEPORT = 15
@@ -267,12 +275,19 @@
     mov edi, 0xAA1403E1; call a64_emit32    # x1 = ptr
     mov edi, 0xAA1503E2; call a64_emit32    # x2 = rem
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # MSG_NOSIGNAL
+    mov edi, 3; mov esi, 0x20000; call a64_mov_imm64 # FreeBSD MSG_NOSIGNAL
     mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
     mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
-1:  mov edi, 206; mov esi, 4; call a64_emit_syscall_checked  # sendto / write
-    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 206; mov esi, 133; call a64_emit_syscall_checked # FreeBSD sendto
+    jmp 11f
+10: mov edi, 3; mov esi, 0x4000; call a64_mov_imm64 # Linux MSG_NOSIGNAL
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
+1:  mov edi, 206; mov esi, 4; call a64_emit_syscall_checked  # Linux sendto / Darwin write
+11: mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 13; call a64_emit_bcond_ph     # b.le wr_err
     mov r14, rax
     mov edi, 0x8B0002D6; call a64_emit32    # add x22, x22, x0
@@ -377,6 +392,8 @@
     mov edi, 0xAA1303E0; call a64_emit32
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xD2800021; call a64_emit32
     mov edi, 0xD2800042; call a64_emit32
     jmp 2f
@@ -391,6 +408,8 @@
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 3f
     mov edi, 0xD2800021; call a64_emit32    # SOL_SOCKET = 1
     mov edi, 0xD2800102; call a64_emit32    # SO_RCVBUF = 8
     jmp 4f
@@ -403,6 +422,8 @@
     mov edi, 0xB90013E9; call a64_emit32    # str w9, [sp, #16]
     mov edi, 0xAA1303E0; call a64_emit32    # x0 = fd
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 5f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     je 5f
     mov edi, 0xD2800021; call a64_emit32    # SOL_SOCKET = 1
     mov edi, 0xD28000E2; call a64_emit32    # SO_SNDBUF = 7

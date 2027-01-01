@@ -1338,6 +1338,7 @@ sema_expr:
     cmp rax, TARGET_KERNEL_C;      je 1f
     cmp rax, TARGET_LINUX_ARM64;   je 1f
     cmp rax, TARGET_MACOS_ARM64;   je 1f
+    cmp rax, TARGET_FREEBSD_ARM64; je 1f
     cmp rax, TARGET_UEFI_ARM64;    je 1f
     cmp rax, TARGET_WINDOWS_ARM64; je 1f
     cmp rax, TARGET_WINDOWS_ARM32; je 1f
@@ -1671,6 +1672,8 @@ sema_expr:
     cmp rcx, TARGET_LINUX_ARM64; je 2f
     cmp rcx, TARGET_WINDOWS_ARM64; je 2f
     cmp rcx, TARGET_MACOS_X64; je 2f
+    cmp rcx, TARGET_FREEBSD_X64; je 2f
+    cmp rcx, TARGET_FREEBSD_ARM64; je 2f
     cmp rcx, TARGET_X86_64; je 2f
     cmp rcx, TARGET_WINDOWS_X64; je 2f
     jmp 280f

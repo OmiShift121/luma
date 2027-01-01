@@ -3222,12 +3222,18 @@ a64_emit_uefi_var_helper:
 # application. Apply SO_NOSIGPIPE to each connected descriptor in x0.
 a64_emit_no_sigpipe:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 0xA9BF7FE0; call a64_emit32    # stp x0, xzr, [sp, #-16]!
+2:  mov edi, 0xA9BF7FE0; call a64_emit32    # stp x0, xzr, [sp, #-16]!
     mov edi, 0x52800029; call a64_emit32    # mov w9, #1
     mov edi, 0xB9000BE9; call a64_emit32    # str w9, [sp, #8]
     mov edi, 1; mov esi, 0xFFFF; call a64_mov_imm64
-    mov edi, 2; mov esi, 0x1022; call a64_mov_imm64
+    mov esi, 0x1022
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 3f
+    mov esi, 0x800                          # FreeBSD SO_NOSIGPIPE
+3:  mov edi, 2; call a64_mov_imm64
     mov edi, 0x910023E3; call a64_emit32    # add x3, sp, #8
     mov edi, 0xD2800084; call a64_emit32    # mov x4, #4
     mov edi, 208; mov esi, 105; call a64_emit_syscall_checked

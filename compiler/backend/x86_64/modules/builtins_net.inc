@@ -55,6 +55,7 @@ cg_emit_net_args:
     jne .Lcc_net_call
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     call cg_tcp_send_flags
 1:  # Pass edx = byte count, or -1 for a runtime C string scan.
     mov rdi, rbx; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
@@ -138,6 +139,7 @@ cg_known_binding_len:
 .Lcc_net_dynamic:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64;   je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64; je 1f
     # The hosted length helper scans aligned blocks up to the first NUL.
     # It preserves the payload in rsi and the send flags in r10 on both
     # TARGET_X86_64 and TARGET_OBJ (matching .Lcg_nh_sn -> .Llin_sn_start).

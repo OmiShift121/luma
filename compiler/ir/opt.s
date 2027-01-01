@@ -648,9 +648,11 @@ opt_fold_prop:
     cmp r8d, TARGET_KERNEL;      je .Lfb_shift
     cmp r8d, TARGET_OBJ;         je .Lfb_shift
     cmp r8d, TARGET_MACOS_X64;   je .Lfb_shift
+    cmp r8d, TARGET_FREEBSD_X64; je .Lfb_shift
     cmp r8d, TARGET_WINDOWS_X64; je .Lfb_shift
     cmp r8d, TARGET_UEFI;        je .Lfb_shift
     cmp r8d, TARGET_LINUX_ARM64; je .Lfb_shift
+    cmp r8d, TARGET_FREEBSD_ARM64; je .Lfb_shift
     cmp r8d, TARGET_MACOS_ARM64; je .Lfb_shift
     cmp r8d, TARGET_WINDOWS_ARM64; je .Lfb_shift
     cmp r8d, TARGET_UEFI_ARM64;  je .Lfb_shift

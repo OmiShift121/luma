@@ -166,6 +166,9 @@ tls_sock_make_addr:
     mov x9, #30
     cbz x22, 3f
     mov x0, x9
+    mov x9, #28
+    cmp x22, #2
+    csel x0, x9, x0, eq
 3:  mov x1, #28
 9:  ldp x25, x26, [sp, #32]
     ldp x23, x24, [sp, #16]

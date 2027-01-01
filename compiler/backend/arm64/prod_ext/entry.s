@@ -263,17 +263,27 @@ pe_hex_to_bytes:
 2:  mov w5, #-1
     ret
 
-// pe_syscall6(x0..x5=args, x8=linux_nr, x16=darwin_nr; uses x22=os_flag) -> x0=result (<0 on err)
+// pe_syscall6(x0..x5=args, x8=linux_nr, x16=darwin_nr; uses x22=os_flag: 0=Linux, 1=Darwin, 2=FreeBSD) -> x0=result (<0 on err)
 pe_syscall6:
     cbnz x22, 1f
     svc #0
     ret
-1:  svc #0x80
+1:  cmp x22, #2
+    b.eq 3f
+    svc #0x80
     b.cc 2f
     neg x0, x0
 2:  ret
+3:  mov x8, x16
+    cmp x8, #230                // Darwin poll(230) -> FreeBSD poll(209)
+    b.ne 4f
+    mov x8, #209
+4:  svc #0
+    b.cc 2b
+    neg x0, x0
+    ret
 
-// pe_getrandom(x0=buf, x1=len) (uses x22=os_flag)
+// pe_getrandom(x0=buf, x1=len) (uses x22=os_flag: 0=Linux, 1=Darwin, 2=FreeBSD)
 pe_getrandom:
     stp x29, x30, [sp, #-48]!
     mov x29, sp
@@ -285,6 +295,8 @@ pe_getrandom:
     mov x0, x23
     mov x1, x24
     cbz x22, 2f
+    cmp x22, #2
+    b.eq 3f
     // macOS getentropy(buf, len <= 256), syscall 500 (Darwin svc #0x80 clobbers x1!)
     cmp x1, #256
     mov x9, #256
@@ -295,6 +307,19 @@ pe_getrandom:
     b.cs 9f
     add x23, x23, x25
     sub x24, x24, x25
+    b 1b
+3:  // FreeBSD getrandom(buf, len, 0), syscall 563
+    mov x2, #0
+    mov x8, #563
+    svc #0
+    b.cc 31f
+    cmp x0, #4
+    b.eq 1b
+    b 9f
+31: cmp x0, #0
+    b.le 9f
+    add x23, x23, x0
+    sub x24, x24, x0
     b 1b
 2:  // Linux getrandom(buf, len, 0), syscall 278
     mov x2, #0
