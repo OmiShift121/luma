@@ -19,6 +19,38 @@ def build(cc, root, *flags):
     return exe
 
 
+def check_equal_ranges(cc, root):
+    (root / "receiver.lm").write_text('''import * as net from "net";
+function main() {
+    let data: u8[263] = [0; 263];
+    assert(net.eqBytes(data, 0, 263, 0));
+    assert(!net.eqBytes(data, -1, 0, 1));
+    assert(!net.eqBytes(data, 0, -1, 1));
+    assert(!net.eqBytes(data, 0, 0, -1));
+    assert(!net.eqBytes(data, 248, 0, 16));
+    assert(!net.eqBytes(data, 0, 248, 16));
+    data[0] = 1;
+    for (const n of 1..130) {
+        const end = 263 - n;
+        assert(net.eqBytes(data, 1, 2, n));
+        // Ignore differences immediately before and after the ranges.
+        data[n + 1] = 2;
+        assert(net.eqBytes(data, 1, end, n));
+        data[n + 1] = 0;
+        for (const i of 0..n) {
+            data[end + i] = 255;
+            assert(!net.eqBytes(data, 1, end, n));
+            data[1 + i] = 255;
+            assert(net.eqBytes(data, 1, end, n));
+            data[1 + i] = 0;
+            data[end + i] = 0;
+        }
+    }
+}
+''')
+    subprocess.run([build(cc, root)], check=True, timeout=5)
+
+
 def check_receives(cc, root, attempts):
     with socket.socket() as listener, socket.socket(type=socket.SOCK_DGRAM) as udp:
         listener.bind(("127.0.0.1", 0))
@@ -82,7 +114,13 @@ def check_lengths(cc, root):
             packets.append(b'x' * size)
             for offset in {0, size // 2, size - 1}:
                 packets.append(b'x' * offset + b'\0' + b'x' * (size - offset - 1))
-        for limit in (1, 15, 16, 17, 128, 129, 4095, 4096, 4097):
+        # Exercise every NUL position in two full blocks of high-bit bytes.
+        # A later NUL in an earlier SIMD lane must not hide the first one.
+        for offset in range(128):
+            packet = bytearray(b'\xff' * 129)
+            packet[offset] = packet[(offset // 16 + 1) * 16] = 0
+            packets.append(packet)
+        for limit in (1, 15, 16, 17, 63, 64, 65, 128, 129, 4095, 4096, 4097):
             (root / "receiver.lm").write_text(f'''import * as net from "net";
 function length(fd: i64, limit: i64): i64 {{
     const part = net.recv(fd, limit);
@@ -125,6 +163,9 @@ function size(): i64 {{ println("size"); return 17; }}
 function main() {{
     assert(5 + net.recv(descriptor(), size()).len() == 21);
     assert(net.recv({fd}, 4).len() == 1);
+    assert(net.recv({fd}, 63).len() == 62);
+    assert(net.recv({fd}, 64).len() == 31);
+    assert(net.recv({fd}, 129).len() == 127);
     const data = net.recv({fd}, 4096);
     const n = data.len();
     assert(n == 4096);
@@ -141,7 +182,9 @@ function main() {{
 ''')
         for flags in ([], ["--tcp-spin", "3"], ["--tcp-spin", "auto"]):
             exe = build(cc, root, *flags)
-            for packet in (b"x" * 16 + b"\0", b"Q", b"x" * 4096, b"ab\0c",
+            for packet in (b"x" * 16 + b"\0", b"Q", b"x" * 62 + b"\0",
+                           b"x" * 31 + b"\0\0" + b"x" * 31, b"x" * 127 + b"\0z",
+                           b"x" * 4096, b"ab\0c",
                            b"z" * 4097, b"ab", b"ab", b"live", b"\0z"):
                 tx.sendall(packet)
             out = subprocess.check_output([exe], pass_fds=(fd,), timeout=5)
@@ -500,6 +543,7 @@ def main():
                 assert p.returncode == 1 and b"--tcp-spin" in p.stderr, (flags, p)
         for attempts in (0, 1, 64, 128, "auto"):
             check_receives(cc, root, attempts)
+        check_equal_ranges(cc, root)
         check_lengths(cc, root)
         check_direct_lengths(cc, root)
         check_auto(cc, root)

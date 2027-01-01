@@ -16,8 +16,9 @@
     ret
 .Lrt_str_eq_end:
 
-# __rt_str_alloc(rdi=size) -> rax. Immutable strings can escape through
-# containers, returns and slices. Never relocate or recycle live storage.
+# __rt_str_alloc(rdi=size) -> rax=start, rdi=end (exclusive), clobbers r8.
+# Immutable strings can escape through containers, returns and slices.
+# Never relocate or recycle live storage.
 # +0 lock, +8 cursor, +16 remaining, +24 Linux refill count.
 # The first slab uses demand-zero BSS.
 .Lrt_str_alloc_start:
@@ -390,7 +391,25 @@
     lea r9, [rcx + r8]; cmp r9, rsi; ja 9f
     lea rsi, [rdi + rcx]
     add rdi, rdx
-    mov rcx, r8
+    cmp r8, 16
+    jb 4f
+    # End on the last full vector, overlapping the previous one if needed.
+    # Both unaligned loads stay entirely inside their checked ranges.
+    sub r8, 16
+    xor ecx, ecx
+1:  movdqu xmm0, [rdi + rcx]
+    movdqu xmm1, [rsi + rcx]
+    pcmpeqb xmm0, xmm1
+    pmovmskb edx, xmm0
+    cmp edx, 0xffff
+    jne 9f
+    cmp rcx, r8
+    je 8f
+    add rcx, 16
+    cmp rcx, r8
+    cmova rcx, r8
+    jmp 1b
+4:  mov rcx, r8
     cld
     repe cmpsb
     jne 9f

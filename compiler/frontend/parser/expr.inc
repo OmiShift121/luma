@@ -1,28 +1,74 @@
 # compiler/frontend/parser/expr.inc — Expressions, precedence, primary & lambdas
-# Expression precedence (low -> high), Rust-style:
-#   ??  ||  &&  == !=  < <= > >=  |  ^  &  << >>  + - +% -% +| -|  * / % *% *|  as  unary
+# Parse all left-associative operators in one loop. An argument on the
+# right consumes only operators that bind more tightly than its parent.
 parse_expr:
-    jmp parse_pipe
-
-# Pipe operator `lhs |> rhs` (left-associative):
-#   x |> f       -> f(x)
-#   x |> f(a, b) -> f(x, a, b)
-#   x |> expr    -> expr(x) (NODE_CALL_IND)
-parse_pipe:
-    push rbp
-    mov rbp, rsp
+    xor edi, edi
+parse_binary:                   # edi = precedence of the enclosing operator
     push rbx
     push r12
-    call parse_coalesce
+    push r13
+    push r14
+    push r15
+    mov r14d, edi
+    call parse_unary
     mov r12, rax
-.Lppipe_loop:
+.Lbinary_loop:
     call peek_kind
-    cmp eax, TOK_PIPE_GT
-    jne .Lppipe_done
+    cmp eax, TOK_AS
+    je .Lbinary_cast
+    mov r13d, eax
+    sub eax, TOK_PLUS
+    cmp eax, TOK_PIPE_GT - TOK_PLUS
+    ja .Lbinary_done
+    lea rcx, [rip + .Lbinary_precedence]
+    movzx r15d, byte ptr [rcx + rax]
+    cmp r15d, r14d
+    jbe .Lbinary_done
     call advance
-    mov rbx, rax                            # '|>' tok
-    call parse_coalesce
-    cmp rax, -1; je .Lppipe_done
+    mov rbx, rax
+    mov edi, r15d
+    call parse_binary
+    cmp r13d, TOK_PIPE_GT
+    je .Lbinary_pipe
+    mov r15, rax
+    mov edi, NODE_BINARY
+    cmp r13d, TOK_QQ
+    jne 1f
+    mov edi, NODE_COALESCE
+    xor r13d, r13d
+1:  mov esi, ebx
+    call node_alloc
+    mov dword ptr [rdx + NODE_OFF_EXTRA], r13d
+    mov qword ptr [rdx + NODE_OFF_A], r12
+    mov qword ptr [rdx + NODE_OFF_B], r15
+    mov r12, rax
+    jmp .Lbinary_loop
+.Lbinary_done:
+    mov rax, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+# Casts bind above every binary operator and take a type as their RHS.
+.Lbinary_cast:
+    call advance
+    mov rbx, rax
+    call parse_type_name
+    mov r13d, eax
+    mov edi, NODE_CAST
+    mov esi, ebx
+    call node_alloc
+    mov qword ptr [rdx + NODE_OFF_A], r12
+    mov dword ptr [rdx + NODE_OFF_EXTRA], r13d
+    mov r12, rax
+    jmp .Lbinary_loop
+
+# Pipe expressions prepend the left operand to the call on the right.
+.Lbinary_pipe:
+    cmp rax, -1; je .Lbinary_done
     mov rcx, rax
     shl rcx, NODE_SHIFT
     add rcx, qword ptr [rip + g_nodes]
@@ -41,7 +87,7 @@ parse_pipe:
     mov qword ptr [rdx + NODE_OFF_B], r12
     mov dword ptr [rdx + NODE_OFF_EXTRA], 1
     mov r12, rax
-    jmp .Lppipe_loop
+    jmp .Lbinary_loop
 .Lppipe_ident:
     # Desugar `x |> name` into `NODE_CALL(name, [x])` (sema resolves both named fns AND closure vars!)
     mov esi, dword ptr [rcx + NODE_OFF_TOK]
@@ -52,7 +98,7 @@ parse_pipe:
     mov qword ptr [rdx + NODE_OFF_C], 0
     mov dword ptr [rdx + NODE_OFF_EXTRA], 1
     mov r12, rax
-    jmp .Lppipe_loop
+    jmp .Lbinary_loop
 .Lppipe_call:
     # Desugar `x |> f(a, b)` into `f(x, a, b)` (prepend lhs as arg 0!)
     mov r8, qword ptr [rcx + NODE_OFF_A]
@@ -63,123 +109,11 @@ parse_pipe:
     mov qword ptr [rcx + NODE_OFF_A], r12
     inc dword ptr [rcx + NODE_OFF_EXTRA]
     mov r12, rax
-    jmp .Lppipe_loop
-.Lppipe_done:
-    mov rax, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-parse_coalesce:
-    push rbp
-    mov rbp, rsp
-    push rbx
-    push r12
-    call parse_or
-    mov r12, rax
-.Lpqq_loop:
-    call peek_kind
-    cmp eax, TOK_QQ
-    jne .Lpqq_done
-    call advance
-    mov rbx, rax            # '??' tok
-    call parse_or
-    push rax
-    mov edi, NODE_COALESCE
-    mov esi, ebx
-    call node_alloc
-    pop rcx
-    mov qword ptr [rdx + NODE_OFF_A], r12
-    mov qword ptr [rdx + NODE_OFF_B], rcx
-    mov r12, rax
-    jmp .Lpqq_loop
-.Lpqq_done:
-    mov rax, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-
-# Only recurse when the next operator binds more tightly. Equal precedence
-# returns to the caller's loop, preserving left associativity.
-parse_or:
-    xor edi, edi
-parse_binary:                   # edi = precedence of the enclosing operator
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r14d, edi
-    call parse_cast
-    mov r12, rax
-.Lbinary_loop:
-    call peek_kind
-    mov r13d, eax
-    sub eax, TOK_PLUS
-    cmp eax, TOK_STAR_SAT - TOK_PLUS
-    ja .Lbinary_done
-    lea rcx, [rip + .Lbinary_precedence]
-    movzx r15d, byte ptr [rcx + rax]
-    cmp r15d, r14d
-    jbe .Lbinary_done
-    call advance
-    mov rbx, rax
-    mov edi, r15d
-    call parse_binary
-    mov r15, rax
-    mov edi, NODE_BINARY
-    mov esi, ebx
-    call node_alloc
-    mov dword ptr [rdx + NODE_OFF_EXTRA], r13d
-    mov qword ptr [rdx + NODE_OFF_A], r12
-    mov qword ptr [rdx + NODE_OFF_B], r15
-    mov r12, rax
     jmp .Lbinary_loop
-.Lbinary_done:
-    mov rax, r12
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-# parse_cast: unary { `as` type }
-parse_cast:
-    push rbx
-    push r12
-    push r13
-    call parse_unary
-    mov r12, rax
-.Lpc_loop:
-    call peek_kind
-    cmp eax, TOK_AS
-    jne .Lpc_done
-    call advance
-    mov rbx, rax
-    call parse_type_name
-    mov r13d, eax
-    mov edi, NODE_CAST
-    mov esi, ebx
-    call node_alloc
-    mov qword ptr [rdx + NODE_OFF_A], r12
-    mov dword ptr [rdx + NODE_OFF_EXTRA], r13d
-    mov r12, rax
-    jmp .Lpc_loop
-.Lpc_done:
-    mov rax, r12
-    pop r13
-    pop r12
-    pop rbx
-    ret
 
 # parse_unary: (- | ! | ~) unary | primary. `-` applied to an integer literal is folded
 # into the literal so that e.g. `-128` is a valid i8 literal.
 parse_unary:
-    push rbx
-    push r12
     call peek_kind
     cmp eax, TOK_MINUS
     je .Lpu_op
@@ -188,7 +122,7 @@ parse_unary:
     cmp eax, TOK_TILDE
     je .Lpu_op
     cmp eax, TOK_IDENT
-    jne 2f
+    jne parse_primary
     mov rax, qword ptr [rip + p_pos]
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -213,10 +147,11 @@ parse_unary:
     cmp eax, TOK_FALSE;    je .Lpu_await
     cmp eax, TOK_BANG;     je .Lpu_await
     cmp eax, TOK_TILDE;    je .Lpu_await
-2:  pop r12
-    pop rbx
+2:  mov eax, TOK_IDENT
     jmp parse_primary
 .Lpu_await:
+    push rbx
+    push r12
     call advance
     mov rbx, rax
     call parse_unary
@@ -231,6 +166,8 @@ parse_unary:
     mov dword ptr [rdx + NODE_OFF_EXTRA], 0
     jmp .Lpu_ret
 .Lpu_op:
+    push rbx
+    push r12
     mov r12d, eax
     call advance
     mov rbx, rax
@@ -278,7 +215,7 @@ parse_unary:
     pop rbx
     ret
 
-parse_primary:
+parse_primary:                 # eax = current token kind
     push rbp
     mov rbp, rsp
     push rbx
@@ -288,7 +225,6 @@ parse_primary:
     push r15
     xor r15d, r15d          # namespace tok + 1 for qualified calls (0 = bare call)
 
-    call peek_kind
     cmp eax, TOK_IDENT
     je .Lpp_ident
     cmp eax, TOK_INT
