@@ -105,8 +105,7 @@ def exercise(exe, runner):
     print(runner or "native", "post-join RSS KiB", min(rss), max(rss), "open files", handles[0])
 
 
-def main():
-    compiler = Path(sys.argv[1]).resolve()
+def check_diagnostics(compiler):
     invalid = SOURCE.parents[1] / "diagnostics/sync_lifetime_fail.lm"
     check = subprocess.run([compiler, "check", invalid], text=True, capture_output=True, timeout=10)
     locations = [("8:21", 4), ("15:20", 12), ("22:36", 19), ("35:28", 28),
@@ -116,16 +115,42 @@ def main():
     for error, (use, owner) in zip(errors, locations):
         assert f"sync_lifetime_fail.lm:{use}" in error, error
         assert f"sync_lifetime_fail.lm:{owner}:11" in error, error
+
+
+def main():
+    compiler = Path(sys.argv[1]).resolve()
+    selfhost = "--selfhost" in sys.argv
+    if not selfhost:
+        check_diagnostics(compiler)
     with tempfile.TemporaryDirectory() as tmp:
         for target, runner in [("x86_64", []), ("linux-arm64", ["qemu-aarch64"])]:
             if runner and not shutil.which(runner[0]):
                 continue
+            if selfhost:
+                # Explicit workers must remain functional with the automatic
+                # parallelizer disabled. Compare the exact aggregate results.
+                for flags in ([], ["--release", "--single-core"]):
+                    exe = Path(tmp) / "sync"
+                    subprocess.run([compiler, "build", "--target", target, *flags,
+                                    SOURCE.with_name("sync_conc.lm"), "-o", exe], check=True, timeout=15)
+                    actual = subprocess.check_output([*runner, exe], timeout=20)
+                    assert actual == (b"atomic=80000,ret=80000\ncas=20000\nmutex=40000\n"
+                                      b"chan=125500,closed_send=false\n"), (target, actual)
+                    crash = Path(tmp) / "worker.lm"
+                    crash.write_text('''import * as sync from "sync";
+function fail(n: i64): i64 { return 42 / n; }
+function main() { println(sync.join(sync.spawn(fail, 0))); }
+''')
+                    subprocess.run([compiler, "build", "--target", target, *flags, crash,
+                                    "-o", exe], check=True, timeout=15)
+                    failure = subprocess.run([*runner, exe], capture_output=True, timeout=5)
+                    assert failure.returncode == 101 and b"division by zero" in failure.stderr + failure.stdout, failure
             valid = Path(tmp) / f"handles-{target}"
             subprocess.run([compiler, "build", "--target", target, SOURCE.with_name("handle_lifetime.lm"),
                             "-o", valid], check=True, timeout=15)
             assert subprocess.check_output([*runner, valid], timeout=10) == b"ok\n"
             strings = Path(tmp) / f"strings-{target}"
-            # Explicit threads still share the string arena in --single-core builds.
+            # Explicit workers must preserve each other's strings in --single-core builds.
             subprocess.run([compiler, "build", "--release", "--single-core", "--target", target,
                             SOURCE.with_name("string_alloc.lm"), "-o", strings], check=True, timeout=15)
             output = subprocess.check_output([*runner, strings], timeout=10)

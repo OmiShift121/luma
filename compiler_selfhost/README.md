@@ -236,3 +236,19 @@ retain the source order of floating-point additions. A counted loop
 that fills a new vector can reserve capacity up front on Linux x86-64.
 See the [Linux benchmark results](../bench/compare/linux-2027-01-01/verified/)
 for timings of compiler rebuilds and the programs they generate.
+
+### Explicit workers on Linux
+
+On Linux x86-64 and ARM64, `sync.spawn` accepts a named function taking
+one `i64` and returning `i64`. Share a handle while the worker runs and
+call `sync.join` before freeing it. Workers have separate allocation
+cursors. Their temporary strings expire at thread exit or join. Never
+pass an address into a worker's private arena back as an integer.
+The tests cover atomics, mutexes, bounded channels, cancellation, worker
+traps, repeated requests and recovery from an allocation failure.
+
+Both targets reuse the full compiler's Linux synchronization routines.
+After changing those routines, run `make`, then regenerate the x86-64 and
+ARM64 helpers with `python3 tools/selfhost_numeric.py` and
+`python3 tools/selfhost_arm64.py`. The latter uses the freshly built full
+compiler to emit the ARM64 Linux synchronization helper.

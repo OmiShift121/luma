@@ -81,6 +81,7 @@ export function ST_RO_EMPTY(): i64   { return 40; }
 export function ST_NEED_EXTRA(): i64 { return 25; }
 // Flags in ST_NEED_EXTRA shared by escape analysis and the Linux allocator.
 export function LINK_TEXT_SLABS(): i64 { return 262144; }
+export function LINUX_SYNC(): i64 { return 1048576; }
 export function TEXT_MAY_ESCAPE(): i64 { return 524288; }
 export function ST_USED_HELPERS(): i64 { return 41; } // bit per HLP_* referenced by a call or branch
 export function ST_H_FS_RLINE(): i64 { return 42; }
@@ -370,7 +371,7 @@ export function OP_VEC_ZEROED(): i64   { return 78; }  // a=vecSlot, b=elemShift
 export function OP_SB_APP_BYTE(): i64  { return 79; }  // a=sbSlot; pops byte
 export function OP_SB_TO_STR(): i64    { return 80; }  // a=sbSlot -> pushes cstr (snapshot)
 export function OP_PROD_EXT(): i64     { return 81; }  // a=op(0..46), b=argc(0..6); pops argc*{val,len} pairs -> pushes rax/x0
-export function OP_SYNC_OP(): i64      { return 82; }  // a=subop(0..10) for sync.* mutex/atomic/chan
+export function OP_SYNC_OP(): i64      { return 82; }  // a=legacy subop or 32 + Linux op, b=argument count
 export function OP_F64_CMP(): i64      { return 83; }  // a=0:EQ, 1:NEQ, 2:LT, 3:LE, 4:GT, 5:GE; pops float rhs, lhs -> pushes bool
 export function OP_MEM_READ(): i64     { return 84; }  // a=width in bytes, unsigned load
 export function OP_MEM_WRITE(): i64    { return 85; }  // a=width in bytes, pops value and pointer

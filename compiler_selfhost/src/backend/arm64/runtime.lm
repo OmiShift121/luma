@@ -1,7 +1,7 @@
 // compiler_selfhost/src/opt_arm64.lm - Modular ARM64 Runtime Helpers, Hybrid RegAlloc & High-Speed Optimizer
 import {
     TGT_LINUX_A64, TGT_MACOS_A64, TGT_WIN_A64,
-    ST_CODE_LEN, ST_TARGET, ST_VSP, usesHelper, compilerLimit,
+    ST_CODE_LEN, ST_NEED_EXTRA, LINUX_SYNC, ST_TARGET, ST_VSP, usesHelper, compilerLimit,
     ST_H_READFILE, ST_H_VEC_NEW, ST_H_VEC_GROW, ST_H_VEC_FREE, ST_H_MEMZERO,
     ST_H_OS_EXEC, ST_H_VEC_Z,
     ST_HYB_CNT, ST_HYB_SAVE, ST_USE_REG,
@@ -49,6 +49,18 @@ export function oAdrRo(ir: i64[], mem: u8[], rd: i64, roOff: i64) {
 }
 
 export function oAdrpBss(ir: i64[], mem: u8[], rd: i64, bssOff: i64) {
+    // argc and argv stay process-wide. Each Linux worker owns its arena
+    // cursor, small-vector free lists, line buffer and last-string cache.
+    if (bssOff > 0 && (ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+        emit32(ir, mem, 0xD53BD040 | rd); // mrs xd, tpidr_el0
+        if (bssOff >= 4096) {
+            emit32(ir, mem, 0x91400000 | ((bssOff >> 12) << 10) | (rd << 5) | rd);
+        }
+        if ((bssOff & 4095) != 0 || bssOff < 4096) {
+            emit32(ir, mem, 0x91000000 | ((bssOff & 4095) << 10) | (rd << 5) | rd);
+        }
+        return;
+    }
     const off = ir[ST_CODE_LEN()];
     emit32(ir, mem, 0x90000000 | rd);
     emit32(ir, mem, 0x91000000 | (rd << 5) | rd);
@@ -516,7 +528,11 @@ function emitVecGrow(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD37DF2C1);                                          // x1 = bytes = x22 << 3
         // Sub-page small-Vec allocator (128..2048B classes at bss+0x100): packs up to 128 Vecs per 16 KiB page!
         emit32(ir, mem, 0xF120003F);                                          // cmp x1, #2048
-        const vgBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);         // b.hi do_mmap
+        // Thread lifetimes can be much shorter than the process. Return
+        // vector storage directly to Linux instead of retaining free lists.
+        const vgBig = ir[ST_CODE_LEN()];
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) { emit32(ir, mem, 0x5400000E); } // b.al
+        else { emit32(ir, mem, 0x54000008); } // b.hi do_mmap
         emit32(ir, mem, 0xDAC00029);                                          // rbit x9, x1
         emit32(ir, mem, 0xDAC01129);                                          // clz x9, x9
         emit32(ir, mem, 0xD1001D29);                                          // sub x9, x9, #7 (cls 0..4)
@@ -589,7 +605,9 @@ function emitVecGrow(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xAA1303E0);
         emit32(ir, mem, 0xD37DF2A1);                                          // x1 = old_cap << 3
         emit32(ir, mem, 0xF140043F);                                          // cmp x1, #4096
-        const vgOldBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);      // b.hs munmap
+        const vgOldBig = ir[ST_CODE_LEN()];
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) { emit32(ir, mem, 0x5400000E); }
+        else { emit32(ir, mem, 0x54000002); }
         emit32(ir, mem, 0xDAC00029);                                          // rbit x9, x1
         emit32(ir, mem, 0xDAC01129);                                          // clz x9, x9
         emit32(ir, mem, 0xD1001D29);                                          // sub x9, x9, #7
@@ -628,7 +646,9 @@ function emitVecFree(ir: i64[], mem: u8[], tgt: i64) {
         // Cache small mappings (bytes <= 65536): i64 vec (x2==3) in bss+48, u8/SB (x2==0) in bss+64!
         oMovImm(ir, mem, 11, 65536);
         emit32(ir, mem, 0xEB0B003F);                                          // cmp x1, x11
-        const vfTooBig = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000008);      // b.hi unmap
+        const vfTooBig = ir[ST_CODE_LEN()];
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) { emit32(ir, mem, 0x5400000E); }
+        else { emit32(ir, mem, 0x54000008); }
         emit32(ir, mem, 0xF1000C5F);                                          // cmp x2, #3
         const vfTryU8 = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);       // b.ne try_u8
         // Sub-page i64 Vec (< 4096B): push to free_head[ctz(bytes)-7] at bss+0x100 (never munmap!)

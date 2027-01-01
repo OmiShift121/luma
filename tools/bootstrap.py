@@ -111,7 +111,7 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
     # entry points so an accidental use fails explicitly in the bridge.
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
-    for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
+    for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket", "parseSync",
                  "mapMethod", "inferArguments", "specializeRecord", "specializeFunction",
                  "vectorBuiltin", "chainedValue", "parseNumeric", "parseIntegerResult",
                  "scanEnum", "enumLiteral", "enumCase", "recordLiteral", "resultCase", "unwrapResult"):

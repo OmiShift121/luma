@@ -3924,6 +3924,11 @@ if python3 -B "$ROOT/tests/cli/selfhost_diagnostics.py" "$TMP/rebuilt" --full "$
 else
     fail "Self-hosted diagnostic and safety errors"
 fi
+if python3 -B "$ROOT/tests/sync/request_lifetime.py" "$TMP/rebuilt" --selfhost; then
+    ok "Self-hosted Linux threads, synchronization, request lifetimes and allocation recovery"
+else
+    fail "Self-hosted Linux synchronization"
+fi
 if python3 -B "$ROOT/tests/cli/selfhost_libraries.py" "$TMP/rebuilt"; then
     ok "Self-hosted native examples, files, processes and sockets"
 else

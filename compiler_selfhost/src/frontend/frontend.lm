@@ -6,7 +6,7 @@ import {
     MEM_SRC, MEM_RO, RO_MAX, SRC_MAX, ST_LARGE,
     ST_SRC_LEN, ST_TOK_CNT, ST_TOK_POS, ST_TOK_KIND, ST_FN_CNT, ST_SYM_CNT, ST_ERR_CNT,
     ST_RO_LEN, ST_TARGET, ST_IR_CNT, ST_LBL_CNT, ST_IN_UNSAFE, ST_CUR_FN, ST_LOOP_DEP,
-    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_NEED_EXTRA, TEXT_MAY_ESCAPE, ST_DECL_ARR_LEN,
+    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_NEED_EXTRA, LINUX_SYNC, TEXT_MAY_ESCAPE, ST_DECL_ARR_LEN,
     ST_CATCH_LBL, ST_VEC_CNT, ST_VEC_SLOT0,
     TOK_BASE, FN_BASE, SYM_BASE, STRUCT_BASE, FIELD_BASE, IR_BASE, PAT_BASE, LBL_BASE,
     TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX, IR_MAX, LBL_MAX,
@@ -2802,6 +2802,87 @@ function joinReleases(ir: i64[], before: i64, left: i64) {
     }
 }
 
+// Operation numbers match the shared Linux runtime. A worker is a named
+// (i64) => i64 function, so no captured frame crosses the thread boundary.
+function parseSync(ir: i64[], mem: u8[], moduleToken: i64, ln: i64): i64 {
+    const field = TOK_BASE() + (moduleToken + 2) * 4;
+    const fnPos = ir[field + 1];
+    const fnLen = ir[field + 2];
+    let op = -1;
+    let na = 1;
+    let result = TY_INT();
+    if (srcEqStr(mem, fnPos, fnLen, "spawn")) { op = 0; na = 2; }
+    else if (srcEqStr(mem, fnPos, fnLen, "join")) { op = 1; }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicNew")) { op = 2; }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicLoad")) { op = 3; }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicStore")) { op = 4; na = 2; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicAdd")) { op = 5; na = 2; }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicCas")) { op = 6; na = 3; result = TY_BOOL(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "atomicFree")) { op = 7; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "mutexNew") || srcEqStr(mem, fnPos, fnLen, "mutexCreate")) { op = 8; na = 0; }
+    else if (srcEqStr(mem, fnPos, fnLen, "mutexLock")) { op = 9; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "mutexUnlock")) { op = 10; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "mutexFree")) { op = 11; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "chanNew") || srcEqStr(mem, fnPos, fnLen, "chanCreate")) { op = 12; }
+    else if (srcEqStr(mem, fnPos, fnLen, "chanSend")) { op = 13; na = 2; result = TY_BOOL(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "chanRecv")) { op = 14; result = optionalType(ir, TY_INT()); }
+    else if (srcEqStr(mem, fnPos, fnLen, "chanClose")) { op = 15; result = TY_VOID(); }
+    else if (srcEqStr(mem, fnPos, fnLen, "chanFree")) { op = 16; result = TY_VOID(); }
+    if (op < 0) {
+        reportErr(ir, "E0302", "unknown module function call", "check the sync function name", ln);
+        return TY_VOID();
+    }
+    const g = genericState(ir);
+    const create = op == 2 || op == 8 || op == 12;
+    for (let i = 0; i < na; i += 1) {
+        if (i > 0 && peekK(ir) == TK_COMMA()) { adv(ir); }
+        else if (i > 0 || peekK(ir) == TK_RPAREN()) {
+            reportErr(ir, "E0303", "missing sync argument", "check the argument count", ln);
+            return TY_VOID();
+        }
+        const first = ir[ST_TOK_POS()];
+        if (op == 0 && i == 0) {
+            const fid = findFn(ir, mem, peekPos(ir), peekLen(ir));
+            const f = FN_BASE(ir) + 6 * fid;
+            if (peekK(ir) != TK_IDENT() || fid < 0 || ir[f + 3] != 1 || ir[f + 2] != TY_INT() ||
+                ir[f + 4] < 0 || ir[ir[f + 4]] != TY_INT() || findSym(ir, mem, peekPos(ir), peekLen(ir)) >= 0) {
+                reportErr(ir, "E0401", "invalid thread entry", "pass a named function taking and returning i64", ln);
+                return TY_VOID();
+            }
+            adv(ir);
+            emitIR(ir, OP_CLOSURE(), fid, -2);
+        } else {
+            const arg = parseExpr(ir, mem);
+            if (!isIntTy(arg)) {
+                reportErr(ir, "E0401", "invalid sync argument", "pass an integer value or handle", ln);
+                return TY_VOID();
+            }
+            if ((i == 0 && !create) || op == 0) {
+                const owner = syncOwner(ir, mem, first);
+                if (owner != 0 && released(ir, owner, ir[g + 14], 0)) {
+                    reportErr(ir, "E0204", "this sync handle was already freed", "keep the handle alive until its last use", ln);
+                } else if (owner != 0 && (op == 7 || op == 11 || op == 16)) { releaseOwner(ir, owner); }
+            }
+        }
+    }
+    if (peekK(ir) != TK_RPAREN()) {
+        reportErr(ir, "E0303", "unexpected sync argument", "check the argument count", ln);
+        return TY_VOID();
+    }
+    adv(ir);
+    if (create) {
+        ir[g + 13] = ln;
+        ir[g + 15] = moduleToken + 1;
+    }
+    if (op == 14) {
+        emitIR(ir, OP_LEA_SLOT(), allocSlots(ir, 2) + 1, -2);
+        na = 2;
+    }
+    ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | LINUX_SYNC() | TEXT_MAY_ESCAPE();
+    emitIR(ir, OP_SYNC_OP(), 32 + op, na);
+    return result;
+}
+
 function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
     const ln = peekLine(ir);
     const fnPos = peekPos(ir);
@@ -3027,6 +3108,9 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
     }
 
     if (srcEqStr(mem, mp, ml, "sync")) {
+        if (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) {
+            return parseSync(ir, mem, moduleToken, ln);
+        }
         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 16;
         let sub: i64 = -1;
         let na: i64 = 0;
@@ -6200,7 +6284,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                         emitIR(ir, OP_LOAD(), idxSlot, 0);
                         indexedOp(ir, OP_IDX_LOAD(), stride);
                         emitIR(ir, OP_STORE(), elemSlot, 0);
+                        const beforeBody = ir[genericState(ir) + 14];
                         parseBlock(ir, mem);
+                        ir[genericState(ir) + 14] = beforeBody;
                         emitIR(ir, OP_LABEL(), lStep, 0);
                         emitIR(ir, OP_LOAD(), idxSlot, 0);
                         emitIR(ir, OP_PUSH_INT(), 1, 0);
@@ -6252,7 +6338,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 emitIR(ir, OP_LABEL(), lBody, 0);
                 const first = ir[ST_SLOT_NEXT()];
                 const body = ir[ST_IR_CNT()];
+                const beforeBody = ir[genericState(ir) + 14];
                 parseBlock(ir, mem);
+                ir[genericState(ir) + 14] = beforeBody;
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 armTextBody(ir, body, first, -1);
                 emitIR(ir, OP_LOAD(), slot, 0);
@@ -6336,7 +6424,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 emitIR(ir, OP_JMP(), lCond, 0);
                 emitIR(ir, OP_LABEL(), lBody, 0);
                 const bodyIrStart = ir[ST_IR_CNT()];
+                const beforeBody = ir[genericState(ir) + 14];
                 parseBlock(ir, mem);
+                ir[genericState(ir) + 14] = beforeBody;
                 const bodyIrEnd = ir[ST_IR_CNT()];
                 // Linux checks the complete body below, including stores to containers.
                 if (ir[ST_LOOP_DEP()] == 1 && ir[ST_TARGET()] == TGT_MACOS_A64()) {
@@ -6405,7 +6495,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                     }
                     emitIR(ir, OP_JZ(), lEnd, 0);
                 }
+                const beforeBody = ir[genericState(ir) + 14];
                 parseBlock(ir, mem);
+                ir[genericState(ir) + 14] = beforeBody;
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 if (stepBuffered) {
                     for (let si: i64 = 0; si < stepCnt; si = si + 1) {
@@ -6467,7 +6559,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
         } else if (hasC2) {
             emitIR(ir, OP_JZ(), lEnd2, 0);
         }
+        const beforeBody = ir[genericState(ir) + 14];
         parseBlock(ir, mem);
+        ir[genericState(ir) + 14] = beforeBody;
         emitIR(ir, OP_LABEL(), lStep2, 0);
         if (sCnt2 <= 64) {
             for (let si: i64 = 0; si < sCnt2; si = si + 1) {
@@ -7350,7 +7444,7 @@ export function compileFrontend(ir: i64[], mem: u8[]): i64 {
         }
     }
 
-    if (ir[g + 13] != 0 && ir[ST_ERR_CNT()] == 0) {
+    if (ir[g + 13] != 0 && ir[ST_ERR_CNT()] == 0 && (ir[ST_NEED_EXTRA()] & LINUX_SYNC()) == 0) {
         reportErr(ir, "E0302", "unknown module function call",
             "use the full compiler for sync handle creation and release", ir[g + 13]);
     }

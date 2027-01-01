@@ -120,12 +120,10 @@ function main() {
     header, *functions, _ = re.split(r"(?=^function )", sync, flags=re.M)
     for function in functions:
         check(header + function + "function main() {}", "E0204")
-    if not full:
-        # A valid lifetime must still fail before code generation on these unsupported calls.
-        check(header + """function main() {
-            const n = sync.atomicNew(0);
-            if (true) { sync.atomicFree(n); } else { sync.atomicFree(n); }
-        }""", "E0302")
+    check(header + """function main() {
+        const n = sync.atomicNew(0);
+        if (true) { sync.atomicFree(n); } else { sync.atomicFree(n); }
+    }""")
 
     version = (ROOT / "VERSION").read_text().strip()
     major, minor, patch = map(int, version.split("."))

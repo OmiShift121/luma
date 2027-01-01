@@ -82,6 +82,14 @@ function loop(n: i64) {
 }
 
 function main() {
+    // Capacity arithmetic must fail before it can wrap to a tiny mapping.
+    assert(sync.chanNew(2305843009213693953) == 0);
+    const zero = sync.chanNew(1);
+    assert(sync.chanSend(zero, 0));
+    sync.chanClose(zero);
+    assert((sync.chanRecv(zero) ?? 19) == 0);
+    assert((sync.chanRecv(zero) ?? 19) == 19);
+    sync.chanFree(zero);
     exercise(true);
     exercise(false);
     partial(true);

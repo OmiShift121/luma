@@ -184,6 +184,45 @@ split_copy:
 """)
     chunks["Text"] = "\n".join(dispatch + ["ud2"] + bodies)
     chunks["BoundsLinux"] = (OUTPUT.parent / "bounds_linux.s").read_text()
+    # Share Linux's allocation, futex and bounded channel implementations.
+    # Luma-built x64 functions read arguments from the stack and can use
+    # r12 for register locals. Preserve the thread control block explicitly.
+    sync = section("modules/rt_sync_math.inc", ".Lrt_sync_op_start", ".Lrt_sync_op_end")
+    call = "call qword ptr [r12 + 8]"
+    if sync.count(call) != 1:
+        raise ValueError("Unexpected Linux thread entry")
+    flags = next(line for line in (ROOT / "compiler/common/defs.inc").read_text().splitlines()
+                 if line.startswith(".equ CLONE_PAR_FLAGS,"))
+    # CLONE_SETTLS installs a fresh FS base in the child. The first word
+    # points to its allocator state, clear of the join/argument slots.
+    tls = "xor r8d, r8d                            # tls = 0"
+    if sync.count(tls) != 1:
+        raise ValueError("Unexpected Linux thread TLS setup")
+    sync = sync.replace("mov edi, CLONE_PAR_FLAGS", "mov edi, CLONE_PAR_FLAGS | 0x80000")
+    sync = sync.replace(tls, "lea r8, [rbx+512]; lea rax, [r8+8]; mov [r8], rax")
+    # In a threaded process every allocation slab has a link and length.
+    # At join the kernel has finished with the worker, including its FS base.
+    joined = "2:  push qword ptr [rbx + 24]"
+    if sync.count(joined) != 1:
+        raise ValueError("Unexpected Linux thread join")
+    sync = sync.replace(joined, joined + """
+    mov rsi, [rbx + 528]
+    mov rdi, [rbx + 536]
+.Lworker_slab:
+    test rdi, rdi
+    jz .Lworker_done
+    sub rdi, 16
+    sub rsi, rdi
+    mov r8, [rdi]
+    mov r9, [rdi+8]
+    mov eax, 11
+    syscall
+    mov rsi, r8
+    mov rdi, r9
+    jmp .Lworker_slab
+.Lworker_done:
+""")
+    chunks["Sync"] = flags + "\n" + sync.replace(call, f"push r12; push rdi; {call}; add rsp, 8; pop r12")
     chunks["Socket"] = (OUTPUT.parent / "socket_linux.s").read_text()
     maps = [(OUTPUT.parent / "map_linux.s").read_text(),
             section("modules/rt_str_net_epoll.inc", ".Lrt_str_eq_start", ".Lrt_str_eq_end")]
