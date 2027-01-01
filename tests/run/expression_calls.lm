@@ -1,12 +1,18 @@
 function inc(x: i64): i64 { return x + 1; }
 async function next(x: i64): i64 { return x + 1; }
 
+function pick(n: i64): i64 {
+    return inc(match (n) { 1 => 4, _ => 3 });
+}
+
 function main() {
     // The visible call alone gives an incomplete set of argument values.
     println(inc(2));
     println(match (1) { 1 => inc(7), _ => 0 });
     println(match (2) { 1 => 0, _ => inc(8) });
     println(match (inc(9)) { 10 => 10, _ => 0 });
+    println(pick(1));
+    println(pick(2));
 
     const task = next(2);
     println(await task);
