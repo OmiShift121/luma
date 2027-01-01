@@ -168,26 +168,52 @@ export function a64SlotReg(ir: i64[], slot: i64): i64 {
     return 0;
 }
 
-export function a64LoadStack(ir: i64[], mem: u8[], dstReg: i64, slot: i64) {
+// A register can hold the address of a slot even when its contents have
+// to stay in memory. Negative keys distinguish the two in the hybrid map.
+export function a64AddressReg(ir: i64[], slot: i64): i64 {
+    return a64SlotReg(ir, -1 - slot);
+}
+
+export function a64FrameAddress(ir: i64[], mem: u8[], rd: i64, slot: i64) {
     const off = ir[ST_HYB_SAVE()] + (slot + 1) * 8;
-    if (off <= 255) {
-        emit32(ir, mem, 0xF84003A0 | (((0 - off) & 511) << 12) | dstReg);
+    if (off <= 4095) {
+        emit32(ir, mem, 0xD10003A0 | (off << 10) | rd); // sub rd, fp, #off
+    } else if (off < 16777216) {
+        emit32(ir, mem, 0xD14003A0 | ((off >> 12) << 10) | rd);
+        if ((off & 4095) != 0) {
+            emit32(ir, mem, 0xD1000000 | ((off & 4095) << 10) | (rd << 5) | rd);
+        }
     } else {
-        oMovImm(ir, mem, 16, off);
-        emit32(ir, mem, 0xCB1003B0);
-        emit32(ir, mem, 0xF9400200 | dstReg);
+        oMovImm(ir, mem, rd, off);
+        emit32(ir, mem, 0xCB0003A0 | (rd << 16) | rd);
     }
 }
 
-export function a64StoreStack(ir: i64[], mem: u8[], srcReg: i64, slot: i64) {
+function a64StackWord(ir: i64[], mem: u8[], reg: i64, slot: i64, load: i64) {
     const off = ir[ST_HYB_SAVE()] + (slot + 1) * 8;
-    if (off <= 255) {
-        emit32(ir, mem, 0xF80003A0 | (((0 - off) & 511) << 12) | srcReg);
-    } else {
-        oMovImm(ir, mem, 16, off);
-        emit32(ir, mem, 0xCB1003B0);
-        emit32(ir, mem, 0xF9000200 | srcReg);
+    if (off <= 256) {
+        emit32(ir, mem, 0xF80003A0 | load | (((0 - off) & 511) << 12) | reg);
+        return;
     }
+    // SUB can subtract a 12-bit immediate shifted left by 12. Round
+    // down the address and let the scaled LDR/STR encode the remainder.
+    const pages = (off + 4095) >> 12;
+    let disp = 0;
+    if (pages <= 4095) {
+        emit32(ir, mem, 0xD14003B0 | (pages << 10)); // sub x16, fp, #pages, lsl #12
+        disp = ((0 - off) & 4095) >> 3;
+    } else {
+        a64FrameAddress(ir, mem, 16, slot);
+    }
+    emit32(ir, mem, 0xF9000200 | load | (disp << 10) | reg);
+}
+
+export function a64LoadStack(ir: i64[], mem: u8[], dstReg: i64, slot: i64) {
+    a64StackWord(ir, mem, dstReg, slot, 0x00400000);
+}
+
+export function a64StoreStack(ir: i64[], mem: u8[], srcReg: i64, slot: i64) {
+    a64StackWord(ir, mem, srcReg, slot, 0);
 }
 
 export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
@@ -200,7 +226,7 @@ export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
         const ja = ir[IR_BASE(ir) + j * 3 + 1];
         if (jop == OP_FUNC() || jop == OP_ENDFUNC()) { break; }
         if (jop == OP_LABEL()) { inLoop = 1; }
-        if (jop == OP_LOAD() || jop == OP_STORE() ||
+        if (jop == OP_LOAD() || jop == OP_STORE() || (jop == OP_LEA_SLOT() && inLoop != 0) ||
             (jop >= OP_VEC_NEW() && jop <= OP_VEC_FREE()) ||
             (jop >= OP_VEC_ZEROED() && jop <= OP_SB_TO_STR())) {
             let addCnt: i64 = 1;
@@ -210,7 +236,8 @@ export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
             if (inLoop != 0) { sc = 8; }
             if (jop >= OP_VEC_PUSH() && jop <= OP_VEC_STORE()) { sc = 32; }
             for (let sOff: i64 = 0; sOff < addCnt; sOff = sOff + 1) {
-                const sl = ja + sOff;
+                let sl = ja + sOff;
+                if (jop == OP_LEA_SLOT()) { sl = -1 - ja; }
                 let fi: i64 = -1;
                 for (let ci: i64 = 0; ci < nCand; ci = ci + 1) {
                     if (candSlot[ci] == sl) { fi = ci; break; }
@@ -231,6 +258,7 @@ export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
         if (ir[p] == OP_FUNC() || ir[p] == OP_ENDFUNC()) { break; }
         if (ir[p] == OP_LEA_SLOT()) {
             for (let k = 0; k < nCand; k += 1) {
+                if (candSlot[k] < 0) { continue; }
                 const field = candSlot[k] - ir[p + 1];
                 // Vectors borrow increasing slot IDs. Inline aggregates
                 // start at the highest slot and span decreasing slot IDs.
@@ -293,6 +321,10 @@ export function a64EmitHybridPrologue(ir: i64[], mem: u8[], np: i64, nl: i64) {
     if (regPairs >= 3) { emit32(ir, mem, 0xA93D63B7); }
     if (regPairs >= 4) { emit32(ir, mem, 0xA93C6BB9); }
     if (regPairs >= 5) { emit32(ir, mem, 0xA93B73BB); }
+    for (let k = 0; k < ir[ST_HYB_CNT()]; k += 1) {
+        const key = ir[HS_BASE(ir) + k];
+        if (key < 0) { a64FrameAddress(ir, mem, 19 + k, -1 - key); }
+    }
     for (let k: i64 = 0; k < np; k = k + 1) {
         const hr = a64SlotReg(ir, k);
         if (k < 8) {
@@ -1016,9 +1048,9 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
     const b = ir[p + 2];
     if (op == OP_MEMZERO()) {
         oVsFlushPrefix(ir, mem, ir[ST_VSP()]);
-        const off = ir[ST_HYB_SAVE()] + (a + 1) * 8;
-        if (off <= 4095) { emit32(ir, mem, 0xD10003A0 | (off << 10)); }
-        else { oMovImm(ir, mem, 0, off); emit32(ir, mem, 0xCB0003A0); }
+        const base = a64AddressReg(ir, a);
+        if (base != 0) { emit32(ir, mem, 0xAA0003E0 | (base << 16)); }
+        else { a64FrameAddress(ir, mem, 0, a); }
         oMovImm(ir, mem, 1, b);
         oBlHelper(ir, mem, HLP_MEMZERO());
         return;

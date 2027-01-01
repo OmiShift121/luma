@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Version a constant-trip loop over two strided, stack-resident f64 arrays.
+import {
+    OP_PUSH_INT, OP_STORE, OP_LOAD, OP_LEA_SLOT, OP_IDX_LOAD, OP_MUL, OP_ADD,
+    OP_LABEL, OP_LT, OP_NOT, OP_JZ, OP_F64_MUL, OP_F64_ADD,
+    ST_CODE_LEN, PAT_LBL, emit32, addPatch
+} from "../../common/defs.lm";
+import { a64SlotReg, a64AddressReg, oMovImm, oPatchB19 } from "./runtime.lm";
+
+// Each index is either k * scale + col or row * scale + k. The loop
+// changes only k and sum. Require register locals for both so that the
+// loads cannot alias them. Check the static span before multiplying it.
+function stride(ir: i64[], p: i64, k: i64, sum: i64, count: i64): i64 {
+    if (ir[p] != OP_LEA_SLOT() || ir[p + 3] != OP_PUSH_INT() || ir[p + 6] != OP_LOAD() ||
+        ir[p + 9] != OP_PUSH_INT() || ir[p + 12] != OP_MUL() || ir[p + 14] != 64 ||
+        ir[p + 15] != OP_LOAD() || ir[p + 18] != OP_ADD() || ir[p + 20] != 64 ||
+        ir[p + 21] != OP_IDX_LOAD() || ir[p + 22] != 0) { return 0; }
+    const length = ir[p + 4];
+    const scale = ir[p + 10];
+    const row = ir[p + 7];
+    const col = ir[p + 16];
+    if (length <= 0 || length > ir[p + 1] + 1 || scale <= 0 || scale > 268435455 ||
+        row == col || row == sum || col == sum || (row != k && col != k) ||
+        a64AddressReg(ir, ir[p + 1]) == 0 || a64SlotReg(ir, row) == 0 || a64SlotReg(ir, col) == 0) {
+        return 0;
+    }
+    let step = 1;
+    if (row == k) { step = scale; }
+    if (count - 1 > (length - 1) / step) { return 0; }
+    return step;
+}
+
+// x0 and x1 hold the cursors. The ADD and MUL are safe when the invariant
+// is unsigned-below limit. A negative or too-large value takes the ordinary
+// checked loop, preserving the first failing iteration and diagnostic.
+function cursor(ir: i64[], mem: u8[], loop: i64, dst: i64, step: i64): i64 {
+    const p = loop + 9 + dst * 24;
+    const scale = ir[p + 10];
+    const byRow = ir[p + 7] != ir[loop - 2];
+    let invariant = a64SlotReg(ir, ir[p + 16]);
+    let limit = ir[p + 4] - (ir[loop + 88] - 1) * step;
+    if (byRow) {
+        invariant = a64SlotReg(ir, ir[p + 7]);
+        limit = (limit - 1) / scale + 1;
+    }
+    oMovImm(ir, mem, 5, limit);
+    emit32(ir, mem, 0xEB05001F | (invariant << 5)); // cmp invariant, x5
+    const fallback = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x54000002); // b.hs checked
+    if (byRow) {
+        oMovImm(ir, mem, 5, scale);
+        emit32(ir, mem, 0x9B057C05 | (invariant << 5)); // mul x5, row, x5
+        invariant = 5;
+    }
+    const base = a64AddressReg(ir, ir[p + 1]);
+    emit32(ir, mem, 0x8B000C00 | (invariant << 16) | (base << 5) | dst);
+    if (step > 31) { oMovImm(ir, mem, 3 + dst, step * 8); }
+    return fallback;
+}
+
+function nextDouble(ir: i64[], mem: u8[], dst: i64, step: i64) {
+    const regs = (dst << 5) | dst;
+    if (step <= 31) {
+        emit32(ir, mem, 0xFC400400 | (step << 15) | regs); // ldr Dd, [Xd], #bytes
+    } else {
+        emit32(ir, mem, 0xFD400000 | regs);
+        emit32(ir, mem, 0x8B000000 | ((3 + dst) << 16) | regs);
+    }
+}
+
+// Called at JMP condition with an empty operand stack. Emit a guarded
+// fast path ahead of the ordinary loop. Keep separate multiply and add
+// instructions, in iteration order, to preserve both rounding steps.
+export function a64StridedDot(ir: i64[], mem: u8[], p: i64, end: i64) {
+    if (p + 101 >= end || ir[p - 6] != OP_PUSH_INT() || ir[p - 5] != 0 ||
+        ir[p - 3] != OP_STORE() || ir[p + 3] != OP_LABEL() || ir[p + 6] != OP_LOAD() ||
+        ir[p + 57] != OP_F64_MUL() || ir[p + 58] != 0 || ir[p + 59] != 0 ||
+        ir[p + 60] != OP_F64_ADD() || ir[p + 61] != 0 || ir[p + 62] != 0 ||
+        ir[p + 63] != OP_STORE() || ir[p + 64] != ir[p + 7] ||
+        ir[p + 66] != OP_LABEL() || ir[p + 69] != OP_LOAD() ||
+        ir[p + 72] != OP_PUSH_INT() || ir[p + 73] != 1 || ir[p + 75] != OP_ADD() ||
+        ir[p + 77] != 0 || ir[p + 78] != OP_STORE() ||
+        ir[p + 81] != OP_LABEL() || ir[p + 82] != ir[p + 1] ||
+        ir[p + 84] != OP_LOAD() || ir[p + 87] != OP_PUSH_INT() || ir[p + 90] != OP_LT() ||
+        ir[p + 91] != 0 || ir[p + 93] != OP_NOT() || ir[p + 96] != OP_JZ() ||
+        ir[p + 97] != ir[p + 4] || ir[p + 99] != OP_LABEL()) { return; }
+    const k = ir[p - 2];
+    const sum = ir[p + 7];
+    const count = ir[p + 88];
+    if (count < 2 || k == sum || ir[p + 70] != k || ir[p + 79] != k || ir[p + 85] != k) { return; }
+    const accum = a64SlotReg(ir, sum);
+    if (accum == 0) { return; }
+    const left = stride(ir, p + 9, k, sum, count);
+    const right = stride(ir, p + 33, k, sum, count);
+    if (left == 0 || right == 0) { return; }
+
+    const failLeft = cursor(ir, mem, p, 0, left);
+    const failRight = cursor(ir, mem, p, 1, right);
+    oMovImm(ir, mem, 2, count);
+    emit32(ir, mem, 0x9E670002 | (accum << 5)); // fmov d2, accum
+    const body = ir[ST_CODE_LEN()];
+    nextDouble(ir, mem, 0, left);
+    nextDouble(ir, mem, 1, right);
+    emit32(ir, mem, 0x1E610800); // fmul d0, d0, d1
+    emit32(ir, mem, 0x1E602842); // fadd d2, d2, d0
+    emit32(ir, mem, 0xF1000442); // subs x2, x2, #1
+    const more = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0x54000001); // b.ne body
+    oPatchB19(mem, more, body);
+    emit32(ir, mem, 0x9E660040 | accum); // fmov accum, d2
+    oMovImm(ir, mem, a64SlotReg(ir, k), count);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_LBL(), ir[p + 100], 0);
+    emit32(ir, mem, 0x14000000);
+    oPatchB19(mem, failLeft, ir[ST_CODE_LEN()]);
+    oPatchB19(mem, failRight, ir[ST_CODE_LEN()]);
+}

@@ -34,12 +34,13 @@ import {
     emit32, patchCode32, readCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode
 } from "../../common/defs.lm";
 import {
-    oAdrpBss, a64SlotReg, a64LoadStack, a64StoreStack, a64PickHybridSlots,
+    oAdrpBss, a64SlotReg, a64AddressReg, a64FrameAddress, a64LoadStack, a64StoreStack, a64PickHybridSlots,
     a64EmitHybridPrologue, a64EmitHybridEpilogue, a64EmitExtHelpers, a64EmitExtOp
 } from "./runtime.lm";
 import { hasTraps, emitTrapStubs, trapSite } from "../../common/traps.lm";
 import { emitBoundsA64, emitMathA64, emitFloatA64, emitSyncA64, emitWorkerExitA64, emitMapA64, emitSocketA64, emitTextA64, emitParseA64, emitJsonA64, emitRegexA64, emitStringExtA64, emitVectorA64 } from "./helper_blobs.lm";
 import { emitProdExtA64 } from "./prod_ext_blob.lm";
+import { a64StridedDot } from "./reduction.lm";
 
 // --- ARM64 (AArch64) Helpers (Linux, macOS, Windows ARM64) ---
 
@@ -1677,15 +1678,14 @@ export function codegenA64(ir: i64[], mem: u8[], release: bool) {
             }
             ir[ST_VSP()] = sp - 1;
         } else if (op == OP_LEA_SLOT()) {
-            const t = vsAllocTmp(ir, mem);
-            const off = ir[ST_HYB_SAVE()] + (a + 1) * 8;
-            if (off <= 4095) {
-                emit32(ir, mem, 0xD10003A0 | (off << 10) | t);
+            const base = a64AddressReg(ir, a);
+            if (base != 0) {
+                vsPush(ir, VK_REG(), base);
             } else {
-                a64MovImm(ir, mem, 0, off);
-                emit32(ir, mem, 0xCB0003A0 | t);
+                const t = vsAllocTmp(ir, mem);
+                a64FrameAddress(ir, mem, t, a);
+                vsPush(ir, VK_TMP(), t);
             }
-            vsPush(ir, VK_TMP(), t);
         } else if (op == OP_MEM_READ() || op == OP_MEM_WRITE()) {
             a64Memory(ir, mem, op, a);
         } else if (op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_IDX_CONST() || op == OP_IDX_ADDR() || op == OP_IDX_DEST()) {
@@ -2103,6 +2103,9 @@ export function codegenA64(ir: i64[], mem: u8[], release: bool) {
             }
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
         } else if (op == OP_JMP()) {
+            if (release && !useRegLocals && i >= 2 && ir[ST_VSP()] == 0) {
+                a64StridedDot(ir, mem, p, IR_BASE(ir) + n * 3);
+            }
             vsFlushPrefix(ir, mem, ir[ST_VSP()]);
             a64SetLblVsp(ir, lblVsp, a, ir[ST_VSP()]);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x14000000);

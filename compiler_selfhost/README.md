@@ -266,11 +266,17 @@ their original order. Comparisons of indexed words can use a memory
 operand after a bounds check. Recursive procedures with an immediate
 return guard can test that guard before saving registers for the call.
 
-On ARM64 and x86-64, release builds share constant propagation.
-The ARM64 backend also uses checked register offsets for indexing.
-On x86-64, eligible fixed-array dot products check both spans and
-retain the source order of floating-point additions. A counted loop
-that fills a new vector can reserve capacity up front on Linux x86-64.
+ARM64 and x86-64 release builds share constant propagation. Both can
+check the spans of fixed-array dot products before the loop and preserve
+the order of floating-point operations. ARM64 keeps the accumulator in
+a floating-point register and performs separate multiplies and adds.
+If either span fails its check, the original loop runs so the first
+failing operation still reports its error. The ARM64 backend can also
+keep array addresses in saved registers across calls while changes to
+the array elements remain visible through aliases.
+
+On Linux x86-64, a counted loop that fills a new vector can reserve
+capacity up front.
 See the [Linux benchmark results](../bench/compare/linux-2027-01-01/verified/)
 for timings of compiler rebuilds and the programs they generate.
 
