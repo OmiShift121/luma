@@ -24,4 +24,13 @@ function main() {
     println(b[69999]);
     println(c[69999]);
     println(saved);
+
+    let chain = "a";
+    for (let i = 0; i < 12; i += 1) {
+        chain += i.toString();
+    }
+    const before = chain;
+    chain += "!";
+    println(before);
+    println(chain);
 }

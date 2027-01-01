@@ -630,6 +630,10 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             }
             emit8(ir, mem, 5);
             x64JmpHelper(ir, mem, HLP_TRAP());
+            if (tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0) {
+                // A text loop may mark a newly mapped slab at its start.
+                emit32(ir, mem, 0x24448949); emit8(ir, mem, 16); // mov [r12+16],rax
+            }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x14); emit8(ir, mem, 0x18);      // lea rdx, [rax+rbx]
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0x14); emit8(ir, mem, 0x24);      // mov [r12], rdx
             emit8(ir, mem, 0x4A); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x14); emit8(ir, mem, 0x28);      // lea rdx, [rax+r13]

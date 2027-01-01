@@ -68,8 +68,8 @@ export function reusableText(ir: i64[], p: i64, end: i64): bool {
 }
 
 // Use the two spare words below the locals for the allocator cursor
-// and slab end. If a refill changed slabs, mark the new slab and keep
-// the old one. Never rewind after the last iteration. Clear reused bytes
+// and slab end. A new slab was allocated entirely by the loop, so rewind
+// to its base. Never rewind after the last iteration. Clear reused bytes
 // because the allocator promises zeroed storage to subsequent callers.
 export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
@@ -81,12 +81,15 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x0A); // mov rcx,[rdx]
         emit32(ir, mem, 0x08428B48);                       // mov rax,[rdx+8]
         emit32(ir, mem, 0x08463B48);                       // cmp rax,[rsi+8]
-        emit8(ir, mem, 0x75); emit8(ir, mem, 15);           // jne save
+        emit8(ir, mem, 0x74); emit8(ir, mem, 11);           // je rewind
+        emit32(ir, mem, 0x08468948);                       // mov [rsi+8],rax
+        emit32(ir, mem, 0x107A8B48);                       // mov rdi,[rdx+16]
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x3E); // mov [rsi],rdi
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x3E); // mov rdi,[rsi]
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x3A); // mov [rdx],rdi
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xF9); // sub rcx,rdi
         emit32(ir, mem, 0xAAF3C031);                       // xor eax,eax; rep stosb
-        emit8(ir, mem, 0xEB); emit8(ir, mem, 8);            // jmp done
+        return;
     }
     emit32(ir, mem, 0x026F0FF3);                           // save: movdqu xmm0,[rdx]
     emit32(ir, mem, 0x067F0FF3);                           // movdqu [rsi],xmm0

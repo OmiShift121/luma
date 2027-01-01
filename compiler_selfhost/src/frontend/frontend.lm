@@ -6060,8 +6060,13 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 parseExpr(ir, mem);
                 emitIR(ir, OP_STORE(), slot, 0);
             } else if (op == TK_PLUSEQ()) {
-                emitIR(ir, OP_LOAD(), slot, 0); parseExpr(ir, mem);
-                if (vty == TY_F64()) { emitIR(ir, OP_F64_ADD(), 0, 0); } else { emitIR(ir, OP_ADD(), 0, 0); }
+                emitIR(ir, OP_LOAD(), slot, 0);
+                const rhs = parseExpr(ir, mem);
+                if (vty == TY_STR() && rhs == TY_STR()) { textOp(ir, 0); }
+                else if (vty == TY_STR() || rhs == TY_STR()) {
+                    reportErr(ir, "E0401", "mismatched operand types", "use two strings for concatenation", ln);
+                } else if (vty == TY_F64()) { emitIR(ir, OP_F64_ADD(), 0, 0); }
+                else { emitIR(ir, OP_ADD(), 0, 0); }
                 emitIR(ir, OP_STORE(), slot, 0);
             } else if (op == TK_MINUSEQ()) {
                 emitIR(ir, OP_LOAD(), slot, 0); parseExpr(ir, mem);

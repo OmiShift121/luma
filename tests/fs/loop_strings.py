@@ -18,6 +18,12 @@ function latest(n: i64): str {
 }
 
 function main() {
+    let prefix = "LONG_PREFIX";
+    let large = "";
+    for (let k = 0; k < 1000; k += 1) {
+        large = prefix + k.toString();
+    }
+    println(large.len());
     println(latest(0));
     let before = latest(100);
     let after = latest(300000);
@@ -44,13 +50,13 @@ function main() {
     println(fs.readLine() ?? "");
 }
 """
-EXPECTED = [b"empty", b"row-99-end", b"row-299999-end", b"fresh-1000",
+EXPECTED = [b"8203", b"empty", b"row-99-end", b"row-299999-end", b"fresh-1000",
             b"a01234567", b"a0123", b"prefix" + b"".join(b"overwrite-%d" % i for i in range(5))]
 
 
 def check(compiler, root, release):
     src, binary = root / "case.lm", root / "case"
-    src.write_text(SOURCE)
+    src.write_text(SOURCE.replace("LONG_PREFIX", "x" * 8200))
     flags = ["--release"] if release else []
     subprocess.run([compiler, "build", *flags, src, "-o", binary], check=True, timeout=15)
     with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
