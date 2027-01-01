@@ -204,9 +204,10 @@ variable moves its contents and leaves the source empty. For a
 long-running process, test the actual loop and its memory use. A string
 that escapes a loop can retain storage until the program exits.
 
-The five 32-bit targets support `os.sleepMs(ms)`. They cannot yet represent
-a full Unix timestamp in milliseconds. Programs that call `os.nowMs()`
-receive `E0501` there.
+The five 32-bit targets support full 64-bit `i64`/`u64` values, `os.sleepMs(ms)`,
+and full-width 64-bit `os.nowMs()` timestamps (`clock_gettime64` on 32-bit Linux
+with 32-bit `clock_gettime` fallback on x86/ARM32, and `GetTickCount64` on
+Windows x86/ARM32).
 
 ## Files on 32-bit and RISC-V targets
 
@@ -227,9 +228,9 @@ function main() {
 ```
 
 The path predicates return false if the lookup fails. Use `fileSize` when
-you need the error code. On 32-bit Linux, a size above 2,147,483,647 bytes
-returns `err(75)` (`EOVERFLOW`). On 32-bit Windows it returns `err(534)`
-(`ERROR_ARITHMETIC_OVERFLOW`). RISC-V 64 returns the full signed 64-bit size.
+you need the error code. All 32-bit and RISC-V targets return the full signed
+64-bit size (on 32-bit Windows, sizes of 2^63 or larger return `err(534)`,
+`ERROR_ARITHMETIC_OVERFLOW`).
 The 32-bit Windows targets use the system ANSI code page for paths.
 
 `writeFile` returns the number of bytes written up to the first NUL.
