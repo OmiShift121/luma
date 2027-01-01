@@ -17,7 +17,7 @@ Tests:
  13. Block scope isolation: variable declared inside { ... } must NOT leak outside (E0301)
  14. C-style for (i = 0; i < 5; i = i + 1) without let/const
  15. Unterminated block comment /* and unterminated string " must report E0001
- 16. Cross-build vector and float arithmetic, then reject unsupported file reads on x86_64.
+ 16. Cross-build vector and float arithmetic, then reject printing a Result on x86_64.
 """
 
 import subprocess
@@ -226,15 +226,16 @@ function main() {
     assert rc1 != 0 and "E0001" in m1 and rc2 != 0 and "E0001" in m2, f"15. unterminated: {rc1}/{m1} {rc2}/{m2}"
     print("[PASS] 15. Unterminated block comment & string literal rejected with E0001")
 
-    # 16. x86_64 supports vector growth and f64 arithmetic and comparisons. Whole-file reads need a diagnostic.
+    # 16. x86_64 supports vector growth and f64 arithmetic and comparisons. A Result must be handled before printing.
     x64_src = "function main() { let v = Vec<i64>.new(); v.push(42); let x: f64 = 1.5 + 2.5; println(v[0] + (x as i64)); }\n"
     rc, msg, _, _ = compile_only(x64_src, extra_args=["--target", "x86_64"])
     assert rc == 0, f"16. x86_64 Vec and f64 arithmetic: {msg}"
     rc, msg, _, _ = compile_only("function main() { println(1.25 < 1.5); }", extra_args=["--target", "x86_64"])
     assert rc == 0, f"16. x86_64 f64 comparisons: {msg}"
-    rc, msg, _, _ = compile_only('function main() { println(fs.readFile("example.txt")); }', extra_args=["--target", "x86_64"])
-    assert rc != 0 and "E0501" in msg and "unsupported" in msg, f"16. x86_64 unsupported ops silently succeeded: rc={rc} msg={msg}"
-    print(f"[PASS] 16. Cross-backend unsupported ops rejected cleanly: {msg.splitlines()[0]}")
+    rc, msg, _, _ = compile_only('import * as fs from "fs"; function main() { println(fs.readFile("example.txt")); }',
+                                 extra_args=["--target", "linux-x86_64"])
+    assert rc != 0 and "E0401" in msg and "print" in msg, f"16. expected a print type error: rc={rc} msg={msg}"
+    print(f"[PASS] 16. Cross-backend print type error: {msg.splitlines()[0]}")
 
     print("\nALL 16 SELFHOST REGRESSION TESTS PASSED!")
 

@@ -4,8 +4,9 @@ import {
     OP_LEA_SLOT, OP_PUSH_INT, OP_LOAD, OP_STORE, OP_ADD, OP_SUB, OP_MUL,
     OP_IDX_LOAD, OP_IDX_STORE, OP_LABEL, OP_LT, OP_NOT, OP_JZ, OP_F64_MUL, OP_F64_ADD,
     OP_JMP, OP_VEC_PUSH, OP_AND, OP_OR, OP_XOR, OP_CAST,
-    ST_CODE_LEN, PAT_HELPER, HLP_TRAP, emit8, emit32, addPatch
+    ST_CODE_LEN, PAT_HELPER, HLP_BOUNDS, emit8, emit32, addPatch
 } from "../../common/defs.lm";
+import { checkResult, checked } from "./checked.lm";
 import { loadLocal, storeLocal } from "./opt.lm";
 
 // An array base is a fixed frame displacement. Check the final subscript
@@ -20,6 +21,7 @@ export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
     if (reverse) {
         if (p + 17 >= end || ir[p + 7] < 0 || ir[p + 7] > 2147483647 ||
             ir[p + 9] != OP_LOAD() || ir[p + 12] != OP_SUB() || ir[p + 15] != OP_IDX_LOAD()) { return 0; }
+        if (checked(ir[p + 14]) && ir[p + 14] != 64 && ir[p + 14] != -64) { return 0; }
         q += 6;
     } else if (ir[p + 6] != OP_LOAD()) { return 0; }
     if (ir[q] == OP_LEA_SLOT() && p + 29 < end && ir[q + 1] == ir[p + 1] &&
@@ -29,6 +31,7 @@ export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         ir[p + 21] == OP_PUSH_INT() && ir[p + 22] >= -128 && ir[p + 22] <= 127 &&
         (ir[p + 24] == OP_ADD() || ir[p + 24] == OP_SUB()) &&
         ir[p + 27] == OP_IDX_STORE() && ir[p + 28] == 0) {
+        if (checked(ir[p + 26]) && ir[p + 26] != 64 && ir[p + 26] != -64) { return 0; }
         update = true;
     } else if (ir[q] != OP_IDX_LOAD() &&
                (q + 5 >= end || ir[q] != OP_LOAD() || ir[q + 3] != OP_IDX_STORE())) { return 0; }
@@ -37,10 +40,11 @@ export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         loadLocal(ir, mem, ir[p + 10], 0);
         emit8(ir, mem, 0xB9); emit32(ir, mem, ir[p + 7]);
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC1);
+        checkResult(ir, mem, ir[p + 14]);
     } else { loadLocal(ir, mem, ir[p + 7], 1); }
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, ir[p + 4]);
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83);
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     const disp = -(ir[p + 1] + 1) * 8;
     if (update) {
@@ -49,6 +53,7 @@ export function fixedIndex(ir: i64[], mem: u8[], p: i64, end: i64): i64 {
         else { emit32(ir, mem, 0xCDAC8348); }
         emit32(ir, mem, disp);
         emit8(ir, mem, ir[p + 22]);
+        checkResult(ir, mem, ir[p + 26]);
         return -9;
     }
     if (ir[q] == OP_IDX_LOAD()) {
@@ -71,6 +76,7 @@ function dotStride(ir: i64[], p: i64, k: i64, sum: i64, count: i64): i64 {
     if (ir[p] != OP_LEA_SLOT() || ir[p + 3] != OP_PUSH_INT() || ir[p + 6] != OP_LOAD() ||
         ir[p + 9] != OP_PUSH_INT() || ir[p + 12] != OP_MUL() || ir[p + 15] != OP_LOAD() ||
         ir[p + 18] != OP_ADD() || ir[p + 21] != OP_IDX_LOAD() || ir[p + 22] != 0) { return 0; }
+    if (ir[p + 14] != 64 || ir[p + 20] != 64) { return 0; }
     const length = ir[p + 4];
     const scale = ir[p + 10];
     const row = ir[p + 7];
@@ -101,11 +107,12 @@ function dotPointer(ir: i64[], mem: u8[], loop: i64, right: bool) {
         loadLocal(ir, mem, ir[p + 7], dst);
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0 | (dst << 3) | dst);
         emit32(ir, mem, ir[p + 10]); // imul reg, reg, scale
+        checkResult(ir, mem, 64);
     }
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF8 | dst);
     emit32(ir, mem, ir[p + 4] - (count - 1) * stride);
     emit8(ir, mem, 0x0F); emit8(ir, mem, 0x83); // jae trap
-    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_TRAP(), 0);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_BOUNDS(), 0);
     emit32(ir, mem, 0);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x84 | (dst << 3));
     emit8(ir, mem, 0xC5 | (dst << 3)); emit32(ir, mem, -(ir[p + 1] + 1) * 8);

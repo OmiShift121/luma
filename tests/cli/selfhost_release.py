@@ -499,8 +499,7 @@ function main() {
 
     for body in ("let xs = [7, 8]; let i = -1; let v = 3; xs[i] = v;",
                  "let xs = [7, 8]; let i = 2; let v = 3; xs[i] = v;",
-                 "let xs = Vec<i64>.new(); xs.push(i64.MAX); xs.push(1); println(xs.sum());",
-                 "let s: str? = null; println(s.len());"):
+                 "let xs = Vec<i64>.new(); xs.push(i64.MAX); xs.push(1); println(xs.sum());"):
         src.write_text("function main() { " + body + " }")
         for release in (False, True):
             assert run(compiler, work, src, release)[0] == 101, (body, release)

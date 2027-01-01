@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import {
+    ST_CODE_LEN, PAT_HELPER, HLP_OVERFLOW, HLP_SHIFT, emit8, emit32, addPatch
+} from "../../common/defs.lm";
+
+export function checked(bits: i64): bool {
+    return bits >= 8 || bits < 0;
+}
+
+function trapIf(ir: i64[], mem: u8[], cc: i64, helper: i64) {
+    emit8(ir, mem, 0x0F);
+    emit8(ir, mem, cc);
+    addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), helper, 0);
+    emit32(ir, mem, 0);
+}
+
+// Test the flags before any other instruction touches them. For narrow
+// operands the wide result is exact, even for the product of two u32s.
+// Re-extending the low bits must reproduce that result.
+export function checkResult(ir: i64[], mem: u8[], bits: i64) {
+    if (bits == 64) { trapIf(ir, mem, 0x80, HLP_OVERFLOW()); return; } // jo
+    if (bits == -64) { trapIf(ir, mem, 0x82, HLP_OVERFLOW()); return; } // jc
+    if (!checked(bits)) { return; }
+    if (bits == 32) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); emit8(ir, mem, 0xD0); }
+    else if (bits == -32) { emit8(ir, mem, 0x89); emit8(ir, mem, 0xC2); }
+    else if (bits == 8) { emit32(ir, mem, 0xD0BE0F48); }
+    else if (bits == 16) { emit32(ir, mem, 0xD0BF0F48); }
+    else if (bits == -8) { emit32(ir, mem, 0xD0B60F48); }
+    else { emit32(ir, mem, 0xD0B70F48); }
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD0);
+    trapIf(ir, mem, 0x85, HLP_OVERFLOW());
+}
+
+export function checkShift(ir: i64[], mem: u8[], bits: i64) {
+    if (!checked(bits)) { return; }
+    let width = bits;
+    if (width < 0) { width = -width; }
+    // cmp rcx,width / jae also rejects a negative count.
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF9); emit8(ir, mem, width);
+    trapIf(ir, mem, 0x83, HLP_SHIFT());
+}

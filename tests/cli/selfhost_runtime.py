@@ -1,0 +1,102 @@
+"""Compare Linux runtime checks in the assembly and self-hosted compilers."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / "tests/runtime"
+KINDS = (b"integer overflow", b"division by zero", b"shift amount out of range",
+         b"index out of bounds")
+
+
+def execute(compiler, source, work, flags, target=None):
+    binary = work / "checked"
+    binary.unlink(missing_ok=True)
+    args = ["--target", "linux-arm64"] if target else []
+    subprocess.run([compiler, "build", *flags, *args, source.name, "-o", binary],
+                   cwd=source.parent, stdout=subprocess.DEVNULL, check=True, timeout=20)
+    return subprocess.run([*([target] if target else []), binary], cwd=work,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+
+
+def fixtures(full, compiler, work, target):
+    count = 0
+    for source in sorted(RUNTIME.glob("*.lm")):
+        cases = re.findall(rb"^// expect-(error|release): (.+)$", source.read_bytes(), re.M)
+        for profile, expected in cases:
+            flags = ["--release"] if profile == b"release" else []
+            reference = execute(full, source, work, flags) if full else None
+            if reference:
+                assert reference.returncode == 101 and expected in reference.stderr, (source, flags, reference)
+            # Some debug headers specify only a location. The matching
+            # release header names the error even without a full compiler.
+            messages = [reference.stderr] if reference else [expected] + [msg for _, msg in cases]
+            kind = next((k for msg in messages for k in KINDS if k in msg), None)
+            assert kind, (source, profile, messages)
+            for runner in ([None, target] if target else [None]):
+                result = execute(compiler, source, work, flags, runner)
+                assert result.returncode == 101 and kind in result.stderr, (source, flags, runner, kind, result)
+                if reference:
+                    assert result.stdout == reference.stdout, (source, flags, runner, reference, result)
+            count += 1
+    assert count
+    print(f"Matched error category and status for {count} debug/release cases")
+
+
+def integers(compiler, work, target):
+    source = work / "boundary.lm"
+    checks = []
+    for sign in ("i", "u"):
+        for width in (8, 16, 32, 64):
+            ty = f"{sign}{width}"
+            checks.extend([
+                (f"let x = {ty}.MAX; x += 1;", KINDS[0]),
+                (f"let x = {ty}.MIN; x -= 1;", KINDS[0]),
+                (f"let x = {ty}.MAX; println(x * 3);", KINDS[0]),
+                (f"let x = {ty}.MAX; println(x << {width});", KINDS[2]),
+                (f"let x = {ty}.MAX; let n = -1; println(x >> n);", KINDS[2]),
+                (f"let x = {ty}.MAX; assert(x +% 1 == {ty}.MIN); "
+                 f"assert({ty}.MIN -% 1 == x); assert(x *% x == 1);", None),
+            ])
+            if sign == "i":
+                checks.append((f"let x = {ty}.MIN; println(-x);", KINDS[0]))
+                checks.append((f"let x = {ty}.MIN; println(x / -1);", KINDS[0]))
+    checks += [
+        ("let a = [i64.MAX; 4]; a[1] += 1;", KINDS[0]),
+        ("let x = 4611686018427387904; println(x * 3 -% x);", KINDS[0]),
+        ("let x = u64.MAX; let y: u64 = 2; println(x * y);", KINDS[0]),
+        ("let x = u64.MAX; x /= 3; assert(x == 6148914691236517205);", None),
+        ("let x = u64.MAX; x %= 10; assert(x == 5);", None),
+        ("let x: u8 = 255; assert((x << 1) == 254);", None),
+        ("let x: u8 = 1; x >>= 8;", KINDS[2]),
+        ("let x = i8.MIN; println(x + -(1));", KINDS[0]),
+        ("let x = i8.MIN; assert(x +% -(1) == 127);", None),
+        ("let x = u8.MAX; assert(x +% (-(-1)) == 0);", None),
+        ("println(18446744073709551615 + 1);", KINDS[0]),
+        ("println(1 + 18446744073709551615);", KINDS[0]),
+    ]
+    for body, expected in checks:
+        source.write_text("function main() { " + body + " }\n")
+        for flags in ([], ["--release"]):
+            result = execute(compiler, source, work, flags, target)
+            if expected:
+                assert result.returncode == 101 and expected in result.stderr, (body, flags, result)
+            else:
+                assert result.returncode == 0 and not result.stderr, (body, flags, result)
+    print(f"Passed {len(checks)} boundary cases in debug and release on {target or 'native'}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path)
+    parser.add_argument("--full", type=Path, help="also compare stdout with the full compiler")
+    parser.add_argument("--qemu", help="also run generated ARM64 programs with qemu-aarch64")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        fixtures(args.full and args.full.resolve(), args.compiler.resolve(), Path(tmp), args.qemu)
+        integers(args.compiler.resolve(), Path(tmp), None)
+        if args.qemu:
+            integers(args.compiler.resolve(), Path(tmp), args.qemu)

@@ -58,9 +58,80 @@ function main() {
             assert result.stdout.splitlines()[:3] == [b"296", b"42", b"83"], (extra, flags, result)
 
 
+def check_arithmetic(compiler, work):
+    source = work / "checked.lm"
+    binary = work / "checked"
+    helpers = """function fib(n: i64): i64 {
+    if (n <= 1) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+function unsignedFib(n: u64): u64 {
+    if (n <= 1) { return n; }
+    return unsignedFib(n - 1) + unsignedFib(n - 2);
+}
+function product(a: i64, b: i64, c: i64): i64 { return a * b + c; }
+function add(a: i64, b: i64, c: i64): i64 { return a *% b + c; }
+function byteShift(x: u8, k: i64): u8 { return x ^ (x >> k); }
+function append(mut bytes: Vec<u8>) {
+    bytes[0] = 42;
+    bytes.push(255);
+}
+"""
+    success = """
+    let words = [0; 2];
+    unsafe {
+        assert(addrOf(words[2]) - addrOf(words) == 16);
+        memWrite16(addrOf(words[0]), 65535);
+        memWrite32(addrOf(words[1]), 4294967295);
+        assert(memRead16(addrOf(words[0])) == 65535);
+        assert(memRead32(addrOf(words[1])) == 4294967295);
+    }
+    let bytes = Vec<u8>.zeroed(514);
+    append(bytes);
+    assert(bytes[0] == 42 && bytes[514] == 255);
+    assert(byteShift(255, 7) == 254);
+    assert(i64.MIN % -1 == 0);
+    assert(u64.MAX / 3 == 6148914691236517205);
+    assert(fib(92) == 7540113804746346429);
+"""
+    overflow = b"integer overflow"
+    shift = b"shift amount out of range"
+    for flags in ([], ["--release"]):
+        def run(src):
+            subprocess.run([compiler, "build", *flags, "--target", "linux-arm64", src, "-o", binary],
+                           check=True, timeout=15, stdout=subprocess.DEVNULL)
+            return subprocess.run(["qemu-aarch64", binary], capture_output=True, timeout=10)
+
+        for case in ("int_types", "unsigned_math", "u64_u8_ops", "rand_reduction", "ascii_case",
+                     "vec_sum", "vec_append"):
+            src = TESTS / "run" / (case + ".lm")
+            result = run(src)
+            assert result.returncode == 0 and result.stdout == src.with_suffix(".out").read_bytes(), (src, flags, result)
+
+        # Both stages of a multiply-add can trap even if one stage wraps.
+        for body, error in (
+            (success, b""),
+            ("println(product(4611686018427387904, 2, -1));", overflow),
+            ("println(add(i64.MAX, 1, 1));", overflow),
+            ("println(fib(93));", overflow),
+            ("println(unsignedFib(u64.MAX));", overflow),
+            ("let x: i8 = -128; println(-x);", overflow),
+            ("let x: i16 = -32768; println(x / -1);", overflow),
+            ("let x: u32 = 65536; x *= x;", overflow),
+            ("let x: u64 = u64.MAX; x *= 2;", overflow),
+            ("println(byteShift(1, 8));", shift),
+            ("println(byteShift(1, -1));", shift),
+            ("let xs = [0; 2]; unsafe { println(addrOf(xs[3])); }", b"index out of bounds"),
+        ):
+            source.write_text(helpers + "function main() {" + body + "}\n")
+            result = run(source)
+            assert result.returncode == (101 if error else 0) and error in result.stderr, (body, flags, result)
+
+
 def check(dist, work):
     if shutil.which("qemu-aarch64"):
         check_indexing(dist / "luma-linux-x86_64", work)
+        check_arithmetic(dist / "luma-linux-x86_64", work)
     source = work / "wide.lm"
     source.write_text(PROGRAM)
     hosts = (("x86_64", None), ("arm64", "qemu-aarch64"), ("riscv64", "qemu-riscv64"),

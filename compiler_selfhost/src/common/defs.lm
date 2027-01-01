@@ -265,6 +265,18 @@ export function HLP_OS_EXEC(): i64   { return 20; }
 export function HLP_VEC_Z(): i64     { return 21; }
 export function HLP_PROD_EXT(): i64  { return 22; }
 export function HLP_ALLOC(): i64     { return 23; }
+export function HLP_OVERFLOW(): i64  { return 24; }
+export function HLP_SHIFT(): i64     { return 25; }
+export function HLP_ZERO(): i64      { return 26; }
+export function HLP_BOUNDS(): i64    { return 27; }
+
+// The loop parser is finished before helper offsets are recorded.
+export function arithmeticSlot(hid: i64): i64 {
+    if (hid == HLP_OVERFLOW()) { return ST_LOOP_DEP(); }
+    if (hid == HLP_SHIFT()) { return ST_BRK_LBL(); }
+    if (hid == HLP_ZERO()) { return ST_CNT_LBL(); }
+    return ST_COPY_DST();
+}
 
 // Linear IR opcodes
 export function OP_FUNC(): i64       { return 1; }   // a=fnId, b=(nParamWords<<24)|(nSlots&0xFFFFFF)
@@ -540,6 +552,7 @@ export function getHelperOff(ir: i64[], hid: i64): i64 {
     if (hid == HLP_VEC_Z())    { return ir[ST_H_VEC_Z()]; }
     if (hid == HLP_PROD_EXT()) { return ir[ST_H_PROD_EXT()]; }
     if (hid == HLP_ALLOC())    { return ir[ST_H_ALLOC()]; }
+    if (hid >= HLP_OVERFLOW() && hid <= HLP_BOUNDS()) { return ir[arithmeticSlot(hid)]; }
     return ir[ST_H_PNL()];
 }
 
