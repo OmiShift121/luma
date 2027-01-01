@@ -36,6 +36,7 @@
 .Lsbn_wait:
     mov rax, qword ptr [rip + g_target]
     cmp rax, TARGET_X86_64;        je .Lsbn_socket_args
+    cmp rax, TARGET_OBJ;           je .Lsbn_socket_args
     cmp rax, TARGET_LINUX_ARM64;   je .Lsbn_socket_args
     cmp rax, TARGET_MACOS_X64;     je .Lsbn_socket_args
     cmp rax, TARGET_MACOS_ARM64;   je .Lsbn_socket_args

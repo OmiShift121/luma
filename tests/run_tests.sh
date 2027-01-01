@@ -1915,6 +1915,11 @@ else
 fi
 
 # 17. Built-in "net" module (TCP/UDP/HTTP, `import * as net`, `import { ... } from "net"`, `strEq`)
+if python3 "$ROOT/tests/net/native_link.py" "$LUMA"; then
+    ok "Hosted Linux socket calls with native dependencies and direct object linking"
+else
+    fail "Linux socket calls with native linking"
+fi
 if python3 "$ROOT/tests/net/linux_io.py" "$LUMA"; then
     ok "TCP receive polling, blocking fallback, partial sends and closed peers"
 else

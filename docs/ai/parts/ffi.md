@@ -8,6 +8,11 @@ The optional [header tool](../../../tools/bindings/) uses Clang to draft Linux x
 
 On Linux x86_64, compile the wrapper with `cc -c bridge.c -o bridge.o` and link it with `luma build native.lm --link bridge.o -o from_c`. Other languages can expose the same C ABI. See the [working C, Rust and Python examples](https://luma-lang.org/learn/libraries/).
 
+On Linux x86-64, programs using the built-in `net` module can link native
+libraries with `[dependencies.native]`, `--link` or `-l`. A hosted `--obj`
+file uses the same Linux socket calls. Freestanding kernel objects cannot
+use these calls.
+
 ## Portable components
 
 The full compiler's `linux-kernel-c` target emits freestanding GNU C.

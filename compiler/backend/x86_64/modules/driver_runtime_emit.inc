@@ -1986,8 +1986,10 @@ x86_64_codegen:
 .Lcg_ch_net:
     test rbx, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
     jz .Lcg_patch
-    # Native socket runtime requires hosted Linux, macOS, or Windows executable target
+    # Native Linux links go through a hosted ELF object before invoking cc.
     cmp qword ptr [rip + g_target], TARGET_X86_64
+    je .Lcg_net_ok
+    cmp qword ptr [rip + g_target], TARGET_OBJ
     je .Lcg_net_ok
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je .Lcg_net_ok
