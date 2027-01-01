@@ -20,6 +20,13 @@ class PerformanceWarnings(unittest.TestCase):
         with self.assertRaises(ValueError):
             slowdown(base, [110] * 11)
 
+    def test_zero_baseline(self):
+        self.assertEqual(slowdown([0, 1] * 6, [2, 2] * 6), (None, False))
+        self.assertEqual(slowdown([0] * 12, [0] * 12), (None, False))
+        self.assertEqual(slowdown([1] * 12, [0] * 12), (-100, False))
+        with self.assertRaises(ValueError):
+            slowdown([0, 1], [1])
+
     def test_each_launch_counts_once(self):
         n = measure.SAMPLES
         row = {"timings_ms": {"hello-check": [7, 8]},

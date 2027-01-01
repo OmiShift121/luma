@@ -84,7 +84,11 @@ def paired_times(row):
 
 
 def slowdown(before, after):
-    changes = [100 * (b - a) / a for a, b in zip(before, after, strict=True)]
+    # A zero baseline has no percentage change. Dropping just that pair
+    # would shift the split between halves and bias the warning threshold.
+    changes = [100 * (b - a) / a if a else None for a, b in zip(before, after, strict=True)]
+    if None in changes:
+        return None, False
     mid = len(changes) // 2
     halves = statistics.median(changes[:mid]), statistics.median(changes[mid:])
     warn = min(halves) > 10 and sum(c > 0 for c in changes) >= 0.75 * len(changes)
@@ -103,8 +107,9 @@ def ci_summary(report):
         after = pr[name]
         change, warn = slowdown(before, after)
         label = f"**{name}**" if warn else name
+        delta = "N/A (zero baseline)" if change is None else f"{change:+.1f}%"
         lines.append(f"| {label} | {statistics.median(before):.4f} | "
-                     f"{statistics.median(after):.4f} | {change:+.1f}% |")
+                     f"{statistics.median(after):.4f} | {delta} |")
         if warn:
             print(f"::warning title=Assembly compiler performance::{name} took {change:.1f}% "
                   "longer in paired runs. Inspect assembly.json in linux-comparisons.")
