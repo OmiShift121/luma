@@ -351,31 +351,47 @@ rv_emit_fn:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov r13, rax
     mov r14, qword ptr [r13 + NODE_OFF_A]
-    xor ebx, ebx                                # param reg index 0..5 -> RV_A0 + ebx
+    xor ebx, ebx                                # ABI word index, including sret and slice lengths
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Lrvf_ploop
     xor edi, edi; mov esi, RV_A0; call rv_store_var
     mov ebx, 1
 .Lrvf_ploop:
     cmp r14, -1; je .Lrvf_body
-    cmp ebx, 6; jae .Lrvf_body
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     push rax
     mov edi, dword ptr [rax + NODE_OFF_SYM]
-    lea esi, [ebx + RV_A0]
-    call rv_store_var
+    call .Lrvf_store_param
     inc ebx
     mov rax, qword ptr [rsp]
     movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
     cmp ecx, TY_SLICE_BASE; jb 1f
     cmp ecx, TY_ARRAY_BASE; jae 1f
     mov edi, dword ptr [rax + NODE_OFF_SYM]; inc edi
-    lea esi, [ebx + RV_A0]
-    call rv_store_var
+    call .Lrvf_store_param
     inc ebx
 1:  pop rax
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
     jmp .Lrvf_ploop
+
+# edi = variable id, ebx = incoming word index. The prologue saved
+# s0 and ra below the caller's stack pointer. Large offsets need a register.
+.Lrvf_store_param:
+    lea esi, [ebx + RV_A0]
+    cmp ebx, 8
+    jb rv_store_var
+    push rdi
+    lea r8d, [ebx * 8 - 64 + 16]
+    cmp r8d, 2047
+    ja 1f
+    mov edi, 0x03; mov esi, 3; mov edx, RV_T0; mov ecx, RV_S0; call rv_i
+    jmp 2f
+1:  mov edi, RV_T0; mov esi, r8d; call rv_li
+    RV64_ADD RV_T0, RV_S0, RV_T0
+    RV64_LD RV_T0, RV_T0, 0
+2:  pop rdi
+    mov esi, RV_T0
+    jmp rv_store_var
 
 .Lrvf_body:
     mov rdi, qword ptr [r13 + NODE_OFF_B]

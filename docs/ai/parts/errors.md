@@ -22,7 +22,7 @@ Every Luma compiler error prints:
 | `E0301` | Resolution | Undeclared variable | Declare with `const` or `let` before use |
 | `E0302` | Resolution | Undeclared function | Define `function <name>(...)` or fix typo |
 | `E0303` | Call | Wrong number of arguments to function | Match parameter count of target function |
-| `E0304` | Call | Function needs more than 6 argument registers (a slice parameter uses 2) | Use fewer parameters |
+| `E0304` | Call | An external function exceeds the argument limit | Use at most 16 scalar arguments for `extern "C"` |
 | `E0305` | Modules | Cannot open an import or resolve a local package | Check the source path, dependency name and library entry. File paths start at the importer. Package paths start at the declaring manifest. |
 | `E0306` | Modules | Imported function does not exist in that file, or is not `export function` | Fix the name or add `export` to the definition |
 | `E0401` | Types | Type mismatch: assignment, operator operands of different types, call argument, return, invalid cast, negating an unsigned value, `str` comparison, array element/length/slice argument mismatch | Make types match or convert with `as` |

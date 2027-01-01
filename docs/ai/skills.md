@@ -26,7 +26,7 @@ With the full compiler, run `luma install --path ../geometry` inside the consumi
 1. Prefer `const x = 1;` for values that do not change; use `let x = 1;` when reassignment or in-place mutation (`v.push(...)`, `m.set(...)`, `s.add(...)`, `sb.append(...)`, `p.x = ...`) is needed. Do not write `let mut` (Luma uses TypeScript mutability).
 2. Never put `memRead`/`memWrite` (8/16/32/64), inline `asm("...")`, x86 `inb`/`outb`, `addrOf(x)`, `fnPtr(f)`, `unsafe const`/`unsafe let` accesses, `unsafe function` calls, or `extern "C" function` calls outside an `unsafe { ... }` block.
 3. Keep `unsafe { ... }` blocks as small as possible and wrap them inside safe functions.
-4. Annotate function parameters and return types explicitly using `function` (`fn` is accepted as an alias). Functions get at most 6 argument registers and a slice parameter uses two:
+4. Annotate function parameters and return types explicitly using `function` (`fn` is accepted as an alias). Each slice parameter uses two words for its address and length.
    ```ts
    function sum(xs: readonly i64[]): i64 {
        let total = 0;

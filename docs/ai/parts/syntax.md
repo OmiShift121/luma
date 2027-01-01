@@ -169,7 +169,7 @@ function fib(n: i64): i64 {
 }
 ```
 - `function` is the primary keyword (`fn` is also accepted as a transition alias).
-- At most 6 argument registers for Luma functions (a slice uses two, `E0304` otherwise); `extern "C"` declarations support up to 16 scalar System V arguments.
+- The full compiler uses registers and stack slots for Luma arguments on Linux x86-64, ARM64 and RISC-V 64. A slice uses two words for its address and length. The `extern "C"` declaration limit is 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file. Use `export function` for [Luma imports](modules.md) and `export "C" function` for a [native symbol](ffi.md#linux-x86_64). Plain exports in the entry file also remain global in direct `--obj` and `--target linux-kernel` output.
 - **Not supported:** default parameters.
