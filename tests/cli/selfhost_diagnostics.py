@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def compile_case(compiler, work, src, mode, expected=None):
+def compile_case(compiler, work, src, mode, expected=None, *, detailed=False):
     exe = work / "app"
     exe.unlink(missing_ok=True)
     flags = ["--release", "-o", exe] if mode == "build" else []
@@ -21,31 +21,60 @@ def compile_case(compiler, work, src, mode, expected=None):
             assert subprocess.check_output([exe], cwd=work, timeout=5) == expected, src
         return None
     assert result.returncode == 1 and not exe.exists(), (src, result)
-    code = re.search(r"error\[(E\d{4})\]", result.stdout + result.stderr)
-    assert code, (src, result)
-    return code[1]
+    log = result.stdout + result.stderr
+    error = re.search(r"^error\[(E\d{4})\]: (.+)$", log, re.M)
+    assert error, (src, result)
+    if not detailed:
+        return error[1]
+    # Require the first error's site, even when no full compiler is available.
+    site = re.match(r"\n  --> (.+):([1-9]\d*):([1-9]\d*)\n", log[error.end():])
+    assert site, (src, result)
+    return error[1], error[2], Path(site[1]), int(site[2]), int(site[3])
 
 
 def compare_fixtures(compiler, full, work):
     fixtures = [src for folder in ("diagnostics", "safety")
                 for src in sorted((ROOT / "tests" / folder).glob("*_fail.lm"))]
+    assert fixtures
     for src in fixtures:
+        first = None
         for mode in ("check", "build"):
-            actual = compile_case(compiler, work, src, mode)
+            actual = compile_case(compiler, work, src, mode, detailed=True)
+            assert actual[2].is_file(), (src, actual)
+            if first:
+                assert first == actual, (src, mode, first, actual)
+            first = actual
             if full:
-                reference = compile_case(full, work, src, mode)
+                reference = compile_case(full, work, src, mode, detailed=True)
                 assert actual == reference, (src, mode, reference, actual)
     print(f"Check and release rejected {len(fixtures)} negative fixtures" +
-          (" with matching first error codes" if full else ""))
+          (" with matching first error codes, messages and file locations" if full else ""))
+
+
+def batch_sites(compiler, work):
+    # The longer name pushes the file table into the usual string literal area.
+    files = [work / "short.lm", work / ("x" * 210 + ".lm")]
+    for src in files:
+        src.write_text('const bad: i64 = "text";\n')
+    requests = files + files[::-1]
+    result = subprocess.run([compiler, "check", "--batch"], cwd=work, text=True,
+                            input="".join(f"{src}\n" for src in requests),
+                            capture_output=True, check=True, timeout=10)
+    locations = [line for line in result.stdout.splitlines() if line.startswith("  --> ")]
+    assert locations == [f"  --> {src}:1:7" for src in requests], result
 
 
 def variants(compiler, work, full=False):
     src = work / "case.lm"
 
-    def check(source, code=None, output=b""):
+    def check(source, code=None, output=b"", *, site=None):
         src.write_text(source + "\n")
         for mode in ("check", "build"):
-            actual = compile_case(compiler, work, src, mode, None if code else output)
+            actual = compile_case(compiler, work, src, mode, None if code else output,
+                                  detailed=site is not None)
+            if site:
+                assert actual[2:] == site, (mode, source, site, actual)
+                actual = actual[0]
             assert actual == code, (mode, source, code, actual)
 
     for op in ("<", "<=", ">", ">=", "&&", "||"):
@@ -88,7 +117,8 @@ function main() {
     check("const x: f32 = 1.0; const y = 2.0; println((x as f64) + y);", output=b"3\n")
 
     check("const x: u8 = 256; println(x);", "E0402")
-    check("const x: i8 = -129; println(x);", "E0402")
+    check("const x: i8 = -129; println(x);", "E0402", site=(src, 1, 16))
+    check("const x: i8 =\n (-129);", "E0402", site=(src, 2, 4))
     check("const x: u8 = 255; println(x);", output=b"255\n")
     check("let x: u8 = 1; x /= -1;", "E0402")
     check("let a: u8[2] = [8; 2]; a[0] += -1;", "E0402")
@@ -111,8 +141,8 @@ function main() {
     let b = Vec<i64>.new();
     b.push(5);
 """
-    for call in ("grow(a, a);", "reset(a, a);", "size(a, 2 * push(a));"):
-        check(vectors + call + "}", "E0205")
+    for call, column in (("grow(a, a);", 9), ("reset(a, a);", 7), ("size(a, 2 * push(a));", 6)):
+        check(vectors + call + "}", "E0205", site=(src, vectors.count("\n") + 1, column))
     check(vectors + "grow(a, b); reset(b, a); size(a, 2 * push(b)); }", output=b"5\n")
 
     # Test individual functions so an earlier diagnostic cannot hide a later regression.
@@ -146,10 +176,12 @@ function main() {
     check(entry, "E0002")
     module.write_text('import { two } from "./inner";\n' + declaration)
     inner = work / "inner.lm"
+    inner.unlink(missing_ok=True)
+    check(entry, "E0305", site=(module, 1, 21))
     inner.write_text('export function two(): i64 { return 2; }\nprintln(2);')
-    check(entry, "E0002")
+    check(entry, "E0002", site=(inner, 2, 1))
     inner.write_text(f'@luma("{major + 1}.0.0")\nexport function two(): i64 {{ return 2; }}')
-    check(entry, "E0502")
+    check(entry, "E0502", site=(inner, 1, 7))
 
 
 if __name__ == "__main__":
@@ -162,4 +194,5 @@ if __name__ == "__main__":
         if args.full:
             variants(args.full.resolve(), work, full=True)
         compare_fixtures(args.compiler.resolve(), args.full and args.full.resolve(), work)
+        batch_sites(args.compiler.resolve(), work)
         variants(args.compiler.resolve(), work)

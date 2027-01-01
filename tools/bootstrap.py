@@ -97,6 +97,7 @@ export function OP_IDX_CONST(): i64 { return 90; }
     # and trap handlers in the temporary bridge, without source metadata.
     (dest / "common/locations.lm").write_text("""
 export function rememberFile(mem: u8[], limit: i64, end: i64, path: str): bool { return true; }
+export function printSite(mem: u8[], limit: i64, pos: i64) {}
 export function reserveFiles(ir: i64[], mem: u8[]) {}
 export function locate(ir: i64[], token: i64) {}
 export function prepareLocations(ir: i64[], mem: u8[], release: bool) {}

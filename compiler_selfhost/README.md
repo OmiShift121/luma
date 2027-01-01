@@ -105,8 +105,10 @@ The [runtime tests](../tests/cli/selfhost_runtime.py) check 227 debug and
 release cases, including panics. With the full compiler available they
 compare stdout, stderr and exit status 101 on both Linux targets.
 The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
-the first error code on 19 invalid programs in both `check` and release builds.
-They also test valid programs near those error cases.
+the first error code, message, file, line and column on 19 invalid programs
+in both `check` and release builds. They also test nested imports, borrowed
+vector arguments, file changes in batch mode and nearby valid programs.
+Compact hosts and some other diagnostics still report only a line number.
 
 The [ARM64 runner](../tests/cli/selfhost_arm64_pairs.py) tests both
 profiles and identifies regressions by fixture name. To test the compiler

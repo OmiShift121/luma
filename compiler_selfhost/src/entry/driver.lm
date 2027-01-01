@@ -7,10 +7,10 @@ import { hostDefaultTarget, hostTargetName, hostReadLine, hostBytesToStr } from 
 import {
     TGT_LINUX_X64, TGT_LINUX_A64, TGT_LINUX_A32, TGT_LINUX_X86, TGT_RISCV64, TGT_RISCV32,
     TGT_MACOS_A64, TGT_MACOS_X64, TGT_WIN_X64, TGT_WIN_X86, TGT_WIN_A64, TGT_WIN_A32, TGT_MBR,
-    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
+    isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, patchCode32, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
     ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "../common/defs.lm";
-import { rememberFile, reserveFiles, prepareLocations } from "../common/locations.lm";
+import { rememberFile, printSite, reserveFiles, prepareLocations } from "../common/locations.lm";
 import { compileFrontend } from "../frontend/frontend.lm";
 import { codegenX64, codegenX32, codegenMBR } from "../backend/x86_64/codegen.lm";
 import { codegenA64, codegenA32 } from "../backend/arm64/codegen.lm";
@@ -185,6 +185,7 @@ function normalizeRelPath(dst: u8[], relBuf: u8[], baseLen: i64, relPacked: i64)
 }
 
 // qMeta[0..127] = (off<<20)|len, qMeta[128]=qPos, qMeta[129]=qTail, qMeta[130]=srcStart, qMeta[131]=srcLen, qMeta[132]=curOff, qMeta[133]=curLen
+// qMeta[136..263] holds the opening quote of the first import for each path.
 function enqueuePath(qBuf: u8[], qMeta: i64[], normBuf: u8[]) {
     const normLen = qMeta[134];
     const qTail = qMeta[129];
@@ -275,7 +276,9 @@ function scanFileImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
                             normBuf[nlen + 2] = 109;
                             qMeta[134] = nlen + 3;
                         }
+                        const tail = qMeta[129];
                         enqueuePath(qBuf, qMeta, normBuf);
+                        if (qMeta[129] > tail) { qMeta[136 + tail] = srcStart + st - 1; }
                     }
                     i = j + 1;
                     continue;
@@ -324,7 +327,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
     }
 
     let qBuf: u8[8192] = [0; 8192];
-    let qMeta: i64[140] = [0; 140];
+    let qMeta: i64[264] = [0; 264];
     let norm0: u8[512] = [0; 512];
     const elen = entryPath.len() as i64;
     for (let k: i64 = 0; k < elen && k < 510; k = k + 1) { norm0[k] = entryPath[k]; }
@@ -358,9 +361,9 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
         } else {
             nextSrc = appendFileToSrc(mem, scratch, totalSrc, pstr);
             if (nextSrc == -1) {
-                print("error[E0305]: cannot find the imported file '");
-                print(pstr);
-                println("'");
+                println("error[E0305]: cannot find the imported file");
+                printSite(mem, maxSrc, qMeta[136 + qHead]);
+                print("  caused by: could not read "); println(pstr);
             }
             if (nextSrc < 0) { return nextSrc; }
         }
@@ -472,6 +475,15 @@ function runBatchCheck(ir: i64[], mem: u8[], tgt: i64) {
             println("ERR");
         } else {
             mem[n] = 10;
+            if (ir[ST_LARGE()] != 0) {
+                // Each request reuses the same arenas. Discard the previous
+                // file table before reserving room for this request's path.
+                const limit = SRC_MAX(ir);
+                mem[limit] = 0;
+                patchCode32(mem, limit + 513, 0);
+                if (!rememberFile(mem, limit, n + 1, path)) { println("ERR"); continue; }
+                reserveFiles(ir, mem);
+            }
             ir[ST_SRC_LEN()] = n + 1;
             ir[ST_TARGET()] = tgt;
             const errs = compileFrontend(ir, mem);
