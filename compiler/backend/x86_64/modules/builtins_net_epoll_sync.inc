@@ -19,6 +19,8 @@
     mov edi, 0x24548D48; call emit_u32; mov edi, 16; call emit_u8
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 21f
     # Linux: mov eax, 52 (B8 34 00 00 00); syscall (0F 05); test rax, rax (48 85 C0); js +6 (78 06)
     mov edi, 0xB8; call emit_u8; mov edi, 52; call emit_u32
     mov edi, 0x050F; call emit_u16
@@ -26,6 +28,11 @@
     jmp 3f
 2:  # macOS: mov eax, 0x0200001F; syscall; jc +6 (72 06)
     mov edi, 0xB8; call emit_u8; mov edi, 0x0200001F; call emit_u32
+    mov edi, 0x050F; call emit_u16
+    mov edi, 0x0672; call emit_u16
+    jmp 3f
+21: # FreeBSD: mov eax, 31; syscall; jc +6 (72 06)
+    mov edi, 0xB8; call emit_u8; mov edi, 31; call emit_u32
     mov edi, 0x050F; call emit_u16
     mov edi, 0x0672; call emit_u16
 3:  # mov eax, dword [rsp+4] (8B 44 24 04); jmp +7 (EB 07); mov rax, -1 (48 C7 C0 FF FF FF FF); add rsp, 32 (48 83 C4 20)
@@ -396,10 +403,15 @@ cg_net_arg_reg:
     ret
 
 # cg_patch_darwin_sys(rdi=code_off of `mov eax, imm32`, esi=darwin_sysnum)
+# Also patches FreeBSD x86_64 by stripping the 0x02000000 Darwin class prefix
+# (exit=1, read=3, write=4 match identically between Darwin and FreeBSD).
 cg_patch_darwin_sys:
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-    mov rax, qword ptr [rip + g_code_buf]
+    and esi, 0x00FFFFFF
+2:  mov rax, qword ptr [rip + g_code_buf]
     mov dword ptr [rax + rdi + 1], esi
 1:  ret
 

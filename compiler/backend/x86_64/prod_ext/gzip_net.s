@@ -420,7 +420,8 @@ xpe_make_sa6:
     mov qword ptr [rdi+0], 0; mov qword ptr [rdi+8], 0
     mov qword ptr [rdi+16], 0; mov dword ptr [rdi+24], 0
     test r15, r15; jz 1f
-    mov byte ptr [rdi+0], 28; mov byte ptr [rdi+1], 30; jmp 2f
+    mov eax, 30; mov ecx, 28; cmp r15, 2; cmove eax, ecx
+    mov byte ptr [rdi+0], 28; mov byte ptr [rdi+1], al; jmp 2f
 1:  mov word ptr [rdi+0], 10
 2:  mov eax, edx; xchg al, ah; mov word ptr [rdi+2], ax
     mov rax, qword ptr [rsi+0]; mov qword ptr [rdi+8], rax
@@ -566,6 +567,7 @@ xpe_fmt_ipv6_alloc:
     sub rsp, 64
     mov rdi, qword ptr [r12+0]; mov rsi, rsp; call xpe_parse_ipv6; test eax, eax; jz 9f
     mov edi, 10; mov edx, 30; test r15, r15; cmovnz edi, edx
+    mov edx, 28; cmp r15, 2; cmove edi, edx
     mov esi, 1; xor edx, edx; mov eax, 41; mov ecx, 97; call xpe_syscall6
     test rax, rax; js 9f; mov rbx, rax
     mov dword ptr [rsp+48], 1
@@ -586,6 +588,7 @@ xpe_fmt_ipv6_alloc:
     sub rsp, 48
     mov rdi, qword ptr [r12+0]; mov esi, 28; mov rdx, rsp; call xpe_dns_query; test eax, eax; jz 9f
     mov edi, 10; mov edx, 30; test r15, r15; cmovnz edi, edx
+    mov edx, 28; cmp r15, 2; cmove edi, edx
     mov esi, 1; xor edx, edx; mov eax, 41; mov ecx, 97; call xpe_syscall6
     test rax, rax; js 9f; mov rbx, rax
     lea rdi, [rsp+16]; mov rsi, rsp; mov edx, dword ptr [r12+16]; call xpe_make_sa6
@@ -599,6 +602,7 @@ xpe_fmt_ipv6_alloc:
     sub rsp, 64
     mov rdi, qword ptr [r12+0]; mov rsi, rsp; call xpe_parse_ipv6; test eax, eax; jz 9f
     mov edi, 10; mov edx, 30; test r15, r15; cmovnz edi, edx
+    mov edx, 28; cmp r15, 2; cmove edi, edx
     mov esi, 2; xor edx, edx; mov eax, 41; mov ecx, 97; call xpe_syscall6
     test rax, rax; js 9f; mov rbx, rax
     mov dword ptr [rsp+48], 1

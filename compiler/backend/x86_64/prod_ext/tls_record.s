@@ -91,6 +91,7 @@ xtls_sock_make_addr:
 .Lxsa_v6:
     mov rdi, rbx; mov rsi, rsp; mov rdx, qword ptr [rsp+40]; call xpe_make_sa6
     mov eax, 10; mov ecx, 30; test r15, r15; cmovnz eax, ecx
+    mov ecx, 28; cmp r15, 2; cmove eax, ecx
     mov edx, 28
 9:  add rsp, 64; pop r12; pop rbx; pop rbp; ret
 

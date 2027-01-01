@@ -1411,7 +1411,7 @@ pe_parse_ipv6:
     ldp x29, x30, [sp], #64
     ret
 
-// pe_make_sa6(x0=sa28, x1=ip16, w2=port) — builds Darwin or Linux sockaddr_in6
+// pe_make_sa6(x0=sa28, x1=ip16, w2=port) — builds Darwin/FreeBSD or Linux sockaddr_in6
 pe_make_sa6:
     stp xzr, xzr, [x0, #0]
     str xzr, [x0, #16]
@@ -1420,6 +1420,9 @@ pe_make_sa6:
     mov w9, #28
     strb w9, [x0, #0]
     mov w9, #30                 // Darwin AF_INET6
+    mov w10, #28                // FreeBSD AF_INET6
+    cmp x22, #2
+    csel w9, w10, w9, eq
     strb w9, [x0, #1]
     b 2f
 1:  mov w9, #10                 // Linux AF_INET6
@@ -1859,6 +1862,9 @@ pe_fmt_ipv6_alloc:
     mov x9, #30
     cmp x22, #0
     csel x0, x9, x0, ne
+    mov x9, #28
+    cmp x22, #2
+    csel x0, x9, x0, eq
     mov x1, #1
     mov x2, #0
     mov x8, #198
@@ -1923,6 +1929,9 @@ pe_fmt_ipv6_alloc:
     mov x9, #30
     cmp x22, #0
     csel x0, x9, x0, ne
+    mov x9, #28
+    cmp x22, #2
+    csel x0, x9, x0, eq
     mov x1, #1
     mov x2, #0
     mov x8, #198
@@ -1963,6 +1972,9 @@ pe_fmt_ipv6_alloc:
     mov x9, #30
     cmp x22, #0
     csel x0, x9, x0, ne
+    mov x9, #28
+    cmp x22, #2
+    csel x0, x9, x0, eq
     mov x1, #2
     mov x2, #0
     mov x8, #198

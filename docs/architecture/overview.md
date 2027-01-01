@@ -31,6 +31,8 @@ Because Luma emits machine code directly and includes only the runtime helpers a
 | :--- | :--- | :--- | :--- |
 | `--target x86_64` | x86_64 (Linux) | Minimal ELF64 (~0.4–4 KB) | Working |
 | `--target linux-arm64` | AArch64 (Linux) | Minimal static ELF64 (~0.4–4 KB) | Working |
+| `--target freebsd-x86_64` | x86_64 (FreeBSD) | Minimal static ELF64 (`EI_OSABI=9`, ~0.4–4 KB) | Working |
+| `--target freebsd-arm64` | AArch64 (FreeBSD) | Minimal static ELF64 (`EI_OSABI=9`, ~0.4–4 KB) | Working |
 | `--target macos-arm64` | ARM64 (Apple Silicon) | Ad-hoc SHA-256 signed Mach-O 64-bit (~16.6 KB) | Working |
 | `--target macos-x86_64` | x86_64 (macOS) | Ad-hoc SHA-256 signed Mach-O 64-bit (~4.3 KB) | Working |
 | `--target mbr` | x86 16-bit Real Mode | 512-byte flat binary (`0x7C00`, `0xAA55`), print-only | Working (v0.1) |

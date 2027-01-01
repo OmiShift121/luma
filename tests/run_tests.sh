@@ -1728,6 +1728,74 @@ else
     fail "Mach-O 64-bit / SHA-256 signature validation failed"
 fi
 
+# 15b. FreeBSD ELF64 targets (freebsd-x86_64 / freebsd-arm64 + full stdlib)
+cat > "$TMP/freebsd_full.lm" <<'EOF'
+import fs from "fs";
+import os from "os";
+import net from "net";
+import sync from "sync";
+import crypto from "crypto";
+import time from "time";
+import rand from "rand";
+import path from "path";
+
+function worker(x: i64): i64 { return x + 1; }
+function main() {
+    println(os.platform());
+    println(os.arch());
+    println(os.cpuCount());
+    println(os.pid());
+    println(os.cwd());
+    const _a = os.arg(0);
+    const _e = os.env("PATH");
+    const _fk = os.fork();
+    const _mk = fs.mkdir("/tmp/luma_fbsd_test");
+    const _isd = fs.isDir("/tmp/luma_fbsd_test");
+    const _ls = fs.listDir("/tmp");
+    const _wf = fs.writeFile("/tmp/luma_fbsd_test/a", "hi");
+    const _rf = fs.readFile("/tmp/luma_fbsd_test/a");
+    const _rl = fs.readLine();
+    let buf: u8[32] = [0; 32];
+    const _rb = fs.readBytes("/tmp/luma_fbsd_test/a", buf);
+    const _wb = fs.writeBytes("/tmp/luma_fbsd_test/a", buf, 2);
+    const _ep = net.epollCreate();
+    const _wr = net.waitReadable(0, 1);
+    const _ub = net.udpBind(0);
+    let peer: u8[32] = [0; 32];
+    let lens: i64[2] = [0, 0];
+    const _urb = net.udpRecvBatch(_ub, buf, peer, lens, 16);
+    const _usb = net.udpSendBatch(_ub, buf, peer, lens, 1, 16);
+    const _t = sync.spawn(worker, 41);
+    const _j = sync.join(_t);
+    println(crypto.sha256("abc"));
+    println(time.nowNs());
+    println(rand.secureU64());
+    println(path.join("/tmp", "a"));
+}
+EOF
+"$LUMA" build --target freebsd-x86_64 "$TMP/freebsd_full.lm" -o "$TMP/fbsd_x64" >/dev/null
+"$LUMA" build --target freebsd-arm64 "$TMP/freebsd_full.lm" -o "$TMP/fbsd_a64" >/dev/null
+"$LUMA" build --target freebsd "$ROOT/examples/scripts/hello.lm" -o "$TMP/fbsd_alias_x64" >/dev/null
+"$LUMA" build --target freebsd-aarch64 "$ROOT/examples/scripts/hello.lm" -o "$TMP/fbsd_alias_a64" >/dev/null
+if command -v python3 >/dev/null 2>&1 && python3 - "$TMP/fbsd_x64" "$TMP/fbsd_a64" "$TMP/fbsd_alias_x64" "$TMP/fbsd_alias_a64" <<'PYEOF'
+import struct, sys
+
+for path, exp_mach in [(sys.argv[1], 62), (sys.argv[2], 183), (sys.argv[3], 62), (sys.argv[4], 183)]:
+    data = open(path, "rb").read()
+    assert data[:4] == b"\x7fELF", path
+    assert data[4] == 2 and data[5] == 1 and data[6] == 1, path
+    assert data[7] == 9, f"{path}: expected EI_OSABI=9 (FreeBSD), got {data[7]}"
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    assert e_type == 2 and e_machine == exp_mach, (path, e_type, e_machine)
+assert b"freebsd\x00" in open(sys.argv[1], "rb").read()
+assert b"freebsd\x00" in open(sys.argv[2], "rb").read()
+PYEOF
+then
+    ok "freebsd-x86_64 ($(stat -c%s "$TMP/fbsd_x64") B) and freebsd-arm64 ($(stat -c%s "$TMP/fbsd_a64") B) ELF64 (EI_OSABI=9) + full stdlib verified"
+else
+    fail "FreeBSD ELF64 target validation failed"
+fi
+
 # 16. TypeScript syntax features: `function` + `fn` alias, `const`/`let`, `let mut` migration diagnostic, mutable `for (let i of ...)`
 cat > "$TMP/ts_syntax.lm" <<'EOF'
 fn aliasAdd(a: i64, b: i64): i64 { return a + b; }

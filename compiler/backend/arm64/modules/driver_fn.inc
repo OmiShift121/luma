@@ -114,10 +114,22 @@ arm64_codegen:
     mov edi, 0x91418108; call a64_emit32    # add x8, x8, #0x60, lsl #12
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .La64_os_save_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je .La64_os_save_fbsd
     # Linux ARM64 _start stack: [sp]=argc, sp+8=argv, argv+argc*8+8=envp
     mov edi, 0xF94003E9; call a64_emit32    # ldr x9, [sp]
     mov edi, 0xF9000109; call a64_emit32    # str x9, [x8, #0]
     mov edi, 0x910023EA; call a64_emit32    # add x10, sp, #8
+    mov edi, 0xF900050A; call a64_emit32    # str x10, [x8, #8]
+    mov edi, 0x8B090D4B; call a64_emit32    # add x11, x10, x9, lsl #3
+    mov edi, 0x9100216B; call a64_emit32    # add x11, x11, #8
+    mov edi, 0xF900090B; call a64_emit32    # str x11, [x8, #16]
+    jmp .La64_skip_os_save
+.La64_os_save_fbsd:
+    # FreeBSD ARM64 _start passes x0 = ap (&argc); argv = x0+8; envp = argv+argc*8+8
+    mov edi, 0xF9400009; call a64_emit32    # ldr x9, [x0]
+    mov edi, 0xF9000109; call a64_emit32    # str x9, [x8, #0]
+    mov edi, 0x9100200A; call a64_emit32    # add x10, x0, #8
     mov edi, 0xF900050A; call a64_emit32    # str x10, [x8, #8]
     mov edi, 0x8B090D4B; call a64_emit32    # add x11, x10, x9, lsl #3
     mov edi, 0x9100216B; call a64_emit32    # add x11, x11, #8
@@ -293,8 +305,10 @@ arm64_codegen:
     mov r9d, 0x2C0
     jmp 2f
 1:  cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    je 11f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 2f
-    mov r9d, 120
+11: mov r9d, 120
     cmp qword ptr [rip + g_bss_size], 0
     je 2f
     mov r9d, 176
@@ -1022,6 +1036,7 @@ a64_emit_fn:
     cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Laf_no_fn_str
     cmp qword ptr [rip + a64_try_frame], 0; jne .Laf_no_fn_str
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 10f
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; jne .Laf_no_fn_str
 10: mov rdi, qword ptr [rip + a64_cur_fn_idx]
     mov rsi, qword ptr [rip + a64_cur_vmeta]
@@ -1077,6 +1092,7 @@ a64_mark_loop_strings:
     cmp qword ptr [rip + a64_fn_is_leaf], 0; jne .Lams_ret
     cmp qword ptr [rip + a64_str_active], 16; jae .Lams_ret
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 1f
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; jne .Lams_ret
 1:  mov rdi, r12
     mov rsi, qword ptr [rip + a64_cur_fn_idx]
