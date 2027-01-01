@@ -14,7 +14,9 @@ The full compiler's `linux-kernel-c` target emits freestanding GNU C.
 Compile it with the target C compiler and link the object into a C or
 Rust application. Use scalar integers and booleans at the boundary. Keep
 arrays and slices inside Luma. This path excludes floats, strings,
-collections, struct values and the hosted runtime.
+collections, struct values and the hosted runtime. For a C pointer
+parameter or result, give `--portable` an integer-signature wrapper:
+the component emitter represents `ptr` as an integer in generated C.
 
 The [packet example](../../../tests/ffi/packet/) takes two borrowed addresses
 and their byte counts. Inside `unsafe`, `fnPtr(adjust)` supplies the address of

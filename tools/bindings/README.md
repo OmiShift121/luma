@@ -53,8 +53,9 @@ python3 tools/bindings/header.py api.h -I include -DAPI_VERSION=3 --only openDev
 Only declarations in the requested file are selected. Included headers
 can provide types. By default, widths follow Linux x86-64, including signed
 and unsigned char, short, int, long and long long. Float and double use
-`f32` and `f64`. Object and void pointers, including C strings and array
-parameters adjusted to pointers by Clang, become raw `ptr` values.
+`f32` and `f64`. In native mode, object and void pointers, including C
+strings and array parameters adjusted to pointers by Clang, become raw
+`ptr` values.
 Missing or reserved parameter names receive generated names.
 
 **Review every draft before calling native code.** Compare the ABI,
@@ -77,6 +78,14 @@ Use the full compiler to generate a freestanding component. The
 object format and ABI. It works for integer and boolean code in user
 programs as well as kernel adapters. Keep floats, hosted services and
 aggregate parameters outside the component.
+
+`--portable` rejects C pointer parameters and results. The component
+emitter represents Luma `ptr` as a signed 64-bit integer in C. Even when
+the widths match, that declaration is incompatible with a C pointer.
+For a pointer API, write a C wrapper with a distinct name and expose
+addresses as `uint64_t` parameters or results. Convert through `uintptr_t`
+inside the wrapper on targets that support the round trip. Select the
+wrapper with `--only`. Native drafts still use `ptr` directly.
 
 For example, draft the host function declaration for Linux ARM64 and
 compare it with the first line of [packet.lm](../../tests/ffi/packet/packet.lm).
