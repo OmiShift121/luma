@@ -220,7 +220,12 @@ export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
         if (ir[p] == OP_LEA_SLOT()) {
             for (let k = 0; k < nCand; k += 1) {
                 const field = candSlot[k] - ir[p + 1];
-                if (field == 0 || (ir[p + 2] == 3 && field > 0 && field < 3)) { candScore[k] = 0; }
+                // Vectors borrow increasing slot IDs. Inline aggregates
+                // start at the highest slot and span decreasing slot IDs.
+                const span = ir[p + 2];
+                if (field == 0 || (field > 0 && field < span) || (field < 0 && field > span)) {
+                    candScore[k] = 0;
+                }
             }
         }
     }
@@ -473,7 +478,7 @@ function emitReadfileHelper(ir: i64[], mem: u8[], tgt: i64) {
     emit32(ir, mem, 0xD65F03C0);
 }
 
-function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
+function emitVecNew(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_VEC_NEW() -> x0 = ptr, x1 = cap
     ir[ST_H_VEC_NEW()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_A64()) {
@@ -486,11 +491,16 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xF900053F);
         emit32(ir, mem, 0xD65F03C0);
     }
+}
 
+function emitVecGrow(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_VEC_GROW(x0 = old_ptr, x1 = old_len, x2 = old_cap) -> x0 = new_ptr, x2 = new_cap
     ir[ST_H_VEC_GROW()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_A64()) {
-        oBHelper(ir, mem, HLP_TRAP());
+        if (usesHelper(ir, HLP_VEC_GROW())) {
+            oMovImm(ir, mem, 9, OP_VEC_PUSH());
+            oBHelper(ir, mem, HLP_OS_EXEC());
+        }
     } else {
         emit32(ir, mem, 0xA9BC7BFD);
         emit32(ir, mem, 0xA90153F3);
@@ -602,11 +612,16 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xA8C47BFD);
         emit32(ir, mem, 0xD65F03C0);
     }
+}
 
+function emitVecFree(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_VEC_FREE(x0 = ptr, x1 = cap, x2 = elemShift: 0=u8, 3=i64)
     ir[ST_H_VEC_FREE()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_A64()) {
-        emit32(ir, mem, 0xD65F03C0);
+        if (usesHelper(ir, HLP_VEC_FREE())) {
+            oMovImm(ir, mem, 9, OP_VEC_FREE());
+            oBHelper(ir, mem, HLP_OS_EXEC());
+        }
     } else {
         const vfNull = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000000);         // cbz x0, ret
         emit32(ir, mem, 0x9AC22021);                                          // lsl x1, x1, x2 (bytes)
@@ -661,11 +676,16 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         oPatchB19(mem, vfNull, ir[ST_CODE_LEN()]);
         emit32(ir, mem, 0xD65F03C0);
     }
+}
 
+function emitVecZeroed(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_VEC_Z(x0 = count, x1 = elemShift) -> x0 = ptr, x1 = count, x2 = cap (OS lazy-zeroed mmap!)
     ir[ST_H_VEC_Z()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_A64()) {
-        emit32(ir, mem, 0xD2800000); emit32(ir, mem, 0xD2800001); emit32(ir, mem, 0xD2800002); emit32(ir, mem, 0xD65F03C0);
+        if (usesHelper(ir, HLP_VEC_Z())) {
+            oMovImm(ir, mem, 9, OP_VEC_ZEROED());
+            oBHelper(ir, mem, HLP_OS_EXEC());
+        }
     } else {
         emit32(ir, mem, 0xF100001F);                                          // cmp x0, #0
         const vzZero = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x5400000D);        // b.le ret_zero
@@ -727,7 +747,9 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
         emit32(ir, mem, 0xD2800000); emit32(ir, mem, 0xD2800001); emit32(ir, mem, 0xD2800002);
         emit32(ir, mem, 0xD65F03C0);
     }
+}
 
+function emitOsExec(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_OS_EXEC(x0 = cmd_cstr) -> x0 = exit code (fork + execve("/bin/sh", ["-c", cmd]) + wait4)
     ir[ST_H_OS_EXEC()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_A64()) {
@@ -799,16 +821,21 @@ function emitVecHelpers(ir: i64[], mem: u8[], tgt: i64) {
 }
 
 export function a64EmitExtHelpers(ir: i64[], mem: u8[], tgt: i64) {
-    emitMemzeroHelper(ir, mem);
+    const all = tgt != TGT_LINUX_A64();
+    if (all || usesHelper(ir, HLP_MEMZERO())) { emitMemzeroHelper(ir, mem); }
     if (usesHelper(ir, HLP_READFILE())) { emitReadfileHelper(ir, mem, tgt); }
-    emitVecHelpers(ir, mem, tgt);
+    if (all || usesHelper(ir, HLP_VEC_NEW())) { emitVecNew(ir, mem, tgt); }
+    if (all || usesHelper(ir, HLP_VEC_GROW())) { emitVecGrow(ir, mem, tgt); }
+    if (all || usesHelper(ir, HLP_VEC_FREE())) { emitVecFree(ir, mem, tgt); }
+    if (all || usesHelper(ir, HLP_VEC_Z())) { emitVecZeroed(ir, mem, tgt); }
+    if (all || usesHelper(ir, HLP_OS_EXEC())) { emitOsExec(ir, mem, tgt); }
 }
 
 // --- Extension IR Opcodes (MEMZERO, READFILE, PANIC, TRY_UNWRAP, VEC_*, F64_*) ---
 
-// HLP_VEC_GROW copies words. Packed byte buffers grow through the byte
-// allocator and copy only the live bytes, even after Vec.zeroed(n).
-function growArmBytes(ir: i64[], mem: u8[]) {
+// HLP_VEC_GROW copies whole words. Narrow vectors instead preserve the
+// element count across growth and copy exactly len << shift bytes.
+function growArmPacked(ir: i64[], mem: u8[], shift: i64) {
     emit32(ir, mem, 0xA9BF07E0); // stp x0, x1, [sp, #-16]!
     emit32(ir, mem, 0xF81F0FE2); // str x2, [sp, #-16]!
     emit32(ir, mem, 0xAB020040); // adds x0, x2, x2
@@ -817,10 +844,11 @@ function growArmBytes(ir: i64[], mem: u8[]) {
     emit32(ir, mem, 0xD2804004); // mov x4, #512
     emit32(ir, mem, 0xEB04001F); // cmp x0, x4
     emit32(ir, mem, 0x9A842000); // csel x0, x0, x4, hs
-    emit32(ir, mem, 0xD2800001); // mov x1, #0
+    oMovImm(ir, mem, 1, shift);
     oBlHelper(ir, mem, HLP_VEC_Z());
     emit32(ir, mem, 0xA9BF0BE0); // stp x0, x2, [sp, #-16]!
     emit32(ir, mem, 0xA94213E3); // ldp x3, x4, [sp, #32]
+    if (shift != 0) { emit32(ir, mem, 0x8B0403E4 | (shift << 10)); } // add x4, xzr, x4, lsl #shift
     const empty = ir[ST_CODE_LEN()]; emit32(ir, mem, 0xB4000004); // cbz x4, skip
     const loop = ir[ST_CODE_LEN()];
     emit32(ir, mem, 0x38401465); // ldrb w5, [x3], #1
@@ -831,7 +859,7 @@ function growArmBytes(ir: i64[], mem: u8[]) {
     oPatchB19(mem, empty, ir[ST_CODE_LEN()]);
     emit32(ir, mem, 0xF94013E0); // ldr x0, [sp, #32]
     emit32(ir, mem, 0xF9400BE1); // ldr x1, [sp, #16]
-    emit32(ir, mem, 0xD2800002); // mov x2, #0
+    oMovImm(ir, mem, 2, shift);
     oBlHelper(ir, mem, HLP_VEC_FREE());
     emit32(ir, mem, 0xA8C10BE0); // ldp x0, x2, [sp], #16
     emit32(ir, mem, 0xF9400FE1); // ldr x1, [sp, #24]
@@ -848,7 +876,11 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
     const rC = a64SlotReg(ir, a + 2);
     if (op == OP_VEC_NEW()) {
         oVsFlushPrefix(ir, mem, ir[ST_VSP()]);
-        oBlHelper(ir, mem, HLP_VEC_NEW());
+        if (b == 4 && ir[ST_TARGET()] == TGT_LINUX_A64()) {
+            // A map starts with a zero descriptor, never a cached vector.
+            emit32(ir, mem, 0xD2800000);
+            emit32(ir, mem, 0xD2800001);
+        } else { oBlHelper(ir, mem, HLP_VEC_NEW()); }
         if (rP != 0) { emit32(ir, mem, 0xAA0003E0 | rP); } else { a64StoreStack(ir, mem, 0, a); }
         if (rL != 0) { emit32(ir, mem, 0xD2800000 | rL); } else { emit32(ir, mem, 0xD2800002); a64StoreStack(ir, mem, 2, a + 1); }
         if (rC != 0) { emit32(ir, mem, 0xAA0103E0 | rC); } else { a64StoreStack(ir, mem, 1, a + 2); }
@@ -867,7 +899,9 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
         return;
     }
     if (op == OP_VEC_PUSH() || op == OP_SB_APP_BYTE()) {
-        const bytes = b == 0 && ir[ST_TARGET()] == TGT_LINUX_A64();
+        const narrow = b < 3 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_WIN_A64());
+        let store = 0xF8207803;
+        if (narrow) { store = 0x38207803 | (b << 30); }
         const sp = ir[ST_VSP()];
         oVsFlushPrefix(ir, mem, sp - 1);
         oVsMatTo(ir, mem, sp - 1, 3);
@@ -879,13 +913,12 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
             emit32(ir, mem, 0xAA0003E0 | (rP << 16));
             emit32(ir, mem, 0xAA0003E1 | (rL << 16));
             emit32(ir, mem, 0xAA0003E2 | (rC << 16));
-            if (bytes) { growArmBytes(ir, mem); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
+            if (narrow) { growArmPacked(ir, mem, b); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
             emit32(ir, mem, 0xAA0003E0 | rP);
             emit32(ir, mem, 0xAA0203E0 | rC);
             emit32(ir, mem, 0xF84107E3);
             oPatchB19(mem, jFast, ir[ST_CODE_LEN()]);
-            if (bytes) { emit32(ir, mem, 0x38206803 | (rL << 16) | (rP << 5)); }
-            else { emit32(ir, mem, 0xF8207803 | (rL << 16) | (rP << 5)); }
+            emit32(ir, mem, store | (rL << 16) | (rP << 5));
             emit32(ir, mem, 0x91000400 | (rL << 5) | rL);
         } else {
             if (rP != 0) { emit32(ir, mem, 0xAA0003E0 | (rP << 16)); } else { a64LoadStack(ir, mem, 0, a); }
@@ -894,12 +927,12 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
             emit32(ir, mem, 0xEB02003F);
             const jFastS = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000003);
             emit32(ir, mem, 0xF81F0FE3);
-            if (bytes) { growArmBytes(ir, mem); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
+            if (narrow) { growArmPacked(ir, mem, b); } else { oBlHelper(ir, mem, HLP_VEC_GROW()); }
             if (rP != 0) { emit32(ir, mem, 0xAA0003E0 | rP); } else { a64StoreStack(ir, mem, 0, a); }
             if (rC != 0) { emit32(ir, mem, 0xAA0203E0 | rC); } else { a64StoreStack(ir, mem, 2, a + 2); }
             emit32(ir, mem, 0xF84107E3);
             oPatchB19(mem, jFastS, ir[ST_CODE_LEN()]);
-            if (bytes) { emit32(ir, mem, 0x38216803); } else { emit32(ir, mem, 0xF8217803); }
+            emit32(ir, mem, store | (1 << 16));
             emit32(ir, mem, 0x91000421);
             if (rL != 0) { emit32(ir, mem, 0xAA0103E0 | rL); } else { a64StoreStack(ir, mem, 1, a + 1); }
         }
@@ -981,7 +1014,7 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         oVsPush(ir, 2, t);
         return;
     }
-    if (op == OP_SB_APP_BYTE() && ir[ST_TARGET()] == TGT_LINUX_A64()) {
+    if (op == OP_SB_APP_BYTE() && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_WIN_A64())) {
         emitVecOp(ir, mem, opIdx);
         return;
     }
@@ -1209,11 +1242,11 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         ir[ST_VSP()] = sp - 1;
         const t = oVsAllocTmp(ir, mem);
         if (op == OP_I64_TO_F64()) {
-            emit32(ir, mem, 0x9E620000 | (rn << 5));
+            emit32(ir, mem, 0x9E620000 | (a << 16) | (rn << 5)); // scvtf or ucvtf
             emit32(ir, mem, 0x9E660000 | t);
         } else if (op == OP_F64_TO_I64()) {
             emit32(ir, mem, 0x9E670000 | (rn << 5));
-            emit32(ir, mem, 0x9E780000 | t);
+            emit32(ir, mem, 0x9E780000 | (a << 16) | t); // fcvtzs or fcvtzu
         } else {
             emit32(ir, mem, 0x9E670000 | (rn << 5));
             emit32(ir, mem, 0x1E614000);

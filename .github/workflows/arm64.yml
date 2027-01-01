@@ -31,6 +31,17 @@ jobs:
             examples/healthcheck/build/release/healthcheck-linux-arm64.tar
             examples/healthcheck/build/release/healthcheck-windows-arm64.exe.tar
           if-no-files-found: error
+      - name: Build all compiler images with a verified Luma seed
+        run: |
+          make bootstrap BOOTSTRAP_SEED=build/luma
+          LUMA=build/luma-selfhost DIST=build/selfhost-dist bash tools/build_dist_compilers.sh
+          cp compiler_selfhost/src/build_info.lm build/selfhost-dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-compilers
+          path: build/selfhost-dist/
+          if-no-files-found: error
+          retention-days: 1
 
   linux:
     needs: package
@@ -48,6 +59,17 @@ jobs:
           test "$(uname -m)" = aarch64
           tar -xf packages/healthcheck-linux-arm64.tar -C packages
           python3 examples/healthcheck/tests/integration.py --binary packages/healthcheck-linux-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-compilers
+          path: compilers
+      - name: Check the ARM64 compiler and its generated Linux programs
+        run: |
+          cp compilers/build_info.lm compiler_selfhost/src/
+          chmod +x compilers/luma-linux-arm64
+          python3 tools/bootstrap.py --host linux-arm64 --seed compilers/luma-linux-arm64 --output build/arm64
+          cmp compilers/luma-linux-arm64 build/arm64
+          python3 tests/cli/selfhost_arm64_pairs.py build/arm64
 
   windows:
     needs: package
@@ -69,3 +91,27 @@ jobs:
           tar -xf packages/healthcheck-windows-arm64.exe.tar -C packages
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python examples/healthcheck/tests/integration.py --binary packages/healthcheck-windows-arm64.exe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-compilers
+          path: compilers
+      - name: Check the Windows ARM64 compiler and rebuild it twice
+        run: |
+          Copy-Item compilers/build_info.lm compiler_selfhost/src/
+          python tests/cli/selfhost_hosts.py --dist compilers --windows-arch arm64
+
+  windows-x64:
+    needs: package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-compilers
+          path: compilers
+      - name: Run Windows x64 and x86 compilers and rebuild x64 twice
+        run: |
+          Copy-Item compilers/build_info.lm compiler_selfhost/src/
+          python tests/cli/selfhost_hosts.py --dist compilers --windows-arch x86_64

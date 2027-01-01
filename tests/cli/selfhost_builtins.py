@@ -72,9 +72,10 @@ def test(compiler, runner, work):
                 compile_case(target, "check")
                 compile_case(target, "build")
                 continue
-            if target == "linux-x86_64" and call == "fs.readLine()":
+            if call == "fs.readLine()":
+                compile_case(target, "check")
                 compile_case(target, "build")
-                if host.startswith("linux-") and (host == target or shutil.which("qemu-x86_64")):
+                if target == "linux-x86_64" and host.startswith("linux-") and (host == target or shutil.which("qemu-x86_64")):
                     prefix = [] if host == target else ["qemu-x86_64"]
                     assert subprocess.check_output([*prefix, binary], input=b"hello\n", timeout=5) == b"hello\n"
                 continue
@@ -85,17 +86,17 @@ def test(compiler, runner, work):
     compile_case("linux-x86_64", "check", ("E0302", "unknown module function"))
     for call in ('fs.readBytes("input", buf)', 'fs.writeBytes("out", buf, 2)', 'fs.writeExec("out", buf, 2)'):
         source.write_text(program(f"println({call});"))
-        for target in ("windows-arm64", "windows-x86", "windows-arm32", "mbr"):
-            for mode in ("check", "build"):
-                compile_case(target, mode, ("E0501", "file I/O"))
-        compile_case("linux-x86_64", "build")
-        compile_case("windows-x86_64", "build")
+        for mode in ("check", "build"):
+            compile_case("mbr", mode, ("E0501", "file I/O"))
+            for target in ("windows-arm64", "windows-x86", "windows-arm32", "windows-x86_64", "linux-x86_64"):
+                compile_case(target, mode)
 
     for call in ("os.argc()", "os.argStr(1)"):
         source.write_text('import * as os from "os";\n' + program(f"println({call});"))
-        for target in ("windows-arm64", "windows-x86_64", "windows-x86", "windows-arm32", "mbr"):
-            compile_case(target, "check", ("E0501", "command-line arguments"))
-        compile_case("linux-arm64", "build")
+        compile_case("mbr", "check", ("E0501", "command-line arguments"))
+        for target in ("windows-arm64", "windows-x86_64", "windows-x86", "windows-arm32", "linux-arm64"):
+            compile_case(target, "check")
+            compile_case(target, "build")
 
     for body, code, message in (
         ('fs.readBytes("input", missing);', "E0301", "undeclared"),
@@ -192,7 +193,7 @@ function main() {
 }
 ''')
     for target, prefix in systems:
-        if target.startswith("windows-") or (prefix and not shutil.which(prefix[0])):
+        if prefix and not shutil.which(prefix[0]):
             continue
         compile_case(target, "build")
         result = subprocess.check_output([*prefix, binary, "two words"], cwd=work, timeout=10)

@@ -1,0 +1,1017 @@
+{
+  "before": "6c27babb19c5216313b9231374214245123c4f77",
+  "after": "28ab456fa5963de5cc32799a4926be40fdeb3a00",
+  "qemu": "qemu-aarch64 version 11.1.2",
+  "profile": "linux-arm64 --release",
+  "files": {
+    "addr_of": {
+      "after": {
+        "bytes": 1657,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "affine_range": {
+      "before": {
+        "bytes": 2687,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1435,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "arrays": {
+      "before": {
+        "bytes": 4001,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2880,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "ascii_case": {
+      "before": {
+        "bytes": 4081,
+        "mmap_calls": 265,
+        "requested_bytes": 1134592
+      },
+      "after": {
+        "bytes": 3169,
+        "mmap_calls": 265,
+        "requested_bytes": 1134592
+      }
+    },
+    "binrec": {
+      "before": {
+        "bytes": 2566,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1266,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "binrec_base": {
+      "before": {
+        "bytes": 2453,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1153,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "borrowed_containers": {
+      "after": {
+        "bytes": 6930,
+        "mmap_calls": 8,
+        "requested_bytes": 38912
+      }
+    },
+    "bounded_mod": {
+      "before": {
+        "bytes": 2213,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 913,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "byte_store": {
+      "before": {
+        "bytes": 3273,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1909,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "checked_loops": {
+      "before": {
+        "bytes": 5784,
+        "mmap_calls": 4,
+        "requested_bytes": 45056
+      },
+      "after": {
+        "bytes": 5104,
+        "mmap_calls": 4,
+        "requested_bytes": 45056
+      }
+    },
+    "contextual_names": {
+      "before": {
+        "bytes": 2584,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1332,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "divmod_pair": {
+      "before": {
+        "bytes": 2619,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1367,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "early_continue": {
+      "before": {
+        "bytes": 2581,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1281,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "enums_switch": {
+      "after": {
+        "bytes": 6571,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "expression_calls": {
+      "before": {
+        "bytes": 2177,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 877,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "float_struct": {
+      "after": {
+        "bytes": 2304,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "floats": {
+      "after": {
+        "bytes": 6284,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "frame_copy": {
+      "before": {
+        "bytes": 2840,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1540,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "frame_operands": {
+      "before": {
+        "bytes": 3319,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2083,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "functional": {
+      "after": {
+        "bytes": 17054,
+        "mmap_calls": 50,
+        "requested_bytes": 819200
+      }
+    },
+    "generics": {
+      "after": {
+        "bytes": 5550,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "guard_assignment": {
+      "before": {
+        "bytes": 2713,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1349,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "guard_chains": {
+      "before": {
+        "bytes": 3832,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2468,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "ifconv": {
+      "before": {
+        "bytes": 2586,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1286,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "ifconv2": {
+      "before": {
+        "bytes": 3234,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1934,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "imports": {
+      "before": {
+        "bytes": 2590,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1290,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "index_updates": {
+      "before": {
+        "bytes": 3435,
+        "mmap_calls": 7,
+        "requested_bytes": 274432
+      },
+      "after": {
+        "bytes": 2819,
+        "mmap_calls": 7,
+        "requested_bytes": 274432
+      }
+    },
+    "inline_alias": {
+      "before": {
+        "bytes": 2021,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 721,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "inplace_ops": {
+      "before": {
+        "bytes": 2890,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1590,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "int_types": {
+      "before": {
+        "bytes": 2942,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1709,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "int_widening": {
+      "before": {
+        "bytes": 2082,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 782,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "json_full": {
+      "after": {
+        "bytes": 15704,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "large_fixed_arrays": {
+      "before": {
+        "bytes": 2824,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1524,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "leaf_three_slices": {
+      "before": {
+        "bytes": 2529,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1229,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "loop_literal_cases": {
+      "before": {
+        "bytes": 2692,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1396,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "loop_ranges": {
+      "before": {
+        "bytes": 2806,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1506,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "loop_sink": {
+      "before": {
+        "bytes": 2834,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1534,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "loops": {
+      "before": {
+        "bytes": 3393,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2093,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "map_set_str": {
+      "after": {
+        "bytes": 5834,
+        "mmap_calls": 11,
+        "requested_bytes": 30592
+      }
+    },
+    "mask_width": {
+      "before": {
+        "bytes": 1892,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 592,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "math": {
+      "after": {
+        "bytes": 1567,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "math_full": {
+      "after": {
+        "bytes": 9258,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "memory_intrinsics": {
+      "before": {
+        "bytes": 4331,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 3031,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "mul_bound": {
+      "before": {
+        "bytes": 2362,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1062,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "mul_const_range": {
+      "before": {
+        "bytes": 2242,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 942,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "mut_struct_fields": {
+      "after": {
+        "bytes": 1599,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "nested_result": {
+      "after": {
+        "bytes": 1563,
+        "mmap_calls": 2,
+        "requested_bytes": 32768
+      }
+    },
+    "nested_structs": {
+      "after": {
+        "bytes": 1916,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "net_strings": {
+      "after": {
+        "bytes": 5874,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "opt_edge_cases": {
+      "after": {
+        "bytes": 14554,
+        "mmap_calls": 57,
+        "requested_bytes": 765568
+      }
+    },
+    "optional_length": {
+      "before": {
+        "bytes": 2181,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 997,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "optionals_result": {
+      "after": {
+        "bytes": 14116,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "packed_sum": {
+      "before": {
+        "bytes": 2453,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1153,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "par_deep_stack": {
+      "before": {
+        "bytes": 2009,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 709,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "par_leaf_regs": {
+      "before": {
+        "bytes": 1901,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 601,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "par_mod_reduce": {
+      "before": {
+        "bytes": 2130,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 830,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "par_nested": {
+      "before": {
+        "bytes": 1993,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 693,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "par_stress": {
+      "before": {
+        "bytes": 3790,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2621,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "radix_sort": {
+      "before": {
+        "bytes": 9232,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 8063,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "rand_reduction": {
+      "before": {
+        "bytes": 2838,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1605,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "range_facts": {
+      "before": {
+        "bytes": 4010,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2710,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "range_folds": {
+      "before": {
+        "bytes": 3497,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2261,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "reduction_order": {
+      "before": {
+        "bytes": 2429,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1129,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "regex_full": {
+      "after": {
+        "bytes": 25864,
+        "mmap_calls": 3,
+        "requested_bytes": 33280
+      }
+    },
+    "register_pressure": {
+      "before": {
+        "bytes": 2993,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1757,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "remainder_loop": {
+      "before": {
+        "bytes": 2439,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1139,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "shift_assign": {
+      "before": {
+        "bytes": 2034,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 734,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "shift_guard": {
+      "before": {
+        "bytes": 2709,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1345,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "short_circuit": {
+      "before": {
+        "bytes": 2598,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1301,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "signed_constants": {
+      "before": {
+        "bytes": 2745,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1381,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "signed_division": {
+      "before": {
+        "bytes": 2522,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1222,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "slice_fold": {
+      "before": {
+        "bytes": 3361,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2080,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "slice_range_guards": {
+      "before": {
+        "bytes": 3097,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1752,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "socket_wait": {
+      "after": {
+        "bytes": 1418,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "sort": {
+      "before": {
+        "bytes": 3567,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2446,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "str_length_fold": {
+      "before": {
+        "bytes": 3067,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1835,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "str_range_copy": {
+      "before": {
+        "bytes": 3502,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      },
+      "after": {
+        "bytes": 2270,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "str_range_equal": {
+      "before": {
+        "bytes": 3165,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1933,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "str_reclaim": {
+      "after": {
+        "bytes": 8990,
+        "mmap_calls": 8,
+        "requested_bytes": 59008
+      }
+    },
+    "string_lifetime": {
+      "after": {
+        "bytes": 4538,
+        "mmap_calls": 11,
+        "requested_bytes": 520576
+      }
+    },
+    "string_mutation": {
+      "after": {
+        "bytes": 2471,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "string_records": {
+      "before": {
+        "bytes": 2919,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1687,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "string_scan": {
+      "after": {
+        "bytes": 6544,
+        "mmap_calls": 7,
+        "requested_bytes": 176128
+      }
+    },
+    "strings_mut_struct": {
+      "after": {
+        "bytes": 11625,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "struct_methods": {
+      "after": {
+        "bytes": 4073,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "structs": {
+      "after": {
+        "bytes": 5264,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "tail_calls": {
+      "before": {
+        "bytes": 3130,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1830,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "template_strings": {
+      "after": {
+        "bytes": 4239,
+        "mmap_calls": 1,
+        "requested_bytes": 16384
+      }
+    },
+    "trial_division": {
+      "before": {
+        "bytes": 3062,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1829,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "ts_builtins": {
+      "after": {
+        "bytes": 32190,
+        "mmap_calls": 5,
+        "requested_bytes": 37888
+      }
+    },
+    "u64_u8_ops": {
+      "before": {
+        "bytes": 3877,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 2641,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "unsigned_math": {
+      "before": {
+        "bytes": 2461,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      },
+      "after": {
+        "bytes": 1228,
+        "mmap_calls": 0,
+        "requested_bytes": 0
+      }
+    },
+    "vec_append": {
+      "before": {
+        "bytes": 5647,
+        "mmap_calls": 73,
+        "requested_bytes": 8272384
+      },
+      "after": {
+        "bytes": 5806,
+        "mmap_calls": 75,
+        "requested_bytes": 4749824
+      }
+    },
+    "vec_opt_agg": {
+      "after": {
+        "bytes": 24693,
+        "mmap_calls": 2,
+        "requested_bytes": 32768
+      }
+    },
+    "vec_sb": {
+      "after": {
+        "bytes": 9064,
+        "mmap_calls": 5,
+        "requested_bytes": 49152
+      }
+    },
+    "vec_slice_args": {
+      "after": {
+        "bytes": 2665,
+        "mmap_calls": 2,
+        "requested_bytes": 16896
+      }
+    },
+    "vec_sum": {
+      "before": {
+        "bytes": 5750,
+        "mmap_calls": 5,
+        "requested_bytes": 49152
+      },
+      "after": {
+        "bytes": 5362,
+        "mmap_calls": 6,
+        "requested_bytes": 51200
+      }
+    }
+  }
+}

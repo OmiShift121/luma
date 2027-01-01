@@ -3867,6 +3867,12 @@ if timeout 45s python3 tests/fs/loop_strings.py "$LUMA" "$BOOTSTRAP"; then
 else
     fail "String loop lifetime or memory growth"
 fi
+if LUMA="$BOOTSTRAP" DIST="$TMP/selfhost-dist" bash tools/build_dist_compilers.sh >/dev/null &&
+        python3 -B tests/cli/selfhost_hosts.py --dist "$TMP/selfhost-dist"; then
+    ok "Luma builds all 12 host images and runs the compact Linux compilers under QEMU"
+else
+    fail "Cross-compilation with the self-hosted compiler"
+fi
 if python3 tests/cli/arm64_pages.py --luma "$LUMA" --selfhost "$BOOTSTRAP"; then
     ok "Both compilers separate Linux ARM64 ELF segments for 4, 16 and 64 KiB pages"
 else

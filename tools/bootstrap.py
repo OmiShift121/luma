@@ -88,7 +88,15 @@ import { runDriverWithArenas } from "./entry/driver.lm";
                 body += match.group() + "}\n"
             else:
                 raise SystemExit(f"Unknown seed optimization {name}")
-        path.write_text(body)
+        path.write_text(body.replace("checked, indexGuard }", "checked }"))
+    # Only the optimized indexing patterns generate deferred argument
+    # stubs. The bridge omits those patterns above and still checks each
+    # individual access through the scalar lowering.
+    checked = x86.with_name("checked.lm")
+    scalar, marker, stubs = checked.read_text().partition("function errorArg(")
+    if not marker or "export function emitIndexStubs(" not in stubs:
+        raise SystemExit("Unrecognized index guard layout for 0.10.12")
+    checked.write_text(scalar + "export function emitIndexStubs(ir: i64[], mem: u8[]) {}\n")
     # The first seed can also use ordinary string allocation in loops.
     x86.with_name("text_scope.lm").write_text("""
 export function reusableText(ir: i64[], p: i64, end: i64): bool { return false; }
