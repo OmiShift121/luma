@@ -836,7 +836,7 @@ g_manifest_path: .asciz "luma.toml"
 .Lsrc_mbr:      .asciz "@target(\"mbr\")\n@singleCore\n\n// 512-byte 16-bit Real Mode BIOS Master Boot Record\nfunction main() {\n    println(\"Booted Luma MBR!\");\n}\n"
 .Lsrc_uefi:     .asciz "@target(\"uefi\")\n@singleCore\n\n// UEFI PE32+ Application Skeleton\nfunction main() {\n    println(\"Hello UEFI from Luma!\");\n}\n"
 .Lsrc_kernel:   .asciz "@target(\"linux-kernel\")\n@singleCore\n\n// Freestanding OS / Linux Kernel Module Skeleton\nfunction main() {\n    const ok = 1;\n}\n"
-.Lsrc_emb:      .asciz "@target(\"arm-cortex-m\")\n@singleCore\n\n// ARM Cortex-M / Raspberry Pi Pico (RP2040) UF2 Firmware\nfunction main() {\n    const ledPin = 25;\n    println(\"Hello ARM Cortex-M from Luma!\");\n    println(ledPin);\n}\n"
+.Lsrc_emb:      .asciz "@target(\"arm-cortex-m\")\n@singleCore\n\n// Cortex-M3 UART demo for QEMU lm3s6965evb. Do not flash to a Pico.\nfunction main() {\n    println(\"Hello ARM Cortex-M from Luma!\");\n}\n"
 
 .Lpn_http:
     .ascii "In the new directory, run luma install and then luma run.\n"

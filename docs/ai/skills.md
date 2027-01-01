@@ -18,7 +18,7 @@ Use this guide whenever writing, compiling, or debugging Luma (`.lm`) code.
   luma fmt --stdin
   luma lsp
   ```
-  With the full compiler on `main`, `--template http` creates a local server. Run `luma install` in the project before building it. The `embedded` template emits RP2040 UF2 firmware.
+  With the full compiler on `main`, `--template http` creates a local server. Run `luma install` in the project before building it. The `embedded` template emits a Cortex-M3 UF2 demo for QEMU. Do not flash it to a Pico.
 
 With the full compiler, run `luma install --path ../geometry` inside the consuming project to add a local dependency. Install a catalog package with `luma install sqlite` or `luma install sqlite@0.1.0`. For a Git repository, use `luma install --git URL` with one of `--tag TAG`, `--branch BRANCH` or `--rev FULL_COMMIT` and an optional `--subdir DIR`. Commit the manifest and lockfile. Use `luma install --locked` before a CI build.
 
@@ -35,7 +35,7 @@ With the full compiler, run `luma install --path ../geometry` inside the consumi
    }
    ```
 5. Use `@singleCore` when writing deterministic single-core code (e.g., boot sectors, single-core MCUs, or simple sequential tools).
-6. Use `@target("mbr")` for 16-bit 512-byte Master Boot Record sectors, `@target("uefi")` for PE32+ EFI apps, `@target("linux-kernel")` for freestanding `.o` modules (supports `inb`/`outb`, `asm`, & `memRead`/`memWrite`), `--target riscv64` / `--target riscv32` for static RISC-V Linux ELF64/ELF32 binaries, and `--target arm-cortex-m` (`pico`) for Thumb-2 UF2 firmware.
+6. Use `@target("mbr")` for 16-bit 512-byte Master Boot Record sectors, `@target("uefi")` for PE32+ EFI apps, `@target("linux-kernel")` for freestanding `.o` modules (supports `inb`/`outb`, `asm`, & `memRead`/`memWrite`), `--target riscv64` / `--target riscv32` for static RISC-V Linux ELF64/ELF32 binaries, and `--target arm-cortex-m` (`pico`) for the QEMU Cortex-M3 demo.
 7. `print(...)` / `println(...)` accept integers, `f32`/`f64`, `bool`, and `str`, not arrays, `Vec`, or structs.
 8. Name functions and variables in `camelCase` and `struct`/`enum` types in `PascalCase`.
 9. Pick the narrowest integer type that fits the data (`u8` for bytes). Overflow checks are ON by default and stop the program (exit 101); use `+%` to wrap, `+|` to saturate, or `--no-overflow-checks` to opt out globally (bounds/div0/shift checks stay ON). Convert between types with `as`.

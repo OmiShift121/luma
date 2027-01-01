@@ -287,7 +287,7 @@ The optimizing compiler shares its parser and type checker across targets. Each 
 | x86 32-bit Linux (`linux-x86` / `i386`) | 32 | ELF32 (`EM_386=3`) | ✅ done |
 | Windows x86 32-bit (`windows-x86` / `win32`) | 32 | PE32 Console (`.exe`, 32-bit `kernel32.dll` IAT) | ✅ done |
 | ARM 32-bit Linux (`linux-arm32` / `armv7`) | 32 | ELF32 (`EM_ARM=40`, EABI5) | ✅ done |
-| ARM Cortex-M (Thumb-2 / RP2040) | 32 | RP2040 UF2 (`arm-cortex-m` / `pico`) | ✅ done |
+| ARM Cortex-M3 (Thumb-2) | 32 | UF2 (`arm-cortex-m` / `pico`) | QEMU lm3s6965evb only. Pico hardware support remains open. |
 | RISC-V 64 (RV64IMFD Linux) | 64 | ELF64 (`riscv64`) | ✅ done |
 | RISC-V 32 (RV32IM Linux) | 32 | ELF32 (`riscv32`) | ✅ done |
 | PowerPC (PPC32, PPC64 big-endian and `ppc64le`) | 32 / 64 | ELF | medium |

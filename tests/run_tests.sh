@@ -3382,8 +3382,18 @@ EOF
     fi
 fi
 
-# ARM Cortex-M Thumb-2 + RP2040 UF2 firmware (--target arm-cortex-m / pico) + embedded project + LIVE QEMU boot
+# Cortex-M3 UF2 demo for QEMU. A UF2 header alone does not make this a Pico port.
 CM_OK=1
+"$LUMA" targets list >"$TMP/cm_targets.txt"
+grep -q 'arm-cortex-m.*Cortex-M3.*lm3s6965evb' "$TMP/cm_targets.txt" || CM_OK=0
+echo 'println(1);' >"$TMP/xtensa_test.lm"
+for chip in esp32 xtensa; do
+    if "$LUMA" build --target "$chip" "$TMP/xtensa_test.lm" -o "$TMP/$chip.bin" >"$TMP/$chip.log" 2>&1; then
+        CM_OK=0
+    fi
+    grep -q 'error\[E0501\].*Xtensa' "$TMP/$chip.log" || CM_OK=0
+    [ ! -e "$TMP/$chip.bin" ] || CM_OK=0
+done
 (cd "$TMP" && "$LUMA" new pico_proj --template embedded >/dev/null && cd pico_proj && "$LUMA" build >/dev/null)
 [ -s "$TMP/pico_proj/build/debug/pico_proj.uf2" ] || CM_OK=0
 cat > "$TMP/cm_test.lm" <<'EOF'

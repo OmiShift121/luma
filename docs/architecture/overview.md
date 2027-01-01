@@ -40,7 +40,7 @@ Because Luma emits machine code directly and includes only the runtime helpers a
 | `--target uefi-arm64` | AArch64 (ARM64) | PE32+ `.efi` (AAPCS64, ~2.5 KB) | Working |
 | `--obj` / `--target obj` | x86_64 (Linux) | Relocatable ELF64 `.o` (`extern`/`export "C"`) | Working |
 | `--target linux-kernel` | x86_64 (ARM64 / RISC-V planned) | Freestanding relocatable ELF64 `.o` (`ud2` traps, zero syscalls) | Working (x86_64) |
-| `--target arm-cortex-m` | ARM Thumb-2 (RP2040 / Pi Pico) | Flat bin / ELF32 / UF2 | Planned |
+| `--target arm-cortex-m` | Cortex-M3 (ARMv7-M) | UF2 | QEMU lm3s6965evb only |
 | `--target riscv32` | RV32IMC (ESP32-C3/C6, RP2350) | Flat bin / ELF32 | Planned |
 | `--target riscv64` | RV64GC (SoCs, aerospace/satellites) | Flat bin / ELF64 | Planned |
 | `--target xtensa` | Xtensa LX6/LX7 (ESP32) | Flat bin / ELF32 | Planned |

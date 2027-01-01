@@ -1899,7 +1899,7 @@ SEC_RODATA
     .ascii "mbr               raw       x86 BIOS boot sector\n"
     .ascii "uefi              PE32+     x86-64 firmware\n"
     .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
-    .asciz "arm-cortex-m      UF2       RP2040\n"
+    .asciz "arm-cortex-m      UF2       Cortex-M3 (QEMU lm3s6965evb, pico alias)\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"

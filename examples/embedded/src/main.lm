@@ -1,7 +1,7 @@
 @target("arm-cortex-m")
 @singleCore
 
-// ARM Cortex-M / Raspberry Pi Pico (RP2040) bare-metal UF2 firmware example
+// Cortex-M3 UART demo for QEMU lm3s6965evb. Do not flash to a Pico.
 unsafe function mmioWrite32(addr: i64, val: i64) {
     memWrite32(addr, val);
 }
