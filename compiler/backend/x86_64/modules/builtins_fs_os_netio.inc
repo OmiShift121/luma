@@ -500,7 +500,7 @@
     jne 2f
     mov eax, dword ptr [r12 + NODE_OFF_D]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_read_buf]
+    mov rcx, qword ptr [rip + cg_read_buf]
     mov esi, dword ptr [rcx + rax * 4]
     test esi, esi; jns 1f
     mov edi, 2; call cg_emit_lea_rbp         # rdx = &local buffer state
@@ -539,7 +539,7 @@
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_IDENT; jne 1f
     mov eax, dword ptr [r14 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov esi, dword ptr [rcx + rax * 4]
 1:  call cg_emit_str_length_at
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8 # mov rcx, rax

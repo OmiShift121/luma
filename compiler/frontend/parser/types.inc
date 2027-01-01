@@ -25,6 +25,7 @@ peek_kind_n:
 # advance() -> eax (previous token index)
 advance:
     mov rax, qword ptr [rip + p_pos]
+.Ladv_current:
     mov rcx, rax
     inc rcx
     cmp rcx, qword ptr [rip + g_tok_count]
@@ -35,17 +36,16 @@ advance:
 
 # expect(edi=kind, rsi=expected_msg_cstr) -> eax (tok_idx or -1)
 expect:
-    push rbx
-    push r12
-    mov ebx, edi
-    mov r12, rsi
-    call peek_kind
-    cmp eax, ebx
-    je .Lexp_ok
+    mov rax, qword ptr [rip + p_pos]
+    mov rcx, rax
+    shl rcx, TOK_SHIFT
+    add rcx, qword ptr [rip + g_toks]
+    cmp dword ptr [rcx + TOK_OFF_KIND], edi
+    je .Ladv_current
     # Emit rich E0002 diagnostic
-    mov rdi, qword ptr [rip + p_pos]
+    mov rdi, rax
+    mov rdx, rsi
     lea rsi, [rip + .Lerr_p_code]
-    mov rdx, r12
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
     xor r9d, r9d            # def_tok = 0
@@ -53,12 +53,6 @@ expect:
     call diag_report_tok
     add rsp, 8
     mov eax, -1
-    jmp .Lexp_ret
-.Lexp_ok:
-    call advance
-.Lexp_ret:
-    pop r12
-    pop rbx
     ret
 
 # type_from_slice(rdi=ptr, rsi=len) -> eax (type id, or -1 if not a type name)

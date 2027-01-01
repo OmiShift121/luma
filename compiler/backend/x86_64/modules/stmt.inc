@@ -55,7 +55,7 @@ cg_emit_stmt:
     # A declaration can execute again with new bytes at the same address.
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov edi, dword ptr [rcx + rax * 4]
     test edi, edi; jns 1f
     push rdi
@@ -95,7 +95,7 @@ cg_emit_stmt:
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_LET; jne .Lcs_as_chk_reg
     cmp ebx, CG_MAX_VARS; jae .Lcs_as_chk_reg
     # Fast path 0b: non-escaping `const s = expr.toLower()` / `toUpper()` -> recycled Vec<u8> scratch
-    lea r8, [rip + cg_case_buf]
+    mov r8, qword ptr [rip + cg_case_buf]
     mov edx, dword ptr [r8 + rbx * 4]
     test edx, edx; jns .Lcs_as_chk_wrap
     mov r14, qword ptr [r12 + NODE_OFF_A]
@@ -127,7 +127,7 @@ cg_emit_stmt:
     mov edi, ebx; call cg_fact_kill
     jmp .Lcs_ret
 .Lcs_as_chk_wrap:
-    lea r8, [rip + cg_wrap_buf]
+    mov r8, qword ptr [rip + cg_wrap_buf]
     mov edx, dword ptr [r8 + rbx * 4]
     test edx, edx; jns .Lcs_as_chk_reg
     mov r14, qword ptr [r12 + NODE_OFF_A]
@@ -2681,7 +2681,7 @@ cg_case_var:
     cmp r14d, TOK_CARET; jne .Lfe_normal
 1:  mov r13d, edx
     cmp r13d, CG_MAX_VARS; jae .Lfe_normal
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + r13], 0; jne .Lfe_normal
     mov rcx, qword ptr [rax + NODE_OFF_A]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]

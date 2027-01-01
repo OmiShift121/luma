@@ -1,0 +1,30 @@
+function sequence(seed: i64) {
+    let first = Vec<i64>.new();
+    for (const i of 0..514) { first.push((i + seed) & 341); }
+    let second = Vec<i64>.new();
+    for (const i of 0..=513) { second.push(seed + i); }
+    for (const j of 0..514) {
+        assert(first[j] == ((j + seed) & 341));
+        assert(second[j] == seed + j);
+    }
+
+    // Already allocated vectors retain their contents and normal growth.
+    for (const i of 0..512) { first.push(i); }
+    assert(first.len() == 1026 && first[514] == 0 && first[1025] == 511);
+    first.clear();
+    for (const i of 0..512) { first.push(i & 15); }
+    assert(first.len() == 512 && first[511] == 15);
+
+    let odd = Vec<i64>.new();
+    for (const i of 0..513) { odd.push(i + seed); }
+    assert(odd.len() == 513 && odd[512] == seed + 512);
+    let doubled = Vec<i64>.new();
+    for (const i of 0..512) { doubled.push(i + i); }
+    assert(doubled[511] == 1022);
+}
+function main() {
+    sequence(-330);
+    sequence(i64.MIN);
+    sequence(i64.MAX - 513);
+    println("ok");
+}

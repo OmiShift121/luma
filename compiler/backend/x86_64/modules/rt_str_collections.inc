@@ -711,14 +711,19 @@
 .Lvg_reuse:
     mov dword ptr [r8], 0
     mov r14, r9
-    cmp qword ptr [r12 + 8], 0
-    je .Lvg_have_mem
+    # A growing vector copies its initialized prefix below. A new
+    # Vec.zeroed preloads its length. Clear just those bytes to avoid
+    # dirtying spare pages in a larger, reclaimable mapping.
+    cmp qword ptr [r12], 0
+    jne .Lvg_have_mem
+    mov rcx, qword ptr [r12 + 8]
+    test rcx, rcx
+    jz .Lvg_have_mem
     push rax
     lea rdi, [rax + LIN_VEC_HEADER]
-    lea rcx, [r14 - LIN_VEC_HEADER]
-    shr rcx, 3
+    imul rcx, r13
     xor eax, eax
-    rep stosq
+    rep stosb
     pop rax
     jmp .Lvg_have_mem
 .Lvg_large:

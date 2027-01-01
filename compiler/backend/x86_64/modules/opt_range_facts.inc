@@ -26,7 +26,7 @@ cg_fact_ok:
     xor eax, eax
     cmp edi, CG_MAX_VARS
     jae 9f
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rdi], 0
     jne 9f
     mov rcx, qword ptr [rip + cg_cur_vmeta]
@@ -760,10 +760,7 @@ cg_loop_enter:
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_PAR_LOOP; jnz 8f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 8f
     # A call may write through a pointer that escaped from this function.
-    lea rdi, [rip + cg_var_addr]
-    xor eax, eax
-    mov ecx, CG_MAX_VARS / 8
-    repe scasq
+    cmp qword ptr [rip + cg_has_addr], 0
     jne 8f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     call cg_fact_kill
@@ -2610,9 +2607,9 @@ cg_dot_operand:
 .Ldot_outer:
     # Only immutable, unaliased enclosing counters with active range facts.
     push rsi
-    lea rsi, [rip + cg_range_level]
+    mov rsi, qword ptr [rip + cg_range_level]
     cmp byte ptr [rsi + rdi], 0; je .Ldot_reject
-    lea rsi, [rip + cg_var_addr]
+    mov rsi, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rsi + rdi], 0; jne .Ldot_reject
     mov rsi, qword ptr [rip + cg_fact_lo]
     cmp qword ptr [rsi + rdi * 8], 0; jl .Ldot_reject

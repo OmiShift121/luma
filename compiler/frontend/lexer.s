@@ -12,6 +12,10 @@
 77:
 .endm
 
+# Token classes with the high bit set can continue an identifier.
+.equ LX_IDENT, 128
+.equ LX_DIGIT, 129
+
 SEC_BSS
 lx_num_ovf:     .byte 0
 .p2align 2
@@ -246,9 +250,20 @@ lexer_run:
 
     movzx eax, byte ptr [r12 + r14]
 
-    # Whitespace
     cmp al, ' '
     je .Lws_space
+
+    # Most tokens need no lookahead to identify the token class.
+    lea r10, [rip + .Llex_class]
+    movzx edi, byte ptr [r10 + rax]
+    cmp edi, LX_IDENT
+    je .Llex_ident
+    ja .Llex_num
+    lea rcx, [r12 + r14]
+    mov esi, r15d
+    mov edx, ebx
+    test edi, edi
+    jnz .Lp_emit1
     cmp al, 9                           # '\t'
     je .Lws_space
     cmp al, 13                          # '\r'
@@ -259,13 +274,12 @@ lexer_run:
     # Comments: // or /*
     cmp al, '/'
     jne .Lnot_comment
-    lea rcx, [r14 + 1]
-    cmp rcx, r13
+    lea r11, [r14 + 1]
+    cmp r11, r13
     jae .Lnot_comment
-    movzx edx, byte ptr [r12 + rcx]
-    cmp dl, '/'
+    cmp byte ptr [r12 + r11], '/'
     je .Lline_comment
-    cmp dl, '*'
+    cmp byte ptr [r12 + r11], '*'
     je .Lblock_comment
     jmp .Lnot_comment
 
@@ -322,47 +336,15 @@ lexer_run:
     jmp .Lbc_loop
 
 .Lnot_comment:
-    # Identifier: [a-zA-Z_]
-    cmp al, '_'
-    je .Llex_ident
-    cmp al, 'a'
-    jb .Lchk_upper
-    cmp al, 'z'
-    jbe .Llex_ident
-.Lchk_upper:
-    cmp al, 'A'
-    jb .Lchk_digit
-    cmp al, 'Z'
-    jbe .Llex_ident
-
-.Lchk_digit:
-    cmp al, '0'
-    jb .Lchk_str
-    cmp al, '9'
-    jbe .Llex_num
-
-.Lchk_str:
     cmp al, '"'
     je .Llex_str
     cmp al, '`'
     je .Llex_tpl_start
 
     # Punctuation & operators
-    lea rcx, [r12 + r14]    # start ptr
-    mov esi, r15d           # line
-    mov edx, ebx            # col
-
-    cmp al, '('; je .Lp_lparen
-    cmp al, ')'; je .Lp_rparen
     cmp al, '{'; je .Lp_lbrace
     cmp al, '}'; je .Lp_rbrace
-    cmp al, '['; je .Lp_lbrack
-    cmp al, ']'; je .Lp_rbrack
-    cmp al, ';'; je .Lp_semi
-    cmp al, ':'; je .Lp_colon
-    cmp al, ','; je .Lp_comma
     cmp al, '.'; je .Lp_dot
-    cmp al, '@'; je .Lp_at
     cmp al, '+'; je .Lp_plus
     cmp al, '-'; je .Lp_minus
     cmp al, '*'; je .Lp_star
@@ -375,7 +357,6 @@ lexer_run:
     cmp al, '&'; je .Lp_and
     cmp al, '|'; je .Lp_or
     cmp al, '^'; je .Lp_caret
-    cmp al, '~'; je .Lp_tilde
     cmp al, '?'; je .Lp_question
 
     # Unknown character -> E0001
@@ -399,15 +380,14 @@ lexer_run:
 .Llex_ident:
     mov r8, r14             # start pos
     mov r9d, ebx            # start col
-    lea r10, [rip + .Llex_id_tab]
 .Lid_loop:
     inc r14
     inc ebx
     cmp r14, r13
     jae .Lid_done
     movzx eax, byte ptr [r12 + r14]
-    cmp byte ptr [r10 + rax], 0
-    jne .Lid_loop
+    test byte ptr [r10 + rax], LX_IDENT
+    jnz .Lid_loop
 .Lid_done:
     lea rdi, [r12 + r8]
     mov rsi, r14
@@ -741,10 +721,6 @@ lexer_run:
     mov esi, r15d
     mov edx, r9d
     lea rcx, [r12 + r8]
-    mov r8d, r14d
-    sub r8d, ecx            # careful: r8 was start pos, let's recompute cleanly
-    mov r8, rcx
-    sub r8, r12             # start pos
     mov rax, r14
     sub rax, r8             # len
     mov r8d, eax
@@ -899,8 +875,6 @@ lexer_run:
     jmp .Llex_loop
 
 # --- Punctuation helpers ---
-.Lp_lparen:  mov edi, TOK_LPAREN;   jmp .Lp_emit1
-.Lp_rparen:  mov edi, TOK_RPAREN;   jmp .Lp_emit1
 .Lp_lbrace:
     mov eax, dword ptr [rip + lx_tpl_depth]
     test eax, eax
@@ -919,11 +893,6 @@ lexer_run:
     dec r9d
     mov dword ptr [r8 + rax * 4 - 4], r9d
 1:  mov edi, TOK_RBRACE;   jmp .Lp_emit1
-.Lp_lbrack:  mov edi, TOK_LBRACKET; jmp .Lp_emit1
-.Lp_rbrack:  mov edi, TOK_RBRACKET; jmp .Lp_emit1
-.Lp_semi:    mov edi, TOK_SEMI;     jmp .Lp_emit1
-.Lp_colon:   mov edi, TOK_COLON;    jmp .Lp_emit1
-.Lp_comma:   mov edi, TOK_COMMA;    jmp .Lp_emit1
 .Lp_dot:
     lea rax, [r14 + 1]
     cmp rax, r13
@@ -948,7 +917,6 @@ lexer_run:
 .Lp_is_dot:
     mov edi, TOK_DOT
     jmp .Lp_emit1
-.Lp_at:      mov edi, TOK_AT;       jmp .Lp_emit1
 .Lp_plus:
     PEEK 1
     cmp al, '+'; je .Lp_is_pp
@@ -1031,9 +999,6 @@ lexer_run:
     jmp .Lp_emit2
 .Lp_is_caret:
     mov edi, TOK_CARET
-    jmp .Lp_emit1
-.Lp_tilde:
-    mov edi, TOK_TILDE
     jmp .Lp_emit1
 
 .Lp_emit3:
@@ -1213,25 +1178,18 @@ SEC_RODATA
     .double 1e16, 1e32, 1e64, 1e128, 1e256
 .Lpow10_300:
     .double 1e300
-.Llex_id_tab:
-    # 0..47
-    .fill 48, 1, 0
-    # 48..57 ('0'..'9')
-    .fill 10, 1, 1
-    # 58..64
-    .fill 7, 1, 0
-    # 65..90 ('A'..'Z')
-    .fill 26, 1, 1
-    # 91..94
-    .fill 4, 1, 0
-    # 95 ('_')
-    .byte 1
-    # 96 ('`')
-    .byte 0
-    # 97..122 ('a'..'z')
-    .fill 26, 1, 1
-    # 123..255
-    .fill 133, 1, 0
+# A nonzero value below LX_IDENT is a single-byte token. Zero leaves
+# comments, operators, strings and braces to their normal handlers.
+.Llex_class:
+    .fill 40, 1, 0
+    .byte TOK_LPAREN, TOK_RPAREN, 0, 0, TOK_COMMA, 0, 0, 0  # 40..47
+    .fill 10, 1, LX_DIGIT                                     # 0..9
+    .byte TOK_COLON, TOK_SEMI, 0, 0, 0, 0, TOK_AT           # 58..64
+    .fill 26, 1, LX_IDENT                                     # A..Z
+    .byte TOK_LBRACKET, 0, TOK_RBRACKET, 0, LX_IDENT, 0      # 91..96
+    .fill 26, 1, LX_IDENT                                     # a..z
+    .byte 0, 0, 0, TOK_TILDE                                 # 123..126
+    .fill 129, 1, 0
 .Lerr_big_title: .asciz "integer literal is too large"
 .Lerr_big_cause: .asciz "the literal does not fit in 64 bits (largest is u64.MAX = 18446744073709551615)"
 .Lerr_big_help:  .asciz "use a smaller value"

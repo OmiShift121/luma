@@ -1,0 +1,12 @@
+// expect-error: integer overflow at overflow_vec_sequence.lm:6:
+// expect-release: integer overflow in function 'appendSequence'
+function appendSequence(start: i64) {
+    let values = Vec<i64>.new();
+    for (const i of 0..512) {
+        values.push((i + start) & 255);
+    }
+    println(values[511]);
+}
+function main() {
+    appendSequence(i64.MAX - 510);
+}

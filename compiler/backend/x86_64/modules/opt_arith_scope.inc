@@ -1976,7 +1976,7 @@ cg_str_record_index:
     cmp qword ptr [rip + cg_guard], 0; jne .Lsri_no
     cmp qword ptr [rip + cg_inl_active], 0; jne .Lsri_no
     mov r9d, dword ptr [rdi + NODE_OFF_SYM]
-    lea r10, [rip + cg_var_addr]
+    mov r10, qword ptr [rip + cg_var_addr]
     cmp byte ptr [r10 + r9], 0; jne .Lsri_no
     xor r8d, r8d
     mov rsi, qword ptr [rdi + NODE_OFF_A]
@@ -2002,7 +2002,7 @@ cg_str_record_index:
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     cmp edi, CG_MAX_VARS; jae .Lsri_no
     cmp byte ptr [r10 + rdi], 0; jne .Lsri_no
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rax, qword ptr [rcx + rdi * 8]
     test rax, rax; jz .Lsri_no
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_BINARY; jne .Lsri_no
@@ -2015,10 +2015,10 @@ cg_str_record_index:
     mov ecx, dword ptr [rcx + NODE_OFF_SYM]
     cmp ecx, CG_MAX_VARS; jae .Lsri_no
     cmp byte ptr [r10 + rcx], 0; jne .Lsri_no
-    lea rdx, [rip + cg_str_range]
+    mov rdx, qword ptr [rip + cg_str_range]
     inc r9d
     cmp dword ptr [rdx + rcx * 4], r9d; jne .Lsri_no
-    lea rdx, [rip + cg_str_stride]
+    mov rdx, qword ptr [rip + cg_str_stride]
     mov edx, dword ptr [rdx + rcx * 4]
     cmp r8d, edx; jae .Lsri_no
     mov rax, qword ptr [rax + NODE_OFF_B]
@@ -2142,10 +2142,10 @@ cg_slice_counter_safe:
     cmp dword ptr [r8 + NODE_OFF_SYM], edx; jne 9f
     test dword ptr [r8 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz 9f
     test dword ptr [r8 + NODE_OFF_EXTRA], 1; jnz 9f
-    lea r9, [rip + cg_var_addr]
+    mov r9, qword ptr [rip + cg_var_addr]
     cmp byte ptr [r9 + rdx], 0; jne 9f
     cmp byte ptr [r9 + rcx], 0; jne 9f
-    lea r9, [rip + cg_var_is_param]
+    mov r9, qword ptr [rip + cg_var_is_param]
     cmp byte ptr [r9 + rcx], 0; je 9f
     mov r9, qword ptr [r8 + NODE_OFF_B]
     shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
@@ -2524,7 +2524,7 @@ cg_mark_var_cl:
     jl 9f
     cmp edi, CG_MAX_VARS
     jae 9f
-    lea rcx, [rip + cg_var_call_live]
+    mov rcx, qword ptr [rip + cg_var_call_live]
     cmp byte ptr [rcx + rdi], 2
     je 9f
     mov byte ptr [rcx + rdi], 1
@@ -2567,7 +2567,7 @@ cg_mark_local_decls_cf:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, 0; jl .Lmcf_ret
     cmp eax, CG_MAX_VARS; jae .Lmcf_ret
-    lea rcx, [rip + cg_var_call_live]
+    mov rcx, qword ptr [rip + cg_var_call_live]
     cmp byte ptr [rcx + rax], 0; jne .Lmcf_ret
     mov byte ptr [rcx + rax], 2
     jmp .Lmcf_ret
@@ -2575,13 +2575,13 @@ cg_mark_local_decls_cf:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, 0; jl 1f
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_var_call_live]
+    mov rcx, qword ptr [rip + cg_var_call_live]
     cmp byte ptr [rcx + rax], 0; jne 1f
     mov byte ptr [rcx + rax], 2
 1:  mov rax, qword ptr [r12 + NODE_OFF_D]
     shr rax, 32
     cmp eax, CG_MAX_VARS; jae 2f
-    lea rcx, [rip + cg_var_call_live]
+    mov rcx, qword ptr [rip + cg_var_call_live]
     cmp byte ptr [rcx + rax], 0; jne 2f
     mov byte ptr [rcx + rax], 2
 2:  mov rdi, qword ptr [r12 + NODE_OFF_C]
@@ -3060,7 +3060,7 @@ cg_match_read_wrapper:
 # cg_add_var_w(eax=var_id, r13d=weight): saturating add weight to cg_var_weight[var_id]
 .Lmvr_add_w:
     cmp eax, CG_MAX_VARS; jae 9f
-    lea r8, [rip + cg_var_weight]
+    mov r8, qword ptr [rip + cg_var_weight]
     mov edx, dword ptr [r8 + rax * 4]
     add edx, r13d
     cmp edx, 0x70000000; jbe 8f
@@ -3200,10 +3200,10 @@ cg_mark_var_reads:
     jae .Lmvr_ret
     mov eax, dword ptr [rbx + 16 + r12 * 4]
     cmp eax, CG_MAX_VARS; jae 2f
-    lea rcx, [rip + cg_read_buf]; mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_wrap_buf]; mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_case_buf]; mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    mov rcx, qword ptr [rip + cg_read_buf]; mov dword ptr [rcx + rax * 4], 0
+    mov rcx, qword ptr [rip + cg_wrap_buf]; mov dword ptr [rcx + rax * 4], 0
+    mov rcx, qword ptr [rip + cg_case_buf]; mov dword ptr [rcx + rax * 4], 0
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
 2:  inc r12d
     jmp 1b
@@ -3212,13 +3212,13 @@ cg_mark_var_reads:
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
     # NODE_LEN and NODE_INDEX consume bytes locally. Any use of the string
     # value itself (copy, argument, return, capture) rules out reuse.
-    lea rcx, [rip + cg_read_buf]
+    mov rcx, qword ptr [rip + cg_read_buf]
     mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_wrap_buf]
+    mov rcx, qword ptr [rip + cg_wrap_buf]
     mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_case_buf]
+    mov rcx, qword ptr [rip + cg_case_buf]
     mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     mov rdx, qword ptr [rip + cg_cur_vmeta]
     movzx edx, byte ptr [rdx + rax * 4]
@@ -3226,13 +3226,13 @@ cg_mark_var_reads:
     cmp edx, TY_ARRAY_BASE; jae .Lmvr_ret
     inc eax
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     jmp .Lmvr_ret
 .Lmvr_sym2:
 .Lmvr_idx:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     cmp eax, CG_MAX_VARS; jae .Lmvr_a
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     # Repeated reads of a local const can share the writeFile cache.
@@ -3244,9 +3244,9 @@ cg_mark_var_reads:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lmvr_a
     cmp r13d, 1; jbe .Lmvr_a
     cmp qword ptr [rip + cg_str_may_change], 0; jne .Lmvr_a
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     cmp qword ptr [rcx + rax * 8], 0; je .Lmvr_a
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov dword ptr [rcx + rax * 4], 1
     jmp .Lmvr_a
 1:
@@ -3258,7 +3258,7 @@ cg_mark_var_reads:
     jmp .Lmvr_a
 .Lmvr_idxa:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ab
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     cmp byte ptr [r12 + NODE_OFF_AUX], TY_SLICE_BASE; jb .Lmvr_ab
@@ -3276,7 +3276,7 @@ cg_mark_var_reads:
     mov rcx, qword ptr [r12 + NODE_OFF_A]
     cmp rcx, -1; je .Lmvr_weight
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    lea rdx, [rip + cg_var_init]
+    mov rdx, qword ptr [rip + cg_var_init]
     mov qword ptr [rdx + rax * 8], rcx
     # Non-escaping `const s = fs.readFile(path)?` or thin readFile-wrapper can own scratch.
     # Variable IDs are unique and the declaration precedes all its uses.
@@ -3288,7 +3288,7 @@ cg_mark_var_reads:
     mov ecx, dword ptr [rcx + NODE_OFF_D]   # hidden Result slot
     cmp ecx, CG_MAX_VARS; jae .Lmvr_weight
     inc ecx
-    lea rdx, [rip + cg_read_buf]
+    mov rdx, qword ptr [rip + cg_read_buf]
     mov dword ptr [rdx + rax * 4], ecx
     jmp .Lmvr_weight
 .Lmvr_chk_rwrap:
@@ -3300,14 +3300,14 @@ cg_mark_var_reads:
     mov rcx, rax
     pop rax
     cmp rcx, -1; je .Lmvr_weight
-    lea rdx, [rip + cg_wrap_buf]
+    mov rdx, qword ptr [rip + cg_wrap_buf]
     mov dword ptr [rdx + rax * 4], 1
     jmp .Lmvr_weight
 .Lmvr_chk_case:
     mov edx, dword ptr [rcx + NODE_OFF_SYM]
     cmp edx, BUILTIN_STR_LOWER; je 1f
     cmp edx, BUILTIN_STR_UPPER; jne .Lmvr_weight
-1:  lea rdx, [rip + cg_case_buf]
+1:  mov rdx, qword ptr [rip + cg_case_buf]
     mov dword ptr [rdx + rax * 4], 1
 .Lmvr_weight:
     mov rdx, qword ptr [rip + cg_cur_vmeta]
@@ -3316,7 +3316,7 @@ cg_mark_var_reads:
     # Assignment through an aggregate parameter can call free and clone
     # even in a function with no owned locals or explicit calls.
     inc qword ptr [rip + cg_body_calls]
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
 1:  call .Lmvr_add_w                        # weight only; dead 0-read non-byref vars stay cg_var_read=0
     jmp .Lmvr_a
@@ -3333,9 +3333,9 @@ cg_mark_var_reads:
     cmp dword ptr [rbx + NODE_OFF_KIND], NODE_IDENT; jne .Lmvr_list
     mov ecx, dword ptr [rbx + NODE_OFF_SYM]
     cmp ecx, CG_MAX_VARS; jae .Lmvr_list
-    lea rdx, [rip + cg_read_buf]
+    mov rdx, qword ptr [rip + cg_read_buf]
     cmp dword ptr [rdx + rcx * 4], 0; jg .Lmvr_call_rb
-    lea rdx, [rip + cg_wrap_buf]
+    mov rdx, qword ptr [rip + cg_wrap_buf]
     cmp dword ptr [rdx + rcx * 4], 0; jle .Lmvr_list
 .Lmvr_call_rb:
     shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
@@ -3364,7 +3364,7 @@ cg_mark_var_reads:
     test eax, eax; jz .Lmvr_list
     # Keep the ordinary argument walk for all remaining arguments.
     mov eax, dword ptr [rbx + NODE_OFF_SYM]
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     movsxd rbx, dword ptr [rbx + NODE_OFF_NEXT]
@@ -3381,11 +3381,11 @@ cg_mark_var_reads:
     jne 1f
     mov eax, dword ptr [rax + NODE_OFF_SYM]  # addrOf(s[i]) exposes the buffer
     cmp eax, CG_MAX_VARS; jae .Lmvr_list
-    lea rcx, [rip + cg_read_buf]
+    mov rcx, qword ptr [rip + cg_read_buf]
     mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_wrap_buf]
+    mov rcx, qword ptr [rip + cg_wrap_buf]
     mov dword ptr [rcx + rax * 4], 0
-    lea rcx, [rip + cg_case_buf]
+    mov rcx, qword ptr [rip + cg_case_buf]
     mov dword ptr [rcx + rax * 4], 0
     jmp .Lmvr_list
 1:
@@ -3393,9 +3393,10 @@ cg_mark_var_reads:
     jne .Lmvr_list
     mov eax, dword ptr [rax + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_list
-    lea rcx, [rip + cg_var_addr]
+    mov qword ptr [rip + cg_has_addr], 1
+    mov rcx, qword ptr [rip + cg_var_addr]
     mov byte ptr [rcx + rax], 1
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
     jmp .Lmvr_list
 .Lmvr_write_file:
@@ -3410,16 +3411,16 @@ cg_mark_var_reads:
     jne 1f
     mov eax, dword ptr [rcx + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     cmp r13d, 1; jbe .Lmvr_ret
     cmp qword ptr [rip + cg_str_may_change], 0; jne .Lmvr_ret
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rcx, qword ptr [rcx + rax * 8]
     test rcx, rcx; jz .Lmvr_ret
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_STR; je .Lmvr_ret
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov dword ptr [rcx + rax * 4], 1
     jmp .Lmvr_ret
 1:  mov esi, r13d; call cg_mark_var_reads
@@ -3427,7 +3428,7 @@ cg_mark_var_reads:
 .Lmvr_switch:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_mark_var_reads
     mov rbx, qword ptr [r12 + NODE_OFF_B]
@@ -3444,7 +3445,7 @@ cg_mark_var_reads:
 .Lmvr_coalesce:
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ab
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1
     call .Lmvr_add_w
     jmp .Lmvr_ab
 .Lmvr_method:
@@ -3462,7 +3463,7 @@ cg_mark_var_reads:
     call cg_fr_is_zero_fill
     test eax, eax; jz .Lmvr_fr_norm
     mov eax, dword ptr [rdx + NODE_OFF_SYM]
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     cmp eax, CG_MAX_VARS; jae 10f
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     inc eax; cmp eax, CG_MAX_VARS; jae 10f
@@ -3473,28 +3474,29 @@ cg_mark_var_reads:
     inc qword ptr [rip + cg_range_depth]
     push r13
     mov r13d, r14d                          # loop vars get inner-loop weight
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
     call .Lmvr_add_w                        # back-edge compare and increment
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP
     jnz 1f
+    # Only share registers at depths representable in cg_range_level.
     mov rdx, qword ptr [rip + cg_range_depth]
-    cmp rdx, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_range_level]
+    cmp rdx, 256; jae 1f
+    mov rcx, qword ptr [rip + cg_range_level]
     mov byte ptr [rcx + rax], dl
 1:  mov rdi, r12; call cg_fr_const_end
     test eax, eax; jnz 2f                   # const imm32 bound needs no end_var register
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     cmp eax, CG_MAX_VARS; jae 2f
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
 2:  test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_PAR_LOOP
     jz 21f
     inc qword ptr [rip + cg_body_calls]
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
     cmp eax, CG_MAX_VARS; jae 21f
-    lea rcx, [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
+    mov rcx, qword ptr [rip + cg_var_read]; mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
 21: pop r13
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, r13d; call cg_mark_var_reads
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r13d; call cg_mark_var_reads
@@ -3522,9 +3524,9 @@ cg_mark_var_reads:
     cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64; jne .Lmvr_ret
     mov eax, dword ptr [rax + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne .Lmvr_ret
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rax, qword ptr [rcx + rax * 8]
     test rax, rax; jz .Lmvr_ret
 .Lmvr_fr_div:
@@ -3550,15 +3552,15 @@ cg_mark_var_reads:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lmvr_ret
     test dword ptr [rax + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz .Lmvr_ret
     cmp qword ptr [rax + NODE_OFF_A], 0; jl .Lmvr_ret
-    lea rcx, [rip + cg_var_is_param]
+    mov rcx, qword ptr [rip + cg_var_is_param]
     cmp byte ptr [rcx + rdx], 0; jne 3f
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     cmp qword ptr [rcx + rdx * 8], 0; je .Lmvr_ret
 3:  mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lmvr_ret
-    lea rcx, [rip + cg_str_stride]
+    mov rcx, qword ptr [rip + cg_str_stride]
     mov dword ptr [rcx + rax * 4], r8d
-    lea rcx, [rip + cg_str_range]
+    mov rcx, qword ptr [rip + cg_str_range]
     inc edx
     mov dword ptr [rcx + rax * 4], edx
     # The counter and hidden end are private to this range. The length
@@ -3567,14 +3569,14 @@ cg_mark_var_reads:
     mov rdx, qword ptr [r12 + NODE_OFF_D]
     shr rdx, 32
     cmp edx, CG_MAX_VARS; jae .Lmvr_ret
-    lea rcx, [rip + cg_var_call_live]
+    mov rcx, qword ptr [rip + cg_var_call_live]
     mov byte ptr [rcx + rax], 2
     mov byte ptr [rcx + rdx], 2
     jmp .Lmvr_ret
 .Lmvr_fe:
     push r13
     mov r13d, r14d
-    lea rcx, [rip + cg_var_read]
+    mov rcx, qword ptr [rip + cg_var_read]
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 3f
     mov byte ptr [rcx + rax], 1; call .Lmvr_add_w
@@ -3996,9 +3998,9 @@ cg_masked_array:
     jne .Lma_expr
     mov eax, dword ptr [rdi + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae .Lma_no
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne .Lma_no
-    lea rcx, [rip + cg_var_init]
+    mov rcx, qword ptr [rip + cg_var_init]
     mov rdi, qword ptr [rcx + rax * 8]
     test rdi, rdi; jz .Lma_no
 .Lma_expr:
@@ -4090,9 +4092,9 @@ cg_counter_in_bounds:
 3:  test dword ptr [rcx + NODE_OFF_FLAGS], FLAG_LIT_BIG | FLAG_LIT_NEGBIG; jnz 9f
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 9f
 2:  mov eax, dword ptr [rax + NODE_OFF_SYM]
-    lea rcx, [rip + cg_range_level]
+    mov rcx, qword ptr [rip + cg_range_level]
     cmp byte ptr [rcx + rax], 0; je 9f
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne 9f
     push rdi
     mov rdi, r8; call cg_expr_range
