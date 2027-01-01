@@ -169,12 +169,15 @@ function floatResult(ir: i64[], left: i64, right: i64, split: i64): i64 {
     return adaptFloat(ir, left, right, ir[ST_IR_CNT()]);
 }
 
-function scalarExpr(ir: i64[], mem: u8[], expected: i64): i64 {
-    const t = parseExpr(ir, mem);
+function adaptScalar(ir: i64[], expected: i64, t: i64): i64 {
     if (isFloatTy(expected) || (isFloatTy(t) && (isIntTy(expected) || expected == TY_BOOL()))) {
         return adaptFloat(ir, expected, t, ir[ST_IR_CNT()]);
     }
     return t;
+}
+
+function scalarExpr(ir: i64[], mem: u8[], expected: i64): i64 {
+    return adaptScalar(ir, expected, parseExpr(ir, mem));
 }
 
 function intWidth(t: i64): i64 {
@@ -5292,15 +5295,21 @@ function parseShift(ir: i64[], mem: u8[]): i64 {
     return t;
 }
 
-function parseBit(ir: i64[], mem: u8[]): i64 {
+// Only a tighter operator belongs to the right operand. Consume equal
+// priorities in the loop so a long chain stays left-associative.
+function parseBit(ir: i64[], mem: u8[], outer: i64): i64 {
     let t = parseShift(ir, mem);
     while (true) {
         const op = peekK(ir);
-        if (op != TK_AMP() && op != TK_PIPE() && op != TK_CARET()) { break; }
+        let level = 0;
+        if (op == TK_PIPE()) { level = 1; }
+        else if (op == TK_CARET()) { level = 2; }
+        else if (op == TK_AMP()) { level = 3; }
+        if (level <= outer) { break; }
         const ln = peekLine(ir);
         adv(ir);
         const split = ir[ST_IR_CNT()];
-        const rt = parseShift(ir, mem);
+        const rt = parseBit(ir, mem, level);
         t = integerResult(ir, t, rt, split, ln);
         if (op == TK_AMP()) { emitIR(ir, OP_AND(), 0, 0); }
         else if (op == TK_PIPE()) { emitIR(ir, OP_OR(), 0, 0); }
@@ -5392,28 +5401,34 @@ function stringOpError(ir: i64[], mem: u8[], pos: i64) {
     println("  help: use '==' or '!=' to compare strings");
 }
 
-function parseCmp(ir: i64[], mem: u8[]): i64 {
-    let t = parseBit(ir, mem);
+function parseCmp(ir: i64[], mem: u8[], orderedOnly: bool): i64 {
+    let t = parseBit(ir, mem, 0);
     while (true) {
         const op = peekK(ir);
-        if (op != TK_EQ() && op != TK_NEQ() && op != TK_LT() && op != TK_LE() && op != TK_GT() && op != TK_GE()) { break; }
+        const equality = op == TK_EQ() || op == TK_NEQ();
+        if (equality) {
+            if (orderedOnly) { break; }
+        } else if (op != TK_LT() && op != TK_LE() && op != TK_GT() && op != TK_GE()) { break; }
         const pos = peekPos(ir);
         adv(ir);
         const unit = t >= TY_STRUCT_BASE() && isEnum(ir, t);
         if (unit) {
-            if (valueSize(ir, t) != 8 || (op != TK_EQ() && op != TK_NEQ())) { compilerLimit(ir, "payload enum comparison"); }
+            if (valueSize(ir, t) != 8 || !equality) { compilerLimit(ir, "payload enum comparison"); }
             emitIR(ir, OP_MEM_READ(), 8, 0);
         }
         const split = ir[ST_IR_CNT()];
-        const rt = parseBit(ir, mem);
+        // Equality binds less tightly than <, <=, > and >= on either side.
+        let rt = TY_VOID();
+        if (equality) { rt = parseCmp(ir, mem, true); }
+        else { rt = parseBit(ir, mem, 0); }
         if (unit) {
             if (t != rt) { reportErr(ir, "E0401", "enum type mismatch", "compare variants of one enum", peekLine(ir)); }
             emitIR(ir, OP_MEM_READ(), 8, 0);
         }
         let unsigned = 0;
         if (t == TY_U64() || rt == TY_U64()) { unsigned = 1; }
-        if (op != TK_EQ() && op != TK_NEQ() && stringOperand(t, rt)) { stringOpError(ir, mem, pos); }
-        if (t == TY_STR() && rt == TY_STR() && (op == TK_EQ() || op == TK_NEQ())) {
+        if (!equality && stringOperand(t, rt)) { stringOpError(ir, mem, pos); }
+        if (t == TY_STR() && rt == TY_STR() && equality) {
             let neg: i64 = 0;
             if (op == TK_NEQ()) { neg = 1; }
             emitIR(ir, OP_STR_EQ(), neg, 0);
@@ -5439,7 +5454,7 @@ function parseCmp(ir: i64[], mem: u8[]): i64 {
 
 function parseAnd(ir: i64[], mem: u8[]): i64 {
     let operand = ir[ST_TOK_POS()];
-    let t = parseCmp(ir, mem);
+    let t = parseCmp(ir, mem, false);
     if (peekK(ir) != TK_AND()) { return t; }
     const guards = LBL_BASE(ir);
     const saved = ir[guards];
@@ -5451,7 +5466,7 @@ function parseAnd(ir: i64[], mem: u8[]): i64 {
         const lFalse = newLabel(ir);
         const lEnd = newLabel(ir);
         emitIR(ir, OP_JZ(), lFalse, 0);
-        const right = parseCmp(ir, mem);
+        const right = parseCmp(ir, mem, false);
         if (stringOperand(t, right)) { stringOpError(ir, mem, pos); }
         emitIR(ir, OP_JZ(), lFalse, 0);
         emitIR(ir, OP_PUSH_INT(), 1, 0);
@@ -5465,10 +5480,10 @@ function parseAnd(ir: i64[], mem: u8[]): i64 {
     return t;
 }
 
-function parseExpr(ir: i64[], mem: u8[]): i64 {
+function parseCoalesce(ir: i64[], mem: u8[]): i64 {
     let operand = ir[ST_TOK_POS()];
     let t = parseAnd(ir, mem);
-    if (peekK(ir) != TK_OR() && peekK(ir) != TK_QQ() && peekK(ir) != TK_PIPELINE()) { return t; }
+    if (peekK(ir) != TK_OR() && peekK(ir) != TK_QQ()) { return t; }
     const guards = LBL_BASE(ir);
     const saved = ir[guards];
     while (peekK(ir) == TK_OR()) {
@@ -5495,7 +5510,7 @@ function parseExpr(ir: i64[], mem: u8[]): i64 {
         t = TY_BOOL();
     }
     ir[guards] = saved;
-    while (peekK(ir) == TK_QQ()) {
+    if (peekK(ir) == TK_QQ()) {
         adv(ir);
         const tmp = allocSlots(ir, 1);
         const lNull = newLabel(ir);
@@ -5513,10 +5528,16 @@ function parseExpr(ir: i64[], mem: u8[]): i64 {
         }
         emitIR(ir, OP_JMP(), lDone, 0);
         emitIR(ir, OP_LABEL(), lNull, 0);
-        const rt = scalarExpr(ir, mem, t);
+        // Keep an unparenthesized pipeline outside the short-circuit branch.
+        const rt = adaptScalar(ir, t, parseCoalesce(ir, mem));
         emitIR(ir, OP_LABEL(), lDone, 0);
         if (t == TY_VOID() || (t == TY_OPT_STR() && rt == TY_STR())) { t = rt; }
     }
+    return t;
+}
+
+function parseExpr(ir: i64[], mem: u8[]): i64 {
+    let t = parseCoalesce(ir, mem);
     while (peekK(ir) == TK_PIPELINE() && ir[genericState(ir) + 10] == 0 && ir[ST_ERR_CNT()] == 0) {
         adv(ir);
         if (peekK(ir) == TK_LPAREN() && lambdaAhead(ir)) {
