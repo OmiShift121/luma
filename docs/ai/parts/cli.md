@@ -257,4 +257,16 @@ literal-first bounds such as `65 <= c && 90 >= c`. The optimization requires
 two integer literals and the same local `i64` on both sides of `&&`.
 Calls and other expressions keep their short-circuit behavior.
 
-The full Windows x64 compiler reads Unicode command lines and converts UTF-8 paths when opening imports and writing executables. Generated Windows x64 programs use UTF-8 paths in `fs`, `os.cwd` and `os.chdir`. Environment lookups and process creation still use ANSI APIs. The full macOS compiler runs as x86_64 and needs Rosetta on Apple Silicon. The self-hosted bootstrap binaries accept `--release`, `--single-core` and `--no-overflow-checks` for compatibility and ignore them. Use the full compiler to measure optimizer behavior.
+The full Windows x64 compiler reads Unicode command lines and converts UTF-8 paths when opening imports and writing executables. Generated Windows x64 programs use UTF-8 paths in `fs`, `os.cwd` and `os.chdir`. Environment lookups and process creation still use ANSI APIs. The full macOS compiler runs as x86_64 and needs Rosetta on Apple Silicon.
+## Self-hosted compiler
+
+Run `make bootstrap BOOTSTRAP_SEED=/path/to/luma` on Linux x86-64 to
+start with an existing compiler. Later runs of `make bootstrap` use the
+verified `build/luma-selfhost`. Use `make selfhost-parity` to check
+program output, diagnostics, runtime errors and libraries. See the
+[bootstrap guide](../../../compiler_selfhost/) for coverage by host.
+
+The self-hosted x86-64 and ARM64 backends enable optimizations with
+`--release`. They accept `--single-core` and `--no-overflow-checks`
+for compatibility. Integer overflow checks stay enabled on Linux.
+Use explicit wrapping operations such as `+%` when wraparound is intended.

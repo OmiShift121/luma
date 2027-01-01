@@ -27,7 +27,7 @@ def legacy_source(src, dest):
     shutil.copytree(src, dest)
     config = dest / "host_target.lm"
     # The legacy compiler passes at most six words. Use the fixed-arena
-    # driver for stage 1 since the tiered path passes up to nine words.
+    # driver for the bridge since the tiered path passes up to nine words.
     host = config.read_text()
     helpers, marker, _ = host.partition("function hostLoadTier(")
     if not marker or "export function hostDefaultTarget(" not in helpers:
@@ -64,17 +64,31 @@ import { runDriverWithArenas } from "./entry/driver.lm";
     text, calls = re.subn(r"codegen(?:X32|MBR)\(ir, mem\);", "os.exit(1);", text)
     if not marker or calls != 2 or "codegenX64, codegenX32, codegenMBR" not in text:
         raise SystemExit("Unrecognized x86 backend layout for 0.10.12")
-    x86.write_text(body)
-    # Only the disposable seed omits the two optional optimizations
-    # for strided floating-point reductions and vector reservation.
-    arrays = x86.with_name("opt_arrays.lm")
-    body, marker, _ = arrays.read_text().partition("function dotStride(")
-    if not marker:
-        raise SystemExit("Unrecognized array optimizer layout for 0.10.12")
-    arrays.write_text(body + """
-export function stridedDot(ir: i64[], mem: u8[], p: i64, end: i64): bool { return false; }
-export function initialCapacity(ir: i64[], p: i64, end: i64): i64 { return 0; }
-""")
+    # The release inliner produces OP_IDX_CONST, which only directIndex
+    # can lower. Skip that producer together with its consumer.
+    x86.write_text(body.replace("inlineConstants(ir);", ""))
+    # Skip optional instruction patterns in the bridge. The ordinary lowering
+    # still checks every arithmetic operation and array access. Keep the
+    # signatures from the sources so changes to the calling convention
+    # apply to the seed as well.
+    for filename, first in (("opt_arrays.lm", "fixedIndex"), ("opt.lm", "repeatedStep")):
+        path = x86.with_name(filename)
+        body, marker, rest = path.read_text().partition(f"export function {first}(")
+        if not marker:
+            raise SystemExit(f"Unrecognized optimizer layout in {filename}")
+        patterns = marker + rest
+        for match in re.finditer(r"^export function (\w+)\([^\n]+?\)(: (?:bool|i64))? \{", patterns, re.M):
+            name, result = match.groups()
+            if name == "localImmediate":
+                body += match.group() + patterns[match.end():].split("\n}", 1)[0] + "\n}\n"
+            elif result:
+                fallback = "false" if result == ": bool" else "0"
+                body += match.group() + " return " + fallback + "; }\n"
+            elif name == "markPositiveLoop":
+                body += match.group() + "}\n"
+            else:
+                raise SystemExit(f"Unknown seed optimization {name}")
+        path.write_text(body)
     # The first seed can also use ordinary string allocation in loops.
     x86.with_name("text_scope.lm").write_text("""
 export function reusableText(ir: i64[], p: i64, end: i64): bool { return false; }
@@ -86,7 +100,7 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
         raise SystemExit("Unrecognized binary format layout for 0.10.12")
     formats.write_text(elf.replace("function emitELF64(", "export function emitBinaryFormat("))
     # The compiler sources use none of these extensions. Keep their
-    # entry points so an accidental use fails explicitly in stage 1.
+    # entry points so an accidental use fails explicitly in the bridge.
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
     for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
@@ -143,7 +157,11 @@ def bootstrap(seed, output, host):
             print(f"{stage} built in {(time.perf_counter() - start) * 1000:.1f} ms", flush=True)
             return binary
 
-        one = build(seed, "stage1", first, [])
+        # The compact 0.10.12 bridge has fewer optimizations. Use it to
+        # compile the full stage 1, then require the usual fixed point.
+        if first != src:
+            seed = build(seed, "bridge", first, [])
+        one = build(seed, "stage1", src, [])
         two = build(one, "stage2", src, runner)
         three = build(two, "stage3", src, runner)
         if two.read_bytes() != three.read_bytes():

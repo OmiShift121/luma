@@ -2,7 +2,7 @@
 import {
     OP_JMP, OP_LABEL, OP_JZ, OP_STORE, OP_LOAD, OP_PUSH_INT, OP_PUSH_STR,
     OP_ADD, OP_SHR, OP_NEG, OP_NOT, OP_EQ, OP_GE, OP_CAST, OP_STR_LEN, OP_TEXT,
-    ST_CODE_LEN, PAT_BSS, emit8, emit32, addPatch
+    ST_NEED_EXTRA, LINK_TEXT_SLABS, ST_CODE_LEN, PAT_BSS, emit8, emit16, emit32, addPatch
 } from "../../common/defs.lm";
 
 // Recognize a bottom-tested loop with a straight-line body, step and
@@ -78,6 +78,28 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0xB5);
     emit32(ir, mem, -(slots + 2) * 8);                     // lea rsi,[rbp+mark]
     if (rewind) {
+        if ((ir[ST_NEED_EXTRA()] & LINK_TEXT_SLABS()) != 0) {
+            // Unmap slabs newer than the mark in reverse order, keeping
+            // the first slab if the arena was initially empty. Mark the
+            // previous slab full so the rewind below clears all used bytes.
+            emit32(ir, mem, 0x08428B48);                   // again: mov rax,[rdx+8]
+            emit32(ir, mem, 0x08463B48);                   // cmp rax,[rsi+8]
+            emit16(ir, mem, 0x2D74);                       // je done
+            emit32(ir, mem, 0x107A8B48);                   // mov rdi,[rdx+16]
+            emit32(ir, mem, 0x10EF8348);                   // sub rdi,16
+            emit16(ir, mem, 0x8B48); emit8(ir, mem, 15);   // mov rcx,[rdi]
+            emit16(ir, mem, 0x8548); emit8(ir, mem, 0xC9); // test rcx,rcx
+            emit16(ir, mem, 0x1D74);                       // je done
+            emit32(ir, mem, 0x076F0FF3);                   // movdqu xmm0,[rdi]
+            emit32(ir, mem, 0x427F0FF3); emit8(ir, mem, 8); // movdqu [rdx+8],xmm0
+            emit16(ir, mem, 0x8948); emit8(ir, mem, 10);   // mov [rdx],rcx
+            emit8(ir, mem, 0x56);                          // push rsi
+            emit16(ir, mem, 0x2948); emit8(ir, mem, 0xF8); // sub rax,rdi
+            emit16(ir, mem, 0x8948); emit8(ir, mem, 0xC6); // mov rsi,rax
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 11);     // munmap
+            emit16(ir, mem, 0x050F); emit8(ir, mem, 0x5E); // syscall, pop rsi
+            emit16(ir, mem, 0xC9EB);                       // jmp again
+        }
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x0A); // mov rcx,[rdx]
         emit32(ir, mem, 0x08428B48);                       // mov rax,[rdx+8]
         emit32(ir, mem, 0x08463B48);                       // cmp rax,[rsi+8]

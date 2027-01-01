@@ -17,6 +17,58 @@ def section(path, first, last):
     return text[start:text.index(last + ":", start)]
 
 
+def helper_calls(body, *targets):
+    call = ".byte 0xE8; .long 0"
+    if body.count(call) != len(targets):
+        raise ValueError(f"Unexpected helper calls in {body.splitlines()[0]}")
+    for target in targets:
+        body = body.replace(call, f"call {target}", 1)
+    return body
+
+
+def linux_files(fs):
+    # readFile always allocates the returned string in the program's
+    # arena. The full compiler's optional scratch vector isn't passed.
+    shared = fs[fs.index(".macro X64_LINUX_WRITE_FILE"):fs.index("X64_FS_HELPERS .Lmac, 1")]
+    start = shared.index(".macro X64_FILE_BUFFER")
+    end = shared.index(".endm", start)
+    shared = shared[:start] + """.macro X64_FILE_BUFFER after_alloc, after_grow
+    lea rdi, [r13 + 1]
+    call rbp
+    mov r14, rax
+""" + shared[end:]
+    parts = [(OUTPUT.parent / "files_linux.s").read_text(), shared]
+    for name, calls in (("fs_path", ()), ("fs_stat", ()), ("os_misc", ("[rbp]",)),
+                        ("fs_ld", ("[rbp]", "[rbp+24]"))):
+        body = section("modules/rt_fs_os.inc", f".Llin_{name}_start", f".Llin_{name}_end")
+        parts.append(helper_calls(body, *calls))
+    return "\n".join(parts)
+
+
+def linux_exec():
+    body = section("modules/rt_fs_os.inc", ".Llin_os_exec_start", ".Llin_os_exec_end")
+    body = helper_calls(body, ".Lappend", ".Lrt_sb_to_str_start", ".Lfree", ".Lfree")
+    # argc and argv occupy the first two BSS words. envp follows the
+    # terminating NULL in argv on the original Linux process stack.
+    start = body.index(".Lloe_bss:")
+    end = body.index("    mov eax, 59", start)
+    body = body[:start] + """    mov rax, [rbp+32]
+    mov rcx, [rax]
+    mov rdx, [rax+8]
+    lea rdx, [rdx+rcx*8+8]
+""" + body[end:]
+    for label, helper in ((".Lloe_rd:", ".LreadOutput"), (".Lloe_wait:", ".LwaitOutput")):
+        syscall = body.index("    syscall", body.index(label))
+        body = body[:syscall] + f"    call {helper}" + body[syscall + len("    syscall"):]
+    status = "    test r15, r15"
+    if body.count(status) != 1:
+        raise ValueError("Unexpected execOutput status check")
+    body = body.replace(status, "    or r15, [rbp+16]")
+    copy = section("modules/rt_str_collections.inc", ".Lrt_sb_to_str_start", ".Lrt_sb_to_str_end")
+    return "\n".join([(OUTPUT.parent / "exec_linux.s").read_text(), body,
+                      helper_calls(copy, "[rbp+24]")])
+
+
 def main():
     math = section("modules/rt_sync_math.inc", ".Lrt_math_op_start", ".Lrt_math_op_end")
     printer = section("modules/rt_core_uefi_win.inc", ".Lrt_print_f64_start", ".Lrt_print_f64_end")
@@ -162,6 +214,8 @@ split_copy:
     mov rax, -1
 1:  ret
 """
+    chunks["FilesLinux"] = linux_files(fs)
+    chunks["ExecLinux"] = linux_exec()
     chunks["Simd"] = (SOURCE / "simd_str_blob.s").read_text()
     for name in ("Json", "Regex"):
         chunks[name] = (SOURCE / (name.lower() + "_blob.s")).read_text()

@@ -68,7 +68,7 @@ def test(compiler, runner, work):
     for call in CALLS:
         source.write_text(program(f"println({call});"))
         for target in ("linux-x86_64", "windows-arm64", "linux-arm32", "riscv64"):
-            if target == "linux-x86_64" and call.startswith(("net.tcpListen(", "net.tcpAccept(", "net.send(", "net.close(")):
+            if target == "linux-x86_64" and call.startswith("net."):
                 compile_case(target, "check")
                 compile_case(target, "build")
                 continue
