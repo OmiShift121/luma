@@ -1,0 +1,21 @@
+// Run with no arguments to touch only the ends of the large vector.
+// Pass one argument to write every byte of that vector before reuse.
+import * as os from "os";
+
+function scratch(n: i64, fill: bool): i64 {
+    let buf = Vec<u8>.zeroed(n);
+    assert(buf[0] == 0 && buf[262156] == 0 && buf[n - 1] == 0);
+    if (fill) {
+        for (const i of 0..n) { buf[i] = 91; }
+    }
+    buf[0] = 1;
+    buf[262156] = 91;
+    buf[n - 1] = 91;
+    return (buf[0] as i64) + (buf[n - 1] as i64);
+}
+
+function main() {
+    let total = scratch(3145727, os.argc() > 1);
+    for (const i of 0..120) { total += scratch(262157, false); }
+    println(total);
+}

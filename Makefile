@@ -266,6 +266,10 @@ all:
 
 else
 
+# GNU as emits a copy of every .equ from defs.inc in each translation
+# unit. Retain function and data symbols, omit duplicate local constants.
+ASFLAGS += --strip-local-absolute
+
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
@@ -273,11 +277,11 @@ $(TARGET): $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 	@printf "Built %s (%s bytes, luma %s)\n" "$@" "$$(stat -c%s $@)" "$(LUMA_VERSION)"
 
-$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
+$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s Makefile
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc Makefile
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 

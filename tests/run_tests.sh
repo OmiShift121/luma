@@ -348,6 +348,12 @@ if command -v qemu-x86_64 >/dev/null 2>&1; then
     fi
 fi
 
+if python3 -B "$ROOT/tests/cli/optimizer_tables.py" "$LUMA"; then
+    ok "Operator precedence across optimizer table sizes"
+else
+    fail "Operator precedence or optimizer table sizing"
+fi
+
 if python3 -B "$ROOT/tests/cli/checked_loops.py" "$LUMA"; then
     ok "Constant remainders, checked overflow and vector reuse"
 else

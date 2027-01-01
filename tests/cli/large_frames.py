@@ -63,6 +63,20 @@ def check(compiler):
             if result != b"4116\n":
                 raise AssertionError(result)
 
+        # Depth 257 must not wrap onto the register reserved for depth 1.
+        source.write_text(
+            "function nested(): i64 {\n    let score = 0;\n"
+            + "".join(f"for (const i{i} of {i}..{i+1}) {{\n" for i in range(257))
+            + "score += i0 + i256;\n" + "}\n" * 257
+            + "return score;\n}\nfunction main() { println(nested()); }\n"
+        )
+        for flags in ([], ["--release"]):
+            subprocess.run([compiler, "build", "--target", "x86_64", "--single-core", *flags,
+                            source, "-o", root / "app"], check=True, stdout=subprocess.DEVNULL)
+            result = subprocess.check_output([root / "app"], timeout=10)
+            if result != b"256\n":
+                raise AssertionError(result)
+
 
 if __name__ == "__main__":
     check(sys.argv[1])

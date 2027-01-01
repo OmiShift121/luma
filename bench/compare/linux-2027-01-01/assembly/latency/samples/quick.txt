@@ -1,0 +1,30 @@
+Measuring compile time and binary size
+Compiler size: 1083728 bytes
+Average compile time (fib.lm -> native ELF64): ~617 microseconds (~0.62 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 1083728 bytes
+Average compile time (fib.lm -> native ELF64): ~678 microseconds (~0.68 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 1083728 bytes
+Average compile time (fib.lm -> native ELF64): ~656 microseconds (~0.66 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 1083728 bytes
+Average compile time (fib.lm -> native ELF64): ~619 microseconds (~0.62 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)
+Measuring compile time and binary size
+Compiler size: 1083728 bytes
+Average compile time (fib.lm -> native ELF64): ~610 microseconds (~0.61 ms)
+Output ELF64 size (hello.lm): 403 bytes
+Output ELF64 size (fib.lm):   2916 bytes
+Output MBR size (mbr_boot):   512 bytes (exact 1 sector)

@@ -1,0 +1,18 @@
+function twice(x: i64): i64 { return x * 2; }
+
+function main() {
+    // Equal precedence groups from the left.
+    println(80 - 20 - 3 * 2);
+    println(96 / 8 / 2 % 5);
+    println(64 >> 2 << 2);
+    println(5 +| 7 *% 3 -% 4 *| 2);
+    println(9 -| 2 * 2 +% 2);
+    println(true || false && false);
+    println(5 != 1 + 2 && 3 <= 4);
+
+    // The pipe and coalescing operators bind below binary expressions.
+    const absent: i64? = null;
+    println(absent ?? 2 + 3 * 4 |> twice);
+    const a0_Z: i64[2] = [1, 2];
+    println(`v=${~a0_Z[0] + 2}`);
+}

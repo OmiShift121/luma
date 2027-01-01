@@ -4,6 +4,10 @@ cg_ensure_bufs:
     jne 1f
     mov rdi, (16384 * 4) * 4 + (65536 * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
     call sys_mmap_anon
+    test rax, rax
+    jns 9f
+    jmp fatal_arena_oom
+9:
     mov qword ptr [rip + cg_brk_offs], rax
     add rax, 16384 * 4
     mov qword ptr [rip + cg_brk_depths], rax

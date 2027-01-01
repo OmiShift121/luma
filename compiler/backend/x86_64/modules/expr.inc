@@ -245,11 +245,11 @@ cg_emit_expr:
     # Match variable IDs, since sibling counters can share a register.
     # Check address-taking after the full function has been visited.
     mov edx, dword ptr [r12 + NODE_OFF_SYM]
-    lea rcx, [rip + cg_str_range]
+    mov rcx, qword ptr [rip + cg_str_range]
     mov eax, dword ptr [rcx + rdi * 4]
     dec eax
     cmp eax, edx; jne .Lce_str_cached
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rdi], 0; jne .Lce_str_cached
     cmp byte ptr [rcx + rdx], 0; jne .Lce_str_cached
     cmp qword ptr [rip + cg_guard], 0; jne .Lce_str_cached
@@ -265,7 +265,7 @@ cg_emit_expr:
     # every declaration. Compute it lazily, preserving the trap arguments.
     cmp r14d, 4; jl .Lce_str_general
     cmp r15d, 4; jl .Lce_str_general
-    lea rcx, [rip + cg_local_len]
+    mov rcx, qword ptr [rip + cg_local_len]
     mov r13d, dword ptr [rcx + rdx * 4]
     test r13d, r13d; jns .Lce_str_general
     lea rcx, [rip + .Lreg_hi]
@@ -352,7 +352,7 @@ cg_emit_expr:
     # Non-escaping toLower/toUpper stores its exact first-NUL length in vec.len ([rbp+off+8]).
     mov eax, dword ptr [r12 + NODE_OFF_SYM]
     cmp eax, CG_MAX_VARS; jae 1f
-    lea rcx, [rip + cg_case_buf]
+    mov rcx, qword ptr [rip + cg_case_buf]
     mov edx, dword ptr [rcx + rax * 4]
     test edx, edx; jns 1f
     push rdx

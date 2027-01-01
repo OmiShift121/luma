@@ -45,3 +45,28 @@ Use only verified compute rows. Inspect errors and missing fields before
 comparing other metrics. Save machine details and tool versions with the
 report and follow the [comparison rules](../compare/README.md#rules-for-fair-comparisons)
 before claiming a repeatable lead.
+
+## Compare assembly compiler revisions
+
+On pull requests into `main`, Linux CI builds the first parent of the
+test merge and runs [compare_main.py](compare_main.py) on one logical CPU.
+Both compilers see the same source, including the HTTP example and its
+imports. To repeat the check, build the candidate here and pass a separately
+built baseline. Choose a new output file.
+
+```sh
+make
+python3 -B bench/bench20/compare_main.py --ci \
+    --baseline ../luma-base/build/luma --output build/assembly.json
+```
+
+CI shuffles the compiler order over 60 pairs per command after three
+warmups. It verifies stable binaries for each compiler, then alternates
+launch order over 12 pairs and checks all 154 answers on every launch.
+Each kernel contributes one median per launch. The summary totals those
+medians within each launch so that all paired changes compare like runs.
+
+A warning means the median paired increase exceeded 10% in both halves
+of the run and at least 75% of pairs slowed down. Check `assembly.json`
+in the `linux-comparisons` artifact and repeat on a quiet machine. Timing
+warnings are advisory. Incorrect results and unstable binaries fail CI.
