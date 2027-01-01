@@ -51,11 +51,15 @@ sema_run:
     cmp eax, NODE_FN
     jne .Ls1_next
 
+    # All specializations refer back to the same source declaration.
+    mov r14d, dword ptr [r13 + NODE_OFF_TOK]
+    SEM_LSP_DECLARE r14d
+    mov edi, r14d
+    call mod_of_tok
+
     # Generic function template: store in s_gfns (monomorphized on demand in Pass 2)
     test dword ptr [r13 + NODE_OFF_FLAGS], FLAG_GENERIC
     jz .Ls1_non_generic
-    mov edi, dword ptr [r13 + NODE_OFF_TOK]
-    call mod_of_tok
     mov rdx, rax
     mov rbx, qword ptr [rip + s_gfn_count]
     cmp rbx, 1024
@@ -64,7 +68,7 @@ sema_run:
     shl rbx, 5                              # 32B per GFn entry
     lea rcx, [rip + s_gfns]
     add rcx, rbx
-    mov eax, dword ptr [r13 + NODE_OFF_TOK]
+    mov eax, r14d
     mov dword ptr [rcx + 20], eax           # def_tok
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -78,12 +82,8 @@ sema_run:
     mov dword ptr [rcx + 24], edx           # mod
     jmp .Ls1_next
 .Ls1_non_generic:
-
-    mov edi, dword ptr [r13 + NODE_OFF_TOK]
-    call mod_of_tok
     mov qword ptr [rip + g_cur_mod], rax
-    mov eax, dword ptr [r13 + NODE_OFF_TOK]
-    mov r14, rax                            # def_tok
+    mov eax, r14d
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
@@ -125,7 +125,6 @@ sema_run:
     mov qword ptr [r15 + FN_OFF_NAME_PTR], rdi
     mov dword ptr [r15 + FN_OFF_NAME_LEN], esi
     mov dword ptr [r15 + FN_OFF_DEF_TOK], r14d
-    SEM_LSP_DECLARE r14d
     mov dword ptr [r15 + FN_OFF_NODE], r12d
     mov word ptr [r15 + FN_OFF_NVARS], 0   # externs skip body analysis
     mov eax, dword ptr [r13 + NODE_OFF_C]

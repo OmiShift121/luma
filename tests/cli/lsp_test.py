@@ -150,11 +150,33 @@ function main() { const x = 3; const box = Box { x: x }; println(box.x + x); }
     assert not update("didChange", a, field)
     assert request("references", a, 69, line=1) is None
     assert request("references", a, 24, line=1) == [location(a, 1, col, 1) for col in (24, 52, 73)]
+    # Indexed reads, writes and len() resolve their receiver directly.
+    indexed = """function adjust(xs: i64[]) {
+    xs[0] = xs[1] + xs.len();
+}
+"""
+    assert not update("didChange", a, indexed)
+    uses = [location(a, 1, col, 2) for col in (4, 12, 20)]
+    param = location(a, 0, 16, 2)
+    assert request("references", a, 16) == [param, *uses]
+    assert request("references", a, 4, line=1, include=False) == uses
+    assert request("definition", a, 20, line=1) == param
     closure = "function add(n: i64): (i64) => i64 { return (x) => x + n; }"
     assert not update("didChange", a, closure)
     assert request("references", a, closure.index("n:")) == [
         location(a, 0, closure.index("n:"), 1), location(a, 0, closure.index("n;"), 1)
     ]
+    # Specializations retain the source declaration and its parameter tokens.
+    generic = """function identity<T>(v: T): T { return v; }
+println(identity(1));
+println(identity(true));
+"""
+    assert not update("didChange", a, generic)
+    identity = [location(a, line, col, 8) for line, col in [(0, 9), (1, 8), (2, 8)]]
+    assert request("references", a, 9) == identity
+    assert request("references", a, 8, line=2, include=False) == identity[1:]
+    assert request("definition", a, 8, line=1) == identity[0]
+    assert request("references", a, 21) == [location(a, 0, col, 1) for col in (21, 39)]
     assert update("didChange", a, "println(missing);")
     assert request("references", a, 9) is None
     assert not update("didClose", a)

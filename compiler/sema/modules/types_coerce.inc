@@ -509,6 +509,7 @@ sema_var_ref:
     mov rbx, rax
     shl rbx, VAR_SHIFT
     add rbx, qword ptr [rip + g_vars]
+    SEM_LSP_USE r12, rbx, VAR_OFF_DEF_TOK
     test dword ptr [rbx + VAR_OFF_FLAGS], FLAG_UNSAFE
     jz .Lsvr_ok
     cmp qword ptr [rip + s_in_unsafe], 0
