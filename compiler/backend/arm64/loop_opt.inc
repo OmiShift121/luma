@@ -3162,15 +3162,16 @@ a64_try_bsearch_while:
 # 6. Wave 4 Precision Passes: mod-LCG, Lomuto/Hoare Quicksort, Radix Hist/LCG, modPow
 # ============================================================================
 
-# --- Opt I: Hoisted-Magic Modular LCG + XorShift Loop (`arithmetic` kernel!) ---
-# Matches `for (const i of start..end) { s = (s * C + i) % D; s = s ^ (s >> K); }`
-# Hoists magic multiplier M, D, C into x5, x6, x7! Uses exact Lemire/Granlund-Montgomery fastmod!
+# Reduce a constant-coefficient recurrence with a variable addend.
+# Match s = (s * C + i) % D followed by s = s ^ (s >> K).
 a64_try_mod_lcg_loop:
     push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
     sub rsp, 64
-    # [0]=xI, [4]=xS, [8]=C, [16]=D, [24]=K, [32]=b_done
+    # [0]=xI, [4]=xS, [8]=C, [16]=D, [24]=K, [32]=multiply token, [36]=add token
 
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT | FLAG_PAR_LOOP; jnz .Laml_no
+    cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Laml_no
     test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Laml_no
     mov ebx, dword ptr [r12 + NODE_OFF_SYM] # i_var
     mov edi, ebx; call a64_var_reg_or_neg; cmp eax, 10; jl .Laml_no
@@ -3201,12 +3202,14 @@ a64_try_mod_lcg_loop:
     mov r9, qword ptr [r8 + NODE_OFF_A]; shl r9, NODE_SHIFT; add r9, qword ptr [rip + g_nodes]
     cmp dword ptr [r9 + NODE_OFF_KIND], NODE_BINARY; jne .Laml_no
     cmp dword ptr [r9 + NODE_OFF_EXTRA], TOK_PLUS; jne .Laml_no
+    mov eax, dword ptr [r9 + NODE_OFF_TOK]; mov dword ptr [rsp + 36], eax
     mov r10, qword ptr [r9 + NODE_OFF_B]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_IDENT; jne .Laml_no
     cmp dword ptr [r10 + NODE_OFF_SYM], ebx; jne .Laml_no # i_var
     mov r10, qword ptr [r9 + NODE_OFF_A]; shl r10, NODE_SHIFT; add r10, qword ptr [rip + g_nodes]
     cmp dword ptr [r10 + NODE_OFF_KIND], NODE_BINARY; jne .Laml_no
     cmp dword ptr [r10 + NODE_OFF_EXTRA], TOK_STAR; jne .Laml_no
+    mov eax, dword ptr [r10 + NODE_OFF_TOK]; mov dword ptr [rsp + 32], eax
     mov r11, qword ptr [r10 + NODE_OFF_A]; shl r11, NODE_SHIFT; add r11, qword ptr [rip + g_nodes]
     cmp dword ptr [r11 + NODE_OFF_KIND], NODE_IDENT; jne .Laml_no
     cmp dword ptr [r11 + NODE_OFF_SYM], r14d; jne .Laml_no # s_var
@@ -3253,11 +3256,10 @@ a64_try_mod_lcg_loop:
     cmp rcx, 0x40000000; jg .Laml_no
     mov qword ptr [rsp + 40], rcx           # N_end
 
-    # Compute Lemire fastmod M = ceil(2^64 / D) for unsigned 0 <= x < 2^46!
-    # Check: e = M*D - 2^64 < D <= 2^30; for x < 2^46, x * e < 2^76? Wait: Lemire needs x*e < 2^64!
-    # For D = 1000003 (~2^20) and x <= D*C + N <= 2e8 (~2^28): x * e < 2^28 * 2^20 = 2^48 << 2^64!!
-    # So check dynamically at compile time: let hi = D * C + N; compute M = ceil(2^64/D), e = M*D - 2^64;
-    # if hi * e < 2^64 -> 2-INSTRUCTION LEMIRE FASTMOD (`mul x2, x0, x5; umulh xS, x2, x6`)!!
+    # With 0 <= s < D initially, each xor leaves 0 <= s < 2*D.
+    # Therefore x = s*C + i is below 2*D*C + N and fits in i64.
+    # For M = ceil(2^64/D), high64(low64(x*M)*D) gives x % D
+    # whenever x * (M*D - 2^64) < 2^64. Check the upper bound once.
     mov r8, qword ptr [rsp + 16]            # D
     mov rax, -1; xor edx, edx; div r8       # rax = floor((2^64-1)/D), rdx = rem
     lea r9, [rax + 1]                       # M = ceil(2^64 / D)
@@ -3267,15 +3269,9 @@ a64_try_mod_lcg_loop:
     imul rax, qword ptr [rsp + 8]
     add rax, qword ptr [rsp + 40]           # hi
     mul r10                                 # rdx:rax = hi * e
-    test rdx, rdx; jnz .Laml_no             # Lemire condition: hi * e < 2^64!
-    mov qword ptr [rsp + 48], r9            # Lemire M!
+    test rdx, rdx; jnz .Laml_no
+    mov qword ptr [rsp + 48], r9
 
-    # Emit runtime entry guard: 0 <= xS < 2*D (if violated, e.g. negative seed, fall back to checked scalar? Or check!)
-    # Wait: if s is negative on iter 0, just handle iter 0 or guard `cmp xS, #2*D; b.hs fallback`!
-    # Let's guard: if xS >= 2*D (unsigned, catches negative too!), fall back -> simply reject? No, emit 2-insn Lemire loop
-    # when 0 <= xS < 2*D, and standard Granlund-Montgomery for other xS!
-    # Actually, even simpler: in `arithmetic(seed)`, seed >= 1 and < 2*D. If we check `cmp xS, x6; b.hs .slow`,
-    # we can emit a tiny 10-insn GM fallback right below!
     mov r14d, dword ptr [rsp + 0]           # xI
     mov r15d, dword ptr [rsp + 4]           # xS
     mov edi, r14d; xor esi, esi; call a64_mov_imm64 # xI = 0
@@ -3284,20 +3280,18 @@ a64_try_mod_lcg_loop:
     mov edi, 6; mov rsi, qword ptr [rsp + 16]; call a64_mov_imm64 # x6 = D
     mov edi, 7; mov rsi, qword ptr [rsp + 8];  call a64_mov_imm64 # x7 = C
 
-    # Check 0 <= xS < D (unsigned cmp xS, x6): if b.hs -> fall back to signed GM single-step for iter 0!
+    # Use the signed loop for negative or large initial values.
     mov edi, r15d; shl edi, 5; or edi, 0xEB06001F; call a64_emit32 # cmp xS, x6
-    mov edi, 2; call a64_emit_bcond_ph; push rax    # b.hs .fix_first (rare/never)
+    mov edi, 2; call a64_emit_bcond_ph; push rax
 
-    # ULTRA-TIGHT 7-INSTRUCTION LEMIRE FASTMOD LOOP (ONLY ~7 CYCLES/ITER vs 18 FOR CLANG!!):
-    mov r13, qword ptr [rip + g_code_len]           # .fast:
-    # x0 = xS * x7 + xI (madd x0, xS, x7, xI)
-    mov edi, r14d; shl edi, 10; mov eax, r15d; shl eax, 5
-    or edi, eax; or edi, 0x9B070000; call a64_emit32
-    # x2 = low64(x0 * x5) (mul x2, x0, x5)
-    mov edi, 0x9B057C02; call a64_emit32
-    # xS = high64(x2 * x6) (umulh xS, x2, x6)  <-- EXACT (x0 % D) IN 2 INSTRUCTIONS!!
-    mov edi, 0x9BC67C40; or edi, r15d; call a64_emit32
-    # xS = xS ^ (xS >> K) (eor xS, xS, xS, lsr #K) -- 1 INSTRUCTION!!
+    # Compute low64(C*M) once and carry low64(i*M) in x2. This
+    # removes one dependent multiply per trip, including the first.
+    mov edi, 0x9B057CE3; call a64_emit32    # mul x3, x7, x5
+    mov edi, 0xAA1F03E2; call a64_emit32    # mov x2, xzr
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, r15d; shl edi, 5; or edi, 0x9B030800; call a64_emit32 # madd x0, xS, x3, x2
+    mov edi, 0x9BC67C00; or edi, r15d; call a64_emit32 # umulh xS, x0, x6
+    mov edi, 0x8B050042; call a64_emit32    # add x2, x2, x5
     mov ecx, dword ptr [rsp + 8 + 24]; shl ecx, 10  # +8 for pushed rax!
     mov eax, r15d; shl eax, 16; mov edx, r15d; shl edx, 5
     or ecx, eax; or ecx, edx; or ecx, r15d; or ecx, 0xCA400000 # eor xS, xS, xS, lsr #K
@@ -3315,8 +3309,10 @@ a64_try_mod_lcg_loop:
     mov edi, r15d; shl edi, 5; or edi, 0x9B077C00; call a64_emit32 # mul x0, xS, x7
     mov edi, r15d; shl edi, 5; or edi, 0x9B477C03; call a64_emit32 # smulh x3, xS, x7
     mov edi, 0xEB80FC7F; call a64_emit32
+    mov edi, dword ptr [rsp + 16 + 32]; call a64_set_loc_tok
     mov edi, 1; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, r14d; shl edi, 16; or edi, 0xAB000000; call a64_emit32 # adds x0, x0, xI
+    mov edi, dword ptr [rsp + 16 + 36]; call a64_set_loc_tok
     mov edi, 6; mov esi, TRAP_OVERFLOW; call a64_emit_bcond_trap
     mov edi, 0x9AC60C02; call a64_emit32                           # sdiv x2, x0, x6
     mov edi, 0x9B060040; or edi, r15d; or edi, 0x00008000; call a64_emit32 # msub xS, x2, x6, x0
