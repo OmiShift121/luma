@@ -1,0 +1,7 @@
+// Run the narrow instructions on the device before collecting timings.
+export "C" function add8(a: i8, b: i8): i8 { return a +| b; }
+export "C" function sub8(a: i8, b: i8): i8 { return a -| b; }
+export "C" function mul8(a: i8, b: i8): i8 { return a *| b; }
+export "C" function add16(a: i16, b: i16): i16 { return a +| b; }
+export "C" function sub16(a: i16, b: i16): i16 { return a -| b; }
+export "C" function mul16(a: i16, b: i16): i16 { return a *| b; }
