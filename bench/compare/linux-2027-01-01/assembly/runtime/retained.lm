@@ -1,0 +1,9 @@
+function main() {
+    let values = Vec<str>.new();
+    for (let i: i64 = 0; i < 200000; i = i + 1) {
+        values.push(i.toString());
+    }
+    println(values[0]);
+    println(values[100000]);
+    println(values[199999]);
+}

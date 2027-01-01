@@ -8,6 +8,8 @@ The [0.11.0 release notes](../releases/v0.11.0.md) cover Linux ARM64
 page sizes, compiler bootstrapping and runtime fixes. The
 [January measurements](../../bench/compare/linux-2027-01-01/verified/)
 track rebuild times separately from the performance of generated code.
+The [assembly compiler follow-up](../../bench/compare/linux-2027-01-01/assembly/runtime/)
+measures operator parsing, string allocation and networking on Linux x86-64.
 
 ### Self-hosted development
 
