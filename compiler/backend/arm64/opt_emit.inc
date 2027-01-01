@@ -12,6 +12,7 @@ a64_var_klen_off:   .quad 0                     # i32 stack offset below x29 for
 a64_var_tried:      .quad 0                     # u8 scratch flag during interval regalloc
 .p2align 3
 a64_scan_pos:       .quad 0                     # monotonic AST timestamp during a64_scan_node
+a64_klen_barrier:   .quad 0                     # last scan position before a potential string rewind
 a64_hoist_f64_on:   .quad 0                     # 1 when d6 holds a loop-hoisted f64 constant
 a64_hoist_f64_bits: .quad 0                     # IEEE-754 bits hoisted into d6
 a64_div1_var:       .quad 0                     # var_id known == 1.0 (or -1) for x / 1.0 -> x fold
@@ -322,11 +323,28 @@ a64_add_weight:
     cmp dword ptr [rcx + rdi * 4], -1
     jne 2f
     mov dword ptr [rcx + rdi * 4], r8d
-2:  mov rcx, qword ptr [rip + a64_var_last]
+    jmp 3f
+2:  # A use after a possible rewind disqualifies a saved length. Calls
+    # have no timestamp of their own, so equality also crosses the barrier.
+    mov eax, dword ptr [rip + a64_klen_barrier]
+    cmp dword ptr [rcx + rdi * 4], eax
+    ja 3f
+    mov rcx, qword ptr [rip + a64_var_flags]
+    and byte ptr [rcx + rdi], ~4
+3:  mov rcx, qword ptr [rip + a64_var_last]
     cmp r8d, dword ptr [rcx + rdi * 4]
     jle 9f
     mov dword ptr [rcx + rdi * 4], r8d
 9:  ret
+
+# In a rewind-only program, a loop back edge or a call can reuse storage.
+# References are scanned in order, so only the most recent barrier matters.
+a64_add_boundary:
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je 1f
+    mov rax, qword ptr [rip + a64_scan_pos]
+    mov qword ptr [rip + a64_klen_barrier], rax
+1:  ret
 
 # a64_extend_loop_live(edi=loop_start, esi=loop_end): extend loop-carried vars across back-edge
 a64_extend_loop_live:
@@ -404,7 +422,7 @@ a64_scan_node:
     cmp eax, NODE_TRY;         je .Lasn_try
     cmp eax, NODE_CALL;        je .Lasn_call
     cmp eax, NODE_METHOD;      je .Lasn_method
-    cmp eax, NODE_CALL_IND;    je .Lasn_method
+    cmp eax, NODE_CALL_IND;    je .Lasn_indirect
     cmp eax, NODE_CLOSURE;     je .Lasn_closure
     cmp eax, NODE_CAP_LOAD;    je .Lasn_ident
     cmp eax, NODE_INDEX;       je .Lasn_index
@@ -517,6 +535,7 @@ a64_scan_node:
 
 .Lasn_while:
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start (strictly > all prior defs!)
     mov ebx, r13d
     shl ebx, 3
@@ -539,6 +558,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -575,6 +595,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -601,6 +622,7 @@ a64_scan_node:
     jmp .Lasn_ret
 .Lasn_fr_unrolled:
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]
     mov ebx, r13d
     shl ebx, 3
@@ -619,6 +641,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -708,6 +731,12 @@ a64_scan_node:
 
 .Lasn_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp ebx, BUILTIN_OS_STR_REWIND; je .Lasn_call_bnd
+    cmp rbx, qword ptr [rip + g_fn_count]; jb .Lasn_call_bnd
+    jmp .Lasn_call_go
+.Lasn_call_bnd:
+    call a64_add_boundary
+.Lasn_call_go:
     cmp ebx, BUILTIN_ADDR_OF;     je .Lasn_addrof
     cmp ebx, BUILTIN_FN_PTR;      je .Lasn_ret
     cmp ebx, BUILTIN_ASM;         je .Lasn_ret
@@ -747,6 +776,8 @@ a64_scan_node:
     or byte ptr [rdx + rcx], 1              # addrOf taken -> force stack slot
     jmp .Lasn_call_args
 
+.Lasn_indirect:
+    call a64_add_boundary
 .Lasn_method:
     mov qword ptr [rip + a64_fn_is_leaf], 0
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -902,6 +933,7 @@ a64_analyze_fn:
     inc eax
     jmp 2b
 .Laaf_tables_done:
+    mov qword ptr [rip + a64_klen_barrier], 0
     mov qword ptr [rip + a64_scan_pos], 0
     mov qword ptr [rip + a64_hoist_f64_on], 0
     mov qword ptr [rip + a64_div1_var], -1
@@ -1217,8 +1249,9 @@ a64_analyze_fn:
     lea rax, [r14 + 16]
     mov qword ptr [rip + a64_str_cache_off], rax
 1:
-    # A single assignment does not guarantee that the bytes stay unchanged.
-    cmp qword ptr [rip + cg_str_may_change], 0
+    # Untracked writes and shared inputs can change outside a rewind.
+    # For explicit rewinds the scan already discarded stale lengths.
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     jne .Laaf_klen_done
     xor r8d, r8d
 .Laaf_klen_loop:

@@ -28,14 +28,17 @@
 //   19: path.dirname(p) -> str
 //   20: path.ext(p) -> str
 //   21: os.cpuCount() -> i64
+//   27: path.join(a, b) with two immutable string literals
 
 .text
 .p2align 2
 .globl _luma_a64_stdlib_ext_start
 _luma_a64_stdlib_ext_start:
     // === DIRECT BRANCH DISPATCH (0 indirect-branch mispredicts across hot ops!) ===
+    cmp x0, #27
+    b.eq .Lse_path_join_literal
     cmp x0, #17
-    b.eq .Lse_path_join_fast
+    b.eq .Lpjl_normal
     cmp x0, #18
     b.eq .Lse_path_basename_leaf
     cmp x0, #20
@@ -3126,8 +3129,94 @@ _luma_a64_stdlib_ext_start:
     stp x0, x1, [x6, #0x60]
     ret
 
-// op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc + GPR Copy!)
-.Lse_path_join_fast:
+// Op 27 can reuse a join across rewinds because both inputs are literals.
+// The template stores up to 256 bytes at x6+0x200, without the terminator.
+.Lse_path_join_literal:
+    cbnz x16, .Lpjl_no_template     // use the locked allocator in a threaded runtime
+    ldr x15, [x6, #0x100]           // template total_len (0 = none)
+    cbz x15, .Lpjl_normal
+    ldr x8, [x6, #0x120]
+    cmp x2, x8
+    b.ne .Lpjl_normal
+    ldr x8, [x6, #0x118]
+    cmp x1, x8
+    b.ne .Lpjl_normal
+    sub x11, x6, #0x50, lsl #12
+    sub x11, x11, #0x100            // &arena_hdr
+    ldp x8, x9, [x11]               // cur, rem
+    add x0, x15, #8
+    and x0, x0, #-8                 // aligned alloc size (len + NUL rounded to 8)
+    cbz x8, .Lpjl_tmpl_slowalloc
+    cmp x9, x0
+    b.lo .Lpjl_tmpl_slowalloc
+    sub x9, x9, x0
+    add x10, x8, x0
+    stp x10, x9, [x11]
+.Lpjl_tmpl_copy:
+    add x10, x6, #0x200
+    cmp x15, #16
+    b.lo .Lpjl_tc8
+    mov x9, #0
+    sub x11, x15, #16
+.Lpjl_tc16:
+    ldr q0, [x10, x9]
+    str q0, [x8, x9]
+    add x9, x9, #16
+    cmp x9, x11
+    b.lo .Lpjl_tc16
+    ldr q0, [x10, x11]
+    str q0, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc8:
+    cmp x15, #8
+    b.lo .Lpjl_tc4
+    sub x11, x15, #8
+    ldr x9, [x10]
+    str x9, [x8]
+    ldr x9, [x10, x11]
+    str x9, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc4:
+    cmp x15, #4
+    b.lo .Lpjl_tc1
+    sub x11, x15, #4
+    ldr w9, [x10]
+    str w9, [x8]
+    ldr w9, [x10, x11]
+    str w9, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc1:
+    mov x9, #0
+.Lpjl_tc1l:
+    cmp x9, x15
+    b.hs .Lpjl_tc_done
+    ldrb w11, [x10, x9]
+    strb w11, [x8, x9]
+    add x9, x9, #1
+    b .Lpjl_tc1l
+.Lpjl_tc_done:
+    strb wzr, [x8, x15]
+    ldr x12, [x6, #0x108]           // last_slash
+    stp x8, x12, [x6, #0xA0]
+    ldr x9, [x6, #0x110]            // ext_len
+    stp x8, x9, [x6, #0xB0]
+    stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0
+    mov x0, x8
+    mov x1, x15
+    ret
+.Lpjl_tmpl_slowalloc:
+    mov x17, x30
+    add x0, x15, #1
+    blr x5
+    mov x30, x17
+    mov x8, x0
+    b .Lpjl_tmpl_copy
+
+// Op 17 and literal cache misses share allocation and copying.
+.Lpjl_no_template:
+    mov x0, #17
+.Lpjl_normal:
+    mov x4, x0                      // remember the op across strlen and allocation
     // Fast Slot 5/4 cached strlen for b (check Slot 5 first — typical hit on 1st cmp!)
     ldp x8, x13, [x6, #0x90]
     cmp x2, x8
@@ -3279,6 +3368,8 @@ _luma_a64_stdlib_ext_start:
 .Lpjl_fin_tail8:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
+    cmp x4, #27
+    b.eq .Lpjl_make_template
     // x10 ALREADY holds the last 8 bytes of p in a register (0 extra loads!)
     // If p does not end with '/' and contains '/' in its last 8 bytes, populate [0xA0] (last_slash) & [0xB0] (ext_len)!
     lsr x9, x10, #56
@@ -3313,11 +3404,67 @@ _luma_a64_stdlib_ext_start:
     b.le .Lpjl_ext_zero             // dotfile or dot before slash -> ext_len = 0
     sub x9, x15, x9                 // ext_len = total_len - dot_pos
     stp x8, x9, [x6, #0xB0]
-    mov x0, x8
-    mov x1, x15
-    ret
+    b .Lpjl_ret_fast
 .Lpjl_ext_zero:
     stp x8, xzr, [x6, #0xB0]
+    b .Lpjl_ret_fast
+.Lpjl_make_template:
+    // Trailing separators use different basename and dirname rules.
+    cmp x15, #256
+    b.hi .Lpjl_ret_fast
+    sub x9, x15, #1
+    ldrb w11, [x8, x9]
+    cmp w11, #'/'
+    b.eq .Lpjl_ret_fast
+    add x10, x6, #0x200
+    mov x9, #0
+.Lpjl_mt_cp:
+    cmp x9, x15
+    b.hs .Lpjl_mt_cpd
+    ldrb w11, [x8, x9]
+    strb w11, [x10, x9]
+    add x9, x9, #1
+    b .Lpjl_mt_cp
+.Lpjl_mt_cpd:
+    mov x12, x15
+.Lpjl_mt_sl:
+    cmp x12, #0
+    b.eq .Lpjl_mt_sl0
+    sub x12, x12, #1
+    ldrb w11, [x8, x12]
+    cmp w11, #'/'
+    b.ne .Lpjl_mt_sl
+    b .Lpjl_mt_sld
+.Lpjl_mt_sl0:
+    mov x12, #-1
+.Lpjl_mt_sld:
+    stp x8, x12, [x6, #0xA0]
+    str x12, [x6, #0x108]           // template last_slash
+    mov x9, x15
+.Lpjl_mt_ext:
+    cmp x9, #0
+    b.eq .Lpjl_mt_ext0
+    sub x9, x9, #1
+    cmp x9, x12
+    b.le .Lpjl_mt_ext0
+    ldrb w11, [x8, x9]
+    cmp w11, #'.'
+    b.ne .Lpjl_mt_ext
+    cbz x9, .Lpjl_mt_ext0
+    add x11, x12, #1
+    cmp x9, x11
+    b.eq .Lpjl_mt_ext0
+    sub x14, x15, x9
+    stp x8, x14, [x6, #0xB0]
+    str x14, [x6, #0x110]           // template ext_len
+    b .Lpjl_mt_save
+.Lpjl_mt_ext0:
+    stp x8, xzr, [x6, #0xB0]
+    str xzr, [x6, #0x110]
+.Lpjl_mt_save:
+    str x1, [x6, #0x118]            // template key: a pointer
+    str x2, [x6, #0x120]            // template key: b pointer
+    str x15, [x6, #0x100]           // template total_len (published last)
 .Lpjl_ret_fast:
     mov x0, x8
     mov x1, x15
@@ -3364,9 +3511,9 @@ _luma_a64_stdlib_ext_start:
 .Lpjl_fin:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
-    mov x0, x8
-    mov x1, x15
-    ret
+    cmp x4, #27
+    b.eq .Lpjl_make_template
+    b .Lpjl_ret_fast
 .Lpjl_ret_a:
     mov x17, x30
     mov x15, x1

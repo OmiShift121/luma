@@ -1,0 +1,16 @@
+{
+  "host": "Apple M4 Max, 16 cores, Darwin 25.3.0",
+  "base": "c3905cb",
+  "full": "0.11.0",
+  "selfhost": "0.10.12",
+  "changes": "ARM64 work recorded in 80082e7, before follow-up cache corrections",
+  "inputs": {
+    "bench20/results_compute_dev.json": "47a5c4f8f2e5eb6dc0cd6166325a2092a431d454ef549ef9c1971d5b975a103c",
+    "bench20/results_io_net.json": "55f43fd694b168e9634a554ecf1362ebbec7002457339ab6b057821b436f797b",
+    "bench20/results_memory_22langs.json": "468fe95b027da4460deee4d5486c18149583b07a60ff0607069263884c115d48",
+    "bench_stdlib/results_stdlib_20langs.json": "b40d9ab6b625f4fd79a7b8c6c83026141ac98c91bf593bcde5aea1ae9c1f1e4e",
+    "bench_stdlib/results_prod_crypto_gzip.json": "1008881c4e41943a635ff378ced9f9de03bfbce0b829f3519a959f392fe3aa50",
+    "bench_frameworks/results_frameworks.json": "3a7f9ad928ca42caa9ab65c11adc6bf8cb0ffd90214d140cb3cde527f6d2fea2",
+    "bench20/results_compiler_quick.txt": "9ee1a8185187cdc35d61ed92898475717aafa7629d2562422de758436c83034f"
+  }
+}
