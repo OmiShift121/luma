@@ -127,21 +127,21 @@ export function initArenaLayout(ir: i64[], isLarge: i64) {
         ir[80] = 1024;      // LBL_MAX
         ir[81] = 7600;      // IR_MAX
     } else if (isLarge == 2) {
-        // Tier 2 (64-bit medium: 12 MiB ir + 4 MiB mem, compiles compiler_selfhost itself!)
+        // Tier 2 (64-bit medium: 14 MiB ir + 4 MiB mem)
         ir[61] = 3145728;   // MEM_RO (3 MiB code/src, 1 MiB rodata)
         ir[62] = 3145000;   // SRC_MAX
         ir[63] = 3145000;   // CODE_MAX
         ir[64] = 1048000;   // RO_MAX
-        ir[65] = 640128;    // FN_BASE (TOK 96..640096 = 160K tokens)
-        ir[66] = 652480;    // SYM_BASE (2048 fns * 6 = 12288)
-        ir[67] = 718080;    // STRUCT_BASE (8192 syms * 8 = 65536)
-        ir[68] = 720192;    // FIELD_BASE (512 structs * 4 = 2048)
-        ir[69] = 728448;    // PAT_BASE (2048 fields * 4 = 8192)
-        ir[70] = 990656;    // LBL_BASE (65536 patches * 4 = 262144)
-        ir[71] = 1023488;   // IR_BASE (16384 labels * 2 = 32768)
-        ir[72] = 1563648;   // VS_BASE (180000 IR * 3 = 540000 -> 1563488)
-        ir[73] = 1571968;   // HS_BASE (4096 VS slots * 2 = 8192)
-        ir[74] = 160000;    // TOK_MAX
+        ir[65] = 902272;    // FN_BASE (TOK 96..902240 = 225536 tokens)
+        ir[66] = 914624;    // SYM_BASE (2048 fns * 6 = 12288)
+        ir[67] = 980224;    // STRUCT_BASE (8192 syms * 8 = 65536)
+        ir[68] = 982336;    // FIELD_BASE (512 structs * 4 = 2048)
+        ir[69] = 990592;    // PAT_BASE (2048 fields * 4 = 8192)
+        ir[70] = 1252800;   // LBL_BASE (65536 patches * 4 = 262144)
+        ir[71] = 1285632;   // IR_BASE (16384 labels * 2 = 32768)
+        ir[72] = 1825792;   // VS_BASE (180000 IR * 3 = 540000 -> 1825632)
+        ir[73] = 1834112;   // HS_BASE (4096 VS slots * 2 = 8192)
+        ir[74] = 225536;    // TOK_MAX
         ir[75] = 2048;      // FN_MAX
         ir[76] = 8192;      // SYM_MAX
         ir[77] = 512;       // STRUCT_MAX

@@ -43,11 +43,11 @@ def main():
         if host == "linux-x86_64":
             import resource
 
-            # The three zero-filled arenas reserve 832 MiB. Catch a wrong
-            # Vec element stride even on hosts allowing huge overcommit.
+            # Catch both a wrong Vec stride and a retry with the 512 MiB
+            # arena. The compiler sources should fit the medium tier.
             def limit_address_space():
                 _, hard = resource.getrlimit(resource.RLIMIT_AS)
-                limit = 1536 * 1024 * 1024
+                limit = 128 * 1024 * 1024
                 if hard != resource.RLIM_INFINITY:
                     limit = min(limit, hard)
                 resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
@@ -57,7 +57,12 @@ def main():
             result = subprocess.run([selfhost, sample], cwd=tdp, capture_output=True,
                                     timeout=15, preexec_fn=limit_address_space)
             assert (result.returncode, result.stdout) == (0, b"42\n"), result
-            print("[PASS] direct execution within 1.5 GiB of virtual address space")
+            rebuilt = tdp / "rebuilt"
+            subprocess.run([selfhost, "build", "--release", "main.lm", "-o", rebuilt],
+                           cwd=ROOT / "compiler_selfhost/src", check=True, timeout=30,
+                           preexec_fn=limit_address_space, stdout=subprocess.DEVNULL)
+            assert subprocess.check_output([rebuilt, "--version"], text=True, timeout=10).strip() == v
+            print("[PASS] direct execution and self-build within 128 MiB of virtual address space")
 
         # 2. Compute program: recursion (fib), nested loops (nest), primes, arithmetic, arrays, structs, bitwise
         prog_ok = r"""
