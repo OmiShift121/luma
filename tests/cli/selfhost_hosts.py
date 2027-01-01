@@ -88,6 +88,7 @@ def bootstrap_windows(work, compiler, prefix, arch):
     shutil.copytree(ROOT / "compiler_selfhost/src", src)
     host = src / "host_target.lm"
     text = host.read_text().replace("return 0;", f"return {tid};", 1)
+    text = "".join(line for line in text.splitlines(keepends=True) if "runEditor" not in line)
     host.write_text(text.replace('return "linux-x86_64";', f'return "{name}";'), newline="\n")
     current = compiler
     for stage in (2, 3):

@@ -23,12 +23,13 @@ import {
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_IDX_DEST, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_F64_CMP, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST,
-    OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
+    OP_STREAM, OP_RAW_BYTE, OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
     OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
     OP_VEC_ZEROED, OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
     emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode, compilerLimit
 } from "../../common/defs.lm";
 import { emitBoundsLinuxX64, emitFilesLinuxX64, emitExecLinuxX64, emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitSyncX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
+import { emitStream } from "./streams.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
 import { hasTraps, emitTrapStubs, trapSite } from "../../common/traps.lm";
@@ -1869,6 +1870,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             emit8(ir, mem, 0x50);
         } else if (op == OP_OS_ARG_STR()) {
             emit8(ir, mem, 0x58); x64CallHelper(ir, mem, HLP_ARG_STR()); emit8(ir, mem, 0x50);
+        } else if (op == OP_STREAM()) {
+            emitStream(ir, mem, a);
+        } else if (op == OP_RAW_BYTE()) {
+            emit8(ir, mem, a);
         } else if (op == OP_FS_READ()) {
             emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E); emit8(ir, mem, 0x5F); // pop rdx(len); rsi(buf); rdi(path)
             x64CallHelper(ir, mem, HLP_FS_READ());

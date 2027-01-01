@@ -29,9 +29,10 @@ This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
 do not need, including lambdas and generic specialization. It skips optional
 instruction selection and temporary string optimizations to fit the legacy
-parser. It then builds stage 1. All three numbered stages use the complete
-sources. All temporary sources live
-in an isolated directory. To start over with the current full compiler,
+parser. The bridge and earlier self-hosted seeds without descriptor I/O
+build stage 1 with the editor commands disabled. Stages 2 and 3 always
+use the complete sources for the host. All temporary sources live in an
+isolated directory. To start over with the current full compiler,
 run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 
 ## What bootstrap checks
@@ -45,8 +46,39 @@ run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 
 This checks that the compiler can reproduce itself. Language support and
 program behavior need separate tests. The full compiler in `build/luma`
-remains the default for ordinary projects, the formatter and the language
-server.
+remains the default for ordinary projects.
+
+## Editor commands on Linux x86-64
+
+The self-hosted compiler formats Luma source in-process. It accepts
+`fmt FILE...` to update files in place, `--check` to report every changed
+file and exit 1, `--stdout` to print the formatted files in order, or
+`--stdin` to read and write a pipe. Without explicit files it uses
+`src/main.lm` in a project with a `luma.toml`. It checks all flags before
+writing and rejects inputs of 256 MiB or larger.
+
+```sh
+build/luma-selfhost fmt --check src/main.lm
+build/luma-selfhost fmt --stdin < src/main.lm
+build/luma-selfhost lsp
+```
+
+Only `lsp` needs the full compiler. Install it as `luma` in the same
+trusted directory as `luma-selfhost`. A normal `make` followed by
+`make bootstrap` provides this layout. The launcher resolves the running
+executable via `/proc/self/exe` and replaces the process with the sibling
+compiler's language server over stdio. It uses a fixed argument list and
+does not search the project directory or `PATH`. Missing or self-referential
+companions produce an error on stderr. Checking, building and formatting
+remain available without a companion.
+
+The Linux x86-64 backend supports `fs.openRead`, `fs.openWrite`,
+`fs.openAppend`, `fs.read`, `fs.write` and `fs.close`. Unsafe inline
+assembly supports `nop`, `pause`, `mfence` and `.byte 0xNN` on this target.
+Run `python3 tools/selfhost_editor.py` with GNU as after changing the stream
+templates in `compiler/backend/x86_64/modules/rt_str_collections.inc` or
+the launcher in `src/entry/lsp_linux.s`. The generated Luma files are
+checked in so normal bootstraps from Luma do not need an assembler.
 
 ## Current language coverage
 
@@ -94,7 +126,7 @@ inference currently handles unary signatures of the form `(T) => U`.
 Passing the output checks does not establish equivalent diagnostics,
 memory usage or support on other targets.
 
-Relative imports accept paths with or without the `.lm` suffix. The loader
+Relative and absolute file imports accept paths with or without the `.lm` suffix. The loader
 keeps track of module boundaries so different files can use a private
 helper with the same name. Named function imports can use `as`.
 
@@ -182,9 +214,10 @@ run the complete language suite.
   runs every paired example in debug and release modes, and checks
   Linux ARM64 self-compilation when `qemu-aarch64` is installed.
 - `make selfhost-parity` rebuilds the compiler and checks output, runtime
-  errors, diagnostics and libraries on Linux x86-64. When `build/luma`
-  is available, it also compares runtime stdout and diagnostic codes
-  with the full compiler. With `qemu-aarch64` installed, it also checks
+  errors, diagnostics, libraries, descriptor I/O and formatting on Linux
+  x86-64. When `build/luma` is available, it also compares formatted output,
+  runtime stdout and diagnostic codes with the full compiler and runs
+  the language server protocol suites. With `qemu-aarch64` installed, it also checks
   generated Linux ARM64 programs.
 - [0.12 development measurements](../bench/compare/linux-2027-01-01/development/)
   compare two CPU cores, track the size of ARM64 programs and include

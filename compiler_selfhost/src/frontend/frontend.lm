@@ -18,7 +18,7 @@ import {
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
     OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_IDX_DEST, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_FS_READ, OP_FS_WRITE, OP_TRAP,
+    OP_STREAM, OP_RAW_BYTE, OP_FS_READ, OP_FS_WRITE, OP_TRAP,
     OP_FS_READ_LINE, OP_NET_LISTEN, OP_NET_ACCEPT, OP_NET_RECV_B, OP_NET_SEND_B, OP_NET_SEND, OP_NET_CLOSE,
     OP_MEMZERO, OP_FS_READFILE, OP_PANIC, OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_LOAD, OP_VEC_STORE, OP_VEC_LEN, OP_VEC_FREE,
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST, OP_TRY_UNWRAP,
@@ -2341,11 +2341,15 @@ function findFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
                     const netId = socketId(mem, ir[t + 1], ir[t + 2]);
                     if (netId >= 0 && linuxSocket(ir[ST_TARGET()], mem, netId, ir[t + 1], ir[t + 2])) { return -100 - netId; }
                 }
-                if (path < end && ir[path] == TK_STR() && ir[ST_TARGET()] == TGT_LINUX_X64()) {
+                if (path < end && ir[path] == TK_STR()) {
                     const system = srcEqStr(mem, ir[path + 1], ir[path + 2], "os");
                     if (system || srcEqStr(mem, ir[path + 1], ir[path + 2], "fs")) {
+                        if (!system) {
+                            const stream = streamId(mem, ir[t + 1], ir[t + 2]);
+                            if (stream >= 0) { return -300 - stream; }
+                        }
                         const id = systemId(mem, ir[t + 1], ir[t + 2], system);
-                        if (id >= 0) { return -200 - id; }
+                        if (id >= 0 && ir[ST_TARGET()] == TGT_LINUX_X64()) { return -200 - id; }
                     }
                 }
                 return lookupFn(ir, mem, ir[t + 1], ir[t + 2]);
@@ -2886,6 +2890,88 @@ function parseSync(ir: i64[], mem: u8[], moduleToken: i64, ln: i64): i64 {
     return result;
 }
 
+function streamId(mem: u8[], p: i64, l: i64): i64 {
+    if (srcEqStr(mem, p, l, "openRead")) { return 0x80000; }
+    if (srcEqStr(mem, p, l, "openWrite")) { return 0x80241; }
+    if (srcEqStr(mem, p, l, "openAppend")) { return 0x80441; }
+    if (srcEqStr(mem, p, l, "close")) { return 3; }
+    if (srcEqStr(mem, p, l, "read")) { return 0; }
+    if (srcEqStr(mem, p, l, "write")) { return 1; }
+    return -1;
+}
+
+function parseStream(ir: i64[], mem: u8[], op: i64, line: i64): i64 {
+    if (ir[ST_TARGET()] != TGT_LINUX_X64()) {
+        reportErr(ir, "E0501", "persistent byte streams require Linux x86-64", "use --target x86_64", line);
+        return TY_VOID();
+    }
+    let count = 1;
+    if (op < 2) { count = 4; }
+    let sb = 0;
+    let valid = true;
+    let argc = 0;
+    while (argc < count && peekK(ir) != TK_EOF() && peekK(ir) != TK_RPAREN()) {
+        if (argc == 1) {
+            let spec = TY_U8() | 256;
+            if (op == 1) { spec = spec | 512; }
+            sb = parseSliceBinding(ir, mem, spec, true);
+        } else {
+            const arg = parseExpr(ir, mem);
+            if ((op > 3 && arg != TY_STR()) || (op <= 3 && !isIntTy(arg))) { valid = false; }
+        }
+        argc += 1;
+        if (peekK(ir) != TK_COMMA() || argc == count) { break; }
+        adv(ir);
+    }
+    if (!valid) {
+        reportErr(ir, "E0401", "invalid stream argument", "pass a string path or integer descriptor, offset and count", line);
+    } else if (argc != count || peekK(ir) != TK_RPAREN()) {
+        reportErr(ir, "E0303", "wrong number of stream arguments", "check the stream function signature", line);
+    }
+    if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+    // Offset/count expressions may grow a vector and move its backing store.
+    if (sb != 0) { pushSlicePair(ir, sb); }
+    emitIR(ir, OP_STREAM(), op, 0);
+    return TY_INT();
+}
+
+// A deliberately small subset of the full compiler's unsafe inline assembly.
+// No external assembler or command invocation during compilation.
+function parseInlineBytes(ir: i64[], mem: u8[], line: i64): i64 {
+    if (ir[ST_IN_UNSAFE()] == 0) {
+        reportErr(ir, "E0101", "inline assembly requires unsafe", "wrap asm in unsafe { ... }", line);
+    }
+    let valid = ir[ST_TARGET()] == TGT_LINUX_X64() && peekK(ir) == TK_STR();
+    let i = peekPos(ir);
+    const end = i + peekLen(ir);
+    while (valid && i < end) {
+        const c = mem[MEM_SRC() + i];
+        if (c == 32 || c == 59 || c == 9) { i += 1; continue; }
+        let stop = i;
+        while (stop < end && mem[MEM_SRC() + stop] != 59) { stop += 1; }
+        let size = stop - i;
+        while (size > 0 && mem[MEM_SRC() + i + size - 1] == 32) { size -= 1; }
+        if (size == 10 && srcEqStr(mem, i, 8, ".byte 0x")) {
+            const hi = hexNibble(mem[MEM_SRC() + i + 8] as i64);
+            const lo = hexNibble(mem[MEM_SRC() + i + 9] as i64);
+            if (hi < 0 || lo < 0) { valid = false; }
+            else { emitIR(ir, OP_RAW_BYTE(), hi * 16 + lo, 0); }
+        } else if (srcEqStr(mem, i, size, "nop")) { emitIR(ir, OP_RAW_BYTE(), 0x90, 0); }
+        else if (srcEqStr(mem, i, size, "pause")) {
+            emitIR(ir, OP_RAW_BYTE(), 0xF3, 0); emitIR(ir, OP_RAW_BYTE(), 0x90, 0);
+        } else if (srcEqStr(mem, i, size, "mfence")) {
+            emitIR(ir, OP_RAW_BYTE(), 15, 0); emitIR(ir, OP_RAW_BYTE(), 0xAE, 0); emitIR(ir, OP_RAW_BYTE(), 0xF0, 0);
+        } else { valid = false; }
+        i = stop;
+    }
+    if (peekK(ir) == TK_STR()) { adv(ir); }
+    if (!valid || peekK(ir) != TK_RPAREN()) {
+        reportErr(ir, "E0501", "unsupported inline assembly", "use nop, pause, mfence or .byte 0xNN on Linux x86-64", line);
+    }
+    if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+    return TY_VOID();
+}
+
 function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
     const ln = peekLine(ir);
     const fnPos = peekPos(ir);
@@ -2944,6 +3030,8 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
     }
 
     if (srcEqStr(mem, mp, ml, "fs")) {
+        const stream = streamId(mem, fnPos, fnLen);
+        if (stream >= 0) { return parseStream(ir, mem, stream, ln); }
         if (srcEqStr(mem, fnPos, fnLen, "exists")) {
             parseExpr(ir, mem);
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
@@ -3194,6 +3282,10 @@ function checkBorrow(ir: i64[], sb: i64, spec: i64, first: i64, line: i64) {
 }
 
 function parseSliceArg(ir: i64[], mem: u8[], spec: i64): i64 {
+    return parseSliceBinding(ir, mem, spec, false);
+}
+
+function parseSliceBinding(ir: i64[], mem: u8[], spec: i64, deferred: bool): i64 {
     const start = ir[ST_TOK_POS()];
     const line = peekLine(ir);
     let depth = 0;
@@ -3214,10 +3306,14 @@ function parseSliceArg(ir: i64[], mem: u8[], spec: i64): i64 {
                 else { pushSlicePair(ir, sb); }
             } else if ((flags & 44) == 0 || ir[sb + 7] != (spec & 255) || ((spec & 1024) != 0 && (flags & 160) == 0)) {
                 reportErr(ir, "E0401", "argument must be an array or slice with the same element type", "check the parameter type", line);
+            } else if (deferred && (spec & 512) == 0 && (flags & 9) == 8) {
+                reportErr(ir, "E0401", "expected a mutable byte slice", "use u8[] as the input buffer type", line);
             } else if ((spec & 512) == 0 && (flags & 1) == 0) {
                 reportErr(ir, "E0201", "cannot pass an immutable array or slice as T[]", "use a mutable binding or a readonly parameter", line);
             } else if ((flags & 2) != 0 && ir[ST_IN_UNSAFE()] == 0) {
                 reportErr(ir, "E0101", "unsafe binding outside 'unsafe' block", "pass this argument inside 'unsafe { ... }'", line);
+            } else if (deferred) {
+                return sb;
             } else if ((spec & 2048) != 0) {
                 if ((flags & 256) != 0) { emitIR(ir, OP_LOAD(), ir[sb + 4], 0); }
                 else { emitIR(ir, OP_LEA_SLOT(), ir[sb + 4], 3); }
@@ -4462,6 +4558,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         // Call expression?
         if (peekK(ir) == TK_LPAREN()) {
             adv(ir);
+            if (srcEqStr(mem, p, l, "asm")) { return parseInlineBytes(ir, mem, ln); }
             if (srcEqStr(mem, p, l, "toString")) {
                 const arg = parseExpr(ir, mem);
                 if (peekK(ir) == TK_RPAREN()) { adv(ir); }
@@ -4562,6 +4659,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                     return callArguments(ir, mem, id, 0);
                 }
             }
+            if (fid <= -300) { return parseStream(ir, mem, -300 - fid, ln); }
             if (fid <= -200) { return parseSystem(ir, mem, -200 - fid, ln); }
             if (fid <= -100) { return parseSocket(ir, mem, -100 - fid, ln); }
             if (fid == -1 && srcEqStr(mem, p, l, "strEq")) { return parseSocket(ir, mem, 7, ln); }

@@ -133,7 +133,7 @@ function normalizeRelPath(dst: u8[], relBuf: u8[], baseLen: i64, relPacked: i64)
     for (let i: i64 = 0; i < baseLen; i = i + 1) {
         if ((dst[i] as i64) == 47) { dirEnd = i; }
     }
-    if (dirEnd >= 0) {
+    if (dirEnd >= 0 && (relLen == 0 || relBuf[relOff] != 47)) {
         for (let i: i64 = 0; i <= dirEnd && rlen < 510; i = i + 1) {
             raw[rlen] = dst[i];
             rlen = rlen + 1;
@@ -209,7 +209,7 @@ function enqueuePath(qBuf: u8[], qMeta: i64[], normBuf: u8[]) {
     qMeta[129] = qTail + 1;
 }
 
-function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
+function scanFileImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
     const srcStart = qMeta[130];
     const srcLen = qMeta[131];
     const curOff = qMeta[132];
@@ -256,7 +256,8 @@ function scanRelativeImports(mem: u8[], qBuf: u8[], qMeta: i64[]) {
             if (prevOk && (nc == 32 || nc == 9)) {
                 let j = i + 4;
                 while (j < srcLen && ((mem[srcStart + j] as i64) == 32 || (mem[srcStart + j] as i64) == 9)) { j = j + 1; }
-                if (j + 4 < srcLen && (mem[srcStart + j] as i64) == 34 && (mem[srcStart + j + 1] as i64) == 46) {
+                if (j + 4 < srcLen && (mem[srcStart + j] as i64) == 34 &&
+                    (mem[srcStart + j + 1] == 46 || mem[srcStart + j + 1] == 47)) {
                     j = j + 1;
                     const st = j;
                     while (j < srcLen && (mem[srcStart + j] as i64) != 34 && (mem[srcStart + j] as i64) != 10) { j = j + 1; }
@@ -301,7 +302,7 @@ function appendFileToSrc(mem: u8[], scratch: u8[], curLen: i64, path: str): i64 
     return curLen + nread + 1;
 }
 
-// Load entry file + all transitively imported relative `.lm` modules via BFS
+// Load entry file + all transitively imported `.lm` modules via BFS
 // Returns >=0 totalSrc, -1 fatal error, -2 buffer overflow (retry in larger tier)
 function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: str): i64 {
     const maxSrc = maxAndLarge >> 1;
@@ -375,7 +376,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
         qMeta[131] = nextSrc - totalSrc;
         qMeta[132] = curOff;
         qMeta[133] = curLen;
-        scanRelativeImports(mem, qBuf, qMeta);
+        scanFileImports(mem, qBuf, qMeta);
         if (qMeta[135] != 0) { return -1; }
         totalSrc = nextSrc;
         qHead = qHead + 1;
@@ -396,6 +397,11 @@ function printHelp() {
     println("  luma init                                      Initialize project in current dir");
     println("  luma check [--batch] [file.lm ...]             Type & memory-safety check");
     println("  luma build [--release] [--target T] [file.lm ...] [-o out] Compile to native binary");
+    if (hostDefaultTarget() == TGT_LINUX_X64()) {
+        println("  luma fmt [--check | --stdout] [file.lm ...]    Format source files");
+        println("  luma fmt --stdin                               Format standard input");
+        println("  luma lsp                                       Start the companion language server");
+    }
     println("  luma --version                                 Print compiler version");
     println("Targets: x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32,");
     println("         macos-arm64, macos-x86_64, windows-x86_64, windows-x86,");

@@ -333,6 +333,8 @@ export function OP_STR_EQ(): i64     { return 42; }  // a=0 eq, a=1 neq; pops s2
 export function OP_OS_EXIT(): i64    { return 43; }  // pops exitCode
 export function OP_OS_ARGC(): i64    { return 44; }  // pushes argc
 export function OP_OS_ARG_STR(): i64 { return 45; }  // pops idx -> pushes cstr
+export function OP_STREAM(): i64       { return 110; } // read/write/close syscall or open flags
+export function OP_RAW_BYTE(): i64     { return 111; } // .byte in unsafe inline assembly
 export function OP_FS_READ(): i64    { return 46; }  // pops bufLen, bufPtr, path -> pushes nread
 export function OP_FS_WRITE(): i64     { return 47; }  // a=0 0644, a=1 0755; pops wlen, bufLen, bufPtr, path -> pushes nwritten
 export function OP_TRAP(): i64         { return 48; }

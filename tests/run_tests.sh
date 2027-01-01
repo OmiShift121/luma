@@ -3940,6 +3940,12 @@ if python3 -B "$ROOT/tests/cli/selfhost_libraries.py" "$TMP/rebuilt"; then
 else
     fail "Self-hosted Linux libraries"
 fi
+if python3 -B "$ROOT/tests/fs/streams.py" "$TMP/rebuilt" &&
+        python3 -B "$ROOT/tests/cli/selfhost_editor.py" "$TMP/rebuilt" --full "$LUMA"; then
+    ok "Self-hosted Linux byte streams, native formatter and companion language server"
+else
+    fail "Self-hosted Linux stream or editor commands"
+fi
 if python3 -B "$ROOT/tests/cli/selfhost_slices.py" "$BOOTSTRAP" --full "$LUMA" "${SH_SLICE_ARGS[@]}"; then
     ok "Array lengths and forwarded slice arguments agree across compilers"
 else
