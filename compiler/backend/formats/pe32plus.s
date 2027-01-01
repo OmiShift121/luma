@@ -217,7 +217,7 @@ pe32plus_emit:
 SEC_BSS
 .p2align 3
 # At most one function and one terminating NULL per declaration.
-pe_extra_imports: .space (FN_BUF_CAP / FN_SIZE) * 16
+pe_extra_imports: .quad 0
 pe_slot_bytes:    .long 0
 pe_desc_bytes:    .long 0
 pe_name_bytes:    .long 0
@@ -236,7 +236,12 @@ pe_dll_token:
 .global pe64_plan_imports
 pe64_plan_imports:
     push rbx; push r12; push r13; push r14; push r15
-    mov dword ptr [rip + pe_slot_bytes], 0
+    cmp qword ptr [rip + pe_extra_imports], 0
+    jne 1f
+    mov rdi, (FN_BUF_CAP / FN_SIZE) * 16
+    call sys_mmap_anon
+    mov qword ptr [rip + pe_extra_imports], rax
+1:  mov dword ptr [rip + pe_slot_bytes], 0
     mov dword ptr [rip + pe_desc_bytes], 0
     mov dword ptr [rip + pe_name_bytes], 0
     mov r12, qword ptr [rip + g_fns]
@@ -332,7 +337,7 @@ pe64_plan_imports:
     test eax, eax
     jz .Lpp_next_member
 .Lpp_append:
-    lea rax, [rip + pe_extra_imports]
+    mov rax, qword ptr [rip + pe_extra_imports]
     mov qword ptr [rax + r14 * 8], rbx
     lea eax, [r14 + PE_FIXED_SLOTS]
     mov dword ptr [rbx + FN_OFF_CODE_OFF], eax
@@ -345,7 +350,7 @@ pe64_plan_imports:
     add rbx, FN_SIZE
     jmp .Lpp_member
 .Lpp_end_group:
-    lea rax, [rip + pe_extra_imports]
+    mov rax, qword ptr [rip + pe_extra_imports]
     mov qword ptr [rax + r14 * 8], 0
     inc r14d
 .Lpp_next:
@@ -632,7 +637,7 @@ pe64_emit_imports:
     mov r10d, WIN_IAT_WS2_COUNT
     call .Lpw_fixed_names
 .Lpw_extra:
-    lea r9, [rip + pe_extra_imports]
+    mov r9, qword ptr [rip + pe_extra_imports]
     xor r10d, r10d
     mov edx, PE_FIXED_SLOTS
 .Lpw_group:

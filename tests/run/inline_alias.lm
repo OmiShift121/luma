@@ -1,0 +1,20 @@
+// A later argument can change a local whose value was already passed by value.
+function replace(p: ptr): i64 {
+    unsafe { memWrite(p, 21); }
+    return 100;
+}
+
+function difference(first: i64, second: i64): i64 { return second - first; }
+
+function main() {
+    let value = 42;
+    for (const i of 0..1) {
+        unsafe {
+            println(match (i) {
+                0 => difference(value, replace(addrOf(value))),
+                _ => 0
+            });
+        }
+        println(value);
+    }
+}

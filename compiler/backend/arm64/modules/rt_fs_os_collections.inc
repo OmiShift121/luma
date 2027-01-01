@@ -10,6 +10,8 @@
     mov edi, 0xAA0103F3; call a64_emit32    # x19 = out_res
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     # Linux: openat(-100, path, 0, 0)
     mov edi, 0xAA0003E1; call a64_emit32    # x1 = path
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
@@ -23,18 +25,24 @@
     mov edi, 11; call a64_emit_bcond_ph; push rax # [1] b.lt err_neg
     mov edi, 0xAA0003F4; call a64_emit32    # x20 = fd
     # Single-syscall fstat (replaces 2x lseek AND avoids over-allocation / 2nd EOF read!):
-    mov edi, 0xD10283FF; call a64_emit32    # sub sp, sp, #160
+    mov edi, 0xD103C3FF; call a64_emit32    # sub sp, sp, #240 (fits Linux/macOS/FreeBSD 224B stat)
     mov edi, 0xAA1403E0; call a64_emit32    # x0 = fd
     mov edi, 0x910003E1; call a64_emit32    # x1 = sp (&stat)
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 30f
     mov edi, 80; mov esi, 339; call a64_emit_syscall_checked # Linux fstat(80) / macOS fstat64(339)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 31f
     mov edi, 0xB94013E9; call a64_emit32    # ldr w9, [sp, #16] (Linux st_mode)
     mov edi, 0xF9401BF5; call a64_emit32    # ldr x21, [sp, #48] (Linux st_size)
     jmp 32f
+30: mov edi, 80; mov esi, 551; call a64_emit_syscall_checked # FreeBSD SYS_fstat = 551
+    mov edi, 0x794033E9; call a64_emit32    # ldrh w9, [sp, #24] (FreeBSD st_mode)
+    mov edi, 0xF9403BF5; call a64_emit32    # ldr x21, [sp, #112] (FreeBSD st_size)
+    jmp 32f
 31: mov edi, 0x79400BE9; call a64_emit32    # ldrh w9, [sp, #4] (macOS st_mode)
     mov edi, 0xF94033F5; call a64_emit32    # ldr x21, [sp, #96] (macOS st_size)
-32: mov edi, 0x910283FF; call a64_emit32    # add sp, sp, #160
+32: mov edi, 0x9103C3FF; call a64_emit32    # add sp, sp, #240
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 11; call a64_emit_bcond_ph; mov r13, rax # b.lt stat_fallback
     # Check regular file: (w9 & 0xF000) == 0x8000 (else pipe/procfs -> 4096 fallback)
@@ -112,6 +120,8 @@
     mov edi, 0xAA0003F6; call a64_emit32    # x22 = len
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     # Linux: openat(-100, path, 0x241, 0644)
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 0xAA1403E1; call a64_emit32    # x1 = path
@@ -173,6 +183,8 @@
     mov qword ptr [r12 + HELPER_FS_EXISTS * 8], rax
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xAA0003E1; call a64_emit32    # x1 = path
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 0xD2800002; call a64_emit32    # x2 = 0 (F_OK)
@@ -192,6 +204,8 @@
     mov qword ptr [r12 + HELPER_FS_REMOVE * 8], rax
     mov edi, 0xAA0103E9; call a64_emit32    # x9 = out_res (preserved across syscall)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     je 1f
     mov edi, 0xAA0003E1; call a64_emit32    # x1 = path
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
@@ -312,11 +326,11 @@
     mov qword ptr [r12 + HELPER_OS_NOW_MS * 8], rax
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .Lafo_nm_mac
-    # Linux ARM64: clock_gettime(0, sp) (syscall 113)
+    # Linux/FreeBSD ARM64: clock_gettime(0, sp) (Linux 113, FreeBSD 232)
     mov edi, 0xD10083FF; call a64_emit32    # sub sp, sp, #32
     mov edi, 0xD2800000; call a64_emit32    # x0 = 0 (CLOCK_REALTIME)
     mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
-    mov edi, 113; mov esi, 116; call a64_emit_syscall
+    mov edi, 113; mov esi, 232; call a64_emit_syscall
     mov edi, 0xF94003E9; call a64_emit32    # ldr x9, [sp, #0] (tv_sec)
     mov edi, 0xF94007EA; call a64_emit32    # ldr x10, [sp, #8] (tv_nsec)
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
@@ -378,6 +392,120 @@
     mov edi, 0xB400004A; call a64_emit32    # cbz x10, +8
     mov edi, 0xD4200000; call a64_emit32    # brk #0
     mov edi, 0x9B147D29; call a64_emit32    # mul x9, x9, x20
+    # Sub-page small-object slab allocator (64..2048B classes) for Linux/macOS ARM64:
+    # packs up to 256 small Vec/StringBuilder/Map buffers into one 16 KiB page (256x less RAM!)
+    cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
+    je .Lavh_grow_page_align
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
+    je .Lavh_grow_page_align
+    cmp qword ptr [rip + g_bss_size], 0x62000
+    jae 700f
+    mov qword ptr [rip + g_bss_size], 0x62000
+700:
+    mov edi, 0x9100412A; call a64_emit32    # add x10, x9, #16 (raw_need)
+    mov edi, 0xF120015F; call a64_emit32    # cmp x10, #2048
+    mov edi, 8; call a64_emit_bcond_ph; push rax # [S0] b.hi page_align
+    # Find smallest power-of-two slot_sz in {64, 128, 256, 512, 1024, 2048} -> x22=slot_sz, x21=cls(0..5)
+    mov edi, 0xD2800816; call a64_emit32    # mov x22, #64
+    mov edi, 0xD2800015; call a64_emit32    # mov x21, #0
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0xEB0A02DF; call a64_emit32    # cmp x22, x10
+    mov edi, 2; call a64_emit_bcond_ph; mov r15, rax # b.hs cls_done
+    mov edi, 0xD37FFAD6; call a64_emit32    # lsl x22, x22, #1
+    mov edi, 0x910006B5; call a64_emit32    # add x21, x21, #1
+    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    # Acquire lock at bss+0x61000
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r13d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418508; call a64_emit32    # add x8, x8, #0x61, lsl #12
+    mov edi, 0x5280002B; call a64_emit32    # mov w11, #1
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x885FFD09; call a64_emit32    # ldaxr w9, [x8]
+    mov edi, 9; call a64_emit_cbnz_ph; mov r15, rax
+    mov edi, 0x880AFD0B; call a64_emit32    # stlxr w10, w11, [x8]
+    mov edi, 10; call a64_emit_cbz_ph; push rax # [S1] acquired
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD503203F; call a64_emit32    # yield
+    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [S1]
+    # Check free_head[cls] at [x8 + 0x20 + x21*8]
+    mov edi, 0x9100810A; call a64_emit32    # add x10, x8, #0x20
+    mov edi, 0xF8757940; call a64_emit32    # ldr x0, [x10, x21, lsl #3]
+    mov edi, 0; call a64_emit_cbz_ph; push rax # [S2] cbz x0, try_bump
+    mov edi, 0xF9400409; call a64_emit32    # ldr x9, [x0, #8] (next)
+    mov edi, 0xF8357949; call a64_emit32    # str x9, [x10, x21, lsl #3]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8] (unlock)
+    # Zero [x0 + 16 .. x0 + x22) so recycled small blocks match fresh OS-zeroed mmap
+    mov edi, 0x91004009; call a64_emit32    # add x9, x0, #16
+    mov edi, 0x8B16000A; call a64_emit32    # add x10, x0, x22
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0xA8817D3F; call a64_emit32    # stp xzr, xzr, [x9], #16
+    mov edi, 0xEB0A013F; call a64_emit32    # cmp x9, x10
+    mov edi, 3; call a64_emit_bcond_ph; mov edi, eax; mov esi, r14d; call a64_patch_b19
+    call a64_emit_b_ph; push rax            # [S3] b sub_done
+    # try_bump: check slab_cur ([x8,#0x50]) + x22 <= slab_end ([x8,#0x58])
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [S2]
+    mov edi, 0xA9452D0A; call a64_emit32    # ldp x10, x11, [x8, #0x50]
+    mov edi, 0x8B16014C; call a64_emit32    # add x12, x10, x22
+    mov edi, 0xEB0B019F; call a64_emit32    # cmp x12, x11
+    mov edi, 8; call a64_emit_bcond_ph; push rax # [S4] b.hi need_slab
+    mov edi, 0xF900290C; call a64_emit32    # str x12, [x8, #0x50]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+    mov edi, 0xAA0A03E0; call a64_emit32    # mov x0, x10
+    call a64_emit_b_ph; push rax            # [S5] b sub_done
+    # need_slab: unlock, mmap 16384B page, re-lock, carve x22 bytes, store rest as [slab_cur, slab_end]
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [S4]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+    mov edi, 0xD2800000; call a64_emit32    # x0 = 0
+    mov edi, 0xD2880001; call a64_emit32    # x1 = 16384
+    mov edi, 0xD2800062; call a64_emit32    # x2 = 3 (PROT_RW)
+    mov esi, 0x22
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 7010f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 701f
+7010: mov esi, 0x1002
+701: mov edi, 3; call a64_mov_imm64
+    mov edi, 0x92800004; call a64_emit32    # x4 = -1
+    mov edi, 0xD2800005; call a64_emit32    # x5 = 0
+    mov edi, 222; mov esi, 197
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 7011f
+    mov esi, 477
+7011: call a64_emit_syscall_checked
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 0x5400004C; call a64_emit32    # b.gt +8
+    mov edi, 0xD4200000; call a64_emit32    # brk #0
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r13d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418508; call a64_emit32    # add x8, x8, #0x61, lsl #12
+    mov edi, 0x5280002B; call a64_emit32    # mov w11, #1
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x885FFD09; call a64_emit32    # ldaxr w9, [x8]
+    mov edi, 9; call a64_emit_cbnz_ph; mov r15, rax
+    mov edi, 0x880AFD0B; call a64_emit32    # stlxr w10, w11, [x8]
+    mov edi, 10; call a64_emit_cbz_ph; push rax # [S6]
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD503203F; call a64_emit32    # yield
+    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [S6]
+    mov edi, 0x8B16000A; call a64_emit32    # add x10, x0, x22 (new slab_cur)
+    mov edi, 0x9140100B; call a64_emit32    # add x11, x0, #0x4000 (new slab_end)
+    mov edi, 0xA9052D0A; call a64_emit32    # stp x10, x11, [x8, #0x50]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+    # sub_done: patch [S5] and [S3], emit branch to have_buf (saved on stack as [S_DONE])
+    mov r14, qword ptr [rip + g_code_len]
+    pop rdi; mov rsi, r14; call a64_patch_b26 # [S5]
+    add rsp, 8                              # discard [S4]
+    pop rdi; mov rsi, r14; call a64_patch_b26 # [S3]
+    add rsp, 8                              # discard [S2]
+    call a64_emit_b_ph; mov r15, rax        # [S_DONE] b have_buf
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [S0] page_align
+    push r15                                # push [S_DONE] onto stack (popped at have_buf!)
+.Lavh_grow_page_align:
     mov esi, 4111
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     jne 70f
@@ -417,6 +545,8 @@
     mov edi, 1; call a64_emit_bcond_ph; push rax # [3] b.ne do_mmap
     mov edi, 0xD1004120; call a64_emit32    # sub x0, x9, #16 (old_raw)
     mov edi, 0xF9400001; call a64_emit32    # ldr x1, [x0, #0] (old_mapped)
+    mov edi, 0xF140043F; call a64_emit32    # cmp x1, #4096 (skip mremap for sub-page slab!)
+    mov edi, 3; call a64_emit_bcond_ph; push rax # [3b] b.lo do_mmap
     mov edi, 0xAA1603E2; call a64_emit32    # mov x2, x22 (new_mapped)
     mov edi, 0xD2800023; call a64_emit32    # mov x3, #1 (MREMAP_MAYMOVE)
     mov edi, 0xD2801B08; call a64_emit32    # mov x8, #216 (SYS_mremap)
@@ -429,7 +559,11 @@
 .Lavh_grow_vcache_enter:
     # Fast path 2: old_ptr == 0 -> check 1-slot atomic recycled mapping cache at bss+0x61000
     mov r14, qword ptr [rip + g_code_len]
-    mov rdi, qword ptr [rsp + 24]; mov rsi, r14; call a64_patch_b19 # [2] try_vcache
+    mov rdi, qword ptr [rsp + 24]
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 703f
+    mov rdi, qword ptr [rsp + 32]
+703: mov rsi, r14; call a64_patch_b19 # [2] try_vcache
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
     mov edi, r13d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
@@ -487,14 +621,16 @@
     mov rdi, qword ptr [rsp + 16]; mov rsi, r14; call a64_patch_b19 # [8]
     mov rdi, qword ptr [rsp + 24]; mov rsi, r14; call a64_patch_b19 # [7]
     mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
-    mov r14, qword ptr [rip + g_code_len]
-    mov rdi, qword ptr [rsp + 40]; mov rsi, r14; call a64_patch_b19 # [4]
-    mov rdi, qword ptr [rsp + 48]; mov rsi, r14; call a64_patch_b19 # [3]
     # Save [5] (mremap_done) and [10] (have_buf) across mmap
     pop r15                                 # [10] have_buf
     add rsp, 24                             # discard [9],[8],[7]
     pop r14                                 # [5] mremap_done
-    add rsp, 24                             # discard [4],[3],[2]
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [4]
+    cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
+    jne 702f
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [3b]
+702: pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [3]
+    add rsp, 8                              # discard [2]
     push r14                                # [A] mremap_done
     push r15                                # [B] have_buf
 .Lavh_grow_mmap:
@@ -504,17 +640,28 @@
     mov edi, 0xD2800062; call a64_emit32    # x2 = 3 (PROT_RW)
     mov esi, 0x22
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov esi, 0x1002
+10: mov esi, 0x1002
 1:  mov edi, 3; call a64_mov_imm64          # x3 = MAP_PRIVATE | MAP_ANON
     mov edi, 0x92800004; call a64_emit32    # x4 = -1
     mov edi, 0xD2800005; call a64_emit32    # x5 = 0
-    mov edi, 222; mov esi, 197; call a64_emit_syscall_checked
+    mov edi, 222; mov esi, 197
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 11f
+    mov esi, 477                            # FreeBSD SYS_mmap
+11: call a64_emit_syscall_checked
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
     je 15f
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 15f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne .Lavh_grow_have_buf
 15: pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [B] have_buf
+    pop r14                                 # [A] mremap_done
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [S_DONE] sub-page hit!
+    push r14                                # re-push [A] mremap_done
     jmp .Lavh_grow_have_buf
 .Lavh_grow_win:
     # Windows ARM64: VirtualAlloc(NULL, x22, MEM_COMMIT|MEM_RESERVE=0x3000, PAGE_READWRITE=4)
@@ -569,7 +716,36 @@
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .Lavh_grow_free_win
     mov edi, 0xF9400001; call a64_emit32    # ldr x1, [x0, #0] (old_mapped)
+    mov edi, 0xF140043F; call a64_emit32    # cmp x1, #4096 (sub-page slab?)
+    mov edi, 2; call a64_emit_bcond_ph; push rax # [F0] b.hs do_unmap
+    # Return old sub-page slot to free_head[ctz(x1)-6]
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418508; call a64_emit32    # add x8, x8, #0x61, lsl #12
+    mov edi, 0x5280002B; call a64_emit32    # mov w11, #1
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x885FFD09; call a64_emit32    # ldaxr w9, [x8]
+    mov edi, 9; call a64_emit_cbnz_ph; mov r15, rax
+    mov edi, 0x880AFD0B; call a64_emit32    # stlxr w10, w11, [x8]
+    mov edi, 10; call a64_emit_cbz_ph; push rax # [F1]
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD503203F; call a64_emit32    # yield
+    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [F1]
+    mov edi, 0xDAC00029; call a64_emit32    # rbit x9, x1
+    mov edi, 0xDAC01129; call a64_emit32    # clz x9, x9
+    mov edi, 0xD1001929; call a64_emit32    # sub x9, x9, #6
+    mov edi, 0x9100810A; call a64_emit32    # add x10, x8, #0x20
+    mov edi, 0xF869794B; call a64_emit32    # ldr x11, [x10, x9, lsl #3]
+    mov edi, 0xF900040B; call a64_emit32    # str x11, [x0, #8]
+    mov edi, 0xF8297940; call a64_emit32    # str x0, [x10, x9, lsl #3]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+    call a64_emit_b_ph; push rax            # [F2] b free_done
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [F0]
     mov edi, 215; mov esi, 73; call a64_emit_syscall
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [F2]
+    add rsp, 8                              # discard [F0]
     jmp .Lavh_grow_free_done
 .Lavh_grow_free_win:
     mov edi, 0xD2800001; call a64_emit32    # x1 = 0
@@ -584,6 +760,8 @@
     cmp qword ptr [rip + g_target], TARGET_LINUX_ARM64
     je 16f
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 16f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 11f
 16: pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [A] mremap_done
 11: # actual_cap = (mapped_bytes - 16) / elem_size
@@ -615,12 +793,38 @@
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_ARM64
     je .Lavh_free_win
     mov edi, 0xF9400001; call a64_emit32    # ldr x1, [x0, #0]
-    # Linux & macOS ARM64: stash <= 256 KiB mapping in 1-slot atomic BSS cache at bss+0x61000
+    # Linux & macOS ARM64: sub-page small objects (< 4096B) return to free_head[cls] with 0 syscalls!
     cmp qword ptr [rip + g_bss_size], 0x62000
     jae 12f
     mov qword ptr [rip + g_bss_size], 0x62000
-12: mov edi, 9; mov esi, 4194304; call a64_mov_imm64
-    mov edi, 0xEB09003F; call a64_emit32    # cmp x1, #4194304 (4 MiB 1-slot cache)
+12: mov edi, 0xF140043F; call a64_emit32    # cmp x1, #4096
+    mov edi, 2; call a64_emit_bcond_ph; push rax # [VF0] b.hs big_free
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
+    mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov edi, 0x91418508; call a64_emit32    # add x8, x8, #0x61, lsl #12
+    mov edi, 0x5280002B; call a64_emit32    # mov w11, #1
+    mov r14, qword ptr [rip + g_code_len]
+    mov edi, 0x885FFD09; call a64_emit32    # ldaxr w9, [x8]
+    mov edi, 9; call a64_emit_cbnz_ph; mov r15, rax
+    mov edi, 0x880AFD0B; call a64_emit32    # stlxr w10, w11, [x8]
+    mov edi, 10; call a64_emit_cbz_ph; push rax # [VF1]
+    mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
+    mov edi, 0xD503203F; call a64_emit32    # yield
+    call a64_emit_b_ph; mov edi, eax; mov esi, r14d; call a64_patch_b26
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [VF1]
+    mov edi, 0xDAC00029; call a64_emit32    # rbit x9, x1
+    mov edi, 0xDAC01129; call a64_emit32    # clz x9, x9
+    mov edi, 0xD1001929; call a64_emit32    # sub x9, x9, #6
+    mov edi, 0x9100810A; call a64_emit32    # add x10, x8, #0x20
+    mov edi, 0xF869794B; call a64_emit32    # ldr x11, [x10, x9, lsl #3]
+    mov edi, 0xF900040B; call a64_emit32    # str x11, [x0, #8]
+    mov edi, 0xF8297940; call a64_emit32    # str x0, [x10, x9, lsl #3]
+    mov edi, 0x889FFD1F; call a64_emit32    # stlr wzr, [x8]
+    call a64_emit_b_ph; push rax            # [VF2] b free_done
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [VF0]
+    mov edi, 9; mov esi, 262144; call a64_mov_imm64
+    mov edi, 0xEB09003F; call a64_emit32    # cmp x1, #262144 (256 KiB 1-slot cache; larger buffers unmap immediately!)
     mov edi, 8; call a64_emit_bcond_ph; push rax # [1] b.hi munmap
     mov r14, qword ptr [rip + g_code_len]
     mov edi, 0x90000008; call a64_emit32    # adrp x8, bss_page
@@ -648,6 +852,8 @@
     mov edi, 215; mov esi, 73; call a64_emit_syscall
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [4]
     add rsp, 16                             # discard [3],[1]
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [VF2]
+    add rsp, 8                              # discard [VF0]
     jmp .Lavh_free_done
 .Lavh_free_win:
     mov edi, 0xA9BF7BFD; call a64_emit32    # stp x29, x30, [sp, #-16]!
@@ -1328,8 +1534,10 @@
     mov edi, 63; mov esi, 3; call a64_emit_syscall
     xor r14d, r14d
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 10f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 1f
-    mov edi, 2; call a64_emit_bcond_ph; mov r14, rax # b.cs eof (macOS)
+10: mov edi, 2; call a64_emit_bcond_ph; mov r14, rax # b.cs eof (macOS/FreeBSD)
 1:  mov edi, 0xF100041F; call a64_emit32    # cmp x0, #1
     mov edi, 1; call a64_emit_bcond_ph; push rax # [1] b.ne eof
     mov edi, 0xD2800034; call a64_emit32    # x20 = 1 (got_any)
@@ -2007,8 +2215,9 @@
     mov edi, 0xAA0203F5; call a64_emit32    # x21 = len
     mov edi, 0xAA0303F6; call a64_emit32    # x22 = mode
     mov edi, 22; call a64_emit_cbnz_ph; push rax # [1] mode!=0 -> write
-    # Read branch: openat(-100, path, 0, 0) / macOS open(path, 0, 0)
+    # Read branch: openat(-100, path, 0, 0) / BSD open(path, 0, 0)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 1f
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 0xAA1303E1; call a64_emit32
     mov edi, 0xD2800002; call a64_emit32
@@ -2042,6 +2251,7 @@
     # Write branch
     mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [1]
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64; je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64; je 3f
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 0xAA1303E1; call a64_emit32
     mov edi, 2; mov esi, 0x241; call a64_mov_imm64
@@ -2172,6 +2382,8 @@ a64_emit_fs_path_op:
     mov edi, 1; call a64_emit_bcond_ph; mov r12, rax
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 2; mov esi, 0755; call a64_mov_imm64
@@ -2186,6 +2398,8 @@ a64_emit_fs_path_op:
     mov edi, 1; call a64_emit_bcond_ph; mov r12, rax
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 3f
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 2; mov esi, 0x200; call a64_mov_imm64 # AT_REMOVEDIR
@@ -2197,6 +2411,8 @@ a64_emit_fs_path_op:
     mov edi, 0xF100095F; call a64_emit32    # cmp x10, #2
     mov edi, 1; call a64_emit_bcond_ph; mov r12, rax
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 4f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     je 4f
     mov edi, 0xAA0103E3; call a64_emit32    # mov x3, x1 (to)
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (from)
@@ -2240,7 +2456,7 @@ a64_emit_fs_stat_op:
     mov rax, qword ptr [rip + g_code_len]
     lea rcx, [rip + g_helper_offs]
     mov qword ptr [rcx + HELPER_FS_STAT_OP * 8], rax
-    mov edi, 0xD10283FF; call a64_emit32    # sub sp, sp, #160
+    mov edi, 0xD103C3FF; call a64_emit32    # sub sp, sp, #240 (fits Linux/macOS/FreeBSD 224B stat)
     mov edi, 0xAA0103E9; call a64_emit32    # mov x9, x1 (out_res)
     mov edi, 0xAA0203EA; call a64_emit32    # mov x10, x2 (op)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
@@ -2251,7 +2467,11 @@ a64_emit_fs_stat_op:
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
     jmp 2f
 1:  mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
-2:  mov edi, 79; mov esi, 338; call a64_emit_syscall_checked
+2:  mov edi, 79; mov esi, 338
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 21f
+    mov esi, 552                            # FreeBSD SYS_fstatat
+21: call a64_emit_syscall_checked
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 11; call a64_emit_bcond_ph; mov r12, rax # b.lt err
     # op == 2: fileSize
@@ -2259,7 +2479,11 @@ a64_emit_fs_stat_op:
     mov edi, 1; call a64_emit_bcond_ph; mov r13, rax # b.ne bool_op
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 31f
     mov edi, 0xF9401BE0; call a64_emit32    # ldr x0, [sp, #48] (Linux st_size)
+    jmp 4f
+31: mov edi, 0xF9403BE0; call a64_emit32    # ldr x0, [sp, #112] (FreeBSD st_size)
     jmp 4f
 3:  mov edi, 0xF94033E0; call a64_emit32    # ldr x0, [sp, #96] (macOS st_size)
 4:  mov edi, 0xF900013F; call a64_emit32    # str xzr, [x9, #0]
@@ -2270,7 +2494,11 @@ a64_emit_fs_stat_op:
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 5f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 51f
     mov edi, 0xB94013E9; call a64_emit32    # ldr w9, [sp, #16] (Linux st_mode)
+    jmp 6f
+51: mov edi, 0x794033E9; call a64_emit32    # ldrh w9, [sp, #24] (FreeBSD st_mode)
     jmp 6f
 5:  mov edi, 0x79400BE9; call a64_emit32    # ldrh w9, [sp, #4] (macOS st_mode)
 6:  mov edi, 0x12140D29; call a64_emit32    # and w9, w9, #0xF000
@@ -2301,7 +2529,7 @@ a64_emit_fs_stat_op:
     mov edi, dword ptr [rbp - 16]; call a64_patch_b26
     mov edi, dword ptr [rbp - 24]; call a64_patch_b26
     mov edi, dword ptr [rbp - 32]; call a64_patch_b26
-    mov edi, 0x910283FF; call a64_emit32    # add sp, sp, #160
+    mov edi, 0x9103C3FF; call a64_emit32    # add sp, sp, #240
     mov edi, 0xD65F03C0; call a64_emit32    # ret
     pop r14; pop r13; pop r12; pop rbx
     leave
@@ -2331,10 +2559,16 @@ a64_emit_fs_list_dir:
 
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 11f
     mov edi, 0; mov rsi, -100; call a64_mov_imm64
     mov edi, 0xAA1303E1; call a64_emit32    # mov x1, x19
     mov edi, 2; mov esi, 0x4000; call a64_mov_imm64  # ARM64 Linux O_DIRECTORY
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    jmp 2f
+11: mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
+    mov edi, 1; mov esi, 0x20000; call a64_mov_imm64 # FreeBSD O_DIRECTORY
+    mov edi, 0xD2800002; call a64_emit32    # mov x2, #0
     jmp 2f
 1:  mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
     mov edi, 1; mov esi, 0x100000; call a64_mov_imm64 # macOS O_DIRECTORY
@@ -2351,9 +2585,15 @@ a64_emit_fs_list_dir:
     mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
     mov edi, 0xD2820002; call a64_emit32    # mov x2, #4096
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 30f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     jne 3f
-    mov edi, 0x914007E3; call a64_emit32    # add x3, sp, #4096 (&basep)
-3:  mov edi, 61; mov esi, 344; call a64_emit_syscall_checked
+30: mov edi, 0x914007E3; call a64_emit32    # add x3, sp, #4096 (&basep)
+3:  mov edi, 61; mov esi, 344
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 31f
+    mov esi, 554                            # FreeBSD SYS_getdirentries
+31: call a64_emit_syscall_checked
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
     mov edi, 13; call a64_emit_bcond_ph; mov qword ptr [rbp - 16], rax # b.le close_fd
     mov edi, 0xAA0003F6; call a64_emit32    # mov x22, x0 (nread)
@@ -2370,7 +2610,11 @@ a64_emit_fs_list_dir:
     mov edi, r13d; mov rsi, rbx; call a64_patch_b19
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 4f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 41f
     mov edi, 0x91004F19; call a64_emit32    # add x25, x24, #19 (Linux d_name)
+    jmp 5f
+41: mov edi, 0x91006319; call a64_emit32    # add x25, x24, #24 (FreeBSD ino64 d_name)
     jmp 5f
 4:  mov edi, 0x91005719; call a64_emit32    # add x25, x24, #21 (macOS d_name)
 5:  mov edi, 0x8B0902F7; call a64_emit32    # add x23, x23, x9
@@ -2458,11 +2702,11 @@ a64_emit_os_misc:
     mov edi, 0x9B0C7D6B; call a64_emit32    # mul x11, x11, x12 (nsec)
     mov edi, 0xF90003E9; call a64_emit32    # str x9, [sp, #0]
     mov edi, 0xF90007EB; call a64_emit32    # str x11, [sp, #8]
-    # Linux writes the remaining interval back to the same timespec on EINTR.
+    # Linux/FreeBSD write the remaining interval back to the same timespec on EINTR.
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
     mov edi, 0x910003E1; call a64_emit32    # mov x1, sp
-    mov edi, 101; mov esi, 93; call a64_emit_syscall
+    mov edi, 101; mov esi, 240; call a64_emit_syscall_checked # Linux 101 / FreeBSD 240
     mov edi, 0xB100101F; call a64_emit32    # cmn x0, #4 (-EINTR)
     xor edi, edi; call a64_emit_bcond_ph    # b.eq retry
     mov edi, eax; mov esi, ebx; call a64_patch_b19
@@ -2491,9 +2735,13 @@ a64_emit_os_misc:
     je 3f
     mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
     mov edi, 1; mov esi, 1024; call a64_mov_imm64
-    mov edi, 17; mov esi, 5; call a64_emit_syscall_checked
+    mov edi, 17; mov esi, 326; call a64_emit_syscall_checked # Linux getcwd(17) / FreeBSD __getcwd(326)
     mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
-    mov edi, 13; call a64_emit_bcond_ph; mov qword ptr [rbp - 8], rax # b.le empty
+    mov edi, 13                             # Linux: <= 0 is error
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 31f
+    mov edi, 11                             # FreeBSD __getcwd returns 0 on success, < 0 on error
+31: call a64_emit_bcond_ph; mov qword ptr [rbp - 8], rax
     mov qword ptr [rbp - 16], 0
     jmp 4f
 3:  lea rdi, [rip + .La64_dot]; mov esi, 1; call a64_add_rodata
@@ -2575,7 +2823,7 @@ a64_emit_os_exec:
     je 1f
     mov edi, 0xAA1A03E0; call a64_emit32    # mov x0, x26 (&fds)
     mov edi, 0xD2800001; call a64_emit32    # mov x1, #0
-    mov edi, 59; mov esi, 42; call a64_emit_syscall_checked
+    mov edi, 59; mov esi, 542; call a64_emit_syscall_checked # Linux pipe2(59) / FreeBSD pipe2(542)
     mov edi, 0xF100001F; call a64_emit32
     mov edi, 11; call a64_emit_bcond_ph; mov qword ptr [rbp - 8], rax # b.lt err
     jmp 2f
@@ -2588,6 +2836,8 @@ a64_emit_os_exec:
 
     # fork / clone
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 3f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
     je 3f
     mov edi, 0xD2800220; call a64_emit32    # mov x0, #17 (SIGCHLD)
     mov edi, 0xD2800001; call a64_emit32    # x1 = 0
@@ -2751,10 +3001,18 @@ a64_emit_b_to:
 a64_emit_futex_sys:
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .Laef_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je .Laef_fbsd
     mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
     mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
     mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
     mov edi, 98; xor esi, esi; jmp a64_emit_syscall
+.Laef_fbsd:
+    # FreeBSD _umtx_op(x0=addr, x1=0->15(WAIT_UINT_PRIVATE)|1->16(WAKE_PRIVATE), x2=val, 0, 0)
+    mov edi, 0x91003C21; call a64_emit32    # add x1, x1, #15
+    mov edi, 0xD2800003; call a64_emit32    # mov x3, #0
+    mov edi, 0xD2800004; call a64_emit32    # mov x4, #0
+    xor edi, edi; mov esi, 454; jmp a64_emit_syscall
 .Laef_mac:
     # Darwin XNU __ulock_wait(515) / __ulock_wake(516):
     # Input: x0=addr, x1=op (0=WAIT, 1=WAKE), x2=val_or_cnt
@@ -2786,10 +3044,16 @@ a64_emit_mmap_anon:
     mov edi, 0xD2800062; call a64_emit32    # mov x2, #3 (PROT_RW)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
     mov edi, 0xD2800443; call a64_emit32    # mov x3, #0x22 (Linux MAP_PRIVATE | MAP_ANONYMOUS)
     jmp 2f
-1:  mov edi, 3; mov esi, 0x1002; call a64_mov_imm64 # x3 = Darwin MAP_PRIVATE | MAP_ANON
+1:  mov edi, 3; mov esi, 0x1002; call a64_mov_imm64 # x3 = BSD MAP_PRIVATE | MAP_ANON
 2:  mov edi, 0x92800004; call a64_emit32    # mov x4, #-1
     mov edi, 0xD2800005; call a64_emit32    # mov x5, #0
-    mov edi, 222; mov esi, 197; jmp a64_emit_syscall_checked
+    mov edi, 222; mov esi, 197
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    jne 3f
+    mov esi, 477                            # FreeBSD SYS_mmap
+3:  jmp a64_emit_syscall_checked
 

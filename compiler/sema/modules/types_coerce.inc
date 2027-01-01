@@ -270,7 +270,11 @@ sema_coerce:
     mov esi, r12d
     call ty_can_widen
     test eax, eax
-    jnz .Lco_ok
+    jz .Lco_bad
+    mov rdi, rbx
+    mov esi, r12d
+    call sema_widen_word_pair
+    jmp .Lco_ok
 .Lco_bad:
     mov eax, -1
     jmp .Lco_ret
@@ -280,6 +284,49 @@ sema_coerce:
     pop r12
     pop rbx
     ret
+
+# A 32-bit target needs both a sign/zero extension and the extra argument
+# slot when a narrow expression is widened to a register pair. Reuse the
+# explicit cast path so expression evaluation still uses the original type.
+# rdi = expression node pointer, esi = wider type
+sema_widen_word_pair:
+    cmp esi, TY_I64
+    je 1f
+    cmp esi, TY_U64
+    jne 3f
+1:  mov eax, dword ptr [rip + g_target]
+    cmp eax, TARGET_RISCV32
+    je 2f
+    cmp eax, TARGET_LINUX_X86
+    je 2f
+    cmp eax, TARGET_WINDOWS_X86
+    je 2f
+    cmp eax, TARGET_LINUX_ARM32
+    je 2f
+    cmp eax, TARGET_WINDOWS_ARM32
+    jne 3f
+2:  push rbx
+    mov rbx, rdi
+    push rsi
+    xor edi, edi
+    xor esi, esi
+    call node_alloc
+    mov rsi, rbx
+    mov rdi, rdx
+    mov ecx, 8
+    rep movsq
+    mov dword ptr [rdx + NODE_OFF_NEXT], -1
+    pop rsi
+    mov ecx, dword ptr [rbx + NODE_OFF_TYPE]
+    mov dword ptr [rbx + NODE_OFF_AUX], ecx
+    mov dword ptr [rbx + NODE_OFF_KIND], NODE_CAST
+    mov dword ptr [rbx + NODE_OFF_FLAGS], 0
+    mov dword ptr [rbx + NODE_OFF_TYPE], esi
+    mov dword ptr [rbx + NODE_OFF_EXTRA], esi
+    mov qword ptr [rbx + NODE_OFF_A], rax
+    mov dword ptr [rbx + NODE_OFF_SYM], -1
+    pop rbx
+3:  ret
 
 # sema_unify(rdi=a_idx, rsi=b_idx, edx=a_type, ecx=b_type) -> eax (common type or -1)
 sema_unify:
@@ -358,6 +405,11 @@ sema_unify:
     call ty_can_widen
     test eax, eax
     jz .Lsu_try_rev
+    mov rdi, r12
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    mov esi, r15d
+    call sema_widen_word_pair
     mov eax, r15d
     jmp .Lsu_ret
 .Lsu_try_rev:
@@ -366,6 +418,11 @@ sema_unify:
     call ty_can_widen
     test eax, eax
     jz .Lsu_fail
+    mov rdi, r13
+    shl rdi, NODE_SHIFT
+    add rdi, qword ptr [rip + g_nodes]
+    mov esi, r14d
+    call sema_widen_word_pair
     mov eax, r14d
     jmp .Lsu_ret
 .Lsu_fail:

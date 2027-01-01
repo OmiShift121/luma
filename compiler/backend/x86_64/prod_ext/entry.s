@@ -191,14 +191,18 @@ xpe_hex_to_bytes:
 1:  ret
 2:  mov eax, -1; ret
 
-# xpe_syscall6(rdi,rsi,rdx,r10,r8,r9 = args; eax=linux_nr, ecx=darwin_nr; uses r15=os_flag) -> rax
+# xpe_syscall6(rdi,rsi,rdx,r10,r8,r9 = args; eax=linux_nr, ecx=darwin_nr; uses r15=os_flag: 0=Linux, 1=Darwin, 2=FreeBSD) -> rax
 xpe_syscall6:
     test r15, r15; jnz 1f
     syscall
     ret
 1:  mov eax, ecx
+    cmp r15, 2; je 3f
     or  eax, 0x2000000
-    syscall
+    jmp 4f
+3:  cmp eax, 230; jne 4f        # Darwin poll(230) -> FreeBSD poll(209)
+    mov eax, 209
+4:  syscall
     jnc 2f
     neg rax
 2:  ret
@@ -212,6 +216,7 @@ xpe_getrandom:
     mov rdi, rbx
     mov rsi, r12
     test r15, r15; jz 2f
+    cmp r15, 2; je 3f
     cmp rsi, 256; jbe 11f
     mov rsi, 256
 11: mov eax, 0x20001F4          # Darwin getentropy = 500
@@ -220,6 +225,14 @@ xpe_getrandom:
     pop rsi
     jc 9f
     add rbx, rsi; sub r12, rsi; jmp 1b
+3:  xor edx, edx
+    mov eax, 563                # FreeBSD getrandom
+    syscall
+    jnc 31f
+    cmp eax, 4; je 1b           # EINTR retry
+    jmp 9f
+31: test rax, rax; jle 9f
+    add rbx, rax; sub r12, rax; jmp 1b
 2:  xor edx, edx
     mov eax, 318                # Linux getrandom
     syscall

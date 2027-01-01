@@ -8,6 +8,9 @@
 
 .equ X32_MAX_JUMPS,  16384
 .equ X32_MAX_TRAPS,  65536
+.equ X32_HELPER_DIVMOD64, HELPER_PAR_FOR
+.equ X32_HELPER_MUL64,    HELPER_PAR_BINREC
+.equ X32_HELPER_SH64,     HELPER_PAR_SLICE_DC
 
 SEC_BSS
 .p2align 3
@@ -20,14 +23,30 @@ x32_cur_fn_idx:   .quad 0
 x32_loop_depth:   .quad 0
 x32_brk_cnt:      .quad 0
 x32_cnt_cnt:      .quad 0
-x32_brk_offs:     .space X32_MAX_JUMPS * 4
-x32_brk_depths:   .space X32_MAX_JUMPS * 4
-x32_cnt_offs:     .space X32_MAX_JUMPS * 4
-x32_cnt_depths:   .space X32_MAX_JUMPS * 4
+x32_brk_offs:     .quad 0
+x32_brk_depths:   .quad 0
+x32_cnt_offs:     .quad 0
+x32_cnt_depths:   .quad 0
 x32_trap_cnt:     .quad 0
-x32_trap_tab:     .space X32_MAX_TRAPS * 16     # { jcc_disp_off(4), trap_code(4), pad(8) }
+x32_trap_tab:     .quad 0                       # { jcc_disp_off(4), trap_code(4), pad(8) }
 
 SEC_TEXT
+
+x32_ensure_bufs:
+    cmp qword ptr [rip + x32_brk_offs], 0
+    jne 1f
+    mov rdi, (X32_MAX_JUMPS * 4) * 4 + (X32_MAX_TRAPS * 16)
+    call sys_mmap_anon
+    mov qword ptr [rip + x32_brk_offs], rax
+    add rax, X32_MAX_JUMPS * 4
+    mov qword ptr [rip + x32_brk_depths], rax
+    add rax, X32_MAX_JUMPS * 4
+    mov qword ptr [rip + x32_cnt_offs], rax
+    add rax, X32_MAX_JUMPS * 4
+    mov qword ptr [rip + x32_cnt_depths], rax
+    add rax, X32_MAX_JUMPS * 4
+    mov qword ptr [rip + x32_trap_tab], rax
+1:  ret
 
 # Modular subsystems (zero-overhead assembler includes)
 .include "compiler/backend/x86_32/modules/emit_utils.inc"

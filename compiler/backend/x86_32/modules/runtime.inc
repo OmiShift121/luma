@@ -43,8 +43,10 @@ x32_emit_runtime_helpers:
     test rbx, rax; jnz 2f
     test qword ptr [rip + g_used_helpers2], HBIT2_STR_SCOPE; jz 1f
 2:  or rbx, HBIT_STR_ALLOC | HBIT_TRAP
-1:
-    lea r12, [rip + g_helper_offs]
+1:  mov rax, (1 << X32_HELPER_DIVMOD64) | (1 << X32_HELPER_MUL64) | (1 << X32_HELPER_SH64)
+    test rbx, rax; jz 3f
+    or rbx, HBIT_TRAP
+3:  lea r12, [rip + g_helper_offs]
 
     # --- HELPER_PRINT_NL ---
     bt rbx, HELPER_PRINT_NL; jnc .Lx32h_pstr
@@ -76,35 +78,27 @@ x32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
 
-    # --- HELPER_PRINT_I64 (eax = signed i32) ---
+    # --- HELPER_PRINT_I64 / HELPER_PRINT_U64 (edx:eax = 64-bit integer) ---
 .Lx32h_pint:
-    bt rbx, HELPER_PRINT_I64; jnc .Lx32h_pbool
+    mov rax, HBIT_PRINT_I64 | HBIT_PRINT_U64
+    test rbx, rax; jz .Lx32h_pbool
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_I64 * 8], rax
+    mov edi, 0xC931; call x32_u16                      # xor ecx, ecx (signed)
+    mov edi, 0x05EB; call x32_u16                      # jmp +5 (skip mov ecx, 1)
+    mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_U64 * 8], rax
+    mov edi, 1; mov esi, 1; call x32_emit_mov_imm      # mov ecx, 1 (unsigned)
+    # Prologue & 64-bit decimal formatting into [ebp-32..ebp-1]
     mov edi, 0x55; call x32_u8; mov edi, 0x89; call x32_u8; mov edi, 0xE5; call x32_u8 # push ebp; mov ebp, esp
     mov edi, 0x83; call x32_u8; mov edi, 0xEC; call x32_u8; mov edi, 32; call x32_u8   # sub esp, 32
     mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8 # push ebx, esi, edi
-    mov edi, 0x8D; call x32_u8; mov edi, 0x7D; call x32_u8; mov edi, 0xFF; call x32_u8 # lea edi, [ebp-1] (end of buf)
-    mov edi, 0x31; call x32_u8; mov edi, 0xF6; call x32_u8                             # xor esi, esi (neg flag)
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8                             # test eax, eax
-    mov edi, 0x79; call x32_u8; mov edi, 3; call x32_u8                                # jns +3
-    mov edi, 0x46; call x32_u8                                                         # inc esi
-    mov edi, 0xF7; call x32_u8; mov edi, 0xD8; call x32_u8                             # neg eax (u32 magnitude, handles INT_MIN!)
-    mov edi, 1; mov esi, 10; call x32_emit_mov_imm                                     # mov ecx, 10
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8                             # xor edx, edx
-    mov edi, 0xF7; call x32_u8; mov edi, 0xF1; call x32_u8                             # div ecx
-    mov edi, 0x80; call x32_u8; mov edi, 0xC2; call x32_u8; mov edi, 48; call x32_u8   # add dl, '0'
-    mov edi, 0x4F; call x32_u8                                                         # dec edi
-    mov edi, 0x88; call x32_u8; mov edi, 0x17; call x32_u8                             # mov [edi], dl
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8                             # test eax, eax
-    mov edi, 0x85; call x32_emit_jcc_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
-    mov edi, 0x85; call x32_u8; mov edi, 0xF6; call x32_u8                             # test esi, esi
-    mov edi, 0x74; call x32_u8; mov edi, 4; call x32_u8                                # je +4
-    mov edi, 0x4F; call x32_u8                                                         # dec edi
-    mov edi, 0xC6; call x32_u8; mov edi, 0x07; call x32_u8; mov edi, 45; call x32_u8   # mov byte [edi], '-'
-    mov edi, 0x89; call x32_u8; mov edi, 0xF9; call x32_u8                             # mov ecx, edi
-    mov edi, 0x8D; call x32_u8; mov edi, 0x55; call x32_u8; mov edi, 0xFF; call x32_u8 # lea edx, [ebp-1]
-    mov edi, 0x29; call x32_u8; mov edi, 0xFA; call x32_u8                             # sub edx, edi
+    lea rsi, [rip + .Lx32_fmt64]
+    lea rcx, [rip + .Lx32_fmt64_end]
+    sub rcx, rsi
+    mov rdi, qword ptr [rip + g_code_buf]; add rdi, r13
+    add qword ptr [rip + g_code_len], rcx
+    rep movsb
+    # .Lx32_fmt64 leaves ecx=ptr, edx=len
     xor r8d, r8d; call x32_emit_write_buf
     mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0x5B; call x32_u8
     mov edi, 0xC9; call x32_u8; mov edi, 0xC3; call x32_u8
@@ -407,22 +401,57 @@ x32_emit_runtime_helpers:
     rep movsb
 
 .Lx32h_sleep:
-    test qword ptr [rip + g_used_helpers2], HBIT2_OS_MISC; jz .Lx32h_osexec
-    mov rdi, qword ptr [rip + g_code_len]
-    mov qword ptr [r12 + HELPER_OS_MISC * 8], rdi
+    test qword ptr [rip + g_used_helpers2], HBIT2_OS_MISC; jz .Lx32h_now_ms
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_OS_MISC * 8], r13
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 1f
     lea rsi, [rip + .Lx32_sleep]
     lea rcx, [rip + .Lx32_sleep_end]
-    sub rcx, rsi
-    add rdi, qword ptr [rip + g_code_buf]
+    jmp 2f
+1:  lea rdi, [r13 + .Lx32_win_sleep_iat - .Lx32_win_sleep]
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    lea rdi, [r13 + .Lx32_win_sleep_iat2 - .Lx32_win_sleep]
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    lea rsi, [rip + .Lx32_win_sleep]
+    lea rcx, [rip + .Lx32_win_sleep_end]
+2:  sub rcx, rsi
+    mov rdi, qword ptr [rip + g_code_buf]; add rdi, r13
     add qword ptr [rip + g_code_len], rcx
     rep movsb
-    jmp .Lx32h_osexec
-1:  mov edi, 0xC085; call x32_u16                    # test eax, eax
-    mov edi, 0x077E; call x32_u16                    # jle done
-    mov edi, 0x50; call x32_u8
-    mov edi, WIN_IAT_SLEEP; call x32_emit_call_iat
+
+.Lx32h_now_ms:
+    bt rbx, HELPER_OS_NOW_MS; jnc .Lx32h_math64
+    mov r13, qword ptr [rip + g_code_len]
+    mov qword ptr [r12 + HELPER_OS_NOW_MS * 8], r13
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 1f
+    lea rsi, [rip + .Lx32_now_ms]
+    lea rcx, [rip + .Lx32_now_ms_end]
+    sub rcx, rsi
+    mov rdi, qword ptr [rip + g_code_buf]; add rdi, r13
+    add qword ptr [rip + g_code_len], rcx
+    rep movsb
+    jmp .Lx32h_math64
+1:  mov edi, WIN_IAT_GET_TICK_CNT64; call x32_emit_call_iat
     mov edi, 0xC3; call x32_u8
+
+.Lx32h_math64:
+    mov rax, (1 << X32_HELPER_DIVMOD64) | (1 << X32_HELPER_MUL64) | (1 << X32_HELPER_SH64)
+    test rbx, rax; jz .Lx32h_osexec
+    mov r13, qword ptr [rip + g_code_len]
+    lea rsi, [rip + .Lx32m_start]
+    lea rcx, [rip + .Lx32m_end]
+    sub rcx, rsi
+    mov rdi, qword ptr [rip + g_code_buf]; add rdi, r13
+    add qword ptr [rip + g_code_len], rcx
+    rep movsb
+    lea rax, [r13 + .Lx32m_mul64 - .Lx32m_start]
+    mov qword ptr [r12 + X32_HELPER_MUL64 * 8], rax
+    lea rax, [r13 + .Lx32m_divmod64 - .Lx32m_start]
+    mov qword ptr [r12 + X32_HELPER_DIVMOD64 * 8], rax
+    lea rax, [r13 + .Lx32m_sh64 - .Lx32m_start]
+    mov qword ptr [r12 + X32_HELPER_SH64 * 8], rax
+    lea rdi, [r13 + .Lx32m_trap - .Lx32m_start]
+    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; xor ecx, ecx; call patch_add
 
     # --- HELPER_OS_EXEC(eax=cmd) -> eax=exit_code ---
 .Lx32h_osexec:
@@ -770,40 +799,50 @@ SEC_RODATA
     pop ebx
     ret
 
-.Lx32t_itoa:                          # eax=integer, ecx=unsigned flag
+.Lx32t_itoa:                          # edx:eax=64-bit integer, ecx=unsigned flag
     push ebx
     push edi
     push esi
-    sub esp, 16
-    lea edi, [esp + 15]
-    xor esi, esi
+    sub esp, 28
+    mov dword ptr [esp], 0            # neg flag
     test ecx, ecx
     jnz 1f
-    test eax, eax
+    test edx, edx
     jns 1f
-    inc esi
-    neg eax                           # unsigned magnitude handles INT_MIN
-1:  mov ebx, 10
-2:  xor edx, edx
+    mov dword ptr [esp], 1
+    neg eax
+    adc edx, 0
+    neg edx
+1:  mov esi, edx                      # esi = hi
+    mov edi, eax                      # edi = lo
+    lea ecx, [esp + 27]               # write cursor (backwards)
+    mov ebx, 10
+2:  mov eax, esi
+    xor edx, edx
     div ebx
+    mov esi, eax                      # hi' = hi / 10
+    mov eax, edi
+    div ebx                           # (hi%10:lo) / 10 -> eax=lo', edx=digit
+    mov edi, eax
     add dl, 48
-    dec edi
-    mov byte ptr [edi], dl
-    test eax, eax
+    dec ecx
+    mov byte ptr [ecx], dl
+    mov eax, esi
+    or eax, edi
     jnz 2b
-    test esi, esi
-    jz 3f
-    dec edi
-    mov byte ptr [edi], 45
-3:  mov esi, edi
-    lea ecx, [esp + 15]
+    cmp dword ptr [esp], 0
+    je 3f
+    dec ecx
+    mov byte ptr [ecx], 45
+3:  mov esi, ecx
+    lea ecx, [esp + 27]
     sub ecx, esi
     lea eax, [ecx + 1]
     call .Lx32t_alloc
     mov edi, eax
     rep movsb
     mov byte ptr [edi], 0
-    add esp, 16
+    add esp, 28
     pop esi
     pop edi
     pop ebx
@@ -916,27 +955,434 @@ SEC_RODATA
 1:  ret
 .Lx32t_win_end:
 
-.Lx32_sleep:
-    test eax, eax
-    jle 2f
-    push ebx
+.Lx32_fmt64:                          # edx:eax=64-bit int, ecx=unsigned; formats into [ebp-32..ebp-1] -> ecx=ptr, edx=len
+    mov dword ptr [ebp - 32], 0       # neg flag
+    test ecx, ecx
+    jnz 1f
+    test edx, edx
+    jns 1f
+    mov dword ptr [ebp - 32], 1
+    neg eax
+    adc edx, 0
+    neg edx
+1:  mov esi, edx                      # hi
+    mov edi, eax                      # lo
+    lea ecx, [ebp - 1]
+    mov ebx, 10
+2:  mov eax, esi
     xor edx, edx
-    mov ecx, 1000
-    div ecx
-    imul edx, edx, 1000000
-    push edx
-    push eax
-    mov ebx, esp
-    mov ecx, esp
-1:  mov eax, 162                       # i386 nanosleep, reuse remaining time on EINTR
+    div ebx
+    mov esi, eax
+    mov eax, edi
+    div ebx
+    mov edi, eax
+    add dl, 48
+    dec ecx
+    mov byte ptr [ecx], dl
+    mov eax, esi
+    or eax, edi
+    jnz 2b
+    cmp dword ptr [ebp - 32], 0
+    je 3f
+    dec ecx
+    mov byte ptr [ecx], 45
+3:  lea edx, [ebp - 1]
+    sub edx, ecx
+.Lx32_fmt64_end:
+
+.Lx32_sleep:                          # edx:eax = ms (signed i64)
+    test edx, edx
+    js 2f
+    mov ecx, eax
+    or ecx, edx
+    jz 2f
+    push ebx
+    push esi
+    mov ebx, 1000
+    mov esi, eax                      # save ms_lo
+    mov eax, edx                      # ms_hi
+    xor edx, edx
+    div ebx                           # eax = sec_hi, edx = rem_hi
+    push eax                          # [esp] = sec_hi
+    mov eax, esi                      # rem_hi:ms_lo
+    div ebx                           # eax = sec_lo, edx = ms_rem (0..999)
+    imul edx, edx, 1000000            # nsec_lo
+    pop esi                           # sec_hi
+    sub esp, 16
+    mov dword ptr [esp + 0], eax      # tv_sec lo
+    mov dword ptr [esp + 4], esi      # tv_sec hi
+    mov dword ptr [esp + 8], edx      # tv_nsec lo
+    mov dword ptr [esp + 12], 0       # tv_nsec hi
+    push edi
+1:  xor ebx, ebx                      # CLOCK_REALTIME = 0
+    xor ecx, ecx                      # flags = 0
+    lea edx, [esp + 4]                # &req64
+    lea esi, [esp + 4]                # &rem64
+    mov eax, 407                      # i386 SYS_clock_nanosleep_time64
+    int 0x80
+    cmp eax, -4                       # -EINTR
+    je 1b
+    cmp eax, -38                      # -ENOSYS fallback (< Linux 5.1)
+    jne 3f
+    mov eax, dword ptr [esp + 4]      # sec_lo
+    mov edx, dword ptr [esp + 12]     # nsec_lo
+    mov dword ptr [esp + 4], eax
+    mov dword ptr [esp + 8], edx
+    lea ebx, [esp + 4]
+    lea ecx, [esp + 4]
+4:  mov eax, 162                      # i386 SYS_nanosleep
     int 0x80
     cmp eax, -4
-    je 1b
-    add esp, 8
+    je 4b
+3:  pop edi
+    add esp, 16
+    pop esi
     pop ebx
 2:  ret
-
 .Lx32_sleep_end:
+
+.Lx32_win_sleep:                      # edx:eax = ms (signed i64)
+    test edx, edx
+    js 9f
+    mov ecx, eax
+    or ecx, edx
+    jz 9f
+    push esi
+    push edi
+    mov esi, eax
+    mov edi, edx
+1:  test edi, edi
+    jnz 2f
+    test esi, esi
+    jns 3f
+2:  push 0x7fffffff
+    .byte 0xff, 0x15
+.Lx32_win_sleep_iat: .long 0
+    sub esi, 0x7fffffff
+    sbb edi, 0
+    jmp 1b
+3:  test esi, esi
+    jz 4f
+    push esi
+    .byte 0xff, 0x15
+.Lx32_win_sleep_iat2: .long 0
+4:  pop edi
+    pop esi
+9:  ret
+.Lx32_win_sleep_end:
+
+.Lx32_now_ms:                         # -> edx:eax = Unix epoch ms (Y2038-safe)
+    push ebx
+    sub esp, 16
+    xor ebx, ebx                      # CLOCK_REALTIME = 0
+    mov ecx, esp
+    mov eax, 403                      # i386 SYS_clock_gettime64
+    int 0x80
+    cmp eax, -38                      # -ENOSYS fallback
+    jne 1f
+    xor ebx, ebx
+    mov ecx, esp
+    mov eax, 265                      # i386 SYS_clock_gettime
+    int 0x80
+    mov eax, dword ptr [esp + 4]      # nsec32
+    mov dword ptr [esp + 8], eax
+    mov eax, dword ptr [esp + 0]      # sec32
+    cdq
+    mov dword ptr [esp + 4], edx
+1:  mov eax, dword ptr [esp + 8]      # nsec
+    xor edx, edx
+    mov ecx, 1000000
+    div ecx                           # eax = ms_frac
+    mov ecx, eax
+    mov eax, dword ptr [esp + 0]      # sec_lo
+    mov ebx, 1000
+    mul ebx                           # edx:eax = sec_lo * 1000
+    mov ebx, dword ptr [esp + 4]      # sec_hi
+    imul ebx, ebx, 1000
+    add edx, ebx
+    add eax, ecx
+    adc edx, 0
+    add esp, 16
+    pop ebx
+    ret
+.Lx32_now_ms_end:
+
+# 64-bit integer helpers: mul64, divmod64, sh64 (all take LHS on stack [esp+4..+8], RHS in edx:eax, mode in ecx; ret 8)
+.Lx32m_start:
+.Lx32m_abort:
+    .byte 0xe9
+.Lx32m_trap: .long 0
+
+# mul64: [esp+4]=a_lo, [esp+8]=a_hi, edx:eax=b, ecx=mode(0=wrap,1=i64,2=u64,bit2=saturate) -> edx:eax
+.Lx32m_mul64:
+    push ebx
+    push esi
+    push edi
+    # frame: [esp+16]=a_lo, [esp+20]=a_hi
+    mov esi, dword ptr [esp + 16]     # a_lo
+    mov edi, dword ptr [esp + 20]     # a_hi
+    test ecx, ecx
+    jnz .Lx32m_mul_chk
+    # Wrap 64-bit multiply: p_lo = lo(a_lo*b_lo), p_hi = hi(a_lo*b_lo) + a_lo*b_hi + a_hi*b_lo
+    mov ebx, eax                      # b_lo
+    imul edi, eax                     # a_hi * b_lo
+    imul edx, esi                     # a_lo * b_hi
+    add edi, edx
+    mov eax, esi
+    mul ebx                           # edx:eax = a_lo * b_lo
+    add edx, edi
+    pop edi
+    pop esi
+    pop ebx
+    ret 8
+.Lx32m_mul_chk:
+    push ecx                          # [esp+0]=mode
+    push 0                            # [esp+0]=neg_res, [esp+4]=mode
+    # frame shifted by 8: a_lo=esi, a_hi=edi, b_lo=eax, b_hi=edx
+    test dword ptr [esp + 4], 1
+    jz 1f
+    # Signed: record result sign and take unsigned magnitudes
+    mov ebx, edi
+    xor ebx, edx
+    shr ebx, 31
+    mov dword ptr [esp], ebx          # neg_res
+    test edi, edi
+    jns 10f
+    neg esi
+    adc edi, 0
+    neg edi
+10: test edx, edx
+    jns 1f
+    neg eax
+    adc edx, 0
+    neg edx
+1:  # Unsigned 64x64 -> 64 check: a=edi:esi, b=edx:eax
+    mov ebx, eax                      # b_lo
+    mov ecx, edx                      # b_hi
+    test edi, edi
+    jz 2f
+    test ecx, ecx
+    jnz .Lx32m_mul_ovf                # both high words nonzero -> >= 2^64
+2:  # cross1 = a_lo * b_hi
+    mov eax, esi
+    mul ecx                           # edx:eax = a_lo * b_hi
+    test edx, edx
+    jnz .Lx32m_mul_ovf
+    push eax                          # [esp] = cross1
+    # cross2 = a_hi * b_lo
+    mov eax, edi
+    mul ebx                           # edx:eax = a_hi * b_lo
+    test edx, edx
+    jnz .Lx32m_mul_ovf2
+    add eax, dword ptr [esp]          # cross_sum
+    jc .Lx32m_mul_ovf2
+    mov dword ptr [esp], eax
+    # low product = a_lo * b_lo
+    mov eax, esi
+    mul ebx                           # edx:eax = a_lo * b_lo
+    add edx, dword ptr [esp]          # p_hi
+    jc .Lx32m_mul_ovf2
+    add esp, 4
+    test dword ptr [esp + 4], 1
+    jz 9f
+    # Signed range check on unsigned magnitude edx:eax
+    cmp dword ptr [esp], 0
+    jne 3f
+    # Positive: must be <= 0x7FFFFFFF_FFFFFFFF
+    test edx, edx
+    js .Lx32m_mul_ovf
+    jmp 9f
+3:  # Negative: must be <= 0x80000000_00000000
+    cmp edx, 0x80000000
+    ja .Lx32m_mul_ovf
+    jb 4f
+    test eax, eax
+    jnz .Lx32m_mul_ovf
+4:  neg eax
+    adc edx, 0
+    neg edx
+9:  add esp, 8
+    pop edi
+    pop esi
+    pop ebx
+    ret 8
+.Lx32m_mul_ovf2:
+    add esp, 4
+.Lx32m_mul_ovf:
+    test dword ptr [esp + 4], 4
+    jz 1f
+    mov eax, -1
+    mov edx, -1
+    test dword ptr [esp + 4], 1
+    jz 9b                             # u64.MAX
+    mov eax, dword ptr [esp]
+    dec eax                           # 0 if negative, -1 if positive
+    mov edx, eax
+    xor edx, 0x80000000
+    jmp 9b
+1:
+    add esp, 8
+    pop edi
+    pop esi
+    pop ebx
+    jmp .Lx32m_abort
+
+# divmod64: [esp+4]=n_lo, [esp+8]=n_hi, edx:eax=d, ecx=mode(bit0=unsigned,bit1=rem,bit2=no_ovf) -> edx:eax
+.Lx32m_divmod64:
+    push ebp
+    mov ebp, esp
+    push ebx
+    push esi
+    push edi
+    # [ebp+8]=n_lo, [ebp+12]=n_hi; allocate 24B locals at [ebp-36..-16]
+    # [ebp-16]=d_lo, [ebp-20]=d_hi, [ebp-24]=mode, [ebp-28]=q_neg, [ebp-32]=r_neg
+    sub esp, 24
+    mov ebx, eax
+    or ebx, edx
+    jz .Lx32m_abort                   # div by zero
+    mov dword ptr [ebp - 16], eax     # d_lo
+    mov dword ptr [ebp - 20], edx     # d_hi
+    mov dword ptr [ebp - 24], ecx     # mode
+    mov dword ptr [ebp - 28], 0       # q_neg
+    mov dword ptr [ebp - 32], 0       # r_neg
+    mov esi, dword ptr [ebp + 8]      # n_lo
+    mov edi, dword ptr [ebp + 12]     # n_hi
+    test ecx, 1
+    jnz 1f                            # unsigned
+    # Signed: check i64.MIN / -1
+    cmp edi, 0x80000000
+    jne 10f
+    test esi, esi
+    jnz 10f
+    cmp eax, -1
+    jne 10f
+    cmp edx, -1
+    jne 10f
+    test ecx, 2                       # rem?
+    jz 11f
+    xor eax, eax
+    xor edx, edx
+    jmp .Lx32m_div_ret
+11: test ecx, 4                       # no_ovf?
+    jz .Lx32m_abort
+    mov eax, esi
+    mov edx, edi
+    jmp .Lx32m_div_ret
+10: mov ebx, edi
+    xor ebx, edx
+    shr ebx, 31
+    mov dword ptr [ebp - 28], ebx     # q_neg
+    mov ebx, edi
+    shr ebx, 31
+    mov dword ptr [ebp - 32], ebx     # r_neg
+    test edi, edi
+    jns 12f
+    neg esi
+    adc edi, 0
+    neg edi
+12: test edx, edx
+    jns 1f
+    neg eax
+    adc edx, 0
+    neg edx
+    mov dword ptr [ebp - 16], eax
+    mov dword ptr [ebp - 20], edx
+1:  # Unsigned 64-bit restoring binary division:
+    # dividend/quotient in edi:esi, remainder in edx:eax (starts 0), divisor in [ebp-20]:[ebp-16]
+    xor eax, eax
+    xor edx, edx
+    mov ecx, 64
+2:  shl esi, 1
+    rcl edi, 1
+    rcl eax, 1
+    rcl edx, 1
+    jc 4f                             # 65th bit set -> rem >= 2^64 > d
+    # Compare rem (edx:eax) >= d ([ebp-20]:[ebp-16])
+    cmp edx, dword ptr [ebp - 20]
+    jb 3f
+    ja 4f
+    cmp eax, dword ptr [ebp - 16]
+    jb 3f
+4:  sub eax, dword ptr [ebp - 16]
+    sbb edx, dword ptr [ebp - 20]
+    or esi, 1
+3:  dec ecx
+    jnz 2b
+    # Now q = edi:esi, r = edx:eax
+    test dword ptr [ebp - 24], 2
+    jnz 5f
+    # Return quotient
+    mov eax, esi
+    mov edx, edi
+    cmp dword ptr [ebp - 28], 0
+    je .Lx32m_div_ret
+    jmp 6f
+5:  # Return remainder
+    cmp dword ptr [ebp - 32], 0
+    je .Lx32m_div_ret
+6:  neg eax
+    adc edx, 0
+    neg edx
+.Lx32m_div_ret:
+    add esp, 24
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret 8
+
+# sh64: [esp+4]=v_lo, [esp+8]=v_hi, edx:eax=cnt, ecx=mode(0=shl,1=sar,2=shr) -> edx:eax
+.Lx32m_sh64:
+    test edx, edx
+    jnz .Lx32m_abort
+    cmp eax, 64
+    jae .Lx32m_abort
+    push ebx
+    mov ebx, ecx                      # mode
+    mov ecx, eax                      # cnt (0..63)
+    mov eax, dword ptr [esp + 8]      # v_lo
+    mov edx, dword ptr [esp + 12]     # v_hi
+    test ebx, ebx
+    jnz 1f
+    # shl
+    cmp cl, 32
+    jae 10f
+    shld edx, eax, cl
+    shl eax, cl
+    pop ebx
+    ret 8
+10: mov edx, eax
+    shl edx, cl                       # i386 masks cl by 31 -> cl - 32!
+    xor eax, eax
+    pop ebx
+    ret 8
+1:  cmp ebx, 1
+    jne 2f
+    # sar (signed)
+    cmp cl, 32
+    jae 11f
+    shrd eax, edx, cl
+    sar edx, cl
+    pop ebx
+    ret 8
+11: mov eax, edx
+    sar eax, cl
+    sar edx, 31
+    pop ebx
+    ret 8
+2:  # shr (unsigned)
+    cmp cl, 32
+    jae 12f
+    shrd eax, edx, cl
+    shr edx, cl
+    pop ebx
+    ret 8
+12: mov eax, edx
+    shr eax, cl
+    xor edx, edx
+    pop ebx
+    ret 8
+.Lx32m_end:
 
 # eax=path, ecx=0 (dir), 1 (file) or 2 (size), edx=Result storage for size.
 .Lx32_linux_stat:
@@ -969,19 +1415,21 @@ SEC_RODATA
     xor eax, eax
     jmp .Lx32_stat_done
 .Lx32_stat_size:
-    mov eax, 75                      # EOVERFLOW for sizes above INT32_MAX
+    mov eax, 75                      # EOVERFLOW for negative 64-bit size
+    xor edx, edx
     cmp dword ptr [esp + 48], 0
-    jne .Lx32_stat_err
-    cmp dword ptr [esp + 44], 0
     jl .Lx32_stat_err
     mov eax, dword ptr [esp + 44]
+    mov edx, dword ptr [esp + 48]
     xor ecx, ecx
     jmp .Lx32_stat_store
 .Lx32_stat_err:
+    xor edx, edx
     mov ecx, 1
 .Lx32_stat_store:
     mov dword ptr [esi], ecx
     mov dword ptr [esi + 8], eax
+    mov dword ptr [esi + 12], edx
     mov eax, esi
 .Lx32_stat_done:
     add esp, 96
@@ -1023,17 +1471,18 @@ SEC_RODATA
     jnz .Lx32_win_err
     mov eax, 534                     # ERROR_ARITHMETIC_OVERFLOW
     cmp dword ptr [esp + 28], 0
-    jne .Lx32_win_err
-    cmp dword ptr [esp + 32], 0
     jl .Lx32_win_err
     mov eax, dword ptr [esp + 32]
+    mov edx, dword ptr [esp + 28]
     xor ecx, ecx
     jmp .Lx32_win_store
 .Lx32_win_err:
+    xor edx, edx
     mov ecx, 1
 .Lx32_win_store:
     mov dword ptr [esi], ecx
     mov dword ptr [esi + 8], eax
+    mov dword ptr [esi + 12], edx
     mov eax, esi
 .Lx32_win_done:
     add esp, 36
@@ -1200,6 +1649,7 @@ SEC_RODATA
     jz 14f
     mov dword ptr [edx], ecx
     mov dword ptr [edx + 8], eax
+    mov dword ptr [edx + 12], 0
     mov eax, edx
     jmp 15f
 14: test ecx, ecx
@@ -1236,5 +1686,5 @@ SEC_RODATA
 .Lx32_s_sti:    .asciz "sti"
 .Lx32_e_nomain: .asciz "error[E0501]: no 'main' function found for x86 32-bit target\n"
 .Lx32_ty_size:
-    # 0=VOID,1=I64,2=STR,3=BOOL,4=PTR,5=I8,6=I16,7=I32,8=U8,9=U16,10=U32,11=U64,12=F32,13=F64
-    .byte 0, 4, 4, 1, 4, 1, 2, 4, 1, 2, 4, 4, 4, 4, 0, 0
+    # 0=VOID,1=I64,2=BOOL,3=STR,4=PTR,5=I8,6=I16,7=I32,8=U8,9=U16,10=U32,11=U64,12=F32,13=F64
+    .byte 0, 8, 1, 4, 4, 1, 2, 4, 1, 2, 4, 8, 4, 4, 0, 0

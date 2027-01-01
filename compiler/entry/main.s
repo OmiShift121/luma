@@ -7,7 +7,7 @@
 .include "compiler/common/defs.inc"
 
 # Only the Linux x86-64 host has the GNU tar launcher.
-.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0) && (HOST_ARM64 == 0)
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0) && (HOST_ARM64 == 0) && (HOST_FREEBSD == 0)
 .equ .Lcan_package, 1
 .else
 .equ .Lcan_package, 0
@@ -377,6 +377,12 @@ luma_entry:
     jmp .Lcb_done
 
 .Lcb_direct:
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    .equ BUILD_ETXTBSY, 26
+    .equ BUILD_RETRY_NS, 10000000
+    mov ebx, 20
+.Lcb_attempt:
+.endif
     # Determine output file mode (0755 for executables, 0644 for MBR/UEFI/.o images)
     mov ecx, 0755
     mov rax, qword ptr [rip + g_target]
@@ -385,6 +391,10 @@ luma_entry:
     cmp rax, TARGET_MACOS_X64
     je .Lcb_write
     cmp rax, TARGET_MACOS_ARM64
+    je .Lcb_write
+    cmp rax, TARGET_FREEBSD_X64
+    je .Lcb_write
+    cmp rax, TARGET_FREEBSD_ARM64
     je .Lcb_write
     cmp rax, TARGET_LINUX_ARM64
     je .Lcb_write
@@ -410,6 +420,24 @@ luma_entry:
     mov rsi, qword ptr [rip + g_out_buf]
     mov rdx, qword ptr [rip + g_out_len]
     call write_entire_file
+.if (HOST_DARWIN == 0) && (HOST_WIN64 == 0)
+    # Linux can keep the old executable busy briefly after a multicore run.
+    # Recheck the destination after each wait. Never unlink a running binary.
+    cmp rax, -BUILD_ETXTBSY
+    jne .Lcb_result
+    dec ebx
+    js .Lerr_write_out
+    push BUILD_RETRY_NS
+    push 0
+    mov rdi, rsp
+    xor esi, esi
+    mov eax, SYS_NANOSLEEP
+    syscall
+    add rsp, 16
+    call check_build_output
+    jmp .Lcb_attempt
+.Lcb_result:
+.endif
     test rax, rax
     js .Lerr_write_out
 
@@ -505,6 +533,8 @@ luma_entry:
 .if HOST_DARWIN
     jmp .Lall_host
 .elseif HOST_WIN64
+    jmp .Lall_host
+.elseif HOST_FREEBSD
     jmp .Lall_host
 .else
     test r12, r12
@@ -1502,6 +1532,7 @@ sema_and_opt_worker:
     call sema_run
     test rax, rax
     jnz .Lsow_done
+    call arena_release_after_sema
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
     cmp qword ptr [rip + g_native_link], 0
@@ -1805,9 +1836,9 @@ SEC_RODATA
 .Lfmt_stdin_files: .asciz "error: luma fmt --stdin does not accept file arguments\n"
 .Lfmt_read_err: .asciz "error: could not read source file: "
 .Lfmt_write_err: .asciz "error: could not write formatted source: "
-.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 2 MiB): "
+.Lfmt_source_large: .asciz "error: formatted source too large to write (must be smaller than 256 MiB): "
 .Lfmt_output_large: .asciz "error: formatted output too large for: "
-.Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 2 MiB)\n"
+.Lfmt_input_large: .asciz "error: stdin too large (input must be smaller than 256 MiB)\n"
 .Lfmt_stdin_err: .asciz "error: could not read stdin\n"
 .Lfmt_stdout_err: .asciz "error: could not write stdout\n"
 .Lcc_arg0:      .asciz "cc"
@@ -1864,6 +1895,8 @@ SEC_RODATA
     .ascii "windows-arm32     PE32      Windows\n"
     .ascii "macos-x86_64      Mach-O    macOS\n"
     .ascii "macos-arm64       Mach-O    macOS\n"
+    .ascii "freebsd-x86_64    ELF64     FreeBSD\n"
+    .ascii "freebsd-arm64     ELF64     FreeBSD\n"
     .ascii "obj               ELF64     x86-64 object\n"
     .ascii "linux-kernel-c    GNU C     freestanding component for Kbuild (.c)\n"
     .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
@@ -1887,6 +1920,8 @@ SEC_RODATA
 .endif
 .elseif HOST_WIN64
 .Lver_os:       .asciz " windows/x86_64\n"
+.elseif HOST_FREEBSD
+.Lver_os:       .asciz " freebsd/x86_64\n"
 .elseif HOST_ARM64
 .Lver_os:       .asciz " linux/arm64\n"
 .else
@@ -1905,6 +1940,8 @@ SEC_RODATA
 .endif
 .elseif HOST_WIN64
 .Lvv_host:      .asciz "\nhost: x86_64-pc-windows\ncpus: "
+.elseif HOST_FREEBSD
+.Lvv_host:      .asciz "\nhost: x86_64-unknown-freebsd\ncpus: "
 .elseif HOST_ARM64
 .Lvv_host:      .asciz "\nhost: aarch64-unknown-linux\ncpus: "
 .else
@@ -1918,7 +1955,7 @@ SEC_RODATA
 .Lerr_noval1:   .asciz "error: '"
 .Lerr_noval2:   .asciz "' needs a value after it\n"
 .Lerr_target1:  .asciz "error: unknown target '"
-.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+.Lerr_target2:  .asciz "'\n  help / what you can do: use one of x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
@@ -1983,6 +2020,8 @@ SEC_RODATA
 .Lall_win_arm:   .asciz "-windows-arm64"
 .Lall_mac:       .asciz "-macos-x86_64"
 .Lall_mac_arm:   .asciz "-macos-arm64"
+.Lall_fbsd_x64:  .asciz "-freebsd-x86_64"
+.Lall_fbsd_arm:  .asciz "-freebsd-arm64"
 .Lall_x86:       .asciz "-linux-x86"
 .Lall_arm32:     .asciz "-linux-arm32"
 .Lall_rv32:      .asciz "-linux-riscv32"
@@ -2027,7 +2066,7 @@ SEC_RODATA
     .ascii "    --static             link native dependencies statically\n"
     .ascii "    --sysroot=DIR        select the native linker's library root\n"
     .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
+    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
     .ascii "    --single-core        do not run loops on several cores\n"
     .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
     .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
@@ -2105,6 +2144,8 @@ project_targets:
     .quad TARGET_RISCV64, .Lall_rv64
     .quad TARGET_WINDOWS_X86, .Lall_win_x86
     .quad TARGET_WINDOWS_ARM32, .Lall_win_arm32
+    .quad TARGET_FREEBSD_X64, .Lall_fbsd_x64
+    .quad TARGET_FREEBSD_ARM64, .Lall_fbsd_arm
     .quad 0, 0
 
 # g_proj_outpath is always build/release/NAME for a package.

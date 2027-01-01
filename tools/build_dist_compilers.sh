@@ -10,12 +10,10 @@ mkdir -p "$DIST"
 DIST="$(cd "$DIST" && pwd)"
 if [[ "$LUMA" == */* && "$LUMA" != /* ]]; then LUMA="$PWD/$LUMA"; fi
 
-# Each build gets its own host defaults. Concurrent builds and interrupted
-# processes must never change the tracked compiler sources.
-src="$(mktemp -d "${TMPDIR:-/tmp}/luma-host.XXXXXXXX")"
-trap 'rm -rf "$src"' EXIT
-cp -R "$ROOT"/compiler_selfhost/src/. "$src/"
-HOST_FILE="$src/host_target.lm"
+# Each build gets its own isolated copy so all 12 platforms compile safely in parallel.
+tmp_root="$(mktemp -d "${TMPDIR:-/tmp}/luma-host.XXXXXXXX")"
+trap 'rm -rf "$tmp_root"' EXIT
+cp -R "$ROOT"/compiler_selfhost/src/. "$tmp_root/base"
 
 # Format: <build_target>|<host_default_id>|<host_name>|<output_filename>
 PLATFORMS=(
@@ -33,41 +31,19 @@ PLATFORMS=(
     "windows-arm32|11|windows-arm32|luma-windows-arm32.exe"
 )
 
-for entry in "${PLATFORMS[@]}"; do
+build_one() {
+    local entry="$1"
+    local tgt tid hname outname src HOST_FILE
     IFS='|' read -r tgt tid hname outname <<< "$entry"
+    src="$tmp_root/$tgt"
+    cp -R "$tmp_root/base" "$src"
+    HOST_FILE="$src/host_target.lm"
     case "$tgt" in
         x86_64|linux-arm64|macos-arm64|macos-x86_64|windows-x86_64|windows-arm64)
-            cat > "$HOST_FILE" <<EOF
-import * as fs from "fs";
-import { runDriverWithArenas } from "./entry/driver.lm";
-
-export function hostDefaultTarget(): i64 {
-    return $tid;
-}
-
-export function hostTargetName(): str {
-    return "$hname";
-}
-
-export function hostReadLine(): str {
-    return fs.readLine() ?? "";
-}
-
-export function hostBytesToStr(buf: u8[], off: i64, len: i64): str {
-    let sb = StringBuilder.new();
-    for (let i: i64 = 0; i < len; i = i + 1) {
-        sb.appendByte(buf[off + i]);
-    }
-    return sb.toString();
-}
-
-export function hostRun() {
-    let ir = Vec<i64>.zeroed(67108864);
-    let mem = Vec<u8>.zeroed(167772160);
-    let out = Vec<u8>.zeroed(167772160);
-    runDriverWithArenas(ir, mem, out);
-}
-EOF
+            # Keep the driver and arena sizes identical to the normal bootstrap.
+            sed -e "/^export function hostDefaultTarget()/,/^}/s/return 0;/return $tid;/" \
+                -e "s/return \"linux-x86_64\";/return \"$hname\";/" \
+                "$tmp_root/base/host_target.lm" > "$HOST_FILE"
             ;;
         *)
             cat > "$HOST_FILE" <<EOF
@@ -98,20 +74,28 @@ export function hostRun() {
 EOF
             ;;
     esac
-    # RISC-V jal has a signed +-1MB direct call range; keep ARM64 NEON loop opts on all
-    # other hosts while stubbing them in the temporary copy for riscv64/riscv32 hosts.
-    if [[ "$tgt" == "riscv64" || "$tgt" == "riscv32" ]]; then
-        printf 'export function a64TryOptComputeFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt.lm"
-        printf 'export function a64TryOptMemFn(ir: i64[], mem: u8[], idx: i64, n: i64): bool { return false; }\n' > "$src/backend/arm64/opt_mem.lm"
-    else
-        cp "$ROOT/compiler_selfhost/src/backend/arm64/opt.lm" "$src/backend/arm64/opt.lm"
-        cp "$ROOT/compiler_selfhost/src/backend/arm64/opt_mem.lm" "$src/backend/arm64/opt_mem.lm"
-    fi
     # Diagnostics embed the source name. Keep the random directory out
     # of the binary and the macOS signature that covers it.
     rm -f "$DIST/$outname"
-    (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname")
+    (cd "$src" && "$LUMA" build --release --single-core --target "$tgt" main.lm -o "$DIST/$outname") > "$tmp_root/$tgt.log" 2>&1
+}
+
+pids=()
+for entry in "${PLATFORMS[@]}"; do
+    build_one "$entry" &
+    pids+=($!)
 done
+fail=0
+for i in "${!PLATFORMS[@]}"; do
+    IFS='|' read -r tgt _ _ _ <<< "${PLATFORMS[$i]}"
+    if ! wait "${pids[$i]}"; then
+        fail=1
+    fi
+    cat "$tmp_root/$tgt.log"
+done
+if [[ "$fail" -ne 0 ]]; then
+    exit 1
+fi
 
 # Keep the notices with standalone builds as well as release assets.
 mkdir -p "$DIST/LICENSES" "$DIST/docs"

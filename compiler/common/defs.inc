@@ -11,6 +11,9 @@
 .ifndef HOST_ARM64
 .equ HOST_ARM64, 0
 .endif
+.ifndef HOST_FREEBSD
+.equ HOST_FREEBSD, 0
+.endif
 .if HOST_DARWIN
 .macro SEC_TEXT
     .section __TEXT,__text,regular,pure_instructions
@@ -71,6 +74,7 @@
 .equ SYS_MMAP,              9
 .equ SYS_MPROTECT,          10
 .equ SYS_MUNMAP,            11
+.equ SYS_NANOSLEEP,         35
 .equ SYS_GETPID,            39
 .equ SYS_CLONE,             56
 .equ SYS_FORK,              57
@@ -707,6 +711,7 @@
 .equ HELPER_UEFI_FS_RW,     97
 .equ HELPER_UEFI_VAR,       98
 .equ HELPER_PROD_EXT,       99
+.equ HELPER_STR_EVAC,       100
 .equ HBIT2_UEFI_VENDOR,     1
 .equ HBIT2_UEFI_MEM,        2
 .equ HBIT2_UEFI_CONCTL,     4
@@ -744,6 +749,7 @@
 .equ UEFI_FS_RW_BIT,        34             # bit index in g_used_helpers2 for bt/bts
 .equ UEFI_VAR_BIT,          35             # bit index in g_used_helpers2 for bt/bts
 .equ PROD_EXT_BIT,          36             # bit index in g_used_helpers2 for HELPER_PROD_EXT
+.equ STR_EVAC_BIT,          37             # bit index in g_used_helpers2 for HELPER_STR_EVAC
 
 .equ HBIT_PRINT_STR,        1
 .equ HBIT_PRINT_NL,         2
@@ -816,6 +822,8 @@
 .equ TARGET_WINDOWS_ARM32,  18   # Windows ARM32 (ARMNT Thumb-2) Console PE32 (.exe) with kernel32.dll IAT
 
 .equ TARGET_KERNEL_C,       19   # Freestanding GNU C for the target kernel toolchain
+.equ TARGET_FREEBSD_X64,    20   # FreeBSD x86_64 (amd64) static ELF64 (EI_OSABI=9)
+.equ TARGET_FREEBSD_ARM64,  21   # FreeBSD ARM64 (aarch64) static ELF64 (EI_OSABI=9)
 
 # --- Builtin Function IDs (stored as negative or >= 0x10000 in NODE_OFF_SYM) ---
 .equ BUILTIN_PRINT,         0x10001

@@ -19,10 +19,17 @@
     mov edi, 0xB8; call emit_u8
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     mov edi, 48; jmp 2f                     # Linux x86_64 SYS_shutdown
-1:  mov edi, 0x2000086                      # Darwin SYS_shutdown (134)
+1:  mov edi, 0x2000086; jmp 2f              # Darwin SYS_shutdown (134)
+11: mov edi, 134                            # FreeBSD SYS_shutdown (134)
 2:  call emit_u32
     mov edi, 0x050F; call emit_u16          # syscall
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    jne .Lce_ret
+    mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
+    mov edi, 0xD8F7; call emit_u16          # neg rax
     jmp .Lce_ret
 
 # os.kill(pid: i64, sig: i64): i64
@@ -37,10 +44,17 @@
     mov edi, 0xB8; call emit_u8
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 11f
     mov edi, 62; jmp 2f                     # Linux x86_64 SYS_kill
-1:  mov edi, 0x2000025                      # Darwin SYS_kill (37)
+1:  mov edi, 0x2000025; jmp 2f              # Darwin SYS_kill (37)
+11: mov edi, 37                             # FreeBSD SYS_kill (37)
 2:  call emit_u32
     mov edi, 0x050F; call emit_u16          # syscall
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    jne .Lce_ret
+    mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
+    mov edi, 0xD8F7; call emit_u16          # neg rax
     jmp .Lce_ret
 
 # os.platform(): str
@@ -49,9 +63,12 @@
     je 1f
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je 2f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
+    je 4f
     lea rdi, [rip + .Lx64_s_linux]; mov esi, 5; jmp 3f
 1:  lea rdi, [rip + .Lx64_s_darwin]; mov esi, 6; jmp 3f
-2:  lea rdi, [rip + .Lx64_s_windows]; mov esi, 7
+2:  lea rdi, [rip + .Lx64_s_windows]; mov esi, 7; jmp 3f
+4:  lea rdi, [rip + .Lx64_s_freebsd]; mov esi, 7
 3:  call add_rodata_cstr
     mov rbx, rax
     mov edi, 0x058D48; call emit_u24

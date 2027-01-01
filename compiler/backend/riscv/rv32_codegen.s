@@ -6,6 +6,9 @@
 
 .equ R32_MAX_JUMPS,  16384
 .equ R32_MAX_TRAPS,  65536
+.equ R32_HELPER_DIVMOD64, HELPER_PAR_FOR
+.equ R32_HELPER_MUL64,    HELPER_PAR_BINREC
+.equ R32_HELPER_SH64,     HELPER_PAR_SLICE_DC
 
 # RV32 register indices
 .equ R32_ZERO, 0
@@ -22,6 +25,7 @@
 .equ R32_A3,   13
 .equ R32_A4,   14
 .equ R32_A5,   15
+.equ R32_A6,   16
 .equ R32_A7,   17
 .equ R32_S2,   18
 .equ R32_S3,   19
@@ -29,6 +33,7 @@
 .equ R32_S5,   21
 .equ R32_T3,   28
 .equ R32_T4,   29
+.equ R32_T5,   30
 .equ R32_T6,   31
 
 # Short forms for the RV32 instructions used by the string runtime.
@@ -78,17 +83,33 @@ r32_trap_loc:     .quad 0
 r32_loop_depth:   .quad 0
 r32_brk_cnt:      .quad 0
 r32_cnt_cnt:      .quad 0
-r32_brk_offs:     .space R32_MAX_JUMPS * 4
-r32_brk_depths:   .space R32_MAX_JUMPS * 4
-r32_cnt_offs:     .space R32_MAX_JUMPS * 4
-r32_cnt_depths:   .space R32_MAX_JUMPS * 4
+r32_brk_offs:     .quad 0
+r32_brk_depths:   .quad 0
+r32_cnt_offs:     .quad 0
+r32_cnt_depths:   .quad 0
 r32_scope_active:  .quad 0                       # current function has a loop mark
 r32_scope_safe:    .quad 0
 r32_try_frame:    .quad 0
 r32_trap_cnt:     .quad 0
-r32_trap_tab:     .space R32_MAX_TRAPS * 16     # { jal_off(4), code(4), pad(8) }
+r32_trap_tab:     .quad 0                       # { jal_off(4), code(4), pad(8) }
 
 SEC_TEXT
+
+r32_ensure_bufs:
+    cmp qword ptr [rip + r32_brk_offs], 0
+    jne 1f
+    mov rdi, (R32_MAX_JUMPS * 4) * 4 + (R32_MAX_TRAPS * 16)
+    call sys_mmap_anon
+    mov qword ptr [rip + r32_brk_offs], rax
+    add rax, R32_MAX_JUMPS * 4
+    mov qword ptr [rip + r32_brk_depths], rax
+    add rax, R32_MAX_JUMPS * 4
+    mov qword ptr [rip + r32_cnt_offs], rax
+    add rax, R32_MAX_JUMPS * 4
+    mov qword ptr [rip + r32_cnt_depths], rax
+    add rax, R32_MAX_JUMPS * 4
+    mov qword ptr [rip + r32_trap_tab], rax
+1:  ret
 
 # Modular subsystems (zero-overhead assembler includes)
 .include "compiler/backend/riscv/rv32_modules/emit_utils.inc"

@@ -605,7 +605,7 @@ emit_load_imm_rax:
 
 # cg_get_var_loc(edi=var_id) -> eax (>=0 reg_id, <0 stack_off)
 cg_get_var_loc:
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     mov eax, dword ptr [rcx + rdi * 4]
     ret
 
@@ -1106,7 +1106,7 @@ cg_emit_skip_trap_px:
     cmp rax, CG_TRAP_CAP
     jae .Lst_inline
     shl rax, 5
-    lea r15, [rip + cg_trap_tab]
+    mov r15, qword ptr [rip + cg_trap_tab]
     add r15, rax
     pxor xmm0, xmm0
     movdqu xmmword ptr [r15], xmm0
@@ -1184,9 +1184,9 @@ cg_flush_traps:
     jae .Lft_done
     mov r12, rbx
     shl r12, 5
-    lea rax, [rip + cg_trap_tab]
+    mov rax, qword ptr [rip + cg_trap_tab]
     add r12, rax
-    lea r8, [rip + cg_trap_tab]
+    mov r8, qword ptr [rip + cg_trap_tab]
     xor ecx, ecx
     test byte ptr [r12 + 16], 0x80
     jnz .Lft_new

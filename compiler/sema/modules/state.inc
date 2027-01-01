@@ -27,6 +27,7 @@ s_hint_sp:       .quad 0    # stack depth for nested hint push/pop (0..15)
 s_hint_stk:      .space 16 * 40  # 16 frames x 40B (active,nparams,ret,ptypes[4])
 s_cur_env_vid:   .quad 0    # var_id of __env param in current lambda (0 or 1 if sret)
 s_fn_thunks:     .space 65536 * 4  # cached thunk fn_idx+1 per named fn_idx
+s_fn_thunks_dirty: .quad 0         # high-water mark of written s_fn_thunks entries (0 on fresh BSS)
 s_lam_depth:     .quad 0    # active nested lambda sema depth (0..3)
 s_lam_hdr:       .space 4 * 128   # saved outer scalar sema globals per depth
 s_lam_vars:      .space 4 * 256 * 64   # saved outer g_vars per depth
@@ -39,6 +40,7 @@ s_cap_bound_len: .space 2048 * 4
 s_comb_cnt:      .quad 0    # cached combinator helper functions (up to 4096)
 s_fn_ht_built:   .quad 0    # number of g_fns entries indexed in s_fn_ht_slots
 s_fn_ht_base:    .quad 0    # cached g_fns pointer (invalidates table if reset)
+s_fn_ht_mask:    .quad 0    # dynamic power-of-2 mask (1023, 8191, or 65535)
 s_fn_ht_slots:   .space 65536 * 4  # O(1) open-addressed (mod, name) -> fn_idx + 1 (0=empty)
 s_comb_cache:    .space 4096 * 16  # { op(4), param0_ty(4), cb_ty(4), fn_idx(4) }
 

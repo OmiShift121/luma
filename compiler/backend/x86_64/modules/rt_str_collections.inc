@@ -918,7 +918,7 @@
     mov dword ptr [rdi + 8], 0              # release static BSS scratch lock (0 syscalls!)
     pop rax
     ret
-2:  cmp rsi, 4194304
+2:  cmp rsi, 262144
     ja .Lvf_unmap
 .Lvf_vcache:
     lea r8, [rip + 0]
@@ -930,7 +930,7 @@
 .Lvf_have:
     mov rdx, qword ptr [r8 + 8]
     add rdx, rsi
-    cmp rdx, 8388608
+    cmp rdx, 524288
     ja .Lvf_unlock_unmap
     lea rcx, [r8 + 16]
     lea r9, [r8 + 80]

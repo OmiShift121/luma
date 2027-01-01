@@ -26,9 +26,25 @@ function main() {
     }
     net.setNonBlocking(srv);
     const ep = net.epollCreate();
-    net.epollAdd(ep, srv, 1);
-
     let events: i64[64] = [0; 64];
+
+    // An idle UDP socket is writable only. Exercise IN | OUT, remove OUT,
+    // then restore OUT with edge triggering and delete it while writable.
+    const udp = net.udpBind("127.0.0.1", 0);
+    assert(udp >= 0);
+    assert(net.epollAdd(ep, udp, 5) == 0);
+    assert(net.epollWait(ep, events, 500) == 1 && events[0] == udp);
+    assert(net.epollMod(ep, udp, 1) == 0);
+    assert(net.epollWait(ep, events, 0) == 0);
+    assert(net.epollMod(ep, udp, 2147483652) == 0);
+    assert(net.epollWait(ep, events, 500) == 1 && events[0] == udp);
+    assert(net.epollMod(ep, udp, 4) == 0);
+    assert(net.epollDel(ep, udp) == 0);
+    assert(net.epollWait(ep, events, 0) == 0);
+    assert(net.epollDel(-1, udp) < 0);
+    net.close(udp);
+
+    net.epollAdd(ep, srv, 1);
     let served = 0;
     while (served < 128) {
         const n = net.epollWait(ep, events, 5000);

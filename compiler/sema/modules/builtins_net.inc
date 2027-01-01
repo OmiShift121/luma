@@ -39,6 +39,8 @@
     cmp rax, TARGET_LINUX_ARM64;   je .Lsbn_socket_args
     cmp rax, TARGET_MACOS_X64;     je .Lsbn_socket_args
     cmp rax, TARGET_MACOS_ARM64;   je .Lsbn_socket_args
+    cmp rax, TARGET_FREEBSD_X64;   je .Lsbn_socket_args
+    cmp rax, TARGET_FREEBSD_ARM64; je .Lsbn_socket_args
     cmp rax, TARGET_WINDOWS_X64;   je .Lsbn_socket_args
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_fsos_code]

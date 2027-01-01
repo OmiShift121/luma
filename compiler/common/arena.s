@@ -230,6 +230,50 @@ arena_reset:
     mov qword ptr [rip + g_result_count], rax
     ret
 
+# arena_release_after_sema() - release dead sema symbol table pages immediately
+.global arena_release_after_sema
+arena_release_after_sema:
+    cmp qword ptr [rip + g_test_fn_idx], -1
+    jne 1f
+    mov rdi, qword ptr [rip + g_vars]
+    mov rsi, qword ptr [rip + g_var_count]
+    shl rsi, VAR_SHIFT
+    call sys_release_mem
+1:  ret
+
+# arena_release_after_codegen() - release dead frontend/AST/token/patch pages before binary emission
+.global arena_release_after_codegen
+arena_release_after_codegen:
+    cmp qword ptr [rip + g_test_fn_idx], -1
+    jne 1f
+    mov rdi, qword ptr [rip + g_src_buf]
+    mov rsi, qword ptr [rip + g_src_len]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_toks]
+    mov rsi, qword ptr [rip + g_tok_count]
+    shl rsi, TOK_SHIFT
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_nodes]
+    mov rsi, qword ptr [rip + g_node_count]
+    shl rsi, NODE_SHIFT
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_var_meta]
+    mov rsi, qword ptr [rip + g_vmeta_count]
+    shl rsi, 2
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_var_meta]
+    add rdi, VMETA_IMM_OFF
+    mov rsi, qword ptr [rip + g_vmeta_count]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_str_pool]
+    mov rsi, qword ptr [rip + g_str_pool_len]
+    call sys_release_mem
+    mov rdi, qword ptr [rip + g_patches]
+    mov rsi, qword ptr [rip + g_patch_count]
+    shl rsi, PATCH_SHIFT
+    call sys_release_mem
+1:  ret
+
 # ty_agg_size(edi=type or vmeta) -> eax: inline byte size (multiple of 8) for optionals,
 # Results, structs & data-carrying enums; 0 for scalars, unit enums, slices, arrays, and VMETA_BYREF params.
 .global ty_agg_size
@@ -734,4 +778,65 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_KIND], esi
     mov dword ptr [rax + PATCH_OFF_TARGET], edx
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
+    ret
+
+# emit_lz_code(rdi=src, esi=src_len): decode LZSS blob directly into g_code_buf + g_code_len
+# Format: tag < 128 => (tag+1) literal bytes; tag >= 128 => match dist=((tag&15)<<8)|lo,
+# len=((tag>>4)&7)+3 or next_byte+10 when ((tag>>4)&7)==7.
+.global emit_lz_code
+emit_lz_code:
+    push rbx
+    mov r8, rdi
+    mov eax, esi
+    lea r9, [rdi + rax]
+    mov r10, qword ptr [rip + g_code_buf]
+    mov r11, qword ptr [rip + g_code_len]
+.Lelz_loop:
+    cmp r8, r9
+    jae .Lelz_done
+    movzx eax, byte ptr [r8]
+    inc r8
+    cmp eax, 128
+    jae .Lelz_match
+    lea ecx, [eax + 1]
+.Lelz_lit:
+    movzx edx, byte ptr [r8]
+    inc r8
+    mov byte ptr [r10 + r11], dl
+    inc r11
+    dec ecx
+    jnz .Lelz_lit
+    jmp .Lelz_loop
+.Lelz_match:
+    mov ecx, eax
+    shr ecx, 4
+    and ecx, 7
+    and eax, 15
+    shl eax, 8
+    movzx edx, byte ptr [r8]
+    inc r8
+    or eax, edx
+    cmp ecx, 7
+    jne .Lelz_mshort
+    movzx ecx, byte ptr [r8]
+    inc r8
+    add ecx, 10
+    jmp .Lelz_mcopy
+.Lelz_mshort:
+    add ecx, 3
+.Lelz_mcopy:
+    mov rbx, r11
+    sub rbx, rax
+    add rbx, r10
+.Lelz_mcl:
+    movzx edx, byte ptr [rbx]
+    inc rbx
+    mov byte ptr [r10 + r11], dl
+    inc r11
+    dec ecx
+    jnz .Lelz_mcl
+    jmp .Lelz_loop
+.Lelz_done:
+    mov qword ptr [rip + g_code_len], r11
+    pop rbx
     ret

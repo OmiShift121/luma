@@ -234,8 +234,14 @@
 .Lrt_net_parse_ipv4_end:
 
 .macro X64_NET_SYS is_mac, lin_n, mac_n
-    .if \is_mac
+    .if \is_mac == 1
         mov eax, 0x02000000 + \mac_n
+        syscall
+        jnc 99f
+        neg rax
+    99:
+    .elseif \is_mac == 2
+        mov eax, \mac_n
         syscall
         jnc 99f
         neg rax
@@ -261,6 +267,7 @@
 .endm
 X64_RECV_BYTES lin, 0
 X64_RECV_BYTES mac, 1
+X64_RECV_BYTES fbsd, 2
 
 .macro X64_SEND_BYTES prefix, mac
 .L\prefix\()_snb:
@@ -268,19 +275,25 @@ X64_RECV_BYTES mac, 1
     test rdx, rdx; jz 1f
     dec rax
     cmp rdi, 0x7fffffff; ja 1f
-    .if \mac
-        X64_NET_SYS 1, 4, 4                 # write(fd, ptr, len)
-    .else
-        mov r10d, 0x4000                    # MSG_NOSIGNAL
+    .if \mac == 1
+        X64_NET_SYS 1, 4, 4                 # Darwin write(fd, ptr, len)
+    .elseif \mac == 2
+        mov r10d, 0x20000                   # FreeBSD MSG_NOSIGNAL
         xor r8d, r8d
         xor r9d, r9d
-        X64_NET_SYS 0, 44, 4                # sendto(fd, ptr, len, MSG_NOSIGNAL, NULL, 0)
+        X64_NET_SYS 2, 44, 133              # FreeBSD sendto(fd, ptr, len, MSG_NOSIGNAL, NULL, 0)
+    .else
+        mov r10d, 0x4000                    # Linux MSG_NOSIGNAL
+        xor r8d, r8d
+        xor r9d, r9d
+        X64_NET_SYS 0, 44, 4                # Linux sendto(fd, ptr, len, MSG_NOSIGNAL, NULL, 0)
     .endif
 1:
 .L\prefix\()_snb_end:
 .endm
 X64_SEND_BYTES lin, 0
 X64_SEND_BYTES mac, 1
+X64_SEND_BYTES fbsd, 2
 
 .macro X64_UDP_RAW prefix, mac
 .L\prefix\()_urf:
@@ -302,8 +315,10 @@ X64_SEND_BYTES mac, 1
 2:  test rax, rax; jns 4f
     xor eax, eax
 4:  cmp rax, rdx; cmovb rdx, rax
-    .if \mac
+    .if \mac == 1
         xor r10d, r10d
+    .elseif \mac == 2
+        mov r10d, 0x20000
     .else
         mov r10d, 0x4000
     .endif
@@ -314,6 +329,7 @@ X64_SEND_BYTES mac, 1
 .endm
 X64_UDP_RAW lin, 0
 X64_UDP_RAW mac, 1
+X64_UDP_RAW fbsd, 2
 
 .Lx64_ru32be:
     mov rax, -1
@@ -381,7 +397,11 @@ X64_UDP_RAW mac, 1
     mov rdi, rsp
     mov edx, esi
     mov esi, 1
-    X64_NET_SYS \mac, 7, 230
+    .if \mac == 2
+        X64_NET_SYS 2, 7, 209               # FreeBSD SYS_poll = 209
+    .else
+        X64_NET_SYS \mac, 7, 230
+    .endif
     pop rcx
     bt rcx, 53                              # POLLNVAL (bit 5 of revents)
     jnc 2f
@@ -391,6 +411,7 @@ X64_UDP_RAW mac, 1
 .endm
 X64_POLL lin, 0
 X64_POLL mac, 1
+X64_POLL fbsd, 2
 
 .Lwin_poll:
     test rdi, rdi
@@ -544,17 +565,21 @@ X64_POLL mac, 1
 
 # Keep the socket or negative error in rax. Darwin otherwise raises
 # SIGPIPE when net.send writes to a disconnected stream.
-.macro MAC_NO_SIGPIPE
+.macro MAC_NO_SIGPIPE is_mac
     test rax, rax
     js 98f
     push rax
     push 1
     mov rdi, rax
     mov esi, 0xffff
-    mov edx, 0x1022
+    .if \is_mac == 2
+        mov edx, 0x800                      # FreeBSD SO_NOSIGPIPE
+    .else
+        mov edx, 0x1022                     # Darwin SO_NOSIGPIPE
+    .endif
     mov r10, rsp
     mov r8d, 4
-    X64_NET_SYS 1, 54, 105
+    X64_NET_SYS \is_mac, 54, 105
     add rsp, 8
     pop rax
 98:
@@ -609,7 +634,7 @@ X64_POLL mac, 1
     xor esi, esi; xor edx, edx
     X64_NET_SYS \is_mac, 43, 30
     .if \is_mac
-        MAC_NO_SIGPIPE
+        MAC_NO_SIGPIPE \is_mac
     .endif
     ret
 .L\pfx\()_ta_end:
@@ -633,7 +658,7 @@ X64_POLL mac, 1
     X64_NET_SYS \is_mac, 54, 105
     mov rax, r12
     .if \is_mac
-        MAC_NO_SIGPIPE
+        MAC_NO_SIGPIPE \is_mac
     .endif
     jmp 8f
 7:  mov rbx, rax; mov rdi, r12
@@ -766,6 +791,7 @@ X64_POLL mac, 1
 
 DEF_X64_NET_HELPERS lin, 0
 DEF_X64_NET_HELPERS mac, 1
+DEF_X64_NET_HELPERS fbsd, 2
 
 # Shrink-Wrap Helper & Multi-Core Work-Stealing Parallel `for..of` Runtime
 # cg_tre_shape(rdi=body block idx) -> rax = the tail return of a body shaped
@@ -850,7 +876,7 @@ cg_emit_inl_self:
     add rdi, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [rdi + NODE_OFF_A]
     call cg_emit_expr                       # a, with the caller's variable
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     mov ebx, dword ptr [rcx]
     mov dword ptr [rcx], 5                  # the variable now lives in r12
     mov edi, 12
@@ -892,7 +918,7 @@ cg_emit_inl_self:
     pop qword ptr [rip + cg_tre_rot_off]
     mov rdi, r14
     call cg_fact_undo
-    lea rcx, [rip + cg_var_loc]
+    mov rcx, qword ptr [rip + cg_var_loc]
     mov dword ptr [rcx], ebx
     mov qword ptr [rip + cg_rax_end], -1
     pop r15
@@ -1790,7 +1816,7 @@ cg_emit_par_binrec_wrapper:
     mov dword ptr [r8 + r13], eax           # patch step_lea_off
 
     # Temporarily map var_id 0 -> rbx (reg_id 4) so cg_emit_expr evaluates e1, e2 using rbx
-    lea rax, [rip + cg_var_loc]
+    mov rax, qword ptr [rip + cg_var_loc]
     mov dword ptr [rax], 4
 
     # push rbx (53); push r12 (41 54); mov rbx, rdi (48 89 FB); mov r12, rsi (49 89 F4)
@@ -2275,7 +2301,7 @@ cg_emit_par_slice_dc_wrapper:
     mov qword ptr [rip + cg_str_mark_off], 0
     mov qword ptr [rip + cg_str_active], 0
     mov rax, qword ptr [rip + cg_cur_fn_idx]
-    lea rcx, [rip + g_par_sdc_split]
+    mov rcx, qword ptr [rip + g_par_sdc_split]
     mov rax, qword ptr [rcx + rax * 8]
     mov qword ptr [rip + cg_sdc_stop_stmt], rax
 
@@ -2283,7 +2309,7 @@ cg_emit_par_slice_dc_wrapper:
     movzx r14d, word ptr [r12 + FN_OFF_NVARS]
     xor r8d, r8d; xor r9d, r9d; xor r11d, r11d
     lea rbx, [rip + .Lpool_leaf9]
-    lea r10, [rip + cg_var_loc]
+    mov r10, qword ptr [rip + cg_var_loc]
 .Lpfs_av:
     cmp r8d, r14d; jae .Lpfs_av_done
     cmp r11d, 9; jae .Lpfs_spill
@@ -2358,7 +2384,7 @@ cg_emit_par_slice_dc_wrapper:
     mov qword ptr [rip + cg_sdc_stop_stmt], -1
     # Return mid_sym in RAX
     mov rax, qword ptr [rip + cg_cur_fn_idx]
-    lea rcx, [rip + g_par_sdc_mid]
+    mov rcx, qword ptr [rip + g_par_sdc_mid]
     mov edi, dword ptr [rcx + rax * 8]
     call cg_load_var_rax
     call cg_emit_epilogue
@@ -2596,25 +2622,26 @@ SEC_RODATA
     .byte 0x4C, 0x8D, 0x0D, 0xED, 0xFF, 0xFF, 0xFF
 .p2align 3
 .Lx64_simd_str_blob:
-.include "compiler/backend/x86_64/simd_str_blob.inc"
+.include "compiler/backend/x86_64/simd_str_blob.lz.inc"
 .Lx64_simd_str_blob_end:
 .p2align 3
 .Lx64_json_blob:
-.include "compiler/backend/x86_64/json_blob.inc"
+.include "compiler/backend/x86_64/json_blob.lz.inc"
 .Lx64_json_blob_end:
 .p2align 3
 .Lx64_regex_blob:
-.include "compiler/backend/x86_64/regex_blob.inc"
+.include "compiler/backend/x86_64/regex_blob.lz.inc"
 .Lx64_regex_blob_end:
 .p2align 3
 .Lx64_stdlib_ext_blob:
-.include "compiler/backend/x86_64/stdlib_ext_blob.inc"
+.include "compiler/backend/x86_64/stdlib_ext_blob.lz.inc"
 .Lx64_stdlib_ext_blob_end:
 .p2align 3
 .Lx64_prod_ext_blob:
-.include "compiler/backend/x86_64/prod_ext_blob.inc"
+.include "compiler/backend/x86_64/prod_ext_blob.lz.inc"
 .Lx64_prod_ext_blob_end:
 .Lx64_s_darwin:  .asciz "darwin"
+.Lx64_s_freebsd: .asciz "freebsd"
 .Lx64_s_linux:   .asciz "linux"
 .Lx64_s_windows: .asciz "windows"
 .Lx64_s_x86_64:  .asciz "x86_64"

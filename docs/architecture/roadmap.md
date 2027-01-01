@@ -4,10 +4,14 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
-Luma 0.11.0 will default to [Edition 2027](../ai/parts/cli.md#project-editions)
+The 0.11.0 development compiler defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both
 compilers. The change leaves existing source and manifest files alone.
+
+On Linux x86-64 and ARM64 the full compiler now [retries a busy
+output](../../tests/cli/busy_output.py) when a previous process is
+still exiting. The compiler checks the output path again after each wait.
 
 The [0.10.12 changes](../releases/v0.10.12.md) cover checked integer loops and vector sums, multi-target builds and native linking. [Built-in JSON and regex examples](../human/learn/builtins.md) show how to use the new modules alongside installed packages. [Healthcheck](../../examples/healthcheck/) has a local HTTP endpoint, SQLite history, upgrade tests and a [load test](../../examples/healthcheck/tests/soak.py) for the service milestone.
 
@@ -21,7 +25,7 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 - The x86_64 backend can use a register directly to index a fixed `i64` array. [Sorting measurements](../../bench/compare/sort/#fixed-array-indexing) cover five seeds, including a case with no clear speedup. Shift assignments such as `x = x >> 64` retain the shift count check.
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - Windows file readers allow replacement by rename. The [file tests](../../tests/cli/file_results.py) check both rename and write access on Windows x86 and x64.
-- [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need 64-bit timestamps and more collection operations to run the watcher.
+- [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support full 64-bit `i64`/`u64` arithmetic, `os.nowMs()` timestamps, [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need more collection operations to run the watcher.
 - [Checked vector sums](../../bench/compare/sum/) use AVX2 or SSE2 on Linux x86-64. The benchmark includes short vectors, wide integers and inputs read at runtime.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.
@@ -43,7 +47,7 @@ Use the [development checklist](../../TODO.md) for project tasks, dependencies a
 | --- | --- |
 | Memory and ownership | Extend temporary string reuse to more ARM64 loops. Check retained network values and track memory during sustained server runs. |
 | Code generation | Compare inlining, loop-invariant code motion, SIMD, register allocation and profile-guided optimization against checked scalar baselines. Include sorting and floating-point workloads. |
-| Hosts and interoperability | Bring the native ARM64 compiler to full example parity. Test Windows x64 ABI calls, DLLs, Unicode runtime paths, macOS dylibs and complete 64-bit arithmetic on 32-bit targets. |
+| Hosts and interoperability | Bring the native ARM64 compiler to full example parity. Test Windows x64 ABI calls, DLLs, Unicode runtime paths and macOS dylibs. |
 | Parallelism and networking | Match worker lifetimes across languages. Add portable pools, cancellation and backpressure. Exercise IOCP and kqueue with partial reads and disconnects. |
 | Language and libraries | Specify ownership, generics, user methods, deferred cleanup and concurrency primitives. Test JSON, streaming I/O and HTTP parsing on malformed input. |
 | Developer tools | Test debugger metadata, language-server diagnostics and reproducible dependency resolution on each desktop OS. |
@@ -136,7 +140,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (as of v0.10.12)
+## 2. Status (v0.11.0 development)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -204,7 +208,7 @@ flowchart LR
     R --> S["v0.10.10 Nested string lifetimes and watch mode (done)"]
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
-    U --> V["v0.11.0 Linux service"]
+    U --> V["v0.11.0 Edition 2027 and Linux services (in progress)"]
     V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 

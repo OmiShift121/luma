@@ -13,7 +13,7 @@ ps_name:     .space 128
 ps_fullref:  .space 272
 ps_oid:      .space 64
 ps_path:     .space 192
-ps_catalog:  .space PS_CAP
+ps_catalog:  .quad 0
 
 SEC_RODATA
 .Lps_tag:        .asciz "--tag"
@@ -216,12 +216,12 @@ ps_select:
     call ps_git
     test eax, eax; jnz .Lps_missing_ret
     lea rdi, [rip + ps_path]
-    lea rsi, [rip + ps_catalog]
+    mov rsi, qword ptr [rip + ps_catalog]
     mov edx, PS_CAP
     call read_entire_file
     test rax, rax; jle .Lps_invalid_ret
     mov rcx, rax
-    lea rdi, [rip + ps_catalog]
+    mov rdi, qword ptr [rip + ps_catalog]
     xor eax, eax
     repne scasb
     je .Lps_invalid_ret
@@ -260,7 +260,7 @@ ps_parse:
     push rbx
     push r12
     push r13
-    lea r12, [rip + ps_catalog]
+    mov r12, qword ptr [rip + ps_catalog]
     xor ebx, ebx                   # selected source, if found
     xor r13d, r13d                 # latest version
 .Lpsc_line:

@@ -156,7 +156,7 @@ def prepare(root, target):
             with (root / name).open("wb") as f:
                 f.truncate(length)
         expected += "10\n11\n12\n5\n19\n2147483647\n19\n"
-        expected += "2147483648\n19\n4294967301\n19\n" if target == "riscv64" else "-75\n-75\n"
+        expected += "2147483648\n19\n4294967301\n19\n"
         expected += "-28\n"
     # The error jump after 530 successful calls must still reach this catch.
     many = '        fs.fileSize("a b")?;\n' * 530
@@ -371,12 +371,194 @@ function main() {
             raise AssertionError((target, "sleepMs", elapsed, output))
 
 
+def check_64bit_time_and_math(luma, work, target, runner, live):
+    linux = target in LINUX
+    source = r"""import * as os from "os";
+
+struct Counter { total: i64, mask: u64 }
+enum Event { None, Tick(i64) }
+
+function sum6(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): i64 {
+    if (a == 0) { println(b); }
+    return a + b + c + d + e + f;
+}
+
+function checked_add(a: i64, b: i64): Result<i64, i64> {
+    if (a < 0) { return err(-9000000000); }
+    return ok(a + b);
+}
+
+function main() {
+    const t0 = os.nowMs();
+    os.sleepMs(25);
+    const t1 = os.nowMs();
+    // TIME_CHECK
+    println(t1 >= t0 + 10);
+    println(t1 - t0 < 5000);
+
+    // Deadlines and rollover past 2^32
+    const edge: i64 = 4294967295;
+    const deadline: i64 = edge + 100;
+    println(deadline);
+    println(deadline - edge);
+
+    // 64-bit signed & unsigned arithmetic, division, shifts, wrapping
+    const a: i64 = 5000000000;
+    const b: i64 = -3000000000;
+    println(a + b);
+    println(a * 1000);
+    println(a / 3);
+    println(b / 3);
+    println(a % 7);
+    println(1 << 40);
+    println((-100000000000) >> 35);
+    const ua: u64 = 18000000000000000000;
+    println(ua / 1000000000);
+    println(ua % 1000000007);
+    println(i64.MAX +% 1);
+    println(u64.MAX +% 1);
+    println(sum6(10000000000, 20000000000, 30000000000, 40000000000, 50000000000, 60000000000));
+
+    // Narrow operands must be extended in either position and take two
+    // parameter slots when the callee expects a 64-bit integer.
+    let narrow: i32 = -500;
+    let positive: u32 = 4000000000;
+    const widened: i64 = narrow;
+    println(widened);
+    println(a + narrow);
+    println(narrow + a);
+    println(sum6(narrow, positive, narrow, 1, 2, 3));
+    let source = [5000000000, -7000000000];
+    const copy = source;
+    source[0] = 0;
+    println(copy[0]);
+    println(copy[1]);
+    let low: i64 = i64.MIN;
+    let high: i64 = i64.MAX;
+    let seven: u64 = 7;
+    let three: u64 = 3;
+    let top: u64 = u64.MAX;
+    println(seven +| three);
+    println(seven -| three);
+    println(seven *| three);
+    println(top +| three);
+    println(three -| seven);
+    println(top *| three);
+    println(high +| 1);
+    println(low -| 1);
+    println(low *| -2);
+    println(low *| 2);
+    println(low *| 1);
+    // 64-bit switch, for-range, struct, enum, Result, formatting
+    switch (deadline - 99) {
+        case 4294967296: { println("hit4g"); }
+        default: { println("miss"); }
+    }
+    let acc: i64 = 0;
+    for (const x of 5000000000..5000000004) { acc = acc + x; }
+    println(acc);
+    let c = Counter { total: -7000000000, mask: 15000000000000000000 };
+    c.total += 1000000000;
+    println(c.total);
+    println(c.mask);
+    const ev = Event.Tick(-888888888888);
+    switch (ev) {
+        case Event.Tick(v): { println(v); }
+        default: { println(0); }
+    }
+    switch (checked_add(5000000000, 6000000000)) {
+        case ok(v): { println(v); }
+        case err(e): { println(e); }
+    }
+    switch (checked_add(-1, 1)) {
+        case ok(v): { println(v); }
+        case err(e): { println(e); }
+    }
+    let sb = StringBuilder.new();
+    sb.appendInt(-9876543210123);
+    sb.append(",");
+    const um: u64 = u64.MAX;
+    sb.append(um.toString());
+    println(sb.toString());
+}
+""".replace("// TIME_CHECK", "println(t0 > 1700000000000);" if linux else "println(t0 >= 0);")
+    expected = (
+        "true\ntrue\ntrue\n"
+        "4294967395\n100\n"
+        "2000000000\n5000000000000\n1666666666\n-1000000000\n2\n"
+        "1099511627776\n-3\n"
+        "18000000000\n882\n"
+        "-9223372036854775808\n0\n"
+        "210000000000\n"
+        "-500\n4999999500\n4999999500\n3999999006\n"
+        "5000000000\n-7000000000\n"
+        "10\n4\n21\n18446744073709551615\n0\n18446744073709551615\n"
+        "9223372036854775807\n-9223372036854775808\n"
+        "9223372036854775807\n-9223372036854775808\n-9223372036854775808\n"
+        "hit4g\n"
+        "20000000006\n"
+        "-6000000000\n15000000000000000000\n"
+        "-888888888888\n"
+        "11000000000\n-9000000000\n"
+        "-9876543210123,18446744073709551615\n"
+    )
+    for release in (False, True):
+        exe = build(luma, work, target, release, source)
+        if target in WINDOWS:
+            assert b"GetTickCount64\0" in exe.read_bytes(), (target, "missing GetTickCount64")
+        if live:
+            cmd = [runner, exe] if runner else [exe]
+            output = subprocess.check_output(cmd, cwd=work, timeout=15, encoding="utf-8")
+            if output != expected:
+                raise AssertionError((target, release, "64bit", expected, output))
+    if live:
+        traps = [
+            "function main() { let a: i64 = i64.MAX; println(a + 1); }",
+            "function main() { let a: u64 = u64.MAX; println(a + 1); }",
+            "function main() { let a: i64 = 5000000000; println(a * a); }",
+            "function main() { let a: i64 = i64.MIN; let b: i64 = -1; println(a / b); }",
+            "function main() { let a: i64 = 5000000000; let z: i64 = 0; println(a / z); }",
+            "function main() { let a: i64 = 1; let s: i64 = 64; println(a << s); }",
+        ]
+        for trap_src in traps:
+            exe = build(luma, work, target, False, trap_src)
+            cmd = [runner, exe] if runner else [exe]
+            result = subprocess.run(cmd, cwd=work, timeout=10, capture_output=True)
+            if result.returncode != 101:
+                raise AssertionError((target, "64bit trap", trap_src, result))
+
+
+def check_narrow_saturation(luma, work, target, runner, live):
+    # Exercise both signed endpoints, unsigned underflow and ordinary
+    # arithmetic. Function arguments keep the operands dynamic in release.
+    functions, calls, expected = [], [], []
+    for bits in (8, 16, 32):
+        for signed in (False, True):
+            ty = ("i" if signed else "u") + str(bits)
+            low = -(1 << (bits - 1)) if signed else 0
+            high = (1 << (bits - int(signed))) - 1
+            functions.append(f"function sat_{ty}(a: {ty}, b: {ty}) {{ "
+                             "println(a +| b); println(a -| b); println(a *| b); }")
+            values = [low, low + 1, 2, 10, high - 5, high]
+            for a in values:
+                for b in values:
+                    calls.append(f"sat_{ty}({a}, {b});")
+                    expected.extend(str(max(low, min(high, n))) for n in (a + b, a - b, a * b))
+    source = "\n".join([*functions, "function main() {", *calls, "}"])
+    for release in (False, True):
+        exe = build(luma, work, target, release, source)
+        if live:
+            cmd = [runner, exe] if runner else [exe]
+            output = subprocess.check_output(cmd, cwd=work, timeout=15, text=True).splitlines()
+            assert len(output) == len(expected), (target, release, len(output))
+            for i, (actual, want) in enumerate(zip(output, expected)):
+                assert actual == want, (target, release, calls[i // 3], i % 3, actual, want)
+
+
 def check_unsupported(luma, work, target):
     if target == "riscv64":
         return
     programs = {
-        "switch": "function main() { switch (0) { case 4294967296: println(1); default: println(0); } }",
-        "timestamp": 'import * as os from "os"; function main() { println(os.nowMs()); }',
         "copy": "function main() { let x = StringBuilder.new(); let y = x; println(y.len()); }",
         "reassign": """
 function replace(mut x: StringBuilder) { let y = StringBuilder.new(); y.append("Z"); x = y; }
@@ -422,6 +604,8 @@ def exercise(luma, root):
             if target == "riscv64":
                 check_riscv64_storage(luma, work, runner)
         check_delay(luma, work, target, runner, live)
+        check_64bit_time_and_math(luma, work, target, runner, live)
+        check_narrow_saturation(luma, work, target, runner, live)
         check_unsupported(luma, work, target)
         print(f"{target} debug and release: {'passed' if live else 'built only'}")
 

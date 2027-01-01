@@ -6,8 +6,9 @@ import {
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
     ST_H_FS_RLINE, ST_H_OS_EXEC, ST_H_VEC_Z, ST_H_VEC_FREE,
-    ST_H_PROD_EXT, ST_H_ALLOC, usesHelper,
+    ST_H_PROD_EXT, ST_H_ALLOC, ST_NEED_EXTRA, ST_USE_REG,
     ST_RO_TRAP, ST_RO_EMPTY,
+    usesHelper, isFibonacciRecurrence,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
@@ -18,23 +19,65 @@ import {
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
     OP_LABEL, OP_JMP, OP_JZ, OP_CALL, OP_RET, OP_POP,
     OP_PRINT_INT, OP_PRINT_STR, OP_PRINT_BOOL, OP_PRINT_NL,
-    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_IDX_LOAD, OP_IDX_STORE,
+    OP_BITNOT, OP_CAST, OP_LEA_SLOT, OP_MEM_READ, OP_MEM_WRITE, OP_IDX_ADDR, OP_INDEX_TYPED, OP_RECORD_COPY, OP_SOCKET, OP_MAP, OP_LIBRARY, OP_CLOSURE, OP_INDIRECT, OP_BOX, OP_TEXT, OP_VEC_SUM, OP_NUMERIC, OP_SAT, OP_ASCII_CASE, OP_F64_CMP, OP_IDX_LOAD, OP_IDX_STORE,
     OP_STR_LEN, OP_STR_IDX, OP_STR_EQ, OP_OS_EXIT, OP_OS_ARGC, OP_OS_ARG_STR,
-    OP_FS_READ, OP_FS_WRITE, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
-    OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
+    OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG,
+    OP_FS_READ, OP_FS_WRITE, OP_PANIC, OP_TRAP, OP_FS_READ_LINE, OP_MEMZERO,
+    OP_VEC_NEW, OP_VEC_PUSH, OP_VEC_FREE, OP_VEC_LEN, OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC,
     OP_VEC_ZEROED, OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP,
     emit8, emit16, emit32, patchCode32, addPatch, addRodataStr, alignUp, getHelperOff, calcBssRelCode, compilerLimit
 } from "../../common/defs.lm";
+import { emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
-function x64PushInt(ir: i64[], mem: u8[], value: i64) {
+import { compareIndex, localImmediate, reduceSlice, repeatedStep, byteCopy, countedHalves, positiveUpdate, remainderLoop, constantDivision, selectHalf, directIndex, inlineConstants, registerCount, recursiveRegisters, recursiveCall, spillLocals, markPositiveLoop, loadLocal, storeLocal, dividePow2, jumpFalse, emitRecurrence } from "./opt.lm";
+
+function x64LoadInt(ir: i64[], mem: u8[], value: i64, dst: i64) {
+    if (value >= 0 && value <= 2147483647) {
+        emit8(ir, mem, 0xB8 | dst); emit32(ir, mem, value);
+        return;
+    }
     const sign = value >> 31;
     emit8(ir, mem, 0x48);
     if (sign == 0 || sign == -1) {
-        emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, value);  // mov rax, sign-extended imm32
+        emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0 | dst); emit32(ir, mem, value);  // mov rax, sign-extended imm32
     } else {
-        emit8(ir, mem, 0xB8);                                                  // movabs rax, imm64
+        emit8(ir, mem, 0xB8 | dst);                                                  // movabs rax, imm64
         emit32(ir, mem, value); emit32(ir, mem, (value >> 16) >> 16);
+    }
+}
+
+// Saturate a word result using OF (signed) or CF (unsigned). The sign
+// of the mathematical result determines the endpoint on signed overflow.
+// Narrow widths then clamp the word result to their own bounds.
+function x64Saturate(ir: i64[], mem: u8[], op: i64, bits: i64) {
+    emit8(ir, mem, 0x59); emit8(ir, mem, 0x58); // rhs in rcx, lhs in rax
+    if (bits > 0) {
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC2);
+        if (op == OP_MUL()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x31); emit8(ir, mem, 0xCA); }
+        emit32(ir, mem, 0x3FFAC148); // sar rdx,63
+        x64LoadInt(ir, mem, ((2147483647 << 16) << 16) | 4294967295, 6);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x31); emit8(ir, mem, 0xF2); // xor rdx,rsi
+    } else if (op == OP_SUB()) { x64LoadInt(ir, mem, 0, 6); }
+    else { x64LoadInt(ir, mem, -1, 6); }
+    if (op == OP_ADD()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC8); }
+    else if (op == OP_SUB()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC8); }
+    else if (bits > 0) { emit32(ir, mem, 0xC1AF0F48); } // imul rax,rcx
+    else { emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xE1); } // mul rcx
+    if (bits > 0) { emit32(ir, mem, 0xC2400F48); } // cmovo rax,rdx
+    else { emit32(ir, mem, 0xC6420F48); } // cmovc rax,rsi
+    if (bits > 0 && bits < 64) {
+        const limit = 1 << (bits - 1);
+        x64LoadInt(ir, mem, -limit, 1);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
+        emit32(ir, mem, 0xC14C0F48); // cmovl rax,rcx
+        x64LoadInt(ir, mem, limit - 1, 1);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
+        emit32(ir, mem, 0xC14F0F48); // cmovg rax,rcx
+    } else if (bits < 0 && bits > -64) {
+        x64LoadInt(ir, mem, (1 << (-bits)) - 1, 1);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
+        emit32(ir, mem, 0xC1470F48); // cmova rax,rcx
     }
     emit8(ir, mem, 0x50);
 }
@@ -55,75 +98,12 @@ function x86WriteLength(ir: i64[], mem: u8[], wide: bool) {
     }
 }
 
+// --- x86_64 Helper Emitters (Linux, macOS, Windows x64) ---
+
 function x64MacResult(ir: i64[], mem: u8[]) {
     emit8(ir, mem, 0x73); emit8(ir, mem, 3);                                  // jnc +3
     emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD8);          // neg rax (errno)
 }
-
-function x64WinCall(ir: i64[], mem: u8[], slot: i64) {
-    emit8(ir, mem, 0xFF); emit8(ir, mem, 0x15);
-    const at = ir[ST_CODE_LEN()];
-    emit32(ir, mem, 0);
-    addPatch(ir, at, PAT_IAT(), slot, 0);
-}
-
-// Keep byte counts separate from the BOOL returned by ReadFile/WriteFile.
-function x64WinByteIO(ir: i64[], mem: u8[], writing: bool) {
-    let disposition = 3; // OPEN_EXISTING
-    let operation = 4; // ReadFile
-    if (writing) {
-        disposition = 2; // CREATE_ALWAYS
-        operation = 2; // WriteFile
-    }
-    emit8(ir, mem, 0x55); emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE5);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xE4); emit8(ir, mem, 0xF0);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEC); emit8(ir, mem, 0x60);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x75); emit8(ir, mem, 0xF8); // buf
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x55); emit8(ir, mem, 0xF0); // len
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xF9);         // rcx = path
-    if (writing) {
-        emit8(ir, mem, 0xBA); emit32(ir, mem, 0x40000000);                    // GENERIC_WRITE
-        emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
-    } else {
-        emit8(ir, mem, 0xBA); emit32(ir, mem, 0x80000000);                    // GENERIC_READ
-        emit8(ir, mem, 0x41); emit8(ir, mem, 0xB8); emit32(ir, mem, 5);       // FILE_SHARE_READ | FILE_SHARE_DELETE
-    }
-    emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC9);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x20); emit32(ir, mem, disposition);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x28); emit32(ir, mem, 0x80);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x30); emit32(ir, mem, 0);
-    x64WinCall(ir, mem, 3);                                                     // CreateFileA
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, 0xFF);
-    const openFail = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x74); emit8(ir, mem, 0);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE8); // handle
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x55); emit8(ir, mem, 0xF8);
-    emit8(ir, mem, 0x44); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x45); emit8(ir, mem, 0xF0);
-    emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x4D); emit8(ir, mem, 0xE0);
-    emit8(ir, mem, 0xC7); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); emit32(ir, mem, 0);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x20); emit32(ir, mem, 0);
-    x64WinCall(ir, mem, operation);
-    emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);                               // test eax, eax
-    const ok = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x75); emit8(ir, mem, 0);
-    if (!writing) {
-        x64WinCall(ir, mem, 6);                                                 // GetLastError
-        emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, 109);       // ERROR_BROKEN_PIPE is EOF
-        emit8(ir, mem, 0x74); emit8(ir, mem, 7);
-    }
-    emit8(ir, mem, 0xC7); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); emit32(ir, mem, -1);
-    mem[MEM_CODE() + ok + 1] = (ir[ST_CODE_LEN()] - ok - 2) as u8;
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x4D); emit8(ir, mem, 0xE8);
-    x64WinCall(ir, mem, 5);                                                     // CloseHandle
-    emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
-    emit8(ir, mem, 0x74); emit8(ir, mem, 6);
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); // movsxd rax, [rbp-32]
-    emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
-    mem[MEM_CODE() + openFail + 1] = (ir[ST_CODE_LEN()] - openFail - 2) as u8;
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
-    emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
-}
-
-// --- x86_64 Helper Emitters (Linux, macOS, Windows x64) ---
 
 function x64CallHelper(ir: i64[], mem: u8[], hid: i64) {
     emit8(ir, mem, 0xE8);
@@ -270,6 +250,8 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEC); emit8(ir, mem, 32);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x4D); emit8(ir, mem, 0xFF);
     emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+    emit8(ir, mem, 0x85); emit8(ir, mem, 0xD2); // unsigned print skips sign handling
+    emit8(ir, mem, 0x75); emit8(ir, mem, 14);
     emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
     emit8(ir, mem, 0x79); emit8(ir, mem, 9);
     emit8(ir, mem, 0x41); emit8(ir, mem, 0xB8); emit32(ir, mem, 1);
@@ -309,102 +291,171 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0xC3);
     }
 
+    if (usesHelper(ir, HLP_FS_READ())) { x64EmitFileRead(ir, mem, tgt); }
+    if (usesHelper(ir, HLP_FS_WRITE())) { x64EmitFileWrite(ir, mem, tgt); }
+    x64EmitRuntime(ir, mem, tgt);
+}
+
+function x64WinCall(ir: i64[], mem: u8[], slot: i64) {
+    emit8(ir, mem, 0xFF); emit8(ir, mem, 0x15);
+    const at = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0);
+    addPatch(ir, at, PAT_IAT(), slot, 0);
+}
+
+// Keep byte counts separate from the BOOL returned by ReadFile/WriteFile.
+function x64WinByteIO(ir: i64[], mem: u8[], writing: bool) {
+    let disposition = 3; // OPEN_EXISTING
+    let operation = 4; // ReadFile
+    if (writing) {
+        disposition = 2; // CREATE_ALWAYS
+        operation = 2; // WriteFile
+    }
+    emit8(ir, mem, 0x55); emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE5);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xE4); emit8(ir, mem, 0xF0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEC); emit8(ir, mem, 0x60);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x75); emit8(ir, mem, 0xF8); // buf
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x55); emit8(ir, mem, 0xF0); // len
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xF9);         // rcx = path
+    if (writing) {
+        emit8(ir, mem, 0xBA); emit32(ir, mem, 0x40000000);                    // GENERIC_WRITE
+        emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+    } else {
+        emit8(ir, mem, 0xBA); emit32(ir, mem, 0x80000000);                    // GENERIC_READ
+        emit8(ir, mem, 0x41); emit8(ir, mem, 0xB8); emit32(ir, mem, 5);       // FILE_SHARE_READ | FILE_SHARE_DELETE
+    }
+    emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC9);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x20); emit32(ir, mem, disposition);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x28); emit32(ir, mem, 0x80);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x30); emit32(ir, mem, 0);
+    x64WinCall(ir, mem, 3);                                                     // CreateFileA
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, 0xFF);
+    const openFail = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x74); emit8(ir, mem, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE8); // handle
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x55); emit8(ir, mem, 0xF8);
+    emit8(ir, mem, 0x44); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x45); emit8(ir, mem, 0xF0);
+    emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x4D); emit8(ir, mem, 0xE0);
+    emit8(ir, mem, 0xC7); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); emit32(ir, mem, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x44); emit8(ir, mem, 0x24); emit8(ir, mem, 0x20); emit32(ir, mem, 0);
+    x64WinCall(ir, mem, operation);
+    emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);                               // test eax, eax
+    const ok = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x75); emit8(ir, mem, 0);
+    if (!writing) {
+        x64WinCall(ir, mem, 6);                                                 // GetLastError
+        emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, 109);       // ERROR_BROKEN_PIPE is EOF
+        emit8(ir, mem, 0x74); emit8(ir, mem, 7);
+    }
+    emit8(ir, mem, 0xC7); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); emit32(ir, mem, -1);
+    mem[MEM_CODE() + ok + 1] = (ir[ST_CODE_LEN()] - ok - 2) as u8;
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x4D); emit8(ir, mem, 0xE8);
+    x64WinCall(ir, mem, 5);                                                     // CloseHandle
+    emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+    emit8(ir, mem, 0x74); emit8(ir, mem, 6);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); emit8(ir, mem, 0x45); emit8(ir, mem, 0xE0); // movsxd rax, [rbp-32]
+    emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
+    mem[MEM_CODE() + openFail + 1] = (ir[ST_CODE_LEN()] - openFail - 2) as u8;
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
+    emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
+}
+
+function x64EmitFileRead(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_FS_READ(rdi = path, rsi = buf, rdx = len) -> rax = nread or -1
-    if (usesHelper(ir, HLP_FS_READ())) {
-        ir[ST_H_FS_READ()] = ir[ST_CODE_LEN()];
-        if (tgt == TGT_WIN_X64()) {
-            x64WinByteIO(ir, mem, false);
+    ir[ST_H_FS_READ()] = ir[ST_CODE_LEN()];
+    if (tgt == TGT_WIN_X64()) {
+        x64WinByteIO(ir, mem, false);
+    } else {
+        emit8(ir, mem, 0x56); emit8(ir, mem, 0x52);                           // push rsi; push rdx
+        if (tgt == TGT_MACOS_X64()) {
+            emit8(ir, mem, 0x31); emit8(ir, mem, 0xF6);                       // xor esi, esi
+            emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);                       // xor edx, edx
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 0x02000005);                // SYS_open
         } else {
-            emit8(ir, mem, 0x56); emit8(ir, mem, 0x52);                           // push rsi; push rdx
-            if (tgt == TGT_MACOS_X64()) {
-                emit8(ir, mem, 0x31); emit8(ir, mem, 0xF6);                       // xor esi, esi
-                emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);                       // xor edx, edx
-                emit8(ir, mem, 0xB8); emit32(ir, mem, 0x02000005);                // SYS_open
-            } else {
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFE); // mov rsi, rdi
-                emit8(ir, mem, 0xBF); emit32(ir, mem, -100);                      // AT_FDCWD
-                emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);                       // O_RDONLY
-                emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2); // xor r10d, r10d
-                emit8(ir, mem, 0xB8); emit32(ir, mem, 257);                       // SYS_openat
-            }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);                           // pop rdx; pop rsi
-            let jErrR: i64 = 0;
-            if (tgt == TGT_MACOS_X64()) {
-                jErrR = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x72); emit8(ir, mem, 0); // jc err
-            } else {
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
-                jErrR = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x78); emit8(ir, mem, 0); // js err
-            }
-            emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0);     // mov r8, rax (fd)
-            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);     // mov rdi, r8
-            emit8(ir, mem, 0xB8);
-            if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000003); }
-            else { emit32(ir, mem, 0); }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            if (tgt == TGT_MACOS_X64()) { x64MacResult(ir, mem); }
-            emit8(ir, mem, 0x50);                                                 // push rax (nread)
-            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);     // mov rdi, r8
-            emit8(ir, mem, 0xB8);
-            if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000006); }
-            else { emit32(ir, mem, 3); }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            emit8(ir, mem, 0x58); emit8(ir, mem, 0xC3);                           // pop rax; ret
-            mem[MEM_CODE() + jErrR + 1] = (ir[ST_CODE_LEN()] - (jErrR + 2)) as u8;
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
-            emit8(ir, mem, 0xC3);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFE); // mov rsi, rdi
+            emit8(ir, mem, 0xBF); emit32(ir, mem, -100);                      // AT_FDCWD
+            emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);                       // O_RDONLY
+            emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2); // xor r10d, r10d
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 257);                       // SYS_openat
         }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);                           // pop rdx; pop rsi
+        let jErrR: i64 = 0;
+        if (tgt == TGT_MACOS_X64()) {
+            jErrR = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x72); emit8(ir, mem, 0); // jc err
+        } else {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+            jErrR = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x78); emit8(ir, mem, 0); // js err
+        }
+        emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0);     // mov r8, rax (fd)
+        emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);     // mov rdi, r8
+        emit8(ir, mem, 0xB8);
+        if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000003); }
+        else { emit32(ir, mem, 0); }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        if (tgt == TGT_MACOS_X64()) { x64MacResult(ir, mem); }
+        emit8(ir, mem, 0x50);                                                 // push rax (nread)
+        emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);     // mov rdi, r8
+        emit8(ir, mem, 0xB8);
+        if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000006); }
+        else { emit32(ir, mem, 3); }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        emit8(ir, mem, 0x58); emit8(ir, mem, 0xC3);                           // pop rax; ret
+        mem[MEM_CODE() + jErrR + 1] = (ir[ST_CODE_LEN()] - (jErrR + 2)) as u8;
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
+        emit8(ir, mem, 0xC3);
     }
+}
 
+function x64EmitFileWrite(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_FS_WRITE(rdi = path, rsi = buf, rdx = len, rcx = mode) -> rax = nwritten or -1
-    if (usesHelper(ir, HLP_FS_WRITE())) {
-        ir[ST_H_FS_WRITE()] = ir[ST_CODE_LEN()];
-        if (tgt == TGT_WIN_X64()) {
-            x64WinByteIO(ir, mem, true);
+    ir[ST_H_FS_WRITE()] = ir[ST_CODE_LEN()];
+    if (tgt == TGT_WIN_X64()) {
+        x64WinByteIO(ir, mem, true);
+    } else {
+        emit8(ir, mem, 0x56); emit8(ir, mem, 0x52);                           // push rsi; push rdx
+        if (tgt == TGT_MACOS_X64()) {
+            emit8(ir, mem, 0xBE); emit32(ir, mem, 0x0601);                    // O_WRONLY|O_CREAT|O_TRUNC
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCA); // mov rdx, rcx (mode)
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 0x02000005);
         } else {
-            emit8(ir, mem, 0x56); emit8(ir, mem, 0x52);                           // push rsi; push rdx
-            if (tgt == TGT_MACOS_X64()) {
-                emit8(ir, mem, 0xBE); emit32(ir, mem, 0x0601);                    // O_WRONLY|O_CREAT|O_TRUNC
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCA); // mov rdx, rcx (mode)
-                emit8(ir, mem, 0xB8); emit32(ir, mem, 0x02000005);
-            } else {
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFE); // mov rsi, rdi
-                emit8(ir, mem, 0xBF); emit32(ir, mem, -100);
-                emit8(ir, mem, 0xBA); emit32(ir, mem, 577);
-                emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCA); // mov r10, rcx (mode)
-                emit8(ir, mem, 0xB8); emit32(ir, mem, 257);
-            }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
-            let jErrW: i64 = 0;
-            if (tgt == TGT_MACOS_X64()) {
-                jErrW = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x72); emit8(ir, mem, 0);
-            } else {
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
-                jErrW = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x78); emit8(ir, mem, 0);
-            }
-            emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0);
-            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
-            emit8(ir, mem, 0xB8);
-            if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000004); }
-            else { emit32(ir, mem, 1); }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            if (tgt == TGT_MACOS_X64()) { x64MacResult(ir, mem); }
-            emit8(ir, mem, 0x50);
-            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
-            emit8(ir, mem, 0xB8);
-            if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000006); }
-            else { emit32(ir, mem, 3); }
-            emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
-            emit8(ir, mem, 0x58); emit8(ir, mem, 0xC3);
-            mem[MEM_CODE() + jErrW + 1] = (ir[ST_CODE_LEN()] - (jErrW + 2)) as u8;
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
-            emit8(ir, mem, 0xC3);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFE); // mov rsi, rdi
+            emit8(ir, mem, 0xBF); emit32(ir, mem, -100);
+            emit8(ir, mem, 0xBA); emit32(ir, mem, 577);
+            emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCA); // mov r10, rcx (mode)
+            emit8(ir, mem, 0xB8); emit32(ir, mem, 257);
         }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
+        let jErrW: i64 = 0;
+        if (tgt == TGT_MACOS_X64()) {
+            jErrW = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x72); emit8(ir, mem, 0);
+        } else {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+            jErrW = ir[ST_CODE_LEN()]; emit8(ir, mem, 0x78); emit8(ir, mem, 0);
+        }
+        emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0);
+        emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+        emit8(ir, mem, 0xB8);
+        if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000004); }
+        else { emit32(ir, mem, 1); }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        if (tgt == TGT_MACOS_X64()) { x64MacResult(ir, mem); }
+        emit8(ir, mem, 0x50);
+        emit8(ir, mem, 0x4C); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+        emit8(ir, mem, 0xB8);
+        if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x02000006); }
+        else { emit32(ir, mem, 3); }
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        emit8(ir, mem, 0x58); emit8(ir, mem, 0xC3);
+        mem[MEM_CODE() + jErrW + 1] = (ir[ST_CODE_LEN()] - (jErrW + 2)) as u8;
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1);
+        emit8(ir, mem, 0xC3);
     }
 
+}
+
+function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
     // HLP_FS_RLINE() -> rax = cstr in bss+0x200 (strips \r/\n) or 0 on EOF
-    if (usesHelper(ir, HLP_FS_RLINE())) {
     ir[ST_H_FS_RLINE()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0xC3);
@@ -447,10 +498,8 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xD8);
         emit8(ir, mem, 0x41); emit8(ir, mem, 0x5C); emit8(ir, mem, 0x5B); emit8(ir, mem, 0xC3);
     }
-    }
 
     // HLP_VEC_Z(rdi = count, rsi = elemShift) -> rax = ptr, rdx = count
-    if (usesHelper(ir, HLP_VEC_Z())) {
     ir[ST_H_VEC_Z()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2); emit8(ir, mem, 0xC3);
@@ -477,10 +526,8 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xDA);
         emit8(ir, mem, 0x5B); emit8(ir, mem, 0xC3);
     }
-    }
 
     // HLP_VEC_FREE(rdi = ptr, rsi = cap, rdx = elemShift)
-    if (usesHelper(ir, HLP_VEC_FREE())) {
     ir[ST_H_VEC_FREE()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         emit8(ir, mem, 0xC3);
@@ -497,10 +544,8 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
         emit8(ir, mem, 0xC3);
     }
-    }
 
     // HLP_OS_EXEC(rdi = cmd_cstr) -> rax = exit code
-    if (usesHelper(ir, HLP_OS_EXEC())) {
     ir[ST_H_OS_EXEC()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1); emit8(ir, mem, 0xC3);
@@ -552,10 +597,9 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC4); emit8(ir, mem, 72);
         emit8(ir, mem, 0x5B); emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
     }
-    }
 
     // HLP_ALLOC(rdi = sz) -> rax = 16B-aligned zeroed ptr (uses bss+0x2000 [cur, end] + mmap)
-    if (usesHelper(ir, HLP_ALLOC()) || usesHelper(ir, HLP_PROD_EXT())) {
+    if ((ir[ST_NEED_EXTRA()] & 24) != 0) {
         ir[ST_H_ALLOC()] = ir[ST_CODE_LEN()];
         if (tgt == TGT_WIN_X64()) {
             emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0xC3);
@@ -577,7 +621,7 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0x53); emit8(ir, mem, 0x41); emit8(ir, mem, 0x54); emit8(ir, mem, 0x41); emit8(ir, mem, 0x55); // push rbx, r12, r13
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xFB);                            // mov rbx, rdi (sz)
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xCC);                            // mov r12, rcx (&bss[0x2000])
-            emit8(ir, mem, 0xBE); emit32(ir, mem, 65536);                                                // mov esi, 65536
+            emit8(ir, mem, 0xBE); emit32(ir, mem, 16384);                                                // mov esi, 16384 (16 KiB min chunk)
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xF7);                            // cmp rdi, rsi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0x47); emit8(ir, mem, 0xF7);      // cmova rsi, rdi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC6); emit32(ir, mem, 4095);     // add rsi, 4095
@@ -592,6 +636,13 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0xB8);
             if (tgt == TGT_MACOS_X64()) { emit32(ir, mem, 0x020000C5); } else { emit32(ir, mem, 9); }
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);                                                  // syscall
+            if (tgt == TGT_MACOS_X64()) { emit8(ir, mem, 0x73); } // jnc
+            else {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x79); // jns
+            }
+            emit8(ir, mem, 5);
+            x64JmpHelper(ir, mem, HLP_TRAP());
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x14); emit8(ir, mem, 0x18);      // lea rdx, [rax+rbx]
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0x14); emit8(ir, mem, 0x24);      // mov [r12], rdx
             emit8(ir, mem, 0x4A); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x14); emit8(ir, mem, 0x28);      // lea rdx, [rax+r13]
@@ -601,7 +652,7 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     }
 
     // HLP_PROD_EXT: trampoline setting r9=&HLP_ALLOC, r10=&bss[0x1000], r11=os_flag -> pure x86_64 prod_ext blob!
-    if (usesHelper(ir, HLP_PROD_EXT())) {
+    if ((ir[ST_NEED_EXTRA()] & 8) != 0) {
         ir[ST_H_PROD_EXT()] = ir[ST_CODE_LEN()];
         if (tgt == TGT_WIN_X64()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1); emit8(ir, mem, 0xC3);
@@ -620,7 +671,62 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
     }
 }
 
-export function codegenX64(ir: i64[], mem: u8[]) {
+// A local vector occupies three adjacent frame slots (data, len, cap).
+// Leave the incoming value on the stack until growth has completed.
+function x64PushVector(ir: i64[], mem: u8[], slot: i64, shift: i64) {
+    loadLocal(ir, mem, slot + 1, 1);
+    loadLocal(ir, mem, slot + 2, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC1); // cmp rcx,rax
+    emit8(ir, mem, 0x0F); emit8(ir, mem, 0x82);
+    const room = ir[ST_CODE_LEN()];
+    emit32(ir, mem, 0);
+
+    // Double the capacity, starting at eight elements.
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xFF);
+    emit8(ir, mem, 0x75); emit8(ir, mem, 5);
+    emit8(ir, mem, 0xBF); emit32(ir, mem, 8);
+    emit8(ir, mem, 0xBE); emit32(ir, mem, shift);
+    x64CallHelper(ir, mem, HLP_VEC_Z());
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+    emit8(ir, mem, 0x7F); emit8(ir, mem, 5);
+    x64JmpHelper(ir, mem, HLP_TRAP());
+    emit8(ir, mem, 0x52); emit8(ir, mem, 0x50); // save new capacity and pointer
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+    loadLocal(ir, mem, slot, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC6);
+    loadLocal(ir, mem, slot + 1, 1);
+    emit32(ir, mem, 0xE1C148 | (shift << 24)); // shl rcx,shift
+    emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4); // rep movsb
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+    loadLocal(ir, mem, slot + 2, 0);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC6);
+    emit8(ir, mem, 0xBA); emit32(ir, mem, shift);
+    x64CallHelper(ir, mem, HLP_VEC_FREE());
+    emit8(ir, mem, 0x58); storeLocal(ir, mem, slot);
+    emit8(ir, mem, 0x58); storeLocal(ir, mem, slot + 2);
+    loadLocal(ir, mem, slot + 1, 1);
+
+    patchCode32(mem, room, ir[ST_CODE_LEN()] - room - 4);
+    loadLocal(ir, mem, slot, 0);
+    emit8(ir, mem, 0x5A); // pop rdx
+    if (shift == 0) {
+        emit8(ir, mem, 0x88); emit8(ir, mem, 0x14); emit8(ir, mem, 8);
+    } else if (shift == 1) {
+        emit32(ir, mem, 0x48148966); // mov [rax+rcx*2],dx
+    } else if (shift == 2) {
+        emit8(ir, mem, 0x89); emit8(ir, mem, 0x14); emit8(ir, mem, 0x88);
+    } else {
+        emit32(ir, mem, 0xC8148948); // mov [rax+rcx*8],rdx
+    }
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC1);
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC8);
+    storeLocal(ir, mem, slot + 1);
+}
+
+export function codegenX64(ir: i64[], mem: u8[], release: bool) {
+    if (release) { inlineConstants(ir); }
+    ir[ST_USE_REG()] = 0;
     const tgt = ir[ST_TARGET()];
     ir[ST_CODE_LEN()] = 0;
     ir[ST_PATCH_CNT()] = 0;
@@ -645,17 +751,330 @@ export function codegenX64(ir: i64[], mem: u8[]) {
     emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);                               // xor eax, eax
     x64JmpHelper(ir, mem, HLP_EXIT());
 
+    const simdEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 32768) != 0) { emitSimdX64(ir, mem); }
+    const parseIntEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 16384) != 0) { emitParseIntX64(ir, mem); }
+    const jsonEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 2048) != 0) { emitJsonX64(ir, mem); }
+    const regexEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 4096) != 0) { emitRegexX64(ir, mem); }
+    const regexPush = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 8192) != 0) {
+        // Adapt the regex engine's (descriptor, value) callback to the
+        // regular Vec<str> push emitter with a three-slot local frame.
+        emit8(ir, mem, 0x55);
+        emit32(ir, mem, 0x186F8D48); // lea rbp,[rdi+24]
+        emit8(ir, mem, 0x56);
+        x64PushVector(ir, mem, 0, 3);
+        emit8(ir, mem, 0x5D); emit8(ir, mem, 0xC3);
+    }
+    const mapEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 1024) != 0) { emitMapX64(ir, mem); }
+    const socketEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 512) != 0) { emitSocketX64(ir, mem); }
+    const textEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 256) != 0) { emitTextX64(ir, mem); }
+    const mathEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 32) != 0) { emitMathX64(ir, mem); }
+    const floatEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 64) != 0) { emitPrintFloatX64(ir, mem); }
+    const randEntry = ir[ST_CODE_LEN()];
+    if ((ir[ST_NEED_EXTRA()] & 128) != 0) { emitRandX64(ir, mem); }
     const n = ir[ST_IR_CNT()];
+    const start = IR_BASE(ir);
+    const end = start + n * 3;
+    let fnStart = start;
+    let tailEntry = 0;
+    let recursive = -1;
+    let acc = false;
     for (let i: i64 = 0; i < n; i = i + 1) {
-        const p = IR_BASE(ir) + i * 3;
-        const op = ir[p + 0];
-        const a  = ir[p + 1];
-        const b  = ir[p + 2];
+        let p = start + i * 3;
+        let op = ir[p];
+        let a = ir[p + 1];
+        let b = ir[p + 2];
+        if (recursive >= 0 && op == OP_LOAD() && b > p) {
+            if (acc) { emit8(ir, mem, 0x50); acc = false; }
+            recursiveCall(ir, mem, p, recursive);
+            i += (b - p) / 3;
+            if (ir[b + 3] == OP_RET() && ir[b + 4] == 0) { i += 1; }
+            continue;
+        }
+        // A pending top-of-stack in RAX may feed a store, return, or
+        // binary operation. Flush it before any other instruction.
+        let pair = false;
+        let flags = false;
+        if (release && !acc && op == OP_LOAD() && a < ir[ST_USE_REG()] && compareIndex(ir, mem, p, end)) {
+            flags = true;
+            pair = true;
+            i += 5;
+            p += 15;
+            op = ir[p];
+        }
+        if (release && !acc && op == OP_LOAD() && a < ir[ST_USE_REG()] && p + 8 < end &&
+            ir[p + 3] == OP_LOAD() && ir[p + 4] < ir[ST_USE_REG()] &&
+            ir[p + 6] >= OP_EQ() && ir[p + 6] <= OP_GE()) {
+            emit8(ir, mem, 0x4D); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC0 | (ir[p + 4] << 3) | a);
+            flags = true;
+            pair = true;
+            i += 2;
+            p += 6;
+            op = ir[p];
+        }
+        if (release && !acc && op == OP_LOAD() && a < ir[ST_USE_REG()] &&
+            p + 11 < end && ir[p + 3] == OP_PUSH_INT() && ir[p + 4] >= -128 && ir[p + 4] <= 127) {
+            const bin = ir[p + 6];
+            if ((bin == OP_ADD() || bin == OP_SUB()) && ir[p + 9] == OP_STORE() && ir[p + 10] == a) {
+                if (repeatedStep(ir, p, end)) { i += 4; continue; }
+                localImmediate(ir, mem, p);
+                i += 3;
+                continue;
+            }
+            if (bin >= OP_EQ() && bin <= OP_GE()) {
+                localImmediate(ir, mem, p);
+                flags = true;
+                pair = true;
+                op = bin;
+                i += 2;
+                p += 6;
+            }
+        }
+        if (release && (op == OP_LOAD() || op == OP_PUSH_INT()) && p + 3 < end) {
+            const next = ir[p + 3];
+            if ((next >= OP_ADD() && next <= OP_SHR()) || (next >= OP_EQ() && next <= OP_GE())) {
+                if (!acc) { emit8(ir, mem, 0x58); }
+                if (op == OP_PUSH_INT() && (next == OP_DIV() || next == OP_MOD()) &&
+                    ir[p + 4] == 0 && a > 1 && a - 1 <= 2147483647 && (a & (a - 1)) == 0) {
+                    if (ir[p + 5] == 1 && a == 2) {
+                        if (next == OP_DIV()) {
+                            emit8(ir, mem, 0x48); emit8(ir, mem, 0xD1); emit8(ir, mem, 0xE8);
+                        } else if (p + 14 < end && ir[p + 6] == OP_PUSH_INT() && ir[p + 7] == 1 &&
+                            ir[p + 9] == OP_EQ() && ir[p + 12] == OP_JZ()) {
+                            emit8(ir, mem, 0xA8); emit8(ir, mem, 1); // test al,1
+                            jumpFalse(ir, mem, 0x95, ir[p + 13]);
+                            acc = false;
+                            i += 4;
+                            continue;
+                        } else {
+                            emit8(ir, mem, 0x83); emit8(ir, mem, 0xE0); emit8(ir, mem, 1);
+                        }
+                        i += 1;
+                        acc = true;
+                        continue;
+                    }
+                    // Signed remainder is zero iff the low bits are zero.
+                    if (next == OP_MOD() && p + 14 < end && ir[p + 6] == OP_PUSH_INT() &&
+                        ir[p + 7] == 0 && (ir[p + 9] == OP_EQ() || ir[p + 9] == OP_NEQ()) &&
+                        ir[p + 12] == OP_JZ()) {
+                        if (a == 2 && ir[p + 9] == OP_EQ() && selectHalf(ir, mem, p, end)) {
+                            i += 15; // retain the common store and join label
+                            acc = true;
+                            continue;
+                        }
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0xA9); emit32(ir, mem, a - 1);
+                        let cond = 0x94;
+                        if (ir[p + 9] == OP_NEQ()) { cond = 0x95; }
+                        jumpFalse(ir, mem, cond, ir[p + 13]);
+                        // On the fall-through edge of x % d == 0, x / d
+                        // is exact even for negatives. Reuse x in RAX if
+                        // no label, store or call intervenes.
+                        if (cond == 0x94 && p + 23 < end && ir[p - 3] == OP_LOAD() &&
+                            ir[p + 15] == OP_LOAD() && ir[p + 16] == ir[p - 2] &&
+                            ir[p + 18] == OP_PUSH_INT() && ir[p + 19] == a &&
+                            ir[p + 21] == OP_DIV() && ir[p + 22] == 0) {
+                            let shift = 0;
+                            while (a > 1) { shift += 1; a = a >> 1; }
+                            emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, 0xF8); emit8(ir, mem, shift);
+                            i += 7;
+                            acc = true;
+                            continue;
+                        }
+                        i += 4;
+                        acc = false;
+                        continue;
+                    }
+                    if (next == OP_MOD() && positiveUpdate(ir, fnStart, p, end)) {
+                        ir[p + 5] = 2; // nonnegative 31-bit result
+                        emit8(ir, mem, 0x25); emit32(ir, mem, a - 1); // and eax,mask
+                    } else { dividePow2(ir, mem, next, a); }
+                    i += 1;
+                    acc = true;
+                    continue;
+                }
+                if (op == OP_PUSH_INT() && (next == OP_DIV() || next == OP_MOD()) &&
+                    ir[p + 4] == 0 && constantDivision(ir, mem, p, fnStart)) {
+                    i += 1;
+                    acc = true;
+                    continue;
+                }
+                if (op == OP_PUSH_INT() && a >= -2147483648 && a <= 2147483647) {
+                    if (next == OP_MUL()) {
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0); emit32(ir, mem, a);
+                        acc = true;
+                        i += 1;
+                        continue;
+                    }
+                    if ((a < -128 || a > 127) && (next == OP_ADD() || next == OP_SUB())) {
+                        emit8(ir, mem, 0x48);
+                        if (next == OP_ADD()) { emit8(ir, mem, 5); } else { emit8(ir, mem, 0x2D); }
+                        emit32(ir, mem, a);
+                        acc = true;
+                        i += 1;
+                        continue;
+                    }
+                }
+                if (op == OP_PUSH_INT() && a >= -128 && a <= 127 &&
+                    (next == OP_ADD() || next == OP_SUB() || next == OP_AND() || next == OP_OR() || next == OP_XOR())) {
+                    let mode = 0xC0;
+                    if (next == OP_SUB()) { mode = 0xE8; }
+                    if (next == OP_AND()) { mode = 0xE0; }
+                    if (next == OP_OR()) { mode = 0xC8; }
+                    if (next == OP_XOR()) { mode = 0xF0; }
+                    if (a != 0 || next == OP_AND()) {
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, mode); emit8(ir, mem, a);
+                    }
+                    acc = true;
+                    i += 1;
+                    continue;
+                }
+                if (op == OP_LOAD() && next >= OP_EQ() && next <= OP_GE() && a < ir[ST_USE_REG()]) {
+                    emit8(ir, mem, 0x4C); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC0 | (a << 3));
+                    flags = true;
+                } else if (op == OP_LOAD()) { loadLocal(ir, mem, a, 1); }
+                else if (next >= OP_EQ() && next <= OP_GE() && a >= -128 && a <= 127) {
+                    if (a == 0) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0); }
+                    else { emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF8); emit8(ir, mem, a); }
+                    flags = true;
+                } else { x64LoadInt(ir, mem, a, 1); }
+                pair = true;
+                acc = false;
+                i += 1;
+                p += 3;
+                op = next;
+                a = ir[p + 1];
+                b = ir[p + 2];
+            }
+        }
+        // The right operand may already be in RAX after an indexed
+        // read or a nested expression. Only the left needs a stack load.
+        if (acc && ((op >= OP_ADD() && op <= OP_SHR()) || (op >= OP_EQ() && op <= OP_GE()))) {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1);
+            emit8(ir, mem, 0x58);
+            acc = false;
+            pair = true;
+        }
+        const consume = op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_CAST() || op == OP_STORE() || op == OP_JZ() || (op == OP_RET() && a != 0) || op == OP_POP();
+        if (acc && !consume) { emit8(ir, mem, 0x50); }
+        const cached = acc && consume;
+        acc = false;
 
+        // A fixed array has a known frame displacement and length. Compare
+        // the index unsigned, then address the element without pushing a
+        // pointer, length, and index onto the expression stack.
+        if (release && op == OP_LEA_SLOT() && p + 14 < end && ir[p + 3] == OP_PUSH_INT() &&
+            ir[p + 4] >= 0 && ir[p + 4] <= 2147483647 && ir[p + 6] == OP_LOAD() &&
+            ir[p + 9] == OP_LOAD() && ir[p + 12] == OP_IDX_STORE()) {
+            loadLocal(ir, mem, ir[p + 7], 1);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xF9); emit32(ir, mem, ir[p + 4]);
+            emit8(ir, mem, 0x72); emit8(ir, mem, 5); x64JmpHelper(ir, mem, HLP_TRAP());
+            loadLocal(ir, mem, ir[p + 10], 0);
+            if (ir[p + 13] == 0) { emit32(ir, mem, 0xCD848948); } // [rbp+rcx*8+disp32]
+            else { emit8(ir, mem, 0x88); emit8(ir, mem, 0x84); emit8(ir, mem, 0x0D); }
+            emit32(ir, mem, -(a + 1) * 8);
+            i += 4;
+            continue;
+        }
+
+        if (release && op == OP_LOAD() && p + 11 < end && ir[p + 3] == OP_LOAD()) {
+            const skip = directIndex(ir, mem, p, end);
+            if (skip < 0) { i -= skip; continue; }
+            if (skip > 0) { i += skip; acc = true; continue; }
+        }
+
+        if (release && op == OP_PUSH_INT() && p + 8 < end && ir[p + 3] == OP_NOT() && ir[p + 6] == OP_JZ()) {
+            if (a != 0) {
+                const target = ir[LBL_BASE(ir) + ir[p + 7]];
+                const delta = target - ir[ST_CODE_LEN()] - 2;
+                if (target > 0 && delta >= -128 && delta < 0) {
+                    emit8(ir, mem, 0xEB); emit8(ir, mem, delta);
+                    i += 2;
+                    continue;
+                }
+                emit8(ir, mem, 0xE9);
+                addPatch(ir, ir[ST_CODE_LEN()], PAT_LBL(), ir[p + 7], 0);
+                emit32(ir, mem, 0);
+            }
+            i += 2;
+            continue;
+        }
+        if (release && op == OP_PUSH_INT() && a == 0 && p + 8 < end &&
+            ir[p + 3] == OP_LOAD() && ir[p + 6] == OP_ADD()) {
+            loadLocal(ir, mem, ir[p + 4], 0);
+            i += 2;
+            acc = true;
+            continue;
+        }
+
+        // Fold a constant times a scalar, optionally plus a small
+        // displacement, into one address calculation.
+        if (release && p + 8 < end && ir[p + 6] == OP_MUL() &&
+            ((op == OP_LOAD() && ir[p + 3] == OP_PUSH_INT()) ||
+             (op == OP_PUSH_INT() && ir[p + 3] == OP_LOAD()))) {
+            let factor = a;
+            let slot = ir[p + 4];
+            if (op == OP_LOAD()) { factor = ir[p + 4]; slot = a; }
+            if (factor == 3 || factor == 5 || factor == 9) {
+                let scale = 0x40;
+                if (factor == 5) { scale = 0x80; }
+                if (factor == 9) { scale = 0xC0; }
+                let disp = 0;
+                if (p + 14 < end && ir[p + 9] == OP_PUSH_INT() && ir[p + 12] == OP_ADD() &&
+                    ir[p + 10] >= -128 && ir[p + 10] <= 127) {
+                    disp = ir[p + 10];
+                    i += 2;
+                }
+                loadLocal(ir, mem, slot, 0);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x44);
+                emit8(ir, mem, scale); emit8(ir, mem, disp);
+                acc = true;
+                i += 2;
+                continue;
+            }
+        }
         if (op == OP_FUNC()) {
             ir[FN_BASE(ir) + a * 6 + 5] = ir[ST_CODE_LEN()];
+            let folded = release && reduceSlice(ir, mem, p, end);
+            if (release && !folded && isFibonacciRecurrence(ir, i, n, a)) {
+                emitRecurrence(ir, mem);
+                folded = true;
+            }
+            if (folded) {
+                while (i + 1 < n && ir[IR_BASE(ir) + i * 3] != OP_ENDFUNC()) { i += 1; }
+                continue;
+            }
+            ir[ST_USE_REG()] = 0;
+            fnStart = p;
+            if (release) {
+                ir[ST_USE_REG()] = registerCount(ir, p, end);
+                if (ir[ST_USE_REG()] > 0) { markPositiveLoop(ir, p, end); }
+            }
             const np = (b >> 24) & 127;
             const nl = b & 0xFFFFFF;
+            recursive = -1;
+            if (ir[ST_USE_REG()] > 0) { recursive = recursiveRegisters(ir, p, end); }
+            if (recursive >= 0) {
+                // External callers still pass stack arguments. Recursive
+                // calls enter just after this shim with R8..R15 populated.
+                for (let k = 0; k < np; k += 1) {
+                    emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x44 | (k << 3));
+                    emit8(ir, mem, 0x24); emit8(ir, mem, (np - k) * 8);
+                }
+                // Signature parsing is complete. Keep the private entry
+                // beside the public stack entry in the function table.
+                ir[FN_BASE(ir) + a * 6 + 4] = ir[ST_CODE_LEN()];
+                tailEntry = 0;
+                continue;
+            }
             const frame = alignUp((nl + 2) * 8, 16);
             emit8(ir, mem, 0x55);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE5);
@@ -673,41 +1092,99 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             } else {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xEC); emit32(ir, mem, frame);
             }
+            // A declaration in a skipped branch must leave a null
+            // descriptor for the common cleanup at function exit.
+            if (ir[ST_USE_REG()] == 0) {
+                for (let q = p + 3; q < end && ir[q] != OP_ENDFUNC(); q += 3) {
+                    if (ir[q] == OP_VEC_NEW() || ir[q] == OP_VEC_ZEROED()) {
+                        emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+                        if (ir[q] == OP_VEC_NEW() && ir[q + 2] == 4) { storeLocal(ir, mem, ir[q + 1] + 2); }
+                        else { storeLocal(ir, mem, ir[q + 1]); }
+                    }
+                }
+            }
             for (let k: i64 = 0; k < np; k = k + 1) {
                 const srcOff = 16 + (np - 1 - k) * 8;
-                const dstOff = 0 - (k + 1) * 8;
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x85); emit32(ir, mem, srcOff);
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x85); emit32(ir, mem, dstOff);
+                if (k < ir[ST_USE_REG()] && srcOff <= 127) {
+                    emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8B);
+                    emit8(ir, mem, 0x45 | (k << 3)); emit8(ir, mem, srcOff);
+                } else {
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x85); emit32(ir, mem, srcOff);
+                    storeLocal(ir, mem, k);
+                }
             }
+            tailEntry = 0;
+            if (np > 0 && np <= ir[ST_USE_REG()]) { tailEntry = ir[ST_CODE_LEN()]; }
         } else if (op == OP_PUSH_INT()) {
-            x64PushInt(ir, mem, a);
+            x64LoadInt(ir, mem, a, 0);
+            if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_PUSH_STR()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
             addPatch(ir, po, PAT_RO(), a, 0);
             emit8(ir, mem, 0x50);
         } else if (op == OP_LOAD()) {
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x85); emit32(ir, mem, 0 - (a + 1) * 8);
-            emit8(ir, mem, 0x50);
+            // A direct argument push avoids a round trip through RAX.
+            if (release && p + 3 < end && ir[p + 3] == OP_CALL()) {
+                if (a < ir[ST_USE_REG()]) {
+                    emit8(ir, mem, 0x41); emit8(ir, mem, 0x50 + a);
+                    continue;
+                }
+                if (a < 16) {
+                    emit8(ir, mem, 0xFF); emit8(ir, mem, 0x75); emit8(ir, mem, -(a + 1) * 8);
+                    continue;
+                }
+            }
+            loadLocal(ir, mem, a, 0);
+            if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_STORE()) {
-            emit8(ir, mem, 0x58);
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x85); emit32(ir, mem, 0 - (a + 1) * 8);
+            if (!cached) { emit8(ir, mem, 0x58); }
+            storeLocal(ir, mem, a);
+            if (release && p + 5 < end && ir[p + 3] == OP_LOAD() && ir[p + 4] == a &&
+                ir[p + 5] == 0) {
+                acc = true;
+                i += 1;
+            }
         } else if (op == OP_LEA_SLOT()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x85); emit32(ir, mem, 0 - (a + 1) * 8);
             emit8(ir, mem, 0x50);
-        } else if (op == OP_IDX_LOAD()) {
-            emit8(ir, mem, 0x59); emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E); // pop rcx(idx); rdx(len); rsi(ptr)
+        } else if (op == OP_MEM_READ()) {
+            emit8(ir, mem, 0x59); // pop rcx
+            if (a == 1 || a == 2) {
+                emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB5 + a); // movzx eax,byte/word [rcx]
+            } else {
+                if (a == 8) { emit8(ir, mem, 0x48); }
+                emit8(ir, mem, 0x8B);
+            }
+            emit8(ir, mem, 0x01);
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_MEM_WRITE()) {
+            emit8(ir, mem, 0x58); emit8(ir, mem, 0x59); // value, then address
+            if (a == 2) { emit8(ir, mem, 0x66); }
+            if (a == 8) { emit8(ir, mem, 0x48); }
+            if (a == 1) { emit8(ir, mem, 0x88); } else { emit8(ir, mem, 0x89); }
+            emit8(ir, mem, 0x01); // mov [rcx],al/ax/eax/rax
+        } else if (op == OP_IDX_LOAD() || op == OP_IDX_ADDR()) {
+            if (cached) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1); }
+            else { emit8(ir, mem, 0x59); }
+            emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E); // len, ptr
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1); // cmp rcx, rdx
-            emit8(ir, mem, 0x72); emit8(ir, mem, 5);                          // jb +5
+            if (op == OP_IDX_ADDR()) { emit8(ir, mem, 0x76); } // jbe, one-past-end
+            else { emit8(ir, mem, 0x72); }
+            emit8(ir, mem, 5);
             x64JmpHelper(ir, mem, HLP_TRAP());
-            if (a != 0) {
+            if (op == OP_IDX_ADDR()) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x04);
+                if (a != 0) { emit8(ir, mem, 0x0E); } else { emit8(ir, mem, 0xCE); }
+            } else if (a != 0) {
                 emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0x04); emit8(ir, mem, 0x0E);
             } else {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x04); emit8(ir, mem, 0xCE);
             }
-            emit8(ir, mem, 0x50);
+            if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_IDX_STORE()) {
-            emit8(ir, mem, 0x58); emit8(ir, mem, 0x59); emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
+            if (!cached) { emit8(ir, mem, 0x58); }
+            emit8(ir, mem, 0x59); emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
             emit8(ir, mem, 0x72); emit8(ir, mem, 5);
             x64JmpHelper(ir, mem, HLP_TRAP());
@@ -717,7 +1194,212 @@ export function codegenX64(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x04); emit8(ir, mem, 0xCE);
             }
         } else if (op == OP_POP()) {
+            if (!cached) { emit8(ir, mem, 0x58); }
+        } else if (op == OP_INDEX_TYPED()) {
+            if (a == OP_IDX_STORE()) { emit8(ir, mem, 0x58); }
+            emit8(ir, mem, 0x59); emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xD1);
+            if (a == OP_IDX_ADDR()) { emit8(ir, mem, 0x76); }
+            else { emit8(ir, mem, 0x72); }
+            emit8(ir, mem, 5);
+            x64JmpHelper(ir, mem, HLP_TRAP());
+            let width = b;
+            if (width < 0) { width = -width; }
+            let sib = 0x0E; // [rsi + rcx*width]
+            if (width == 2) { sib = 0x4E; }
+            if (width == 4) { sib = 0x8E; }
+            if (a == OP_IDX_ADDR()) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D);
+            } else if (a == OP_IDX_STORE()) {
+                if (width == 2) { emit8(ir, mem, 0x66); }
+                if (width == 1) { emit8(ir, mem, 0x88); } else { emit8(ir, mem, 0x89); }
+            } else if (b == 4) { emit8(ir, mem, 0x8B); }
+            else if (b == -4) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); }
+            else if (b < 0) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xBD + width);
+            } else { emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB7); }
+            emit8(ir, mem, 4); emit8(ir, mem, sib);
+            if (a != OP_IDX_STORE()) { emit8(ir, mem, 0x50); }
+        } else if (op == OP_RECORD_COPY()) {
+            if (b == 1) {
+                emit8(ir, mem, 0x5F); emit8(ir, mem, 0x5E); emit8(ir, mem, 0x57);
+            } else { emit8(ir, mem, 0x5E); emit8(ir, mem, 0x5F); }
+            x64LoadInt(ir, mem, a, 1);
+            emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4); // rep movsb, including packed tails
+        } else if (op == OP_LIBRARY() && a == 56) {
+            emit8(ir, mem, 0x5F); emit8(ir, mem, 0x5E);
+            x64LoadInt(ir, mem, b, 2);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, simdEntry + 10 - ir[ST_CODE_LEN()] - 4);
+        } else if (op == OP_LIBRARY() && a >= 48) {
+            if (b == 3) { emit8(ir, mem, 0x59); }
+            if (b >= 2) { emit8(ir, mem, 0x5A); }
+            emit8(ir, mem, 0x5E);
+            x64LoadInt(ir, mem, a - 48, 7);
+            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05);
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_ALLOC(), 0);
+            emit32(ir, mem, 0);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, simdEntry + 5 - ir[ST_CODE_LEN()] - 4);
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_LIBRARY() && a == 32) {
+            emit8(ir, mem, 0x41); emit8(ir, mem, 0x58); // pop r8
+            emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E); emit8(ir, mem, 0x5F);
+            x64LoadInt(ir, mem, b, 1);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, parseIntEntry - ir[ST_CODE_LEN()] - 4);
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_LIBRARY()) {
+            let entry = jsonEntry;
+            if (a >= 16) {
+                entry = regexEntry;
+                if (b == 3) { emit8(ir, mem, 0x59); }
+                emit8(ir, mem, 0x5A); emit8(ir, mem, 0x5E);
+                emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x0D);
+                emit32(ir, mem, regexPush - ir[ST_CODE_LEN()] - 4);
+                emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x05); // lea r8,[rip+alloc]
+            } else {
+                if ((b & 4) != 0) { emit8(ir, mem, 0x41); emit8(ir, mem, 0x58); }
+                if ((b & 3) == 3) { emit8(ir, mem, 0x59); }
+                if ((b & 3) >= 2) { emit8(ir, mem, 0x5A); }
+                emit8(ir, mem, 0x5E);
+                emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x0D); // lea r9,[rip+alloc]
+            }
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_ALLOC(), 0);
+            emit32(ir, mem, 0);
+            x64LoadInt(ir, mem, a & 15, 7);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, entry - ir[ST_CODE_LEN()] - 4);
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_MAP()) {
+            if (a <= 1) { emit8(ir, mem, 0x5A); }
+            else { emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2); }
+            if (a != 4) { emit8(ir, mem, 0x5E); }
+            emit8(ir, mem, 0x5F);
+            x64LoadInt(ir, mem, b, 1);
+            emit8(ir, mem, 0x41); emit8(ir, mem, 0xB8); emit32(ir, mem, a);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, mapEntry - ir[ST_CODE_LEN()] - 4);
+            if (a < 4) { emit8(ir, mem, 0x50); }
+        } else if (op == OP_TEXT() || op == OP_SOCKET()) {
+            let entry = textEntry;
+            if (op == OP_SOCKET()) {
+                entry = socketEntry;
+                if (b == 2 || a == 0) { emit8(ir, mem, 0x5E); }
+                if (a == 0 && b == 1) { x64LoadInt(ir, mem, 0, 7); }
+                else { emit8(ir, mem, 0x5F); }
+            } else {
+                if (a == 10 || a == 12) { emit8(ir, mem, 0x59); }
+                if (a == 0 || a == 4 || (a >= 6 && a != 9)) { emit8(ir, mem, 0x5E); }
+                emit8(ir, mem, 0x5F);
+            }
+            x64LoadInt(ir, mem, a, 2);
+            emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x1D); // lea r11,[rip+alloc]
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_ALLOC(), 0);
+            emit32(ir, mem, 0);
+            emit8(ir, mem, 0xE8); emit32(ir, mem, entry - ir[ST_CODE_LEN()] - 4);
+            if (a == 12) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x75); emit8(ir, mem, 5); x64JmpHelper(ir, mem, HLP_TRAP());
+            }
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_NUMERIC()) {
+            if (a < 17) {
+                if (b == 2) { emit8(ir, mem, 0x5A); } // rdx
+                emit8(ir, mem, 0x5E); // rsi
+                x64LoadInt(ir, mem, a, 7);
+                emit8(ir, mem, 0xE8); emit32(ir, mem, mathEntry - ir[ST_CODE_LEN()] - 4);
+                emit8(ir, mem, 0x50);
+            } else if (a == 25) {
+                emit8(ir, mem, 0x5F);
+                emit8(ir, mem, 0xE8); emit32(ir, mem, floatEntry - ir[ST_CODE_LEN()] - 4);
+            } else if (a >= 26) {
+                // A dedicated state word follows argc and argv.
+                emit8(ir, mem, 0x4C); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
+                addPatch(ir, ir[ST_CODE_LEN()], PAT_BSS(), 16, 0);
+                emit32(ir, mem, 0);
+                if (a == 26) {
+                    emit8(ir, mem, 0x58); emit32(ir, mem, 0x01C88348); // or rax,1
+                    emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 2);
+                } else {
+                    emit8(ir, mem, 0xE8); emit32(ir, mem, randEntry - ir[ST_CODE_LEN()] - 4);
+                    emit8(ir, mem, 0x50);
+                }
+            } else if (a == 18 || a == 21 || a == 22) {
+                emit8(ir, mem, 0x58); emit32(ir, mem, 0xF0BA0F48); emit8(ir, mem, 63); // btr rax,63
+                if (a != 18) {
+                    x64LoadInt(ir, mem, (((0x7FF00000 << 16) << 16) | 0x0), 1); // infinity
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
+                    emit8(ir, mem, 0x0F);
+                    if (a == 21) { emit8(ir, mem, 0x97); } else { emit8(ir, mem, 0x94); }
+                    emit8(ir, mem, 0xC0); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
+                }
+                emit8(ir, mem, 0x50);
+            } else {
+                if (a == 17) {
+                    emit32(ir, mem, 0x04510FF2); emit8(ir, mem, 0x24); // sqrtsd
+                } else {
+                    emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
+                    if (a == 19) { emit32(ir, mem, 0x045D0FF2); } else { emit32(ir, mem, 0x045F0FF2); }
+                    emit8(ir, mem, 0x24); emit8(ir, mem, 0x58);
+                }
+                emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+            }
+        } else if (op == OP_F64_CMP()) {
+            // Reverse operands for < and <= so unordered is false for
+            // every relational predicate. Equality also needs a parity test.
+            let lhs = 8;
+            if (a == 2 || a == 3) { lhs = 0; }
+            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, lhs);
+            emit32(ir, mem, 0x442E0F66); emit8(ir, mem, 0x24); emit8(ir, mem, 8 - lhs); // ucomisd
+            let cc = 0x97; // seta
+            if (a == 3 || a == 5) { cc = 0x93; } // setae
+            if (a < 2) { cc = 0x94 + a; }
+            emit8(ir, mem, 0x0F); emit8(ir, mem, cc); emit8(ir, mem, 0xC0);
+            if (a < 2) {
+                emit8(ir, mem, 0x0F); emit8(ir, mem, 0x9B - a); emit8(ir, mem, 0xC1); // setnp/setp cl
+                if (a == 0) { emit8(ir, mem, 0x20); } else { emit8(ir, mem, 0x08); }
+                emit8(ir, mem, 0xC8); // and/or al,cl
+            }
+            emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
+            emit8(ir, mem, 0x59); emit8(ir, mem, 0x59); emit8(ir, mem, 0x50);
+        } else if (op >= OP_F64_ADD() && op <= OP_F64_DIV()) {
+            // movsd xmm0,[rsp+8] / op xmm0,[rsp] / pop rhs / store result
+            let opcode = 0x58;
+            if (op == OP_F64_SUB()) { opcode = 0x5C; }
+            if (op == OP_F64_MUL()) { opcode = 0x59; }
+            if (op == OP_F64_DIV()) { opcode = 0x5E; }
+            emit32(ir, mem, 0x44100FF2); emit8(ir, mem, 0x24); emit8(ir, mem, 8);
+            emit8(ir, mem, 0xF2); emit8(ir, mem, 0x0F); emit8(ir, mem, opcode); emit8(ir, mem, 4); emit8(ir, mem, 0x24);
             emit8(ir, mem, 0x58);
+            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+        } else if (op == OP_I64_TO_F64()) {
+            if (a != 0) {
+                // With the high bit set, halve with a sticky low bit before conversion.
+                emit32(ir, mem, 0x24048B48);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x79); emit8(ir, mem, 20);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xD1); emit8(ir, mem, 0xE8);
+                emit8(ir, mem, 0x73); emit8(ir, mem, 4); emit32(ir, mem, 0x01C88348);
+                emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 0xC0);
+                emit32(ir, mem, 0xC0580FF2);
+                emit8(ir, mem, 0xEB); emit8(ir, mem, 6);
+            }
+            emit32(ir, mem, 0x2A0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvtsi2sd
+            emit32(ir, mem, 0x04110FF2); emit8(ir, mem, 0x24);
+        } else if (op == OP_F64_TO_I64()) {
+            emit32(ir, mem, 0x2C0F48F2); emit8(ir, mem, 4); emit8(ir, mem, 0x24); // cvttsd2si
+            if (a != 0) {
+                // cvttsd2si returns INT64_MIN on overflow. Retry relative to 2^63.
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x79);
+                const done = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+                x64LoadInt(ir, mem, (((0x43E00000 << 16) << 16) | 0x0), 1);
+                emit32(ir, mem, 0x6E0F4866); emit8(ir, mem, 0xC9);
+                emit32(ir, mem, 0x04100FF2); emit8(ir, mem, 0x24);
+                emit32(ir, mem, 0xC15C0FF2);
+                emit32(ir, mem, 0x2C0F48F2); emit8(ir, mem, 0xC0);
+                emit32(ir, mem, 0xE8BA0F48); emit8(ir, mem, 63);
+                mem[MEM_CODE() + done] = (ir[ST_CODE_LEN()] - done - 1) as u8;
+            }
+            emit32(ir, mem, 0x24048948);
+        } else if (op == OP_F64_NEG()) {
+            emit32(ir, mem, 0x07247480); emit8(ir, mem, 0x80); // xor byte [rsp+7],0x80
         } else if (op == OP_NEG()) {
             emit8(ir, mem, 0x58);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD8);
@@ -727,22 +1409,25 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD0);
             emit8(ir, mem, 0x50);
         } else if (op == OP_CAST()) {
+            if (!cached) { emit8(ir, mem, 0x58); }
             if (a == 1) {
-                emit8(ir, mem, 0x58); emit8(ir, mem, 0x25); emit32(ir, mem, 255); emit8(ir, mem, 0x50);
+                emit8(ir, mem, 0x25); emit32(ir, mem, 255);
             } else if (a == 2) {
-                emit8(ir, mem, 0x58); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0); emit8(ir, mem, 0x50);
+                emit8(ir, mem, 0x89); emit8(ir, mem, 0xC0);
             } else if (a == 3) {
-                emit8(ir, mem, 0x58); emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); emit8(ir, mem, 0xC0); emit8(ir, mem, 0x50);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x63); emit8(ir, mem, 0xC0);
             }
+            if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_NOT()) {
             emit8(ir, mem, 0x58);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0x94); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x50);
+        } else if (op == OP_SAT()) {
+            x64Saturate(ir, mem, a, b);
         } else if (op >= OP_ADD() && op <= OP_GE()) {
-            emit8(ir, mem, 0x59);
-            emit8(ir, mem, 0x58);
+            if (!pair) { emit8(ir, mem, 0x59); emit8(ir, mem, 0x58); }
             if (op == OP_ADD())      { emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC8); }
             else if (op == OP_SUB()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC8); }
             else if (op == OP_MUL()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xAF); emit8(ir, mem, 0xC1); }
@@ -750,53 +1435,161 @@ export function codegenX64(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC9);
                 emit8(ir, mem, 0x75); emit8(ir, mem, 5);
                 x64JmpHelper(ir, mem, HLP_TRAP());
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x99);
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xF9);
+                let narrowDone = 0;
+                if (release) {
+                    // Both inputs fit in 32 unsigned bits iff the high
+                    // half of their union is zero. This also zeros EDX.
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC2);
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x09); emit8(ir, mem, 0xCA);
+                    emit32(ir, mem, 0x20EAC148);
+                    emit8(ir, mem, 0x75); emit8(ir, mem, 4);
+                    emit8(ir, mem, 0xF7); emit8(ir, mem, 0xF1); // div ecx
+                    emit8(ir, mem, 0xEB);
+                    narrowDone = ir[ST_CODE_LEN()];
+                    emit8(ir, mem, 0);
+                }
+                if (a != 0) {
+                    emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);  // xor edx,edx
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xF1);
+                } else {
+                    if (op == OP_MOD()) {
+                        // MIN % -1 is zero even though idiv would overflow.
+                        emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF9); emit8(ir, mem, -1);
+                        emit8(ir, mem, 0x74); emit8(ir, mem, 5);
+                    } else {
+                        // Avoid a processor exception on MIN / -1.
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xF9); emit8(ir, mem, -1);
+                        emit8(ir, mem, 0x75); emit8(ir, mem, 10);
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xD8);
+                        emit8(ir, mem, 0x71); emit8(ir, mem, 10);
+                        x64JmpHelper(ir, mem, HLP_TRAP());
+                    }
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0x99);
+                    emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0xF9);
+                }
+                if (release) { mem[MEM_CODE() + narrowDone] = (ir[ST_CODE_LEN()] - narrowDone - 1) as u8; }
                 if (op == OP_MOD()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xD0); }
             }
             else if (op == OP_AND()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x21); emit8(ir, mem, 0xC8); }
             else if (op == OP_OR())  { emit8(ir, mem, 0x48); emit8(ir, mem, 0x09); emit8(ir, mem, 0xC8); }
             else if (op == OP_XOR()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x31); emit8(ir, mem, 0xC8); }
             else if (op == OP_SHL()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0xD3); emit8(ir, mem, 0xE0); }
-            else if (op == OP_SHR()) { emit8(ir, mem, 0x48); emit8(ir, mem, 0xD3); emit8(ir, mem, 0xF8); }
+            else if (op == OP_SHR()) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xD3);
+                if (a != 0) { emit8(ir, mem, 0xE8); } else { emit8(ir, mem, 0xF8); }
+            }
             else {
-                emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8);
+                if (!flags) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xC8); }
                 let cc: i64 = 0x94;
                 if (op == OP_NEQ()) { cc = 0x95; }
                 else if (op == OP_LT()) { cc = 0x9C; }
                 else if (op == OP_LE()) { cc = 0x9E; }
                 else if (op == OP_GT()) { cc = 0x9F; }
                 else if (op == OP_GE()) { cc = 0x9D; }
+                if (ir[p + 1] == 1 && op >= OP_LT()) {
+                    if (op == OP_LT()) { cc = 0x92; }
+                    else if (op == OP_LE()) { cc = 0x96; }
+                    else if (op == OP_GT()) { cc = 0x97; }
+                    else { cc = 0x93; }
+                }
+                if (release && p + 8 < end && ir[p + 3] == OP_NOT() && ir[p + 6] == OP_JZ()) {
+                    jumpFalse(ir, mem, cc ^ 1, ir[p + 7]);
+                    i += 2;
+                    continue;
+                }
+                // A conditional skip over an unconditional jump can use
+                // one inverted branch. Keep the fall-through label.
+                if (release && p + 11 < end && ir[p + 3] == OP_JZ() && ir[p + 6] == OP_JMP() &&
+                    ir[p + 9] == OP_LABEL() && ir[p + 10] == ir[p + 4]) {
+                    jumpFalse(ir, mem, cc ^ 1, ir[p + 7]);
+                    i += 2;
+                    continue;
+                }
+                if (release && p + 5 < end && ir[p + 3] == OP_JZ()) {
+                    jumpFalse(ir, mem, cc, ir[p + 4]);
+                    i += 1;
+                    continue;
+                }
                 emit8(ir, mem, 0x0F); emit8(ir, mem, cc); emit8(ir, mem, 0xC0);
                 emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
             }
-            emit8(ir, mem, 0x50);
+            if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
         } else if (op == OP_LABEL()) {
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
         } else if (op == OP_JMP()) {
+            if (release && p >= start + 6 && byteCopy(ir, mem, p, end)) { i += 22; continue; }
+            if (release && countedHalves(ir, mem, p, end)) { i += 30; continue; }
+            if (release && remainderLoop(ir, mem, p, end)) { i += 15; continue; }
             emit8(ir, mem, 0xE9);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
             addPatch(ir, po, PAT_LBL(), a, 0);
         } else if (op == OP_JZ()) {
-            emit8(ir, mem, 0x58);
+            if (!cached) { emit8(ir, mem, 0x58); }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0x0F); emit8(ir, mem, 0x84);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
             addPatch(ir, po, PAT_LBL(), a, 0);
+        } else if (op == OP_BOX()) {
+            x64LoadInt(ir, mem, a, 7);
+            x64CallHelper(ir, mem, HLP_ALLOC());
+            emit8(ir, mem, 0x5E); emit8(ir, mem, 0x50);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+            x64LoadInt(ir, mem, a, 1);
+            emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4);
+        } else if (op == OP_CLOSURE()) {
+            x64LoadInt(ir, mem, (b + 1) * 8, 7);
+            x64CallHelper(ir, mem, HLP_ALLOC());
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x15);
+            addPatch(ir, ir[ST_CODE_LEN()], PAT_FN(), a, 0);
+            emit32(ir, mem, 0);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x10);
+            for (let j = b; j > 0; j -= 1) {
+                emit8(ir, mem, 0x8F); emit8(ir, mem, 0x80); emit32(ir, mem, j * 8);
+            }
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_INDIRECT()) {
+            // Environment precedes the explicit arguments. Named functions
+            // read only their declared arguments and ignore this extra word.
+            emit32(ir, mem, 0x24848B48); emit32(ir, mem, a * 8);
+            emit8(ir, mem, 0xFF); emit8(ir, mem, 0x10);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC4); emit32(ir, mem, (a + 1) * 8);
+            if (b != 0) { emit8(ir, mem, 0x50); }
         } else if (op == OP_CALL()) {
+            // A direct tail recursion can reuse the frame when parameters
+            // fit in registers and no local address or cleanup can escape.
+            // All arguments are evaluated before overwriting any parameter.
+            if (tailEntry != 0 && a == ir[fnStart + 1] && b == ((ir[fnStart + 2] >> 24) & 127) &&
+                p + 5 < end && ir[p + 3] == OP_RET() &&
+                ((ir[p + 4] != 0) == (ir[FN_BASE(ir) + a * 6 + 2] != 0))) {
+                for (let k = b; k > 0; k -= 1) {
+                    emit8(ir, mem, 0x41); emit8(ir, mem, 0x58 + k - 1); // pop r8+k-1
+                }
+                emit8(ir, mem, 0xE9);
+                emit32(ir, mem, tailEntry - ir[ST_CODE_LEN()] - 4);
+                i += 1;
+                continue;
+            }
+            if (ir[ST_USE_REG()] > 0) { spillLocals(ir, mem, p, end); }
             emit8(ir, mem, 0xE8);
             const po = ir[ST_CODE_LEN()]; emit32(ir, mem, 0);
             addPatch(ir, po, PAT_FN(), a, 0);
             if (b > 0) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC4); emit32(ir, mem, b * 8);
             }
-            emit8(ir, mem, 0x50);
+            // A void call has no matching OP_POP in the frontend.
+            if (ir[FN_BASE(ir) + a * 6 + 2] != 0) {
+                if (release) { acc = true; } else { emit8(ir, mem, 0x50); }
+            }
         } else if (op == OP_RET()) {
-            if (a != 0) { emit8(ir, mem, 0x58); }
+            if (a != 0) { if (!cached) { emit8(ir, mem, 0x58); } }
             else { emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); }
-            emit8(ir, mem, 0xC9); emit8(ir, mem, 0xC3);
+            if (recursive < 0) { emit8(ir, mem, 0xC9); }
+            emit8(ir, mem, 0xC3);
         } else if (op == OP_PRINT_INT()) {
-            emit8(ir, mem, 0x58); x64CallHelper(ir, mem, HLP_PINT());
+            emit8(ir, mem, 0x58);
+            emit8(ir, mem, 0xBA); emit32(ir, mem, a);
+            x64CallHelper(ir, mem, HLP_PINT());
         } else if (op == OP_PRINT_STR()) {
             emit8(ir, mem, 0x58); x64CallHelper(ir, mem, HLP_PSTR());
         } else if (op == OP_PRINT_BOOL()) {
@@ -848,6 +1641,33 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             emit8(ir, mem, 0xB9); emit32(ir, mem, b);
             emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
             emit8(ir, mem, 0xF3); emit8(ir, mem, 0xAA);
+        } else if (op == OP_VEC_NEW()) {
+            emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+            storeLocal(ir, mem, a);
+            storeLocal(ir, mem, a + 1);
+            storeLocal(ir, mem, a + 2);
+        } else if (op == OP_VEC_SUM()) {
+            // Preserve source order, including which partial sum overflows.
+            emit8(ir, mem, 0x59); emit8(ir, mem, 0x5E); // count, data
+            emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xC9);
+            emit8(ir, mem, 0x74);
+            const empty = ir[ST_CODE_LEN()]; emit8(ir, mem, 0);
+            const top = ir[ST_CODE_LEN()];
+            if (b == 0) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x03); emit8(ir, mem, 6);
+            } else {
+                emit32(ir, mem, 0xCE440348); emit8(ir, mem, 0xF8); // add rax,[rsi+rcx*8-8]
+            }
+            if (a == 0) { emit8(ir, mem, 0x71); } else { emit8(ir, mem, 0x73); }
+            emit8(ir, mem, 5); x64JmpHelper(ir, mem, HLP_TRAP());
+            if (b == 0) { emit32(ir, mem, 0x08C68348); }
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0xC9);
+            emit8(ir, mem, 0x75); emit8(ir, mem, top - ir[ST_CODE_LEN()] - 1);
+            mem[MEM_CODE() + empty] = (ir[ST_CODE_LEN()] - empty - 1) as u8;
+            emit8(ir, mem, 0x50);
+        } else if (op == OP_VEC_PUSH()) {
+            x64PushVector(ir, mem, a, b);
         } else if (op == OP_VEC_ZEROED()) {
             emit8(ir, mem, 0x5F);
             emit8(ir, mem, 0xBE); emit32(ir, mem, b);
@@ -896,6 +1716,39 @@ export function codegenX64(ir: i64[], mem: u8[]) {
                 emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
             }
             emit8(ir, mem, 0x50);
+        } else if (op == OP_ASCII_CASE()) {
+            // Allocate an independent NUL-terminated result. Only ASCII
+            // letters in [a,a+25] change. All UTF-8 bytes pass through.
+            emit32(ir, mem, 0x24048B48); // mov rax,[rsp]
+            x64CallHelper(ir, mem, HLP_STRLEN());
+            emit32(ir, mem, 0x01788D48); // lea rdi,[rax+1]
+            x64CallHelper(ir, mem, HLP_ALLOC());
+            emit8(ir, mem, 0x5E); emit8(ir, mem, 0x50); // source, result
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+            const loop = ir[ST_CODE_LEN()];
+            emit8(ir, mem, 0xAC); // lodsb
+            emit8(ir, mem, 0x89); emit8(ir, mem, 0xC2);
+            emit8(ir, mem, 0x80); emit8(ir, mem, 0xEA); emit8(ir, mem, a); // sub dl,a
+            emit8(ir, mem, 0x80); emit8(ir, mem, 0xFA); emit8(ir, mem, 25);
+            emit8(ir, mem, 0x77); emit8(ir, mem, 2);
+            emit8(ir, mem, 0x34); emit8(ir, mem, 32); // xor al,32
+            emit8(ir, mem, 0xAA); // stosb
+            emit8(ir, mem, 0x84); emit8(ir, mem, 0xC0);
+            emit8(ir, mem, 0x75); emit8(ir, mem, loop - ir[ST_CODE_LEN()] - 1);
+        } else if (op == OP_SB_APP_BYTE() && tgt != TGT_WIN_X64()) {
+            x64PushVector(ir, mem, a, 0);
+        } else if (op == OP_SB_TO_STR() && tgt != TGT_WIN_X64()) {
+            // Snapshot the entire builder. A shared scratch buffer would
+            // overwrite earlier snapshots and truncate large builders.
+            loadLocal(ir, mem, a + 1, 0);
+            emit32(ir, mem, 0x01788D48);
+            x64CallHelper(ir, mem, HLP_ALLOC());
+            emit8(ir, mem, 0x50);
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC7);
+            loadLocal(ir, mem, a, 6);
+            loadLocal(ir, mem, a + 1, 1);
+            emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4);
+            emit8(ir, mem, 0xC6); emit8(ir, mem, 7); emit8(ir, mem, 0);
         } else if (op == OP_SB_APP_BYTE()) {
             emit8(ir, mem, 0x58);
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x95); emit32(ir, mem, 0 - (a + 1) * 8);
@@ -1006,7 +1859,7 @@ export function codegenX64(ir: i64[], mem: u8[]) {
             } else if (a == 10) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x47); emit8(ir, mem, 32); emit32(ir, mem, 1);
             }
-        } else if (op == OP_TRAP()) {
+        } else if (op == OP_TRAP() || op == OP_PANIC()) {
             x64JmpHelper(ir, mem, HLP_TRAP());
         } else if (op == OP_ENDFUNC()) {
             // function end marker
@@ -1453,6 +2306,97 @@ export function codegenX32(ir: i64[], mem: u8[]) {
             if (a != 0) { emit32(ir, mem, 493); } else { emit32(ir, mem, 420); }
             x32CallHelper(ir, mem, HLP_FS_WRITE());
             emit8(ir, mem, 0x50);
+        } else if (op == OP_PROD_EXT()) {
+            // Stack has argc pairs pushed in order: arg0.val, arg0.len, ..., arg(b-1).val, arg(b-1).len (top=arg(b-1).len)
+            // Build 96B ProdArgs at [rsp] (after sub rsp, 96)
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xEC); emit8(ir, mem, 96);
+            for (let pi: i64 = 0; pi < b; pi = pi + 1) {
+                const stkBase = 96 + (b - 1 - pi) * 16;
+                // val at [rsp + stkBase + 8], len at [rsp + stkBase]
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x84); emit8(ir, mem, 0x24); emit32(ir, mem, stkBase + 8);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x84); emit8(ir, mem, 0x24); emit32(ir, mem, pi * 16);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x84); emit8(ir, mem, 0x24); emit32(ir, mem, stkBase);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x84); emit8(ir, mem, 0x24); emit32(ir, mem, pi * 16 + 8);
+            }
+            emit8(ir, mem, 0xBF); emit32(ir, mem, a);                                                    // mov edi, op
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE6);                            // mov rsi, rsp
+            x64CallHelper(ir, mem, HLP_PROD_EXT());
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC4); emit32(ir, mem, 96 + b * 16);
+            emit8(ir, mem, 0x50);                                                                        // push rax
+        } else if (op == OP_SYNC_OP()) {
+            // Pop args in reverse order: b=3 -> rdx, rsi, rdi; b=2 -> rsi, rdi; b=1 -> rdi
+            if (b >= 3) { emit8(ir, mem, 0x5A); }
+            if (b >= 2) { emit8(ir, mem, 0x5E); }
+            if (b >= 1) { emit8(ir, mem, 0x5F); }
+            if (a == 0) {
+                emit8(ir, mem, 0xBF); emit32(ir, mem, 16);
+                x64CallHelper(ir, mem, HLP_ALLOC());
+                emit8(ir, mem, 0x50);
+            } else if (a == 1) {
+                // mutexLock(rdi): mov ecx, 1; spin: xor eax,eax; lock cmpxchg [rdi], rcx; jnz spin
+                emit8(ir, mem, 0xB9); emit32(ir, mem, 1);
+                emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0xF0); emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB1); emit8(ir, mem, 0x0F);
+                emit8(ir, mem, 0x75); emit8(ir, mem, 0xF7);
+            } else if (a == 2) {
+                // mutexUnlock(rdi): mov qword [rdi], 0
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x07); emit32(ir, mem, 0);
+            } else if (a == 3) {
+                // atomicLoad(rdi)
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x07);
+                emit8(ir, mem, 0x50);
+            } else if (a == 4) {
+                // atomicStore(rdi, rsi): xchg [rdi], rsi
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x87); emit8(ir, mem, 0x37);
+            } else if (a == 5) {
+                // atomicAdd(rdi, rsi): lock xadd [rdi], rsi; push rsi
+                emit8(ir, mem, 0xF0); emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xC1); emit8(ir, mem, 0x37);
+                emit8(ir, mem, 0x56);
+            } else if (a == 6) {
+                // atomicCas(rdi=p, rsi=exp, rdx=des): mov rax, rsi; lock cmpxchg [rdi], rdx; sete al; movzx eax, al; push rax
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xF0);
+                emit8(ir, mem, 0xF0); emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB1); emit8(ir, mem, 0x17);
+                emit8(ir, mem, 0x0F); emit8(ir, mem, 0x94); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x0F); emit8(ir, mem, 0xB6); emit8(ir, mem, 0xC0);
+                emit8(ir, mem, 0x50);
+            } else if (a == 7) {
+                // chanCreate(rdi=cap)
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x85); emit8(ir, mem, 0xFF);
+                emit8(ir, mem, 0x75); emit8(ir, mem, 5);
+                emit8(ir, mem, 0xBF); emit32(ir, mem, 1);
+                emit8(ir, mem, 0x57);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, 0xE7); emit8(ir, mem, 3);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0xC7); emit8(ir, mem, 48);
+                x64CallHelper(ir, mem, HLP_ALLOC());
+                emit8(ir, mem, 0x59);                                                                    // pop rcx (cap)
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x48); emit8(ir, mem, 24);    // mov [rax+24], rcx
+                emit8(ir, mem, 0x50);
+            } else if (a == 8) {
+                // chanSend(rdi=ch, rsi=val) -> 1 or 0
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x83); emit8(ir, mem, 0x7F); emit8(ir, mem, 32); emit8(ir, mem, 0);
+                emit8(ir, mem, 0x74); emit8(ir, mem, 4);
+                emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0xEB); emit8(ir, mem, 24);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x47); emit8(ir, mem, 16);    // mov rax, [rdi+16] (tail)
+                emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);                                              // xor edx, edx
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0x77); emit8(ir, mem, 24);    // div qword [rdi+24]
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0x74); emit8(ir, mem, 0xD7); emit8(ir, mem, 40); // mov [rdi+rdx*8+40], rsi
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0x47); emit8(ir, mem, 16);    // inc qword [rdi+16]
+                emit8(ir, mem, 0xB8); emit32(ir, mem, 1);                                                // mov eax, 1
+                emit8(ir, mem, 0x50);
+            } else if (a == 9) {
+                // chanRecv(rdi=ch) -> val (0 if empty)
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x47); emit8(ir, mem, 8);     // mov rax, [rdi+8] (head)
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x3B); emit8(ir, mem, 0x47); emit8(ir, mem, 16);    // cmp rax, [rdi+16]
+                emit8(ir, mem, 0x72); emit8(ir, mem, 4);
+                emit8(ir, mem, 0x31); emit8(ir, mem, 0xC0); emit8(ir, mem, 0xEB); emit8(ir, mem, 15);
+                emit8(ir, mem, 0x31); emit8(ir, mem, 0xD2);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xF7); emit8(ir, mem, 0x77); emit8(ir, mem, 24);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xFF); emit8(ir, mem, 0x47); emit8(ir, mem, 8);
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x8B); emit8(ir, mem, 0x44); emit8(ir, mem, 0xD7); emit8(ir, mem, 40);
+                emit8(ir, mem, 0x50);
+            } else if (a == 10) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x47); emit8(ir, mem, 32); emit32(ir, mem, 1);
+            }
         } else if (op == OP_TRAP()) {
             x32JmpHelper(ir, mem, HLP_TRAP());
         } else if (op == OP_ENDFUNC()) {

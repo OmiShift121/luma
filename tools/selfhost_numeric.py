@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Refresh the standalone x86-64 compiler's position-independent runtime routines."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from asm_to_blob import assemble_blob
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "compiler/backend/x86_64"
+OUTPUT = ROOT / "compiler_selfhost/src/backend/x86_64/numeric_blob.lm"
+
+
+def section(path, first, last):
+    text = (SOURCE / path).read_text()
+    start = text.index(first + ":")
+    return text[start:text.index(last + ":", start)]
+
+
+def main():
+    math = section("modules/rt_sync_math.inc", ".Lrt_math_op_start", ".Lrt_math_op_end")
+    printer = section("modules/rt_core_uefi_win.inc", ".Lrt_print_f64_start", ".Lrt_print_f64_end")
+    rand = section("stdlib_ext_blob.s", "Lxe_rand_u64_leaf", "Lxe_rand_range_leaf")
+    seed = section("stdlib_ext_blob.s", "Lxe_rand_seed_leaf", "Lxe_rand_u64_leaf")
+    # Start at the draw routine and put its local fallback after the return.
+    chunks = {"Math": math, "PrintFloat": printer,
+              "Rand": rand + seed[seed.index("Lxe_rand_autoseed:"):]}
+    # The self-hosted emitter supplies the allocator in r11. Replace the
+    # assembly backend's rel32 placeholders before checking relocations.
+    routines = ("str_concat", "i64_to_str", "u64_to_str", "f64_to_str")
+    dispatch, bodies = [], []
+    for index, name in enumerate(routines):
+        label = ".Lrt_" + name
+        body = section("modules/rt_str_collections.inc", label + "_start", label + "_end")
+        if body.count(".byte 0xE8; .long 0") != 1:
+            raise ValueError(f"Unexpected allocator calls for {name}")
+        dispatch.append(f"cmp edx, {index}\nje {label}_start")
+        bodies.append(body.replace(".byte 0xE8; .long 0", "call r11"))
+    # Use the uncached path operations. An unsafe byte store can change
+    # the length of a previously observed input at the same address.
+    path = section("stdlib_ext_blob.s", "Lxe_path_join", "Lxe_os_cpucount")
+    path = path.replace("call Lxmemcpy", "rep movsb")
+    dispatch.extend(["cmp edx, 4", "je path_join", "cmp edx, 5", "je path_dirname"])
+    bodies.append("""
+path_join:
+    mov rdx, rsi
+    mov rsi, rdi
+    jmp Lxe_path_join
+path_dirname:
+    mov rsi, rdi
+    jmp Lxe_path_dirname
+Lxe_strlen:
+    xor eax, eax
+1:  cmp byte ptr [rdi + rax], 0
+    je 2f
+    inc rax
+    jmp 1b
+2:  ret
+Lxe_ret:
+    ret
+Lxstr_dot:
+    .asciz "."
+Lxstr_slash:
+    .asciz "/"
+""")
+    bodies.append(path.replace("qword ptr [rbp - 56]", "rsi")
+                  .replace("qword ptr [rbp - 64]", "rdx")
+                  .replace("qword ptr [rbp - 80]", "r11"))
+    for index, (name, helpers) in enumerate((
+            ("starts", ()), ("ends", ("Lxe_strlen", "Lxe_strlen")), ("indexof", ()),
+            ("trim", ("Lxe_strlen", "r11")),
+            ("rep", ("Lxe_strlen", "Lxe_strlen", "Lxe_strlen", "r11")),
+            ("slice", ("Lxe_strlen", "r11"))), 6):
+        label = ".Lrt_str_" + name
+        body = section("modules/rt_str_collections.inc", label + "_start", label + "_end")
+        if body.count(".byte 0xE8; .long 0") != len(helpers):
+            raise ValueError(f"Unexpected string helper calls for {name}")
+        for helper in helpers:
+            body = body.replace(".byte 0xE8; .long 0", f"call {helper}", 1)
+        if name == "slice":
+            index = 12  # 11 is split_next
+        dispatch.append(f"cmp edx, {index}\nje {label}_start")
+        if name in {"rep", "slice"}:
+            body = body.replace(label + "_start:", label + "_start:\n    mov rdx, rcx")
+        bodies.append(body)
+    dispatch.append("cmp edx, 11\nje split_next")
+    # rdi points to a local cursor. Return one independent part per call,
+    # setting the cursor to null once the final (possibly empty) part is read.
+    bodies.append("""
+split_next:
+    mov r8, [rdi]
+    xor ecx, ecx
+    cmp byte ptr [rsi], 0
+    jne split_scan
+    cmp byte ptr [r8], 0
+    je split_end
+    inc ecx
+    cmp byte ptr [r8+1], 0
+    je split_end
+    lea rax, [r8+1]
+    jmp split_copy
+split_scan:
+    cmp byte ptr [r8+rcx], 0
+    je split_end
+    lea r9, [r8+rcx]
+    xor edx, edx
+1:  mov al, [rsi+rdx]
+    test al, al
+    jz 2f
+    cmp al, [r9+rdx]
+    jne 3f
+    inc rdx
+    jmp 1b
+2:  lea rax, [r9+rdx]
+    jmp split_copy
+3:  inc rcx
+    jmp split_scan
+split_end:
+    xor eax, eax
+split_copy:
+    mov [rdi], rax
+    push rcx
+    push r8
+    lea rdi, [rcx+1]
+    call r11
+    pop rsi
+    pop rcx
+    mov rdi, rax
+    rep movsb
+    mov byte ptr [rdi], 0
+    ret
+""")
+    chunks["Text"] = "\n".join(dispatch + ["ud2"] + bodies)
+    chunks["Socket"] = (OUTPUT.parent / "socket_linux.s").read_text()
+    maps = [(OUTPUT.parent / "map_linux.s").read_text(),
+            section("modules/rt_str_net_epoll.inc", ".Lrt_str_eq_start", ".Lrt_str_eq_end")]
+    for name in ("set", "get", "rem"):
+        label = ".Lrt_map_" + name
+        body = section("modules/rt_str_collections.inc", label + "_start", label + "_end")
+        helpers = ["map_alloc", "map_free"] if name == "set" else []
+        helpers.append(".Lrt_str_eq_start")
+        if body.count(".byte 0xE8; .long 0") != len(helpers):
+            raise ValueError(f"Unexpected map helper calls for {name}")
+        for helper in helpers:
+            body = body.replace(".byte 0xE8; .long 0", f"call {helper}", 1)
+        maps.append(body)
+    chunks["Map"] = "\n".join(maps)
+    chunks["ParseInt"] = section("modules/rt_str_collections.inc", ".Lrt_str_parse_int_start",
+                                 ".Lrt_str_parse_int_end")
+    chunks["Simd"] = (SOURCE / "simd_str_blob.s").read_text()
+    for name in ("Json", "Regex"):
+        chunks[name] = (SOURCE / (name.lower() + "_blob.s")).read_text()
+    result = ["// SPDX-License-Identifier: GPL-3.0-or-later",
+              "// Generated by python3 tools/selfhost_numeric.py"]
+    with TemporaryDirectory() as tmp:
+        source, include, luma = (Path(tmp) / f"numeric.{ext}" for ext in ("s", "inc", "lm"))
+        for name, code in chunks.items():
+            source.write_text(".intel_syntax noprefix\n.text\n" + code)
+            assemble_blob("x86_64", str(source), str(include), str(luma), f"emit{name}X64")
+            body = luma.read_text().replace("b64Val", "numericDigit").replace("emitB64Chunk", "numericChunk")
+            if name != "Math":
+                body = body[body.index("export function"):]
+            result.append(body.rstrip())
+    OUTPUT.write_text("\n".join(result) + "\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Build a Luma compiler with Luma, verify two generations, then install locally."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+HOSTS = {"linux-x86_64": (0, "x86_64"), "linux-arm64": (1, "linux-arm64"),
+         "macos-arm64": (6, "macos-arm64"), "macos-x86_64": (7, "macos-x86_64")}
+
+
+def local_host():
+    system = {"darwin": "macos", "linux": "linux"}.get(sys.platform, sys.platform)
+    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    return f"{system}-{arch}"
+
+
+def legacy_source(src, dest):
+    """The 0.10.12 release predates Vec.zeroed and has a 131072-token arena."""
+    shutil.copytree(src, dest)
+    config = dest / "host_target.lm"
+    # The legacy compiler passes at most six words. Use the fixed-arena
+    # driver for stage 1 since the tiered path passes up to nine words.
+    host = config.read_text()
+    helpers, marker, _ = host.partition("function hostLoadTier(")
+    if not marker or "export function hostDefaultTarget(" not in helpers:
+        raise SystemExit("Unrecognized host layout for 0.10.12")
+    config.write_text('''import * as fs from "fs";
+import { runDriverWithArenas } from "./entry/driver.lm";
+
+''' + helpers[helpers.index("export function hostDefaultTarget("):] + '''export function hostRun() {
+    let ir = Vec<i64>.new();
+    let mem = Vec<u8>.new();
+    let out = Vec<u8>.new();
+    for (let i = 0; i < 67108864; i += 1) { ir.push(0); }
+    for (let i = 0; i < 167772160; i += 1) { mem.push(0); out.push(0); }
+    runDriverWithArenas(ir, mem, out);
+}
+''')
+    # Only this disposable seed needs to fit the legacy parser. It only
+    # emits x86-64. Stages 2 and 3 compile the unmodified full source set.
+    driver = dest / "entry/driver.lm"
+    before, start, rest = driver.read_text().partition("export function parseDriverCli64(")
+    _, end, fixed = rest.partition("export function runDriverWithArenas(")
+    if not start or not end:
+        raise SystemExit("Unrecognized driver layout for 0.10.12")
+    text, modules = re.subn(r'^import .* from "../backend/(?:arm32|arm64|riscv)/codegen.lm";\n'
+                            r'|^import .* from "../backend/arm32/win_arm32.lm";\n',
+                            "", before + end + fixed, flags=re.M)
+    text, calls = re.subn(r"codegen(?:A64|A32|WA32|Riscv)\(ir, mem\);", "os.exit(1);", text)
+    if (modules, calls) != (3, 4):
+        raise SystemExit("Unrecognized backend list for 0.10.12")
+    # The legacy token arena also needs the 32-bit and boot-sector emitters
+    # omitted. These share a source file with the 64-bit emitter.
+    x86 = dest / "backend/x86_64/codegen.lm"
+    body, marker, _ = x86.read_text().partition("function x32CallHelper(")
+    text, calls = re.subn(r"codegen(?:X32|MBR)\(ir, mem\);", "os.exit(1);", text)
+    if not marker or calls != 2 or "codegenX64, codegenX32, codegenMBR" not in text:
+        raise SystemExit("Unrecognized x86 backend layout for 0.10.12")
+    x86.write_text(body)
+    formats = dest / "backend/formats/emitters.lm"
+    elf, marker, _ = formats.read_text().partition("function emitELF32(")
+    if not marker or "function emitELF64(" not in elf:
+        raise SystemExit("Unrecognized binary format layout for 0.10.12")
+    formats.write_text(elf.replace("function emitELF64(", "export function emitBinaryFormat("))
+    # The compiler sources use none of these extensions. Keep their
+    # entry points so an accidental use fails explicitly in stage 1.
+    frontend = dest / "frontend/frontend.lm"
+    code = frontend.read_text()
+    for name in ("parseLambda", "functionalCall", "parseLibrary", "parseSocket",
+                 "mapMethod", "inferArguments", "specializeRecord", "specializeFunction"):
+        code, count = re.subn(
+            rf"^(function {name}\([^\n]+\): i64 \{{)\n.*?^\}}",
+            r'\1\n    compilerLimit(ir, "unsupported in legacy seed"); return TY_VOID();\n}',
+            code, flags=re.M | re.S,
+        )
+        if count != 1:
+            raise SystemExit(f"Unrecognized legacy frontend function {name}")
+    frontend.write_text(code)
+    driver.write_text(text.replace("codegenX64, codegenX32, codegenMBR", "codegenX64"))
+
+
+def bootstrap(seed, output, host):
+    native = local_host()
+    runner = []
+    if host != native:
+        if native != "linux-x86_64" or host != "linux-arm64":
+            raise SystemExit(f"Cannot run {host} on {native}")
+        runner = ["qemu-aarch64"]
+    tid, target = HOSTS[host]
+    version = (ROOT / "VERSION").read_text().strip()
+    seed_version = subprocess.check_output([seed, "-V"], timeout=10, text=True).strip()
+    print(f"Seed {seed_version}", flush=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".bootstrap-") as scratch:
+        work = Path(scratch).resolve()
+        src = work / "src"
+        shutil.copytree(ROOT / "compiler_selfhost/src", src)
+        config = src / "host_target.lm"
+        text = config.read_text().replace('return "linux-x86_64";', f'return "{host}";')
+        config.write_text(text.replace("return 0;", f"return {tid};"))
+        first = src
+        if seed_version.startswith("luma 0.10.12 (") and "native self-hosted" not in seed_version:
+            if host != "linux-x86_64":
+                raise SystemExit("The legacy bootstrap is supported on Linux x86-64")
+            first = work / "legacy"
+            legacy_source(src, first)
+
+        def build(compiler, stage, sources, prefix):
+            binary = work / stage
+            start = time.perf_counter()
+            subprocess.run([*prefix, compiler, "build", "--release", "--single-core", "--target",
+                            target, "main.lm", "-o", binary], cwd=sources, check=True, timeout=90)
+            print(f"{stage} built in {(time.perf_counter() - start) * 1000:.1f} ms", flush=True)
+            return binary
+
+        one = build(seed, "stage1", first, [])
+        two = build(one, "stage2", src, runner)
+        three = build(two, "stage3", src, runner)
+        if two.read_bytes() != three.read_bytes():
+            raise SystemExit("Stage 2 and stage 3 differ. Previous compiler preserved.")
+        actual = subprocess.check_output([*runner, three, "-V"], cwd=work, timeout=10, text=True).strip()
+        if actual != f"luma {version} ({host}, native self-hosted)":
+            raise SystemExit(f"Unexpected bootstrap version or host: {actual}")
+        hello = work / "hello"
+        subprocess.run([*runner, three, "build", "--release", ROOT / "examples/scripts/hello.lm",
+                        "-o", hello], cwd=work, check=True, timeout=30)
+        if subprocess.check_output([*runner, hello], cwd=work, timeout=10) != b"Hello from Luma!\nAnswer = 42\n":
+            raise SystemExit("Stage 3 compiled an incorrect hello program")
+        os.replace(three, output)
+        print(f"Verified byte-identical stages 2 and 3 for {host}. Installed {output}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--host", choices=HOSTS, default=local_host())
+    args = parser.parse_args()
+    if args.host not in HOSTS:
+        parser.error(f"Unsupported bootstrap host {args.host}")
+    bootstrap(args.seed.resolve(), args.output.absolute(), args.host)

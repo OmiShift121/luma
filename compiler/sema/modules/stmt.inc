@@ -602,6 +602,11 @@ sema_stmt:
     mov qword ptr [rip + s_cur_stack_off], rax
     mov rcx, qword ptr [rip + s_fn_var_total]
     inc qword ptr [rip + s_fn_var_total]
+    mov r8, qword ptr [rip + g_var_meta]
+    mov r9, qword ptr [rip + s_fn_meta_base]
+    add r9, rcx
+    mov dword ptr [r8 + r9 * 4], r13d
+    mov byte ptr [r8 + r9 + VMETA_IMM_OFF], 0
     # Pack: low 32 bits of NODE_OFF_D = stack_off, high 32 bits = end_var_id
     mov eax, eax            # zero-extend 32-bit stack_off
     shl rcx, 32

@@ -145,16 +145,43 @@ r32_li:
     call r32_i                                  # addi rd, rd, lo12
 2:  pop r12; pop rbx; ret
 
+# r32_li64(edi=lo_reg, esi=hi_reg, rdx=imm64)
+r32_li64:
+    push rbx; push r12
+    mov ebx, esi; mov r12, rdx
+    mov esi, r12d; call r32_li
+    mov edi, ebx; mov rax, r12; shr rax, 32; mov esi, eax; call r32_li
+    pop r12; pop rbx; ret
+
+r32_is_64:
+    cmp edi, TY_I64; je 1f
+    cmp edi, TY_U64; je 1f
+    xor eax, eax; ret
+1:  mov eax, 1; ret
+
 # r32_push_a0() / r32_pop(edi=rd): 16-byte aligned stack push/pop (4-byte sw/lw)
 r32_push_a0:
     mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
     mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A0; xor r8d, r8d; jmp r32_s
+
+r32_push_a0a1:
+    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, -16; call r32_i
+    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A0; xor r8d, r8d; call r32_s
+    mov edi, 0x23; mov esi, 2; mov edx, R32_SP; mov ecx, R32_A1; mov r8d, 4; jmp r32_s
 
 r32_pop:
     push rdi
     mov edx, edi
     mov edi, 0x03; mov esi, 2; mov ecx, R32_SP; xor r8d, r8d; call r32_i
     pop rdi
+    mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, 16; jmp r32_i
+
+r32_pop_pair:
+    push rsi
+    mov edx, edi
+    mov edi, 0x03; mov esi, 2; mov ecx, R32_SP; xor r8d, r8d; call r32_i
+    pop rdx
+    mov edi, 0x03; mov esi, 2; mov ecx, R32_SP; mov r8d, 4; call r32_i
     mov edi, 0x13; xor esi, esi; mov edx, R32_SP; mov ecx, R32_SP; mov r8d, 16; jmp r32_i
 
 r32_var_type:
@@ -177,11 +204,9 @@ r32_lea_var:
     call r32_r
     pop r12; pop rbx; ret
 
-r32_load_var:
+r32_load_var_off:
     push rbx; push r12
-    lea rax, [rip + backend_var_off]
-    mov r12d, dword ptr [rax + rdi * 4]
-    neg r12d
+    mov r12d, edi; neg r12d
     mov ebx, esi
     cmp r12d, -2048; jl 1f
     mov edi, 0x03; mov esi, 2; mov edx, ebx; mov ecx, R32_S0; mov r8d, r12d
@@ -194,11 +219,9 @@ r32_load_var:
     call r32_i
     pop r12; pop rbx; ret
 
-r32_store_var:
+r32_store_var_off:
     push rbx; push r12
-    lea rax, [rip + backend_var_off]
-    mov r12d, dword ptr [rax + rdi * 4]
-    neg r12d
+    mov r12d, edi; neg r12d
     mov ebx, esi
     cmp r12d, -2048; jl 1f
     mov edi, 0x23; mov esi, 2; mov edx, R32_S0; mov ecx, ebx; mov r8d, r12d
@@ -210,6 +233,50 @@ r32_store_var:
     mov edi, 0x23; mov esi, 2; mov edx, R32_T6; mov ecx, ebx; xor r8d, r8d
     call r32_s
     pop r12; pop rbx; ret
+
+r32_load_var:
+    lea rax, [rip + backend_var_off]
+    mov edi, dword ptr [rax + rdi * 4]
+    jmp r32_load_var_off
+
+r32_store_var:
+    lea rax, [rip + backend_var_off]
+    mov edi, dword ptr [rax + rdi * 4]
+    jmp r32_store_var_off
+
+r32_load_var64:
+    push rbx; push r12
+    lea rax, [rip + backend_var_off]
+    mov ebx, dword ptr [rax + rdi * 4]
+    mov r12d, edx
+    mov edi, ebx; call r32_load_var_off
+    lea edi, [ebx - 4]; mov esi, r12d; call r32_load_var_off
+    pop r12; pop rbx; ret
+
+r32_store_var64:
+    push rbx; push r12
+    lea rax, [rip + backend_var_off]
+    mov ebx, dword ptr [rax + rdi * 4]
+    mov r12d, edx
+    mov edi, ebx; call r32_store_var_off
+    lea edi, [ebx - 4]; mov esi, r12d; call r32_store_var_off
+    pop r12; pop rbx; ret
+
+r32_load_var_typed:
+    push rbx; mov ebx, edi
+    mov edi, esi; call r32_is_64; test eax, eax; jz 1f
+    mov edi, ebx; mov esi, R32_A0; mov edx, R32_A1; call r32_load_var64
+    pop rbx; ret
+1:  mov edi, ebx; mov esi, R32_A0; call r32_load_var
+    pop rbx; ret
+
+r32_store_var_typed:
+    push rbx; mov ebx, edi
+    mov edi, esi; call r32_is_64; test eax, eax; jz 1f
+    mov edi, ebx; mov esi, R32_A0; mov edx, R32_A1; call r32_store_var64
+    pop rbx; ret
+1:  mov edi, ebx; mov esi, R32_A0; call r32_store_var
+    pop rbx; ret
 
 r32_set_loc:
     mov edi, dword ptr [rdi + NODE_OFF_TOK]
@@ -228,7 +295,7 @@ r32_set_loc_tok:
 r32_record_trap:
     mov rax, qword ptr [rip + r32_trap_cnt]
     mov r8, rax; inc rax; mov qword ptr [rip + r32_trap_cnt], rax
-    shl r8, 4; lea r9, [rip + r32_trap_tab]; add r9, r8
+    shl r8, 4; mov r9, qword ptr [rip + r32_trap_tab]; add r9, r8
     mov dword ptr [r9 + 0], edi
     lea eax, [esi - 1]; shl eax, TRAP_KIND_SHIFT
     cmp qword ptr [rip + g_release], 0; je 1f
@@ -256,7 +323,7 @@ r32_flush_traps:
     xor ebx, ebx
 .Lr32ft_loop:
     cmp rbx, r12; jae .Lr32ft_rst
-    mov rax, rbx; shl rax, 4; lea r13, [rip + r32_trap_tab]; add r13, rax
+    mov rax, rbx; shl rax, 4; mov r13, qword ptr [rip + r32_trap_tab]; add r13, rax
     mov edi, dword ptr [r13 + 0]
     mov rsi, qword ptr [rip + g_code_len]
     call r32_patch_j
@@ -319,12 +386,15 @@ r32_is_unsigned:
     mov eax, 1
 1:  ret
 
-# r32_emit_elem_addr(edi=base var_id, esi=arr_or_slice_type, edx=1 to bounds-check)
-# Input: a0 = index. Output: t2 = element address.
+# r32_emit_elem_addr(edi=base var_id, esi=arr_or_slice_type, edx=1 to bounds-check, ecx=idx_is_64)
+# Input: a0 (or a1:a0) = index. Output: t2 = element address.
 r32_emit_elem_addr:
-    push rbx; push r12; push r13
-    mov ebx, edi; mov r12d, esi; mov r13d, edx
-    movzx eax, r12b
+    push rbx; push r12; push r13; push r14
+    mov ebx, edi; mov r12d, esi; mov r13d, edx; mov r14d, ecx
+    test r13d, r13d; jz 0f
+    test r14d, r14d; jz 0f
+    mov edi, 1; mov esi, R32_A1; mov edx, R32_ZERO; mov ecx, TRAP_INDEX; call r32_emit_b_trap
+0:  movzx eax, r12b
     cmp eax, TY_ARRAY_BASE; jb .Lr32ea_slice
     test r13d, r13d; jz .Lr32ea_arr
     mov edi, R32_A2; mov esi, r12d; shr esi, 16; call r32_li
@@ -345,10 +415,12 @@ r32_emit_elem_addr:
     mov edi, 0x13; mov esi, 1; mov edx, R32_T0; mov ecx, R32_A0; call r32_i
     mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, R32_T2; mov r8d, R32_T2; mov r9d, R32_T0
     call r32_r
-    pop r13; pop r12; pop rbx
+    pop r14; pop r13; pop r12; pop rbx
     ret
 
 r32_load_t2:
+    cmp edi, TY_I64; je 9f
+    cmp edi, TY_U64; je 9f
     mov esi, 2                                  # lw (default 32-bit)
     cmp edi, TY_I8;   jne 1f; mov esi, 0; jmp 8f # lb
 1:  cmp edi, TY_I16;  jne 2f; mov esi, 1; jmp 8f # lh
@@ -358,8 +430,12 @@ r32_load_t2:
 4:  cmp edi, TY_U16;  jne 8f; mov esi, 5         # lhu
 8:  mov edi, 0x03; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d
     jmp r32_i
+9:  mov edi, 0x03; mov esi, 2; mov edx, R32_A0; mov ecx, R32_T2; xor r8d, r8d; call r32_i
+    mov edi, 0x03; mov esi, 2; mov edx, R32_A1; mov ecx, R32_T2; mov r8d, 4; jmp r32_i
 
 r32_store_t2:
+    cmp edi, TY_I64; je 9f
+    cmp edi, TY_U64; je 9f
     mov esi, 2                                  # sw
     cmp edi, TY_I8;   je 1f
     cmp edi, TY_U8;   je 1f
@@ -371,6 +447,8 @@ r32_store_t2:
 2:  mov esi, 1                                   # sh
 8:  mov edi, 0x23; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d
     jmp r32_s
+9:  mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A0; xor r8d, r8d; call r32_s
+    mov edi, 0x23; mov esi, 2; mov edx, R32_T2; mov ecx, R32_A1; mov r8d, 4; jmp r32_s
 
 # r32_copy_size(edi=type) -> eax=bytes in the value, zero for scalars.
 # A nested struct can end immediately before another field. Its stack

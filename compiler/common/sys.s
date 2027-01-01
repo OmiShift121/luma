@@ -124,6 +124,19 @@ sys_mmap_anon:
     syscall
     ret
 
+# sys_release_mem(rdi=ptr, rsi=len) -> Linux madvise(MADV_DONTNEED=4)
+.global sys_release_mem
+sys_release_mem:
+    test rdi, rdi; jz 1f
+    test rsi, rsi; jz 1f
+    add rsi, 4095
+    and rsi, -4096
+    mov edx, 4
+    mov eax, 28
+    syscall
+1:  xor eax, eax
+    ret
+
 # sys_mkdir(rdi=path, rsi=mode) -> rax
 .global sys_mkdir
 sys_mkdir:
@@ -267,7 +280,7 @@ read_entire_file:
     leave
     ret
 
-# write_entire_file(rdi=path, rsi=buf, rdx=len, rcx=mode) -> rax (0 ok, -1 err)
+# write_entire_file(rdi=path, rsi=buf, rdx=len, rcx=mode) -> rax (0 ok, negative error)
 .global write_entire_file
 write_entire_file:
     push rbx
@@ -279,7 +292,7 @@ write_entire_file:
     mov esi, O_WCT
     call sys_open
     test rax, rax
-    js .Lwef_err
+    js .Lwef_ret             # preserve -errno for the build command
     mov rbx, rax            # fd
 
     xor r10d, r10d          # offset
@@ -307,7 +320,6 @@ write_entire_file:
 .Lwef_close_err:
     mov rdi, rbx
     call sys_close
-.Lwef_err:
     mov rax, -1
 .Lwef_ret:
     pop r13

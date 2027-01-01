@@ -23,7 +23,7 @@ VER_PATCH    := $(word 3,$(VER_PARTS))
 LUMA_EDITION := $(shell if [ "$(VER_MAJOR)" -eq 0 ] && [ "$(VER_MINOR)" -lt 11 ]; then echo 2026; else echo 2027; fi)
 LUMA_COMMIT      := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 LUMA_COMMIT_FULL := $(shell git rev-parse HEAD 2>/dev/null)
-ifeq ($(HOST_OS),Darwin)
+ifneq (,$(filter Darwin FreeBSD,$(HOST_OS)))
 LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -r $(SOURCE_DATE_EPOCH)) +%F)
 else
 LUMA_BUILD_DATE  := $(shell date $(if $(SOURCE_DATE_EPOCH),-u -d @$(SOURCE_DATE_EPOCH)) +%F)
@@ -71,6 +71,7 @@ ASM_COMMON_SRCS := \
 ifeq ($(HOST_OS),Darwin)
 HOST_DARWIN  := 1
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 ?= $(if $(filter arm64,$(HOST_ARCH)),1,0)
 ifeq ($(NATIVE_ARM64),1)
 ASM_SRCS     := $(ASM_COMMON_SRCS)
@@ -78,9 +79,18 @@ else
 ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys_darwin.s
 endif
 VER_RO_SEC   := .section __TEXT,__const
+else ifeq ($(HOST_OS)/$(HOST_ARCH),FreeBSD/amd64)
+HOST_DARWIN  := 0
+HOST_WIN64   := 0
+HOST_FREEBSD := 1
+NATIVE_ARM64 := 0
+CC           ?= cc
+ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys_freebsd.s
+VER_RO_SEC   := .section .rodata
 else ifneq (,$(filter MINGW% MSYS% CYGWIN%,$(HOST_OS)))
 HOST_DARWIN  := 0
 HOST_WIN64   := 1
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 0
 CC           := gcc
 TARGET       := $(BUILD_DIR)/luma.exe
@@ -89,12 +99,14 @@ VER_RO_SEC   := .section .rdata
 else ifeq ($(HOST_OS)/$(HOST_ARCH),Linux/aarch64)
 HOST_DARWIN  := 0
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 1
 ASM_SRCS     := $(ASM_COMMON_SRCS)
 VER_RO_SEC   := .section .rodata
 else
 HOST_DARWIN  := 0
 HOST_WIN64   := 0
+HOST_FREEBSD := 0
 NATIVE_ARM64 := 0
 ASM_SRCS     := $(ASM_COMMON_SRCS) compiler/common/sys.s compiler/entry/multicore.s
 VER_RO_SEC   := .section .rodata
@@ -122,7 +134,7 @@ ifeq ($(NATIVE_ARM64),1)
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	clang -arch arm64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip -x $@ 2>/dev/null || true
+	@strip $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, native macOS ARM64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
@@ -141,7 +153,7 @@ else
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	clang -arch x86_64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip -x $@ 2>/dev/null || true
+	@strip $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, macOS x86_64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
@@ -178,6 +190,24 @@ uefi-arm64-selftest: $(TARGET)
 	@mkdir -p $(BUILD_DIR)
 	$(TARGET) build --target uefi-arm64 examples/uefi_selftest/src/main.lm -o $(BUILD_DIR)/uefi_selftest_arm64.efi
 	@printf "UEFI ARM64 selftest image: %s (%s bytes)\n" "$(BUILD_DIR)/uefi_selftest_arm64.efi" "$$(stat -f%z $(BUILD_DIR)/uefi_selftest_arm64.efi)"
+
+else ifeq ($(HOST_FREEBSD),1)
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	@mkdir -p $(dir $@)
+	$(LD) $(LDFLAGS) -o $@ $(OBJS)
+	@printf "Built %s (%s bytes, luma %s, native FreeBSD amd64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
+
+$(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
+	@mkdir -p $(dir $@)
+	$(CC) -x assembler -c -I . -o $@ $<
+
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
+	@mkdir -p $(dir $@)
+	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
+	$(CC) -x assembler -c -I . -o "$@" "$@.s"
 
 else ifeq ($(HOST_WIN64),1)
 
@@ -314,8 +344,8 @@ FORCE:
 
 $(GEN_DIR)/version.inc: FORCE
 	@mkdir -p $(dir $@)
-	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n' \
-		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" > $@.tmp
+	@printf '.equ LUMA_VER_MAJOR, %s\n.equ LUMA_VER_MINOR, %s\n.equ LUMA_VER_PATCH, %s\n.equ LUMA_EDITION, %s\n.equ HOST_DARWIN, %s\n.equ HOST_WIN64, %s\n.equ HOST_ARM64, %s\n.equ HOST_FREEBSD, %s\n' \
+		"$(VER_MAJOR)" "$(VER_MINOR)" "$(VER_PATCH)" "$(LUMA_EDITION)" "$(HOST_DARWIN)" "$(HOST_WIN64)" "$(NATIVE_ARM64)" "$(HOST_FREEBSD)" > $@.tmp
 	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
 
 # The bootstrap sources are also compiled directly and copied to isolated
@@ -372,7 +402,20 @@ help:
 	@echo "  make uefi-arm64-demo Compile the PE32+ UEFI AArch64 (.efi) example"
 	@echo "  make uefi-selftest Compile the full UEFI x86_64 self-test (.efi) example"
 	@echo "  make uefi-arm64-selftest Compile the full UEFI AArch64 self-test (.efi) example"
+	@echo "  make bootstrap       Rebuild and verify build/luma-selfhost (optional BOOTSTRAP_SEED=path)"
+	@echo "  make selfhost-parity Check the self-built compiler against every tests/run output"
 	@echo "  make dist-compilers  Build all 12 native host compiler binaries in build/dist/"
 	@echo "  make site      Build the sibling website checkout"
 	@echo "  make site-deploy  Build the site and upload it to the web server"
 	@echo "  make clean     Remove build artifacts"
+
+# Rebuild the compiler written in Luma with the last verified generation.
+# An explicit seed keeps a clean bootstrap independent of the local assembler.
+SELFHOST := $(BUILD_DIR)/luma-selfhost
+BOOTSTRAP_SEED ?= $(if $(wildcard $(SELFHOST)),$(SELFHOST),$(TARGET))
+.PHONY: bootstrap selfhost-parity
+bootstrap: $(SELFHOST_INFO) $(if $(filter $(TARGET),$(BOOTSTRAP_SEED)),$(TARGET))
+	@$(PYTHON) tools/bootstrap.py --seed "$(BOOTSTRAP_SEED)" --output "$(SELFHOST)"
+
+selfhost-parity: bootstrap
+	@$(PYTHON) tests/cli/selfhost_release.py "$(SELFHOST)" --all

@@ -263,6 +263,7 @@ function emitWA32Helpers(ir: i64[], mem: u8[]) {
     t2WinWriteBuf(ir, mem);
     t2Emit(ir, mem, 0xF10D, 0x0D20);                                          // add.w sp, sp, #32
     t2Emit(ir, mem, 0xE8BD, 0x80F0);                                          // pop.w {r4..r7, pc}
+
 }
 
 export function codegenWA32(ir: i64[], mem: u8[]) {

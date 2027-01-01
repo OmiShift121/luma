@@ -3,8 +3,8 @@
 [Get started](https://luma-lang.org/learn/get-started/) · [Language tour](https://luma-lang.org/learn/tour/) · [Reference](docs/ai/) · [Releases](https://github.com/luma-lang/luma/releases)
 
 Luma is a systems programming language with TypeScript-style syntax.
-You can run a single file, build a native application for Linux, macOS or
-Windows, or write [firmware](docs/ai/parts/baremetal.md). This repository
+You can run a single file, build a native application for Linux, FreeBSD,
+macOS or Windows, or write [firmware](docs/ai/parts/baremetal.md). This repository
 contains the compiler, standard library, formatter and language server.
 
 ## Try Luma
@@ -41,7 +41,8 @@ or the [full reference](https://luma-lang.org/llms-full.txt). Run
 
 ## Build from source
 
-On Linux x86-64, install Make and GNU binutils. On macOS, install the
+On Linux x86-64, install Make and GNU binutils. On FreeBSD amd64, install
+`gmake` (base `cc` and `ld` are used automatically). On macOS, install the
 Xcode Command Line Tools. On Windows x64, use the MSYS2 UCRT64 shell
 with Make, binutils and GCC. Linux ARM64 also needs Python 3 and
 `x86_64-linux-gnu-as`.
@@ -55,7 +56,9 @@ make
 
 The [main compiler](compiler/) supports the full language. The
 [compiler written in Luma](compiler_selfhost/) supports a smaller
-subset. Use `make dist-compilers` to build the latter for all 12 hosts.
+subset. On Linux x86-64, run `make bootstrap` to build and verify
+`build/luma-selfhost`. Later builds use that compiler to compile newer
+Luma sources. Use `make dist-compilers` to cross-compile all 12 host images.
 
 ## Getting help
 

@@ -591,17 +591,32 @@ riscv_emit_fs_helpers:
 
     # fileSize preserves a negative syscall result until Result construction.
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    cmp r13d, 2; je .Lrvh_fssize_rv32
     mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax
     mov edi, 0x03; mov esi, r13d; mov edx, RV_A0; mov ecx, RV_SP; mov r8d, 40; call rv_i # stx_size
-    cmp r13d, 2; jne 1f
-    # RV32's signed scalar cannot represent a nonzero high word or bit 31.
-    mov edi, 0x03; mov esi, 2; mov edx, RV_T2; mov ecx, RV_SP; mov r8d, 44; call rv_i
-    mov edi, 1; mov esi, RV_T2; xor edx, edx; mov ecx, 8; call rv_emit_b_short
-    mov edi, 5; mov esi, RV_A0; xor edx, edx; mov ecx, 8; call rv_emit_b_short
-    mov edi, RV_A0; mov rsi, -75; call rv_li    # -EOVERFLOW
-1:  pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
     mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 256; call rv_i
     call rv_emit_fs_result
+    jmp .Lrvh_fspath
+.Lrvh_fssize_rv32:
+    # RV32 full 64-bit stx_size (lo at 40(sp), hi at 44(sp)) or positive errno.
+    mov edi, 4; mov esi, RV_A0; xor edx, edx; call rv_emit_b_long; push rax # error
+    mov edi, 0x03; mov esi, 2; mov edx, RV_A0; mov ecx, RV_SP; mov r8d, 40; call rv_i # lo
+    mov edi, 0x03; mov esi, 2; mov edx, RV_T2; mov ecx, RV_SP; mov r8d, 44; call rv_i # hi
+    mov edi, RV_T1; xor esi, esi; call rv_li     # tag = 0 (Ok)
+    call rv_emit_j_ph; mov r14, rax
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A0; xor r8d, r8d; mov r9d, RV_A0; call rv_r # -errno
+    mov edi, RV_T2; xor esi, esi; call rv_li     # hi = 0
+    mov edi, RV_T1; mov esi, 1; call rv_li       # tag = 1 (Err)
+    mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call rv_patch_j
+    mov edi, 0x13; xor esi, esi; mov edx, RV_SP; mov ecx, RV_SP; mov r8d, 256; call rv_i
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_T1; xor r8d, r8d; call rv_s
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_ZERO; mov r8d, 4; call rv_s
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_A0; mov r8d, 8; call rv_s
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_T2; mov r8d, 12; call rv_s
+    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
+    mov edi, 0x00008067; call rv_emit32
 
 .Lrvh_fspath:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_PATH_OP; jz 1f
@@ -622,7 +637,10 @@ rv_emit_fs_result:
     mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, RV_A0; xor r8d, r8d; mov r9d, RV_A0; call rv_r
     mov edi, 0x23; mov esi, r13d; mov edx, RV_T0; mov ecx, RV_T1; xor r8d, r8d; call rv_s
     mov edi, 0x23; mov esi, r13d; mov edx, RV_T0; mov ecx, RV_A0; mov r8d, 8; call rv_s
-    mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
+    cmp r13d, 2; jne 1f
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_ZERO; mov r8d, 4; call rv_s
+    mov edi, 0x23; mov esi, 2; mov edx, RV_T0; mov ecx, RV_ZERO; mov r8d, 12; call rv_s
+1:  mov edi, 0x13; xor esi, esi; mov edx, RV_A0; mov ecx, RV_T0; xor r8d, r8d; call rv_i
     mov edi, 0x00008067; jmp rv_emit32
 
 # Both Linux targets use the same RV32I byte loads, branches and XLEN

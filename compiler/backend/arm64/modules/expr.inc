@@ -1061,6 +1061,31 @@ a64_emit_expr:
 39: or edi, 0xCB000000; call a64_emit32; jmp .Lae_ret
 38: or edi, 0x8B000000; call a64_emit32; jmp .Lae_ret
 .Lae_bin_push:
+    # Zero-spill scratch register stack (x6, x7) for nested call-free integer/memRead exprs
+    mov rcx, qword ptr [rip + a64_x67_depth]
+    cmp rcx, 2; jae .Lae_bin_do_push
+    mov eax, dword ptr [r12 + NODE_OFF_AUX]
+    cmp eax, TY_F32; je .Lae_bin_do_push
+    cmp eax, TY_F64; je .Lae_bin_do_push
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call a64_expr_x67_safe
+    test eax, eax; jz .Lae_bin_do_push
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    call a64_emit_expr
+    mov rcx, qword ptr [rip + a64_x67_depth]
+    lea r14d, [ecx + 6]                     # x6 (depth 0) or x7 (depth 1)
+    inc rcx
+    mov qword ptr [rip + a64_x67_depth], rcx
+    push r14
+    mov edi, r14d; xor esi, esi; call a64_mov_rr # mov x6/x7, x0
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call a64_emit_expr
+    pop r14
+    dec qword ptr [rip + a64_x67_depth]
+    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
+    xor edi, edi; mov esi, r14d; call a64_mov_rr # mov x0, x6/x7
+    jmp .Lae_bin_have_ops
+.Lae_bin_do_push:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call a64_emit_expr
     call a64_push_x0
@@ -1545,7 +1570,7 @@ a64_try_klen_off:
     cmp byte ptr [rdx + NODE_OFF_TYPE], TY_STR; jne .Latko_no
     mov ecx, dword ptr [rdx + NODE_OFF_SYM]
 4:  cmp ecx, A64_MAX_VARS; jae .Latko_no
-    lea r8, [rip + a64_var_klen_off]
+    mov r8, qword ptr [rip + a64_var_klen_off]
     mov eax, dword ptr [r8 + rcx * 4]
     ret
 .Latko_no:
@@ -1559,7 +1584,7 @@ a64_try_klen_off:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lam_str_len_slow
     mov ecx, dword ptr [rax + NODE_OFF_SYM]
     cmp ecx, A64_MAX_VARS; jae .Lam_str_len_slow
-    lea r8, [rip + a64_var_klen_off]
+    mov r8, qword ptr [rip + a64_var_klen_off]
     mov eax, dword ptr [r8 + rcx * 4]
     test eax, eax; jz .Lam_str_len_slow
     neg eax; and eax, 0x1FF; shl eax, 12
@@ -1814,7 +1839,7 @@ a64_try_klen_off:
     cmp r14, 4095; ja .Lae_idx_std
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lae_idx_std
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov r15d, dword ptr [rcx + rdi * 4]
     cmp r15d, 0; jl .Lae_idx_std
     cmp r15d, 31; jge .Lae_idx_std
@@ -1830,7 +1855,7 @@ a64_try_klen_off:
     # Direct 1-instruction `slice[reg_idx]` -> `ldrb w0, [xRn, xRm]` / `ldr x0, [xRn, xRm, lsl #3]`!
     mov edi, dword ptr [r12 + NODE_OFF_SYM]
     cmp edi, A64_MAX_VARS; jae .Lae_idx_std
-    lea rcx, [rip + a64_var_loc]
+    mov rcx, qword ptr [rip + a64_var_loc]
     mov r15d, dword ptr [rcx + rdi * 4]
     cmp r15d, 0; jl .Lae_idx_std
     cmp r15d, 31; jge .Lae_idx_std
@@ -1934,7 +1959,7 @@ a64_try_klen_off:
 .Lae_len_str:
     mov ecx, dword ptr [r12 + NODE_OFF_SYM]
     cmp ecx, A64_MAX_VARS; jae 10f
-    lea r8, [rip + a64_var_klen_off]
+    mov r8, qword ptr [rip + a64_var_klen_off]
     mov eax, dword ptr [r8 + rcx * 4]
     test eax, eax; jz 10f
     neg eax; and eax, 0x1FF; shl eax, 12

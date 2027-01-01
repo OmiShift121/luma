@@ -123,6 +123,7 @@ as selected in the list.
 | Linux | `x86_64`, `linux-arm64` | `linux-x86`, `linux-arm32`, `riscv32`, `riscv64` |
 | Windows | `windows-x86_64`, `windows-arm64` | `windows-x86`, `windows-arm32` |
 | macOS | `macos-x86_64`, `macos-arm64` | |
+| FreeBSD | | `freebsd-x86_64`, `freebsd-arm64` |
 
 The filenames for the two RISC-V targets end in `-linux-riscv32` and
 `-linux-riscv64`. Check [runtime support](modules.md#text-on-32-bit-and-risc-v-targets)
@@ -173,6 +174,11 @@ and extra output options in `-Wl,...` are rejected. `--obj` emits a
 relocatable x86_64 ELF file without linking. `run` and `test` require a
 target that can execute on the host.
 
+When writing an executable directly on Linux x86-64 or ARM64, the full
+compiler retries a busy destination up to 20 times at 10 ms intervals.
+If a process still holds the executable, stop it or choose another path
+with `-o`. The compiler leaves the running file in place.
+
 For standalone Linux x86_64 TCP programs, `--tcp-spin N` lets `net.recv`
 try up to N nonblocking reads before the usual blocking read. N is an
 integer from 0 to 128. The default is 0. A nonzero value requires the
@@ -209,16 +215,16 @@ the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.10.12 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.11.0 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.10.12 (hash date) linux/x86_64
+luma version                         # luma version 0.11.0 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
 `luma` with no arguments prints the help to stderr and exits with code 2.
 
 - All 6 templates (`app`, `lib`, `mbr`, `uefi`, `kernel`, `embedded`) build today (`embedded` produces a RP2040 `.uf2` firmware image).
-- Targets: `x86_64`, `linux-arm64`, `linux-arm32` (`arm32`/`armv7`), `linux-x86` (`x86`/`i386`), `riscv64`, `riscv32`, `arm-cortex-m` (`pico`), `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `windows-x86` (`win32`), `windows-arm64`, `windows-arm32` (`windows-armnt`), `obj`, `linux-kernel`, `linux-kernel-c`, `uefi`, `uefi-arm64`, `mbr`.
+- Targets: `x86_64`, `linux-arm64`, `linux-arm32` (`arm32`/`armv7`), `linux-x86` (`x86`/`i386`), `freebsd-x86_64` (`freebsd-x64`/`freebsd`), `freebsd-arm64` (`freebsd-aarch64`), `riscv64`, `riscv32`, `arm-cortex-m` (`pico`), `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `windows-x86` (`win32`), `windows-arm64`, `windows-arm32` (`windows-armnt`), `obj`, `linux-kernel`, `linux-kernel-c`, `uefi`, `uefi-arm64`, `mbr`.
 - `linux-kernel` writes an x86-64 ELF object. `linux-kernel-c` writes freestanding GNU C for [Kbuild](../../../tools/kernel/). Use fixed local integer arrays and pass them to internal functions as `T[]` or `readonly T[]`. Exports and external functions take scalar arguments. Check [the example](../../../tools/kernel/arrays.lm) for a mutable and a read-only slice.
   The [QEMU test](../../../examples/linux_component/) checks all four slots at boot and during three module loads. Set `TARGET=linux-kernel-c` on x86-64 to include the array checks. Cross-builds use that target by default.
 - `make dist-compilers` cross-compiles `compiler_selfhost/` into 12 standalone native compiler binaries in `build/dist/` (Linux x86_64/ARM64/ARM32/x86/RISC-V 64/32, macOS ARM64/x86_64, Windows x64/x86/ARM64/ARM32).

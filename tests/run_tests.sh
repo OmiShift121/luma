@@ -59,6 +59,12 @@ else
     fail "CLI flag validation:$CLI_BAD"
 fi
 
+if python3 "$ROOT/tests/cli/busy_output.py" "$LUMA"; then
+    ok "A rebuild retries a briefly busy executable and preserves a running program"
+else
+    fail "Rebuilding a busy executable"
+fi
+
 # 3. Direct script mode (Python/Node style) — hello.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/hello.lm")"
 if echo "$OUT" | grep -q "Hello from Luma" && echo "$OUT" | grep -q "Answer = 42"; then
@@ -283,6 +289,17 @@ for SRC in "$ROOT"/tests/run/*.lm; do
     fi
 done
 
+for spec in "linux-x86|qemu-i386" "linux-arm32|qemu-arm" "riscv32|qemu-riscv32" "riscv64|qemu-riscv64"; do
+    IFS='|' read -r target runner <<< "$spec"
+    if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
+    if "$LUMA" build --target "$target" "$ROOT/tests/run/unsigned_math.lm" -o "$TMP/unsigned_$target" >/dev/null &&
+        "$runner" "$TMP/unsigned_$target" | cmp - "$ROOT/tests/run/unsigned_math.out"; then
+        ok "$target unsigned arithmetic and decimal output"
+    else
+        fail "$target unsigned arithmetic and decimal output"
+    fi
+done
+
 # 11e. Runtime errors stop the program with a message and a non-zero exit code
 for SRC in "$ROOT"/tests/runtime/*.lm; do
     NAME="$(basename "$SRC" .lm)"
@@ -343,7 +360,7 @@ fi
 for target in windows-x86 windows-arm32 linux-x86 linux-arm32 riscv32 riscv64; do
     sources=(diagnostics/unsupported_list_dir run/string_lifetime)
     if [[ "$target" != riscv64 ]]; then
-        sources+=(run/float_struct runtime/overflow_parallel_prefix)
+        sources+=(run/float_struct)
     fi
     for src in "${sources[@]}"; do
         rc=0
@@ -1783,6 +1800,74 @@ else
     fail "Mach-O 64-bit / SHA-256 signature validation failed"
 fi
 
+# 15b. FreeBSD ELF64 targets (freebsd-x86_64 / freebsd-arm64 + full stdlib)
+cat > "$TMP/freebsd_full.lm" <<'EOF'
+import fs from "fs";
+import os from "os";
+import net from "net";
+import sync from "sync";
+import crypto from "crypto";
+import time from "time";
+import rand from "rand";
+import path from "path";
+
+function worker(x: i64): i64 { return x + 1; }
+function main() {
+    println(os.platform());
+    println(os.arch());
+    println(os.cpuCount());
+    println(os.pid());
+    println(os.cwd());
+    const _a = os.arg(0);
+    const _e = os.env("PATH");
+    const _fk = os.fork();
+    const _mk = fs.mkdir("/tmp/luma_fbsd_test");
+    const _isd = fs.isDir("/tmp/luma_fbsd_test");
+    const _ls = fs.listDir("/tmp");
+    const _wf = fs.writeFile("/tmp/luma_fbsd_test/a", "hi");
+    const _rf = fs.readFile("/tmp/luma_fbsd_test/a");
+    const _rl = fs.readLine();
+    let buf: u8[32] = [0; 32];
+    const _rb = fs.readBytes("/tmp/luma_fbsd_test/a", buf);
+    const _wb = fs.writeBytes("/tmp/luma_fbsd_test/a", buf, 2);
+    const _ep = net.epollCreate();
+    const _wr = net.waitReadable(0, 1);
+    const _ub = net.udpBind(0);
+    let peer: u8[32] = [0; 32];
+    let lens: i64[2] = [0, 0];
+    const _urb = net.udpRecvBatch(_ub, buf, peer, lens, 16);
+    const _usb = net.udpSendBatch(_ub, buf, peer, lens, 1, 16);
+    const _t = sync.spawn(worker, 41);
+    const _j = sync.join(_t);
+    println(crypto.sha256("abc"));
+    println(time.nowNs());
+    println(rand.secureU64());
+    println(path.join("/tmp", "a"));
+}
+EOF
+"$LUMA" build --target freebsd-x86_64 "$TMP/freebsd_full.lm" -o "$TMP/fbsd_x64" >/dev/null
+"$LUMA" build --target freebsd-arm64 "$TMP/freebsd_full.lm" -o "$TMP/fbsd_a64" >/dev/null
+"$LUMA" build --target freebsd "$ROOT/examples/scripts/hello.lm" -o "$TMP/fbsd_alias_x64" >/dev/null
+"$LUMA" build --target freebsd-aarch64 "$ROOT/examples/scripts/hello.lm" -o "$TMP/fbsd_alias_a64" >/dev/null
+if command -v python3 >/dev/null 2>&1 && python3 - "$TMP/fbsd_x64" "$TMP/fbsd_a64" "$TMP/fbsd_alias_x64" "$TMP/fbsd_alias_a64" <<'PYEOF'
+import struct, sys
+
+for path, exp_mach in [(sys.argv[1], 62), (sys.argv[2], 183), (sys.argv[3], 62), (sys.argv[4], 183)]:
+    data = open(path, "rb").read()
+    assert data[:4] == b"\x7fELF", path
+    assert data[4] == 2 and data[5] == 1 and data[6] == 1, path
+    assert data[7] == 9, f"{path}: expected EI_OSABI=9 (FreeBSD), got {data[7]}"
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    assert e_type == 2 and e_machine == exp_mach, (path, e_type, e_machine)
+assert b"freebsd\x00" in open(sys.argv[1], "rb").read()
+assert b"freebsd\x00" in open(sys.argv[2], "rb").read()
+PYEOF
+then
+    ok "freebsd-x86_64 ($(stat -c%s "$TMP/fbsd_x64") B) and freebsd-arm64 ($(stat -c%s "$TMP/fbsd_a64") B) ELF64 (EI_OSABI=9) + full stdlib verified"
+else
+    fail "FreeBSD ELF64 target validation failed"
+fi
+
 # 16. TypeScript syntax features: `function` + `fn` alias, `const`/`let`, `let mut` migration diagnostic, mutable `for (let i of ...)`
 cat > "$TMP/ts_syntax.lm" <<'EOF'
 fn aliasAdd(a: i64, b: i64): i64 { return a + b; }
@@ -2863,35 +2948,40 @@ import sys
 
 def fmt(*args, **kwargs):
     kwargs.setdefault("stdout", subprocess.PIPE)
-    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=30, **kwargs)
+    return subprocess.run([sys.argv[1], "fmt", *args], stderr=subprocess.PIPE, timeout=kwargs.pop("timeout", 5), **kwargs)
 
+# Exercise the real stdin boundary with sparse files. Avoid materializing
+# hundreds of MiB in Python or piping a full-size output back into the test.
 limit = 256 * 1024 * 1024
-source = b"//" + b"x" * (limit - 3)
-ok = fmt("--stdin", input=source)
-assert ok.returncode == 0 and ok.stdout == source + b"\n", (ok.returncode, ok.stderr)
-for data in (source + b"x", source + b"xy"):
-    oversized = fmt("--stdin", input=data)
-    assert oversized.returncode == 1 and not oversized.stdout and b"too large" in oversized.stderr, (len(data), oversized.returncode, oversized.stderr)
-
 path = Path(sys.argv[2]) / "fmt_expand.lm"
+for size in (limit - 1, limit, limit + 1):
+    with path.open("w+b") as stream:
+        stream.write(b"//")
+        stream.truncate(size)
+        stream.seek(0)
+        result = fmt("--stdin", stdin=stream, stdout=subprocess.DEVNULL, timeout=20)
+        if size < limit:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 1 and b"too large" in result.stderr
+
+source = b"//" + b"x" * (8 * 1024 * 1024)
 path.write_bytes(source)
+assert fmt("--stdin", input=source).stdout == source + b"\n"
 file_ok = fmt(path, "--stdout")
-assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n", (file_ok.returncode, file_ok.stderr)
-for data in (source, b"{\n" * 12000):
-    path.write_bytes(data)
-    rejected = fmt(path)
-    assert rejected.returncode == 1 and b"too large" in rejected.stderr, (len(data), rejected.returncode, rejected.stderr)
-    assert path.read_bytes() == data
-path.write_bytes(source[:-1])
-assert fmt(path).returncode == 0 and path.read_bytes() == source[:-1] + b"\n"
+assert file_ok.returncode == 0 and file_ok.stdout == source + b"\n"
+assert fmt(path).returncode == 0 and path.read_bytes() == source + b"\n"
 assert fmt("--check", path).returncode == 0
-subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=30)
+subprocess.run([sys.argv[1], "check", path], check=True, stdout=subprocess.DEVNULL, timeout=5)
 assert fmt(path.parent, "--check").returncode == 1
-original = b"{\n" * 14500
-path.write_bytes(original)
-expanded = fmt(path)
-assert expanded.returncode == 1 and b"too large" in expanded.stderr, (expanded.returncode, expanded.stderr)
-assert path.read_bytes() == original
+# Four spaces per nesting level. The first exceeds the 256 MiB
+# write-back limit and the second also exceeds the 384 MiB output buffer.
+for depth, error in ((12000, b"source too large"), (15000, b"output too large")):
+    original = b"{\n" * depth
+    path.write_bytes(original)
+    expanded = fmt(path, timeout=20)
+    assert expanded.returncode == 1 and error in expanded.stderr, expanded.stderr
+    assert path.read_bytes() == original
 with open("/dev/null", "wb") as unreadable:
     bad = fmt("--stdin", stdin=unreadable)
     assert bad.returncode == 1 and not bad.stdout and b"stdin" in bad.stderr
@@ -3421,16 +3511,47 @@ else
     fail "Strings, filesystem operations and Result handling"
 fi
 
-# v0.7.0: 32-bit runtime safety traps on qemu-i386 and qemu-arm (exit 101)
+# The i64 overflow fixture used to require an unsupported-target diagnostic.
+# Now it must build on every 32-bit target and trap before the sum cancels.
+for target in linux-x86 linux-arm32 riscv32 windows-x86 windows-arm32; do
+    case "$target" in
+        linux-x86) runner=qemu-i386 ;;
+        linux-arm32) runner=qemu-arm ;;
+        riscv32) runner=qemu-riscv32 ;;
+        *) runner="" ;;
+    esac
+    result="builds"
+    for opt in "" --release; do
+        if ! "$LUMA" build --target "$target" $opt "$ROOT/tests/runtime/overflow_parallel_prefix.lm" -o "$TMP/prefix-$target" >/dev/null; then
+            result=failed
+            break
+        fi
+        if [[ -n "$runner" ]] && command -v "$runner" >/dev/null; then
+            rc=0
+            "$runner" "$TMP/prefix-$target" >/dev/null 2>&1 || rc=$?
+            if [[ $rc != 101 ]]; then result=failed; break; fi
+            result="traps on"
+        fi
+    done
+    if [[ $result == failed ]]; then
+        fail "$target overflow_parallel_prefix $opt"
+    else
+        ok "$target $result overflow_parallel_prefix in debug and release"
+    fi
+done
+
+# v0.7.0+: 32-bit runtime safety traps on qemu-i386, qemu-arm, and qemu-riscv32 (exit 101)
 TR32_OK=1
 for tsrc in \
-    'function main() { println(1 >> 32); }' \
-    'function main() { println(1 << 32); }' \
+    'function main() { println(1 >> 64); }' \
+    'function main() { println(1 << 64); }' \
+    'function main() { const x: i32 = 1; println(x << 32); }' \
     'function main() { let a: i32[3] = [1, 2, 3]; let i = 5; println(a[i]); }' \
     'function main() { let x = 10; let y = 0; println(x / y); }' \
-    'function main() { let x: i32 = 2147483640; let y: i32 = 20; println(x + y); }'; do
+    'function main() { let x: i32 = 2147483640; let y: i32 = 20; println(x + y); }' \
+    'function main() { let a: i64 = 5000000000; println(a * a); }'; do
     printf '%s\n' "$tsrc" > "$TMP/tr32.lm"
-    for spec in "linux-x86|qemu-i386" "linux-arm32|qemu-arm"; do
+    for spec in "linux-x86|qemu-i386" "linux-arm32|qemu-arm" "riscv32|qemu-riscv32"; do
         IFS='|' read -r tgt emu <<< "$spec"
         if ! command -v "$emu" >/dev/null 2>&1; then continue; fi
         "$LUMA" build --target "$tgt" "$TMP/tr32.lm" -o "$TMP/tr32_$tgt" >/dev/null || TR32_OK=0
@@ -3439,7 +3560,7 @@ for tsrc in \
     done
 done
 if [ "$TR32_OK" -eq 1 ]; then
-    ok "32-bit Linux on x86 and ARM exits with status 101 on bounds and arithmetic errors"
+    ok "32-bit Linux on x86, ARM and RISC-V exits with status 101 on bounds and arithmetic errors"
 else
     fail "32-bit runtime trap check failed"
 fi
@@ -3465,7 +3586,7 @@ mach, nsec, _, _, _, opt_sz, chars = struct.unpack_from("<HHIIIHH", pe, 0x44)
 assert mach == 0x014C and nsec == 3 and opt_sz == 224 and (chars & 0x0103) == 0x0103
 assert struct.unpack_from("<H", pe, 0x58)[0] == 0x010B
 assert struct.unpack_from("<I", pe, 0x74)[0] == 0x00400000
-assert b"kernel32.dll\0" in pe and b"CreateFileA\0" in pe and b"GetCommandLineA\0" in pe
+assert b"kernel32.dll\0" in pe and b"CreateFileA\0" in pe and b"GetCommandLineA\0" in pe and b"GetTickCount64\0" in pe
 assert bytes.fromhex("3d00100000761081ec00100000850424") in pe
 PY
 if command -v as >/dev/null 2>&1; then
@@ -3504,6 +3625,26 @@ function main() {
     if (!label.startsWith("cat-") || !label.endsWith("กล่อง")) { os.exit(51); }
     if (label.startsWith("cats") || label.endsWith("cat-กล่องx")) { os.exit(52); }
     if (!label.startsWith("") || !label.endsWith("")) { os.exit(53); }
+    const big1: i64 = 5000000000;
+    const big2: i64 = 3000000000;
+    if (big1 + big2 != 8000000000) { os.exit(54); }
+    if (os.nowMs() != 1761242011256) { os.exit(55); }
+    let small: i32 = -500;
+    let high: i64 = i64.MAX;
+    let low: i64 = i64.MIN;
+    let top: u64 = u64.MAX;
+    if (big1 + small != 4999999500 || small + big1 != 4999999500) { os.exit(56); }
+    if (high +| 1 != high || low -| 1 != low) { os.exit(57); }
+    if (low *| 2 != low || low *| -2 != high) { os.exit(58); }
+    if (top *| 3 != top || top +| 1 != top || (top -| top) -| 1 != 0) { os.exit(59); }
+    const copy = a;
+    if (copy[3] != 40) { os.exit(60); }
+    let byte: u8 = 250;
+    let half: i16 = -30000;
+    let word: i32 = i32.MIN;
+    if (byte +| 10 != 255 || byte -| 255 != 0) { os.exit(61); }
+    if (half *| 2 != i16.MIN || half *| -2 != i16.MAX) { os.exit(62); }
+    if (word -| 1 != i32.MIN || word *| -1 != i32.MAX) { os.exit(63); }
     // 55 + 10 + 17 + 25 = 107
     if (os.argc() > 999) {
         fs.mkdir("unused");
@@ -3533,7 +3674,7 @@ assert pe32[:2] == b"MZ" and pe32[0x40:0x44] == b"PE\0\0"
 assert struct.unpack_from("<H", pe32, 0x44)[0] == 0x01C4
 assert struct.unpack_from("<H", pe32, 0x58)[0] == 0x010B
 assert struct.unpack_from("<I", pe32, 0xA0)[0] >= 0x400000
-for sym in [b"kernel32.dll\0", b"ExitProcess\0", b"CreateFileA\0", b"CreateDirectoryA\0", b"SetCurrentDirectoryA\0", b"CreateProcessA\0"]:
+for sym in [b"kernel32.dll\0", b"ExitProcess\0", b"CreateFileA\0", b"CreateDirectoryA\0", b"SetCurrentDirectoryA\0", b"CreateProcessA\0", b"GetTickCount64\0"]:
     assert sym in pe32, f"win-arm32 missing {sym}"
 
 # Wrap .text + fake ExitProcess + GetCommandLineA stubs in ELF32 ARM Thumb for live qemu-arm execution
@@ -3563,8 +3704,19 @@ img[s1 : s1 + 12] = struct.pack("<HHHHHH",
     0xF240 | (((lo >> 11) & 1) << 10) | ((lo >> 12) & 15), (((lo >> 8) & 7) << 12) | (lo & 255),
     0xF2C0 | (((hi >> 11) & 1) << 10) | ((hi >> 12) & 15), (((hi >> 8) & 7) << 12) | (hi & 255),
     0x4770, 0xBF00)
+# Stub 2 (GetTickCount64 -> returns 0x0000019A_12345678 = 1761242011256 in r1:r0)
+def movw(reg, imm16):
+    return (0xF240 | (((imm16 >> 11) & 1) << 10) | ((imm16 >> 12) & 15),
+            (((imm16 >> 8) & 7) << 12) | (reg << 8) | (imm16 & 255))
+def movt(reg, imm16):
+    return (0xF2C0 | (((imm16 >> 11) & 1) << 10) | ((imm16 >> 12) & 15),
+            (((imm16 >> 8) & 7) << 12) | (reg << 8) | (imm16 & 255))
+s2 = i_rva + 0x660
+img[s2 : s2 + 20] = struct.pack("<HHHHHHHHHH",
+    *movw(0, 0x5678), *movt(0, 0x1234), *movw(1, 0x019A), *movt(1, 0x0000), 0x4770, 0xBF00)
 struct.pack_into("<I", img, i_rva + 0 * 4, (base + s0) | 1)
 struct.pack_into("<I", img, i_rva + 9 * 4, (base + s1) | 1)
+struct.pack_into("<I", img, i_rva + 11 * 4, (base + s2) | 1)
 ehdr = struct.pack("<4sBBBB8xHHIIIIIHHHHHH",
     b"\x7fELF", 1, 1, 1, 0, 2, 40, 1, (base + t_rva) | 1, 52, 0, 0x05000000, 52, 32, 1, 0, 0, 0)
 phdr = struct.pack("<IIIIIIII", 1, 0, base, base, len(img), len(img), 7, 4096)
@@ -3710,6 +3862,21 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+if python3 tools/bootstrap.py --seed "$LUMA" --output "$TMP/verified" &&
+        python3 tools/bootstrap.py --seed "$BOOTSTRAP" --output "$TMP/rebuilt" &&
+        cmp "$TMP/verified" "$TMP/rebuilt" &&
+        python3 tests/cli/selfhost_release.py "$TMP/rebuilt"; then
+    ok "Linux x86-64 bootstrap converges from both seeds and passes debug and release tests"
+else
+    fail "Linux x86-64 compiler bootstrap or generated program mismatch"
+fi
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    if python3 tools/bootstrap.py --seed "$TMP/verified" --host linux-arm64 --output "$TMP/verified-arm64"; then
+        ok "Linux ARM64 compiler reproduces itself under QEMU"
+    else
+        fail "Linux ARM64 compiler bootstrap"
+    fi
+fi
 for suite in selfhost_builtins selfhost_limits; do
     if python3 -B "$ROOT/tests/cli/$suite.py" "$BOOTSTRAP"; then
         ok "Bootstrap compiler: $suite"

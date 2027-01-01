@@ -9,13 +9,13 @@ SEC_BSS
 .p2align 3
 pg_request:  .space DEP_SIZE
 pg_new_path: .space PG_PATH_CAP
-pg_paths:    .space PK_DEPS * PG_PATH_CAP
+pg_paths:    .quad 0
 pg_pending:  .quad 0
 pg_locked:   .quad 0
 pg_offline:  .quad 0
 pg_staged:   .quad 0
-pg_lock:     .space PG_LOCK_CAP
-pg_expected: .space PG_LOCK_CAP
+pg_lock:     .quad 0
+pg_expected: .quad 0
 pg_cache:    .space 64
 pg_stage:    .space 64
 pg_head:     .space 96
@@ -68,6 +68,7 @@ SEC_TEXT
 # pkg_git_cli(rdi=count, rsi=args) -> exit status, 2 requests usage.
 .global pkg_git_cli
 pkg_git_cli:
+    call pkg_ensure_bufs
     push rbx
     push r12
     push r13
@@ -340,7 +341,7 @@ pg_parse_source:
     cmp rbx, rax; je 1f
     # One 240-byte path slot for every 40-byte dependency record.
     imul rax, qword ptr [rip + pk_used], PG_PATH_CAP / DEP_SIZE
-    lea rsi, [rip + pg_paths]
+    mov rsi, qword ptr [rip + pg_paths]
     add rsi, rax
 1:  mov rdi, rbx
     call pg_path
@@ -419,7 +420,7 @@ pg_resolve_version:
     add rbx, 2                              # '-' and '\0'
     cmp rbx, PG_PATH_CAP; ja .Lprv_fail
     imul rax, qword ptr [rip + pk_used], PG_PATH_CAP / DEP_SIZE
-    lea rbx, [rip + pg_paths]
+    mov rbx, qword ptr [rip + pg_paths]
     add rbx, rax
     mov rdi, rbx
     mov rsi, r14; call pk_append
@@ -684,7 +685,7 @@ pg_resolve:
     push r13
     push r14
     push r15
-    lea r14, [rip + pg_lock]
+    mov r14, qword ptr [rip + pg_lock]
     mov rdi, r14
     lea rsi, [rip + .Lpg_header]
     call pk_append
@@ -692,16 +693,16 @@ pg_resolve:
     xor r15d, r15d
     cmp qword ptr [rip + pg_locked], 0; je .Lpgw_start
     lea rdi, [rip + .Lpg_lockfile]
-    lea rsi, [rip + pg_expected]
+    mov rsi, qword ptr [rip + pg_expected]
     mov edx, PG_LOCK_CAP
     call read_entire_file
     test rax, rax; js .Lpgw_mismatch
     mov r15, rax
-    lea rsi, [rip + pg_lock]
+    mov rsi, qword ptr [rip + pg_lock]
     mov rcx, r14
     sub rcx, rsi
     cmp rcx, r15; ja .Lpgw_mismatch
-    lea rdi, [rip + pg_expected]
+    mov rdi, qword ptr [rip + pg_expected]
     repe cmpsb
     jne .Lpgw_mismatch
 .Lpgw_start:
@@ -709,7 +710,7 @@ pg_resolve:
 .Lpgw_manifest:
     cmp r13, qword ptr [rip + pk_count]; jae .Lpgw_end
     imul rax, r13, PK_SIZE
-    lea rbx, [rip + pk_tab]
+    mov rbx, qword ptr [rip + pk_tab]
     add rbx, rax
     inc r13
     mov r12, qword ptr [rbx + PK_FIRST]
@@ -724,7 +725,8 @@ pg_resolve:
 .Lpgw_remote:
     cmp qword ptr [rbx + PK_REMOTE], 0; je 1f
     cmp byte ptr [rdi], 'h'; jne .Lpgw_forbidden
-1:  lea rax, [rip + pg_lock + PG_LOCK_CAP - PK_CAP * 2]
+1:  mov rax, qword ptr [rip + pg_lock]
+    add rax, PG_LOCK_CAP - PK_CAP * 2
     cmp r14, rax; ja .Lpgw_limit
     mov rdi, r14
     lea rsi, [rip + .Lpg_record]
@@ -739,11 +741,11 @@ pg_resolve:
     mov r14, rdi
     cmp qword ptr [rip + pg_locked], 0; je 2f
     # Never contact a source absent from the committed lock.
-    lea rsi, [rip + pg_lock]
+    mov rsi, qword ptr [rip + pg_lock]
     mov rcx, r14
     sub rcx, rsi
     cmp rcx, r15; ja .Lpgw_mismatch
-    lea rdi, [rip + pg_expected]
+    mov rdi, qword ptr [rip + pg_expected]
     sub rdx, rsi
     sub rcx, rdx
     add rsi, rdx
@@ -779,7 +781,7 @@ pg_resolve:
     add r12, DEP_SIZE
     jmp .Lpgw_dep
 .Lpgw_end:
-    lea rsi, [rip + pg_lock]
+    mov rsi, qword ptr [rip + pg_lock]
     sub r14, rsi
     cmp qword ptr [rip + pg_locked], 0; je .Lpgw_stage
     cmp r14, r15; jne .Lpgw_mismatch
@@ -803,7 +805,7 @@ pg_resolve:
     mov rbx, rax
     mov qword ptr [rip + pg_staged], 1
     mov rdi, rax
-    lea rsi, [rip + pg_lock]
+    mov rsi, qword ptr [rip + pg_lock]
     mov rdx, r14
     call sys_write
     mov r12, rax

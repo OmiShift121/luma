@@ -29,6 +29,7 @@
 .equ L64_NEWFSTATAT,     79
 .equ L64_FSTAT,          80
 .equ L64_EXIT_GROUP,     94
+.equ L64_NANOSLEEP,      101
 .equ L64_SCHED_GETAFF,   123
 .equ L64_GETPID,         172
 .equ L64_CLONE,          220
@@ -89,7 +90,8 @@ multicore_spawn_and_join:
     mov x0, #0
     ret
 
-// Bridge for the 3 inline x86_64 `syscall` sites in compiler/entry/main.s:
+// Bridge for the inline x86_64 system calls in compiler/entry/main.s.
+//   x0=35 (SYS_NANOSLEEP) sleeps for the requested interval in x1.
 //   x0=84 (SYS_RMDIR): unlinkat(AT_FDCWD, x1=path, AT_REMOVEDIR)
 //   x0=57 (SYS_FORK):  clone(SIGCHLD, 0, 0, 0, 0)
 //   x0=61 (SYS_WAIT4): wait4(x1=pid, x2=status, x3=opts, x7=rusage)
@@ -101,6 +103,8 @@ sys_linux_x64_syscall_shim:
     b.eq 2f
     cmp x0, #61
     b.eq 3f
+    cmp x0, #35                       // x86-64 nanosleep
+    b.eq 4f
     mov x0, #-38                      // -ENOSYS
     ret
 1:  mov x0, #AT_FDCWD
@@ -122,6 +126,11 @@ sys_linux_x64_syscall_shim:
     mov x2, x3
     mov x3, x7                        // r10 -> x7
     mov x8, #L64_WAIT4
+    svc #0
+    ret
+4:  mov x0, x1
+    mov x1, x2
+    mov x8, #L64_NANOSLEEP
     svc #0
     ret
 
@@ -176,6 +185,20 @@ sys_mmap_anon:
     mov x5, #0
     mov x8, #L64_MMAP
     svc #0
+    ret
+
+.global sys_release_mem
+sys_release_mem:
+    cbz x1, 1f
+    cbz x2, 1f
+    mov x0, x1
+    movz x9, #4095
+    add x1, x2, x9
+    bic x1, x1, x9
+    movz x2, #4
+    movz x8, #233
+    svc #0
+1:  mov x0, #0
     ret
 
 .global sys_mkdir
@@ -381,7 +404,7 @@ write_entire_file:
     mov x8, #L64_OPENAT
     svc #0
     cmp x0, #0
-    b.lt .Llwef_err
+    b.lt .Llwef_ret                // preserve -errno for the build command
     mov w19, w0
     mov x22, #0
 .Llwef_loop:
@@ -406,7 +429,6 @@ write_entire_file:
     mov w0, w19
     mov x8, #L64_CLOSE
     svc #0
-.Llwef_err:
     mov x0, #-1
 .Llwef_ret:
     ldp x21, x22, [x28], #16

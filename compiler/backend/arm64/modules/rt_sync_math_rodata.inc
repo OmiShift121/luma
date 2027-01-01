@@ -45,6 +45,8 @@ a64_emit_sync_op:
     mov edi, 0xF9000E7F; call a64_emit32    # str xzr, [x19, #24] (ret_val)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je .Laso_sp_mac
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je .Laso_sp_fbsd
     mov edi, 1; mov esi, 0x100000 - 16; call a64_mov_imm64
     mov edi, 0x8B010261; call a64_emit32    # add x1, x19, x1 (child_stack)
     mov edi, 0xF9000033; call a64_emit32    # str x19, [x1, #0] (TCB on child stack)
@@ -71,6 +73,60 @@ a64_emit_sync_op:
     mov edi, 0xD5033BBF; call a64_emit32    # dmb ish
     mov edi, 0xD2800000; call a64_emit32    # mov x0, #0
     mov edi, 93; xor esi, esi; call a64_emit_syscall   # SYS_exit (thread only!)
+    jmp .Laso_sp_common_fail
+.Laso_sp_fbsd:
+    # FreeBSD ARM64: thr_new(&thr_param, 104) (455) + thr_exit(&tcb.done_state) (431)
+    mov edi, 0xB900027F; call a64_emit32    # str wzr, [x19, #0] (done_state = 0; thr_exit sets 1)
+    mov edi, 0xD101C3FF; call a64_emit32    # sub sp, sp, #112 (struct thr_param = 104B)
+    mov edi, 0xA9007FFF; call a64_emit32    # stp xzr, xzr, [sp, #0]
+    mov edi, 0xA9017FFF; call a64_emit32    # stp xzr, xzr, [sp, #16]
+    mov edi, 0xA9027FFF; call a64_emit32    # stp xzr, xzr, [sp, #32]
+    mov edi, 0xA9037FFF; call a64_emit32    # stp xzr, xzr, [sp, #48]
+    mov edi, 0xA9047FFF; call a64_emit32    # stp xzr, xzr, [sp, #64]
+    mov edi, 0xA9057FFF; call a64_emit32    # stp xzr, xzr, [sp, #80]
+    mov edi, 0xF90033FF; call a64_emit32    # str xzr, [sp, #96]
+    mov r13, qword ptr [rip + g_code_len]
+    mov edi, 0x10000009; call a64_emit32    # adr x9, .fbsd_child (patched below)
+    mov edi, 0xF90003E9; call a64_emit32    # str x9, [sp, #0] (start_func)
+    mov edi, 0xF90007F3; call a64_emit32    # str x19, [sp, #8] (arg = tcb)
+    mov edi, 0x91400669; call a64_emit32    # add x9, x19, #4096 (stack_base)
+    mov edi, 0xF9000BE9; call a64_emit32    # str x9, [sp, #16]
+    mov edi, 10; mov esi, 0x100000 - 4096; call a64_mov_imm64
+    mov edi, 0xF9000FEA; call a64_emit32    # str x10, [sp, #24] (stack_size)
+    mov edi, 0x91008269; call a64_emit32    # add x9, x19, #32 (child_tid)
+    mov edi, 0xF9001BE9; call a64_emit32    # str x9, [sp, #48]
+    mov edi, 0x9100A269; call a64_emit32    # add x9, x19, #40 (parent_tid)
+    mov edi, 0xF9001FE9; call a64_emit32    # str x9, [sp, #56]
+    mov edi, 0x910003E0; call a64_emit32    # mov x0, sp
+    mov edi, 0xD2800D01; call a64_emit32    # mov x1, #104
+    xor edi, edi; mov esi, 455; call a64_emit_syscall_checked # FreeBSD SYS_thr_new
+    mov edi, 0x9101C3FF; call a64_emit32    # add sp, sp, #112
+    mov edi, 0xF100001F; call a64_emit32    # cmp x0, #0
+    mov edi, 11; call a64_emit_bcond_ph; mov r14, rax # b.lt sp_unmap
+    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19 (handle)
+    mov edi, 0xA9417BF5; call a64_emit32
+    mov edi, 0xA8C253F3; call a64_emit32
+    mov edi, 0xD65F03C0; call a64_emit32
+    # .fbsd_child(x0=tcb): patch adr x9 above
+    mov rdx, qword ptr [rip + g_code_len]
+    sub edx, r13d
+    push r14
+    mov r14, qword ptr [rip + g_code_buf]
+    mov eax, edx
+    and eax, 3; shl eax, 29
+    mov ecx, edx
+    shr ecx, 2; and ecx, 0x7FFFF; shl ecx, 5
+    or eax, ecx; or eax, 0x10000009
+    mov dword ptr [r14 + r13], eax
+    pop r14
+    mov edi, 0xAA0003F3; call a64_emit32    # mov x19, x0 (tcb)
+    mov edi, 0xF9400A60; call a64_emit32    # ldr x0, [x19, #16] (arg)
+    mov edi, 0xF9400669; call a64_emit32    # ldr x9, [x19, #8] (fn_ptr)
+    mov edi, 0xD63F0120; call a64_emit32    # blr x9
+    mov edi, 0xF9000E60; call a64_emit32    # str x0, [x19, #24] (ret_val)
+    mov edi, 0xD5033BBF; call a64_emit32    # dmb ish
+    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19 (&done_state)
+    xor edi, edi; mov esi, 431; call a64_emit_syscall # FreeBSD SYS_thr_exit
     jmp .Laso_sp_common_fail
 .Laso_sp_mac:
     # Darwin ARM64: zero-libc Mach thread_create_running (msgh_id=3412) via mach_msg2_trap (-47)
@@ -183,9 +239,13 @@ a64_emit_sync_op:
     mov edi, 0xAA0103F3; call a64_emit32    # mov x19, x1
     mov rbx, qword ptr [rip + g_code_len]   # .jloop:
     mov edi, 0x88DFFE62; call a64_emit32    # ldar w2, [x19]
-    mov edi, 2; call a64_emit_cbz_ph; mov r13, rax     # cbz x2, .jdone
-    mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
-    mov edi, 0xD2800001; call a64_emit32    # mov x1, #0 (FUTEX_WAIT)
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
+    mov edi, 2; call a64_emit_cbz_ph; mov r13, rax     # cbz x2, .jdone (Linux/macOS: 1->0)
+    jmp 2f
+1:  mov edi, 2; call a64_emit_cbnz_ph; mov r13, rax    # cbnz x2, .jdone (FreeBSD thr_exit: 0->1)
+2:  mov edi, 0xAA1303E0; call a64_emit32    # mov x0, x19
+    mov edi, 0xD2800001; call a64_emit32    # mov x1, #0 (WAIT)
     call a64_emit_futex_sys
     mov edi, ebx; call a64_emit_b_to
     # .jdone:
@@ -798,12 +858,10 @@ a64_emit_simd_str:
     mov edi, r13d; lea esi, [r15d + 4]; call a64_patch_b26
 16: test r14, r14; jz 17f
     mov edi, r14d; lea esi, [r15d + 8]; call a64_patch_b26
-17: lea rbx, [rip + .La64_simd_str_blob]
-    lea r12, [rip + .La64_simd_str_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r15; pop r14; pop r13; pop r12; pop rbx
+17: lea rdi, [rip + .La64_simd_str_blob]
+    mov esi, .La64_simd_str_blob_end - .La64_simd_str_blob
+    call emit_lz_code
+    pop r15; pop r14; pop r13; pop r12; pop rbx
     ret
 
 # --- Pure ARM64 NEON SIMD RFC-8259 JSON Engine (json_blob.s) ---
@@ -815,12 +873,10 @@ a64_emit_json_op:
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_JSON_OP * 8], rax
     mov edi, 0x10FFFFE5; call a64_emit32    # adr x5, -4 (&tramp_alloc) -> falls into json_blob
-    lea rbx, [rip + .La64_json_blob]
-    lea r12, [rip + .La64_json_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_json_blob]
+    mov esi, .La64_json_blob_end - .La64_json_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 # --- Pure ARM64 NEON SIMD-Prefiltered Thompson NFA Regex Engine (regex_blob.s) ---
@@ -836,12 +892,10 @@ a64_emit_regex_op:
     mov qword ptr [rip + g_helper_offs + HELPER_REGEX_OP * 8], rax
     mov edi, 0x10FFFFC4; call a64_emit32    # adr x4, -8 (&tramp_alloc)
     mov edi, 0x10FFFFC5; call a64_emit32    # adr x5, -8 (&tramp_vpush) -> falls into regex_blob
-    lea rbx, [rip + .La64_regex_blob]
-    lea r12, [rip + .La64_regex_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_regex_blob]
+    mov esi, .La64_regex_blob_end - .La64_regex_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 # --- Pure ARM64 Hardware-Accelerated Stdlib Engine (stdlib_ext_blob.s) ---
@@ -874,7 +928,10 @@ a64_emit_stdlib_ext:
     mov edi, 0x910400C6; call a64_emit32    # add x6, x6, #0x100 (rand BSS state)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 4f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 41f
     mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
+41: mov edi, 0xD2800047; jmp 5f             # mov x7, #2 (FreeBSD)
 4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS Apple Silicon HW crypto)
 5:  call a64_emit32
     test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
@@ -891,12 +948,10 @@ a64_emit_stdlib_ext:
     call a64_emit32
     .endr
 10:
-    lea rbx, [rip + .La64_stdlib_ext_blob]
-    lea r12, [rip + .La64_stdlib_ext_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_stdlib_ext_blob]
+    mov esi, .La64_stdlib_ext_blob_end - .La64_stdlib_ext_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 # --- Pure ARM64 Assembly Production Runtime Engine (prod_ext_blob.inc) ---
@@ -917,40 +972,42 @@ a64_emit_prod_ext:
     mov edi, 0x9145C0C6; call a64_emit32    # add x6, x6, #0x170, lsl #12 (bss + 0x170000)
     cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
     je 4f
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 41f
     mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
+41: mov edi, 0xD2800047; jmp 5f             # mov x7, #2 (FreeBSD)
 4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS)
 5:  call a64_emit32
-    lea rbx, [rip + .La64_prod_ext_blob]
-    lea r12, [rip + .La64_prod_ext_blob_end]
-2:  cmp rbx, r12; jae 3f
-    mov edi, dword ptr [rbx]; call a64_emit32
-    add rbx, 4; jmp 2b
-3:  pop r12; pop rbx
+    lea rdi, [rip + .La64_prod_ext_blob]
+    mov esi, .La64_prod_ext_blob_end - .La64_prod_ext_blob
+    call emit_lz_code
+    pop r12; pop rbx
     ret
 
 SEC_RODATA
 .La64_s_darwin:  .asciz "darwin"
 .La64_s_linux:   .asciz "linux"
 .La64_s_windows: .asciz "windows"
+.La64_s_freebsd: .asciz "freebsd"
 .La64_s_arm64:   .asciz "arm64"
 .La64_s_tmp:     .asciz "/tmp"
 .p2align 3
 .La64_simd_str_blob:
-.include "compiler/backend/arm64/simd_str_blob.inc"
+.include "compiler/backend/arm64/simd_str_blob.lz.inc"
 .La64_simd_str_blob_end:
 .p2align 3
 .La64_json_blob:
-.include "compiler/backend/arm64/json_blob.inc"
+.include "compiler/backend/arm64/json_blob.lz.inc"
 .La64_json_blob_end:
 .p2align 3
 .La64_regex_blob:
-.include "compiler/backend/arm64/regex_blob.inc"
+.include "compiler/backend/arm64/regex_blob.lz.inc"
 .La64_regex_blob_end:
 .p2align 3
 .La64_stdlib_ext_blob:
-.include "compiler/backend/arm64/stdlib_ext_blob.inc"
+.include "compiler/backend/arm64/stdlib_ext_blob.lz.inc"
 .La64_stdlib_ext_blob_end:
 .p2align 3
 .La64_prod_ext_blob:
-.include "compiler/backend/arm64/prod_ext_blob.inc"
+.include "compiler/backend/arm64/prod_ext_blob.lz.inc"
 .La64_prod_ext_blob_end:
