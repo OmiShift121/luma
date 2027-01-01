@@ -793,6 +793,10 @@ cg_emit_fn:
     cmp ecx, TY_F64; jne .Lcf_ploop_int
 .Lcf_ploop_xmm:
     cmp r15d, 8; jae .Lcf_pnext
+    mov edi, dword ptr [rax + NODE_OFF_SYM]
+    call cg_get_var_loc
+    cmp eax, -0x1000000
+    je .Lcf_xmm_done
     # movq rax, xmm<r15d> (66 48 0F 7E <0xC0 | (r15d<<3)>)
     mov edi, 0x66; call emit_u8; mov edi, 0x48; call emit_u8
     mov edi, 0x0F; call emit_u8; mov edi, 0x7E; call emit_u8
@@ -800,6 +804,7 @@ cg_emit_fn:
     mov rax, qword ptr [rsp]
     mov edi, dword ptr [rax + NODE_OFF_SYM]
     call cg_store_var_rax
+.Lcf_xmm_done:
     inc r15d
     jmp .Lcf_pnext
 .Lcf_ploop_int:
