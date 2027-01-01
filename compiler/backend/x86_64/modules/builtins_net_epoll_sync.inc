@@ -192,6 +192,45 @@
     mov edi, 0xEE; call emit_u8             # out dx, al
     jmp .Lce_ret
 
+# asm_dotbyte(rdi=item, rsi=length) -> eax = value of `.byte N` or `.byte 0xNN`,
+# -1 when the item is something else, -2 when the value is missing, wrong or above 255
+.global asm_dotbyte
+asm_dotbyte:
+    mov eax, -1
+    cmp rsi, 6; jb 9f
+    push rdi; push rsi
+    mov esi, 6; lea rdx, [rip + .Lasm_dotbyte]; call slice_eq_cstr
+    pop rsi; pop rdi
+    test eax, eax; mov eax, -1; jz 9f
+    add rdi, 6; sub rsi, 6
+    mov eax, -2
+1:  test rsi, rsi; jz 9f
+    cmp byte ptr [rdi], 32; jne 2f
+    inc rdi; dec rsi; jmp 1b
+2:  xor ecx, ecx
+    mov r8d, 10                             # base
+    cmp rsi, 3; jb 3f
+    cmp byte ptr [rdi], '0'; jne 3f
+    movzx edx, byte ptr [rdi + 1]
+    or edx, 32
+    cmp edx, 'x'; jne 3f
+    add rdi, 2; sub rsi, 2
+    mov r8d, 16
+3:  movzx edx, byte ptr [rdi]
+    sub edx, '0'
+    cmp edx, 9; jbe 4f
+    add edx, '0'
+    or edx, 32
+    sub edx, 'a' - 10
+    cmp edx, 10; jb 9f
+4:  cmp edx, r8d; jae 9f
+    imul ecx, r8d
+    add ecx, edx
+    cmp ecx, 255; ja 9f
+    inc rdi; dec rsi; jnz 3b
+    mov eax, ecx
+9:  ret
+
 # Inline assembly: asm("cli; hlt") / asm(".byte 0x90") on x86_64
 .Lcc_asm:
     mov r13, qword ptr [r12 + NODE_OFF_A]
@@ -217,45 +256,12 @@
 6:  dec r9; jmp 5b
 7:  lea rdi, [r14 + r8]
     mov rsi, r9; sub rsi, r8                # slice (rdi, rsi)
-    # Check ".byte 0xNN" raw hex byte escape
-    cmp rsi, 6; jb .Lca_tab_scan
     push rdi; push rsi
-    mov esi, 6; lea rdx, [rip + .Lasm_dotbyte]; call slice_eq_cstr
+    call asm_dotbyte
     pop rsi; pop rdi
-    test eax, eax; jz .Lca_tab_scan
-    add rdi, 6; sub rsi, 6
-    # Skip spaces
-8:  test rsi, rsi; jz .Lca_bad
-    cmp byte ptr [rdi], 32; jne 9f
-    inc rdi; dec rsi; jmp 8b
-9:  xor ecx, ecx
-    cmp rsi, 2; jb 92f
-    cmp byte ptr [rdi], 48; jne 92f
-    cmp byte ptr [rdi + 1], 120; je 90f     # '0x'
-    cmp byte ptr [rdi + 1], 88; jne 92f     # '0X'
-90: add rdi, 2; sub rsi, 2
-    test rsi, rsi; jz .Lca_bad
-91: test rsi, rsi; jz 93f
-    movzx eax, byte ptr [rdi]
-    shl ecx, 4
-    cmp eax, 48; jb .Lca_bad
-    cmp eax, 57; jbe 910f
-    cmp eax, 65; jb .Lca_bad
-    cmp eax, 70; jbe 911f
-    cmp eax, 97; jb .Lca_bad
-    cmp eax, 102; ja .Lca_bad
-    sub eax, 87; jmp 912f
-911:sub eax, 55; jmp 912f
-910:sub eax, 48
-912:or ecx, eax
-    inc rdi; dec rsi; jmp 91b
-92: # Decimal byte
-    test rsi, rsi; jz 93f
-    movzx eax, byte ptr [rdi]
-    cmp eax, 48; jb .Lca_bad; cmp eax, 57; ja .Lca_bad
-    sub eax, 48; imul ecx, ecx, 10; add ecx, eax
-    inc rdi; dec rsi; jmp 92b
-93: mov edi, ecx; call emit_u8
+    cmp eax, -1; je .Lca_tab_scan
+    test eax, eax; js .Lca_bad
+    mov edi, eax; call emit_u8
     jmp .Lca_loop
 .Lca_tab_scan:
     push rdi; push rsi

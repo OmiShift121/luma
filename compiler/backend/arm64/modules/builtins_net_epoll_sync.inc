@@ -146,8 +146,10 @@
     mov r15, qword ptr [r13 + NODE_OFF_B]
     xor ebx, ebx
 .Laa_loop:
-    cmp rbx, r15; jae .Lae_ret
-    movzx eax, byte ptr [r14 + rbx]
+    cmp rbx, r15; jb 0f
+    test qword ptr [rip + g_code_len], 3; jz .Lae_ret
+    lea rsi, [rip + .La64_asm_part]; jmp .Laa_err
+0:  movzx eax, byte ptr [r14 + rbx]
     cmp eax, 32; je 1f; cmp eax, 9; je 1f; cmp eax, 59; je 1f; cmp eax, 10; je 1f; cmp eax, 13; jne 2f
 1:  inc rbx; jmp .Laa_loop
 2:  mov r8, rbx
@@ -163,7 +165,16 @@
 7:  lea rdi, [r14 + r8]
     mov rsi, r9; sub rsi, r8
     push rdi; push rsi
-    lea r13, [rip + .Lasm_a64_tab]
+    call asm_dotbyte
+    cmp eax, -1; je 70f
+    test eax, eax; js 9f
+    add rsp, 16
+    mov edi, eax; call emit_u8
+    jmp .Laa_loop
+70: test qword ptr [rip + g_code_len], 3; jz 71f
+    add rsp, 16
+    lea rsi, [rip + .La64_asm_part]; jmp .Laa_err
+71: lea r13, [rip + .Lasm_a64_tab]
 8:  mov rdx, qword ptr [r13]
     test rdx, rdx; jz 9f
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
@@ -174,7 +185,10 @@
     mov edi, dword ptr [r13 + 8]; call a64_emit32
     jmp .Laa_loop
 9:  add rsp, 16
-    mov edi, STDERR_FD; lea rsi, [rip + .La64_asm_err]; call write_cstr
+    lea rsi, [rip + .La64_asm_err]
+.Laa_err:
+    mov edi, STDERR_FD; call write_cstr
+    and qword ptr [rip + g_code_len], -4
     inc qword ptr [rip + g_err_count]
     jmp .Lae_ret
 

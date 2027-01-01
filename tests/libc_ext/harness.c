@@ -190,6 +190,7 @@ static void t_alloc(long iters) {
   C1(malloc_trim, 0); CHECK((int)C1(malloc_trim, 0) == 0, "second trim has nothing to release");
   ERRNO = 0; CHECK(!C2(calloc, 1ull << 33, 1ull << 33) && ERRNO == ENOMEM, "calloc overflow");
   ERRNO = 0; CHECK(!C2(calloc, 1, ~0ull - 5) && ERRNO == ENOMEM, "calloc huge");
+  ERRNO = 0; CHECK(!C2(calloc, ~0ull, 2) && ERRNO == ENOMEM, "calloc maximum times 2");
   u8 *q = (u8 *)C2(realloc, 0, 100); CHECK(q, "realloc NULL"); memset(q, 7, 100);
   ERRNO = 0; CHECK(!C2(realloc, q, 1ull << 62) && ERRNO == ENOMEM && q[99] == 7, "realloc failure keeps block");
   CHECK(!C2(realloc, q, 0), "realloc 0"); C1(free, 0);

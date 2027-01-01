@@ -104,6 +104,21 @@ if python3 "$ROOT/tests/regressions/loop_memory.py" "$LUMA"; then
 else
     fail "Loops keep memory or lose strings"
 fi
+if python3 "$ROOT/tests/regressions/cross_constants.py" "$LUMA"; then
+    ok "Composed loop constants"
+else
+    fail "Composed loop constants are wrong"
+fi
+if python3 "$ROOT/tests/regressions/guard_pages.py" "$LUMA"; then
+    ok "Library routines stay inside their buffers"
+else
+    fail "A library routine reads or writes past a buffer"
+fi
+if python3 "$ROOT/tests/cli/digest_lengths.py" "$LUMA"; then
+    ok "SHA-1 and Base64 of every length"
+else
+    fail "SHA-1 or Base64 is wrong for some length"
+fi
 if python3 "$ROOT/tests/regressions/limits.py" "$LUMA"; then
     ok "Very large and very deep programs run or give a named error"
 else

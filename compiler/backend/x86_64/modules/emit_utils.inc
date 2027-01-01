@@ -1,6 +1,7 @@
 # compiler/backend/x86_64/modules/emit_utils.inc — x86_64 encoders, var access, divmod & traps
 
 # Low-Level Byte & Register Encoding Primitives
+.global emit_u8
 emit_u8:
     mov rax, qword ptr [rip + g_code_len]
     mov rcx, qword ptr [rip + g_code_buf]

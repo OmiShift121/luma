@@ -97,6 +97,7 @@ COND_MAP = {
 }
 
 # Condition codes immediately after `adds` (where C == x86_CF directly!)
+CARRY_READERS = {p + c for p in ("j", "set", "cmov") for c in ("c", "nc", "b", "nb", "ae", "nae", "a", "na", "be", "nbe")} | {"adc", "sbb", "rcl", "rcr"}
 COND_MAP_ADDS = dict(COND_MAP)
 COND_MAP_ADDS.update({
     "b": "hs", "c": "hs", "nae": "hs",
@@ -618,6 +619,10 @@ def assemble_x86_blobs(blob_chunks, consts, host_os, x86_asm_cmd=None):
                     asm_lines.append(f"{lname}:")
                     s = rest
                 if s:
+                    # clang puts the operands of xchg into the instruction in the opposite order.
+                    # Swap them, so that a compiler built on macOS writes the same programs.
+                    if host_os == "darwin":
+                        s = re.sub(r"^xchg\s+(\w+),\s*(\w+)$", r"xchg \2, \1", s)
                     new_stmts.append(s)
             if new_stmts:
                 asm_lines.append("; ".join(new_stmts))
@@ -1460,6 +1465,9 @@ class Translator:
             if i + 1 < n and items[i + 1][0] == "insn":
                 next_mnem = items[i + 1][1]
 
+            # These clear the carry flag on x86-64, but not on ARM64.
+            if mnem in ("test", "and", "or", "xor") and next_mnem in CARRY_READERS:
+                raise ValueError(f"cannot translate the carry flag of `{orig}` for `{next_mnem}`")
             last_flag_src = self.translate_insn(mnem, op_strs, orig, next_mnem, last_flag_src)
             i += 1
 
@@ -2163,6 +2171,16 @@ class Translator:
                 ra = self.read_op(dst, w, 9)
             out_idx = dst.idx if (dst.kind == "reg" and w in (32, 64)) else 9
 
+            # jc and jnc read the last bit shifted out. cmp xzr, bit sets the ARM carry to its inverse,
+            # as a subtraction would.
+            carry = next_mnem in CARRY_READERS
+            if carry:
+                if next_mnem not in ("jc", "jnc", "jb", "jae") or dst.kind != "reg" or w < 32 or cnt.kind != "imm" or arm_op in ("ror", "rol") or not 0 < cnt.val < w:
+                    raise ValueError(f"cannot translate the carry flag of `{orig}` for `{next_mnem}`")
+                bit = w - cnt.val if arm_op == "lsl" else cnt.val - 1
+                self.emit(f"    ubfx x15, x{ra}, #{bit}, #1")
+                need_flags = False
+
             if w in (32, 64):
                 p = "x" if w == 64 else "w"
                 if cnt.kind == "imm":
@@ -2216,6 +2234,9 @@ class Translator:
                     self.write_reg_val(dst, 9, w)
                 else:
                     self._emit_mem_store(9, w, mem_bx, mem_off)
+            if carry:
+                self.emit("    cmp xzr, x15")
+                return None
             return None if need_flags else last_flag_src
 
         # --- IMUL ---
