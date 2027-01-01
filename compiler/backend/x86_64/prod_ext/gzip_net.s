@@ -2,26 +2,203 @@
 # 100% Pure x86_64 Assembly: IEEE CRC32, RFC 1951 DEFLATE/INFLATE, RFC 1952 GZIP, DNS & IPv6
 
 # ============================================================================
-# 1. IEEE CRC-32 (nibble-table, 64B table in 1 cache line)
+# 1. IEEE CRC-32 (gzip). The SSE4.2 crc32 instruction uses a different polynomial.
 # ============================================================================
 .p2align 4
 .Lxcrc_tbl:
     .long 0x00000000,0x1db71064,0x3b6e20c8,0x26d930ac,0x76dc4190,0x6b6b51f4,0x4db26158,0x5005713c
     .long 0xedb88320,0xf00f9344,0xd6d6a3e8,0xcb61b38c,0x9b64c2b0,0x86d3d2d4,0xa00ae278,0xbdbdf21c
 
-# xpe_crc32_raw(rdi=data, rsi=len) -> eax=crc32
+# For a stride of n bits the two entries are the 33-bit reflections of
+# x^(n+32) and x^(n-32) modulo the IEEE generator P = 0x104c11db7.
+.Lxcrc_k1024: .quad 0x1e88ef372, 0x14a7fe880
+.Lxcrc_k512: .quad 0x154442bd4, 0x1c6e41596
+.Lxcrc_k256: .quad 0x0f1da05aa, 0x15a546366
+.Lxcrc_k128: .quad 0x1751997d0, 0x0ccaa009e
+.Lxcrc_k64:  .quad 0x163cd6124
+# Reflected quotient of x^64 / P and reflected P for Barrett reduction.
+.Lxcrc_reduce: .quad 0x1f7011641, 0x1db710641
+
+# Advance one 128-bit lane by the stride in xmm7 and combine the next lane.
+.macro XCRC_FOLD lane, next
+    movdqa xmm4, \lane
+    pclmulqdq \lane, xmm7, 0x00
+    pclmulqdq xmm4, xmm7, 0x11
+    pxor \lane, \next
+    pxor \lane, xmm4
+.endm
+
+# xpe_crc32_raw(rdi=data, rsi=len, r14=runtime BSS) -> eax=crc32
 xpe_crc32_raw:
-    mov eax, 0xffffffff
+    mov eax, -1
+    cmp rsi, 64
+    jb .Lxcrc_tail
+    # A racing first call can safely repeat detection before this byte is set.
+    # The cached byte follows the TLS handle table in the 4096-byte runtime BSS.
+    .equ XCRC_ISA, 2048
+    movzx r8d, byte ptr [r14 + XCRC_ISA]
+    test r8d, r8d
+    jnz .Lxcrc_dispatch
+    push rbx
+    mov r8d, 1                          # Scalar fallback
+    mov eax, 1
+    cpuid
+    test ecx, 1 << 1                    # PCLMULQDQ
+    jz .Lxcrc_detected
+    inc r8d                             # SSE + PCLMULQDQ
+    and ecx, (1 << 27) | (1 << 28)      # OSXSAVE and AVX
+    cmp ecx, (1 << 27) | (1 << 28)
+    jne .Lxcrc_detected
+    xor ecx, ecx
+    xgetbv
+    and eax, 6                          # OS saves XMM and YMM state
+    cmp eax, 6
+    jne .Lxcrc_detected
+    xor eax, eax
+    cpuid
+    cmp eax, 7
+    jb .Lxcrc_detected
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    test ebx, 1 << 5                    # AVX2
+    jz .Lxcrc_detected
+    test ecx, 1 << 10                   # VPCLMULQDQ
+    jz .Lxcrc_detected
+    inc r8d                             # YMM + VPCLMULQDQ
+.Lxcrc_detected:
+    pop rbx
+    mov eax, -1
+    mov byte ptr [r14 + XCRC_ISA], r8b
+.Lxcrc_dispatch:
+    cmp r8d, 2
+    jb .Lxcrc_tail
+    je .Lxcrc_sse
+    cmp rsi, 256
+    jb .Lxcrc_sse
+
+    # Four independent pairs of lanes advance by 128 bytes per iteration.
+    vmovd xmm4, eax
+    vpxor ymm0, ymm4, ymmword ptr [rdi]
+    vmovdqu ymm1, ymmword ptr [rdi + 32]
+    vmovdqu ymm2, ymmword ptr [rdi + 64]
+    vmovdqu ymm3, ymmword ptr [rdi + 96]
+    add rdi, 128
+    sub rsi, 128
+    vbroadcasti128 ymm7, xmmword ptr [rip + .Lxcrc_k1024]
+.Lxcrc_eight:
+    .irp n, 0, 1, 2, 3
+        vpclmulqdq ymm4, ymm\n, ymm7, 0x00
+        vpclmulqdq ymm\n, ymm\n, ymm7, 0x11
+        vpxor ymm4, ymm4, ymmword ptr [rdi + 32 * \n]
+        vpxor ymm\n, ymm\n, ymm4
+    .endr
+    add rdi, 128
+    sub rsi, 128
+    cmp rsi, 128
+    jae .Lxcrc_eight
+    # Fold eight lanes to four and finish with the same reduction as SSE.
+    vbroadcasti128 ymm7, xmmword ptr [rip + .Lxcrc_k512]
+    vpclmulqdq ymm4, ymm0, ymm7, 0x00
+    vpclmulqdq ymm0, ymm0, ymm7, 0x11
+    vpclmulqdq ymm5, ymm1, ymm7, 0x00
+    vpclmulqdq ymm1, ymm1, ymm7, 0x11
+    vpxor ymm4, ymm4, ymm2
+    vpxor ymm5, ymm5, ymm3
+    vpxor ymm0, ymm0, ymm4
+    vpxor ymm1, ymm1, ymm5
+    vextracti128 xmm3, ymm1, 1
+    vmovdqa xmm2, xmm1
+    vextracti128 xmm1, ymm0, 1
+    vzeroupper
+    cmp rsi, 64
+    jae .Lxcrc_four
+    jmp .Lxcrc_merge
+
+.Lxcrc_sse:
+    # The runtime is copied into generated code at arbitrary alignment.
+    movd xmm4, eax
+    movdqu xmm0, xmmword ptr [rdi]
+    movdqu xmm1, xmmword ptr [rdi + 16]
+    movdqu xmm2, xmmword ptr [rdi + 32]
+    movdqu xmm3, xmmword ptr [rdi + 48]
+    pxor xmm0, xmm4
+    add rdi, 64
+    sub rsi, 64
+    cmp rsi, 64
+    jb .Lxcrc_merge
+    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k512]
+.Lxcrc_four:
+    movdqu xmm5, xmmword ptr [rdi]
+    XCRC_FOLD xmm0, xmm5
+    movdqu xmm5, xmmword ptr [rdi + 16]
+    XCRC_FOLD xmm1, xmm5
+    movdqu xmm5, xmmword ptr [rdi + 32]
+    XCRC_FOLD xmm2, xmm5
+    movdqu xmm5, xmmword ptr [rdi + 48]
+    XCRC_FOLD xmm3, xmm5
+    add rdi, 64
+    sub rsi, 64
+    cmp rsi, 64
+    jae .Lxcrc_four
+.Lxcrc_merge:
+    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k256]
+    XCRC_FOLD xmm0, xmm2
+    XCRC_FOLD xmm1, xmm3
+    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k128]
+    XCRC_FOLD xmm0, xmm1
+    cmp rsi, 16
+    jb .Lxcrc_reduce_block
+.Lxcrc_one:
+    movdqu xmm5, xmmword ptr [rdi]
+    XCRC_FOLD xmm0, xmm5
+    add rdi, 16
+    sub rsi, 16
+    cmp rsi, 16
+    jae .Lxcrc_one
+.Lxcrc_reduce_block:
+    # Fold 128 bits to 96, then 64. Keep only the low 32 bits for each
+    # reduction step. Bits 32..63 of the final XOR hold the CRC.
+    movdqa xmm1, xmm0
+    pclmulqdq xmm0, xmm7, 0x10
+    psrldq xmm1, 8
+    pxor xmm0, xmm1
+    movq xmm7, qword ptr [rip + .Lxcrc_k64]
+    movd xmm6, eax
+    movdqa xmm1, xmm0
+    pand xmm0, xmm6
+    pclmulqdq xmm0, xmm7, 0x00
+    psrldq xmm1, 4
+    pxor xmm0, xmm1
+    movdqu xmm7, xmmword ptr [rip + .Lxcrc_reduce]
+    movdqa xmm1, xmm0
+    pand xmm0, xmm6
+    pclmulqdq xmm0, xmm7, 0x00
+    pand xmm0, xmm6
+    pclmulqdq xmm0, xmm7, 0x10
+    pxor xmm0, xmm1
+    psrldq xmm0, 4
+    movd eax, xmm0
+
+.Lxcrc_tail:
     lea r8, [rip + .Lxcrc_tbl]
     xor ecx, ecx
-1:  cmp rcx, rsi; jae 2f
-    movzx edx, byte ptr [rdi + rcx]
-    mov r9d, eax; xor r9d, edx; and r9d, 15; shr eax, 4; xor eax, dword ptr [r8 + r9 * 4]
-    shr edx, 4
-    mov r9d, eax; xor r9d, edx; and r9d, 15; shr eax, 4; xor eax, dword ptr [r8 + r9 * 4]
-    inc rcx; jmp 1b
-2:  not eax
+.Lxcrc_byte:
+    cmp rcx, rsi
+    jae .Lxcrc_done
+    xor al, byte ptr [rdi + rcx]
+    .rept 2
+        mov edx, eax
+        and edx, 15
+        shr eax, 4
+        xor eax, dword ptr [r8 + rdx * 4]
+    .endr
+    inc rcx
+    jmp .Lxcrc_byte
+.Lxcrc_done:
+    not eax
     ret
+.purgem XCRC_FOLD
 
 # ============================================================================
 # 2. RFC 1951 DEFLATE & INFLATE + RFC 1952 GZIP
