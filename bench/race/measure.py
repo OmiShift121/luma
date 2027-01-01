@@ -107,8 +107,8 @@ def checksum_lines(rx, lang, deadline):
 
 @contextlib.contextmanager
 def compute_output(lang, command):
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        raise RuntimeError("compute measurements require Linux x86-64")
+    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "aarch64"):
+        raise RuntimeError("compute measurements require Linux x86-64 or ARM64")
     # SEQPACKET preserves write boundaries and signals EOF after queued writes.
     rx, tx = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with rx, tx:

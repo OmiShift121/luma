@@ -1,0 +1,197 @@
+{
+  "system": "Linux-6.1.177-Wonderful+-aarch64-with-glibc2.41",
+  "affinity": [
+    7
+  ],
+  "cpu": "aarch64",
+  "command": "bench/bench_stdlib/run_linux.py --only Luma Python --rounds 3 --json arm-libs.json",
+  "versions": {
+    "Luma": "luma 0.11.0 (f5211f6 2027-01-01)",
+    "GCC": "gcc (Debian 14.2.0-19) 14.2.0",
+    "Clang": "Debian clang version 19.1.7 (3+b1)",
+    "G++": "g++ (Debian 14.2.0-19) 14.2.0",
+    "Python": "Python 3.13.5",
+    "Perl": "This is perl 5, version 40, subversion 1 (v5.40.1) built for aarch64-linux-gnu-thread-multi"
+  },
+  "builds": [
+    "{root}/build/luma build --release --single-core {work}/standard.lm -o {work}/standard",
+    "{root}/build/luma build --release --single-core {root}/bench/bench_stdlib/linux/production.lm -o {work}/production"
+  ],
+  "gzip_bytes": {
+    "Luma": 841,
+    "Python": 292
+  },
+  "failures": {},
+  "samples_ms": {
+    "stdlib": {
+      "Luma": [
+        {
+          "sha256": 50.679078,
+          "md5": 16.310628,
+          "hmac": 38.153768,
+          "b64_enc": 1.210042,
+          "b64_dec": 1.703003,
+          "hex_ed": 1.935791,
+          "rand": 1.970133,
+          "time": 291.166545,
+          "path": 10.652832
+        },
+        {
+          "sha256": 50.669231,
+          "md5": 16.331462,
+          "hmac": 37.746134,
+          "b64_enc": 1.163208,
+          "b64_dec": 1.606486,
+          "hex_ed": 1.884237,
+          "rand": 1.951701,
+          "time": 291.685425,
+          "path": 10.536906
+        },
+        {
+          "sha256": 41.568766,
+          "md5": 16.379558,
+          "hmac": 37.81897,
+          "b64_enc": 1.22168,
+          "b64_dec": 1.642822,
+          "hex_ed": 1.979899,
+          "rand": 1.927449,
+          "time": 292.090617,
+          "path": 10.712606
+        }
+      ],
+      "Python": [
+        {
+          "sha256": 5.928508,
+          "md5": 15.510213,
+          "hmac": 29.944905,
+          "b64_enc": 6.887044,
+          "b64_dec": 12.393433,
+          "hex_ed": 10.662028,
+          "time": 365.133463,
+          "path": 213.520589
+        },
+        {
+          "sha256": 6.042928,
+          "md5": 15.68514,
+          "hmac": 31.247884,
+          "b64_enc": 6.890422,
+          "b64_dec": 12.849446,
+          "hex_ed": 10.891438,
+          "time": 354.281453,
+          "path": 222.212769
+        },
+        {
+          "sha256": 6.167236,
+          "md5": 15.799764,
+          "hmac": 29.937866,
+          "b64_enc": 6.864665,
+          "b64_dec": 13.056682,
+          "hex_ed": 11.322469,
+          "time": 377.747844,
+          "path": 220.519084
+        }
+      ]
+    },
+    "production": {
+      "Python": [
+        {
+          "gz_enc": 34.420288,
+          "gz_dec": 3.227661,
+          "crc32": 53.15153,
+          "sha384": 29.853353
+        },
+        {
+          "gz_enc": 33.047282,
+          "gz_dec": 3.257487,
+          "crc32": 53.748739,
+          "sha384": 28.879354
+        },
+        {
+          "gz_enc": 33.27242,
+          "gz_dec": 3.164063,
+          "crc32": 55.793335,
+          "sha384": 29.542195
+        }
+      ],
+      "Luma-ChaCha": [
+        {
+          "chacha": 33.656535
+        },
+        {
+          "chacha": 38.564168
+        },
+        {
+          "chacha": 31.693075
+        }
+      ],
+      "Luma": [
+        {
+          "gz_enc": 1.753947,
+          "gz_dec": 1.440918,
+          "crc32": 8.864665,
+          "aes_gcm": 15.531982,
+          "x25519": 15.362997,
+          "sha384": 29.280925
+        },
+        {
+          "gz_enc": 1.607666,
+          "gz_dec": 1.32015,
+          "crc32": 8.645426,
+          "aes_gcm": 15.100749,
+          "x25519": 15.166626,
+          "sha384": 29.470581
+        },
+        {
+          "gz_enc": 2.051351,
+          "gz_dec": 1.576091,
+          "crc32": 9.807983,
+          "aes_gcm": 16.092936,
+          "x25519": 15.506713,
+          "sha384": 29.507732
+        }
+      ]
+    }
+  },
+  "medians_ms": {
+    "stdlib": {
+      "Luma": {
+        "sha256": 50.669231,
+        "md5": 16.331462,
+        "hmac": 37.81897,
+        "b64_enc": 1.210042,
+        "b64_dec": 1.642822,
+        "hex_ed": 1.935791,
+        "rand": 1.951701,
+        "time": 291.685425,
+        "path": 10.652832
+      },
+      "Python": {
+        "sha256": 6.042928,
+        "md5": 15.68514,
+        "hmac": 29.944905,
+        "b64_enc": 6.887044,
+        "b64_dec": 12.849446,
+        "hex_ed": 10.891438,
+        "time": 365.133463,
+        "path": 220.519084
+      }
+    },
+    "production": {
+      "Python": {
+        "gz_enc": 33.27242,
+        "gz_dec": 3.227661,
+        "crc32": 53.748739,
+        "sha384": 29.542195
+      },
+      "Luma": {
+        "chacha": 33.656535,
+        "gz_enc": 1.753947,
+        "gz_dec": 1.440918,
+        "crc32": 8.864665,
+        "aes_gcm": 15.531982,
+        "x25519": 15.362997,
+        "sha384": 29.470581
+      }
+    }
+  }
+}
