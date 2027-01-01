@@ -19,6 +19,35 @@ def run(compiler, work, src, release):
     return result.returncode, result.stdout, binary.stat().st_size
 
 
+def check_immediates(compiler, work):
+    # Compare word products, masks and signed/unsigned shifts against Python.
+    # Include near misses for every lowering and both signed endpoints.
+    bits = (1 << 64) - 1
+    values = (-(1 << 63), -2147483647, -1, 0, 1, 19, (1 << 63) - 1)
+    factors = (0, 1, 2, 3, 7, 8, 9, 14, 15, 16, 17, 18, 30, 31, 32, 33, 34,
+               65535, 65536, 65537, (1 << 30) - 1, 1 << 30, (1 << 30) + 1, 2147483647)
+    masks = (127, 128, 255, 65535, 65536, 2147483647, 2147483648, 4294967295)
+    shifts = (0, 1, 31, 32, 63)
+    body = [f"println(x *% {m});" for m in factors]
+    body.extend(f"println(x & {m});" for m in masks)
+    for k in shifts:
+        body.extend((f"println(x >> {k});", f"println((x as u64) >> {k});",
+                     f"println((x as u64) << {k});"))
+    calls = [f"testWord({x});" for x in values]
+    src = work / "immediates.lm"
+    src.write_text("function testWord(x: i64) {\n" + "\n".join(body) +
+                   "\n}\nfunction main() {\n" + "\n".join(calls) + "\n}\n")
+    expected = []
+    for x in values:
+        expected.extend(((x * m + (1 << 63)) & bits) - (1 << 63) for m in factors)
+        expected.extend(x & m for m in masks)
+        for k in shifts:
+            expected.extend((x >> k, (x & bits) >> k, (x << k) & bits))
+    for release in (False, True):
+        status, output, _ = run(compiler, work, src, release)
+        assert status == 0 and list(map(int, output.splitlines())) == expected, release
+
+
 def check_fill(compiler, work):
     src = work / "fill.lm"
     src.write_text("""
@@ -515,6 +544,7 @@ def test(compiler, work, fixtures):
     if failed:
         raise SystemExit("Failed fixtures " + ", ".join(failed))
 
+    check_immediates(compiler, work)
     check_fill(compiler, work)
     check_fixed_arrays(compiler, work)
     check_optimizations(compiler, work)

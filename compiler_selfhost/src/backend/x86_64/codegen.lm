@@ -50,6 +50,30 @@ function x64LoadInt(ir: i64[], mem: u8[], value: i64, dst: i64) {
     }
 }
 
+// Replace multiplication by 2^k or 2^k ± 1 with a shift and at most
+// one add/sub. These produce the same low word as IMUL. Keep the
+// original operand in RCX only when a correction is necessary.
+function x64MulImmediate(ir: i64[], mem: u8[], factor: i64) {
+    if (factor > 1 && factor < 2147483647) {
+        let power = factor;
+        if ((factor & 3) == 1) { power -= 1; }
+        if ((factor & 3) == 3) { power += 1; }
+        if ((power & (power - 1)) == 0) {
+            let shift = 0;
+            let n = power;
+            while (n > 1) { n = n >> 1; shift += 1; }
+            if (factor != power) {
+                emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1);
+            }
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, 0xE0); emit8(ir, mem, shift);
+            if (factor > power) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC8); }
+            if (factor < power) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC8); }
+            return;
+        }
+    }
+    emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0); emit32(ir, mem, factor);
+}
+
 // Saturate a word result using OF (signed) or CF (unsigned). The sign
 // of the mathematical result determines the endpoint on signed overflow.
 // Narrow widths then clamp the word result to their own bounds.
@@ -900,8 +924,25 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                     continue;
                 }
                 if (op == OP_PUSH_INT() && a >= -2147483648 && a <= 2147483647) {
+                    if (a > 0 && a < 64 && (next == OP_SHL() || next == OP_SHR())) {
+                        let mode = 0xE0;
+                        if (next == OP_SHR()) {
+                            if (ir[p + 4] != 0) { mode = 0xE8; } else { mode = 0xF8; }
+                        }
+                        emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, mode); emit8(ir, mem, a);
+                        acc = true;
+                        i += 1;
+                        continue;
+                    }
                     if (next == OP_MUL()) {
-                        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0); emit32(ir, mem, a);
+                        x64MulImmediate(ir, mem, a);
+                        acc = true;
+                        i += 1;
+                        continue;
+                    }
+                    if (a > 127 && next == OP_AND()) {
+                        // AND EAX also clears the upper 32 bits.
+                        emit8(ir, mem, 0x25); emit32(ir, mem, a);
                         acc = true;
                         i += 1;
                         continue;
