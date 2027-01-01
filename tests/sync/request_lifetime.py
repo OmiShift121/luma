@@ -154,6 +154,11 @@ function main() { println(sync.join(sync.spawn(fail, 0))); }
             subprocess.run([compiler, "build", "--target", target, SOURCE.with_name("handle_lifetime.lm"),
                             "-o", valid], check=True, timeout=15)
             assert subprocess.check_output([*runner, valid], timeout=10) == b"ok\n"
+            lines = Path(tmp) / f"lines-{target}"
+            subprocess.run([compiler, "build", "--release", "--target", target,
+                            SOURCE.with_name("line_buffer.lm"), "-o", lines], check=True, timeout=15)
+            output = subprocess.check_output([*runner, lines], input=b"apple\npeach\n", timeout=10)
+            assert output == b"ok\n", (target, output)
             strings = Path(tmp) / f"strings-{target}"
             # Explicit workers must preserve each other's strings in --single-core builds.
             subprocess.run([compiler, "build", "--release", "--single-core", "--target", target,

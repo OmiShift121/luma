@@ -524,14 +524,20 @@ function x64Windows(ir: i64[], mem: u8[], op: i64, tail: bool) {
 }
 
 function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
-    // HLP_FS_RLINE() -> rax = cstr in bss+0x200 (strips \r/\n) or 0 on EOF
+    // HLP_FS_RLINE() -> rax = pointer to the current thread's line buffer (strips \r/\n) or 0 on EOF
     ir[ST_H_FS_RLINE()] = ir[ST_CODE_LEN()];
     if (tgt == TGT_WIN_X64()) {
         if (usesHelper(ir, HLP_FS_RLINE())) { x64Windows(ir, mem, OP_FS_READ_LINE(), true); }
     } else {
         emit8(ir, mem, 0x53); emit8(ir, mem, 0x41); emit8(ir, mem, 0x54);
-        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x1D);
-        const prl = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, prl, PAT_BSS(), 512, 0);
+        if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) {
+            // Keep the 1024-byte input buffer after the thread's allocator state.
+            emit32(ir, mem, 0x1C8B4864); emit8(ir, mem, 0x25); emit32(ir, mem, 0); // mov rbx,fs:[0]
+            emit32(ir, mem, 0x40C38348); // add rbx,64
+        } else {
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x1D);
+            const prl = ir[ST_CODE_LEN()]; emit32(ir, mem, 0); addPatch(ir, prl, PAT_BSS(), 512, 0);
+        }
         emit8(ir, mem, 0x45); emit8(ir, mem, 0x31); emit8(ir, mem, 0xE4);
         const rlTop = ir[ST_CODE_LEN()];
         emit8(ir, mem, 0x31); emit8(ir, mem, 0xFF);
