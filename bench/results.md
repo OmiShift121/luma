@@ -1,10 +1,22 @@
 # Benchmark results on macOS
 
-These measurements come from one sequential run on Apple M4 Max, 16 cores, Darwin 25.3.0. The compiler was Luma
-0.11.0 (commit c3905cb), built with every safety check enabled. Compare the
-same workloads, flags and concurrency before drawing conclusions; results vary
-between runs and with host load. For repeatable matched experiments on Linux,
-see the [matched workloads](compare/).
+These [recorded measurements](macos-run.json) come from Apple M4 Max, 16 cores, Darwin 25.3.0.
+The full compiler used Luma 0.11.0 based on `c3905cb` with local ARM64 changes.
+The self-hosted rows used **0.10.12**, including the memory, I/O and build tables.
+The standard library timings predate the subsequent cache corrections.
+Use these as historical data. See also the [matched Linux workloads](compare/).
+
+## Checked rebuild on Apple Silicon
+
+A [separate run on a virtual Apple M1](compare/macos-2027-01-01/macos.json)
+compared Luma 0.11.0 from the development tree with Apple Clang 17.
+Both Luma compilers used `--release`. The [runner](https://github.com/luma-lang/luma/blob/edccbf4/bench/race/compare_compilers.py)
+verified 154 answers against Python on every launch. Across six timed
+launches after one warmup, median elapsed times were 142.885 ms for the full
+compiler's output, 340.501 ms for self-hosted Luma's output and 188.268 ms
+for Clang with `-O3`. These totals include all seeds, process startup,
+file reads and output. The M4 Max tables below sum per-kernel medians
+and use a different machine.
 
 ## Twenty languages
 
@@ -105,7 +117,7 @@ Peak physical memory footprint (`/usr/bin/time -l`, `peak memory footprint`) and
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | Luma | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `16.90 ms` | `1.8 MB` | `3.88 ms` |
 | 2 | C | `992.3 KB` | `992.3 KB` | `1,344.0 KB` | `18.07 ms` | `2.5 MB` | `47.70 ms` |
-| 3 | Self-hosted Luma | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `68.82 ms` | `1.1 MB` | `3.77 ms` |
+| 3 | Self-hosted Luma (`0.10.12`) | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `68.82 ms` | `1.1 MB` | `3.77 ms` |
 | 4 | Rust | `1,024.3 KB` | `1,040.3 KB` | `1,440.0 KB` | `10.88 ms` | `126.9 MB` | `1,333 ms` |
 | 5 | Zig | `1,040.3 KB` | `1,040.3 KB` | `1,376.0 KB` | `16.29 ms` | `72.0 MB` | `86.62 ms` |
 | 6 | C++ | `1,056.3 KB` | `992.3 KB` | `1,424.0 KB` | `11.60 ms` | `2.6 MB` | `212.4 ms` |
@@ -156,12 +168,12 @@ Luma led GZIP Enc, GZIP Dec, CRC32; C led AES-GCM; PHP led ChaCha20; Bun led X25
 
 ## Self-hosted compiler
 
-The [self-hosted compiler](../compiler_selfhost/) implements a subset of Luma. This comparison uses the same eleven compute kernels as the table above. The self-hosted compiler recorded `6.72 ms` against `7.34 ms` for the full compiler, and checked in `1.98 ms` against `2.34 ms`. Both produced `16.3 KB` executables.
+This run used an older [self-hosted compiler](../compiler_selfhost/) before removal of its incorrect ARM64 optimizations. Its times cannot establish current performance. This comparison uses the same eleven compute kernels as the table above. The self-hosted compiler recorded `6.72 ms` against `7.34 ms` for the full compiler, and checked the source in `1.98 ms` against `2.34 ms`. Both produced `16.3 KB` executables.
 
-| Compiler / Language | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | TCP Echo | HTTP | Binary Size |
+| Compiler / Language | Compute (11 kernels) | Build | Check | Fix Cycle | File Read | TCP Echo | HTTP | Binary Size |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Luma (`build/luma`) | `7.34 ms` | `2.38 ms` | `2.34 ms` | `4.38 ms` | `10.78 ms` | `72,587` | `72,733` | `16.3 KB` |
-| Self-hosted Luma | `6.72 ms` | `2.44 ms` | `1.98 ms` | `3.66 ms` | `10.35 ms` | `72,758` | `77,432` | `16.3 KB` |
+| Self-hosted Luma (`0.10.12`) | `6.72 ms` | `2.44 ms` | `1.98 ms` | `3.66 ms` | `10.35 ms` | `72,758` | `77,432` | `16.3 KB` |
 | C (`clang -O3 -flto`) | `8.81 ms` | `120.9 ms` | `23.26 ms` | `44.87 ms` | `10.68 ms` | `72,412` | `72,085` | `33.4 KB` |
 | Zig 0.17 (`-OReleaseFast`) | `10.83 ms` | `4,301 ms` | `20.40 ms` | `40.94 ms` | `10.56 ms` | `72,223` | `71,891` | `372.2 KB` |
 | Rust (`opt=3 lto=fat`) | `9.71 ms` | `1,583 ms` | `32.39 ms` | `65.19 ms` | `10.68 ms` | `72,075` | `71,737` | `418.4 KB` |
@@ -211,13 +223,13 @@ scripts/fib.lm 16673 B
 mbr_boot/src/main.lm 512 B
 ```
 
-Release build time and binary size for the compute program, from the
-twenty-language run (lower is better):
+Build time and binary size for the compute program from the original run follow.
+The self-hosted build used the default profile.
 
-| Language | Release Build (ms) | Binary Size |
+| Language | Build (ms) | Binary Size |
 | --- | ---: | ---: |
 | Luma (`0.11.0`) | `2.38` | `16.3 KB` |
-| Self-hosted Luma (`0.11.0`) | `2.44` | `16.3 KB` |
+| Self-hosted Luma (`0.10.12`) | `2.44` | `16.3 KB` |
 | Go 1.27 | `42.44` | `1.5 MB` |
 | C (`clang -O3 -flto`) | `120.9` | `33.4 KB` |
 | OCaml 5.5 | `131.3` | `1012.9 KB` |
@@ -235,15 +247,19 @@ From the repository root:
 
 ```sh
 make
+make dist-compilers
+build/luma -V
+build/dist/luma-macos-arm64 -V
 python3 bench/bench20/bench_compute_dev.py
 python3 bench/bench20/bench_io_net.py
 python3 bench/bench20/bench_memory_all.py
 python3 bench/bench_stdlib/bench_stdlib_20langs.py
 python3 bench/bench_stdlib/bench_prod_crypto_gzip_tls.py
 python3 bench/bench_frameworks/run_bench_frameworks.py
-python3 bench/desktop.py --luma build/luma
-python3 bench/make_results.py
+python3 bench/desktop.py --luma build/luma > bench/bench20/results_compiler_quick.txt
 ```
 
-Run the suites one at a time on an otherwise idle machine; running them
-concurrently mixes load and invalidates the timings.
+Run each suite on an otherwise idle machine. Record the actual CPU, full compiler
+base, local changes, both compiler versions and input digests in
+`bench/macos-run.json` before running `python3 bench/make_results.py`.
+Rendering the checked-in results requires only Python and the recorded inputs.

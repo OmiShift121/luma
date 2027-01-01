@@ -204,7 +204,11 @@ def main():
 
         for name in PROGRAMS + TRAPS:
             trap = name in TRAPS
-            src = ROOT / "tests" / ("runtime" if trap else "run") / (name + ".lm")
+            # Explicit arena marks and encoding calls belong to the full compiler.
+            folder = "runtime" if trap else "run"
+            if name in ("string_rewind", "index_string_rewind"):
+                folder = "fs/rewind"
+            src = ROOT / "tests" / folder / (name + ".lm")
             for release in (False, True):
                 flags = ["--release"] if release else []
                 for mode in ([], ["--single-core"]):

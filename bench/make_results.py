@@ -8,8 +8,7 @@ this script from the repository root:
 """
 
 import json
-import platform
-import subprocess
+import hashlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -32,8 +31,12 @@ COMPUTE_METRICS = [
 # The average rank covers every measurement except the release build.
 AVERAGED = ["compute", "check", "fix", "read", "write", "tcp", "http"]
 
+# Recorded inputs describe the benchmark machine and the compiler that
+# produced each row. A checkout used only to render the report can differ.
+META = json.loads((ROOT / "macos-run.json").read_text())
+SELFHOST_LABEL = f"Self-hosted Luma (`{META['selfhost']}`)"
 LANG_DISPLAY = {
-    "Luma": "Luma (`0.11.0`)",
+    "Luma": f"Luma (`{META['full']}`)",
     "Blood": "Blood 0.0.28",
     "C": "C (`clang -O3 -flto`)",
     "C++": "C++ (`-O3 -flto`)",
@@ -53,7 +56,7 @@ LANG_DISPLAY = {
     "Ruby": "Ruby 4.0",
     "Python3": "Python 3.15",
     "Perl": "Perl 5.34",
-    "Luma-Selfhost": "Self-hosted Luma (`0.11.0`)",
+    "Luma-Selfhost": SELFHOST_LABEL,
 }
 
 STDLIB_KEY_ORDER = ["sha256", "md5", "hmac", "b64_enc", "b64_dec", "hex_ed", "rand", "time", "path"]
@@ -153,7 +156,7 @@ CRYPTO_PLAIN = {
 
 MEMORY_DISPLAY = {
     "Luma": "Luma",
-    "Luma-Selfhost": "Self-hosted Luma",
+    "Luma-Selfhost": SELFHOST_LABEL,
     "C": "C",
     "C++": "C++",
     "Rust": "Rust",
@@ -178,7 +181,7 @@ MEMORY_DISPLAY = {
 
 SELFHOST_ROWS = [
     ("Luma", "Luma (`build/luma`)"),
-    ("Luma-Selfhost", "Self-hosted Luma"),
+    ("Luma-Selfhost", SELFHOST_LABEL),
     ("C", "C (`clang -O3 -flto`)"),
     ("Zig", "Zig 0.17 (`-OReleaseFast`)"),
     ("Rust", "Rust (`opt=3 lto=fat`)"),
@@ -469,7 +472,7 @@ def build_selfhost_table(comp, ionet):
     rows = [key for key, _ in SELFHOST_ROWS]
     present = [key for key in rows if key in comp and key in ionet]
     lines = [
-        "| Compiler / Language | Compute (11 kernels) | Release Build | Check | Fix Cycle | "
+        "| Compiler / Language | Compute (11 kernels) | Build | Check | Fix Cycle | "
         "File Read | TCP Echo | HTTP | Binary Size |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
@@ -550,7 +553,7 @@ def quick_check_section(comp):
     compiled = [name for name, v in comp.items() if v.get("build_ms") is not None]
     compiled.sort(key=lambda n: comp[n]["build_ms"])
     lines = [
-        "| Language | Release Build (ms) | Binary Size |",
+        "| Language | Build (ms) | Binary Size |",
         "| --- | ---: | ---: |",
     ]
     for name in compiled:
@@ -565,28 +568,10 @@ def quick_check_section(comp):
     return text, "\n".join(lines)
 
 
-def host_info():
-    cpu = "unknown CPU"
-    cores = platform.machine()
-    try:
-        cpu = subprocess.check_output(
-            ["sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=5
-        ).strip()
-        cores = subprocess.check_output(["sysctl", "-n", "hw.ncpu"], text=True, timeout=5).strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
-    version = (ROOT.parent / "VERSION").read_text().strip()
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", str(ROOT.parent), "rev-parse", "--short=7", "HEAD"],
-            text=True, timeout=5,
-        ).strip()
-    except (OSError, subprocess.SubprocessError):
-        commit = "unknown"
-    return f"{cpu}, {cores} cores, {platform.system()} {platform.release()}", version, commit
-
-
 def main():
+    for path, expected in META["inputs"].items():
+        if hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != expected:
+            raise SystemExit(f"{path} changed. Record the new run in bench/macos-run.json first.")
     comp = load("bench20/results_compute_dev.json")
     ionet = load("bench20/results_io_net.json")
     memory = load("bench20/results_memory_22langs.json")
@@ -617,7 +602,9 @@ def main():
             f"{fmt_rps(c_http)}, so {faster} was {diff:.1f}% faster than {slower}."
         )
 
-    host, version, commit = host_info()
+    host, version, commit = META["host"], META["full"], META["base"]
+    if not all(comp[key].get("verified") for key in ("Luma", "Luma-Selfhost")):
+        raise SystemExit("Both recorded Luma runs must pass the compute checks")
     stdlib_text = stdlib_sentence(stdlib, stdlib_ranks, stdlib_avg)
     crypto_text = crypto_sentence(crypto, crypto_ranks, crypto_order)
     framework_text = framework_sentence(frameworks)
@@ -653,20 +640,32 @@ def main():
             f"`{fmt_bytes(luma_c['bin_bytes'])}`."
         )
     selfhost_text = (
-        "The [self-hosted compiler](../compiler_selfhost/) implements a subset of Luma. "
+        "This run used an older [self-hosted compiler](../compiler_selfhost/) before removal of its incorrect ARM64 optimizations. Its times cannot establish current performance. "
         "This comparison uses the same eleven compute kernels as the table above. "
         f"The self-hosted compiler recorded `{fmt_ms(sh_k)} ms` against `{fmt_ms(luma_k)} ms` "
-        f"for the full compiler, and checked in `{fmt_ms(sh_c['check_ms'])} ms` against "
+        f"for the full compiler, and checked the source in `{fmt_ms(sh_c['check_ms'])} ms` against "
         f"`{fmt_ms(luma_c['check_ms'])} ms`. " + size_text
     )
 
     doc = f"""# Benchmark results on macOS
 
-These measurements come from one sequential run on {host}. The compiler was Luma
-{version} (commit {commit}), built with every safety check enabled. Compare the
-same workloads, flags and concurrency before drawing conclusions; results vary
-between runs and with host load. For repeatable matched experiments on Linux,
-see the [matched workloads](compare/).
+These [recorded measurements](macos-run.json) come from {host}.
+The full compiler used Luma {version} based on `{commit}` with local ARM64 changes.
+The self-hosted rows used **{META['selfhost']}**, including the memory, I/O and build tables.
+The standard library timings predate the subsequent cache corrections.
+Use these as historical data. See also the [matched Linux workloads](compare/).
+
+## Checked rebuild on Apple Silicon
+
+A [separate run on a virtual Apple M1](compare/macos-2027-01-01/macos.json)
+compared Luma 0.11.0 from the development tree with Apple Clang 17.
+Both Luma compilers used `--release`. The [runner](https://github.com/luma-lang/luma/blob/edccbf4/bench/race/compare_compilers.py)
+verified 154 answers against Python on every launch. Across six timed
+launches after one warmup, median elapsed times were 142.885 ms for the full
+compiler's output, 340.501 ms for self-hosted Luma's output and 188.268 ms
+for Clang with `-O3`. These totals include all seeds, process startup,
+file reads and output. The M4 Max tables below sum per-kernel medians
+and use a different machine.
 
 ## Twenty languages
 
@@ -763,8 +762,8 @@ compiler's own size, the produced binaries and 50 warm builds. Recorded output:
 {quick_text}
 ```
 
-Release build time and binary size for the compute program, from the
-twenty-language run (lower is better):
+Build time and binary size for the compute program from the original run follow.
+The self-hosted build used the default profile.
 
 {quick_table}
 
@@ -774,18 +773,22 @@ From the repository root:
 
 ```sh
 make
+make dist-compilers
+build/luma -V
+build/dist/luma-macos-arm64 -V
 python3 bench/bench20/bench_compute_dev.py
 python3 bench/bench20/bench_io_net.py
 python3 bench/bench20/bench_memory_all.py
 python3 bench/bench_stdlib/bench_stdlib_20langs.py
 python3 bench/bench_stdlib/bench_prod_crypto_gzip_tls.py
 python3 bench/bench_frameworks/run_bench_frameworks.py
-python3 bench/desktop.py --luma build/luma
-python3 bench/make_results.py
+python3 bench/desktop.py --luma build/luma > bench/bench20/results_compiler_quick.txt
 ```
 
-Run the suites one at a time on an otherwise idle machine; running them
-concurrently mixes load and invalidates the timings.
+Run each suite on an otherwise idle machine. Record the actual CPU, full compiler
+base, local changes, both compiler versions and input digests in
+`bench/macos-run.json` before running `python3 bench/make_results.py`.
+Rendering the checked-in results requires only Python and the recorded inputs.
 """
 
     OUT.write_text(doc)

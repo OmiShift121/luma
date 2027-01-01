@@ -1,6 +1,16 @@
 # Task Progress
 
-## Current phase
+## Review corrections
+
+The figures below describe the initial ARM64 patch. The self-hosted rows
+used version 0.10.12. See [the recorded inputs](../bench/macos-run.json).
+The reviewed implementation limits persistent path templates to literal
+pairs, invalidates cache slots when rewinding an initially empty arena
+and treats indirect calls as barriers for cached lengths. The
+[rewind fixtures](../tests/fs/rewind/) cover reused bytes, same-length
+inputs, the 256-byte template boundary and a checked out-of-bounds access.
+
+## Original phase
 
 Compiler performance optimization pass (ARM64 codegen + stdlib runtime) with correctness checks.
 
