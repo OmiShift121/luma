@@ -1307,8 +1307,11 @@ cg_trap_range:
 4:  mov rax, rsi
     jmp .Ltr_ret
 .Ltr_div:
-    # Divisor in [lo2, hi2] with lo2 >= 1: x / y is monotonic in x and in y
+    # An unreachable branch or empty loop can give an inverted interval
+    # such as [1, 0]. Only divide by endpoints of a nonempty positive range.
     cmp r14, 1
+    jl .Ltr_none
+    cmp r15, r14
     jl .Ltr_none
     mov rax, r12; cqo; idiv r14; mov r10, rax
     mov rax, r12; cqo; idiv r15
