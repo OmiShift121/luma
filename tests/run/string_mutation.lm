@@ -23,7 +23,8 @@ function main() {
     println(path.dirname(name));
 
     const source = "abcdef".toUpper();
-    println(path.join(source, "z"));
+    const suffix = "z";
+    println(path.join(source, suffix));
     shorten(source);
-    println(path.join(source, "z"));
+    println(path.join(source, suffix));
 }

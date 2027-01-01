@@ -28,14 +28,17 @@
 //   19: path.dirname(p) -> str
 //   20: path.ext(p) -> str
 //   21: os.cpuCount() -> i64
+//   27: path.join(a, b) with two immutable string literals
 
 .text
 .p2align 2
 .globl _luma_a64_stdlib_ext_start
 _luma_a64_stdlib_ext_start:
     // === DIRECT BRANCH DISPATCH (0 indirect-branch mispredicts across hot ops!) ===
+    cmp x0, #27
+    b.eq .Lse_path_join_literal
     cmp x0, #17
-    b.eq .Lse_path_join_fast
+    b.eq .Lpjl_normal
     cmp x0, #18
     b.eq .Lse_path_basename_leaf
     cmp x0, #20
@@ -3126,14 +3129,10 @@ _luma_a64_stdlib_ext_start:
     stp x0, x1, [x6, #0x60]
     ret
 
-// op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc + GPR Copy!)
-.Lse_path_join_fast:
-    // Persistent template hit: same (a, b) pointers as the last cached join
-    // whose output fit the 256-byte BSS template. The key words live at
-    // x6+0x118/0x120 (never cleared by an arena rewind). A key is still valid
-    // only while the string is not inside the reusable arena tail
-    // [cur, cur+rem) of the current slab.
-    cbnz x16, .Lpjl_normal
+// Op 27 can reuse a join across rewinds because both inputs are literals.
+// The template stores up to 256 bytes at x6+0x200, without the terminator.
+.Lse_path_join_literal:
+    cbnz x16, .Lpjl_no_template     // use the locked allocator in a threaded runtime
     ldr x15, [x6, #0x100]           // template total_len (0 = none)
     cbz x15, .Lpjl_normal
     ldr x8, [x6, #0x120]
@@ -3145,17 +3144,6 @@ _luma_a64_stdlib_ext_start:
     sub x11, x6, #0x50, lsl #12
     sub x11, x11, #0x100            // &arena_hdr
     ldp x8, x9, [x11]               // cur, rem
-    cbz x8, .Lpjl_tmpl_checkb
-    sub x10, x1, x8                 // a - cur
-    cmp x10, x9                     // a in [cur, cur+rem) iff unsigned(a-cur) < rem
-    b.lo .Lpjl_normal
-.Lpjl_tmpl_checkb:
-    cmp x8, #0
-    b.eq .Lpjl_tmpl_alloc
-    sub x10, x2, x8
-    cmp x10, x9
-    b.lo .Lpjl_normal
-.Lpjl_tmpl_alloc:
     add x0, x15, #8
     and x0, x0, #-8                 // aligned alloc size (len + NUL rounded to 8)
     cbz x8, .Lpjl_tmpl_slowalloc
@@ -3221,10 +3209,14 @@ _luma_a64_stdlib_ext_start:
     add x0, x15, #1
     blr x5
     mov x30, x17
-    cbz x0, .Lpjl_normal
     mov x8, x0
     b .Lpjl_tmpl_copy
+
+// Op 17 and literal cache misses share allocation and copying.
+.Lpjl_no_template:
+    mov x0, #17
 .Lpjl_normal:
+    mov x4, x0                      // remember the op across strlen and allocation
     // Fast Slot 5/4 cached strlen for b (check Slot 5 first — typical hit on 1st cmp!)
     ldp x8, x13, [x6, #0x90]
     cmp x2, x8
@@ -3376,11 +3368,13 @@ _luma_a64_stdlib_ext_start:
 .Lpjl_fin_tail8:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
+    cmp x4, #27
+    b.eq .Lpjl_make_template
     // x10 ALREADY holds the last 8 bytes of p in a register (0 extra loads!)
     // If p does not end with '/' and contains '/' in its last 8 bytes, populate [0xA0] (last_slash) & [0xB0] (ext_len)!
     lsr x9, x10, #56
     cmp x9, #'/'
-    b.eq .Lpjl_make_template
+    b.eq .Lpjl_ret_fast
     mov x14, #0x7f7f7f7f7f7f7f7f
     mov x12, #0x8080808080808080
     ldr x11, .Lswar_slash
@@ -3389,7 +3383,7 @@ _luma_a64_stdlib_ext_start:
     add x0, x0, x14
     orr x0, x0, x9
     bics x0, x12, x0
-    b.eq .Lpjl_make_template
+    b.eq .Lpjl_ret_fast
     clz x0, x0
     sub x11, x15, #1
     sub x11, x11, x0, lsr #3        // x11 = last_slash (in [total_len-8 .. total_len-2])
@@ -3410,28 +3404,18 @@ _luma_a64_stdlib_ext_start:
     b.le .Lpjl_ext_zero             // dotfile or dot before slash -> ext_len = 0
     sub x9, x15, x9                 // ext_len = total_len - dot_pos
     stp x8, x9, [x6, #0xB0]
-    b .Lpjl_make_template
+    b .Lpjl_ret_fast
 .Lpjl_ext_zero:
     stp x8, xzr, [x6, #0xB0]
+    b .Lpjl_ret_fast
 .Lpjl_make_template:
-    // Remember this join output so an identical (a, b) pair can be served from
-    // the BSS template without re-deriving separators or scanning for the
-    // basename. A trailing '/' has different basename/dirname rules, so those
-    // outputs are never cached. Outputs longer than 256 bytes are not cached.
-    cbz x15, .Lpjl_ret_fast
+    // Trailing separators use different basename and dirname rules.
+    cmp x15, #256
+    b.hi .Lpjl_ret_fast
     sub x9, x15, #1
     ldrb w11, [x8, x9]
     cmp w11, #'/'
-    b.ne .Lpjl_mt_slash_ok
-    str xzr, [x6, #0x100]
-    b .Lpjl_ret_fast
-.Lpjl_mt_slash_ok:
-    cmp x15, #256
-    b.ls .Lpjl_mt_fit
-    str xzr, [x6, #0x100]
-    b .Lpjl_ret_fast
-.Lpjl_mt_fit:
-    cbz x15, .Lpjl_ret_fast
+    b.eq .Lpjl_ret_fast
     add x10, x6, #0x200
     mov x9, #0
 .Lpjl_mt_cp:
@@ -3527,7 +3511,9 @@ _luma_a64_stdlib_ext_start:
 .Lpjl_fin:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
-    b .Lpjl_make_template
+    cmp x4, #27
+    b.eq .Lpjl_make_template
+    b .Lpjl_ret_fast
 .Lpjl_ret_a:
     mov x17, x30
     mov x15, x1

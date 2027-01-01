@@ -324,7 +324,7 @@ a64_hoist_rand_exit:
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
-# 2-arg stdlib_ext ops: hmacSha256(2), rand.range(14), path.join(17)
+# 2-arg stdlib_ext ops: hmacSha256(2), rand.range(14), path.join(17 or 27)
 .Lac_se_2arg:
     mov r14d, 2;  cmp ebx, BUILTIN_CRYPTO_HMAC256; je 1f
     mov r14d, 14; cmp ebx, BUILTIN_RAND_RANGE;     je 1f
@@ -343,6 +343,21 @@ a64_hoist_rand_exit:
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 .Lac_se_2arg_nospill:
+    # Only immutable literal pairs have stable keys across arena rewinds.
+    # Op 17 still handles all dynamic paths and programs with mutable strings.
+    cmp r14d, 17
+    jne 1f
+    cmp ecx, NODE_STR
+    jne 1f
+    cmp qword ptr [rip + cg_str_reset_shared], 0
+    jne 1f
+    movsxd rdx, dword ptr [rax + NODE_OFF_NEXT]
+    shl rdx, NODE_SHIFT
+    add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_STR
+    jne 1f
+    mov r14d, 27
+1:
     # arg0 is pure (ident/str literal): evaluate arg1 -> x2, then arg0 -> x1 (ZERO stack push/pop!)
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
