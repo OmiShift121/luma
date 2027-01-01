@@ -80,19 +80,23 @@ def test_commands(work, compiler, full):
 def test_lowering(work, compiler):
     source = work / "bytes.lm"
     binary = work / "bytes"
-    source.write_text('''import { read as receive, write } from "fs";
+    for module, imports, read, write in (("fs", "{ read as receive, write }", "receive", "write"),
+                                        ("std/fs", "{ read as receive, write }", "receive", "write"),
+                                        ("fs", "* as files", "files.read", "files.write")):
+        source.write_text('''import %s from "%s";
 function main() {
     unsafe { asm("nop; pause; mfence; .byte 0x90"); }
     let buf: u8[8] = [0; 8];
-    const count = receive(0, buf, 2, 3);
+    const count = %s(0, buf, 2, 3);
     assert(count == 3);
-    assert(write(1, buf, 2, count) == count);
+    assert(%s(1, buf, 2, count) == count);
 }
-''')
-    for flags in ([], ["--release"]):
-        subprocess.run([compiler, "build", *flags, source, "-o", binary], cwd=work, check=True,
-                       timeout=10, stdout=subprocess.DEVNULL)
-        assert subprocess.check_output([binary], input=b"A\x00B", cwd=work, timeout=5) == b"A\x00B"
+''' % (imports, module, read, write))
+        for flags in ([], ["--release"]):
+            binary.unlink(missing_ok=True)
+            subprocess.run([compiler, "build", *flags, source, "-o", binary], cwd=work, check=True,
+                           timeout=10, stdout=subprocess.DEVNULL)
+            assert subprocess.check_output([binary], input=b"A\x00B", cwd=work, timeout=5) == b"A\x00B"
     for body, code in [('asm("nop");', b"E0101"), ('unsafe { asm(".byte 0xzz"); }', b"E0501")]:
         source.write_text("function main() { " + body + " }")
         result = subprocess.run([compiler, "check", source], cwd=work, capture_output=True, timeout=5)

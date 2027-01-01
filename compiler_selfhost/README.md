@@ -82,7 +82,7 @@ checked in so normal bootstraps from Luma do not need an assembler.
 
 ## Current language coverage
 
-Linux x86-64 and ARM64 pass all 97 paired programs in `tests/run`
+Linux x86-64 and ARM64 pass all 101 paired programs in `tests/run`
 in both debug and release. The default suite discovers every `.out`
 fixture. Use `make selfhost-parity` to run those checks separately.
 
@@ -101,7 +101,7 @@ before a call on the right-hand side can have side effects. Explicit wrapping
 operators retain their wrapping behavior. A failed assertion evaluates its
 optional message only on failure.
 
-The [runtime tests](../tests/cli/selfhost_runtime.py) check 227 debug and
+The [runtime tests](../tests/cli/selfhost_runtime.py) check 233 debug and
 release cases, including panics. With the full compiler available they
 compare stdout, stderr and exit status 101 on both Linux targets.
 The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
@@ -130,16 +130,23 @@ memory usage or support on other targets.
 
 Relative and absolute file imports accept paths with or without the `.lm` suffix. The loader
 keeps track of module boundaries so different files can use a private
-helper with the same name. Named function imports can use `as`.
+helper with the same name. Named function imports can use `as`. File and
+process calls also accept namespace aliases such as
+`import * as files from "fs";` and `import * as system from "std/os";`.
+Named imports such as `import { argc as count } from "os";` use the same
+operations as qualified calls. Bindings belong to the importing module.
 
 On Linux x86-64, the bootstrap handles high-bit `u64` literals, logical
 right shifts, unsigned comparisons and printing, integer saturation,
 decimal exponents and the math functions exercised by `math_full`.
 
 On Linux x86-64 and ARM64, `f32` arithmetic rounds after each operation.
-Float literals adapt to `f32` in a typed context. Use `as` to convert a
-typed value between `f32` and `f64`. Arrays, slices, vectors and record
-fields store each `f32` in four bytes. Both backends handle NaN and
+Float literals adapt to `f32` in a typed context, including pipeline
+arguments. In a `match`, the first explicit case determines the result
+type. The fallback is evaluated only if no case matches, even when it
+appears first. Use `as` to convert a typed value between `f32` and `f64`.
+Arrays, slices, vectors and record fields store each `f32` in four bytes.
+Both backends handle NaN and
 signed zero in comparisons. The shared math helpers and text formatter
 receive values widened to `f64`. Math functions that preserve precision
 convert their result back to the argument type.

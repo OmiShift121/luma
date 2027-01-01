@@ -1,0 +1,32 @@
+function twice(x: f32): f32 { return x * 2.0; }
+function add(x: f32, y: f32): f32 { return x + y; }
+function apply(x: f32, f: (f32) => f32): f32 { return f(x); }
+function fallback(): f32 { println("fallback"); return 0.0; }
+
+function choose(n: i64): f32 {
+    return match (n) { 1 => twice(1.5), 2 => 4.5, _ => 5.5 };
+}
+
+function main() {
+    const x: f32 = 2.5;
+    println(1.5 |> twice);
+    println(x |> add(1.25));
+    println(1.5 |> add(2.25) |> twice);
+    println(16777217.0 |> add(-16777216.0));
+    println(2.5 |> (v: f32) => v + 1.0);
+    println(x |> (v) => v * 2.0);
+    println(x |> apply((v: f32) => v |> twice));
+    println(x |> (v: f32) => { return v + 1.0; });
+    println(x |> (v: f32) => 1.25 |> twice);
+    println(x |> (v: f32) => (v |> twice));
+    const shifted = (n: i64) => match (n) { _ => 1.0 as f32 } |> add(x);
+    println(shifted(0));
+
+    println(choose(1));
+    println(choose(2));
+    println(choose(3));
+    println(match (2) { _ => 1.5, 2 => 2.5 as f32 });
+    println(match (1) { _ => -1.5, 2 => 2.5 as f32 });
+    println(match (2) { 1 => "a", default => "b", 2 => "c" });
+    println(1.0 + match (1) { _ => fallback(), 1 => 2.5 as f32 });
+}

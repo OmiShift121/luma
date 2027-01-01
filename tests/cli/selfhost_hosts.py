@@ -113,7 +113,11 @@ def exercise(dist, name, prefix):
         (work / "hello world.lm").write_text("function main() { println(answer()); }")
         (work / "calls.lm").write_text('''import * as fs from "fs";
 import * as os from "os";
+import * as files from "std/fs";
+import { argc as count, argStr } from "std/os";
 function main() {
+    println(count());
+    println(files.exists(argStr(0)));
     println(os.argc());
     println(os.argStr(1));
     println(os.argStr(2));
@@ -140,7 +144,7 @@ function main() {
         calls = work / ("calls" + ext)
         run(work, prefix, compiler, "build", "--release", "calls.lm", "-o", calls.name)
         result = run(work, prefix, calls, "two words", "", 'escaped"quote')
-        assert result == [b"4", b"two words", b"", b'escaped"quote', b"0",
+        assert result == [b"4", b"true", b"4", b"two words", b"", b'escaped"quote', b"0",
                           b"0", b"true", b"0", b"4", b"4", b"0", b"false", b"42"], (name, result)
         assert not (work / "scratch/tmp").exists()
         print(f"[PASS] {name} checks, batch, multi-file build, argv, files and child status")

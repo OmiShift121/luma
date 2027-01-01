@@ -115,6 +115,31 @@ function main() {
     check("function f(x: f32) {} function main() { const y = 1.0; f(y); }", "E0401")
     check("function f(): f32 { return 1.0 as f64; } function main() {}", "E0401")
     check("const x: f32 = 1.0; const y = 2.0; println((x as f64) + y);", output=b"3\n")
+    # Only untyped decimal literals can adapt to another float width.
+    add = "function add(a: f32, b: f32): f32 { return a + b; }"
+    for expr in ("(1.5 as f64) |> add(2.0)", "1.5 |> add(2.0 as f64)",
+                 "(1.5 as f64) |> (x: f32) => x",
+                 "match (1) { 1 => 1.0 as f32, _ => 2.0 as f64 }",
+                 "match (1) { 1 => 1.0, _ => 2.0 as f32 }",
+                 "match (1) { 1 => 1.0 as f32, _ => 2.0 + 3.0 }"):
+        check(add + " function main() { println(" + expr + "); }", "E0401")
+    check("println(1.5 |> (x: f32, y: f32) => x);", "E0303")
+    for target in ("add", "add()", "add(2.0, 3.0)"):
+        check(add + " function main() { println(1.5 |> " + target + "); }", "E0303")
+    check('function label(x: f32, name: str): f32 { return x; } '
+          'function main() { const v: f32 = 1.0; println(v |> label(v)); }', "E0401")
+    check("println(1.5 |> (x) => x); println((1.5 as f32) |> (x) => x + 1.5);", output=b"1.5\n3\n")
+    check("println(match (2) { 1 => 1.0 as f32, default => -1.5 });", output=b"-1.5\n")
+    check('println("hello" |> (x) => x); println(true |> (x) => x);', output=b"hello\ntrue\n")
+    check('import { argc as count } from "os"; function scale(n: f32): f32 { return n; } '
+          'function main() { const scale = (n: f32) => n + 1.0; '
+          'const count = (n: f32, b: f32) => n + b; '
+          'println(1.5 |> scale); println(1.5 |> count(1.25) |> scale); }', output=b"2.5\n3.75\n")
+    check("function f(x: i64): i64 { return x; } function main() { println(true |> f); }", "E0401")
+    check("println(true |> (x: i64) => x);", "E0401")
+    check("function f(x: u8): u8 { return x; } function main() { println(256 |> f); }", "E0402")
+    check('function f(x: i64, y: bool): i64 { return x; } function main() { println(1 |> f("true")); }', "E0401")
+    check("const f = (x: i64) => x; println(1 |> f(2));", "E0303")
 
     check("const x: u8 = 256; println(x);", "E0402")
     check("const x: i8 = -129; println(x);", "E0402", site=(src, 1, 16))
@@ -172,6 +197,32 @@ function main() {
     check(entry, output=b"1\n")
     check('import { one as local } from "./module"; function local() {} function main() {}', "E0202")
     check('import { one as local } from "./module"; println(local());', output=b"1\n")
+    for first in ("fs", "os", "math"):
+        check(f'import * as io from "{first}";\nimport * as io from "fs";\nfunction main() {{}}',
+              "E0202", site=(src, 2, 13))
+    module.write_text('import * as io from "std/os";\nexport function count(): i64 { return io.argc(); }')
+    check('import * as io from "fs"; import { count } from "./module"; '
+          'function main() { println(io.exists("module.lm")); println(count()); }', output=b"true\n1\n")
+    check('import * as files from "std/fs"; function main() { const files = "ok"; println(files.len()); }',
+          output=b"2\n")
+    check('import { argc as count, argStr } from "std/os"; import { exists } from "std/fs"; '
+          'function main() { println(count()); println(exists(argStr(0))); }', output=b"1\ntrue\n")
+    check('import * as argc from "std/os"; function main() { println(argc()); }', "E0302")
+    check('import { argc as count, argc as count } from "os"; function main() {}',
+          "E0202", site=(src, 1, 33))
+    check('import { exists as count } from "fs";\nimport { argc as count } from "std/os"; function main() {}',
+          "E0202", site=(src, 2, 18))
+    check('import { missing as read } from "std/fs"; function main() {}', "E0306", site=(src, 1, 10))
+    check('import { argc as count } from "os"; function main() { const count = () => 77; println(count()); }',
+          output=b"77\n")
+    # A namespace and a callable may share a name, in either declaration order.
+    namespace, named = 'import * as io from "fs"; ', 'import { argc as io } from "os"; '
+    for imports in (namespace + named, named + namespace):
+        check(imports + 'function main() { println(io()); println(io.exists("module.lm")); }',
+              output=b"1\ntrue\n")
+    module.write_text('function count(): i64 { return 99; }\n' + declaration)
+    check('import { one } from "./module"; function main() { println(count()); println(one()); } '
+          'import { argc as count } from "std/os";', output=b"1\n1\n")
     module.write_text("println(2);\n" + declaration)
     check(entry, "E0002")
     module.write_text('import { two } from "./inner";\n' + declaration)
