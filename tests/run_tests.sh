@@ -161,6 +161,12 @@ else
     fail "Auto-seeded x86-64 random reduction"
 fi
 
+if python3 -B "$ROOT/tests/cli/default_arguments.py" "$LUMA"; then
+    ok "Default arguments on direct calls, imported functions and methods"
+else
+    fail "Default arguments"
+fi
+
 if python3 "$ROOT/tests/cli/riscv_args.py" "$LUMA"; then
     ok "RISC-V 64 register and stack arguments, including split slices"
 else

@@ -172,12 +172,21 @@ function fib(n: i64): i64 {
     if (n <= 1) { return n; }
     return fib(n - 1) + fib(n - 2);
 }
+
+function score(base: i64, factor: i64 = 2, extra: i64 = 3): i64 {
+    return base * factor + extra;
+}
+println(score(10));        // 23
+println(score(10, 4));     // 43
+println(score(10, 4, 9));  // 49
 ```
 - `function` is the primary keyword (`fn` is also accepted as a transition alias).
 - The full compiler uses registers and stack slots for Luma arguments on Linux x86-64, ARM64 and RISC-V 64. A slice uses two words for its address and length. The `extern "C"` declaration limit is 16 scalar System V arguments.
 - `unsafe function` and `extern "C" function` may only be called inside `unsafe { }`.
 - Functions are private to their file. Use `export function` for [Luma imports](modules.md) and `export "C" function` for a [native symbol](ffi.md#linux-x86_64). Plain exports in the entry file also remain global in direct `--obj` and `--target linux-kernel` output.
-- **Not supported:** default parameters.
+- In the full compiler, direct calls to Luma functions and methods can omit trailing arguments with defaults. This also works across Luma imports. Put all required parameters first. A call through a function value still needs every argument.
+- Defaults must be literals of the declared type. Use integers, floating-point numbers, strings, `true` or `false`. Numbers may have a leading minus. An optional parameter can default to `null` or a matching value. Passing `null` explicitly overrides a non-null default.
+- Defaults are unavailable on `mut` parameters, generic functions and C ABI declarations. The compiler checks types and integer ranges even when the function is never called.
 - **Supported in v0.11.0:**
   - **Aggregate collections & optionals (x86_64 & ARM64):** `Vec<Struct>`, `Vec<Enum>`, `Vec<(T) => R>`, `Vec<T?>`, `Vec<Result<T, E>>` (with `v[i].field = ...`, `v.push()`, `v.pop(): T?`, `for (const p of v)`, and combinators `.map`/`.filter`/`.reduce`/`.find`); aggregate optionals `Struct?`, `Enum?`, `((T) => R)?` with narrowing, `??`, `.unwrapOr()`, `.map()`, and struct fields (`pos: Point?`). Nested owned heap containers (`Vec<Vec<T>>`) and direct self-recursive struct optionals (`struct Node { next: Node?; }`) are rejected at compile time.
   - **Functional programming & generic closures (x86_64 & ARM64):**
