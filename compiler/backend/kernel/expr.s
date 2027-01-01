@@ -243,6 +243,7 @@ kc_value:
     cmp ebx, BUILTIN_ASSERT; je .Lassert
     cmp ebx, BUILTIN_PANIC; je .Lpanic
     cmp ebx, BUILTIN_ADDR_OF; je .Laddress
+    cmp ebx, BUILTIN_FN_PTR; je .Lfn_ptr
     cmp ebx, BUILTIN_MEM_READ; jb .Lbad
     cmp ebx, BUILTIN_MEM_WRITE32; ja .Lbad
     lea rax, [rip + .Lmemops]
@@ -259,6 +260,15 @@ kc_value:
     mov rdi, r15
     call kc_value
     jmp .Lclose_expr
+
+.Lfn_ptr:
+    # Sema resolves a defined function into AUX and removes the argument.
+    # Cast through the target pointer width just as for addrOf.
+    KCX_TEXT .Laddr
+    mov edi, dword ptr [r13 + NODE_OFF_AUX]
+    call kc_func
+    KCX_TEXT .Lclose2
+    jmp .Ldone
 
 .Laddress:
     KCX_TEXT .Laddr

@@ -3201,6 +3201,12 @@ if [[ $(uname -sm) == "Linux x86_64" ]] && command -v cc >/dev/null 2>&1; then
     else
         fail "Live values must survive a native call"
     fi
+
+    if python3 -B "$ROOT/tools/bindings/test_portable.py" --luma "$LUMA"; then
+        ok "Borrowed buffers and callbacks in portable and native objects"
+    else
+        fail "Portable C ABI and callbacks"
+    fi
 fi
 
 # Exercise actual C and Rust callers and keep a returned string across slab refills.

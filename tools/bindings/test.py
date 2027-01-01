@@ -1,10 +1,12 @@
-"""Check the generated Linux x86-64 ABI against a real C translation unit."""
+"""Check native calls and portable declarations against the target C ABI."""
 
 import argparse
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+from header import PORTABLE
 
 HERE = Path(__file__).resolve().parent
 
@@ -33,6 +35,22 @@ def exercise(root, args):
     sample = generate(HERE / "example.h")
     assert 'function sumBytes(bytes: ptr, size: u64): u64;' in sample, sample
     run(sample + (HERE / "caller.lm").read_text(), HERE / "example.c", "261\n")
+
+    portable = root / "portable.h"
+    portable.write_text("""
+        #include <stddef.h>
+        unsigned long amount(long value, size_t count, const unsigned char *bytes);
+        double unsupported(float number);
+    """)
+    packet = HERE.parents[1] / "tests/ffi/packet"
+    for target in PORTABLE:
+        options = ("--portable", target)
+        width = 32 if target.startswith("windows-") else 64
+        result = generate(portable, *options, "--only", "amount")
+        assert f"function amount(value: i{width}, count: u64, bytes: ptr): u{width};" in result, result
+        assert "unsupported:" in generate(portable, *options, reject=True)
+        declaration = generate(packet / "packet.h", *options, "--only", "invoke")
+        assert declaration.splitlines()[1] in (packet / "packet.lm").read_text().splitlines()
 
     includes = root / "my headers"
     includes.mkdir()
@@ -124,7 +142,7 @@ def exercise(root, args):
     assert "function good(): i32;" in generate(invalid, "--only", "good")
     invalid.write_text("int broken(\n")
     generate(invalid, reject=True)
-    print("PASS reviewed C prototypes, debug/release calls and unsupported declarations")
+    print("PASS native calls, portable C prototypes and unsupported declarations")
 
 
 if __name__ == "__main__":
