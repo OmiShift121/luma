@@ -73,7 +73,7 @@ boot code and peripheral initialization.
 
 ## ESP32-S3 components
 
-The development compiler emits freestanding GNU C for ESP-IDF. The
+The full compiler emits freestanding GNU C for ESP-IDF. The
 [ESP32-S3 benchmark](../../../bench/esp32s3/) has a complete project.
 To generate just the Luma component, run the following from the repository root.
 

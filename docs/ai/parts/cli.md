@@ -161,7 +161,7 @@ After a dot, the server uses the receiver's type to suggest fields and methods.
 Completion hides mutating methods on read-only collections. An incomplete
 expression may have no suggestions if the type cannot be determined.
 
-After 0.11.0, Find All References (`textDocument/references`) searches the
+In 0.12.0, Find All References (`textDocument/references`) searches the
 requested file and its transitive imports. It uses compiler bindings for
 local variables, parameters and named functions. An imported function's
 references include the import name, any alias and qualified calls. Set
@@ -229,9 +229,9 @@ the project before `luma test` or `luma run`. The server listens on `127.0.0.1:8
 
 ## Info
 ```bash
-luma --version | -V                  # luma 0.11.0 (hash date): version, commit, build date
+luma --version | -V                  # luma 0.12.0 (hash date): version, commit, build date
 luma -vV | luma version -v           # adds full commit hash, edition, host and CPU count
-luma version                         # luma version 0.11.0 (hash date) linux/x86_64
+luma version                         # luma version 0.12.0 (hash date) linux/x86_64
 luma help [COMMAND]                  # short help, or help for one command (same as COMMAND --help)
 ```
 
@@ -258,7 +258,7 @@ compiler in a new calendar year keeps the same project defaults.
 | Compiler | Default `edition` for new projects |
 | --- | --- |
 | 0.10.x | `"2026"` |
-| 0.11.0 | `"2027"` |
+| 0.11.0 and 0.12.0 | `"2027"` |
 
 Use `luma -vV` on the full compiler to see its default. Building or
 checking an existing project leaves its manifest unchanged. Both

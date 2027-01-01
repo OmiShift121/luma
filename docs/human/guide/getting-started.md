@@ -42,6 +42,11 @@ Run it from the directory where you saved it.
 
 The program prints `Hello from Luma` and then `42`.
 
+To try a function with a default argument, save the
+[range example](../../releases/v0.12.0.md) as `range.lm` and run
+`./build/luma range.lm` on a hosted x86-64 or ARM64 target.
+The example also shows when deferred cleanup runs.
+
 ## 3. Create a project
 
 Choose a directory that doesn't exist yet. `luma new apps/my_app` creates

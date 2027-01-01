@@ -1,6 +1,6 @@
 # Luma Syntax Reference (`docs/ai/parts/syntax.md`)
 
-Examples on this page target Luma 0.11.0. Unsupported features are marked **Not supported**.
+Examples on this page target Luma 0.12.0. Unsupported features are marked **Not supported**.
 
 ## Naming
 `camelCase` for functions and variables, `PascalCase` for types (`struct` and `enum`).
@@ -36,7 +36,7 @@ is in scope, `await(task)` calls it. Use `await task` to await the result.
 | `void` | no return value |
 
 - Integer literals can be decimal (`1_000_000`) or hexadecimal (`0xFF_FF`). A leading zero alone keeps a number decimal.
-- **After 0.11.0** both compilers also accept binary (`const mask: u8 = 0b1010_0001;`) and octal (`0o755`). You can capitalize the prefix (`0B`, `0O`) and put a single underscore between digits. Each prefix must be followed by at least one digit. Invalid digits, misplaced separators in binary or octal, and values above `u64.MAX` produce `E0001`.
+- In 0.12.0 both compilers also accept binary (`const mask: u8 = 0b1010_0001;`) and octal (`0o755`). You can capitalize the prefix (`0B`, `0O`) and put a single underscore between digits. Each prefix must be followed by at least one digit. Invalid digits, misplaced separators in binary or octal, and values above `u64.MAX` produce `E0001`.
 - Examples of float literals include `3.14`, `1_000.5` and `2.5e-4`.
 - `const x = 1;` infers `i64`; `const f = 1.5;` infers `f64`. Numeric literals adapt to the expected type and integer literals are range checked (`E0402`).
 - Smaller integer types widen implicitly only when no value can be lost (`u8` → `i16`, `i32` → `i64`). Int ↔ float, `f32` ↔ `f64`, signed → unsigned, and narrowing need explicit `as`.
@@ -191,7 +191,7 @@ println(score(10, 4, 9));  // 49
 - In the full compiler, direct calls to Luma functions and methods can omit trailing arguments with defaults. This also works across Luma imports. Put all required parameters first. A call through a function value still needs every argument.
 - Defaults must be literals of the declared type. Use integers, floating-point numbers, strings, `true` or `false`. Numbers may have a leading minus. An optional parameter can default to `null` or a matching value. Passing `null` explicitly overrides a non-null default.
 - Defaults are unavailable on `mut` parameters, generic functions and C ABI declarations. The compiler checks types and integer ranges even when the function is never called.
-- **Supported in v0.11.0:**
+- **Supported in v0.12.0**
   - **Aggregate collections & optionals (x86_64 & ARM64):** `Vec<Struct>`, `Vec<Enum>`, `Vec<(T) => R>`, `Vec<T?>`, `Vec<Result<T, E>>` (with `v[i].field = ...`, `v.push()`, `v.pop(): T?`, `for (const p of v)`, and combinators `.map`/`.filter`/`.reduce`/`.find`); aggregate optionals `Struct?`, `Enum?`, `((T) => R)?` with narrowing, `??`, `.unwrapOr()`, `.map()`, and struct fields (`pos: Point?`). Nested owned heap containers (`Vec<Vec<T>>`) and direct self-recursive struct optionals (`struct Node { next: Node?; }`) are rejected at compile time.
   - **Functional programming & generic closures (x86_64 & ARM64):**
     - First-class function/closure types `(T1, T2) => R`, `() => R`, nested `(i64) => (i64) => i64`, optional `((i64) => i64)?`, and generic closure signatures `function applyTo<T, U>(v: T, f: (T) => U): U` / `function compose<A, B, C>(f: (A) => B, g: (B) => C): (A) => C`.

@@ -4,6 +4,10 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
+The [0.12.0 release notes](../releases/v0.12.0.md) show how to combine
+trailing defaults, fixed-array returns and deferred cleanup. Compiler
+parity and target-specific native dependencies remain open work.
+
 The [0.11.0 release notes](../releases/v0.11.0.md) cover Linux ARM64
 page sizes, compiler bootstrapping and runtime fixes. The
 [January measurements](../../bench/compare/linux-2027-01-01/verified/)
@@ -30,7 +34,7 @@ differ. Windows ARM32 execution needs a host that can run ARM32 programs.
 
 ### Language and platform changes
 
-Luma 0.11.0 defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
+Luma 0.12.0 keeps [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both
 compilers. The change leaves existing source and manifest files alone.
@@ -167,7 +171,7 @@ function main() {
 
 `try { } catch (e) { }` is only syntax on top of `Result`. There are no hidden exceptions, no stack unwinding and no runtime cost, so it still works for kernels and microcontrollers.
 
-## 2. Status (v0.11.0)
+## 2. Status (v0.12.0)
 
 | Area | Item | Today | Planned |
 | :--- | :--- | :--- | :--- |
@@ -176,6 +180,9 @@ function main() {
 | | `isize`, `usize` | ✅ v0.2.0 (aliases of `i64` / `u64`) | — |
 | | `T.MIN` / `T.MAX` / `Struct.SIZE` | ✅ v0.2.0 / v0.3.0 | — |
 | | Fixed arrays, slice parameters | ✅ v0.2.0 | — |
+| | Fixed-array returns and deferred cleanup | Full compiler on hosted x86-64 and ARM64 | Other targets and self-hosted builds |
+| | Binary and octal literals | Both compilers | — |
+| | Trailing literal defaults | Direct calls in the full compiler | Self-hosted builds |
 | | Owned `Vec<T>` (scalars, `str`, structs, enums, closures, `T?`, `Result`), `Map<K, V>`, `Set<T>`, & `StringBuilder` + heap allocator + auto-drop | ✅ v0.5.0 / v0.6.0 / v0.10.0 | — |
 | | Structs (C-ABI + `@packed` + nested + `mut` params + inline/`impl` methods + `self`/`mut self` + custom `toString()`) | ✅ v0.3.0 / v0.4.0 / v0.9.0 | — |
 | | Generics (monomorphized generic structs `Pair<A, B>` & generic functions `maxOf<T>` + generic closure signatures `(T) => U` like `compose<A, B, C>`) | ✅ v0.9.0 / v0.10.0 | trait bounds |
@@ -236,7 +243,8 @@ flowchart LR
     S --> T["v0.10.11 Native symbol visibility (done)"]
     T --> U["v0.10.12 Checked loops and native builds (done)"]
     U --> V["v0.11.0 Edition 2027 and Linux services (done)"]
-    V --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
+    V --> W["v0.12.0 Language features and ESP32-S3 components"]
+    W --> I["v1.0 Cross-OS Sync, Trait Bounds & Package Registry"]
 ```
 
 | Version | Scope |
@@ -266,6 +274,7 @@ flowchart LR
 | **[v0.10.11 Native symbols](../releases/v0.10.11.md)** | Keep imported Luma names local when linking ELF objects |
 | **[v0.10.12 Checked loops and native builds](../releases/v0.10.12.md)** | Checked arithmetic, error recovery, container copies, desktop targets, native linking and kernel tests |
 | **[v0.11.0 Edition 2027](../releases/v0.11.0.md)** | Linux ARM64 page sizes, x86-64 C calls, checked self-hosted builds and bounded Healthcheck monitoring |
+| **[v0.12.0 Language features](../releases/v0.12.0.md)** | Literal defaults, deferred cleanup, fixed-array returns, editor references and ESP32-S3 components |
 
 ## 4. Target architectures
 

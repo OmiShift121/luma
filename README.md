@@ -23,9 +23,11 @@ println(total);
 Run `luma total.lm`. It prints `39`. For a project with a manifest and
 tests, run `luma new hello`, then `cd hello` and `luma run`.
 
-[Luma 0.11.0](docs/releases/v0.11.0.md) creates new projects with
-[Edition 2027](docs/ai/parts/cli.md#project-editions). Existing Edition 2026
-projects build without changes to their manifests.
+[Luma 0.12.0](docs/releases/v0.12.0.md) adds binary and octal literals,
+trailing argument defaults, deferred cleanup and fixed-array returns.
+See the [language guide](docs/ai/parts/syntax.md) for target support.
+New projects use [Edition 2027](docs/ai/parts/cli.md#project-editions).
+Existing Edition 2026 projects keep their manifests.
 
 ## Built for people and AI
 
@@ -83,6 +85,9 @@ regression tests, how to check a patch and which
 Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md).
 
 ## Performance
+
+The [ESP32-S3 audio benchmark](bench/esp32s3/) compares 16-bit saturation
+in Luma, portable C and hand-tuned Xtensa code on the same board.
 
 The [Linux 0.11.0 measurements](bench/compare/linux-2027-01-01/verified/)
 cover both compilers on x86-64 and ARM64, including compiler rebuilds,
