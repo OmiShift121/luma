@@ -353,8 +353,6 @@
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
     # HELPER_STR_SCOPE already resets all shared string and path keys.
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
-    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
-    jc 1f
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz 1f

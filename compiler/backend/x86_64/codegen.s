@@ -10,6 +10,7 @@
 #   - Dead-helper elimination for tiny ELF64 binaries
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
+.include "compiler/backend/x86_64/libc_ext_defs.inc"
 
 # BIN_CHECK opclass: runtime overflow check for the binary node in r12 whose operand type is r15d
 # (opclass 0 = add/sub, 1 = mul, 2 = value-range only); skipped when the operand ranges prove it
@@ -186,6 +187,7 @@ SEC_TEXT
 .include "compiler/backend/x86_64/modules/opt_simd_loops.inc"
 .include "compiler/backend/x86_64/modules/opt_arith_scope.inc"
 .include "compiler/backend/x86_64/modules/driver_runtime_emit.inc"
+.include "compiler/backend/x86_64/modules/libc_ext.inc"
 .include "compiler/backend/x86_64/modules/fn_epilogue.inc"
 .include "compiler/backend/x86_64/modules/stmt.inc"
 .include "compiler/backend/x86_64/modules/expr.inc"

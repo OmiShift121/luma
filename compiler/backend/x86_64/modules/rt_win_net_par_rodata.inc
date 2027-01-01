@@ -930,6 +930,101 @@ cg_emit_inl_self:
 
 # cg_try_emit_shrinkwrap(rdi=body_block_idx)
 # Emits a zero-push early return guard when first stmt is `if (p0 <=|<|== imm8) { return p0|imm; }`.
+# Return from a simple base case before any register is saved (rdi = function)
+cg_emit_entry_guard:
+    push rbx
+    push r12
+    call entry_guard
+    mov r12d, eax
+    test eax, eax
+    jz 9f
+    mov ebx, dword ptr [rip + eg_lhs + 8]
+    cmp qword ptr [rip + eg_rhs], 1
+    je 1f
+    mov esi, 0x83                           # cmp a, imm8
+    mov edi, ebx
+    mov edx, 7
+    call cg_eg_rr
+    mov edi, dword ptr [rip + eg_rhs + 8]
+    call emit_u8
+    jmp 2f
+1:  lea rcx, [rip + .Labi_hw]
+    mov eax, dword ptr [rip + eg_rhs + 8]
+    movzx edx, byte ptr [rcx + rax]
+    mov esi, 0x39                           # cmp a, b
+    mov edi, ebx
+    call cg_eg_rr
+2:  mov ecx, dword ptr [rip + eg_op]
+    lea rax, [rip + .Leg_inverse]
+    movzx edi, byte ptr [rax + rcx - TOK_EQ]
+    call emit_u8
+    mov rbx, qword ptr [rip + g_code_len]
+    xor edi, edi
+    call emit_u8
+    cmp qword ptr [rip + eg_ret], 1
+    je 3f
+    mov rdi, qword ptr [rip + eg_ret + 8]
+    call emit_load_imm_rax
+    jmp 4f
+3:  mov edi, 0x48                           # mov rax, c
+    mov eax, dword ptr [rip + eg_ret + 8]
+    lea rcx, [rip + .Labi_hw]
+    movzx edx, byte ptr [rcx + rax]
+    push rdx
+    cmp edx, 8
+    jb 31f
+    mov edi, 0x4C
+31: call emit_u8
+    mov edi, 0x89
+    call emit_u8
+    pop rdi
+    and edi, 7
+    shl edi, 3
+    or edi, 0xC0
+    call emit_u8
+4:  mov edi, 0xC3                           # ret
+    call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rbx
+    dec eax
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rcx + rbx], al
+    cmp r12d, 1
+    jne 9f
+    mov qword ptr [rip + cg_sw_done], 1     # the body need not test it again
+9:  pop r12
+    pop rbx
+    ret
+
+# REX.W opcode modrm: edi = argument number (rm), esi = opcode, edx = reg field
+cg_eg_rr:
+    lea rcx, [rip + .Labi_hw]
+    mov eax, edi
+    movzx eax, byte ptr [rcx + rax]
+    mov edi, 0x48
+    cmp eax, 8
+    jb 1f
+    or edi, 1
+1:  cmp edx, 8
+    jb 2f
+    or edi, 4
+2:  and eax, 7
+    and edx, 7
+    shl edx, 3
+    or eax, edx
+    or eax, 0xC0
+    push rax
+    push rsi
+    call emit_u8
+    pop rdi
+    call emit_u8
+    pop rdi
+    jmp emit_u8
+
+SEC_RODATA
+.Leg_inverse:  .byte 0x75, 0x74, 0x7D, 0x7F, 0x7E, 0x7C # jne, je, jge, jg, jle, jl
+SEC_TEXT
+
 cg_try_emit_shrinkwrap:
     push rbp
     mov rbp, rsp
@@ -1006,8 +1101,16 @@ cg_try_emit_shrinkwrap:
     cmp ebx, TOK_LE; je .Lsw_jg
     cmp ebx, TOK_LT; je .Lsw_jge
     mov edi, 0x85; jmp .Lsw_jcc             # == -> jne
-.Lsw_jg:  mov edi, 0x8F; jmp .Lsw_jcc
-.Lsw_jge: mov edi, 0x8D
+.Lsw_jg:
+    mov edi, 0x8F
+    mov eax, 0x87                           # ja
+    jmp .Lsw_sign
+.Lsw_jge:
+    mov edi, 0x8D
+    mov eax, 0x83                           # jae
+.Lsw_sign:
+    cmp dword ptr [r13 + NODE_OFF_AUX], TY_U64
+    cmove edi, eax                          # u64 compares unsigned
 .Lsw_jcc:
     call emit_u8
     mov r13, qword ptr [rip + g_code_len]
@@ -1381,14 +1484,16 @@ cg_sw_self_minus:
     mov rsi, r13
     shl rsi, 23
     add rsi, r15                        # stack top
-    mov qword ptr [rsi - 8], r12        # pool_ptr
-    mov qword ptr [rsi - 16], r13       # tid
-    sub rsi, 16                         # child rsp (16B aligned)
+    mov qword ptr [rsi - 24], r12       # pool_ptr
+    mov qword ptr [rsi - 32], r13       # tid
+    sub rsi, 32                         # child rsp (16B aligned), 16 bytes for tls
 
-    mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
     xor edx, edx
     xor r10d, r10d
-    xor r8d, r8d
+    mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
+.Lpf_tls:                               # the flags must come right before
+    xor r8d, r8d                        # tls = 0, or .Lrt_tls_rsi
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56                         # SYS_CLONE
     syscall
     test rax, rax
@@ -2192,11 +2297,14 @@ cg_emit_par_binrec_wrapper:
     mov eax, 10                         # SYS_MPROTECT guard page
     syscall
     mov rsi, rbx; shl rsi, 16; add rsi, r15
-    mov qword ptr [rsi - 8], r12        # worker_fn
-    mov qword ptr [rsi - 16], r13       # snap
-    sub rsi, 16                         # child rsp (16B aligned)
+    mov qword ptr [rsi - 24], r12       # worker_fn
+    mov qword ptr [rsi - 32], r13       # snap
+    sub rsi, 32                         # child rsp (16B aligned), 16 bytes for tls
+    xor edx, edx; xor r10d, r10d
     mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
-    xor edx, edx; xor r10d, r10d; xor r8d, r8d
+.Lpa_tls:                               # the flags must come right before
+    xor r8d, r8d                        # tls = 0, or .Lrt_tls_rsi
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56                         # SYS_CLONE
     syscall
     test rax, rax; jz 50f
@@ -2640,6 +2748,16 @@ SEC_RODATA
 .Lx64_prod_ext_blob:
 .include "compiler/backend/x86_64/prod_ext_blob.lz.inc"
 .Lx64_prod_ext_blob_end:
+.p2align 3
+.Lx64_libc_ext_blob:
+.include "compiler/backend/x86_64/libc_ext_blob.lz.inc"
+.Lx64_libc_ext_blob_end:
+.p2align 3
+.Lx64_libc_ext_tab:
+.include "compiler/backend/x86_64/libc_ext_tab_blob.inc"
+# Thread block for builtins' errno: lea r8, [rsi + 16] or [rbx + 512]; mov [r8], r8
+.Lrt_tls_rsi: .byte 0x4C, 0x8D, 0x46, 0x10, 0x4D, 0x89, 0x00, 0x0F, 0x1F, 0x00
+.Lrt_tls_rbx: .byte 0x4C, 0x8D, 0x83, 0x00, 0x02, 0x00, 0x00, 0x4D, 0x89, 0x00
 .Lx64_s_darwin:  .asciz "darwin"
 .Lx64_s_freebsd: .asciz "freebsd"
 .Lx64_s_linux:   .asciz "linux"

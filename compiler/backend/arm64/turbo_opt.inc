@@ -1736,7 +1736,15 @@ a64_try_emit_tail_self_call:
     jmp .Latsc_next
 .Latsc_scalar:
     mov rdi, r13; call a64_emit_expr
-    call a64_push_x0
+    mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_NEXT], -1
+    jne 1f
+    mov edi, ebx                            # the last value goes straight to its register
+    test edi, edi; jz .Latsc_pop
+    or edi, 0xAA0003E0                      # mov x<ebx>, x0
+    call a64_emit32
+    jmp .Latsc_pop
+1:  call a64_push_x0
     mov byte ptr [rsp + r15], bl; inc ebx; inc r15d
 .Latsc_next:
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]

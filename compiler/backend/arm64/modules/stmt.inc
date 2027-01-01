@@ -165,7 +165,7 @@ a64_emit_stmt:
     call a64_emit_b_ph; push rax            # [DDONE] b store
     # Cold miss fallback -> op 26
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [DMISS]
-    xor edi, edi; mov esi, 26; call a64_mov_imm64
+    xor edi, edi; mov esi, 26; call a64_stdlib_op
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [DDONE]
@@ -204,7 +204,7 @@ a64_emit_stmt:
     call a64_emit_b_ph; push rax            # [BDONE]
     mov rdi, qword ptr [rsp + 16]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [BMISS1]
     mov rdi, qword ptr [rsp + 8];  mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [BMISS2]
-    xor edi, edi; mov esi, 18; call a64_mov_imm64
+    xor edi, edi; mov esi, 18; call a64_stdlib_op
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [BDONE]
@@ -238,7 +238,7 @@ a64_emit_stmt:
     mov edi, 0xAA0203E1; call a64_emit32    # mov x1, x2
     call a64_emit_b_ph; push rax            # [EDONE]
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19 # [EMISS]
-    xor edi, edi; mov esi, 20; call a64_mov_imm64
+    xor edi, edi; mov esi, 20; call a64_stdlib_op
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26 # [EDONE]

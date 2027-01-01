@@ -58,10 +58,12 @@
     mov rax, qword ptr [r14 + 40]; mov qword ptr [rbx + 392], rax
 1:  lea rsi, [rbx + 0x100000 - 16]          # 16B-aligned child stack
     mov qword ptr [rsi], rbx                # pass TCB base on child stack
-    mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
     xor edx, edx                            # ptid = NULL
     mov r10, rbx                            # ctid = &tcb.cleartid
-    xor r8d, r8d                            # tls = 0
+    mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
+.Lso_tls:                                   # the flags must come right before
+    xor r8d, r8d                            # tls = 0, or .Lrt_tls_rbx
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56; syscall                    # SYS_clone
     test rax, rax
     jz .Lso_child

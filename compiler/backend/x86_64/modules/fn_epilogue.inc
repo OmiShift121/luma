@@ -669,6 +669,8 @@ cg_emit_fn:
     call cg_inl_check
 1:  cmp qword ptr [rip + cg_sw_done], 0
     jne 2f
+    mov rdi, r12
+    call cg_emit_entry_guard
     test r15d, r15d
     jnz 2f
     mov rdi, r12

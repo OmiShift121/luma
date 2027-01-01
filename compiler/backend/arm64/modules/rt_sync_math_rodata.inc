@@ -950,7 +950,9 @@ a64_emit_stdlib_ext:
 10:
     lea rdi, [rip + .La64_stdlib_ext_blob]
     mov esi, .La64_stdlib_ext_blob_end - .La64_stdlib_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_stdlib_ops]
+    mov ecx, 1
+    call ext_link
     pop r12; pop rbx
     ret
 
@@ -980,7 +982,9 @@ a64_emit_prod_ext:
 5:  call a64_emit32
     lea rdi, [rip + .La64_prod_ext_blob]
     mov esi, .La64_prod_ext_blob_end - .La64_prod_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_prod_ops]
+    mov ecx, 1
+    call ext_link
     pop r12; pop rbx
     ret
 

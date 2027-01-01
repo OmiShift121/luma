@@ -59,6 +59,8 @@ arm64_codegen:
     mov qword ptr [rip + g_patch_count], 0
     mov qword ptr [rip + g_used_helpers], 0
     mov qword ptr [rip + g_used_helpers2], 0
+    mov qword ptr [rip + g_stdlib_ops], 0
+    mov qword ptr [rip + g_prod_ops], 0
     call cg_detect_prog_mt
     mov qword ptr [rip + a64_loop_depth], 0
     mov qword ptr [rip + a64_rand_hoisted], 0
@@ -619,6 +621,7 @@ a64_compute_reach:
     jnz 7b
     mov eax, dword ptr [rax + FN_OFF_NODE]
     cmp eax, -1; je 7b
+    mov dword ptr [rip + a64_dce_fn], ebx
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [rax + NODE_OFF_B]   # fn body node
     call a64_dce_walk
@@ -629,6 +632,10 @@ a64_compute_reach:
     ret
 
 # a64_dce_mark(edi=fn_idx): mark fn reachable & push onto worklist (uses r14 as stack count)
+SEC_BSS
+.p2align 2
+a64_dce_fn: .long 0                         # the function being walked
+SEC_TEXT
 a64_dce_mark:
     cmp rdi, qword ptr [rip + g_fn_count]; jae 1f
     cmp rdi, FN_BUF_CAP / FN_SIZE; jae 1f
@@ -656,7 +663,10 @@ a64_dce_walk:
     cmp edi, BUILTIN_SYNC_SPAWN; je 10f
     cmp edi, BUILTIN_FN_PTR;     jne 11f
 10: mov edi, dword ptr [r12 + NODE_OFF_AUX] # sync.spawn / fnPtr store target fn_idx in NODE_OFF_AUX
-11: call a64_dce_mark
+11: cmp edi, dword ptr [rip + a64_dce_fn]; jne 12f
+    mov eax, edi; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    mov byte ptr [rax + FN_OFF_SELF_REC], 1
+12: call a64_dce_mark
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_dce_walk
     jmp .Ladw_next
 
@@ -739,10 +749,8 @@ a64_dce_walk:
 # a64_emit_str_length() emits x0 = len(x0). The leaf helper uses only
 # x0..x2. Cache a pointer and length in this invocation's own frame.
 a64_emit_str_length:
-    # When stdlib_ext is active, HELPER_STR_LEN already has a 4-slot L1 BSS cache;
-    # bypass the 1-slot frame cache to avoid thrashing on multi-string expressions (e.g. path).
-    bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
-    jc .La64_len_slow
+    # The helper's shared slots hold only the results of path and encoding
+    # functions, so indexing needs this entry to stay linear.
     mov edi, dword ptr [rip + a64_str_cache_off]
     test edi, edi
     jz .La64_len_slow
@@ -764,6 +772,50 @@ a64_emit_str_length:
     mov edi, HELPER_STR_LEN
     xor esi, esi
     jmp a64_emit_bl_helper
+
+# Return from a simple base case before the prologue (r12 = function)
+a64_emit_entry_guard:
+    mov rdi, r12
+    call entry_guard
+    test eax, eax
+    jz 9f
+    mov edi, dword ptr [rip + eg_lhs + 8]
+    shl edi, 5
+    mov eax, dword ptr [rip + eg_rhs + 8]
+    cmp qword ptr [rip + eg_rhs], 1
+    je 1f
+    shl eax, 10
+    or eax, 0xF100001F                      # cmp xA, #imm
+    jmp 2f
+1:  shl eax, 16
+    or eax, 0xEB00001F                      # cmp xA, xB
+2:  or edi, eax
+    call a64_emit32
+    mov ecx, dword ptr [rip + eg_op]
+    lea rax, [rip + .Laeg_inverse]
+    movzx edi, byte ptr [rax + rcx - TOK_EQ]
+    call a64_emit_bcond_ph
+    push rax
+    mov rsi, qword ptr [rip + eg_ret + 8]
+    xor edi, edi
+    cmp qword ptr [rip + eg_ret], 1
+    je 3f
+    call a64_mov_imm64
+    jmp 4f
+3:  test esi, esi
+    jz 4f                                   # already in x0
+    mov edi, esi
+    shl edi, 16
+    or edi, 0xAA0003E0                      # mov x0, xC
+    call a64_emit32
+4:  mov edi, 0xD65F03C0; call a64_emit32    # ret
+    pop rdi
+    mov rsi, qword ptr [rip + g_code_len]
+    call a64_patch_b19
+9:  ret
+SEC_RODATA
+.Laeg_inverse: .byte 1, 0, 10, 12, 13, 11   # ne, eq, ge, gt, le, lt
+SEC_TEXT
 
 a64_emit_fn:
     push rbp
@@ -813,6 +865,7 @@ a64_emit_fn:
     cmp qword ptr [rip + a64_has_frame], 0
     je .Laf_params                          # true zero-frame leaf: 0 prologue instructions!
 
+    call a64_emit_entry_guard
     # Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp
     mov edi, 0xA9BF7BFD; call a64_emit32
     mov edi, 0x910003FD; call a64_emit32

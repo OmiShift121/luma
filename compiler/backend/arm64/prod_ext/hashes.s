@@ -25,6 +25,17 @@ pe_sha1_raw:
     stp x10, x11, [sp, #64]
     str w12, [sp, #80]
 
+    cmp x22, #1                 // Apple silicon always has the SHA-1 instructions
+    b.ne .Ls1_blk_loop
+    lsr x2, x24, #6
+    cbz x2, .Ls1_tail
+    mov x0, x23
+    add x1, sp, #64
+    add x23, x23, x2, lsl #6
+    and x24, x24, #63
+    bl .Ls1_blocks_hw
+    b .Ls1_tail
+
 .Ls1_blk_loop:
     cmp x24, #64
     b.lo .Ls1_tail
@@ -85,7 +96,11 @@ pe_sha1_raw:
 
 // .Ls1_compress(x0=blk64, x1=H[5], x2=W[80])
 .Ls1_compress:
-    mov x3, #0
+    cmp x22, #1
+    b.ne 1f
+    mov x2, #1
+    b .Ls1_blocks_hw
+1:  mov x3, #0
 1:  ldr w4, [x0, x3, lsl #2]
     rev w4, w4
     str w4, [x2, x3, lsl #2]
@@ -174,6 +189,58 @@ pe_sha1_raw:
     ldr w9, [x1, #16]
     add w9, w9, w8
     str w9, [x1, #16]
+    ret
+
+// Four rounds, then the message words for sixteen rounds later
+.macro S1_ROUNDS op, e, next, w0, w1, w2, w3, k, more
+    add v20.4s, v\w0\().4s, v\k\().4s
+    sha1h s\next, s0
+    \op q0, s\e, v20.4s
+.if \more
+    sha1su0 v\w0\().4s, v\w1\().4s, v\w2\().4s
+    sha1su1 v\w0\().4s, v\w3\().4s
+.endif
+.endm
+
+// .Ls1_blocks_hw(x0=data, x1=H[5], x2=number of blocks, at least 1)
+.Ls1_blocks_hw:
+    ldr q0, [x1]
+    ldr s1, [x1, #16]
+    adr x3, .Ls1_k
+    ld4r {v16.4s, v17.4s, v18.4s, v19.4s}, [x3]
+1:  ld1 {v4.16b, v5.16b, v6.16b, v7.16b}, [x0], #64
+    mov v2.16b, v0.16b
+    mov v3.16b, v1.16b
+    rev32 v4.16b, v4.16b
+    rev32 v5.16b, v5.16b
+    rev32 v6.16b, v6.16b
+    rev32 v7.16b, v7.16b
+    S1_ROUNDS sha1c, 1, 21, 4, 5, 6, 7, 16, 1
+    S1_ROUNDS sha1c, 21, 1, 5, 6, 7, 4, 16, 1
+    S1_ROUNDS sha1c, 1, 21, 6, 7, 4, 5, 16, 1
+    S1_ROUNDS sha1c, 21, 1, 7, 4, 5, 6, 16, 1
+    S1_ROUNDS sha1c, 1, 21, 4, 5, 6, 7, 16, 1
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 17, 1
+    S1_ROUNDS sha1p, 1, 21, 6, 7, 4, 5, 17, 1
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 17, 1
+    S1_ROUNDS sha1p, 1, 21, 4, 5, 6, 7, 17, 1
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 17, 1
+    S1_ROUNDS sha1m, 1, 21, 6, 7, 4, 5, 18, 1
+    S1_ROUNDS sha1m, 21, 1, 7, 4, 5, 6, 18, 1
+    S1_ROUNDS sha1m, 1, 21, 4, 5, 6, 7, 18, 1
+    S1_ROUNDS sha1m, 21, 1, 5, 6, 7, 4, 18, 1
+    S1_ROUNDS sha1m, 1, 21, 6, 7, 4, 5, 18, 1
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 19, 1
+    S1_ROUNDS sha1p, 1, 21, 4, 5, 6, 7, 19, 0
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 19, 0
+    S1_ROUNDS sha1p, 1, 21, 6, 7, 4, 5, 19, 0
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 19, 0
+    add v0.4s, v0.4s, v2.4s
+    add v1.4s, v1.4s, v3.4s
+    subs x2, x2, #1
+    b.ne 1b
+    str q0, [x1]
+    str s1, [x1, #16]
     ret
 
 .p2align 4

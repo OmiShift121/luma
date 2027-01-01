@@ -49,6 +49,8 @@ x86_64_codegen:
     mov qword ptr [rip + g_patch_count], 0
     mov qword ptr [rip + g_used_helpers], 0
     mov qword ptr [rip + g_used_helpers2], 0
+    mov qword ptr [rip + g_stdlib_ops], 0
+    mov qword ptr [rip + g_prod_ops], 0
     mov qword ptr [rip + cg_loop_depth], 0
     mov qword ptr [rip + cg_brk_cnt], 0
     mov qword ptr [rip + cg_cnt_cnt], 0
@@ -121,6 +123,7 @@ x86_64_codegen:
 .Lcg_os_save_mac:
     call cg_save_main_args
 .Lcg_skip_os_save:
+    call cg_lx_startup
 
     # macOS LC_MAIN & FreeBSD amd64 _start enter with rsp % 16 == 8; align stack before calling main
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
@@ -329,6 +332,10 @@ x86_64_codegen:
     pop rdx
     xor ecx, ecx
     call patch_add
+    lea edi, [r13 + .Lpf_tls - .Lrt_par_for_start - 4]
+    lea esi, [r13 + .Lpf_tls - .Lrt_par_for_start]
+    lea rdx, [rip + .Lrt_tls_rsi]
+    call cg_lx_thread
 .Lcg_h6:
     test rbx, HBIT_PAR_BINREC
     jz .Lcg_h6b
@@ -359,6 +366,11 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_par_accept_start]
     mov esi, .Lrt_par_accept_end - .Lrt_par_accept_start
     call emit_bytes
+    mov rax, qword ptr [r12 + HELPER_PAR_ACCEPT * 8]
+    lea edi, [rax + .Lpa_tls - .Lrt_par_accept_start - 4]
+    lea esi, [rax + .Lpa_tls - .Lrt_par_accept_start]
+    lea rdx, [rip + .Lrt_tls_rsi]
+    call cg_lx_thread
 .Lcg_h7:
     test rbx, HBIT_PRINT_BOOL
     jz .Lcg_h8
@@ -2304,6 +2316,11 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_sync_op_start]
     mov esi, .Lrt_sync_op_end - .Lrt_sync_op_start
     call emit_bytes
+    mov rax, qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8]
+    lea edi, [rax + .Lso_tls - .Lrt_sync_op_start - 4]
+    lea esi, [rax + .Lso_tls - .Lrt_sync_op_start]
+    lea rdx, [rip + .Lrt_tls_rbx]
+    call cg_lx_thread
     jmp 22f
 213:
     mov rax, qword ptr [rip + g_code_len]
@@ -2482,8 +2499,11 @@ x86_64_codegen:
 1:
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_stdlib_ops]
+    xor ecx, ecx
+    call ext_link
 2205:
+    call cg_lx_emit
     bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     jnc 2206f
     # Allocate 4096B 64-byte aligned BSS block for prod_ext state (TLS conns, etc.)
@@ -2517,7 +2537,9 @@ x86_64_codegen:
 22051: call emit_u32
     lea rdi, [rip + .Lx64_prod_ext_blob]
     mov esi, .Lx64_prod_ext_blob_end - .Lx64_prod_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_prod_ops]
+    xor ecx, ecx
+    call ext_link
 2206:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f

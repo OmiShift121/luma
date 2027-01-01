@@ -64,6 +64,31 @@ if python3 "$ROOT/tests/cli/busy_output.py" "$LUMA"; then
 else
     fail "Rebuilding a busy executable"
 fi
+if python3 "$ROOT/tests/cli/rebuild_after_run.py" "$LUMA"; then
+    ok "A rebuilt program runs while another process holds the old file"
+else
+    fail "Running a rebuilt program"
+fi
+if python3 "$ROOT/tests/cli/bytes_ops.py" "$LUMA"; then
+    ok "Byte operations and SHA-1 are right at every length"
+else
+    fail "Byte operations or SHA-1"
+fi
+if python3 "$ROOT/tests/cli/entry_guard.py" "$LUMA"; then
+    ok "Recursive base cases are right for every comparison and type"
+else
+    fail "Recursive base cases"
+fi
+if python3 "$ROOT/tests/cli/no_crash.py" "$LUMA"; then
+    ok "The compiler never crashes on any target"
+else
+    fail "Compiler crash on some target"
+fi
+if python3 "$ROOT/tests/cli/ext_isolation.py" "$LUMA"; then
+    ok "Every crypto, encoding, time, path and network extension works on its own"
+else
+    fail "Extension operations linked on their own"
+fi
 
 # 3. Direct script mode (Python/Node style) — hello.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/hello.lm")"
@@ -145,6 +170,12 @@ if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
     ok "Standard library hashes, HMAC and byte counts"
 else
     fail "Standard library extensions"
+fi
+
+if sh "$ROOT/tests/libc_ext/all.sh" "$LUMA"; then
+    ok "C library builtins: native, linked, TLS, threads, leaks and libc comparison"
+else
+    fail "C library builtins"
 fi
 
 if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&

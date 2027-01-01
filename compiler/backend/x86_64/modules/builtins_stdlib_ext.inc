@@ -1,7 +1,13 @@
 # compiler/backend/x86_64/modules/builtins_stdlib_ext.inc — Builtins: crypto, encoding, time, rand, path, os/net ext
 
 # Helper: emit `call HELPER_STDLIB_EXT` with 64-bit STDLIB_EXT_BIT set
+# The operation is the constant that the last instruction (mov edi, imm32) loads.
 .Lcc_call_stdlib_ext:
+    mov rax, qword ptr [rip + g_code_len]
+    add rax, qword ptr [rip + g_code_buf]
+    mov esi, dword ptr [rax - 4]
+    lea rdi, [rip + g_stdlib_ops]
+    call ext_use
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT
     xor esi, esi
@@ -218,6 +224,8 @@
     jmp .Lcc_pe_loop
 .Lcc_pe_call:
     mov edi, 0xE68948; call emit_u24        # mov rsi, rsp (&ProdArgs)
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov r14d, eax                           # operations are numbered by first use
     mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
     or  qword ptr [rip + g_used_helpers], HBIT_STR_ALLOC
     bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
@@ -268,6 +276,8 @@
     mov edi, 0x24448948; call emit_u32; mov edi, 16; call emit_u8
 .Lcbi_call:
     mov edi, 0xE68948; call emit_u24         # mov rsi, rsp
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov r14d, eax
     mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
     bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     mov edi, 0xE8; call emit_u8

@@ -242,14 +242,11 @@ def main():
                         help="rebuild only the x86-64 production blobs using GNU binutils")
     args = parser.parse_args()
     prod = build_x86_prod() if args.x86_prod else None
+    # stdlib_ext and prod_ext are linked by section: see tools/build_ext_blobs.py.
     asm_blobs = [
-        "compiler/backend/arm64/stdlib_ext_blob.inc",
-        "compiler/backend/arm64/prod_ext_blob.inc",
         "compiler/backend/arm64/json_blob.inc",
         "compiler/backend/arm64/regex_blob.inc",
         "compiler/backend/arm64/simd_str_blob.inc",
-        "compiler/backend/x86_64/stdlib_ext_blob.inc",
-        "compiler/backend/x86_64/prod_ext_blob.inc",
         "compiler/backend/x86_64/json_blob.inc",
         "compiler/backend/x86_64/regex_blob.inc",
         "compiler/backend/x86_64/simd_str_blob.inc",
@@ -257,7 +254,7 @@ def main():
     tot_raw = 0
     tot_lz = 0
     for rel in asm_blobs:
-        if args.x86_prod and rel != "compiler/backend/x86_64/prod_ext_blob.inc":
+        if args.x86_prod:
             continue
         src = ROOT / rel
         raw = parse_inc_bytes(src)
@@ -269,7 +266,8 @@ def main():
         tot_raw += len(raw)
         tot_lz += len(lz)
         print(f"  {dst.relative_to(ROOT)}: {len(raw):6d}B -> {len(lz):6d}B ({len(lz)*100/len(raw):4.1f}%)  sha={sha}")
-    print(f"  ASM BLOBS TOTAL: {tot_raw:,}B -> {tot_lz:,}B (saves {tot_raw - tot_lz:,}B)")
+    if tot_raw:
+        print(f"  ASM BLOBS TOTAL: {tot_raw:,}B -> {tot_lz:,}B (saves {tot_raw - tot_lz:,}B)")
 
     lm_blobs = [
         ("compiler_selfhost/src/backend/arm64/prod_ext_blob.lm", "emitProdExtA64"),

@@ -2101,7 +2101,7 @@ a64_try_time_mono_while:
     # Cold 1-time init
     mov edi, 0xA9BF0FE6; call a64_emit32              # stp x6, x3, [sp, #-16]!
     mov edi, 0xA9BF17E4; call a64_emit32              # stp x4, x5, [sp, #-16]!
-    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    xor edi, edi; mov esi, 8; call a64_stdlib_op
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     mov edi, 0xA8C117E4; call a64_emit32              # ldp x4, x5, [sp], #16
@@ -2161,7 +2161,7 @@ a64_try_time_mono_while:
     mov r14, qword ptr [rip + g_code_len]
     mov edi, 0xA9BF0FE6; call a64_emit32
     mov edi, 0xA9BF17E4; call a64_emit32
-    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    xor edi, edi; mov esi, 8; call a64_stdlib_op
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     mov edi, 0xA8C117E4; call a64_emit32
@@ -2288,7 +2288,7 @@ a64_try_rand_while:
     cmp dword ptr [rsp + 16], 0             # is_add? (rsp+8+8)
     je 5f
     mov esi, 23
-5:  xor edi, edi; call a64_mov_imm64        # x0 = 22 or 23
+5:  xor edi, edi; call a64_stdlib_op        # x0 = 22 or 23
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT; xor esi, esi; call a64_emit_bl_helper2
     mov edi, dword ptr [rsp + 12]; xor esi, esi; call a64_store_var # acc = x0

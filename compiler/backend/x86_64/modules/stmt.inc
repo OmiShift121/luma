@@ -803,16 +803,19 @@ cg_emit_stmt:
 .Lcs_tre_push:
     cmp r14, -1; je .Lcs_tre_pop
     mov rdi, r14; call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push rax
     inc ebx
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
+    cmp r14, -1; je 1f                      # the last value stays in rax
+    mov edi, 0x50; call emit_u8             # push rax
     jmp .Lcs_tre_push
 .Lcs_tre_pop:
     dec ebx
     js .Lcs_tre_jmp_top
     mov edi, 0x58; call emit_u8             # pop rax
-    mov edi, ebx;  call cg_store_var_rax
+    jmp 2f
+1:  dec ebx
+2:  mov edi, ebx;  call cg_store_var_rax
     mov edi, ebx;  call cg_fact_kill
     jmp .Lcs_tre_pop
 

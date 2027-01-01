@@ -7,6 +7,16 @@
     xor esi, esi
     jmp a64_emit_bl_helper2
 
+# edi = 0, esi = operation: emit `mov x0, #operation` and keep the operation
+a64_stdlib_op:
+    push rdi
+    push rsi
+    lea rdi, [rip + g_stdlib_ops]
+    call ext_use
+    pop rsi
+    pop rdi
+    jmp a64_mov_imm64
+
 # net.shutdown(fd: i64, how: i64): i64
 .Lac_net_shutdown:
     mov r13, qword ptr [r12 + NODE_OFF_A]
@@ -61,7 +71,7 @@
 
 # os.cpuCount(): i64 -> op 21
 .Lac_os_cpu_count:
-    xor edi, edi; mov esi, 21; call a64_mov_imm64
+    xor edi, edi; mov esi, 21; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -95,7 +105,7 @@
     mov qword ptr [rip + a64_time_cold_cnt], rcx
     jmp .Lae_ret
 .Lac_tnn_call:
-    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    xor edi, edi; mov esi, 8; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -113,7 +123,7 @@ a64_flush_time_cold:
     mov edi, dword ptr [r13 + rbx * 8 + 0]  # bne_off
     mov rsi, qword ptr [rip + g_code_len]
     call a64_patch_b19
-    xor edi, edi; mov esi, 8; call a64_mov_imm64
+    xor edi, edi; mov esi, 8; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     call a64_emit_b_ph
     mov edi, eax
@@ -135,7 +145,7 @@ a64_flush_time_cold:
     mov r14d, 10; cmp ebx, BUILTIN_TIME_UNIX_SEC; je 1f
     mov r14d, 15; cmp ebx, BUILTIN_RAND_F64;      je 1f
     mov r14d, 16
-1:  xor edi, edi; mov esi, r14d; call a64_mov_imm64
+1:  xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -160,7 +170,7 @@ a64_flush_time_cold:
     mov edi, 0x910400C6; call a64_emit32    # add x6, x6, #0x100
     mov edi, 0xF94000C8; call a64_emit32    # ldr x8, [x6] (state)
     mov edi, 0xB5000088; call a64_emit32    # cbnz x8, +16 (skip cold auto-seed)
-    mov edi, 0xD28001A0; call a64_emit32    # mov x0, #13
+    xor edi, edi; mov esi, 13; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     call a64_emit_b_ph; mov r13, rax        # b done
     mov edi, 0xD28C85E9; call a64_emit32    # movz x9, #0x642f
@@ -309,7 +319,7 @@ a64_hoist_rand_exit:
     jmp 3f
 2:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
-3:  xor edi, edi; mov esi, r14d; call a64_mov_imm64
+3:  xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -323,7 +333,7 @@ a64_hoist_rand_exit:
 1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 4; call a64_lea_var # x4 = &temp_opt
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -342,7 +352,7 @@ a64_hoist_rand_exit:
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a64_emit_expr
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
     mov edi, 1; call a64_pop                # x1 = arg0
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 .Lac_se_2arg_nospill:
@@ -366,7 +376,7 @@ a64_hoist_rand_exit:
     mov edi, 0xAA0003E2; call a64_emit32    # mov x2, x0
     mov rdi, r13; call a64_emit_expr
     mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -385,7 +395,7 @@ a64_hoist_rand_exit:
     mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
     mov edi, 0x9A823002; call a64_emit32    # csel x2, x0, x2, lo (clamped len)
     mov edi, 1; call a64_pop                # x1 = ptr
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    xor edi, edi; mov esi, r14d; call a64_stdlib_op
     call .Lac_bl_stdlib_ext
     jmp .Lae_ret
 
@@ -426,7 +436,9 @@ a64_hoist_rand_exit:
     mov edi, 0xF9000BE0; call a64_emit32     # str x0, [sp, #16]
 .Lcbi_a_call:
     mov edi, 0x910003E1; call a64_emit32     # mov x1, sp
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov esi, eax
+    xor edi, edi; call a64_mov_imm64
     bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     mov edi, HELPER_PROD_EXT; xor esi, esi; call a64_emit_bl_helper2
     mov edi, 0x9100C3FF; call a64_emit32     # add sp, sp, #48
@@ -480,7 +492,9 @@ a64_hoist_rand_exit:
     jmp .Lac_pe_loop
 .Lac_pe_call:
     mov edi, 0x910003E1; call a64_emit32    # mov x1, sp (&ProdArgs)
-    xor edi, edi; mov esi, r14d; call a64_mov_imm64 # x0 = op
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov esi, eax
+    xor edi, edi; call a64_mov_imm64
     or  qword ptr [rip + g_used_helpers], HBIT_STR_ALLOC
     bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     mov edi, HELPER_PROD_EXT; xor esi, esi; call a64_emit_bl_helper2

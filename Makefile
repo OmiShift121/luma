@@ -4,6 +4,16 @@ AS       := as
 LD       := ld
 ASFLAGS  := -64 -I .
 LDFLAGS  := -nostdlib -static -z noexecstack --gc-sections
+# The compiler is built without symbols. `make DEBUG=1` keeps them.
+ifndef DEBUG
+LDFLAGS  += -s
+STRIP    := strip
+# Nothing links against the compiler, so it exports no symbols.
+MACLINK  := -Wl,-dead_strip,-no_exported_symbols,-no_function_starts
+else
+STRIP    := true
+MACLINK  := -Wl,-dead_strip
+endif
 
 BUILD_DIR := build
 OBJ_DIR   := $(BUILD_DIR)/obj
@@ -12,6 +22,12 @@ TARGET    ?= $(BUILD_DIR)/luma
 
 HOST_OS      := $(shell uname -s)
 HOST_ARCH    := $(shell uname -m)
+
+# Use every core unless the command line already says -j. GNU Make 3.81 does not
+# show -j1 in MAKEFLAGS, so look at its command line as well.
+ifeq (,$(filter -j% --jobs%,$(MAKEFLAGS) $(shell ps -o args= -p $$PPID 2>/dev/null)))
+MAKEFLAGS += -j$(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+endif
 
 # VERSION is the single source of truth for the compiler version.
 LUMA_VERSION := $(strip $(shell cat VERSION))
@@ -40,6 +56,8 @@ ASM_COMMON_SRCS := \
 	compiler/sema/sema.s \
 	compiler/ir/opt.s \
 	compiler/backend/targets.s \
+	compiler/backend/ext_link.s \
+	compiler/backend/entry_guard.s \
 	compiler/backend/kernel/codegen.s \
 	compiler/backend/kernel/expr.s \
 	compiler/backend/x86_64/codegen.s \
@@ -133,8 +151,8 @@ all: $(TARGET)
 ifeq ($(NATIVE_ARM64),1)
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
-	clang -arch arm64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip $@ 2>/dev/null || true
+	clang -arch arm64 $(MACLINK) -o $@ $(OBJS)
+	@$(STRIP) $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, native macOS ARM64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(A64_OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
@@ -152,8 +170,8 @@ $(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/x6
 else
 $(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
-	clang -arch x86_64 -Wl,-dead_strip -o $@ $(OBJS)
-	@strip $@ 2>/dev/null || true
+	clang -arch x86_64 $(MACLINK) -o $@ $(OBJS)
+	@$(STRIP) $@ 2>/dev/null || true
 	@printf "Built %s (%s bytes, luma %s, macOS x86_64)\n" "$@" "$$(stat -f%z $@)" "$(LUMA_VERSION)"
 
 $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
