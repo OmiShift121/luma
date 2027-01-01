@@ -718,6 +718,8 @@ project_host_target_str:
     je 4f
     cmp eax, TARGET_FREEBSD_ARM64
     je 5f
+    cmp eax, TARGET_LINUX_ARM64
+    je 6f
     lea rax, [rip + .Ltn_x64]
     ret
 1:  lea rax, [rip + .Ltn_mac_arm]
@@ -729,6 +731,8 @@ project_host_target_str:
 4:  lea rax, [rip + .Ltn_fbsd_x64]
     ret
 5:  lea rax, [rip + .Ltn_fbsd_arm]
+    ret
+6:  lea rax, [rip + .Ltn_linux_arm]
     ret
 
 SEC_RODATA
@@ -746,6 +750,7 @@ SEC_RODATA
 .Ltn_mac_arm:   .asciz "macos-arm64"
 .Ltn_fbsd_x64:  .asciz "freebsd-x86_64"
 .Ltn_fbsd_arm:  .asciz "freebsd-arm64"
+.Ltn_linux_arm: .asciz "linux-arm64"
 .Ltn_mbr:       .asciz "mbr"
 .Ltn_uefi:      .asciz "uefi"
 .Ltn_kernel:    .asciz "linux-kernel"
