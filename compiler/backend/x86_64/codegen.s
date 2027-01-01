@@ -52,10 +52,6 @@ cg_cur_fn_has_drop:  .quad 0        # 1 if current function has owned local Vec<
 cg_dest_node:        .quad 0        # root expression constructing a fresh struct
 cg_dest_off:         .quad 0        # negative rbp offset, or 0 for hidden return pointer
 cg_str_cache_off:    .quad 0        # negative rbp offset of (pointer, byte length), or zero
-cg_read_buf:         .space CG_MAX_VARS * 4  # binding -> result ID + 1, then result ID -> negative Vec offset
-cg_wrap_buf:         .space CG_MAX_VARS * 4  # non-escaping read-wrapper binding -> 1, then negative (Vec+Result) offset
-cg_case_buf:         .space CG_MAX_VARS * 4  # non-escaping toLower/toUpper binding -> 1, then negative Vec<u8> offset
-cg_local_len:        .space CG_MAX_VARS * 4  # loop-invariant str binding -> private length cache offset
 cg_vcache_bss_off:   .quad 0        # BSS offset of Linux x86_64 recycled Vec mapping cache, or -1
 cg_avx2_bss_off:     .quad 0        # BSS offset of cached runtime CPUID AVX2 flag (0/1/2), or -1
 cg_se_bss_off:       .quad 0        # BSS offset of 256B stdlib_ext state + O(1) str-len/path cache, or -1
@@ -80,7 +76,6 @@ cg_lstr_evac_vars:   .space 4 * 4   # var_ids of outer plain TY_STR vars to evac
 cg_lstr_no_evac:     .quad 0        # 1 if loop cannot use evacuation (e.g. closure captures)
 cg_lstr_seen_n:      .quad 0
 cg_lstr_seen:        .space 64 * 4   # allocation-only call walk, one visit per function
-cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
 cg_frame_bytes:      .quad 0        # aligned spill bytes for current function
 cg_pad_rsp:          .quad 0        # 1 if extra `sub rsp, 8` needed for 16B align
 cg_spill_param_base: .quad 0        # positive rbp offset of stack-spilled param 0 ((pushes+1)*8)
@@ -141,22 +136,11 @@ cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax`, or -
 cg_rax_copy_hw:      .quad 0        # hw reg that already matches rax at cg_rax_copy_end
 cg_rel_le_a:         .quad 0        # var_id a where a <= b holds, or -1
 cg_rel_le_b:         .quad 0        # var_id b
+cg_bindings_used:    .quad 0        # scratch tables start zeroed in BSS
+cg_alloc_used:       .quad 0
 cg_tracked_vars:     .quad 0        # min(current function's variable count, CG_MAX_VARS)
-cg_var_call_live:    .space CG_MAX_VARS
-cg_var_read:         .space CG_MAX_VARS
-cg_var_addr:         .space CG_MAX_VARS
 cg_range_depth:      .quad 0
-cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
-cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
-cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
-cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s.len()/w bound
 cg_body_calls:       .quad 0                # possible clobbering calls in the variable walk
-cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
-cg_var_is_param:     .space CG_MAX_VARS
-cg_var_weight:       .space CG_MAX_VARS * 4
-cg_var_order:        .space CG_MAX_VARS * 2
-cg_bchk_base:        .space CG_MAX_VARS * 4
-cg_bchk_log:         .space 256 * 8
 cg_bchk_n:           .quad 0
 cg_tail_void_stmt:   .quad 0
 cg_cur_fn_node:      .quad 0
@@ -173,6 +157,26 @@ cg_void_sw_b:        .quad 0
 cg_sdc_stop_stmt:    .quad 0
 cg_list_stmt:        .quad 0        # current statement in a sequential block
 cg_list_after:       .quad 0        # immediate successor of an if arm, or -1
+
+# Keep the large per-variable arrays together after the counters.
+cg_read_buf:         .space CG_MAX_VARS * 4  # binding -> result ID + 1, then result ID -> negative Vec offset
+cg_wrap_buf:         .space CG_MAX_VARS * 4  # non-escaping read-wrapper binding -> 1, then negative (Vec+Result) offset
+cg_case_buf:         .space CG_MAX_VARS * 4  # non-escaping toLower/toUpper binding -> 1, then negative Vec<u8> offset
+cg_local_len:        .space CG_MAX_VARS * 4  # loop-invariant str binding -> private length cache offset
+cg_lstr_local:       .space CG_MAX_VARS # 1 if var_id declared strictly inside candidate loop body
+cg_var_call_live:    .space CG_MAX_VARS
+cg_var_read:         .space CG_MAX_VARS
+cg_var_addr:         .space CG_MAX_VARS
+cg_range_level:      .space CG_MAX_VARS     # lexical nesting of immutable range counters
+cg_range_reg:        .space CG_MAX_VARS     # register id + 1 per nesting level
+cg_str_range:        .space CG_MAX_VARS * 4 # counter id -> immutable string id + 1
+cg_str_stride:       .space CG_MAX_VARS * 4 # positive divisor in an exclusive s.len()/w bound
+cg_var_init:         .space CG_MAX_VARS * 8  # immutable initializer, or null
+cg_var_is_param:     .space CG_MAX_VARS
+cg_var_weight:       .space CG_MAX_VARS * 4
+cg_var_order:        .space CG_MAX_VARS * 2
+cg_bchk_base:        .space CG_MAX_VARS * 4
+cg_bchk_log:         .space 256 * 8
 
 SEC_TEXT
 

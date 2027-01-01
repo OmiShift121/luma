@@ -124,11 +124,46 @@ sys_mmap_anon:
     syscall
     ret
 
+# arena_init() -> rax (0 ok, -1 err)
+# Group the reservations on Linux x86-64. Add one buffer size at a
+# time so the total may exceed the signed 32-bit displacement limit.
+.global arena_init
+arena_init:
+    .equ ARENA_FRONT, SRC_BUF_CAP + TOK_BUF_CAP + NODE_BUF_CAP + FN_BUF_CAP + VAR_BUF_CAP
+    .equ ARENA_BACK, CODE_BUF_CAP + RODATA_BUF_CAP + OUT_BUF_CAP + STR_POOL_CAP + PATCH_BUF_CAP
+    mov rdi, ARENA_FRONT + ARENA_BACK + VMETA_CAP * 2
+    call sys_mmap_anon
+    test rax, rax; js arena_init_independent
+    mov qword ptr [rip + g_src_buf], rax
+    add rax, SRC_BUF_CAP
+    mov qword ptr [rip + g_toks], rax
+    add rax, TOK_BUF_CAP
+    mov qword ptr [rip + g_nodes], rax
+    add rax, NODE_BUF_CAP
+    mov qword ptr [rip + g_fns], rax
+    add rax, FN_BUF_CAP
+    mov qword ptr [rip + g_vars], rax
+    add rax, VAR_BUF_CAP
+    mov qword ptr [rip + g_code_buf], rax
+    add rax, CODE_BUF_CAP
+    mov qword ptr [rip + g_rodata_buf], rax
+    add rax, RODATA_BUF_CAP
+    mov qword ptr [rip + g_out_buf], rax
+    add rax, OUT_BUF_CAP
+    mov qword ptr [rip + g_str_pool], rax
+    add rax, STR_POOL_CAP
+    mov qword ptr [rip + g_patches], rax
+    add rax, PATCH_BUF_CAP
+    mov qword ptr [rip + g_var_meta], rax
+    xor eax, eax
+    ret
+
 # sys_release_mem(rdi=ptr, rsi=len) -> Linux madvise(MADV_DONTNEED=4)
 .global sys_release_mem
 sys_release_mem:
     test rdi, rdi; jz 1f
-    test rsi, rsi; jz 1f
+    # Leave a single page for process exit. The arena is no longer read.
+    cmp rsi, 4096; jbe 1f
     add rsi, 4095
     and rsi, -4096
     mov edx, 4

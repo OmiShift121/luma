@@ -163,11 +163,18 @@ cg_emit_fn:
     movzx r15d, byte ptr [r12 + FN_OFF_TRE_KIND]
 
     # Wrappers can emit local bindings before the ordinary allocation pass.
+    # BSS already holds zeroes on the first use of each group.
+    cmp qword ptr [rip + cg_bindings_used], 0
+    jne 1f
+    mov qword ptr [rip + cg_bindings_used], 1
+    jmp 2f
+1:
     CG_CLEAR_VARS cg_read_buf, 2
     CG_CLEAR_VARS cg_wrap_buf, 2
     CG_CLEAR_VARS cg_case_buf, 2
     CG_CLEAR_VARS cg_local_len, 2
     CG_CLEAR_VARS cg_var_init, 3
+2:
 
     # If pure binary recursive (tre_kind == 3), emit parallel fork-join wrapper + step_fn,
     # then emit fast sequential additive-TRE body (`tre_kind = 2`) at cg_cur_seq_off
@@ -353,12 +360,17 @@ cg_emit_fn:
     # Mark every referenced variable and accumulate loop-depth weights; dead 0-read vars get 0 regs/stack
     push rbx; push rcx; push rdx
     mov qword ptr [rip + cg_range_depth], 0
+    mov qword ptr [rip + cg_body_calls], 0
+    cmp qword ptr [rip + cg_alloc_used], 0
+    jne 1f
+    mov qword ptr [rip + cg_alloc_used], 1
+    jmp 2f
+1:
     CG_CLEAR_VARS cg_range_level, 0
     # cg_range_reg is indexed by a byte-sized depth, not a variable ID.
     lea rdi, [rip + cg_range_reg]
     mov esi, 256
     call mem_zero
-    mov qword ptr [rip + cg_body_calls], 0
     CG_CLEAR_VARS cg_str_range, 2
     CG_CLEAR_VARS cg_str_stride, 2
     CG_CLEAR_VARS cg_var_read, 0
@@ -368,6 +380,7 @@ cg_emit_fn:
     call mem_zero
     CG_CLEAR_VARS cg_var_is_param, 0
     CG_CLEAR_VARS cg_var_weight, 2
+2:
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rbx, qword ptr [rax + NODE_OFF_A]
     lea rcx, [rip + cg_var_read]
