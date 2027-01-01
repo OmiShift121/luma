@@ -1,17 +1,35 @@
 # compiler/backend/x86_64/modules/fn_epilogue.inc — Function prologue, regalloc & epilogue
 # Function Prologue / Register Allocation / Epilogue
 
-# IDs are dense within each function. Initialize just the active prefix
-# of each optimization table, even when compiling a much smaller function
-# after one that exceeded the register allocator's tracking capacity.
-.macro CG_CLEAR_VARS table, shift
-    lea rdi, [rip + \table]
-    mov esi, dword ptr [rip + cg_tracked_vars]
-    .if \shift
-        shl esi, \shift
-    .endif
-    call mem_zero
+# Round to eight entries to keep every column aligned. The range and
+# alias passes still use the actual count in cg_tracked_vars.
+.macro CG_COLUMN name, width
+    mov qword ptr [rip + \name], rdi
+    lea rdi, [rdi + rax * \width]
 .endm
+
+cg_prepare_vars:
+    add eax, 7
+    and eax, -8
+    lea rdi, [rip + cg_var_scratch]
+    CG_COLUMN cg_var_init, 8
+    CG_COLUMN cg_read_buf, 4
+    CG_COLUMN cg_wrap_buf, 4
+    CG_COLUMN cg_case_buf, 4
+    CG_COLUMN cg_local_len, 4
+    CG_COLUMN cg_str_range, 4
+    CG_COLUMN cg_str_stride, 4
+    CG_COLUMN cg_var_weight, 4
+    CG_COLUMN cg_var_order, 2
+    CG_COLUMN cg_var_is_param, 1
+    CG_COLUMN cg_var_call_live, 1
+    CG_COLUMN cg_var_read, 1
+    CG_COLUMN cg_var_addr, 1
+    CG_COLUMN cg_range_level, 1
+    mov rsi, rdi
+    lea rdi, [rip + cg_range_reg]
+    sub rsi, rdi
+    jmp mem_zero
 
 cg_emit_epilogue:
     push rbx
@@ -35,7 +53,7 @@ cg_emit_epilogue:
     jae 4f
     cmp r13d, CG_MAX_VARS
     jae .Lepi_check_owned
-    lea rcx, [rip + cg_wrap_buf]
+    mov rcx, qword ptr [rip + cg_wrap_buf]
     mov esi, dword ptr [rcx + r13 * 4]
     test esi, esi; jns 20f
     mov edi, 7
@@ -43,7 +61,7 @@ cg_emit_epilogue:
     mov edi, HELPER_VEC_FREE
     xor esi, esi
     call emit_call_helper
-20: lea rcx, [rip + cg_case_buf]
+20: mov rcx, qword ptr [rip + cg_case_buf]
     mov esi, dword ptr [rcx + r13 * 4]
     test esi, esi; jns 21f
     mov edi, 7
@@ -51,7 +69,7 @@ cg_emit_epilogue:
     mov edi, HELPER_VEC_FREE
     xor esi, esi
     call emit_call_helper
-21: lea rcx, [rip + cg_read_buf]
+21: mov rcx, qword ptr [rip + cg_read_buf]
     mov esi, dword ptr [rcx + r13 * 4]
     test esi, esi; js .Lepi_free_slot
 .Lepi_check_owned:
@@ -134,6 +152,7 @@ cg_emit_fn:
     jbe 1f
     mov eax, CG_MAX_VARS
 1:  mov qword ptr [rip + cg_tracked_vars], rax
+    call cg_prepare_vars
     call cg_facts_reset
     mov edi, dword ptr [r12 + FN_OFF_DEF_TOK]
     call cg_set_loc_tok
@@ -161,20 +180,6 @@ cg_emit_fn:
     movzx r13d, word ptr [r12 + FN_OFF_NVARS]
     movzx r14d, byte ptr [r12 + FN_OFF_IS_LEAF]
     movzx r15d, byte ptr [r12 + FN_OFF_TRE_KIND]
-
-    # Wrappers can emit local bindings before the ordinary allocation pass.
-    # BSS already holds zeroes on the first use of each group.
-    cmp qword ptr [rip + cg_bindings_used], 0
-    jne 1f
-    mov qword ptr [rip + cg_bindings_used], 1
-    jmp 2f
-1:
-    CG_CLEAR_VARS cg_read_buf, 2
-    CG_CLEAR_VARS cg_wrap_buf, 2
-    CG_CLEAR_VARS cg_case_buf, 2
-    CG_CLEAR_VARS cg_local_len, 2
-    CG_CLEAR_VARS cg_var_init, 3
-2:
 
     # If pure binary recursive (tre_kind == 3), emit parallel fork-join wrapper + step_fn,
     # then emit fast sequential additive-TRE body (`tre_kind = 2`) at cg_cur_seq_off
@@ -318,7 +323,6 @@ cg_emit_fn:
     # Analyze which variables in this non-leaf function are live across calls
     push rbx
     push rcx
-    CG_CLEAR_VARS cg_var_call_live, 0
     # Count incoming ABI param regs (slices take 2, sret takes 1) and mark all param slots call-live
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rax, qword ptr [rax + NODE_OFF_A]
@@ -361,30 +365,11 @@ cg_emit_fn:
     push rbx; push rcx; push rdx
     mov qword ptr [rip + cg_range_depth], 0
     mov qword ptr [rip + cg_body_calls], 0
-    cmp qword ptr [rip + cg_alloc_used], 0
-    jne 1f
-    mov qword ptr [rip + cg_alloc_used], 1
-    jmp 2f
-1:
-    CG_CLEAR_VARS cg_range_level, 0
-    # cg_range_reg is indexed by a byte-sized depth, not a variable ID.
-    lea rdi, [rip + cg_range_reg]
-    mov esi, 256
-    call mem_zero
-    CG_CLEAR_VARS cg_str_range, 2
-    CG_CLEAR_VARS cg_str_stride, 2
-    CG_CLEAR_VARS cg_var_read, 0
-    # Several alias checks scan this entire table.
-    lea rdi, [rip + cg_var_addr]
-    mov esi, CG_MAX_VARS
-    call mem_zero
-    CG_CLEAR_VARS cg_var_is_param, 0
-    CG_CLEAR_VARS cg_var_weight, 2
-2:
+    mov qword ptr [rip + cg_has_addr], 0
     mov rax, qword ptr [rip + cg_cur_fn_node]
     mov rbx, qword ptr [rax + NODE_OFF_A]
-    lea rcx, [rip + cg_var_read]
-    lea r8,  [rip + cg_var_is_param]
+    mov rcx, qword ptr [rip + cg_var_read]
+    mov r8, qword ptr [rip + cg_var_is_param]
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz 9f
     mov byte ptr [rcx], 1
@@ -432,7 +417,7 @@ cg_emit_fn:
     cmp r8d, CG_MAX_VARS; jae .Lcf_av_type
     # Give each proven local read its own Vec<u8> header. Its temporary
     # result ID is distinct from the binding, even inside nested loops.
-    lea rdi, [rip + cg_read_buf]
+    mov rdi, qword ptr [rip + cg_read_buf]
     mov eax, dword ptr [rdi + r8 * 4]
     test eax, eax; jle 11f
     mov dword ptr [rdi + r8 * 4], 0
@@ -441,18 +426,18 @@ cg_emit_fn:
     neg edx
     mov dword ptr [rdi + rax * 4 - 4], edx
     mov qword ptr [rip + cg_cur_fn_has_drop], 1
-11: lea rdi, [rip + cg_wrap_buf]
+11: mov rdi, qword ptr [rip + cg_wrap_buf]
     cmp dword ptr [rdi + r8 * 4], 0; jle 12f
     add r9d, 40                             # 24B Vec<u8> at off + 16B Result at off+24
     mov edx, r9d
     neg edx
     mov dword ptr [rdi + r8 * 4], edx
     mov qword ptr [rip + cg_cur_fn_has_drop], 1
-12: lea rdi, [rip + cg_case_buf]
+12: mov rdi, qword ptr [rip + cg_case_buf]
     cmp dword ptr [rdi + r8 * 4], 0; jle 1f
-    lea rax, [rip + cg_var_addr]
+    mov rax, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rax + r8], 0; jne 13f
-    lea rax, [rip + cg_var_read]
+    mov rax, qword ptr [rip + cg_var_read]
     cmp byte ptr [rax + r8], 0; je 13f
     add r9d, 24                             # 24B Vec<u8> scratch buffer (freed/recycled on epilogue)
     mov edx, r9d
@@ -461,9 +446,9 @@ cg_emit_fn:
     mov qword ptr [rip + cg_cur_fn_has_drop], 1
     jmp 1f
 13: mov dword ptr [rdi + r8 * 4], 0
-1:  lea rdi, [rip + cg_local_len]
+1:  mov rdi, qword ptr [rip + cg_local_len]
     cmp dword ptr [rdi + r8 * 4], 0; je 2f
-    lea rax, [rip + cg_var_addr]
+    mov rax, qword ptr [rip + cg_var_addr]
     mov dword ptr [rdi + r8 * 4], 0
     cmp byte ptr [rax + r8], 0; jne 2f
     add r9d, 16
@@ -506,7 +491,7 @@ cg_emit_fn:
     # Variables outside the optimizer's tables always get a stack slot.
     cmp r8d, CG_MAX_VARS
     jae .Lcf_av_stack
-    lea rdi, [rip + cg_var_addr]
+    mov rdi, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rdi + r8], 0
     je 3f
 .Lcf_av_stack:
@@ -515,12 +500,12 @@ cg_emit_fn:
     neg eax
     mov dword ptr [r10 + r8 * 4], eax
     jmp .Lcf_av_sc_next
-3:  lea rdi, [rip + cg_var_read]
+3:  mov rdi, qword ptr [rip + cg_var_read]
     cmp byte ptr [rdi + r8], 0
     jne 4f
     mov dword ptr [r10 + r8 * 4], -0x1000000
     jmp .Lcf_av_sc_next
-4:  lea rdi, [rip + cg_var_order]
+4:  mov rdi, qword ptr [rip + cg_var_order]
     mov word ptr [rdi + r11 * 2], r8w
     inc r11d
 .Lcf_av_sc_next:
@@ -532,8 +517,8 @@ cg_emit_fn:
     test r15d, r15d; jnz .Lcf_av_assign
     test dword ptr [r12 + FN_OFF_FLAGS], FLAG_FN_PAR_SLICE_DC; jnz .Lcf_av_assign
     cmp r11d, 2; jb .Lcf_av_assign
-    lea rdi, [rip + cg_var_order]
-    lea rsi, [rip + cg_var_weight]
+    mov rdi, qword ptr [rip + cg_var_order]
+    mov rsi, qword ptr [rip + cg_var_weight]
     mov r8d, 1                              # i = 1
 .Lcf_is_out:
     cmp r8d, r11d; jae .Lcf_av_assign
@@ -566,17 +551,17 @@ cg_emit_fn:
 .Lcf_av_loop:
     cmp rsi, qword ptr [rsp + 0]
     jae .Lcf_av_done2
-    lea rdi, [rip + cg_var_order]
+    mov rdi, qword ptr [rip + cg_var_order]
     movzx r8d, word ptr [rdi + rsi * 2]     # var_id
     # Sibling range counters have disjoint lexical lifetimes. In a leaf
     # function they also have identical register constraints. Never share
     # counters whose address escapes or counters at different depths.
     lea rdi, [rip + .Lpool_leaf9]
     cmp rbx, rdi; jne .Lcf_av_caller
-    lea rdi, [rip + cg_range_level]
+    mov rdi, qword ptr [rip + cg_range_level]
     movzx edx, byte ptr [rdi + r8]
     test edx, edx; jz .Lcf_av_caller
-    lea rdi, [rip + cg_var_addr]
+    mov rdi, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rdi + r8], 0; jne .Lcf_av_caller
     lea rdi, [rip + cg_range_reg]
     movzx eax, byte ptr [rdi + rdx]
@@ -594,7 +579,7 @@ cg_emit_fn:
     mov rax, qword ptr [rsp + 24]           # max_caller
     test eax, eax
     jz .Lcf_av_primary
-    lea rdi, [rip + cg_var_call_live]
+    mov rdi, qword ptr [rip + cg_var_call_live]
     cmp byte ptr [rdi + r8], 1
     je .Lcf_av_primary
     mov rdx, qword ptr [rsp + 16]           # caller_idx
@@ -608,7 +593,7 @@ cg_emit_fn:
 .Lcf_av_primary:
     lea rdi, [rip + .Lpool_leaf9_hi]
     cmp rbx, rdi; jne .Lcf_av_norm
-    lea rdi, [rip + cg_var_is_param]
+    mov rdi, qword ptr [rip + cg_var_is_param]
     cmp byte ptr [rdi + r8], 0; jne .Lcf_av_hi_param
     mov rax, qword ptr [rsp + 8]            # leaf_hi local-only count (0 -> r8(2), 1 -> r9(3))
     cmp eax, 2; jae .Lcf_av_hi_param
@@ -883,7 +868,7 @@ cg_emit_fn:
     jae .Lcf_zvec_done
     cmp ebx, CG_MAX_VARS
     jae .Lcf_check_owned
-    lea rcx, [rip + cg_wrap_buf]
+    mov rcx, qword ptr [rip + cg_wrap_buf]
     mov r15d, dword ptr [rcx + rbx * 4]
     test r15d, r15d; jns 20f
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
@@ -892,7 +877,7 @@ cg_emit_fn:
     lea edi, [r15d + 8]; call emit_u32
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
     lea edi, [r15d + 16]; call emit_u32
-20: lea rcx, [rip + cg_case_buf]
+20: mov rcx, qword ptr [rip + cg_case_buf]
     mov r15d, dword ptr [rcx + rbx * 4]
     test r15d, r15d; jns 21f
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
@@ -901,7 +886,7 @@ cg_emit_fn:
     lea edi, [r15d + 8]; call emit_u32
     mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0x85; call emit_u8
     lea edi, [r15d + 16]; call emit_u32
-21: lea rcx, [rip + cg_read_buf]
+21: mov rcx, qword ptr [rip + cg_read_buf]
     mov r15d, dword ptr [rcx + rbx * 4]
     test r15d, r15d; js .Lcf_zero_slot
 .Lcf_check_owned:
@@ -1186,7 +1171,7 @@ cg_try_counter_load:
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne 9f
     mov eax, dword ptr [rax + NODE_OFF_SYM]
     cmp eax, dword ptr [rcx + NODE_OFF_SYM]; jne 9f
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rax], 0; jne 9f
     mov rcx, qword ptr [rip + cg_cur_vmeta]
     cmp dword ptr [rcx + rax * 4], TY_I64; jne 9f
@@ -1244,7 +1229,7 @@ cg_try_recv_len:
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_IDENT; jne .Lrl_no
 1:  mov edx, dword ptr [r12 + NODE_OFF_SYM]
     cmp edx, dword ptr [rcx + NODE_OFF_SYM]; jne .Lrl_no
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + rdx], 0; jne .Lrl_no
     mov edi, dword ptr [r14 + NODE_OFF_SYM]
     mov rcx, qword ptr [rip + cg_cur_vmeta]
@@ -1399,7 +1384,7 @@ cg_try_divmod_pair:
     cmp eax, dword ptr [rdi + NODE_OFF_SYM]; jne .Ldmp_no
     cmp eax, CG_MAX_VARS; jae .Ldmp_no
     cmp dword ptr [rdx + rax * 4], r11d; jne .Ldmp_no
-    lea rdi, [rip + cg_var_addr]
+    mov rdi, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rdi + rax], 0; jne .Ldmp_no
     cmp ecx, NODE_OFF_B
     je .Ldmp_emit
@@ -1500,7 +1485,7 @@ cg_try_trial_div:
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_LET; jne .Ltd_no
     mov r13d, dword ptr [r12 + NODE_OFF_SYM] # d_var
     cmp r13d, CG_MAX_VARS; jae .Ltd_no
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + r13], 0; jne .Ltd_no
     mov edi, r13d; call cg_var_type
     cmp eax, TY_I64; jne .Ltd_no
@@ -1551,7 +1536,7 @@ cg_try_trial_div:
     mov r15d, dword ptr [rax + NODE_OFF_SYM] # x_var
     cmp r15d, r13d; je .Ltd_no
     cmp r15d, CG_MAX_VARS; jae .Ltd_no
-    lea rcx, [rip + cg_var_addr]
+    mov rcx, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rcx + r15], 0; jne .Ltd_no
     mov edi, r15d; call cg_var_type
     cmp eax, TY_I64; jne .Ltd_no
@@ -2071,7 +2056,7 @@ cg_local_cmp:
     cmp rsi, rdx; jne .Llcmp_no
     mov rsi, qword ptr [rip + cg_cur_vmeta]
     cmp dword ptr [rsi + rcx * 4], TY_I64; jne .Llcmp_no
-    lea rsi, [rip + cg_var_addr]
+    mov rsi, qword ptr [rip + cg_var_addr]
     cmp byte ptr [rsi + rcx], 0; jne .Llcmp_no
     ret
 .Llcmp_no:

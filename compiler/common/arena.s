@@ -216,6 +216,7 @@ arena_reset:
     mov qword ptr [rip + g_root_node], rax
     mov qword ptr [rip + g_fn_count], rax
     mov qword ptr [rip + g_var_count], rax
+    mov qword ptr [rip + g_vmeta_count], rax
     mov qword ptr [rip + g_scope_depth], rax
     mov qword ptr [rip + g_code_len], rax
     mov qword ptr [rip + g_rodata_len], rax

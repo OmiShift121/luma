@@ -603,16 +603,15 @@ SEC_RELRO
 
 SEC_RODATA
 
-.Lops_or:     .byte TOK_OR, 0
-.Lops_and:    .byte TOK_AND, 0
-.Lops_eq:     .byte TOK_EQ, TOK_NEQ, 0
-.Lops_cmp:    .byte TOK_LT, TOK_LE, TOK_GT, TOK_GE, 0
-.Lops_bitor:  .byte TOK_PIPE, 0
-.Lops_bitxor: .byte TOK_CARET, 0
-.Lops_bitand: .byte TOK_AMP, 0
-.Lops_shift:  .byte TOK_SHL, TOK_SHR, 0
-.Lops_term:   .byte TOK_PLUS, TOK_MINUS, TOK_PLUS_WRAP, TOK_MINUS_WRAP, TOK_PLUS_SAT, TOK_MINUS_SAT, 0
-.Lops_factor: .byte TOK_STAR, TOK_SLASH, TOK_PERCENT, TOK_STAR_WRAP, TOK_STAR_SAT, 0
+# Indexed by token kind minus TOK_PLUS. Zero stops binary parsing.
+.Lbinary_precedence:
+    .byte 9, 9, 10, 10, 10      # + - * / %
+    .byte 3, 3, 4, 4, 4, 4      # == != < <= > >=
+    .byte 2, 1                  # && ||
+    .space TOK_AMP - TOK_BANG
+    .byte 7, 5, 6, 0, 8, 8      # & | ^ ~ << >>
+    .space TOK_PLUS_WRAP - TOK_PERCENTEQ
+    .byte 9, 9, 10, 9, 9, 10    # +% -% *% +| -| *|
 
 .Lcompound_tab:
     .byte TOK_PLUSEQ, TOK_PLUS, TOK_MINUSEQ, TOK_MINUS, TOK_STAREQ, TOK_STAR, TOK_SLASHEQ, TOK_SLASH

@@ -75,7 +75,7 @@ luma_entry:
     # Initialize single contiguous arena, default host target, and CPU count
     call arena_init
     test rax, rax
-    js .Lfatal_oom
+    js fatal_arena_oom
     call sys_default_target
     mov qword ptr [rip + g_target], rax
     call multicore_detect
@@ -1002,7 +1002,8 @@ luma_entry:
     mov edi, 1
     call sys_exit
 
-.Lfatal_oom:
+.global fatal_arena_oom
+fatal_arena_oom:
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_oom]
     call write_cstr

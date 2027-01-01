@@ -53,13 +53,22 @@ function fill(seed: i64) {
     values.push(55);
     assert(values[65536] == 55);
 }
-function checkZeros() {
-    let bytes = Vec<u8>.zeroed(524288);
-    for (const i of 0..524288) { assert(bytes[i] == 0); }
+function checkZeros(n: i64) {
+    let bytes = Vec<u8>.zeroed(n);
+    for (const i of 0..n) { assert(bytes[i] == 0); }
     bytes[0] = 91;
+    bytes[n - 1] = 91;
+    bytes.push(73);
+    assert(bytes[n] == 73 && bytes[n - 1] == 91);
 }
 function main() {
-    for (const j of 0..5) { fill(j); checkZeros(); }
+    for (const j of 0..5) {
+        fill(j);
+        checkZeros(524288);
+        checkZeros(262157);
+        checkZeros(262157);
+        checkZeros(524288);
+    }
     let small = Vec<i16>.new();
     small.push(42);
     for (const i of 3..8200) { small.push(i as i16); }

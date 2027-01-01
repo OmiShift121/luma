@@ -101,95 +101,49 @@ parse_coalesce:
     leave
     ret
 
+# Only recurse when the next operator binds more tightly. Equal precedence
+# returns to the caller's loop, preserving left associativity.
 parse_or:
-    lea rdi, [rip + parse_and]
-    lea rsi, [rip + .Lops_or]
-    jmp parse_level
-parse_and:
-    lea rdi, [rip + parse_equality]
-    lea rsi, [rip + .Lops_and]
-    jmp parse_level
-parse_equality:
-    lea rdi, [rip + parse_comparison]
-    lea rsi, [rip + .Lops_eq]
-    jmp parse_level
-parse_comparison:
-    lea rdi, [rip + parse_bitor]
-    lea rsi, [rip + .Lops_cmp]
-    jmp parse_level
-parse_bitor:
-    lea rdi, [rip + parse_bitxor]
-    lea rsi, [rip + .Lops_bitor]
-    jmp parse_level
-parse_bitxor:
-    lea rdi, [rip + parse_bitand]
-    lea rsi, [rip + .Lops_bitxor]
-    jmp parse_level
-parse_bitand:
-    lea rdi, [rip + parse_shift]
-    lea rsi, [rip + .Lops_bitand]
-    jmp parse_level
-parse_shift:
-    lea rdi, [rip + parse_term]
-    lea rsi, [rip + .Lops_shift]
-    jmp parse_level
-parse_term:
-    lea rdi, [rip + parse_factor]
-    lea rsi, [rip + .Lops_term]
-    jmp parse_level
-parse_factor:
-    lea rdi, [rip + parse_cast]
-    lea rsi, [rip + .Lops_factor]
-    jmp parse_level
-
-# parse_level(rdi=operand_parser, rsi=zero-terminated byte list of operator tokens)
-# Left-associative binary level.
-parse_level:
-    push rbp
-    mov rbp, rsp
+    xor edi, edi
+parse_binary:                   # edi = precedence of the enclosing operator
     push rbx
     push r12
     push r13
     push r14
     push r15
-    mov r14, rdi
-    mov r15, rsi
-    call r14
+    mov r14d, edi
+    call parse_cast
     mov r12, rax
-.Lpl_loop:
+.Lbinary_loop:
     call peek_kind
-    mov rcx, r15
-.Lpl_scan:
-    movzx edx, byte ptr [rcx]
-    test edx, edx
-    jz .Lpl_done
-    cmp eax, edx
-    je .Lpl_match
-    inc rcx
-    jmp .Lpl_scan
-.Lpl_match:
     mov r13d, eax
+    sub eax, TOK_PLUS
+    cmp eax, TOK_STAR_SAT - TOK_PLUS
+    ja .Lbinary_done
+    lea rcx, [rip + .Lbinary_precedence]
+    movzx r15d, byte ptr [rcx + rax]
+    cmp r15d, r14d
+    jbe .Lbinary_done
     call advance
-    mov rbx, rax                # operator token
-    call r14
-    push rax
+    mov rbx, rax
+    mov edi, r15d
+    call parse_binary
+    mov r15, rax
     mov edi, NODE_BINARY
     mov esi, ebx
     call node_alloc
-    pop rcx
     mov dword ptr [rdx + NODE_OFF_EXTRA], r13d
     mov qword ptr [rdx + NODE_OFF_A], r12
-    mov qword ptr [rdx + NODE_OFF_B], rcx
+    mov qword ptr [rdx + NODE_OFF_B], r15
     mov r12, rax
-    jmp .Lpl_loop
-.Lpl_done:
+    jmp .Lbinary_loop
+.Lbinary_done:
     mov rax, r12
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
-    leave
     ret
 
 # parse_cast: unary { `as` type }
@@ -240,6 +194,8 @@ parse_unary:
     add rax, qword ptr [rip + g_toks]
     mov rdi, qword ptr [rax + TOK_OFF_PTR]
     mov esi, dword ptr [rax + TOK_OFF_LEN]
+    cmp esi, 5
+    jne 2f
     lea rdx, [rip + .Lstr_await]
     call slice_eq_cstr
     test eax, eax
@@ -333,6 +289,8 @@ parse_primary:
     xor r15d, r15d          # namespace tok + 1 for qualified calls (0 = bare call)
 
     call peek_kind
+    cmp eax, TOK_IDENT
+    je .Lpp_ident
     cmp eax, TOK_INT
     je .Lpp_int
     cmp eax, TOK_FLOAT
@@ -349,8 +307,6 @@ parse_primary:
     je .Lpp_false
     cmp eax, TOK_NULL
     je .Lpp_null
-    cmp eax, TOK_IDENT
-    je .Lpp_ident
     cmp eax, TOK_LPAREN
     je .Lpp_paren
     cmp eax, TOK_LBRACKET
