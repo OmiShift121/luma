@@ -79,6 +79,9 @@ export function ST_H_ARG_STR(): i64  { return 38; }
 export function ST_RO_TRAP(): i64    { return 39; }
 export function ST_RO_EMPTY(): i64   { return 40; }
 export function ST_NEED_EXTRA(): i64 { return 25; }
+// Flags in ST_NEED_EXTRA shared by escape analysis and the Linux allocator.
+export function LINK_TEXT_SLABS(): i64 { return 262144; }
+export function TEXT_MAY_ESCAPE(): i64 { return 524288; }
 export function ST_USED_HELPERS(): i64 { return 41; } // bit per HLP_* referenced by a call or branch
 export function ST_H_FS_RLINE(): i64 { return 42; }
 export function ST_H_NET_LSTN(): i64 { return 43; }

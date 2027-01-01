@@ -6,7 +6,7 @@ import {
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
     ST_H_FS_RLINE, ST_H_OS_EXEC, ST_H_VEC_Z, ST_H_VEC_FREE,
-    ST_H_PROD_EXT, ST_H_ALLOC, ST_NEED_EXTRA, ST_USE_REG,
+    ST_H_PROD_EXT, ST_H_ALLOC, ST_NEED_EXTRA, LINK_TEXT_SLABS, TEXT_MAY_ESCAPE, ST_USE_REG,
     ST_RO_TRAP, ST_RO_EMPTY,
     usesHelper, isFibonacciRecurrence,
     FN_BASE, PAT_BASE, LBL_BASE, IR_BASE,
@@ -51,11 +51,25 @@ function x64LoadInt(ir: i64[], mem: u8[], value: i64, dst: i64) {
     }
 }
 
-// Replace multiplication by 2^k or 2^k ± 1 with a shift and at most
-// one add/sub. These produce the same low word as IMUL. Keep the
-// original operand in RCX only when a correction is necessary.
-function x64MulImmediate(ir: i64[], mem: u8[], factor: i64) {
-    if (factor > 1 && factor < 2147483647) {
+// IMUL r64,rax,imm8/32. Both forms set OF for signed overflow.
+function emitMulConstant(ir: i64[], mem: u8[], factor: i64, dst: i64) {
+    emit8(ir, mem, 0x48);
+    if (factor >= -128 && factor <= 127) {
+        emit8(ir, mem, 0x6B); emit8(ir, mem, 0xC0 | (dst << 3)); emit8(ir, mem, factor);
+    } else {
+        emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0 | (dst << 3)); emit32(ir, mem, factor);
+    }
+}
+
+// For 2^k and 2^k ± 1, a shift and correction produce the low word.
+// With a signed register operand, compute that word independently of
+// the IMUL in RDX. The overflow branch still tests the full multiply
+// before any following operation can change the flags.
+function x64MulImmediate(ir: i64[], mem: u8[], p: i64) {
+    const factor = ir[p + 1];
+    const bits = ir[p + 5];
+    const local = bits == 64 && ir[p - 3] == OP_LOAD() && ir[p - 2] < ir[ST_USE_REG()];
+    if ((!checked(bits) || local) && factor > 1 && factor < 2147483647) {
         let power = factor;
         if ((factor & 3) == 1) { power -= 1; }
         if ((factor & 3) == 3) { power += 1; }
@@ -63,16 +77,24 @@ function x64MulImmediate(ir: i64[], mem: u8[], factor: i64) {
             let shift = 0;
             let n = power;
             while (n > 1) { n = n >> 1; shift += 1; }
-            if (factor != power) {
+            let rex = 0x48;
+            let correction = 0xC8; // RCX
+            if (local) {
+                emitMulConstant(ir, mem, factor, 2);
+                checkResult(ir, mem, bits);
+                rex = 0x4C;
+                correction = 0xC0 | (ir[p - 2] << 3);
+            } else if (factor != power) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xC1);
             }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xC1); emit8(ir, mem, 0xE0); emit8(ir, mem, shift);
-            if (factor > power) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x01); emit8(ir, mem, 0xC8); }
-            if (factor < power) { emit8(ir, mem, 0x48); emit8(ir, mem, 0x29); emit8(ir, mem, 0xC8); }
+            if (factor > power) { emit8(ir, mem, rex); emit8(ir, mem, 0x01); emit8(ir, mem, correction); }
+            if (factor < power) { emit8(ir, mem, rex); emit8(ir, mem, 0x29); emit8(ir, mem, correction); }
             return;
         }
     }
-    emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0); emit32(ir, mem, factor);
+    emitMulConstant(ir, mem, factor, 0);
+    checkResult(ir, mem, bits);
 }
 
 // Saturate a word result using OF (signed) or CF (unsigned). The sign
@@ -659,7 +681,10 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 0xBE); emit32(ir, mem, 16384);                                                // mov esi, 16384 (16 KiB min chunk)
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x39); emit8(ir, mem, 0xF7);                            // cmp rdi, rsi
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x0F); emit8(ir, mem, 0x47); emit8(ir, mem, 0xF7);      // cmova rsi, rdi
-            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC6); emit32(ir, mem, 4095);     // add rsi, 4095
+            emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xC6);
+            const linked = (ir[ST_NEED_EXTRA()] & LINK_TEXT_SLABS()) != 0;
+            if (linked) { emit32(ir, mem, 4111); } // round up size plus 16-byte header
+            else { emit32(ir, mem, 4095); }
             emit8(ir, mem, 0x48); emit8(ir, mem, 0x81); emit8(ir, mem, 0xE6); emit32(ir, mem, -4096);    // and rsi, -4096
             emit8(ir, mem, 0x49); emit8(ir, mem, 0x89); emit8(ir, mem, 0xF5);                            // mov r13, rsi (chunk)
             emit8(ir, mem, 0x31); emit8(ir, mem, 0xFF);                                                  // xor edi, edi
@@ -679,6 +704,13 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
             emit8(ir, mem, 5);
             x64JmpHelper(ir, mem, HLP_TRAP());
             if (tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0) {
+                if (linked) {
+                    // Link the previous slab's end and base before the aligned data.
+                    emit32(ir, mem, 0x6F0F41F3); emit16(ir, mem, 0x2444); emit8(ir, mem, 8);
+                    emit32(ir, mem, 0x007F0FF3); // movdqu [rax],xmm0
+                    emit32(ir, mem, 0x10C08348); // add rax,16
+                    emit32(ir, mem, 0x10ED8349); // sub r13,16
+                }
                 // A text loop may mark a newly mapped slab at its start.
                 emit32(ir, mem, 0x24448949); emit8(ir, mem, 16); // mov [r12+16],rax
             }
@@ -829,6 +861,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     const end = start + n * 3;
     let fnStart = start;
     let textBody = -1;
+    let textMark = 0;
     let tailEntry = 0;
     let recursive = -1;
     let acc = false;
@@ -884,6 +917,26 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                 i += 2;
                 p += 6;
             }
+        }
+        // Evaluate a two-local bitwise expression in RCX without spilling
+        // the pending left operand in RAX. The outer operation uses the
+        // normal checked arithmetic or comparison path below.
+        if (acc && op == OP_LOAD() && p + 11 < end && ir[p + 3] == OP_LOAD() &&
+            ir[p + 4] < ir[ST_USE_REG()] && ir[p + 6] >= OP_AND() && ir[p + 6] <= OP_XOR() &&
+            ((ir[p + 9] >= OP_ADD() && ir[p + 9] <= OP_SHR()) ||
+             (ir[p + 9] >= OP_EQ() && ir[p + 9] <= OP_GE()))) {
+            loadLocal(ir, mem, a, 1);
+            let opcode = 0x21;
+            if (ir[p + 6] == OP_OR()) { opcode = 0x09; }
+            if (ir[p + 6] == OP_XOR()) { opcode = 0x31; }
+            emit8(ir, mem, 0x4C); emit8(ir, mem, opcode); emit8(ir, mem, 0xC1 | (ir[p + 4] << 3));
+            pair = true;
+            acc = false;
+            i += 3;
+            p += 9;
+            op = ir[p];
+            a = ir[p + 1];
+            b = ir[p + 2];
         }
         if (release && (op == OP_LOAD() || op == OP_PUSH_INT()) && p + 3 < end) {
             const next = ir[p + 3];
@@ -966,16 +1019,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
                         continue;
                     }
                     if (next == OP_MUL() && ir[p + 5] != -64) {
-                        if (checked(ir[p + 5])) {
-                            // IMUL sets OF, unlike an LEA or a sequence of shifts.
-                            emit8(ir, mem, 0x48);
-                            if (a >= -128 && a <= 127) {
-                                emit8(ir, mem, 0x6B); emit8(ir, mem, 0xC0); emit8(ir, mem, a);
-                            } else {
-                                emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0); emit32(ir, mem, a);
-                            }
-                            checkResult(ir, mem, ir[p + 5]);
-                        } else { x64MulImmediate(ir, mem, a); }
+                        x64MulImmediate(ir, mem, p);
                         acc = true;
                         i += 1;
                         continue;
@@ -1617,7 +1661,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
         } else if (op == OP_LABEL()) {
             ir[LBL_BASE(ir) + a] = ir[ST_CODE_LEN()];
             if (p == textBody) {
-                textCursor(ir, mem, ir[fnStart + 2] & 0xFFFFFF, true);
+                textCursor(ir, mem, textMark, true);
                 textBody = -1;
             }
         } else if (op == OP_JMP()) {
@@ -1626,8 +1670,15 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             if (release && countedHalves(ir, mem, p, end)) { i += 30; continue; }
             if (release && remainderLoop(ir, mem, p, end)) { i += 15; continue; }
             if (release && tgt == TGT_LINUX_X64() && (ir[ST_NEED_EXTRA()] & 256) != 0 &&
-                ir[ST_USE_REG()] == 0 && reusableText(ir, p, end)) {
-                textCursor(ir, mem, ir[fnStart + 2] & 0xFFFFFF, false);
+                ir[ST_USE_REG()] == 0 &&
+                // Check whole-program flags again after parsing all callees.
+                ((b > 0 && (ir[ST_NEED_EXTRA()] & (TEXT_MAY_ESCAPE() | 8)) == 0) || reusableText(ir, p, end))) {
+                textMark = ir[fnStart + 2] & 0xFFFFFF;
+                if (b > 0) {
+                    textMark = b - 1;
+                    ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | LINK_TEXT_SLABS();
+                }
+                textCursor(ir, mem, textMark, false);
                 textBody = p + 3;
             }
             emit8(ir, mem, 0xE9);

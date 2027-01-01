@@ -6,7 +6,7 @@ import {
     MEM_SRC, MEM_RO, RO_MAX, SRC_MAX, ST_LARGE,
     ST_SRC_LEN, ST_TOK_CNT, ST_TOK_POS, ST_TOK_KIND, ST_FN_CNT, ST_SYM_CNT, ST_ERR_CNT,
     ST_RO_LEN, ST_TARGET, ST_IR_CNT, ST_LBL_CNT, ST_IN_UNSAFE, ST_CUR_FN, ST_LOOP_DEP,
-    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_NEED_EXTRA, ST_DECL_ARR_LEN,
+    ST_MAIN_FN, ST_BRK_LBL, ST_CNT_LBL, ST_STRUCT_CNT, ST_FIELD_CNT, ST_SLOT_NEXT, ST_NEED_EXTRA, TEXT_MAY_ESCAPE, ST_DECL_ARR_LEN,
     ST_CATCH_LBL, ST_VEC_CNT, ST_VEC_SLOT0,
     TOK_BASE, FN_BASE, SYM_BASE, STRUCT_BASE, FIELD_BASE, IR_BASE, PAT_BASE, LBL_BASE,
     TOK_MAX, FN_MAX, SYM_MAX, STRUCT_MAX, FIELD_MAX, IR_MAX,
@@ -328,7 +328,11 @@ export function lexSource(ir: i64[], mem: u8[]) {
             }
             else if (l == 6) {
                 if (c == 114 && srcEqStr(mem, start, l, "return")) { k = TK_RETURN(); }
-                else if (c == 117 && srcEqStr(mem, start, l, "unsafe")) { k = TK_UNSAFE(); }
+                else if (c == 117 && srcEqStr(mem, start, l, "unsafe")) {
+                    k = TK_UNSAFE();
+                    // Raw memory and synchronization can retain arbitrary heap pointers.
+                    ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | TEXT_MAY_ESCAPE();
+                }
                 else if (c == 101 && srcEqStr(mem, start, l, "export")) { k = TK_EXPORT(); }
                 else if (c == 105 && srcEqStr(mem, start, l, "import")) { k = TK_IMPORT(); }
                 else if (c == 115 && srcEqStr(mem, start, l, "struct")) { k = TK_STRUCT(); }
@@ -3016,6 +3020,7 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
                 }
             }
             if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | TEXT_MAY_ESCAPE();
             if (sub >= 0) { emitIR(ir, OP_SYNC_OP(), sub, na); }
             return rty;
         }
@@ -4779,6 +4784,9 @@ function castSuffix(ir: i64[], mem: u8[], initial: i64): i64 {
         adv(ir);
         const prevTy = t;
         t = parseBaseType(ir, mem);
+        if (prevTy == TY_STR() || t == TY_STR() || prevTy > TY_F64() || t > TY_F64()) {
+            ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | TEXT_MAY_ESCAPE();
+        }
         if (prevTy == TY_F64() && isIntTy(t)) {
             if (t == TY_U64()) { emitIR(ir, OP_F64_TO_I64(), 1, 0); }
             else { emitIR(ir, OP_F64_TO_I64(), 0, 0); }
@@ -5798,6 +5806,42 @@ function parseUpdate(ir: i64[], mem: u8[], elem: i64, op: i64) {
     else { emitIR(ir, OP_SUB(), 0, bits); }
 }
 
+// A while body may discard all its temporary allocations on re-entry
+// when no pointer can escape to an earlier slot or through an argument.
+// Check the condition as well. Only direct calls taking scalars or readonly
+// slices of scalars qualify. Hidden aggregate results use fresh local slots.
+function localTextLoop(ir: i64[], start: i64, first: i64): bool {
+    let called = false;
+    const end = IR_BASE(ir) + ir[ST_IR_CNT()] * 3;
+    for (let p = start; p < end; p += 3) {
+        const op = ir[p];
+        const a = ir[p + 1];
+        if (op == OP_STORE() && a < first && ir[p - 3] != OP_PUSH_INT()) { return false; }
+        if (op == OP_CALL()) {
+            if (a < 0 || a >= ir[ST_FN_CNT()]) { return false; }
+            const meta = FN_BASE(ir) + a * 6;
+            const sig = ir[meta + 4];
+            if (sig <= 0) { return false; }
+            for (let j = 0; j < ir[meta + 3]; j += 1) {
+                const spec = ir[sig + j];
+                const t = spec & 255;
+                if (t < TY_INT() || t > TY_F64() || (spec != t && spec != (t | 768))) { return false; }
+            }
+            called = true;
+            continue;
+        }
+        if (op == OP_LIBRARY() && a >= 75 && a <= 78) { continue; } // pid, sleep, cwd, clock
+        if (op >= OP_PUSH_INT() && op <= OP_IDX_LOAD()) { continue; }
+        if (op >= OP_STR_LEN() && op <= OP_OS_ARG_STR()) { continue; }
+        if (op == OP_MEM_READ() || op == OP_VEC_FREE()) { continue; }
+        if (op == OP_TEXT() && a >= 0 && a <= 3) { continue; }
+        // A builder owns an independent mapping and appends only bytes.
+        if (op == OP_SB_TO_STR() || op == OP_SB_APP_BYTE()) { continue; }
+        return false;
+    }
+    return called;
+}
+
 function parseStmt(ir: i64[], mem: u8[]) {
     const k = peekK(ir);
     const ln = peekLine(ir);
@@ -5950,6 +5994,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
             ir[ST_IR_CNT()] = lblPos;
             emitIR(ir, OP_JMP(), lCond, 0);
             emitIR(ir, OP_LABEL(), lBody, 0);
+            const first = ir[ST_SLOT_NEXT()];
             parseBlock(ir, mem);
             emitIR(ir, OP_LABEL(), lCond, 0);
             for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
@@ -5958,6 +6003,13 @@ function parseStmt(ir: i64[], mem: u8[]) {
             emitIR(ir, OP_NOT(), 0, 0);
             emitIR(ir, OP_JZ(), lBody, 0);
             emitIR(ir, OP_LABEL(), lEnd, 0);
+            const jump = IR_BASE(ir) + lblPos * 3;
+            if (ir[ST_TARGET()] == TGT_LINUX_X64() && ir[ST_LOOP_DEP()] == 1 &&
+                ir[ST_SLOT_NEXT()] <= 786430 && (ir[ST_NEED_EXTRA()] & TEXT_MAY_ESCAPE()) == 0 &&
+                localTextLoop(ir, jump, first)) {
+                // A separate cursor allows a nested straight-line text loop.
+                ir[jump + 2] = allocSlots(ir, 2) + 1;
+            }
         } else {
             // Fallback for huge condition (>32 IR ops): lCond is already emitted before cond
             emitIR(ir, OP_JZ(), lEnd, 0);

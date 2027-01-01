@@ -48,6 +48,53 @@ def check_immediates(compiler, work):
         assert status == 0 and list(map(int, output.splitlines())) == expected, release
 
 
+def check_register_expressions(compiler, work):
+    src = work / "registers.lm"
+    # A leaf keeps the multiplicand in a register. Pass both endpoints of
+    # the safe input interval so a constant argument cannot replace it.
+    functions = []
+    calls = []
+    expected = []
+    for m in (2, 3, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 34, 127, 128,
+              129, 65535, 65536, 65537, (1 << 30) + 1, 2147483647):
+        functions.append(f"function mul{m}(x: i64): i64 {{ return x * {m}; }}")
+        for x in (-((1 << 63) // m), ((1 << 63) - 1) // m):
+            calls.append(f"println(mul{m}({x}));")
+            expected.append(x * m)
+    # Exercise the pending left operand with each bitwise operation. The
+    # outer operation must still observe the correct width and signedness.
+    functions.append("""
+function mix(x: i64, a: i64, b: i64): i64 {
+    let y = x * 17 + (a ^ b);
+    let z = y - (a & b);
+    if (z > (a | b)) { return z / (a ^ b); }
+    return z << (a & b);
+}
+""")
+    for x, a, b in ((6, 3, 4), (-4, 6, 3), (1, 5, 7)):
+        calls.append(f"println(mix({x}, {a}, {b}));")
+        z = x * 17 + (a ^ b) - (a & b)
+        expected.append(z // (a ^ b) if z > (a | b) else z << (a & b))
+    src.write_text("\n".join(functions) + "\nfunction main() {\n" + "\n".join(calls) + "\n}")
+    for release in (False, True):
+        status, output, _ = run(compiler, work, src, release)
+        assert status == 0 and list(map(int, output.splitlines())) == expected, release
+
+    # A masked or cancelled product must still trap at the multiply.
+    for expression, args in (
+        ("(x * 33) & 7", "i64.MAX, 0, 0"),
+        ("x * 31 - (a | b)", f"{((1 << 63) // 31) + 1}, 31, 0"),
+        ("x * 65537 + (a ^ b)", f"{-((1 << 63) // 65537) - 1}, 65537, 0"),
+        ("x + (a & b)", "i64.MAX, 1, 1"),
+        ("x / (a ^ b)", "13, 7, 7"),
+        ("x << (a | b)", "1, 64, 0"),
+    ):
+        src.write_text(f"function f(x: i64, a: i64, b: i64): i64 {{ return {expression}; }}"
+                       f"function main() {{ println(f(7, 2, 3)); println(f({args})); }}")
+        for release in (False, True):
+            assert run(compiler, work, src, release)[0] == 101, (release, expression)
+
+
 def check_fill(compiler, work):
     src = work / "fill.lm"
     src.write_text("""
@@ -544,6 +591,7 @@ def test(compiler, work, fixtures):
         raise SystemExit("Failed fixtures " + ", ".join(failed))
 
     check_immediates(compiler, work)
+    check_register_expressions(compiler, work)
     check_fill(compiler, work)
     check_fixed_arrays(compiler, work)
     check_optimizations(compiler, work)

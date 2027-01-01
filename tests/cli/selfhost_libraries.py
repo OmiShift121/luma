@@ -110,6 +110,58 @@ function main() {
         (entries / str(i)).touch()
     assert run(source) == ["0", "57", "2", "210"]
 
+    # A loop may rewind local strings across continue. Keep borrowed
+    # inputs, values escaping via mutable arguments and callbacks, and
+    # bytes copied to an independent builder alive.
+    source.write_text('''function owned(prefix: str): str { return prefix + "-retained"; }
+function update(data: str[], prefix: str) { data[0] = owned(prefix); }
+function read(data: readonly str[]): str { return data[0]; }
+function through(callback: (str) => str, prefix: str): str { return callback(prefix); }
+function main() {
+    const prefix = "before" + "-loop";
+    let data = ["empty", prefix];
+    let repeat = true;
+    while (true) {
+        if (repeat) {
+            update(data, prefix);
+            repeat = false;
+            continue;
+        }
+        println(owned("changed"));
+        break;
+    }
+    println(read(data));
+    let saved = "";
+    repeat = true;
+    while (true) {
+        if (repeat) {
+            saved = through(owned, prefix);
+            repeat = false;
+            continue;
+        }
+        println(owned("changed"));
+        break;
+    }
+    println(saved);
+    let builder = StringBuilder.new();
+    repeat = true;
+    while (true) {
+        if (repeat) {
+            builder.append(owned(read(data)));
+            repeat = false;
+            continue;
+        }
+        println(owned("changed"));
+        break;
+    }
+    println(builder.toString());
+    println(prefix);
+}
+''')
+    assert run(source) == ["changed-retained", "before-loop-retained",
+                           "changed-retained", "before-loop-retained",
+                           "changed-retained", "before-loop-retained-retained", "before-loop"]
+
     # The published script uses two fixed ports. Isolate concurrent test runs.
     network = (EXAMPLES / "net_tcp_udp_test.lm").read_text()
     source.write_text(network.replace("18921", str(port())).replace("18922", str(port(socket.SOCK_DGRAM))))
@@ -146,12 +198,22 @@ function main() {{
     subprocess.run([sys.executable, project / "tests/integration.py", "--binary", binary],
                    cwd=root, timeout=30, check=True)
     # Watch mode publishes an atomic summary and honors a stop file.
-    (root / "checks.conf").write_text("item min-bytes 1 temp\n")
-    with subprocess.Popen([binary, "--watch-ms", "20", "--stop-file", "stop", "--state-dir", ".",
+    count = 48
+    (root / "checks.conf").write_text("".join(f"p{i} min-bytes 1 temp\n" for i in range(count)))
+    with subprocess.Popen([binary, "--watch-ms", "1", "--stop-file", "stop", "--state-dir", ".",
                            "--json", "checks.conf"], cwd=root, stdout=subprocess.PIPE) as proc:
         try:
-            assert select.select([proc.stdout], [], [], 5)[0], "no watch report"
-            assert json.loads(proc.stdout.readline())["failed"] == 0
+            # Repeated reports exceed one allocator slab. Check the same
+            # release-mode RSS bound as examples/healthcheck/tests/watch.py.
+            samples = []
+            for i in range(400 if "--release" in flags else 1):
+                assert select.select([proc.stdout], [], [], 5)[0], "no watch report"
+                assert json.loads(proc.stdout.readline())["failed"] == 0
+                if i >= 30 and i % 10 == 0:
+                    stats = Path(f"/proc/{proc.pid}/smaps_rollup").read_text()
+                    samples.append(int(stats.split("Rss:")[1].split()[0]))
+            if samples:
+                assert max(samples) - min(samples) < 4096, samples
             (root / "stop").touch()
             proc.communicate(timeout=5)
             assert proc.returncode == 0
@@ -159,7 +221,7 @@ function main() {{
             if proc.poll() is None:
                 proc.kill()
     summary = json.loads((root / "health.json").read_bytes())
-    assert summary["total"] == 1 and summary["failed"] == 0 and summary["at_ms"] > 0, summary
+    assert summary["total"] == count and summary["failed"] == 0 and summary["at_ms"] > 0, summary
 
 
 def diagnostics(compiler, root):
