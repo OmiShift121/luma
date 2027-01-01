@@ -9,6 +9,18 @@ page sizes, compiler bootstrapping and runtime fixes. The
 [January measurements](../../bench/compare/linux-2027-01-01/verified/)
 track rebuild times separately from the performance of generated code.
 
+### Self-hosted development
+
+On Linux x86-64, an existing Luma compiler can build and test the next
+version without assembling a new compiler. See the [bootstrap guide](../../compiler_selfhost/)
+and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
+The assembly compiler remains the default for releases. The remaining
+work includes complete runtime diagnostics, Linux ARM64 language and
+library coverage, distribution builds for every host, editor tooling
+and the performance of generated programs.
+
+### Language and platform changes
+
 The 0.11.0 development compiler defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both

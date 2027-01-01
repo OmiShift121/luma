@@ -81,6 +81,9 @@ Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md).
 The [Linux 0.11.0 development measurements](bench/compare/linux-2027-01-01/verified/)
 cover both compilers on x86-64 and ARM64, including compiler rebuilds,
 generated programs, file I/O, memory use and HTTP throughput.
+The [self-hosting comparison](bench/compare/linux-2027-01-01/selfhost/)
+times Luma and TinyCC rebuilding themselves and compares generated
+programs on the same eleven workloads.
 
 The [benchmark guide](bench/compare/) explains how to run matched C,
 Rust and Luma workloads and check their output. See the latest

@@ -1,0 +1,11 @@
+full 757743 byte compiler, 2718 byte math program, 3663 byte sort program
+self 985335 byte compiler, 2865 byte math program, 5829 byte sort program
+previous 955181 byte compiler, 2638 byte math program, 5599 byte sort program
+Median milliseconds over 40 interleaved runs after two warmups
+full check 43.00 build 54.23 math 39.83 sort 17.79
+self check 33.86 build 48.67 math 40.82 sort 18.38
+previous check 33.28 build 45.43 math 39.21 sort 17.52
+Minimum milliseconds
+full check 41.40 build 51.43 math 39.26 sort 17.42
+self check 33.17 build 47.49 math 40.05 sort 17.94
+previous check 32.24 build 44.48 math 38.46 sort 17.05
