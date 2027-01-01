@@ -1017,28 +1017,13 @@ sema_expr:
     mov qword ptr [r12 + NODE_OFF_B], 0
     jmp .Lse_c_user
 10: shl rax, IMP_SHIFT
-    mov rcx, qword ptr [rip + g_imp_tab]
-    mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
-    SWITCH_MODULE eax
-    CASE eax, MOD_BUILTIN_NET, .Lse_c_ns_net
-    CASE eax, MOD_BUILTIN_FS, .Lse_c_ns_fs
-    CASE eax, MOD_BUILTIN_OS, .Lse_c_ns_os
-    CASE eax, MOD_BUILTIN_MATH, .Lse_c_ns_math
-    CASE eax, MOD_BUILTIN_UEFI, .Lse_c_ns_uefi
-    CASE eax, MOD_BUILTIN_SYNC, .Lse_c_ns_sync
-    CASE eax, MOD_BUILTIN_JSON, .Lse_c_ns_json
-    CASE eax, MOD_BUILTIN_REGEX, .Lse_c_ns_regex
-    CASE eax, MOD_BUILTIN_CRYPTO, .Lse_c_ns_crypto
-    CASE eax, MOD_BUILTIN_ENCODING, .Lse_c_ns_enc
-    CASE eax, MOD_BUILTIN_TIME, .Lse_c_ns_time
-    CASE eax, MOD_BUILTIN_RAND, .Lse_c_ns_rand
-    CASE eax, MOD_BUILTIN_PATH, .Lse_c_ns_path
-    CASE eax, MOD_BUILTIN_GZIP, .Lse_c_ns_gzip
-    CASE eax, MOD_BUILTIN_TLS, .Lse_c_ns_tls
-    CASE eax, MOD_BUILTIN_UUID, .Lse_c_ns_uuid
-    CASE eax, MOD_BUILTIN_BITS, .Lse_c_ns_bits
-    CASE eax, MOD_BUILTIN_BYTES, .Lse_c_ns_bytes
-    SWITCH_END
+    add rax, qword ptr [rip + g_imp_tab]
+    mov rcx, rax
+    mov eax, dword ptr [rcx + IMP_OFF_TARGET]
+    call sema_builtin_module
+    test rdx, rdx
+    jnz .Lse_c_ns_builtin
+    mov eax, dword ptr [rcx + IMP_OFF_TARGET]
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1060,142 +1045,9 @@ sema_expr:
     test dword ptr [rcx + FN_OFF_FLAGS], FLAG_EXPORT
     jnz .Lse_c_user
     jmp .Lse_c_undef
-.Lse_c_ns_net:
+.Lse_c_ns_builtin:
     mov rdi, r14
     mov rsi, r15
-    call sema_net_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_fs:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_fs_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_os:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_os_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_math:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_math_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_uefi:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_uefi_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_sync:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_sync_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_json:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_json_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_regex:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_regex_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_crypto:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_crypto_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_gzip:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_gzip_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_tls:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_tls_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_uuid:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_uuid_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_bits:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_bits_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_bytes:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_bytes_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_enc:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_encoding_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_time:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_time_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_rand:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_rand_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_path:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_path_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net

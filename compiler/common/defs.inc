@@ -3,6 +3,7 @@
 # Compiler version and edition are generated from the VERSION file by the Makefile
 # (LUMA_VER_MAJOR, LUMA_VER_MINOR, LUMA_VER_PATCH, LUMA_EDITION).
 .include "build/gen/version.inc"
+.include "compiler/common/texts_defs.inc"
 
 # Portable section directives (Linux ELF64 vs macOS x86_64 Mach-O vs Windows x64 COFF)
 .ifndef HOST_WIN64
@@ -1274,7 +1275,7 @@
 .endm
 
 # Long lists of "if the register is this constant, go there":
-#     SWITCH_BUILTIN ebx              # BUILTIN_ ids; SWITCH_MODULE: MOD_BUILTIN_; SWITCH_SMALL: constants from 0 to 4095
+#     SWITCH_BUILTIN ebx              # BUILTIN_ ids; SWITCH_SMALL: constants from 0 to 4095
 #     CASE ebx, BUILTIN_PRINT, .Lprint
 #     SWITCH_END
 #     ...                             # no case fits; all registers are unchanged, the flags are not
@@ -1299,10 +1300,6 @@
 .macro SWITCH_BUILTIN reg
     .set switch_base, BUILTIN_PRINT & ~0xFFF
     SWITCH_START switch_builtin_\reg
-.endm
-.macro SWITCH_MODULE reg
-    .set switch_base, MOD_BUILTIN_NET & ~0xFFF
-    SWITCH_START switch_module_\reg
 .endm
 .macro CASE reg, value, target
 .if HOST_ARM64

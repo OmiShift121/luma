@@ -1,0 +1,7 @@
+@target("mbr")
+@singleCore
+
+// 512-byte 16-bit Real Mode BIOS Master Boot Record
+function main() {
+    println("Booted Luma MBR!");
+}

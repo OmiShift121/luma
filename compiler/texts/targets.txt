@@ -1,0 +1,22 @@
+Target            Format    Use
+x86_64            ELF64     Linux
+linux-arm64       ELF64     Linux
+linux-x86         ELF32     Linux
+linux-arm32       ELF32     Linux
+riscv64           ELF64     Linux
+riscv32           ELF32     Linux
+windows-x86_64    PE32+     Windows
+windows-arm64     PE32+     Windows
+windows-x86       PE32      Windows
+windows-arm32     PE32      Windows
+macos-x86_64      Mach-O    macOS
+macos-arm64       Mach-O    macOS
+freebsd-x86_64    ELF64     FreeBSD
+freebsd-arm64     ELF64     FreeBSD
+obj               ELF64     x86-64 object
+linux-kernel-c    GNU C     freestanding component for Kbuild (.c)
+linux-kernel      ELF64     freestanding x86-64 object
+mbr               raw       x86 BIOS boot sector
+uefi              PE32+     x86-64 firmware
+uefi-arm64        PE32+     ARM64 firmware
+arm-cortex-m      UF2       RP2040

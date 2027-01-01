@@ -98,30 +98,30 @@ project_new:
     mov rdi, r13; lea rsi, [rip + .Ltpl_lib];      call cstr_eq; test eax, eax; jnz .Lpn_t_lib
     mov rdi, r13; lea rsi, [rip + .Ltpl_app];      call cstr_eq; test eax, eax; jz .Lpn_bad_template
 
-    lea r14, [rip + .Lsrc_app]
+    mov r14d, TEXT_NEW_APP
     jmp .Lpn_host
 .Lpn_t_http:
-    lea r14, [rip + .Lsrc_http]
+    mov r14d, TEXT_NEW_HTTP
     jmp .Lpn_host
 
 .Lpn_t_mbr:
-    lea r14, [rip + .Lsrc_mbr]
+    mov r14d, TEXT_NEW_MBR
     lea rbx, [rip + .Ltn_mbr]
     jmp .Lpn_write_files
 .Lpn_t_uefi:
-    lea r14, [rip + .Lsrc_uefi]
+    mov r14d, TEXT_NEW_UEFI
     lea rbx, [rip + .Ltn_uefi]
     jmp .Lpn_write_files
 .Lpn_t_kernel:
-    lea r14, [rip + .Lsrc_kernel]
+    mov r14d, TEXT_NEW_KERNEL
     lea rbx, [rip + .Ltn_kernel]
     jmp .Lpn_write_files
 .Lpn_t_emb:
-    lea r14, [rip + .Lsrc_emb]
+    mov r14d, TEXT_NEW_EMBEDDED
     lea rbx, [rip + .Ltn_arm]
     jmp .Lpn_write_files
 .Lpn_t_lib:
-    lea r14, [rip + .Lsrc_lib]
+    mov r14d, TEXT_NEW_LIB
 .Lpn_host:
     call project_host_target_str
     mov rbx, rax
@@ -199,29 +199,29 @@ project_new:
     lea rdx, [rip + .Lempty_t]
     call toml_append
 
-    lea rax, [rip + .Lsrc_http]
-    cmp r14, rax
+    cmp r14d, TEXT_NEW_HTTP
     lea rsi, [rip + .Ltoml_http]
     je 2f
-    lea rax, [rip + .Lsrc_lib]
-    cmp r14, rax
+    cmp r14d, TEXT_NEW_LIB
     jne 1f
     lea rsi, [rip + .Ltoml_lib]
 2:  lea rdx, [rip + .Lempty_t]
     call toml_append
 1:  mov rdi, r12; lea rsi, [rip + .Lf_toml];   lea rdx, [rip + p_toml_buf]; call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
-    mov rdi, r12; lea rsi, [rip + .Lf_main];   mov rdx, r14;                call write_subpath_file
+    mov edi, r14d; call text_get; mov rdx, rax
+    mov rdi, r12; lea rsi, [rip + .Lf_main];   call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
     mov rdi, r12; lea rsi, [rip + .Lf_ignore]; lea rdx, [rip + .Lgi_body];  call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
-    mov rdi, r12; lea rsi, [rip + .Lf_libs_r]; lea rdx, [rip + .Llibs_body];call write_subpath_file
+    mov edi, TEXT_NEW_LIBS; call text_get; mov rdx, rax
+    mov rdi, r12; lea rsi, [rip + .Lf_libs_r]; call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
-    lea rax, [rip + .Lsrc_http]
-    cmp r14, rax
-    lea rdx, [rip + .Ltest_body]
-    lea rax, [rip + .Ltest_http]
-    cmove rdx, rax
+    cmp r14d, TEXT_NEW_HTTP
+    mov edi, TEXT_NEW_TEST
+    mov eax, TEXT_NEW_HTTP_TEST
+    cmove edi, eax
+    call text_get; mov rdx, rax
     mov rdi, r12; lea rsi, [rip + .Lf_test]; call write_subpath_file
     test eax, eax; jnz .Lpn_sub_error
 
@@ -231,8 +231,7 @@ project_new:
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpn_ok2]; call write_cstr
     mov edi, STDOUT_FD; mov rsi, r13;              call write_cstr
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpn_ok3]; call write_cstr
-    lea rax, [rip + .Lsrc_http]
-    cmp r14, rax
+    cmp r14d, TEXT_NEW_HTTP
     jne 1f
     mov edi, STDOUT_FD; lea rsi, [rip + .Lpn_http]; call write_cstr
 1:
@@ -812,36 +811,9 @@ g_manifest_path: .asciz "luma.toml"
 .Ltoml_p3:      .asciz "\"\nmulticore = true\n\n# [dependencies.native]\n# libs = [\"m\"]\n# paths = [\"./libs\"]\n"
 
 .Lgi_body:      .asciz "build/\n.luma/\n*.o\n*.bin\n*.efi\n*.uf2\n"
-.Llibs_body:    .asciz "# Native & Luma Libraries\nPlace C/Rust shared or static libraries (.so, .dll, .a) or local Luma modules here.\n"
-.Ltest_body:    .asciz "@test\nfunction test_basic() {\n    const expected = 42;\n    assert(expected == 20 + 22);\n}\n"
 
-.Lsrc_http:
-    .ascii "import { serve, text, json, notFound } from \"http\";\n"
-    .ascii "import * as os from \"os\";\n"
-    .ascii "\n"
-    .ascii "const code = serve(8080, (req) => {\n"
-    .ascii "    if (req.path == \"/\") { return text(\"Hello, Luma!\\n\"); }\n"
-    .ascii "    if (req.path == \"/health\") { return json(\"{\\\"ok\\\":true}\\n\"); }\n"
-    .ascii "    if (req.method == \"POST\" && req.path == \"/echo\") { return text(req.body); }\n"
-    .ascii "    return notFound();\n"
-    .ascii "});\n"
-    .ascii "println(\"Could not serve on 127.0.0.1:8080. Check the port and try again.\");\n"
-    .asciz "os.exit(code);\n"
 
-.Ltest_http:
-    .ascii "import { serve, text } from \"http\";\n"
-    .ascii "\n"
-    .ascii "@test\n"
-    .ascii "function test_invalid_port() {\n"
-    .ascii "    assert(serve(0, (req) => text(req.path)) == 2);\n"
-    .asciz "}\n"
 
-.Lsrc_app:      .asciz "// Safe & fast Luma application (multi-core enabled by default)\nfunction add(a: i64, b: i64): i64 {\n    return a + b;\n}\n\nfunction main() {\n    const result = add(20, 22);\n    println(\"Hello from Luma!\");\n    println(result);\n}\n"
-.Lsrc_lib:      .asciz "// Luma library template (C ABI exportable)\nexport \"C\" function lumaAdd(a: i64, b: i64): i64 {\n    return a + b;\n}\n\nfunction main() {\n    println(lumaAdd(10, 32));\n}\n"
-.Lsrc_mbr:      .asciz "@target(\"mbr\")\n@singleCore\n\n// 512-byte 16-bit Real Mode BIOS Master Boot Record\nfunction main() {\n    println(\"Booted Luma MBR!\");\n}\n"
-.Lsrc_uefi:     .asciz "@target(\"uefi\")\n@singleCore\n\n// UEFI PE32+ Application Skeleton\nfunction main() {\n    println(\"Hello UEFI from Luma!\");\n}\n"
-.Lsrc_kernel:   .asciz "@target(\"linux-kernel\")\n@singleCore\n\n// Freestanding OS / Linux Kernel Module Skeleton\nfunction main() {\n    const ok = 1;\n}\n"
-.Lsrc_emb:      .asciz "@target(\"arm-cortex-m\")\n@singleCore\n\n// ARM Cortex-M / Raspberry Pi Pico (RP2040) UF2 Firmware\nfunction main() {\n    const ledPin = 25;\n    println(\"Hello ARM Cortex-M from Luma!\");\n    println(ledPin);\n}\n"
 
 .Lpn_http:
     .ascii "In the new directory, run luma install and then luma run.\n"

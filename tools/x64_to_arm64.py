@@ -484,7 +484,9 @@ class Preprocessor:
                         subst = {}
                         for idx, (pn, dv) in enumerate(params):
                             val = call_args[idx] if idx < len(call_args) else dv
-                            # Strip enclosing quotes if passed to macro
+                            # Like GNU as: quotes around an argument are not part of it
+                            if len(val) > 1 and val[0] == val[-1] == '"':
+                                val = val[1:-1]
                             subst[pn] = val
                         exp_body = []
                         for bl in body:

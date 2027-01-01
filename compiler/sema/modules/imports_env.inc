@@ -312,61 +312,37 @@ sema_find_ns_import:
 sema_builtin_module:
     xor edx, edx
     sub eax, MOD_BUILTIN_NET
-    cmp eax, MOD_BUILTIN_TLS - MOD_BUILTIN_NET
+    cmp eax, MOD_BUILTIN_BYTES - MOD_BUILTIN_NET
     ja 1f
     lea rdx, [rip + .Lbi_modules]
-    mov rdx, qword ptr [rdx + rax * 8]
+    movsxd rax, dword ptr [rdx + rax * 4]
+    add rdx, rax
 1:  ret
 
 # sema_tab_builtin_by_name(rdi=ptr, rsi=len, rdx=table) -> eax (BUILTIN_* or 0)
 sema_tab_builtin_by_name:
     push rbx
-    push r12
-    push r13
-    mov r12, rdi
-    mov r13, rsi
     mov rbx, rdx
-.Lsnb_loop:
-    mov rdx, qword ptr [rbx]
-    test rdx, rdx
-    jz .Lsnb_none
-    mov rdi, r12
-    mov rsi, r13
-    call slice_eq_cstr
+1:  movzx eax, word ptr [rbx]
     test eax, eax
-    jnz .Lsnb_hit
-    add rbx, 16
-    jmp .Lsnb_loop
-.Lsnb_hit:
-    mov eax, dword ptr [rbx + 8]
-    jmp .Lsnb_ret
-.Lsnb_none:
-    xor eax, eax
-.Lsnb_ret:
-    pop r13
-    pop r12
-    pop rbx
+    jz 4f
+    movzx ecx, byte ptr [rbx + 2]
+    add rbx, 3
+    cmp rcx, rsi
+    jne 3f
+    xor edx, edx
+2:  cmp rdx, rsi
+    jae 5f
+    mov r8b, byte ptr [rbx + rdx]
+    cmp r8b, byte ptr [rdi + rdx]
+    jne 3f
+    inc rdx
+    jmp 2b
+3:  add rbx, rcx
+    jmp 1b
+5:  add eax, BUILTIN_BASE - 1
+4:  pop rbx
     ret
-
-# sema_net_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_NET_* or 0)
-sema_net_builtin_by_name:
-    lea rdx, [rip + .Lbi_net_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_fs_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_FS_* or 0)
-sema_fs_builtin_by_name:
-    lea rdx, [rip + .Lbi_fs_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_os_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_OS_* or 0)
-sema_os_builtin_by_name:
-    lea rdx, [rip + .Lbi_os_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_uefi_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_UEFI_* or 0)
-sema_uefi_builtin_by_name:
-    lea rdx, [rip + .Lbi_uefi_tab]
-    jmp sema_tab_builtin_by_name
 
 # resolve_imports(): bind every imported name to the exported function or builtin it names
 resolve_imports:

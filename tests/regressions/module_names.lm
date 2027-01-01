@@ -1,0 +1,14 @@
+// Members of the modules "uuid", "bits" and "bytes" could only be used through a namespace.
+import { popcount, clz as leadingZeros } from "bits";
+import { v4 } from "uuid";
+import { equal } from "bytes";
+import * as bits from "bits";
+
+function main() {
+    println(popcount(255));
+    println(leadingZeros(1) == bits.clz(1));
+    println(v4().length);
+    let a = Vec<u8>.new();
+    a.push(7);
+    println(equal(a, a));
+}

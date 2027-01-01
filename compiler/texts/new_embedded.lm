@@ -1,0 +1,9 @@
+@target("arm-cortex-m")
+@singleCore
+
+// ARM Cortex-M / Raspberry Pi Pico (RP2040) UF2 Firmware
+function main() {
+    const ledPin = 25;
+    println("Hello ARM Cortex-M from Luma!");
+    println(ledPin);
+}

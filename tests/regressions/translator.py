@@ -19,14 +19,18 @@ SOURCE = """.intel_syntax noprefix
     mov esi, \\second
     call both
 .endm
+.macro TEXT text
+    .ascii "\\text"
+.endm
 .global one
 one:
     SET2 11, 22; jmp end
     mov edx, 33; SET2 44, 55; mov edx, 66
 end: ret
 both: ret
+    TEXT "quoted"
 """
-WANT = ["11", "22", "both", "end", "33", "44", "55", "both", "66"]
+WANT = ["11", "22", "both", "end", "33", "44", "55", "both", "66", '.ascii "quoted"']
 
 
 def main():

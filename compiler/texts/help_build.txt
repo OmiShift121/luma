@@ -1,0 +1,20 @@
+Usage: luma build [options] [FILE]
+
+Compile FILE, or src/main.lm when run inside a project.
+
+Options:
+    -o <path>          output file (default: a.exe for Windows, a.out for Unix, a.o with --obj, libluma.so with --lib)
+    --obj, -c          emit relocatable ELF64 .o for linking with C/system libraries
+    --lib              build a native shared library (.so) exporting 'export "C"' symbols
+    --release            smaller binary; runtime errors name the function, not the line
+    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)
+    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64
+    --static             link native dependencies statically
+    --sysroot=DIR        select the native linker's library root
+    --all-targets        build the project target list (Linux host, six by default)
+    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr
+    --single-core        do not run loops on several cores
+    --multi-core         enable multi-core mode using host CPU count
+    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)
+    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)
+    --fast               same as --release --no-overflow-checks --no-bounds-checks

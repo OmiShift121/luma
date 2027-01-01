@@ -1,0 +1,6 @@
+Usage: luma version [-v]
+
+Print the Luma version, commit and build date.
+
+Options:
+    -v, --verbose    also print the edition, host and CPU count (same as luma -vV)

@@ -163,7 +163,7 @@ $(A64_SYS_OBJ): compiler/common/sys_darwin_arm64.s
 	@mkdir -p $(dir $@)
 	clang -arch arm64 -x assembler -c -I . -o $@ $<
 
-$(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
+$(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
 	@mkdir -p $(dir $@)
 	@python3 tools/x64_to_arm64.py "$<" -o "$@.s" --root . --os darwin
 	clang -arch arm64 -x assembler -c -I . -o "$@" "$@.s"
@@ -178,7 +178,7 @@ $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	clang -arch x86_64 -x assembler -c -I . -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
 	@mkdir -p $(dir $@)
 	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
 	clang -arch x86_64 -x assembler -c -I . -o "$@" "$@.s"
@@ -222,7 +222,7 @@ $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	$(CC) -x assembler -c -I . -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/darwin-asm.awk
 	@mkdir -p $(dir $@)
 	@awk -f tools/darwin-asm.awk "$<" > "$@.s"
 	$(CC) -x assembler -c -I . -o "$@" "$@.s"
@@ -240,7 +240,7 @@ $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
@@ -261,7 +261,7 @@ $(A64_SYS_OBJ): compiler/common/sys_linux_arm64.s
 	@mkdir -p $(dir $@)
 	$(AS) -I . -o $@ $<
 
-$(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
+$(A64_OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc tools/x64_to_arm64.py
 	@mkdir -p $(dir $@)
 	@python3 tools/x64_to_arm64.py "$<" -o "$@.s" --root . --os linux
 	$(AS) -I . -o "$@" "$@.s"
@@ -295,7 +295,7 @@ $(OBJ_DIR)/gen/version.o: $(GEN_DIR)/version.s
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
-$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc $(GEN_DIR)/version.inc
+$(OBJ_DIR)/%.o: %.s compiler/common/defs.inc compiler/common/texts_defs.inc $(GEN_DIR)/version.inc
 	@mkdir -p $(dir $@)
 	$(AS) $(ASFLAGS) -o $@ $<
 
@@ -333,22 +333,24 @@ uefi-arm64-selftest: $(TARGET)
 endif
 
 # Rebuild the affected emitters when their assembly includes change.
+$(OBJ_DIR)/compiler/common/arena.o $(OBJ_DIR)/arm64/compiler/common/arena.o: compiler/common/texts.lz.inc
 $(OBJ_DIR)/compiler/frontend/parser.o: $(wildcard compiler/frontend/parser/*.inc)
 $(OBJ_DIR)/compiler/sema/sema.o: $(wildcard compiler/sema/modules/*.inc)
 $(OBJ_DIR)/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc) $(wildcard compiler/backend/arm64/modules/*.inc)
 $(OBJ_DIR)/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc) $(wildcard compiler/backend/x86_64/modules/*.inc)
-$(OBJ_DIR)/compiler/backend/riscv/codegen.o: $(wildcard compiler/backend/riscv/modules/*.inc)
-$(OBJ_DIR)/compiler/backend/riscv/rv32_codegen.o: $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
+$(OBJ_DIR)/compiler/backend/riscv/codegen.o: compiler/backend/riscv/encode.inc $(wildcard compiler/backend/riscv/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/riscv/rv32_codegen.o: compiler/backend/riscv/encode.inc $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
 $(OBJ_DIR)/compiler/backend/x86_32/codegen.o: $(wildcard compiler/backend/x86_32/modules/*.inc)
 $(OBJ_DIR)/compiler/backend/arm32/codegen.o: $(wildcard compiler/backend/arm32/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/frontend/parser.o: $(wildcard compiler/frontend/parser/*.inc)
 $(OBJ_DIR)/arm64/compiler/sema/sema.o: $(wildcard compiler/sema/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/backend/arm64/codegen.o: $(wildcard compiler/backend/arm64/*.inc) $(wildcard compiler/backend/arm64/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/backend/x86_64/codegen.o: $(wildcard compiler/backend/x86_64/*.inc) $(wildcard compiler/backend/x86_64/modules/*.inc)
-$(OBJ_DIR)/arm64/compiler/backend/riscv/codegen.o: $(wildcard compiler/backend/riscv/modules/*.inc)
-$(OBJ_DIR)/arm64/compiler/backend/riscv/rv32_codegen.o: $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/riscv/codegen.o: compiler/backend/riscv/encode.inc $(wildcard compiler/backend/riscv/modules/*.inc)
+$(OBJ_DIR)/arm64/compiler/backend/riscv/rv32_codegen.o: compiler/backend/riscv/encode.inc $(wildcard compiler/backend/riscv/rv32_modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/backend/x86_32/codegen.o: $(wildcard compiler/backend/x86_32/modules/*.inc)
 $(OBJ_DIR)/arm64/compiler/backend/arm32/codegen.o: $(wildcard compiler/backend/arm32/modules/*.inc)
+$(OBJ_DIR)/compiler/backend/arm32/win_arm32.o $(OBJ_DIR)/arm64/compiler/backend/arm32/win_arm32.o: compiler/backend/arm32/win_short_calls.inc
 $(OBJ_DIR)/arm64/compiler/project/packages.o: compiler/project/git.inc compiler/project/selectors.inc
 
 # Share release metadata across all compiler hosts. Only replace changed files.

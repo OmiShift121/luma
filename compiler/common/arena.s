@@ -839,7 +839,6 @@ SWITCH_ROUTINE switch_ebx, ebx, 0
 SWITCH_ROUTINE switch_builtin_ebx, ebx, (BUILTIN_PRINT & ~0xFFF)
 SWITCH_ROUTINE switch_builtin_ecx, "dword ptr [rsp + 24]", (BUILTIN_PRINT & ~0xFFF)
 SWITCH_ROUTINE switch_builtin_edx, edx, (BUILTIN_PRINT & ~0xFFF)
-SWITCH_ROUTINE switch_module_eax, eax, (MOD_BUILTIN_NET & ~0xFFF)
 switch_find:
     cmp edx, 0xFFF
     ja 2f
@@ -858,6 +857,33 @@ switch_find:
     mov rcx, qword ptr [rsp + 8]
     ret 8
 .endif
+
+# text_get(edi=TEXT_*) -> rax=a text of compiler/texts, with a 0 at the end
+.global text_get
+text_get:
+    push rbx
+    mov ebx, edi
+    lea rsi, [rip + text_buf]
+    cmp byte ptr [rsi], 0
+    jne 1f
+    lea rdi, [rip + text_blob]
+    call lz_unpack
+1:  lea rax, [rip + text_buf]
+2:  dec ebx
+    js 4f
+3:  inc rax
+    cmp byte ptr [rax - 1], 0
+    jne 3b
+    jmp 2b
+4:  pop rbx
+    ret
+
+SEC_RODATA
+text_blob:
+.include "compiler/common/texts.lz.inc"
+SEC_BSS
+text_buf:       .zero TEXT_BYTES
+SEC_TEXT
 
 # emit_words(rdi=32-bit words, 0 at the end): append them to the code. See WORDS in defs.inc.
 .global emit_words
@@ -931,6 +957,13 @@ SEC_TEXT
 
 .global emit_lz_code
 emit_lz_code:
+    mov rsi, qword ptr [rip + g_code_buf]
+    add rsi, qword ptr [rip + g_code_len]
+    mov eax, dword ptr [rdi]
+    and eax, 0x7FFFFFFF
+    add qword ptr [rip + g_code_len], rax
+# lz_unpack(rdi=src, rsi=destination)
+lz_unpack:
     push rbx
     push rbp
     push r12
@@ -945,9 +978,7 @@ emit_lz_code:
     sar r15d, 31
     and r15d, 3
     and r14d, 0x7FFFFFFF
-    mov r13, qword ptr [rip + g_code_buf]
-    add r13, qword ptr [rip + g_code_len]
-    add qword ptr [rip + g_code_len], r14
+    mov r13, rsi
 
     lea r12, [rip + lz_tables]
     lea r11d, [r15 + 1]                     # tables of LZ_SYMBOLS

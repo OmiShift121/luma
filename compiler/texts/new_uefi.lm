@@ -1,0 +1,7 @@
+@target("uefi")
+@singleCore
+
+// UEFI PE32+ Application Skeleton
+function main() {
+    println("Hello UEFI from Luma!");
+}

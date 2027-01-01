@@ -1,0 +1,12 @@
+Usage: luma install NAME[@X.Y.Z]
+       luma install --path DIR
+       luma install --git URL (--tag TAG | --branch BRANCH) [--subdir DIR]
+       luma install --git URL --rev COMMIT [--subdir DIR] [--offline]
+       luma install [--locked] [--offline]
+
+Names use the luma-lang/library catalog. For example, luma install sqlite@0.1.0.
+Git URLs use HTTPS or file:///. Use --rev for a full 40-digit commit.
+Repeat an add command to update its pin in luma.toml and luma.lock.
+Run luma install to restore .luma/ and write luma.lock. Commit the lockfile.
+    --locked     require a matching lockfile and pinned sources
+    --offline    use existing checkouts without fetching

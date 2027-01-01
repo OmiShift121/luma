@@ -114,8 +114,10 @@ luma_entry:
     mov rdi, r15; lea rsi, [rip + .Lf_help]; call cstr_eq; test eax, eax; jnz 2f
     mov rdi, r15; lea rsi, [rip + .Lf_h];    call cstr_eq; test eax, eax; jnz 2f
 1:  jmp qword ptr [r14 + 16]
-2:  mov edi, STDOUT_FD
-    mov rsi, qword ptr [r14 + 8]
+2:  mov edi, dword ptr [r14 + 8]
+    call text_get
+    mov rsi, rax
+    mov edi, STDOUT_FD
     call write_cstr
     xor edi, edi
     call sys_exit
@@ -133,15 +135,19 @@ luma_entry:
 
 # --- `luma --help`, `luma help [command]` ---
 .Lshow_help_exit0:
+    mov edi, TEXT_HELP
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    lea rsi, [rip + .Lhelp_text]
     call write_cstr
     xor edi, edi
     call sys_exit
 
 .Lusage_exit2:
+    mov edi, TEXT_HELP
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_text]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -162,8 +168,10 @@ luma_entry:
     add r14, 24
     jmp .Lch_find
 .Lch_found:
+    mov edi, dword ptr [r14 + 8]
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    mov rsi, qword ptr [r14 + 8]
     call write_cstr
     xor edi, edi
     call sys_exit
@@ -193,14 +201,18 @@ luma_entry:
     call cstr_eq
     test eax, eax
     jz .Ltargets_usage
+    mov edi, TEXT_TARGETS
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    lea rsi, [rip + .Ltarget_list]
     call write_cstr
     xor edi, edi
     call sys_exit
 .Ltargets_usage:
+    mov edi, TEXT_HELP_TARGETS
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_targets]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -259,8 +271,10 @@ luma_entry:
     mov edi, eax
     call sys_exit
 .Lci_usage:
+    mov edi, TEXT_HELP_INSTALL
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_install]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -1922,30 +1936,6 @@ SEC_RODATA
 .Lc_version:    .asciz "version"
 .Lc_targets:    .asciz "targets"
 .Lc_list:       .asciz "list"
-.Lhelp_targets: .asciz "Usage: luma targets list\n\nList build targets, output formats and uses.\n"
-.Ltarget_list:
-    .ascii "Target            Format    Use\n"
-    .ascii "x86_64            ELF64     Linux\n"
-    .ascii "linux-arm64       ELF64     Linux\n"
-    .ascii "linux-x86         ELF32     Linux\n"
-    .ascii "linux-arm32       ELF32     Linux\n"
-    .ascii "riscv64           ELF64     Linux\n"
-    .ascii "riscv32           ELF32     Linux\n"
-    .ascii "windows-x86_64    PE32+     Windows\n"
-    .ascii "windows-arm64     PE32+     Windows\n"
-    .ascii "windows-x86       PE32      Windows\n"
-    .ascii "windows-arm32     PE32      Windows\n"
-    .ascii "macos-x86_64      Mach-O    macOS\n"
-    .ascii "macos-arm64       Mach-O    macOS\n"
-    .ascii "freebsd-x86_64    ELF64     FreeBSD\n"
-    .ascii "freebsd-arm64     ELF64     FreeBSD\n"
-    .ascii "obj               ELF64     x86-64 object\n"
-    .ascii "linux-kernel-c    GNU C     freestanding component for Kbuild (.c)\n"
-    .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
-    .ascii "mbr               raw       x86 BIOS boot sector\n"
-    .ascii "uefi              PE32+     x86-64 firmware\n"
-    .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
-    .asciz "arm-cortex-m      UF2       RP2040\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
@@ -2001,47 +1991,8 @@ SEC_RODATA
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
-.Lhelp_text:
-    .ascii "Luma is a small, memory-safe systems language with a compiler written in x86_64 assembly.\n\n"
-    .ascii "Usage:\n"
-    .ascii "    luma <file.lm> [flags] [--] [args...]   run a file directly\n"
-    .ascii "    luma <command> [arguments]\n\n"
-    .ascii "Commands:\n"
-    .ascii "    new        create a new project\n"
-    .ascii "    install    add a library or restore project dependencies\n"
-    .ascii "    build      compile a project or file\n"
-    .ascii "    package    archive a release executable (Linux x86-64 host)\n"
-    .ascii "    run        compile and run a project or file\n"
-    .ascii "    check      check types and memory safety only\n"
-    .ascii "    test       discover and run @test / test_* functions\n"
-    .ascii "    fmt        format Luma source files\n"
-    .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
-    .ascii "    targets    list supported build targets with 'luma targets list'\n"
-    .ascii "    version    print the Luma version\n"
-    .ascii "    help       show help for a command\n\n"
-    .ascii "Options:\n"
-    .ascii "    -h, --help       print help\n"
-    .ascii "    -V, --version    print version info (-vV for more detail)\n\n"
-    .asciz "Run 'luma help <command>' for more information on a command.\n"
 
-.Lhelp_new:
-    .ascii "Usage: luma new <name> [--template <template>]\n\n"
-    .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
-    .ascii "Options:\n"
-    .asciz "    --template <template>    app (default), http, lib, mbr, uefi, kernel, embedded\n"
 
-.Lhelp_install:
-    .ascii "Usage: luma install NAME[@X.Y.Z]\n"
-    .ascii "       luma install --path DIR\n"
-    .ascii "       luma install --git URL (--tag TAG | --branch BRANCH) [--subdir DIR]\n"
-    .ascii "       luma install --git URL --rev COMMIT [--subdir DIR] [--offline]\n"
-    .ascii "       luma install [--locked] [--offline]\n\n"
-    .ascii "Names use the luma-lang/library catalog. For example, luma install sqlite@0.1.0.\n"
-    .ascii "Git URLs use HTTPS or file:///. Use --rev for a full 40-digit commit.\n"
-    .ascii "Repeat an add command to update its pin in luma.toml and luma.lock.\n"
-    .ascii "Run luma install to restore .luma/ and write luma.lock. Commit the lockfile.\n"
-    .ascii "    --locked     require a matching lockfile and pinned sources\n"
-    .asciz "    --offline    use existing checkouts without fetching\n"
 
 .Lf_libc:       .asciz "--libc"
 .Lf_static:     .asciz "--static"
@@ -2074,7 +2025,6 @@ SEC_RODATA
 .Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
 .Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
 .Lc_package:      .asciz "package"
-.Lhelp_package:   .asciz "Usage: luma package [--all-targets | --target T] [build flags]\n\nBuild a desktop project in release mode and archive each executable in build/release. Requires GNU tar on Linux x86-64. Native dependencies stay external.\n"
 .Lerr_package_host: .asciz "error: luma package requires the full Linux x86-64 compiler\n"
 .Lerr_package_usage: .asciz "error: luma package needs a desktop project with a portable name, without a file, -o, --obj or --lib\n"
 .Lerr_package:    .asciz "error: could not create the package. Check GNU tar on PATH and write access to build/release\n"
@@ -2095,78 +2045,13 @@ SEC_RODATA
 .Lpkg_dir:        .asciz "build/release"
 .Lpkg_end:        .asciz "--"
 .Lpkg_ok:         .asciz "Packaged -> "
-.Lhelp_build:
-    .ascii "Usage: luma build [options] [FILE]\n\n"
-    .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
-    .ascii "Options:\n"
-    .ascii "    -o <path>          output file (default: a.exe for Windows, a.out for Unix, a.o with --obj, libluma.so with --lib)\n"
-    .ascii "    --obj, -c          emit relocatable ELF64 .o for linking with C/system libraries\n"
-    .ascii "    --lib              build a native shared library (.so) exporting 'export \"C\"' symbols\n"
-    .ascii "    --release            smaller binary; runtime errors name the function, not the line\n"
-    .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
-    .ascii "    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64\n"
-    .ascii "    --static             link native dependencies statically\n"
-    .ascii "    --sysroot=DIR        select the native linker's library root\n"
-    .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, uefi, uefi-arm64, mbr\n"
-    .ascii "    --single-core        do not run loops on several cores\n"
-    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
-    .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
-    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
-    .asciz "    --fast               same as --release --no-overflow-checks --no-bounds-checks\n"
 
-.Lhelp_run:
-    .ascii "Usage: luma run [options] [FILE] [-- ARGS...]\n\n"
-    .ascii "Compile FILE or the current project. Use -- to pass arguments verbatim.\nExample: luma run -- 8080\n"
-    .ascii "`luma FILE` does the same.\n\n"
-    .ascii "Options:\n"
-    .ascii "    --release            same code as `luma build --release`\n"
-    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
-    .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)\n"
-    .ascii "    --single-core        do not run loops on several cores\n"
-    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
-    .asciz "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
 
-.Lhelp_check:
-    .ascii "Usage: luma check [FILE]\n\n"
-    .asciz "Check types and memory safety of FILE, or the current project, without generating code.\n"
 
-.Lhelp_test:
-    .ascii "Usage: luma test [options] [FILE]\n\n"
-    .ascii "Discover and run all '@test' and 'test_*' functions in isolated processes.\n"
-    .asciz "Inside a project, runs tests/basic.lm (or src/main.lm) when FILE is omitted.\n"
 
-.Lhelp_fmt:
-    .ascii "Usage: luma fmt [--check | --stdout] [FILE...]\n"
-    .ascii "       luma fmt --stdin\n\n"
-    .ascii "Format files in place using 4-space indentation and preserving comments.\n"
-    .ascii "With no files, format src/main.lm in the current project.\n"
-    .ascii "The mode flag applies to all files, regardless of its position.\n\n"
-    .ascii "Options:\n"
-    .ascii "    --check     exit 1 if any file is not formatted\n"
-    .ascii "    --stdout    print formatted output to stdout without modifying files\n"
-    .asciz "    --stdin     read source from stdin and print formatted output to stdout\n"
 
-.Lhelp_version:
-    .ascii "Usage: luma version [-v]\n\n"
-    .ascii "Print the Luma version, commit and build date.\n\n"
-    .ascii "Options:\n"
-    .asciz "    -v, --verbose    also print the edition, host and CPU count (same as luma -vV)\n"
 
-.Lhelp_help:
-    .ascii "Usage: luma help [command]\n\n"
-    .asciz "Show help for a command, or the list of commands.\n"
 
-.Lhelp_lsp:
-    .ascii "Usage: luma lsp\n\n"
-    .ascii "Start the built-in Language Server Protocol (LSP 3.17) server over JSON-RPC stdio.\n\n"
-    .ascii "Capabilities:\n"
-    .ascii "    - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)\n"
-    .ascii "    - Type signature & doc hover (textDocument/hover)\n"
-    .ascii "    - Go-to-definition across files (textDocument/definition)\n"
-    .ascii "    - Document outline symbols (textDocument/documentSymbol)\n"
-    .ascii "    - Code completion including '.' members (textDocument/completion)\n"
-    .asciz "    - In-memory formatting via luma fmt (textDocument/formatting)\n"
 
 SEC_RELRO
 .p2align 3
@@ -2199,18 +2084,18 @@ project_targets:
 
 # name, help text, handler
 .Lcmd_tab:
-    .quad .Lc_install, .Lhelp_install, .Lcmd_install
-    .quad .Lc_new,     .Lhelp_new,     .Lcmd_new
-    .quad .Lc_build,   .Lhelp_build,   .Lcmd_build
-    .quad .Lc_package, .Lhelp_package, .Lcmd_package
-    .quad .Lc_run,     .Lhelp_run,     .Lcmd_run
-    .quad .Lc_check,   .Lhelp_check,   .Lcmd_check
-    .quad .Lc_test,    .Lhelp_test,    .Lcmd_test
-    .quad .Lc_fmt,     .Lhelp_fmt,     .Lcmd_fmt
-    .quad .Lc_lsp,     .Lhelp_lsp,     .Lcmd_lsp
-    .quad .Lc_targets, .Lhelp_targets, .Lcmd_targets
-    .quad .Lc_version, .Lhelp_version, .Lcmd_version
-    .quad .Lc_help,    .Lhelp_help,    .Lcmd_help
+    .quad .Lc_install, TEXT_HELP_INSTALL, .Lcmd_install
+    .quad .Lc_new,     TEXT_HELP_NEW,     .Lcmd_new
+    .quad .Lc_build,   TEXT_HELP_BUILD,   .Lcmd_build
+    .quad .Lc_package, TEXT_HELP_PACKAGE, .Lcmd_package
+    .quad .Lc_run,     TEXT_HELP_RUN,     .Lcmd_run
+    .quad .Lc_check,   TEXT_HELP_CHECK,   .Lcmd_check
+    .quad .Lc_test,    TEXT_HELP_TEST,    .Lcmd_test
+    .quad .Lc_fmt,     TEXT_HELP_FMT,     .Lcmd_fmt
+    .quad .Lc_lsp,     TEXT_HELP_LSP,     .Lcmd_lsp
+    .quad .Lc_targets, TEXT_HELP_TARGETS, .Lcmd_targets
+    .quad .Lc_version, TEXT_HELP_VERSION, .Lcmd_version
+    .quad .Lc_help,    TEXT_HELP_HELP,    .Lcmd_help
     .quad 0
 
 SEC_RODATA
