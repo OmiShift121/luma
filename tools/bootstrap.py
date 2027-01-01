@@ -104,8 +104,15 @@ def bootstrap(seed, output, host):
         src = work / "src"
         shutil.copytree(ROOT / "compiler_selfhost/src", src)
         config = src / "host_target.lm"
-        text = config.read_text().replace('return "linux-x86_64";', f'return "{host}";')
-        config.write_text(text.replace("return 0;", f"return {tid};"))
+        text = config.read_text()
+        # Other functions return zero on success, including the check command.
+        for name, old, value in (("hostDefaultTarget", "0", str(tid)),
+                                 ("hostTargetName", '"linux-x86_64"', f'"{host}"')):
+            pattern = rf'(export function {name}\(\): \w+\s*\{{\s*return ){re.escape(old)};'
+            text, count = re.subn(pattern, rf'\g<1>{value};', text)
+            if count != 1:
+                raise SystemExit(f"Expected one {name} definition in {config}")
+        config.write_text(text)
         first = src
         if seed_version.startswith("luma 0.10.12 (") and "native self-hosted" not in seed_version:
             if host != "linux-x86_64":
@@ -130,7 +137,9 @@ def bootstrap(seed, output, host):
         if actual != f"luma {version} ({host}, native self-hosted)":
             raise SystemExit(f"Unexpected bootstrap version or host: {actual}")
         hello = work / "hello"
-        subprocess.run([*runner, three, "build", "--release", ROOT / "examples/scripts/hello.lm",
+        example = ROOT / "examples/scripts/hello.lm"
+        subprocess.run([*runner, three, "check", example], cwd=work, check=True, timeout=30)
+        subprocess.run([*runner, three, "build", "--release", example,
                         "-o", hello], cwd=work, check=True, timeout=30)
         if subprocess.check_output([*runner, hello], cwd=work, timeout=10) != b"Hello from Luma!\nAnswer = 42\n":
             raise SystemExit("Stage 3 compiled an incorrect hello program")

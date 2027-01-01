@@ -147,6 +147,21 @@ split_copy:
     chunks["Map"] = "\n".join(maps)
     chunks["ParseInt"] = section("modules/rt_str_collections.inc", ".Lrt_str_parse_int_start",
                                  ".Lrt_str_parse_int_end")
+    # Share the full compiler's retry, truncation and close semantics. Adapt
+    # the self-hosted argument order and its single error return value.
+    fs = (SOURCE / "modules/rt_fs_os.inc").read_text()
+    start = fs.index(".macro X64_LINUX_WRITE_FILE")
+    chunks["WriteFileLinux"] = fs[start:fs.index(".endm", start)] + """.endm
+    mov r8, rsi
+    mov r9, rdx
+    mov rsi, rdi
+    mov r10, rcx
+    X64_LINUX_WRITE_FILE
+    test rax, rax
+    jns 1f
+    mov rax, -1
+1:  ret
+"""
     chunks["Simd"] = (SOURCE / "simd_str_blob.s").read_text()
     for name in ("Json", "Regex"):
         chunks[name] = (SOURCE / (name.lower() + "_blob.s")).read_text()

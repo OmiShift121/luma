@@ -155,6 +155,34 @@ function main() {
             assert (work / name).read_bytes() == want, (target, name)
             (work / name).unlink()
 
+    if host == "linux-x86_64":
+        # Reuse ordinary files only for same-size writes. Exercise both
+        # replacement paths and make sure errors never look like byte counts.
+        source.write_text(program('''buf[0] = 65;
+    println(fs.writeBytes("replace", buf, 3));
+    println(fs.writeBytes(".", buf, 3));'''))
+        compile_case(host, "build")
+        dest = work / "replace"
+        for size in (0, 1, 3, 12):
+            dest.write_bytes(b"x" * size)
+            output = subprocess.check_output([binary], cwd=work, timeout=10)
+            assert output.splitlines() == [b"3", b"-1"], output
+            assert dest.read_bytes() == b"A\0\0"
+        if shutil.which("strace"):
+            # Check EINTR handling and a zero-progress write on a file with
+            # an old suffix. The latter must fail and discard the old bytes.
+            for inject, result, want in (("error=EINTR", b"3", b"A\0\0"), ("retval=0", b"-1", b"")):
+                dest.write_bytes(b"old")
+                trace = work / "replace.trace"
+                output = subprocess.check_output(
+                    ["strace", "-o", trace, "-e", "trace=write,openat,ftruncate", "-e",
+                     f"inject=write:{inject}:when=1", binary], cwd=work, timeout=10)
+                log = trace.read_text()
+                assert "INJECTED" in log and "O_TRUNC" not in log, log
+                assert output.splitlines() == [result, b"-1"], output
+                assert dest.read_bytes() == want
+                assert ("ftruncate(" in log) == (want == b""), log
+
     source.write_text('''import * as os from "os";
 function main() {
     println(os.argc());
