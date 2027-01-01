@@ -161,10 +161,13 @@ x32_emit_binop64:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
     cmp ebx, TOK_PLUS;       je .Lx32b64_add
+    cmp ebx, TOK_PLUS_SAT;   je .Lx32b64_add
     cmp ebx, TOK_PLUS_WRAP;  je .Lx32b64_add
     cmp ebx, TOK_MINUS;      je .Lx32b64_sub
+    cmp ebx, TOK_MINUS_SAT;  je .Lx32b64_sub
     cmp ebx, TOK_MINUS_WRAP; je .Lx32b64_sub
     cmp ebx, TOK_STAR;       je .Lx32b64_mul
+    cmp ebx, TOK_STAR_SAT;   je .Lx32b64_mul
     cmp ebx, TOK_STAR_WRAP;  je .Lx32b64_mul
     cmp ebx, TOK_SLASH;      je .Lx32b64_div
     cmp ebx, TOK_PERCENT;    je .Lx32b64_rem
@@ -186,6 +189,7 @@ x32_emit_binop64:
     mov edi, 0x13; call x32_u8; mov edi, 0x54; call x32_u8; mov edi, 0x24; call x32_u8; mov edi, 4; call x32_u8 # adc edx, [esp+4]
     mov edi, 0x8D; call x32_u8; mov edi, 0x64; call x32_u8; mov edi, 0x24; call x32_u8; mov edi, 8; call x32_u8 # lea esp, [esp+8]
     cmp ebx, TOK_PLUS_WRAP; je .Lx32b64_ret
+    cmp ebx, TOK_PLUS_SAT; je .Lx32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lx32b64_ret
     mov edi, 0x80                                   # jo (signed i64)
     cmp r12d, TY_U64; jne 1f; mov edi, 0x82         # jc (unsigned u64)
@@ -200,13 +204,35 @@ x32_emit_binop64:
     mov edi, 0x89; call x32_u8; mov edi, 0xCA; call x32_u8                             # mov edx, ecx
     mov edi, 0x8D; call x32_u8; mov edi, 0x64; call x32_u8; mov edi, 0x24; call x32_u8; mov edi, 8; call x32_u8 # lea esp, [esp+8]
     cmp ebx, TOK_MINUS_WRAP; je .Lx32b64_ret
+    cmp ebx, TOK_MINUS_SAT; je .Lx32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .Lx32b64_ret
     mov edi, 0x80
     cmp r12d, TY_U64; jne 1f; mov edi, 0x82
 1:  mov esi, TRAP_OVERFLOW; call x32_emit_jcc_trap; jmp .Lx32b64_ret
 
+# Saturate on carry/borrow for unsigned values. On signed overflow,
+# the sign of the wrapped high word is the inverse of the true sign.
+.Lx32b64_sat:
+    cmp r12d, TY_U64; je 1f
+    mov edi, 0x81; call x32_emit_jcc_ph; push rax   # jno done
+    mov edi, 0xFAC1; call x32_u16; mov edi, 31; call x32_u8 # sar edx, 31
+    mov edi, 0xD089; call x32_u16                   # mov eax, edx
+    mov edi, 0xF281; call x32_u16; mov edi, 0x80000000; call x32_u32 # xor edx, 1<<31
+    jmp 2f
+1:  mov edi, 0x83; call x32_emit_jcc_ph; push rax   # jnc done
+    xor edi, edi; xor esi, esi
+    cmp ebx, TOK_MINUS_SAT; sete sil; dec esi
+    call x32_emit_mov_imm
+    mov edi, 0xC289; call x32_u16                   # mov edx, eax
+2:  pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
+    jmp .Lx32b64_ret
+
 .Lx32b64_mul:
-    xor esi, esi
+    mov esi, 5
+    cmp ebx, TOK_STAR_SAT; jne 2f
+    cmp r12d, TY_U64; jne 1f
+    mov esi, 6; jmp 1f
+2:  xor esi, esi
     cmp ebx, TOK_STAR_WRAP; je 1f
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
     mov esi, 1
@@ -414,8 +440,11 @@ x32_emit_expr:
 
 .Lx32e_ident:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_var_type
-    mov edi, eax; call ty_agg_size; test eax, eax; jz 1f
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_lea_var; jmp .Lx32e_ret
+    # A fixed array used as a copy source evaluates to its base address.
+    cmp al, TY_ARRAY_BASE; jb 2f
+    cmp al, TY_ARRAY_BASE + 16; jb 3f
+2:  mov edi, eax; call ty_agg_size; test eax, eax; jz 1f
+3:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_lea_var; jmp .Lx32e_ret
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_load_var_typed; jmp .Lx32e_ret
 
 

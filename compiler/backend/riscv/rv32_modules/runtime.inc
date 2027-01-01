@@ -28,11 +28,12 @@ r32_emit_runtime_helpers:
 8:  mov qword ptr [rip + g_used_helpers], rbx
     call r32_emit_strings
 
-    # --- R32_HELPER_MUL64(a1:a0=a, a3:a2=b, a4=mode: 0=signed,1=unsigned,2=wrap) -> a1:a0 ---
+    # --- R32_HELPER_MUL64(a1:a0=a, a3:a2=b, a4=mode: 0=signed,1=unsigned,2=wrap,bit3=saturate) -> a1:a0 ---
     bt rbx, R32_HELPER_MUL64; jnc .Lr32h_divmod64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + R32_HELPER_MUL64 * 8], rax
     RV32_ADDI R32_T5, R32_A4, 0                  # t5 = mode
-    mov edi, 1; mov esi, R32_T5; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] not signed
+    mov edi, 0x13; mov esi, 7; mov edx, R32_T0; mov ecx, R32_T5; mov r8d, 3; call r32_i
+    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax # [1] not signed
     mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T5; mov r8d, R32_A1; mov r9d, R32_A3; call r32_r # xor t5, a1, a3
     # abs(a)
     mov edi, 5; mov esi, R32_A1; mov edx, R32_ZERO; call r32_emit_b_long; push rax
@@ -98,8 +99,18 @@ r32_emit_runtime_helpers:
     # Trap
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j        # [6]
     mov rdi, qword ptr [rsp + 24]; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j # [3]
+    mov edi, 0x13; mov esi, 7; mov edx, R32_T0; mov ecx, R32_A4; mov r8d, 8; call r32_i # saturating?
+    mov edi, 1; mov esi, R32_T0; mov edx, R32_ZERO; call r32_emit_b_long; push rax
     RV32_ADDI R32_A0, R32_ZERO, 0                # (TRAP_OVERFLOW - 1) << 30
     mov edi, HELPER_TRAP; call r32_emit_call_helper
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j
+    mov edi, 0x13; mov esi, 5; mov edx, R32_T0; mov ecx, R32_T5; mov r8d, 0x41F; call r32_i # srai t0, t5, 31
+    mov edi, 0x13; mov esi, 4; mov edx, R32_T0; mov ecx, R32_T0; mov r8d, -1; call r32_i # not t0, t0
+    mov edi, R32_T1; mov esi, 0x80000000; call r32_li
+    mov edi, 0x33; mov esi, 4; xor edx, edx; mov ecx, R32_T1; mov r8d, R32_T0; mov r9d, R32_T1; call r32_r
+    mov edi, 0x13; mov esi, 7; mov edx, R32_T2; mov ecx, R32_A4; mov r8d, 1; call r32_i # unsigned?
+    mov edi, 0; mov esi, R32_T2; mov edx, R32_ZERO; mov ecx, 8; call r32_emit_b_short
+    RV32_ADDI R32_T1, R32_ZERO, -1
     # Done
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j              # [9]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call r32_patch_j              # [8]

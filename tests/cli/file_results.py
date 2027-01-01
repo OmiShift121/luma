@@ -419,6 +419,36 @@ function main() {
     println(u64.MAX +% 1);
     println(sum6(10000000000, 20000000000, 30000000000, 40000000000, 50000000000, 60000000000));
 
+    // Narrow operands must be extended in either position and take two
+    // parameter slots when the callee expects a 64-bit integer.
+    let narrow: i32 = -500;
+    let positive: u32 = 4000000000;
+    const widened: i64 = narrow;
+    println(widened);
+    println(a + narrow);
+    println(narrow + a);
+    println(sum6(narrow, positive, narrow, 1, 2, 3));
+    let source = [5000000000, -7000000000];
+    const copy = source;
+    source[0] = 0;
+    println(copy[0]);
+    println(copy[1]);
+    let low: i64 = i64.MIN;
+    let high: i64 = i64.MAX;
+    let seven: u64 = 7;
+    let three: u64 = 3;
+    let top: u64 = u64.MAX;
+    println(seven +| three);
+    println(seven -| three);
+    println(seven *| three);
+    println(top +| three);
+    println(three -| seven);
+    println(top *| three);
+    println(high +| 1);
+    println(low -| 1);
+    println(low *| -2);
+    println(low *| 2);
+    println(low *| 1);
     // 64-bit switch, for-range, struct, enum, Result, formatting
     switch (deadline - 99) {
         case 4294967296: { println("hit4g"); }
@@ -460,6 +490,11 @@ function main() {
         "18000000000\n882\n"
         "-9223372036854775808\n0\n"
         "210000000000\n"
+        "-500\n4999999500\n4999999500\n3999999006\n"
+        "5000000000\n-7000000000\n"
+        "10\n4\n21\n18446744073709551615\n0\n18446744073709551615\n"
+        "9223372036854775807\n-9223372036854775808\n"
+        "9223372036854775807\n-9223372036854775808\n-9223372036854775808\n"
         "hit4g\n"
         "20000000006\n"
         "-6000000000\n15000000000000000000\n"

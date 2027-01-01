@@ -163,8 +163,11 @@ a32_emit_binop64:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
     cmp ebx, TOK_PLUS;       je .La32b64_add
+    cmp ebx, TOK_PLUS_SAT;   je .La32b64_add
     cmp ebx, TOK_MINUS;      je .La32b64_sub
+    cmp ebx, TOK_MINUS_SAT;  je .La32b64_sub
     cmp ebx, TOK_STAR;       je .La32b64_mul
+    cmp ebx, TOK_STAR_SAT;   je .La32b64_mul
     cmp ebx, TOK_SLASH;      je .La32b64_div
     cmp ebx, TOK_PERCENT;    je .La32b64_rem
     cmp ebx, TOK_AMP;        je .La32b64_and
@@ -201,6 +204,7 @@ a32_emit_binop64:
 .La32b64_add:
     mov edi, 0xE0900002; call a32_emit32            # adds r0, r0, r2
     mov edi, 0xE0B11003; call a32_emit32            # adcs r1, r1, r3
+    cmp ebx, TOK_PLUS_SAT; je .La32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .La32b64_ret
     mov edi, CC_VS
     cmp r12d, TY_U64; jne 1f
@@ -211,6 +215,7 @@ a32_emit_binop64:
 .La32b64_sub:
     mov edi, 0xE0500002; call a32_emit32            # subs r0, r0, r2
     mov edi, 0xE0D11003; call a32_emit32            # sbcs r1, r1, r3
+    cmp ebx, TOK_MINUS_SAT; je .La32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .La32b64_ret
     mov edi, CC_VS
     cmp r12d, TY_U64; jne 1f
@@ -218,11 +223,28 @@ a32_emit_binop64:
 1:  mov esi, TRAP_OVERFLOW; call a32_emit_b_trap
     jmp .La32b64_ret
 
+# If a signed add/sub overflows, clamp according to the inverted result sign.
+.La32b64_sat:
+    cmp r12d, TY_U64; je 1f
+    mov edi, 0x61A00FC1; call a32_emit32            # movvs r0, r1, asr #31
+    mov edi, 0x62201102; call a32_emit32            # eorvs r1, r0, #0x80000000
+    jmp .La32b64_ret
+1:  cmp ebx, TOK_MINUS_SAT; je 2f
+    mov edi, 0x23E00000; call a32_emit32            # mvncs r0, #0
+    mov edi, 0x23E01000; call a32_emit32            # mvncs r1, #0
+    jmp .La32b64_ret
+2:  mov edi, 0x33A00000; call a32_emit32            # movcc r0, #0
+    mov edi, 0x33A01000; call a32_emit32            # movcc r1, #0
+    jmp .La32b64_ret
+
 .La32b64_mul:
+    cmp ebx, TOK_STAR_SAT; je 2f
     mov esi, 2
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne 1f
-    xor esi, esi
+2:  xor esi, esi
     cmp r12d, TY_U64; sete sil
+    cmp ebx, TOK_STAR_SAT; jne 1f
+    or esi, 8
 1:  mov edi, 0xE3A0C000; or edi, esi; call a32_emit32 # mov r12, #mode
     mov edi, A32_HELPER_MUL64; call a32_emit_bl_helper
     jmp .La32b64_ret
@@ -369,8 +391,11 @@ a32_emit_expr:
 
 .La32e_ident:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call a32_var_type; mov ebx, eax
-    mov edi, ebx; call ty_agg_size; test eax, eax; jz 1f
-    mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call a32_lea_var; jmp .La32e_ret
+    # A fixed array used as a copy source evaluates to its base address.
+    cmp al, TY_ARRAY_BASE; jb 2f
+    cmp al, TY_ARRAY_BASE + 16; jb 3f
+2:  mov edi, ebx; call ty_agg_size; test eax, eax; jz 1f
+3:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call a32_lea_var; jmp .La32e_ret
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, ebx; call a32_load_var_typed; jmp .La32e_ret
 
 .La32e_enum_val:

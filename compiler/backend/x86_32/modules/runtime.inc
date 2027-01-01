@@ -1113,7 +1113,7 @@ SEC_RODATA
     .byte 0xe9
 .Lx32m_trap: .long 0
 
-# mul64: [esp+4]=a_lo, [esp+8]=a_hi, edx:eax=b, ecx=mode(0=wrap,1=i64,2=u64) -> edx:eax
+# mul64: [esp+4]=a_lo, [esp+8]=a_hi, edx:eax=b, ecx=mode(0=wrap,1=i64,2=u64,bit2=saturate) -> edx:eax
 .Lx32m_mul64:
     push ebx
     push esi
@@ -1136,11 +1136,11 @@ SEC_RODATA
     pop ebx
     ret 8
 .Lx32m_mul_chk:
-    push ecx                          # [esp+0]=mode (1 or 2)
+    push ecx                          # [esp+0]=mode
     push 0                            # [esp+0]=neg_res, [esp+4]=mode
     # frame shifted by 8: a_lo=esi, a_hi=edi, b_lo=eax, b_hi=edx
-    cmp dword ptr [esp + 4], 1
-    jne 1f
+    test dword ptr [esp + 4], 1
+    jz 1f
     # Signed: record result sign and take unsigned magnitudes
     mov ebx, edi
     xor ebx, edx
@@ -1183,8 +1183,8 @@ SEC_RODATA
     add edx, dword ptr [esp]          # p_hi
     jc .Lx32m_mul_ovf2
     add esp, 4
-    cmp dword ptr [esp + 4], 1
-    jne 9f
+    test dword ptr [esp + 4], 1
+    jz 9f
     # Signed range check on unsigned magnitude edx:eax
     cmp dword ptr [esp], 0
     jne 3f
@@ -1209,6 +1209,18 @@ SEC_RODATA
 .Lx32m_mul_ovf2:
     add esp, 4
 .Lx32m_mul_ovf:
+    test dword ptr [esp + 4], 4
+    jz 1f
+    mov eax, -1
+    mov edx, -1
+    test dword ptr [esp + 4], 1
+    jz 9b                             # u64.MAX
+    mov eax, dword ptr [esp]
+    dec eax                           # 0 if negative, -1 if positive
+    mov edx, eax
+    xor edx, 0x80000000
+    jmp 9b
+1:
     add esp, 8
     pop edi
     pop esi

@@ -3523,6 +3523,16 @@ function main() {
     const big2: i64 = 3000000000;
     if (big1 + big2 != 8000000000) { os.exit(54); }
     if (os.nowMs() != 1761242011256) { os.exit(55); }
+    let small: i32 = -500;
+    let high: i64 = i64.MAX;
+    let low: i64 = i64.MIN;
+    let top: u64 = u64.MAX;
+    if (big1 + small != 4999999500 || small + big1 != 4999999500) { os.exit(56); }
+    if (high +| 1 != high || low -| 1 != low) { os.exit(57); }
+    if (low *| 2 != low || low *| -2 != high) { os.exit(58); }
+    if (top *| 3 != top || top +| 1 != top || (top -| top) -| 1 != 0) { os.exit(59); }
+    const copy = a;
+    if (copy[3] != 40) { os.exit(60); }
     // 55 + 10 + 17 + 25 = 107
     if (os.argc() > 999) {
         fs.mkdir("unused");

@@ -117,15 +117,15 @@ a32_emit_runtime_helpers:
     mov edi, 0x12611000; call a32_emit32            # rsbne r1, r1, #0
     mov edi, 0xE8BD8070; call a32_emit32            # pop {r4, r5, r6, pc}
 
-    # --- A32_HELPER_MUL64(r1:r0=a, r3:r2=b, r12=mode: 0=signed,1=unsigned,2=wrap) -> r1:r0 ---
+    # --- A32_HELPER_MUL64(r1:r0=a, r3:r2=b, r12=mode: 0=signed,1=unsigned,2=wrap,bit3=saturate) -> r1:r0 ---
 .La32h_mul64:
     bt rbx, A32_HELPER_MUL64; jnc .La32h_divmod64
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + A32_HELPER_MUL64 * 8], rax
     mov edi, 0xE92D41F0; call a32_emit32            # push {r4, r5, r6, r7, r8, lr}
     mov edi, 0xE1A0800C; call a32_emit32            # mov r8, r12 (mode)
-    mov edi, 0xE3580000; call a32_emit32            # cmp r8, #0 (signed?)
+    mov edi, 0xE3180003; call a32_emit32            # tst r8, #3 (signed?)
     mov edi, CC_NE; call a32_emit_b_ph; push rax    # [1] not signed
-    mov edi, 0xE0218003; call a32_emit32            # eor r8, r1, r3 (bit31 = sign)
+    mov edi, 0xE0217003; call a32_emit32            # eor r7, r1, r3 (bit31 = sign)
     mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
     mov edi, CC_GE; call a32_emit_b_ph; push rax
     mov edi, 0xE2700000; call a32_emit32            # rsbs r0, r0, #0
@@ -137,7 +137,8 @@ a32_emit_runtime_helpers:
     mov edi, 0xE2E33000; call a32_emit32            # rsc r3, r3, #0
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     # Mark signed mode via bit 0=0, bit 1=0, bit 31=neg_sign, bit 2=1 (signed flag)
-    mov edi, 0xE2088102; call a32_emit32            # and r8, r8, #0x80000000
+    mov edi, 0xE2077102; call a32_emit32            # and r7, r7, #0x80000000
+    mov edi, 0xE1888007; call a32_emit32            # orr r8, r8, r7
     mov edi, 0xE3888004; call a32_emit32            # orr r8, r8, #4 (signed flag)
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [1]
     # Unsigned 64x64 -> lo64 in r5:r4, overflow-nonzero flag in r7
@@ -180,8 +181,15 @@ a32_emit_runtime_helpers:
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [6]
     mov rax, qword ptr [rsp + 24]                   # [3] (under [9],[8],[4])
     mov edi, eax; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
+    mov edi, 0xE3180008; call a32_emit32            # tst r8, #8
+    mov edi, CC_NE; call a32_emit_b_ph; push rax
     mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
     mov edi, HELPER_TRAP; call a32_emit_bl_helper
+    pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
+    mov edi, 0xE1E04FC8; call a32_emit32            # mvn r4, r8, asr #31
+    mov edi, 0xE2245102; call a32_emit32            # eor r5, r4, #0x80000000
+    mov edi, 0xE3180001; call a32_emit32            # tst r8, #1 (unsigned?)
+    mov edi, 0x13E05000; call a32_emit32            # mvnne r5, #0
     # Done
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [9]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b # [8]
