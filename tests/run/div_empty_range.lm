@@ -1,0 +1,17 @@
+function main() {
+    let d = 0;
+    if (d > 0) {
+        println(100 / d + 1);
+    }
+
+    let total = 0;
+    for (const i of 1..1) {
+        total += 100 / i;
+    }
+    println(total);
+
+    for (const i of 1..3) {
+        total += 100 / i;
+    }
+    println(total);
+}
