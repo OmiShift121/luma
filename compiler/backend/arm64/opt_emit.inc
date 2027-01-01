@@ -12,6 +12,11 @@ a64_var_klen_off:   .quad 0                     # i32 stack offset below x29 for
 a64_var_tried:      .quad 0                     # u8 scratch flag during interval regalloc
 .p2align 3
 a64_scan_pos:       .quad 0                     # monotonic AST timestamp during a64_scan_node
+# Rewind/lifetime barriers for shadow string lengths in string-mutable functions.
+a64_bnd_cnt:        .quad 0                     # recorded barrier count (0..A64_BND_MAX)
+a64_bnd_over:       .quad 0                     # 1 if the table overflowed (disable the optimization)
+.equ A64_BND_MAX, 1024
+a64_bnd_tab:        .space A64_BND_MAX * 4      # u32 timestamps: arena rewinds, loop entries, user calls
 a64_hoist_f64_on:   .quad 0                     # 1 when d6 holds a loop-hoisted f64 constant
 a64_hoist_f64_bits: .quad 0                     # IEEE-754 bits hoisted into d6
 a64_div1_var:       .quad 0                     # var_id known == 1.0 (or -1) for x / 1.0 -> x fold
@@ -328,6 +333,22 @@ a64_add_weight:
     mov dword ptr [rcx + rdi * 4], r8d
 9:  ret
 
+# a64_add_boundary: record the current AST timestamp as a shadow-length barrier.
+# Used when the program rewinds the string arena: a variable whose lifetime
+# spans a rewind, a loop entry or a user call must not keep a cached length.
+a64_add_boundary:
+    mov rax, qword ptr [rip + a64_bnd_cnt]
+    cmp rax, A64_BND_MAX
+    jae 1f
+    mov rcx, qword ptr [rip + a64_scan_pos]
+    lea rdx, [rip + a64_bnd_tab]
+    mov dword ptr [rdx + rax * 4], ecx
+    inc rax
+    mov qword ptr [rip + a64_bnd_cnt], rax
+    ret
+1:  mov qword ptr [rip + a64_bnd_over], 1
+    ret
+
 # a64_extend_loop_live(edi=loop_start, esi=loop_end): extend loop-carried vars across back-edge
 a64_extend_loop_live:
     mov r8, qword ptr [rip + a64_var_first]
@@ -517,6 +538,7 @@ a64_scan_node:
 
 .Lasn_while:
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start (strictly > all prior defs!)
     mov ebx, r13d
     shl ebx, 3
@@ -539,6 +561,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -575,6 +598,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -601,6 +625,7 @@ a64_scan_node:
     jmp .Lasn_ret
 .Lasn_fr_unrolled:
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]
     mov ebx, r13d
     shl ebx, 3
@@ -619,6 +644,7 @@ a64_scan_node:
     mov esi, r13d
     call a64_scan_node
     inc qword ptr [rip + a64_scan_pos]
+    call a64_add_boundary
     push qword ptr [rip + a64_scan_pos]     # loop_start
     mov ebx, r13d
     shl ebx, 3
@@ -708,6 +734,12 @@ a64_scan_node:
 
 .Lasn_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
+    cmp ebx, BUILTIN_OS_STR_REWIND; je .Lasn_call_bnd
+    cmp rbx, qword ptr [rip + g_fn_count]; jb .Lasn_call_bnd
+    jmp .Lasn_call_go
+.Lasn_call_bnd:
+    call a64_add_boundary
+.Lasn_call_go:
     cmp ebx, BUILTIN_ADDR_OF;     je .Lasn_addrof
     cmp ebx, BUILTIN_FN_PTR;      je .Lasn_ret
     cmp ebx, BUILTIN_ASM;         je .Lasn_ret
@@ -1020,6 +1052,8 @@ a64_analyze_fn:
     jmp 2b
 3:
     mov qword ptr [rip + a64_scan_pos], 2
+    mov qword ptr [rip + a64_bnd_cnt], 0
+    mov qword ptr [rip + a64_bnd_over], 0
     mov rdi, qword ptr [r14 + NODE_OFF_B]
     mov esi, 1
     call a64_scan_node
@@ -1217,8 +1251,12 @@ a64_analyze_fn:
     lea rax, [r14 + 16]
     mov qword ptr [rip + a64_str_cache_off], rax
 1:
-    # A single assignment does not guarantee that the bytes stay unchanged.
-    cmp qword ptr [rip + cg_str_may_change], 0
+    # Shadow string lengths read the length returned by a stdlib call. With no
+    # mutations they are always valid. In a rewind-only ARM64 program they stay
+    # valid while the variable's lifetime contains no arena rewind, loop entry
+    # or user call; arena rewinds inside loops are covered by the loop barrier.
+    # Untracked mutations, threads and exported entry points disable the shadow.
+    cmp qword ptr [rip + cg_str_reset_shared], 0
     jne .Laaf_klen_done
     xor r8d, r8d
 .Laaf_klen_loop:
@@ -1227,6 +1265,28 @@ a64_analyze_fn:
     movzx eax, byte ptr [rcx + r8]
     and eax, 7
     cmp eax, 4; jne .Laaf_klen_next
+    cmp qword ptr [rip + cg_str_may_change], 0
+    je .Laaf_klen_var_ok
+    cmp qword ptr [rip + a64_bnd_over], 0
+    jne .Laaf_klen_next
+    mov r10, qword ptr [rip + a64_var_first]
+    mov edi, dword ptr [r10 + r8 * 4]       # first reference (definition)
+    mov r10, qword ptr [rip + a64_var_last]
+    mov esi, dword ptr [r10 + r8 * 4]       # last reference
+    cmp edi, 0; jl .Laaf_klen_next
+    lea rdx, [rip + a64_bnd_tab]
+    mov rcx, qword ptr [rip + a64_bnd_cnt]
+    xor r11d, r11d
+.Laaf_klen_bnd:
+    cmp r11, rcx; jae .Laaf_klen_var_ok
+    mov eax, dword ptr [rdx + r11 * 4]
+    cmp eax, edi; jle .Laaf_klen_bnd_next   # barrier at or before definition is fine
+    cmp eax, esi; jge .Laaf_klen_var_ok     # sorted: barrier at/after last use is fine
+    jmp .Laaf_klen_next                     # barrier strictly inside the lifetime
+.Laaf_klen_bnd_next:
+    inc r11
+    jmp .Laaf_klen_bnd
+.Laaf_klen_var_ok:
     mov rsi, qword ptr [rip + a64_cur_vmeta]
     mov eax, dword ptr [rsi + r8 * 4]
     test eax, VMETA_BYREF; jnz .Laaf_klen_next

@@ -3128,6 +3128,103 @@ _luma_a64_stdlib_ext_start:
 
 // op 17: path.join(x1=a, x2=b, x5=alloc_fn) -> str (ZERO STACK + Cached Len + Direct Bump-Alloc + GPR Copy!)
 .Lse_path_join_fast:
+    // Persistent template hit: same (a, b) pointers as the last cached join
+    // whose output fit the 256-byte BSS template. The key words live at
+    // x6+0x118/0x120 (never cleared by an arena rewind). A key is still valid
+    // only while the string is not inside the reusable arena tail
+    // [cur, cur+rem) of the current slab.
+    cbnz x16, .Lpjl_normal
+    ldr x15, [x6, #0x100]           // template total_len (0 = none)
+    cbz x15, .Lpjl_normal
+    ldr x8, [x6, #0x120]
+    cmp x2, x8
+    b.ne .Lpjl_normal
+    ldr x8, [x6, #0x118]
+    cmp x1, x8
+    b.ne .Lpjl_normal
+    sub x11, x6, #0x50, lsl #12
+    sub x11, x11, #0x100            // &arena_hdr
+    ldp x8, x9, [x11]               // cur, rem
+    cbz x8, .Lpjl_tmpl_checkb
+    sub x10, x1, x8                 // a - cur
+    cmp x10, x9                     // a in [cur, cur+rem) iff unsigned(a-cur) < rem
+    b.lo .Lpjl_normal
+.Lpjl_tmpl_checkb:
+    cmp x8, #0
+    b.eq .Lpjl_tmpl_alloc
+    sub x10, x2, x8
+    cmp x10, x9
+    b.lo .Lpjl_normal
+.Lpjl_tmpl_alloc:
+    add x0, x15, #8
+    and x0, x0, #-8                 // aligned alloc size (len + NUL rounded to 8)
+    cbz x8, .Lpjl_tmpl_slowalloc
+    cmp x9, x0
+    b.lo .Lpjl_tmpl_slowalloc
+    sub x9, x9, x0
+    add x10, x8, x0
+    stp x10, x9, [x11]
+.Lpjl_tmpl_copy:
+    add x10, x6, #0x200
+    cmp x15, #16
+    b.lo .Lpjl_tc8
+    mov x9, #0
+    sub x11, x15, #16
+.Lpjl_tc16:
+    ldr q0, [x10, x9]
+    str q0, [x8, x9]
+    add x9, x9, #16
+    cmp x9, x11
+    b.lo .Lpjl_tc16
+    ldr q0, [x10, x11]
+    str q0, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc8:
+    cmp x15, #8
+    b.lo .Lpjl_tc4
+    sub x11, x15, #8
+    ldr x9, [x10]
+    str x9, [x8]
+    ldr x9, [x10, x11]
+    str x9, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc4:
+    cmp x15, #4
+    b.lo .Lpjl_tc1
+    sub x11, x15, #4
+    ldr w9, [x10]
+    str w9, [x8]
+    ldr w9, [x10, x11]
+    str w9, [x8, x11]
+    b .Lpjl_tc_done
+.Lpjl_tc1:
+    mov x9, #0
+.Lpjl_tc1l:
+    cmp x9, x15
+    b.hs .Lpjl_tc_done
+    ldrb w11, [x10, x9]
+    strb w11, [x8, x9]
+    add x9, x9, #1
+    b .Lpjl_tc1l
+.Lpjl_tc_done:
+    strb wzr, [x8, x15]
+    ldr x12, [x6, #0x108]           // last_slash
+    stp x8, x12, [x6, #0xA0]
+    ldr x9, [x6, #0x110]            // ext_len
+    stp x8, x9, [x6, #0xB0]
+    stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0
+    mov x0, x8
+    mov x1, x15
+    ret
+.Lpjl_tmpl_slowalloc:
+    mov x17, x30
+    add x0, x15, #1
+    blr x5
+    mov x30, x17
+    cbz x0, .Lpjl_normal
+    mov x8, x0
+    b .Lpjl_tmpl_copy
+.Lpjl_normal:
     // Fast Slot 5/4 cached strlen for b (check Slot 5 first — typical hit on 1st cmp!)
     ldp x8, x13, [x6, #0x90]
     cmp x2, x8
@@ -3283,7 +3380,7 @@ _luma_a64_stdlib_ext_start:
     // If p does not end with '/' and contains '/' in its last 8 bytes, populate [0xA0] (last_slash) & [0xB0] (ext_len)!
     lsr x9, x10, #56
     cmp x9, #'/'
-    b.eq .Lpjl_ret_fast
+    b.eq .Lpjl_make_template
     mov x14, #0x7f7f7f7f7f7f7f7f
     mov x12, #0x8080808080808080
     ldr x11, .Lswar_slash
@@ -3292,7 +3389,7 @@ _luma_a64_stdlib_ext_start:
     add x0, x0, x14
     orr x0, x0, x9
     bics x0, x12, x0
-    b.eq .Lpjl_ret_fast
+    b.eq .Lpjl_make_template
     clz x0, x0
     sub x11, x15, #1
     sub x11, x11, x0, lsr #3        // x11 = last_slash (in [total_len-8 .. total_len-2])
@@ -3313,11 +3410,77 @@ _luma_a64_stdlib_ext_start:
     b.le .Lpjl_ext_zero             // dotfile or dot before slash -> ext_len = 0
     sub x9, x15, x9                 // ext_len = total_len - dot_pos
     stp x8, x9, [x6, #0xB0]
-    mov x0, x8
-    mov x1, x15
-    ret
+    b .Lpjl_make_template
 .Lpjl_ext_zero:
     stp x8, xzr, [x6, #0xB0]
+.Lpjl_make_template:
+    // Remember this join output so an identical (a, b) pair can be served from
+    // the BSS template without re-deriving separators or scanning for the
+    // basename. A trailing '/' has different basename/dirname rules, so those
+    // outputs are never cached. Outputs longer than 256 bytes are not cached.
+    cbz x15, .Lpjl_ret_fast
+    sub x9, x15, #1
+    ldrb w11, [x8, x9]
+    cmp w11, #'/'
+    b.ne .Lpjl_mt_slash_ok
+    str xzr, [x6, #0x100]
+    b .Lpjl_ret_fast
+.Lpjl_mt_slash_ok:
+    cmp x15, #256
+    b.ls .Lpjl_mt_fit
+    str xzr, [x6, #0x100]
+    b .Lpjl_ret_fast
+.Lpjl_mt_fit:
+    cbz x15, .Lpjl_ret_fast
+    add x10, x6, #0x200
+    mov x9, #0
+.Lpjl_mt_cp:
+    cmp x9, x15
+    b.hs .Lpjl_mt_cpd
+    ldrb w11, [x8, x9]
+    strb w11, [x10, x9]
+    add x9, x9, #1
+    b .Lpjl_mt_cp
+.Lpjl_mt_cpd:
+    mov x12, x15
+.Lpjl_mt_sl:
+    cmp x12, #0
+    b.eq .Lpjl_mt_sl0
+    sub x12, x12, #1
+    ldrb w11, [x8, x12]
+    cmp w11, #'/'
+    b.ne .Lpjl_mt_sl
+    b .Lpjl_mt_sld
+.Lpjl_mt_sl0:
+    mov x12, #-1
+.Lpjl_mt_sld:
+    stp x8, x12, [x6, #0xA0]
+    str x12, [x6, #0x108]           // template last_slash
+    mov x9, x15
+.Lpjl_mt_ext:
+    cmp x9, #0
+    b.eq .Lpjl_mt_ext0
+    sub x9, x9, #1
+    cmp x9, x12
+    b.le .Lpjl_mt_ext0
+    ldrb w11, [x8, x9]
+    cmp w11, #'.'
+    b.ne .Lpjl_mt_ext
+    cbz x9, .Lpjl_mt_ext0
+    add x11, x12, #1
+    cmp x9, x11
+    b.eq .Lpjl_mt_ext0
+    sub x14, x15, x9
+    stp x8, x14, [x6, #0xB0]
+    str x14, [x6, #0x110]           // template ext_len
+    b .Lpjl_mt_save
+.Lpjl_mt_ext0:
+    stp x8, xzr, [x6, #0xB0]
+    str xzr, [x6, #0x110]
+.Lpjl_mt_save:
+    str x1, [x6, #0x118]            // template key: a pointer
+    str x2, [x6, #0x120]            // template key: b pointer
+    str x15, [x6, #0x100]           // template total_len (published last)
 .Lpjl_ret_fast:
     mov x0, x8
     mov x1, x15
@@ -3364,9 +3527,7 @@ _luma_a64_stdlib_ext_start:
 .Lpjl_fin:
     strb wzr, [x16, x13]
     stp x8, x15, [x6, #0x40]        // cache joined path in Slot 0!
-    mov x0, x8
-    mov x1, x15
-    ret
+    b .Lpjl_make_template
 .Lpjl_ret_a:
     mov x17, x30
     mov x15, x1

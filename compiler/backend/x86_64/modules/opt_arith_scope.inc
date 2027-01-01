@@ -1060,6 +1060,11 @@ cg_detect_prog_mt:
     # change the first NUL without changing any of the string bindings.
     mov rax, qword ptr [rip + g_recv_used]
     mov qword ptr [rip + cg_str_may_change], rax
+    # Untracked mutations (receives, extern calls, unsafe blocks, raw memory
+    # writes, asm, pointer-to-string views) invalidate the shared caches on
+    # every helper call. An explicit arena rewind already clears them at the
+    # rewind site, so it only marks the program as string-mutable.
+    mov qword ptr [rip + cg_str_reset_shared], rax
     mov qword ptr [rip + cg_prog_is_mt], 0
     mov qword ptr [rip + cg_prog_has_unsafe], 0
     mov qword ptr [rip + cg_str_arena_bss_off], -1
@@ -1070,6 +1075,7 @@ cg_detect_prog_mt:
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
     jz .Ldmt_check_export
     mov qword ptr [rip + cg_str_may_change], 1
+    mov qword ptr [rip + cg_str_reset_shared], 1
 .Ldmt_check_export:
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT_C | FLAG_FN_ASYNC
     jnz .Ldmt_fn_mt
@@ -1089,18 +1095,24 @@ cg_detect_prog_mt:
     test dword ptr [rax + NODE_OFF_FLAGS], FLAG_UNSAFE
     jz 5f
     mov qword ptr [rip + cg_prog_has_unsafe], 1
+    mov qword ptr [rip + cg_str_may_change], 1
+    mov qword ptr [rip + cg_str_reset_shared], 1
     jmp 5f
 31: cmp r8d, NODE_CALL; jne 32f
     mov r9d, dword ptr [rax + NODE_OFF_SYM]
     cmp r9d, BUILTIN_MEM_WRITE; je .Ldmt_write
     cmp r9d, BUILTIN_ASM; je .Ldmt_write
     cmp r9d, BUILTIN_OS_PTR_TO_STR; je .Ldmt_write
-    cmp r9d, BUILTIN_OS_STR_REWIND; je .Ldmt_write
+    cmp r9d, BUILTIN_OS_STR_REWIND; je .Ldmt_rewind
     cmp r9d, BUILTIN_SYNC_SPAWN; je .Ldmt_spawn
     sub r9d, BUILTIN_MEM_WRITE8
     cmp r9d, BUILTIN_MEM_WRITE32 - BUILTIN_MEM_WRITE8
     ja 5f
 .Ldmt_write:
+    mov qword ptr [rip + cg_str_may_change], 1
+    mov qword ptr [rip + cg_str_reset_shared], 1
+    jmp 5f
+.Ldmt_rewind:
     mov qword ptr [rip + cg_str_may_change], 1
     jmp 5f
 .Ldmt_spawn:
@@ -1121,11 +1133,23 @@ cg_detect_prog_mt:
 .Ldmt_ret:
     # A native caller can refill the same input array between exported
     # calls. Only the shared keys outlive the current stack frame.
+    # On ARM64 every arena rewind clears the shared string caches at the
+    # rewind site (os.strRewind, scope exit and evac), so a rewind-only
+    # program needs no per-call reset. Other backends stay conservative.
+    mov rdx, qword ptr [rip + g_target]
+    cmp edx, TARGET_MACOS_ARM64;   je .Ldmt_arm64
+    cmp edx, TARGET_LINUX_ARM64;   je .Ldmt_arm64
+    cmp edx, TARGET_UEFI_ARM64;    je .Ldmt_arm64
+    cmp edx, TARGET_WINDOWS_ARM64; je .Ldmt_arm64
+    cmp edx, TARGET_FREEBSD_ARM64; je .Ldmt_arm64
+    mov rax, qword ptr [rip + cg_str_may_change]
+    or qword ptr [rip + cg_str_reset_shared], rax
+.Ldmt_arm64:
     xor eax, eax
-    cmp qword ptr [rip + g_target], TARGET_OBJ
+    cmp edx, TARGET_OBJ
     sete al
     or rax, qword ptr [rip + cg_prog_is_mt]
-    or rax, qword ptr [rip + cg_str_may_change]
+    or rax, qword ptr [rip + cg_str_reset_shared]
     mov qword ptr [rip + cg_str_reset_shared], rax
     ret
 
