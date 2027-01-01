@@ -1,6 +1,10 @@
 (* Luma 0.11.0 core syntax. See parts/syntax.md for type restrictions,
    inference, template string escapes and target-specific support. *)
 
+(* INT includes decimal and hexadecimal. After 0.11.0 INT also includes
+   0[bB] followed by [01] digits or 0[oO] followed by [0-7] digits,
+   optionally separated by single underscores. *)
+
 program        = { directive | import_decl | enum_decl | struct_decl | impl_decl | function_decl | stmt } EOF ;
                  (* stmt only in the main file *)
 

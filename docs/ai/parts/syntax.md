@@ -35,7 +35,9 @@ is in scope, `await(task)` calls it. Use `await task` to await the result.
 | `readonly T[]`, `T[]` | slices (pointer + length); function parameters only (`readonly T[]` is read-only, `T[]` is mutable) |
 | `void` | no return value |
 
-- Integer literals: decimal `1_000_000` or hex `0xFF_FF`. Float literals: `3.14`, `1_000.5`, `2.5e-4`. **Not supported:** binary `0b...` and octal `0o...` (`E0002`).
+- Integer literals can be decimal (`1_000_000`) or hexadecimal (`0xFF_FF`). A leading zero alone keeps a number decimal.
+- **After 0.11.0** both compilers also accept binary (`const mask: u8 = 0b1010_0001;`) and octal (`0o755`). You can capitalize the prefix (`0B`, `0O`) and put a single underscore between digits. Each prefix must be followed by at least one digit. Invalid digits, misplaced separators in binary or octal, and values above `u64.MAX` produce `E0001`.
+- Examples of float literals include `3.14`, `1_000.5` and `2.5e-4`.
 - `const x = 1;` infers `i64`; `const f = 1.5;` infers `f64`. Numeric literals adapt to the expected type and integer literals are range checked (`E0402`).
 - Smaller integer types widen implicitly only when no value can be lost (`u8` → `i16`, `i32` → `i64`). Int ↔ float, `f32` ↔ `f64`, signed → unsigned, and narrowing need explicit `as`.
 - Limits, sizes & parsing: `i8.MIN`, `i32.MAX`, `u64.MAX`, `f32.MAX`, `f64.MIN`, `StructName.SIZE`, `i64.parse(s): Result<i64, str>` (works on all integer types `i8`..`u64`), `x.toString()` / `toString(x)`.

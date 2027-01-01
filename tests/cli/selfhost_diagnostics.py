@@ -89,6 +89,15 @@ def variants(compiler, work, full=False):
                 actual = actual[0]
             assert actual == code, (mode, source, code, actual)
 
+    for literal in (
+        "0b", "0B2", "0b_1", "0b1_", "0b1__0", "0b10z",
+        "0o", "0O8", "0o_7", "0o7_", "0o7__1", "0o10x",
+        "0x", "0x_", "0xFG", bin(1 << 64), oct(1 << 64), hex(1 << 64),
+    ):
+        check(f"println({literal});", "E0001", site=(src, 1, 9))
+    check("const n: u8 = 0b1_0000_0000;", "E0402", site=(src, 1, 15))
+    check("const n: u8 = 0o400;", "E0402", site=(src, 1, 15))
+
     for op in ("<", "<=", ">", ">=", "&&", "||"):
         check(f'const s = "cat"; println("dog" {op} s);', "E0401")
     check('const s = "dog"; println("dog" == s && s != "cat");', output=b"true\n")

@@ -11,7 +11,7 @@ Every Luma compiler error prints:
 ## Code Table
 | Code | Category | Meaning | Fix |
 | :--- | :--- | :--- | :--- |
-| `E0001` | Lexer | Unexpected character or unterminated string | Fix syntax or close quotes `"` |
+| `E0001` | Lexer | Unexpected character, unterminated string or invalid integer literal | Close quotes, check digits and separators, and keep integer literals within 64 bits |
 | `E0002` | Parser | Unexpected token / missing delimiter (`;`, `)`, `}`) | Insert expected token |
 | `E0101` | Memory Safety | Unsafe operation, `extern "C"` call, or `unsafe const`/`let` used in safe context | Wrap in `unsafe { ... }` or use safe `const`/`let` |
 | `E0201` | Mutability | Assignment to `const` binding or `readonly T[]` slice, or passing `const` array as `T[]` | Change `const` to `let`, or parameter to `readonly T[]` |
