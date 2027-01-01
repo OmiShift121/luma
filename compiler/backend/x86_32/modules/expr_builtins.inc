@@ -22,6 +22,12 @@ x32_emit_binop:
     cmp ebx, TOK_PLUS_WRAP;  je .Lx32b_addw
     cmp ebx, TOK_MINUS_WRAP; je .Lx32b_subw
     cmp ebx, TOK_STAR_WRAP;  je .Lx32b_mulw
+    cmp ebx, TOK_STAR_SAT;   jne .Lx32b_ret
+    cmp r12d, TY_U32; je 1f
+    cmp r12d, TY_U64; jne .Lx32b_ret
+1:  mov edi, 0xE1F7; call x32_u16                   # mul ecx
+    mov edi, 0xC919; call x32_u16                   # sbb ecx, ecx (all ones if high word != 0)
+    mov edi, 0xC809; call x32_u16                   # or eax, ecx
     jmp .Lx32b_ret
 
 .Lx32b_addw:
@@ -636,7 +642,12 @@ x32_emit_expr:
     mov rdi, r13; call x32_emit_expr
     cmp r15d, TY_STR;  je 21f
     cmp r15d, TY_BOOL; je 22f
-    mov edi, HELPER_PRINT_I64;  call x32_emit_call_helper; jmp 3f
+    mov edi, r15d; call x32_is_unsigned
+    test eax, eax; jnz 23f
+    mov edi, 0x99; call x32_u8                      # cdq: sign mask in edx
+    jmp 24f
+23: mov edi, 0xD231; call x32_u16                   # xor edx, edx
+24: mov edi, HELPER_PRINT_I64; call x32_emit_call_helper; jmp 3f
 21: mov edi, HELPER_PRINT_STR;  call x32_emit_call_helper; jmp 3f
 22: mov edi, HELPER_PRINT_BOOL; call x32_emit_call_helper
 3:  test r14d, r14d; jz .Lx32e_ret

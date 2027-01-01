@@ -1226,7 +1226,11 @@ a64_emit_binop:
     jmp .Lab_ret
 .Lab_muls_narrow:
     mov edi, 0x9B017C00; call a64_emit32    # mul x0, x0, x1
-    jmp .Lab_sat_narrow
+    cmp r15d, TY_U32; jne .Lab_sat_narrow
+    # The full u32 product can exceed i64.MAX. Saturate if any upper bit is set.
+    mov edi, 0xF2607C1F; call a64_emit32    # tst x0, #0xffffffff00000000
+    mov edi, 0x5A9F0000; call a64_emit32    # csinv w0, w0, wzr, eq
+    jmp .Lab_ret
 
 .Lab_sat_u64_max:
     mov edi, 0xDA9F3000; call a64_emit32    # csinv x0, x0, xzr, cc (~0 when cs)

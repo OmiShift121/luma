@@ -2180,7 +2180,7 @@ a64_emit_branch_false:
     imul eax, esi
     dec r8d
     jnz 104b
-    mov r14d, eax                            # inv
+    push rax                                # inverse; r14 holds the branch patch count pointer
     mov eax, 0xFFFFFFFF
     xor edx, edx
     div r10d
@@ -2194,8 +2194,9 @@ a64_emit_branch_false:
     call a64_emit_expr
     xor eax, eax
 105: pop rdi
+    pop rsi                                 # inverse
     push rax
-    mov edi, 1; mov esi, r14d; call a64_mov_imm64 # w1 = inv
+    mov edi, 1; call a64_mov_imm64           # w1 = inv
     pop rax
     shl eax, 5
     mov edi, 0x1B017C00; or edi, eax         # mul w0, wN, w1

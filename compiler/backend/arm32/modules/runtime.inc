@@ -151,17 +151,16 @@ a32_emit_runtime_helpers:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     mov edi, 0xE8BD8080; call a32_emit32
 
-    # --- HELPER_PRINT_I64 (r0 = signed i32) ---
+    # --- HELPER_PRINT_I64 (r0 = word, r1 = sign mask, zero for unsigned) ---
 .La32h_pint:
     bt rbx, HELPER_PRINT_I64; jnc .La32h_pbool
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_I64 * 8], rax
     mov edi, 0xE92D40F0; call a32_emit32            # push {r4, r5, r6, r7, lr}
     mov edi, 0xE24DD020; call a32_emit32            # sub sp, sp, #32
     mov edi, 0xE28D401F; call a32_emit32            # r4 = sp + 31 (cursor)
-    mov edi, 0xE3A05000; call a32_emit32            # r5 = neg = 0
-    mov edi, 0xE3500000; call a32_emit32
-    mov edi, 0xB2600000; call a32_emit32            # rsblt r0, r0, #0
-    mov edi, 0xB3A05001; call a32_emit32            # movlt r5, #1
+    mov edi, 0xE1A05001; call a32_emit32            # mov r5, r1
+    mov edi, 0xE0200001; call a32_emit32            # eor r0, r0, r1
+    mov edi, 0xE0400001; call a32_emit32            # sub r0, r0, r1 (unsigned magnitude)
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xE3A0100A; call a32_emit32            # r1 = 10
     mov edi, 0xE3A02001; call a32_emit32            # r2 = 1 (unsigned divmod!)

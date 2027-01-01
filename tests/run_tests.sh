@@ -283,6 +283,17 @@ for SRC in "$ROOT"/tests/run/*.lm; do
     fi
 done
 
+for spec in "linux-x86|qemu-i386" "linux-arm32|qemu-arm" "riscv32|qemu-riscv32" "riscv64|qemu-riscv64"; do
+    IFS='|' read -r target runner <<< "$spec"
+    if ! command -v "$runner" >/dev/null 2>&1; then continue; fi
+    if "$LUMA" build --target "$target" "$ROOT/tests/run/unsigned_math.lm" -o "$TMP/unsigned_$target" >/dev/null &&
+        "$runner" "$TMP/unsigned_$target" | cmp - "$ROOT/tests/run/unsigned_math.out"; then
+        ok "$target unsigned arithmetic and decimal output"
+    else
+        fail "$target unsigned arithmetic and decimal output"
+    fi
+done
+
 # 11e. Runtime errors stop the program with a message and a non-zero exit code
 for SRC in "$ROOT"/tests/runtime/*.lm; do
     NAME="$(basename "$SRC" .lm)"
