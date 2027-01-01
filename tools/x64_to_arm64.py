@@ -12,6 +12,12 @@ Register Map (exact 1-to-1, zero spills, callee-saved aligned with AAPCS64):
   xmm0..7 -> v0..v7 (d0..d7 / s0..s7 / q0..q7)
   Scratch temps: x9, x10, x11, x12, x13, x14, x15, x16, x17
 
+Return addresses:
+  x86 `call` pushes the return address. Here the called function does it: a label that can be
+  called starts with `str x30, [x28, #-8]!` and `ret` becomes `ldr x30, [x28], #8 ; ret`, so a
+  call is one `bl` and stack offsets stay the same. Jumping or falling into such a label enters
+  after that first instruction. A jump to another file takes the return address off the stack first.
+
 Carry Flag Convention (canonical everywhere, including across call/ret):
   AArch64 C == ~x86_CF (C=0 means x86 CF=1 / borrow / bit=1; C=1 means x86 CF=0).
   This matches AArch64 `cmp`/`subs` natively so `jb`/`jc` -> `b.lo`, `jae`/`jnc` -> `b.hs`,
@@ -1151,18 +1157,21 @@ class Translator:
         if name == "_open":
             self.emit("    sub sp, sp, #16")
             self.emit("    str x2, [sp]")
-            self.emit(f"    str x30, [x28, #-8]!")
             self.emit(f"    bl {name}")
-            self.emit("    ldr x30, [x28], #8")
             self.emit("    add sp, sp, #16")
             self.emit("    sxtw x0, w0")
+            if tail:
+                self.emit_ret()
             return
         if tail:
+            self.emit("    ldr x30, [x28], #8")
             self.emit(f"    b {name}")
         else:
-            self.emit("    str x30, [x28, #-8]!")
             self.emit(f"    bl {name}")
-            self.emit("    ldr x30, [x28], #8")
+
+    def emit_ret(self):
+        self.emit("    ldr x30, [x28], #8")
+        self.emit("    ret")
 
     def calc_ea(self, op, dst_x="x14", tmp_x="x15"):
         """Compute memory effective address into dst_x.
@@ -1185,6 +1194,16 @@ class Translator:
 
         # General EA calculation
         has_val = False
+        if op.base is not None and op.base[1] == 64 and (op.index is None or op.index[1] == 64):
+            base = xr(op.base[0])
+            if op.index is None:
+                self.add_imm64(dst_x, base, op.disp, tmp_x=tmp_x)
+                return (dst_x, 0)
+            sh = {1: 0, 2: 1, 4: 2, 8: 3}[op.scale]
+            self.emit(f"    add {dst_x}, {base}, {xr(op.index[0])}" + (f", lsl #{sh}" if sh else ""))
+            if op.disp != 0:
+                self.add_imm64(dst_x, dst_x, op.disp, tmp_x=tmp_x)
+            return (dst_x, 0)
         if op.base is not None:
             bidx, bw = op.base
             if bw == 64:
@@ -1362,6 +1381,7 @@ class Translator:
 
         # Translate each item with lookahead
         n = len(items)
+        self.find_entries(items)
         last_flag_src = None  # 'adds' if previous flag-setter was `add`/`inc`, else None
         i = 0
         in_text = True
@@ -1393,6 +1413,19 @@ class Translator:
                 i += 1
                 while i < n and not (items[i][0] == "insn" and items[i][1] == "jmp"):
                     i += 1
+                i += 1
+                continue
+            if it[0] == "label" and i in self.entry_at:
+                lbl = it[1]
+                last = next((l.strip() for l in reversed(self.out) if l.strip() and not l.strip().startswith((".global", ".globl", ".p2align", ".align", ".equ"))), "ret")
+                falls = not (last == "ret" or last.startswith(("b ", "br ")) or (last.startswith(".") and not last.endswith(":")))
+                if falls:
+                    self.emit(f"    b {self.body_label(lbl)}")
+                self.emit(f"{lbl}:")
+                self.emit("    str x30, [x28, #-8]!")
+                if falls or lbl in self.jumped:
+                    self.emit(f"{self.body_label(lbl)}:")
+                last_flag_src = None
                 i += 1
                 continue
             if it[0] == "label":
@@ -1432,6 +1465,59 @@ class Translator:
 
         self.out = self.peephole_arm64(self.out)
         return "\n".join(self.out) + "\n"
+
+    @staticmethod
+    def body_label(name):
+        return ".Lbody$" + name.lstrip(".")
+
+    def find_entries(self, items):
+        """Find the labels that can be called: call targets, exported functions and functions whose address is taken."""
+        called, taken, exported = set(), set(), set()
+        self.jumped, self.defined = set(), set()
+        for it in items:
+            if it[0] == "label":
+                self.defined.add(it[1])
+            elif it[0] == "dir" and it[1].startswith((".global", ".globl")):
+                exported.update(re.split(r"[\s,]+", it[1].split(None, 1)[1]))
+            elif it[0] == "insn" and it[2]:
+                mnem, arg = it[1], it[2][0].strip()
+                if mnem == "call":
+                    called.add(arg)
+                elif mnem[0] == "j":
+                    self.jumped.add(arg)
+                elif mnem == "lea":
+                    m = re.match(r"^\[\s*rip\s*\+\s*([A-Za-z_.$][\w.$]*)\s*\]$", it[2][1].strip())
+                    if m:
+                        taken.add(m.group(1))
+        # The program starts at these; nothing calls them.
+        entries = (called | taken | exported) - {"_start", "_main", "luma_entry"}
+        self.entries, self.entry_at = set(), set()
+        in_text, after = True, None
+        following = [None] * len(items)
+        for k in range(len(items) - 1, -1, -1):
+            following[k] = after
+            if items[k][0] == "insn" or (items[k][0] == "dir" and re.match(r"^\.(byte|2byte|word|hword|short|4byte|8byte|long|int|quad|octa|ascii|asciz|string|space|fill|zero|skip|double|float|incbin|section|text)\b", items[k][1])):
+                after = items[k][0]
+        for k, it in enumerate(items):
+            if it[0] == "dir":
+                head = it[1].split()
+                if head[0] in (".section", ".text"):
+                    in_text = "__text" in it[1] or head[0] == ".text" or head[1].startswith(".text")
+            elif it[0] == "label" and in_text and it[1] in entries:
+                if following[k] == "insn":
+                    self.entries.add(it[1])
+                    self.entry_at.add(k)
+                elif it[1] in exported:
+                    raise SystemExit(f"exported '{it[1]}' is data in the code section")
+        for name in called:
+            if re.match(r"^\d+[bf]$", name) or (name in self.defined and name not in self.entries):
+                raise SystemExit(f"call to '{name}', which is not a function")
+
+    def jump_to(self, name):
+        """-> (label, True when the return address has to be taken off the stack first)"""
+        if name in self.entries:
+            return self.body_label(name), False
+        return name, not (name in self.defined or name in ("luma_entry",) or re.match(r"^\d+[bf]$", name))
 
     def peephole_arm64(self, out_lines):
         # 100% semantics-preserving ARM64 peephole passes on translated .text sections:
@@ -1664,19 +1750,16 @@ class Translator:
         if mnem == "call":
             op = ops[0]
             if op.kind == "sym":
-                self.emit("    str x30, [x28, #-8]!")
                 self.emit(f"    bl {op.name}")
-                self.emit("    ldr x30, [x28], #8")
             else:
                 r = self.read_op(op, 64, 16)
                 if r != 16:
                     self.emit(f"    mov x16, x{r}")
-                self.emit("    str x30, [x28, #-8]!")
                 self.emit("    blr x16")
-                self.emit("    ldr x30, [x28], #8")
             return None
 
         if mnem == "ret":
+            self.emit("    ldr x30, [x28], #8")
             if ops:
                 self.add_imm64("x28", "x28", ops[0].val)
             self.emit("    ret")
@@ -1685,7 +1768,10 @@ class Translator:
         if mnem == "jmp":
             op = ops[0]
             if op.kind == "sym":
-                self.emit(f"    b {op.name}")
+                name, leave = self.jump_to(op.name)
+                if leave:
+                    self.emit("    ldr x30, [x28], #8")
+                self.emit(f"    b {name}")
             else:
                 r = self.read_op(op, 64, 16)
                 self.emit(f"    br x{r}")
@@ -1693,18 +1779,23 @@ class Translator:
 
         if mnem in ("jrcxz", "jecxz"):
             reg = "x4" if mnem == "jrcxz" else "w4"
-            self.emit(f"    cbz {reg}, {ops[0].name}")
+            name, leave = self.jump_to(ops[0].name)
+            if leave:
+                raise SystemExit(f"{mnem} to another file: {name}")
+            self.emit(f"    cbz {reg}, {name}")
             return last_flag_src
 
         # --- Conditional branches jcc ---
         if mnem.startswith("j") and mnem[1:] in COND_MAP:
             cc = self._cond(mnem[1:], last_flag_src)
-            nm = ops[0].name
+            nm, leave = self.jump_to(ops[0].name)
             if nm.startswith(".L") or re.match(r"^\d+[bf]$", nm):
                 self.emit(f"    b.{cc} {nm}")
             else:
                 inv = {"eq":"ne","ne":"eq","lt":"ge","ge":"lt","le":"gt","gt":"le","lo":"hs","hs":"lo","hi":"ls","ls":"hi","mi":"pl","pl":"mi","vs":"vc","vc":"vs"}[cc]
                 self.emit(f"    b.{inv} 1f")
+                if leave:
+                    self.emit("    ldr x30, [x28], #8")
                 self.emit(f"    b {nm}")
                 self.emit("1:")
             return last_flag_src
@@ -1805,10 +1896,14 @@ class Translator:
         if mnem == "lea":
             dst, src = ops[0], ops[1]
             dw = dst.width
-            bx, off = self.calc_ea(src, dst_x="x9", tmp_x="x15")
+            # Compute in the destination itself unless a later step still needs its old value.
+            used = [x[0] for x in (src.base, src.index) if x is not None]
+            one_step = src.base is not None and src.base[1] == 64 and (src.index is None or src.index[1] == 64)
+            target = f"x{dst.idx}" if dw == 64 and (one_step or dst.idx not in used) else "x9"
+            bx, off = self.calc_ea(src, dst_x=target, tmp_x="x15")
             if off != 0:
-                self.add_imm64("x9", bx, off, tmp_x="x15")
-                bx = "x9"
+                self.add_imm64(target, bx, off, tmp_x="x15")
+                bx = target
             if dw == 64:
                 if bx != f"x{dst.idx}":
                     self.emit(f"    mov x{dst.idx}, {bx}")
@@ -2521,9 +2616,7 @@ class Translator:
         if mnem == "syscall":
             # Translate Linux x86_64 host syscalls in main.s (SYS_RMDIR, SYS_FORK, SYS_WAIT4)
             # Only reached when HOST_DARWIN==0 and HOST_WIN64==0!
-            self.emit("    str x30, [x28, #-8]!")
             self.emit("    bl sys_linux_x64_syscall_shim")
-            self.emit("    ldr x30, [x28], #8")
             return last_flag_src
 
         UNSUPPORTED[mnem] = UNSUPPORTED.get(mnem, 0) + 1
