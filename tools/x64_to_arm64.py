@@ -114,6 +114,12 @@ def wr(idx): return f"w{idx}"
 # ---------------------------------------------------------------------------
 
 def strip_comment(line):
+    i = line.find("#")
+    if i < 0:
+        return line
+    head = line[:i]
+    if '"' not in head and "'" not in head:
+        return head
     out = []
     inq = False
     in_char = False
@@ -141,6 +147,10 @@ def strip_comment(line):
 
 
 def split_semis(line):
+    if ";" not in line:
+        return [line]
+    if '"' not in line and "'" not in line:
+        return line.split(";")
     parts = []
     cur = []
     inq = False
@@ -171,6 +181,10 @@ def split_semis(line):
 
 
 def split_args(s):
+    if '"' not in s and "'" not in s and "(" not in s:
+        args = [a.strip() for a in s.split(",")]
+        if all(a.count("[") == a.count("]") for a in args):
+            return args if args != [""] else []
     args = []
     cur = []
     depth = 0
@@ -212,12 +226,22 @@ def split_args(s):
     return args
 
 
+RE_IDENT = re.compile(r"(?<![A-Za-z0-9_])\.?[A-Za-z_][A-Za-z0-9_]*\b", re.A)
+RE_ONE_IDENT = re.compile(r"\.?[A-Za-z_][A-Za-z0-9_]*", re.A)
+RE_CHAR = re.compile(r"'((?:\\.|[^'\\]))'")
+RE_OCTAL = re.compile(r"\b0([0-7]+)\b")
+
+
 def eval_const_expr(expr, consts, *, condition=False):
     """Evaluate an integer assembly constant expression using known .equ values.
     Returns int or None if it contains unknown/label symbols."""
     s = expr.strip()
     if not s:
         return None
+    if RE_ONE_IDENT.fullmatch(s):
+        return consts.get(s)
+    if s.isdecimal() and s[0] != "0":
+        return int(s)
     # Handle character literals like '0', '\n', '\''
     def repl_char(m):
         inner = m.group(1)
@@ -229,9 +253,10 @@ def eval_const_expr(expr, consts, *, condition=False):
         if inner == r"\'": return "39"
         if len(inner) == 1: return str(ord(inner))
         return m.group(0)
-    s = re.sub(r"'((?:\\.|[^'\\]))'", repl_char, s)
+    if "'" in s:
+        s = RE_CHAR.sub(repl_char, s)
     # Replace octal literals like 0755 or 0644 -> 0o755
-    s = re.sub(r"\b0([0-7]+)\b", r"0o\1", s)
+    s = RE_OCTAL.sub(r"0o\1", s)
     # Replace identifiers from consts
     unknown = [False]
     def repl_id(m):
@@ -242,7 +267,7 @@ def eval_const_expr(expr, consts, *, condition=False):
             return str(consts[name])
         unknown[0] = True
         return name
-    s2 = re.sub(r"(?<![A-Za-z0-9_])\.?[A-Za-z_][A-Za-z0-9_]*\b", repl_id, s)
+    s2 = RE_IDENT.sub(repl_id, s)
     s2 = s2.replace("/", "//")
     if unknown[0]:
         return None
@@ -267,6 +292,9 @@ def eval_const_expr(expr, consts, *, condition=False):
 # ---------------------------------------------------------------------------
 # Preprocessor: .include, .if/.elseif/.else/.endif, .ifndef, .equ, .macro, .irp, .rept
 # ---------------------------------------------------------------------------
+
+RE_LABEL_COND = re.compile(r"^((?:[A-Za-z0-9_.$]+:\s*)+)(\.(?:if|ifndef|elseif|else|endif)\b.*)$")
+
 
 class Preprocessor:
     def __init__(self, root_dir, host_os="darwin"):
@@ -320,16 +348,17 @@ class Preprocessor:
             raw = lines[i]
             i += 1
             stripped = strip_comment(raw).strip()
-            m_lc = re.match(r"^((?:[A-Za-z0-9_.$]+:\s*)+)(\.(?:if|ifndef|elseif|else|endif)\b.*)$", stripped)
+            m_lc = ":" in stripped and RE_LABEL_COND.match(stripped)
             if m_lc:
                 if is_active():
                     out.append(m_lc.group(1).strip())
                 stripped = m_lc.group(2).strip()
 
             # Conditional directives
-            m_if = re.match(r"^\.if\s+(.+)$", stripped)
-            m_ifndef = re.match(r"^\.ifndef\s+(\S+)$", stripped)
-            m_elseif = re.match(r"^\.elseif\s+(.+)$", stripped)
+            dot = stripped.startswith(".")
+            m_if = dot and re.match(r"^\.if\s+(.+)$", stripped)
+            m_ifndef = dot and re.match(r"^\.ifndef\s+(\S+)$", stripped)
+            m_elseif = dot and re.match(r"^\.elseif\s+(.+)$", stripped)
             if m_if:
                 parent = is_active()
                 take = parent and condition_holds(m_if.group(1))
@@ -366,7 +395,7 @@ class Preprocessor:
                 continue
 
             # Macro definition
-            m_mac = re.match(r"^\.macro\s+(\S+)(.*)$", stripped)
+            m_mac = dot and re.match(r"^\.macro\s+(\S+)(.*)$", stripped)
             if m_mac:
                 mname = m_mac.group(1).lower()
                 pstr = m_mac.group(2).strip()
@@ -399,8 +428,8 @@ class Preprocessor:
                 continue
 
             # .irp / .rept
-            m_irp = re.match(r"^\.irp\s+(\S+)\s*,\s*(.+)$", stripped)
-            m_rept = re.match(r"^\.rept\s+(.+)$", stripped)
+            m_irp = dot and re.match(r"^\.irp\s+(\S+)\s*,\s*(.+)$", stripped)
+            m_rept = dot and re.match(r"^\.rept\s+(.+)$", stripped)
             if m_irp or m_rept:
                 body = []
                 depth = 1
@@ -431,7 +460,7 @@ class Preprocessor:
                 continue
 
             # .include
-            m_inc = re.match(r'^\.include\s+"([^"]+)"$', stripped)
+            m_inc = dot and re.match(r'^\.include\s+"([^"]+)"$', stripped)
             if m_inc:
                 inc_path = m_inc.group(1)
                 # Fast-path pure byte blob .inc files (arm64/*_blob.inc, x86_64/*_blob.inc)
@@ -442,7 +471,7 @@ class Preprocessor:
                 continue
 
             # .equ / .set
-            m_equ = re.match(r"^\.(equ|set)\s+(\.?[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(.+)$", stripped)
+            m_equ = dot and re.match(r"^\.(equ|set)\s+(\.?[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(.+)$", stripped)
             if m_equ:
                 cname = m_equ.group(2)
                 val = eval_const_expr(m_equ.group(3), self.consts)
@@ -467,9 +496,11 @@ class Preprocessor:
 
             # Check for macro invocation (may have label prefix or be on a line)
             if stripped and not stripped.startswith("."):
-                m_lbl = re.match(r"^((?:[A-Za-z0-9_.$]+:\s*)*)(.*)$", stripped)
-                lbl_pfx = m_lbl.group(1)
-                rest = m_lbl.group(2).strip()
+                lbl_pfx, rest = "", stripped
+                if ":" in stripped:
+                    m_lbl = re.match(r"^((?:[A-Za-z0-9_.$]+:\s*)*)(.*)$", stripped)
+                    lbl_pfx = m_lbl.group(1)
+                    rest = m_lbl.group(2).strip()
                 if rest:
                     toks = rest.split(None, 1)
                     first = toks[0].lower()
@@ -917,6 +948,28 @@ class Operand:
             setattr(self, k, v)
 
 
+RE_MEM = re.compile(r"^(?:(byte|word|dword|qword|xmmword|oword)\s+ptr\s+)?\[(.+)\]$", re.I)
+RE_DIFF = re.compile(r"^(\.?[A-Za-z_][A-Za-z0-9_]*)\s*-\s*(\.?[A-Za-z_][A-Za-z0-9_]*)(.*)$")
+RE_RIP = re.compile(r"^rip\s*\+\s*(.+)$", re.I)
+RE_SYM_OFF = re.compile(r"^([A-Za-z0-9_.$]+)\s*([+-].+)$")
+RE_REG_SCALE = re.compile(r"^([a-z0-9]+)\s*\*\s*([1248])$")
+RE_SCALE_REG = re.compile(r"^([1248])\s*\*\s*([a-z0-9]+)$")
+
+
+def eval_with_labels(s, consts, blob_label_pos):
+    """eval_const_expr where blob labels have a value too; None when `s` names none of them."""
+    names = RE_IDENT.findall(s)
+    if not any(k in blob_label_pos for k in names):
+        return None
+    known = {k: consts[k] for k in names if k in consts}
+    for k in names:
+        if k in blob_label_pos:
+            cid, off = blob_label_pos[k]
+            known[k] = cid * 10**7 + off
+    v = eval_const_expr(s, known)
+    return v if v is not None and abs(v) < 10**7 else None
+
+
 def parse_operand(text, consts, blob_label_pos):
     s = text.strip()
     if not s:
@@ -933,7 +986,7 @@ def parse_operand(text, consts, blob_label_pos):
         return Operand("xmm", width=128, idx=XMM_REGS[low], name=low)
 
     # Memory operand: `[size ptr] [inner]`
-    m_mem = re.match(r"^(?:(byte|word|dword|qword|xmmword|oword)\s+ptr\s+)?\[(.+)\]$", s, re.I)
+    m_mem = RE_MEM.match(s)
     if m_mem:
         sz = SIZE_PREFIXES[m_mem.group(1).lower()] if m_mem.group(1) else None
         inner = m_mem.group(2).strip()
@@ -946,16 +999,12 @@ def parse_operand(text, consts, blob_label_pos):
     _v = eval_const_expr(s, consts)
     if _v is not None:
         return Operand("imm", val=_v)
-    if blob_label_pos and any(k in s for k in blob_label_pos):
-        c2 = dict(consts)
-        for _k, (_cid, _off) in blob_label_pos.items():
-            c2[_k] = _cid * 10**7 + _off
-        _v = eval_const_expr(s, c2)
-        if _v is not None and abs(_v) < 10**7:
-            return Operand("imm", val=_v)
+    _v = eval_with_labels(s, consts, blob_label_pos)
+    if _v is not None:
+        return Operand("imm", val=_v)
 
     # Label difference `B - A` where both are in blob_label_pos -> exact integer!
-    m_diff = re.match(r"^(\.?[A-Za-z_][A-Za-z0-9_]*)\s*-\s*(\.?[A-Za-z_][A-Za-z0-9_]*)(.*)$", s)
+    m_diff = RE_DIFF.match(s)
     if m_diff:
         b, a, rest = m_diff.group(1), m_diff.group(2), m_diff.group(3).strip()
         if a in blob_label_pos and b in blob_label_pos and blob_label_pos[a][0] == blob_label_pos[b][0]:
@@ -969,11 +1018,6 @@ def parse_operand(text, consts, blob_label_pos):
         elif not rest:
             return Operand("symdiff", a=a, b=b)
 
-    # Constant integer expression?
-    val = eval_const_expr(s, consts)
-    if val is not None:
-        return Operand("imm", val=val)
-
     # Otherwise symbol / label (including numeric `1f`, `2b`)
     return Operand("sym", name=s)
 
@@ -981,11 +1025,11 @@ def parse_operand(text, consts, blob_label_pos):
 def parse_mem_inner(inner, width, consts, blob_label_pos):
     # Split inner expression into signed additive terms
     # First check RIP-relative: `rip + sym [+ off]`
-    m_rip = re.match(r"^rip\s*\+\s*(.+)$", inner, re.I)
+    m_rip = RE_RIP.match(inner)
     if m_rip:
         expr = m_rip.group(1).strip()
         # Split into base symbol and optional integer offset
-        m_so = re.match(r"^([A-Za-z0-9_.$]+)\s*([+-].+)$", expr)
+        m_so = RE_SYM_OFF.match(expr)
         if m_so:
             sym = m_so.group(1)
             off = eval_const_expr(m_so.group(2), consts)
@@ -1038,13 +1082,13 @@ def parse_mem_inner(inner, width, consts, blob_label_pos):
                 scale = 1
             continue
         # reg * scale or scale * reg
-        m_sc = re.match(r"^([a-z0-9]+)\s*\*\s*([1248])$", tl)
+        m_sc = RE_REG_SCALE.match(tl)
         if m_sc and m_sc.group(1) in REG_INFO:
             ridx, rw, _ = REG_INFO[m_sc.group(1)]
             index = (ridx, rw)
             scale = int(m_sc.group(2))
             continue
-        m_sc2 = re.match(r"^([1248])\s*\*\s*([a-z0-9]+)$", tl)
+        m_sc2 = RE_SCALE_REG.match(tl)
         if m_sc2 and m_sc2.group(2) in REG_INFO:
             ridx, rw, _ = REG_INFO[m_sc2.group(2)]
             index = (ridx, rw)
@@ -1055,14 +1099,10 @@ def parse_mem_inner(inner, width, consts, blob_label_pos):
         if v is not None:
             disp += sgn * v
             continue
-        if blob_label_pos and any(k in term for k in blob_label_pos):
-            c2 = dict(consts)
-            for _k, (_cid, _off) in blob_label_pos.items():
-                c2[_k] = _cid * 10**7 + _off
-            v = eval_const_expr(term, c2)
-            if v is not None and abs(v) < 10**7:
-                disp += sgn * v
-                continue
+        v = eval_with_labels(term, consts, blob_label_pos)
+        if v is not None:
+            disp += sgn * v
+            continue
         # Otherwise symbol
         syms.append((sgn, term))
 
@@ -1083,6 +1123,9 @@ def parse_mem_inner(inner, width, consts, blob_label_pos):
 # ---------------------------------------------------------------------------
 # AArch64 Translator
 # ---------------------------------------------------------------------------
+
+RE_LABEL = re.compile(r"^([A-Za-z0-9_.$]+):(.*)$")
+
 
 class Translator:
     def __init__(self, host_os, consts, blob_label_pos):
@@ -1375,8 +1418,8 @@ class Translator:
                 if not s:
                     continue
                 # Extract leading labels (both named `.Lfoo:` and numeric `1:`)
-                while True:
-                    m = re.match(r"^([A-Za-z0-9_.$]+):(.*)$", s)
+                while ":" in s:
+                    m = RE_LABEL.match(s)
                     if not m:
                         break
                     lbl = m.group(1)
@@ -1454,13 +1497,12 @@ class Translator:
                 last_flag_src = None
                 i += 1
                 continue
-            if it[0] == "dir" and re.match(r"^\.(set|equ)\s", it[1]):
+            if it[0] == "dir" and it[1].startswith((".set", ".equ")):
                 m = re.match(r"^\.(?:set|equ)\s+(\.?[A-Za-z_][A-Za-z0-9_]*)\s*,\s*(.+)$", it[1])
                 if m:
-                    c2 = dict(self.consts)
-                    for _k, (_cid, _off) in self.blob_label_pos.items():
-                        c2[_k] = _cid * 10**7 + _off
-                    v = eval_const_expr(m.group(2), c2)
+                    v = eval_with_labels(m.group(2), self.consts, self.blob_label_pos)
+                    if v is None:
+                        v = eval_const_expr(m.group(2), self.consts)
                     if v is not None and abs(v) < 10**7:
                         self.consts[m.group(1)] = v
                         self.emit(f".equ {m.group(1)}, {v}")
@@ -1556,6 +1598,8 @@ class Translator:
         re_reg_ref     = re.compile(r"\b[xw](?:28|30)\b|\bsp\b")
 
         def is_text_dir(s):
+            if not s.startswith("."):
+                return None
             sl = s.lower()
             if sl.startswith(".text"):
                 return True
@@ -1564,6 +1608,8 @@ class Translator:
             return None
 
         def is_non_text_dir(s):
+            if not s.startswith("."):
+                return False
             sl = s.lower()
             if sl.startswith((".rodata", ".data", ".bss")):
                 return True

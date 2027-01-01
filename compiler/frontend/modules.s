@@ -19,6 +19,7 @@ g_imp_count:    .quad 0
 .global g_mod_imp_start
 g_mod_imp_start: .space (MOD_MAX + 2) * 4     # one more than needed: keeps 8-byte alignment
 md_src_used:    .quad 0
+md_tok_mod:     .quad 0         # the last answer of mod_of_tok
 md_path_len:    .quad 0
 .global g_mod_tab
 g_mod_tab:      .space MOD_MAX << MOD_SHIFT
@@ -591,12 +592,22 @@ mod_view:
     mov qword ptr [rip + g_src_len], rcx
     ret
 
-# mod_of_tok(edi=token idx) -> eax = module the token belongs to (0 for synthesized tokens)
+# mod_of_tok(edi=token idx) -> eax = module the token belongs to (0 for synthesized tokens).
+# Modules own ascending token ranges, and most questions come in order: start at the last answer.
 .global mod_of_tok
 mod_of_tok:
-    xor eax, eax
     mov rcx, qword ptr [rip + g_mod_count]
     lea rdx, [rip + g_mod_tab]
+    mov eax, dword ptr [rip + md_tok_mod]
+    cmp rax, rcx
+    jae 3f
+    shl rax, MOD_SHIFT
+    add rdx, rax
+    shr rax, MOD_SHIFT
+    cmp edi, dword ptr [rdx + MOD_OFF_TOK0]
+    jae 1f
+    lea rdx, [rip + g_mod_tab]
+3:  xor eax, eax
 1:  cmp rax, rcx
     jae 8f
     cmp edi, dword ptr [rdx + MOD_OFF_TOK0]
@@ -607,7 +618,9 @@ mod_of_tok:
     add rdx, 1 << MOD_SHIFT
     jmp 1b
 8:  xor eax, eax
-9:  ret
+    ret
+9:  mov dword ptr [rip + md_tok_mod], eax
+    ret
 
 # mod_resolve(rdi=importing file's path, rsi=import path ptr, rdx=len) -> rax = normalized path
 # (stored in md_paths) of the import relative to the importing file's directory, with `.lm` added
