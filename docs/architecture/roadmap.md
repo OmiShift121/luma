@@ -17,7 +17,7 @@ On Linux x86-64, an existing Luma compiler can build and test the next
 version without assembling a new compiler. See the [bootstrap guide](../../compiler_selfhost/)
 and [rebuild comparison](../../bench/compare/linux-2027-01-01/selfhost/).
 The bootstrap tools build all 12 compiler images from a Luma-built
-seed. The Linux x86-64 and ARM64 compilers pass all 100
+seed. The Linux x86-64 and ARM64 compilers pass all 101
 output fixtures in debug and release, including single-precision rounding
 and four-byte `f32` storage. The Linux tests compare runtime messages
 and exercise worker cleanup after repeated requests. Apple Silicon CI

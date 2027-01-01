@@ -877,6 +877,8 @@ cg_emit_switch:
 3:  call cg_bchk_clear
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_MATCH
     jne 4f
+    # All arms join in rax. A caller cannot retarget just the last arm's move.
+    mov qword ptr [rip + cg_rax_end], -1
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]
     call ty_agg_size
     test eax, eax

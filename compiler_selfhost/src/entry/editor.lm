@@ -133,14 +133,11 @@ export function runEditor() {
     const argc = os.argc();
     if (argc < 2) { return; }
     const cmd = os.argStr(1);
-    if (cmd == "fmt") { os.exit(formatCommand(argc)); }
-    if (cmd == "lsp") {
-        launchServer();
-        stderr("error: luma lsp requires the full compiler installed beside this binary as 'luma'\n");
-        os.exit(1);
-    }
-    if (cmd == "help" && argc >= 3) {
-        const topic = os.argStr(2);
+    if (argc >= 3) {
+        const arg = os.argStr(2);
+        let topic = "";
+        if (cmd == "help") { topic = arg; }
+        else if (arg == "--help" || arg == "-h") { topic = cmd; }
         if (topic == "fmt") {
             println("Usage: luma fmt [--check | --stdout] [FILE...]");
             println("       luma fmt --stdin");
@@ -153,5 +150,11 @@ export function runEditor() {
             println("Run the sibling full compiler's language server over JSON-RPC stdio.");
             os.exit(0);
         }
+    }
+    if (cmd == "fmt") { os.exit(formatCommand(argc)); }
+    if (cmd == "lsp") {
+        launchServer();
+        stderr("error: luma lsp requires the full compiler installed beside this binary as 'luma'\n");
+        os.exit(1);
     }
 }

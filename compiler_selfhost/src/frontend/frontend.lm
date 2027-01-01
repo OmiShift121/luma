@@ -24,7 +24,7 @@ import {
     OP_F64_ADD, OP_F64_SUB, OP_F64_MUL, OP_F64_DIV, OP_I64_TO_F64, OP_F64_TO_I64, OP_F64_NEG, OP_FLOAT_CAST, OP_TRY_UNWRAP,
     OP_FS_EXISTS, OP_FS_MKDIR, OP_FS_REMOVE, OP_OS_CHDIR, OP_OS_EXEC, OP_VEC_ZEROED,
     OP_SB_APP_BYTE, OP_SB_TO_STR, OP_PROD_EXT, OP_SYNC_OP, OP_F64_CMP, OP_ALLOC_MARK, OP_ALLOC_REWIND,
-    srcEqStr, srcEqSrc, addRodataStr, emitIR, newLabel, compilerLimit
+    srcEqStr, srcEqSrc, readCode32, addRodataStr, emitIR, newLabel, compilerLimit
 } from "../common/defs.lm";
 
 // Token kinds
@@ -170,7 +170,7 @@ function floatResult(ir: i64[], left: i64, right: i64, split: i64): i64 {
 }
 
 function adaptScalar(ir: i64[], expected: i64, t: i64): i64 {
-    if (isFloatTy(expected) || (isFloatTy(t) && (isIntTy(expected) || expected == TY_BOOL()))) {
+    if (isFloatTy(expected) || (isFloatTy(t) && (isIntTy(expected) || expected == TY_BOOL() || expected == TY_STR()))) {
         return adaptFloat(ir, expected, t, ir[ST_IR_CNT()]);
     }
     return t;
@@ -614,6 +614,9 @@ function seekToken(ir: i64[], pos: i64) {
 }
 function peekK(ir: i64[]): i64 {
     return ir[ST_TOK_KIND()];
+}
+function peekToken(ir: i64[]): i64 {
+    return TOK_BASE() + ir[ST_TOK_POS()] * 4;
 }
 function peekPos(ir: i64[]): i64 {
     return ir[TOK_BASE() + ir[ST_TOK_POS()] * 4 + 1];
@@ -1316,6 +1319,8 @@ function assignField(ir: i64[], mem: u8[], field: i64, op: i64) {
 }
 
 function integerName(mem: u8[], p: i64, l: i64): i64 {
+    if (l == 5 && srcEqStr(mem, p, l, "usize")) { return TY_U64(); }
+    if (l == 5 && srcEqStr(mem, p, l, "isize")) { return TY_INT(); }
     if ((l != 2 && l != 3) || (mem[p] != 105 && mem[p] != 117)) { return TY_VOID(); }
     const signed = mem[p] == 105;
     if (l == 2 && mem[p + 1] == 56) {
@@ -1665,29 +1670,57 @@ function typedExpr(ir: i64[], mem: u8[], expected: i64): i64 {
     return actual;
 }
 
+function localCallable(ir: i64[], mem: u8[], token: i64): i64 {
+    if (!recordTarget(ir)) { return 0; }
+    const sym = findSym(ir, mem, ir[token + 1], ir[token + 2]);
+    if (sym < 0) { return 0; }
+    const sb = SYM_BASE(ir) + sym * 8;
+    const t = ir[sb + 3];
+    if (callable(t) || (optional(t) && callable(optionalElement(ir, t)))) { return sb; }
+    return 0;
+}
+
+function loadCallable(ir: i64[], sb: i64): i64 {
+    emitIR(ir, OP_LOAD(), ir[sb + 4], 0);
+    const t = ir[sb + 3];
+    if (!optional(t)) { return t; }
+    checkPresent(ir);
+    return optionalElement(ir, t);
+}
+
+function indirectCall(ir: i64[], sig: i64, count: i64): i64 {
+    const ret = (sig >> 24) & 255;
+    let words = count;
+    if (ret >= TY_STRUCT_BASE()) {
+        emitIR(ir, OP_LEA_SLOT(), recordStorage(ir, ret), 0);
+        words += 1;
+    }
+    emitIR(ir, OP_INDIRECT(), words, ret);
+    return ret;
+}
+
+function arityError(ir: i64[]) {
+    reportErr(ir, "E0303", "wrong number of arguments in function call",
+              "match the parameter count of the called function", peekLine(ir));
+}
+
 function callValue(ir: i64[], mem: u8[], ty: i64, initial: i64): i64 {
     const sig = ir[genericState(ir) + ty];
     let n = initial;
     while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF() && ir[ST_ERR_CNT()] == 0) {
         const arg = (sig >> (8 * n)) & 255;
-        if (arg == 0 || n >= 3) { compilerLimit(ir, "excess closure argument"); return TY_VOID(); }
+        if (arg == 0 || n >= 3) { arityError(ir); return TY_VOID(); }
         const actual = typedExpr(ir, mem, arg);
-        if (actual != arg && !(isIntTy(actual) && isIntTy(arg))) { compilerLimit(ir, "closure argument type"); }
+        if (initial != 0) { checkArgumentType(ir, arg, actual, ir[ST_IR_CNT()]); }
+        else if (actual != arg && !(isIntTy(actual) && isIntTy(arg))) { compilerLimit(ir, "closure argument type"); }
         n += 1;
         if (peekK(ir) != TK_COMMA()) { break; }
         adv(ir);
     }
-    if (peekK(ir) != TK_RPAREN() || ((sig & 0xFFFFFF) >> (8 * n)) != 0) {
-        compilerLimit(ir, "closure argument count"); return TY_VOID();
-    }
+    if (ir[ST_ERR_CNT()] != 0) { return TY_VOID(); }
+    if (peekK(ir) != TK_RPAREN() || ((sig & 0xFFFFFF) >> (8 * n)) != 0) { arityError(ir); return TY_VOID(); }
     adv(ir);
-    const ret = (sig >> 24) & 255;
-    if (ret >= TY_STRUCT_BASE()) {
-        emitIR(ir, OP_LEA_SLOT(), recordStorage(ir, ret), 0);
-        n += 1;
-    }
-    emitIR(ir, OP_INDIRECT(), n, ret);
-    return ret;
+    return indirectCall(ir, sig, n);
 }
 
 function lambdaAhead(ir: i64[]): bool {
@@ -1711,14 +1744,16 @@ function lambdaAhead(ir: i64[]): bool {
 function captureList(ir: i64[], mem: u8[], outer: i64, saved: i64): i64 {
     let n = 0;
     let depth = 0;
+    const block = peekK(ir) == TK_LBRACE();
     for (let i = ir[ST_TOK_POS()]; i < ir[ST_TOK_CNT()]; i += 1) {
         const t = TOK_BASE() + i * 4;
         const k = ir[t];
-        if (depth == 0 && (k == TK_COMMA() || k == TK_SEMI() || k == TK_PIPELINE())) { break; }
+        if (depth == 0 && (k == TK_COMMA() || k == TK_SEMI())) { break; }
         if (k == TK_LPAREN() || k == TK_LBRACK() || k == TK_LBRACE()) { depth += 1; }
         if (k == TK_RPAREN() || k == TK_RBRACK() || k == TK_RBRACE()) {
             depth -= 1;
-            if (depth < 0 || (depth == 0 && k == TK_RBRACE())) { break; }
+            // A match or record literal can be followed by more of the expression.
+            if (depth < 0 || (block && depth == 0)) { break; }
         }
         if (k != TK_IDENT() || ir[t - 4] == TK_DOT() || ir[t + 4] == TK_COLON()) { continue; }
         const id = findSym(ir, mem, ir[t + 1], ir[t + 2]);
@@ -1739,7 +1774,7 @@ function captureList(ir: i64[], mem: u8[], outer: i64, saved: i64): i64 {
     return n;
 }
 
-function parseLambda(ir: i64[], mem: u8[]): i64 {
+function parseLambda(ir: i64[], mem: u8[], piped: i64): i64 {
     const g = genericState(ir);
     if (g - 32 == ir[g + 7] || ir[ST_FN_CNT()] >= FN_MAX(ir)) { compilerLimit(ir, "closure storage"); return TY_VOID(); }
     const saved = genericStorage(ir, 80);
@@ -1754,7 +1789,8 @@ function parseLambda(ir: i64[], mem: u8[]): i64 {
     const parentResult = ir[LBL_BASE(ir) - 1];
     const expected = ir[g + 8];
     let sig = 0;
-    if (callable(expected)) { sig = ir[g + expected]; }
+    if (piped > TY_VOID() && piped < 256) { sig = piped; }
+    else if (callable(expected)) { sig = ir[g + expected]; }
     const fid = ir[ST_FN_CNT()];
     ir[ST_FN_CNT()] += 1;
     ir[ST_CUR_FN()] = fid;
@@ -1785,7 +1821,6 @@ function parseLambda(ir: i64[], mem: u8[]): i64 {
     adv(ir); adv(ir);
     emitIR(ir, OP_FUNC(), fid, 0);
     let ret = (sig >> 24) & 255;
-    if (ret == 0 && peekK(ir) == TK_LBRACE()) { ret = TY_INT(); }
     if (ret == 0 && peekK(ir) == TK_IDENT() && peekNextK(ir) == TK_LBRACE()) {
         const id = findStruct(ir, mem, peekPos(ir), peekLen(ir));
         if (id >= 0) { ret = TY_STRUCT_BASE() + id; }
@@ -1799,12 +1834,12 @@ function parseLambda(ir: i64[], mem: u8[]): i64 {
     const captures = captureList(ir, mem, outer, saved);
     if (peekK(ir) == TK_LBRACE()) {
         parseBlock(ir, mem);
+        ret = ir[f + 2];
         emitIR(ir, OP_RET(), 0, 0);
     } else {
         ir[g + 8] = ret;
-        ir[g + 10] += 1;
+        // A pipeline in an expression-bodied lambda belongs to its body.
         const actual = scalarExpr(ir, mem, ret);
-        ir[g + 10] -= 1;
         if (actual < 0 || (actual >= TY_STRUCT_BASE() && actual != ret)) {
             compilerLimit(ir, "closure return type"); return TY_VOID();
         }
@@ -2177,15 +2212,15 @@ function indexFunctions(ir: i64[], mem: u8[]) {
 function moduleOf(ir: i64[], mem: u8[], pos: i64): i64 {
     if (ir[ST_LARGE()] == 0) { return 0; }
     const base = SRC_MAX(ir);
-    const count = mem[base] as i64;
-    for (let i = 0; i < count; i += 1) {
-        let end = 0;
-        for (let j = 0; j < 4; j += 1) {
-            end = end | ((mem[base + 1 + i * 4 + j] as i64) << (8 * j));
-        }
-        if (pos < end) { return i; }
+    // The loader records increasing, exclusive module ends.
+    let lo = 0;
+    let hi = mem[base] as i64;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (pos < readCode32(mem, base + 1 + mid * 4)) { hi = mid; }
+        else { lo = mid + 1; }
     }
-    return count;
+    return lo;
 }
 
 function lookupFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
@@ -2206,6 +2241,8 @@ function lookupFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
 // runtime helpers. Store results in the caller's frame, just like parse().
 function systemId(mem: u8[], p: i64, l: i64, osModule: bool): i64 {
     if (osModule) {
+        if (srcEqStr(mem, p, l, "argc")) { return 80; }
+        if (srcEqStr(mem, p, l, "argStr")) { return 81; }
         if (srcEqStr(mem, p, l, "chdir")) { return 67; }
         if (srcEqStr(mem, p, l, "pid")) { return 75; }
         if (srcEqStr(mem, p, l, "sleepMs")) { return 76; }
@@ -2213,6 +2250,7 @@ function systemId(mem: u8[], p: i64, l: i64, osModule: bool): i64 {
         if (srcEqStr(mem, p, l, "nowMs")) { return 78; }
         if (srcEqStr(mem, p, l, "execOutput")) { return 79; }
     } else {
+        if (srcEqStr(mem, p, l, "exists")) { return 82; }
         if (srcEqStr(mem, p, l, "mkdir")) { return 64; }
         if (srcEqStr(mem, p, l, "rmdir")) { return 65; }
         if (srcEqStr(mem, p, l, "rename")) { return 66; }
@@ -2227,25 +2265,51 @@ function systemId(mem: u8[], p: i64, l: i64, osModule: bool): i64 {
     return -1;
 }
 
+// These builtins accept zero, one or two arguments of the same type.
+// Check arity before types, including when a named import is aliased.
+function builtinArgs(ir: i64[], mem: u8[], count: i64, expected: i64) {
+    let first = TY_VOID();
+    let second = TY_VOID();
+    let end = ir[ST_IR_CNT()];
+    let argc = 0;
+    if (peekK(ir) != TK_RPAREN()) {
+        first = parseExpr(ir, mem);
+        end = ir[ST_IR_CNT()];
+        argc = 1;
+        while (peekK(ir) == TK_COMMA() && ir[ST_ERR_CNT()] == 0) {
+            adv(ir);
+            second = parseExpr(ir, mem);
+            argc += 1;
+        }
+    }
+    if (ir[ST_ERR_CNT()] != 0) { return; }
+    if (peekK(ir) != TK_RPAREN()) {
+        reportErr(ir, "E0002", "expected ')'", "close the argument list", peekLine(ir));
+        return;
+    }
+    if (argc != count) { arityError(ir); return; }
+    if (argc > 0) { checkArgumentType(ir, expected, first, end); }
+    if (argc > 1) { checkArgumentType(ir, expected, second, ir[ST_IR_CNT()]); }
+    adv(ir);
+}
+
 function parseSystem(ir: i64[], mem: u8[], id: i64, line: i64): i64 {
     let count = 1;
     if (id == 66 || id == 69) { count = 2; }
-    if (id == 75 || id == 77 || id == 78) { count = 0; }
-    let valid = true;
-    for (let i = 0; i < count; i += 1) {
-        if (i > 0) {
-            if (peekK(ir) != TK_COMMA()) { valid = false; break; }
-            adv(ir);
+    if (id == 75 || id == 77 || id == 78 || id == 80) { count = 0; }
+    let expected = TY_STR();
+    if (id == 76 || id == 81) { expected = TY_INT(); }
+    builtinArgs(ir, mem, count, expected);
+    // These calls have their own instructions on both full and compact hosts.
+    if (id == 80 || id == 81) {
+        if (ir[ST_TARGET()] == TGT_MBR()) {
+            reportErr(ir, "E0501", "command-line arguments are unavailable on this target", "target Linux, macOS or Windows", line);
         }
-        if (peekK(ir) == TK_RPAREN() || peekK(ir) == TK_EOF()) { valid = false; break; }
-        const arg = parseExpr(ir, mem);
-        if (id == 76) { valid = isIntTy(arg); }
-        else if (arg != TY_STR()) { valid = false; }
+        if (id == 80) { emitIR(ir, OP_OS_ARGC(), 0, 0); return TY_INT(); }
+        emitIR(ir, OP_OS_ARG_STR(), 0, 0);
+        return TY_STR();
     }
-    if (!valid || peekK(ir) != TK_RPAREN()) {
-        reportErr(ir, "E0401", "invalid arguments", "check the number and types of arguments", line);
-    }
-    if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+    if (id == 82) { emitIR(ir, OP_FS_EXISTS(), 0, 0); return TY_BOOL(); }
     let result = TY_INT();
     if (id <= 70 || id == 74 || id == 79) {
         if (id == 70 || id == 79) { result = TY_STR(); }
@@ -2307,7 +2371,6 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
         valid = (id != 1 && argc == 1 && isIntTy(first)) || (first == TY_STR() && isIntTy(second));
     } else if (id == 2 || id == 5) { valid = isIntTy(first) && argc == 1; }
     else if (id == 3) { valid = isIntTy(first) && second == TY_STR(); }
-    else if (id == 7) { valid = first == TY_STR() && second == TY_STR(); }
     else if (id == 9) {
         valid = isIntTy(first) && second == TY_STR();
         while (argc < 4 && peekK(ir) == TK_COMMA() && peekNextK(ir) != TK_RPAREN()) {
@@ -2323,7 +2386,6 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
         println("  help: check the number and types of arguments");
     }
     if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-    if (id == 7) { emitIR(ir, OP_STR_EQ(), 0, 0); return TY_BOOL(); }
     if (ir[ST_TARGET()] == TGT_LINUX_A64()) {
         if (id == 0) { emitIR(ir, OP_NET_LISTEN(), argc, 0); return TY_INT(); }
         if (id == 2) { emitIR(ir, OP_NET_ACCEPT(), 0, 0); return TY_INT(); }
@@ -2336,44 +2398,60 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
     return TY_INT();
 }
 
-function findFn(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
-    const direct = lookupFn(ir, mem, pos, len);
-    if (direct >= 0) { return direct; }
-    const end = TOK_BASE() + ir[ST_TOK_POS()] * 4;
-    for (let t = TOK_BASE(); t + 8 < end; t += 4) {
-        if (ir[t] != TK_IMPORT() || moduleOf(ir, mem, ir[t + 1]) != moduleOf(ir, mem, pos)) { continue; }
-        while (t + 8 < end && ir[t] != TK_SEMI()) {
-            let name = t;
-            if (ir[t + 4] == TK_AS()) { name += 8; }
-            if (ir[t] == TK_IDENT() && ir[name] == TK_IDENT() && srcEqSrc(mem, ir[name + 1], ir[name + 2], pos, len)) {
-                let path = name + 4;
-                while (path < end && ir[path] != TK_STR() && ir[path] != TK_SEMI()) { path += 4; }
-                if (path < end && ir[path] == TK_STR() &&
-                    (srcEqStr(mem, ir[path + 1], ir[path + 2], "std/math") || srcEqStr(mem, ir[path + 1], ir[path + 2], "math"))) {
-                    const id = mathId(mem, ir[t + 1], ir[t + 2]);
-                    if (id >= 0) { return -2 - id; }
-                }
-                if (path < end && ir[path] == TK_STR() && srcEqStr(mem, ir[path + 1], ir[path + 2], "net")) {
-                    const netId = socketId(mem, ir[t + 1], ir[t + 2]);
-                    if (netId >= 0 && linuxSocket(ir[ST_TARGET()], mem, netId, ir[t + 1], ir[t + 2])) { return -100 - netId; }
-                }
-                if (path < end && ir[path] == TK_STR()) {
-                    const system = srcEqStr(mem, ir[path + 1], ir[path + 2], "os");
-                    if (system || srcEqStr(mem, ir[path + 1], ir[path + 2], "fs")) {
-                        if (!system) {
-                            const stream = streamId(mem, ir[t + 1], ir[t + 2]);
-                            if (stream >= 0) { return -300 - stream; }
-                        }
-                        const id = systemId(mem, ir[t + 1], ir[t + 2], system);
-                        if (id >= 0 && ir[ST_TARGET()] == TGT_LINUX_X64()) { return -200 - id; }
-                    }
-                }
-                return lookupFn(ir, mem, ir[t + 1], ir[t + 2]);
-            }
-            t += 4;
-        }
-    }
+// Return the position of the two-letter builtin name in an import path.
+function systemModule(ir: i64[], mem: u8[], path: i64): i64 {
+    const p = ir[path + 1];
+    const len = ir[path + 2];
+    if (srcEqStr(mem, p, len, "fs") || srcEqStr(mem, p, len, "os")) { return p; }
+    if (srcEqStr(mem, p, len, "std/fs") || srcEqStr(mem, p, len, "std/os")) { return p + 4; }
     return -1;
+}
+
+// Keep named imports in 128 buckets after the function index. Namespace
+// aliases occupy a separate list: both io() and io.exists() can be valid.
+function importBase(ir: i64[]): i64 { return PAT_BASE(ir) + 1024 + FN_MAX(ir); }
+
+function importBucket(ir: i64[], mem: u8[], token: i64, namespace: bool): i64 {
+    if (namespace) { return importBase(ir) + 128; }
+    return importBase(ir) + (nameBucket(mem, ir[token + 1], ir[token + 2]) & 127);
+}
+
+function lookupImport(ir: i64[], mem: u8[], token: i64, namespace: bool): i64 {
+    let row = ir[importBucket(ir, mem, token, namespace)];
+    while (row != 0) {
+        const name = ir[row];
+        if (srcEqSrc(mem, ir[name + 1], ir[name + 2], ir[token + 1], ir[token + 2]) &&
+            moduleOf(ir, mem, ir[name + 1]) == moduleOf(ir, mem, ir[token + 1])) { return row; }
+        row = ir[row + 2];
+    }
+    return 0;
+}
+
+function importedName(ir: i64[], row: i64): i64 {
+    const name = ir[row];
+    if (ir[name - 4] == TK_AS()) { return name - 8; }
+    return name;
+}
+
+function findFn(ir: i64[], mem: u8[], token: i64): i64 {
+    // Unrenamed relative imports already use the ordinary function index.
+    let row = 0;
+    if (ir[importBase(ir) + 129] != 0) { row = lookupImport(ir, mem, token, false); }
+    if (row == 0) { return lookupFn(ir, mem, ir[token + 1], ir[token + 2]); }
+    const name = importedName(ir, row);
+    const path = ir[row + 1];
+    const p = ir[name + 1];
+    const l = ir[name + 2];
+    if (systemModule(ir, mem, path) >= 0) { return -200 - row; }
+    if (srcEqStr(mem, ir[path + 1], ir[path + 2], "std/math") || srcEqStr(mem, ir[path + 1], ir[path + 2], "math")) {
+        const id = mathId(mem, p, l);
+        if (id >= 0) { return -2 - id; }
+    }
+    if (srcEqStr(mem, ir[path + 1], ir[path + 2], "net")) {
+        const id = socketId(mem, p, l);
+        if (id >= 0 && linuxSocket(ir[ST_TARGET()], mem, id, p, l)) { return -100 - id; }
+    }
+    return lookupFn(ir, mem, p, l);
 }
 
 function findMethod(ir: i64[], mem: u8[], stidLen: i64, pos: i64): i64 {
@@ -2476,7 +2554,7 @@ function addSymFull(ir: i64[], pos: i64, len: i64, flagsTy: i64, line: i64): i64
     ir[b + 1] = len;
     ir[b + 2] = flags;
     ir[b + 3] = ty;
-    if (ty == TY_OPT_STR()) { ir[genericState(ir) + 11] = 1; }
+    if (ty == TY_OPT_STR() || optional(ty)) { ir[genericState(ir) + 11] = 1; }
     ir[b + 4] = allocSlots(ir, 1);
     ir[b + 5] = line;
     ir[b + 6] = 0;
@@ -2865,7 +2943,7 @@ function parseSync(ir: i64[], mem: u8[], moduleToken: i64, ln: i64): i64 {
         }
         const first = ir[ST_TOK_POS()];
         if (op == 0 && i == 0) {
-            const fid = findFn(ir, mem, peekPos(ir), peekLen(ir));
+            const fid = findFn(ir, mem, peekToken(ir));
             const f = FN_BASE(ir) + 6 * fid;
             if (peekK(ir) != TK_IDENT() || fid < 0 || ir[f + 3] != 1 || ir[f + 2] != TY_INT() ||
                 ir[f + 4] < 0 || ir[ir[f + 4]] != TY_INT() || findSym(ir, mem, peekPos(ir), peekLen(ir)) >= 0) {
@@ -2989,81 +3067,57 @@ function parseInlineBytes(ir: i64[], mem: u8[], line: i64): i64 {
     return TY_VOID();
 }
 
-function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
-    const ln = peekLine(ir);
-    const fnPos = peekPos(ir);
-    const fnLen = peekLen(ir);
-    const moduleToken = ir[ST_TOK_POS()] - 2;
-    adv(ir);
-    if (peekK(ir) == TK_LPAREN()) { adv(ir); }
-    else { reportErr(ir, "E0002", "expected '('", "put the function arguments in parentheses", ln); }
+function systemNamespace(ir: i64[], mem: u8[], token: i64): i64 {
+    const row = lookupImport(ir, mem, token, true);
+    if (row != 0) { return systemModule(ir, mem, ir[row + 1]); }
+    const p = ir[token + 1];
+    const l = ir[token + 2];
+    if (srcEqStr(mem, p, l, "fs") || srcEqStr(mem, p, l, "os")) { return p; }
+    return -1;
+}
 
-    const osModule = srcEqStr(mem, mp, ml, "os");
-    if (osModule || srcEqStr(mem, mp, ml, "fs")) {
-        const id = systemId(mem, fnPos, fnLen, osModule);
-        const tgt = ir[ST_TARGET()];
-        if (id >= 0 && tgt == TGT_LINUX_X64()) { return parseSystem(ir, mem, id, ln); }
-        // Keep the existing status-only path operations on other targets
-        // and the ARM64 backend's separate readFile implementation.
-        const read = id == 70 && (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64());
-        if (id >= 0 && id != 64 && id != 67 && id != 68 && !read) {
-            reportErr(ir, "E0501", "unsupported system operation on this target", "use the full compiler or target linux-x86_64", ln);
-            return TY_VOID();
-        }
+// Both named and qualified calls reach here just after the opening '('.
+function parseSystemCall(ir: i64[], mem: u8[], module: i64, name: i64): i64 {
+    const ln = peekLine(ir);
+    const fnPos = ir[name + 1];
+    const fnLen = ir[name + 2];
+    const osModule = srcEqStr(mem, module, 2, "os");
+    const id = systemId(mem, fnPos, fnLen, osModule);
+    const tgt = ir[ST_TARGET()];
+    if (id >= 80 || (id >= 0 && tgt == TGT_LINUX_X64())) { return parseSystem(ir, mem, id, ln); }
+    // Keep the existing status-only path operations on other targets
+    // and the ARM64 backend's separate readFile implementation.
+    const read = id == 70 && (tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64());
+    if (id >= 0 && id != 64 && id != 67 && id != 68 && !read) {
+        reportErr(ir, "E0501", "unsupported system operation on this target", "use the full compiler or target linux-x86_64", ln);
+        return TY_VOID();
     }
     if (osModule) {
         if (srcEqStr(mem, fnPos, fnLen, "exit")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_INT());
             emitIR(ir, OP_OS_EXIT(), 0, 0);
             return TY_VOID();
         }
-        const argc = srcEqStr(mem, fnPos, fnLen, "argc");
-        if (argc || srcEqStr(mem, fnPos, fnLen, "argStr")) {
-            if (!argc) { parseExpr(ir, mem); }
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            if (ir[ST_TARGET()] == TGT_MBR()) {
-                reportErr(ir, "E0501", "command-line arguments are unavailable on this target", "target Linux, macOS or Windows", ln);
-            }
-            if (argc) {
-                emitIR(ir, OP_OS_ARGC(), 0, 0);
-                return TY_INT();
-            }
-            emitIR(ir, OP_OS_ARG_STR(), 0, 0);
-            return TY_STR();
-        }
         if (srcEqStr(mem, fnPos, fnLen, "chdir")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_STR());
             emitIR(ir, OP_OS_CHDIR(), 0, 0);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "exec")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_STR());
             emitIR(ir, OP_OS_EXEC(), 0, 0);
             return TY_INT();
         }
-    }
-
-    if (srcEqStr(mem, mp, ml, "fs")) {
+    } else {
         const stream = streamId(mem, fnPos, fnLen);
         if (stream >= 0) { return parseStream(ir, mem, stream, ln); }
-        if (srcEqStr(mem, fnPos, fnLen, "exists")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            emitIR(ir, OP_FS_EXISTS(), 0, 0);
-            return TY_BOOL();
-        }
         if (srcEqStr(mem, fnPos, fnLen, "mkdir")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_STR());
             emitIR(ir, OP_FS_MKDIR(), 0, 0);
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "remove")) {
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_STR());
             emitIR(ir, OP_FS_REMOVE(), 0, 0);
             return TY_INT();
         }
@@ -3078,7 +3132,7 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
             return TY_INT();
         }
         if (srcEqStr(mem, fnPos, fnLen, "readLine")) {
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 0, TY_VOID());
             if (ir[ST_TARGET()] == TGT_MBR()) {
                 reportErr(ir, "E0501", "fs.readLine is unavailable on this target", "select a native target", ln);
             } else { emitIR(ir, OP_FS_READ_LINE(), 0, 0); }
@@ -3086,11 +3140,27 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
         }
         if (srcEqStr(mem, fnPos, fnLen, "readFile")) {
             ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | 1;
-            parseExpr(ir, mem);
-            if (peekK(ir) == TK_RPAREN()) { adv(ir); }
+            builtinArgs(ir, mem, 1, TY_STR());
             emitIR(ir, OP_FS_READFILE(), 0, 0);
             return TY_STR();
         }
+    }
+
+    reportErr(ir, "E0302", "unknown module function call", "check the fs or os function name", ln);
+    return TY_VOID();
+}
+
+function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
+    const ln = peekLine(ir);
+    const name = peekToken(ir);
+    const fnPos = peekPos(ir);
+    const fnLen = peekLen(ir);
+    const moduleToken = ir[ST_TOK_POS()] - 2;
+    adv(ir);
+    if (peekK(ir) == TK_LPAREN()) { adv(ir); }
+    else { reportErr(ir, "E0002", "expected '('", "put the function arguments in parentheses", ln); }
+    if (srcEqStr(mem, mp, ml, "fs") || srcEqStr(mem, mp, ml, "os")) {
+        return parseSystemCall(ir, mem, mp, name);
     }
 
     if (srcEqStr(mem, mp, ml, "net")) {
@@ -3756,7 +3826,11 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
     let argWords = 0;
     const borrows = genericState(ir) + 12;
     const first = ir[borrows];
-    if (receiver != 0) {
+    if (receiver == -1) {
+        // A pipeline has already emitted and checked its first argument.
+        argc = 1;
+        argWords = 1;
+    } else if (receiver != 0) {
         if (expected == 0 || (ir[param] & 8192) == 0) {
             reportErr(ir, "E0401", "expected an instance method", "call static methods on the type", ln);
         } else if ((ir[param] & 4096) != 0 && receiver != 2) {
@@ -3823,6 +3897,9 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
         } else {
             if (callable(spec)) {
                 if (typedExpr(ir, mem, spec) != spec) { compilerLimit(ir, "callback type mismatch"); }
+            } else if (receiver == -1 && argc < expected) {
+                const actual = parseExpr(ir, mem);
+                checkArgumentType(ir, spec, actual, ir[ST_IR_CNT()]);
             } else { scalarExpr(ir, mem, spec); }
             argWords = argWords + 1;
         }
@@ -3836,9 +3913,7 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
         emitIR(ir, OP_PUSH_INT(), 0, 0);
         return TY_INT();
     }
-    if (argc != expected) {
-        reportErr(ir, "E0401", "wrong number of arguments in function call", "match the parameter count of the called function", ln);
-    }
+    if (argc != expected && ir[ST_ERR_CNT()] == 0) { arityError(ir); }
     return recordCall(ir, fid, argWords);
 }
 
@@ -4148,7 +4223,7 @@ function vectorBuiltin(ir: i64[], mem: u8[], sb: i64, id: i64): i64 {
         return TY_VOID();
     }
     if (id <= 3 || id == 10) {
-        callback = findFn(ir, mem, peekPos(ir), peekLen(ir));
+        callback = findFn(ir, mem, peekToken(ir));
         const f = FN_BASE(ir) + 6 * callback;
         let expected = TY_BOOL();
         if (id == 10) { expected = -elem; }
@@ -4299,6 +4374,78 @@ function popVector(ir: i64[], mem: u8[], sb: i64, line: i64): i64 {
     return optionalType(ir, elem);
 }
 
+function reverseWords(ir: i64[], begin: i64, end: i64) {
+    let i = begin;
+    let j = end - 1;
+    while (i < j) {
+        const word = ir[i];
+        ir[i] = ir[j];
+        ir[j] = word;
+        i += 1;
+        j -= 1;
+    }
+}
+
+// Rotate the fallback behind any later cases. Labels are still symbolic here,
+// and each instruction carries its source token. No extra arena is needed.
+function moveFallbackLast(ir: i64[], begin: i64, end: i64) {
+    if (end == ir[ST_IR_CNT()]) { return; }
+    const first = IR_BASE(ir) + begin * 3;
+    const split = IR_BASE(ir) + end * 3;
+    const limit = IR_BASE(ir) + ir[ST_IR_CNT()] * 3;
+    reverseWords(ir, first, split);
+    reverseWords(ir, split, limit);
+    reverseWords(ir, first, limit);
+}
+
+// Grouping an optional binding must not unwrap it before its consumer
+// sees it. Let the normal expression parser handle the rest of the arm.
+function parseMatchArm(ir: i64[], mem: u8[]): i64 {
+    let name = peekToken(ir);
+    while (ir[name] == TK_LPAREN()) { name += 4; }
+    // A null test can spell the binding on either side.
+    if (ir[name] == TK_IDENT() && (ir[name + 4] == TK_EQ() || ir[name + 4] == TK_NEQ()) &&
+        srcEqStr(mem, ir[name + 1], ir[name + 2], "null")) {
+        name += 8;
+        while (ir[name] == TK_LPAREN()) { name += 4; }
+    }
+    if (ir[name] != TK_IDENT()) { return parseExpr(ir, mem); }
+    const id = findSym(ir, mem, ir[name + 1], ir[name + 2]);
+    if (id < 0) { return parseExpr(ir, mem); }
+    const sb = SYM_BASE(ir) + id * 8;
+    const ty = ir[sb + 3];
+    if (optional(ty) && !stringGuarded(ir, sb, false)) {
+        let end = name + 4;
+        while (ir[end] == TK_RPAREN()) { end += 4; }
+        const next = ir[end];
+        if (next == TK_COMMA() || next == TK_SEMI() || next == TK_RBRACE() ||
+            next == TK_QQ() || next == TK_EQ() || next == TK_NEQ() || next == TK_DOT()) {
+            return typedExpr(ir, mem, ty);
+        }
+    }
+    return parseExpr(ir, mem);
+}
+
+// The first explicit case fixes the result type. A null literal shares
+// TY_OPT_STR with nullable strings, but has no payload type to infer.
+function matchArmType(ir: i64[], expected: i64, actual: i64, first: bool): i64 {
+    if (ir[ST_ERR_CNT()] != 0) { return expected; }
+    const isNull = actual == TY_OPT_STR() && ir[IR_BASE(ir) + (ir[ST_IR_CNT()] - 1) * 3] == OP_PUSH_INT();
+    if (first) {
+        if (isNull) { reportErr(ir, "E0401", "cannot infer a match result from null", "provide a typed first case", peekLine(ir)); }
+        return actual;
+    }
+    if (optional(expected) && expected != actual) {
+        const elem = optionalElement(ir, expected);
+        // coerceOptional performs float conversion and boxes the payload.
+        if (!isNull && (!isFloatTy(elem) || actual == TY_OPT_STR())) {
+            checkArgumentType(ir, elem, actual, ir[ST_IR_CNT()]);
+        }
+        if (ir[ST_ERR_CNT()] == 0) { coerceOptional(ir, expected, actual); }
+    } else { checkArgumentType(ir, expected, actual, ir[ST_IR_CNT()]); }
+    return expected;
+}
+
 function parsePrimary(ir: i64[], mem: u8[]): i64 {
     const k = peekK(ir);
     const p = peekPos(ir);
@@ -4409,7 +4556,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         return TY_STR();
     }
     if (k == TK_LPAREN()) {
-        if (recordTarget(ir) && lambdaAhead(ir)) { return parseLambda(ir, mem); }
+        if (recordTarget(ir) && lambdaAhead(ir)) { return parseLambda(ir, mem, TY_VOID()); }
         adv(ir);
         const t = parseExpr(ir, mem);
         if (peekK(ir) == TK_RPAREN()) { adv(ir); }
@@ -4427,18 +4574,26 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         emitIR(ir, OP_PUSH_INT(), 0, 0);
         emitIR(ir, OP_STORE(), resSlot, 0);
         const endLbl = newLabel(ir);
-        let resTy = TY_INT();
+        let resTy = TY_VOID();
+        let firstArm = true;
+        let fallback = -1;
+        let fallbackType = TY_VOID();
+        let fallbackEnd = 0;
         if (peekK(ir) == TK_LBRACE()) { adv(ir); }
-        while (peekK(ir) != TK_RBRACE() && peekK(ir) != TK_EOF()) {
+        while (peekK(ir) != TK_RBRACE() && peekK(ir) != TK_EOF() && ir[ST_ERR_CNT()] == 0) {
             const pk = peekK(ir);
-            if (pk == TK_IDENT() && srcEqStr(mem, peekPos(ir), peekLen(ir), "_")) {
+            let nextLbl = -1;
+            const isFallback = pk == TK_DEFAULT() || (pk == TK_IDENT() && srcEqStr(mem, peekPos(ir), peekLen(ir), "_"));
+            if (isFallback) {
+                if (fallback >= 0) {
+                    // The full parser keeps the last fallback.
+                    moveFallbackLast(ir, fallback, fallbackEnd);
+                    ir[ST_IR_CNT()] -= fallbackEnd - fallback;
+                }
                 adv(ir);
-                if (peekK(ir) == TK_FATARROW()) { adv(ir); }
-                resTy = parseExpr(ir, mem);
-                emitIR(ir, OP_STORE(), resSlot, 0);
-                emitIR(ir, OP_JMP(), endLbl, 0);
+                fallback = ir[ST_IR_CNT()];
             } else {
-                const nextLbl = newLabel(ir);
+                nextLbl = newLabel(ir);
                 emitIR(ir, OP_LOAD(), scrSlot, 0);
                 if (pk == TK_MINUS()) {
                     adv(ir);
@@ -4471,8 +4626,15 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                     else { emitIR(ir, OP_EQ(), 0, 0); }
                 }
                 emitIR(ir, OP_JZ(), nextLbl, 0);
-                if (peekK(ir) == TK_FATARROW()) { adv(ir); }
-                resTy = parseExpr(ir, mem);
+            }
+            if (peekK(ir) == TK_FATARROW()) { adv(ir); }
+            const arm = parseMatchArm(ir, mem);
+            if (isFallback) {
+                fallbackType = arm;
+                fallbackEnd = ir[ST_IR_CNT()];
+            } else {
+                resTy = matchArmType(ir, resTy, arm, firstArm);
+                firstArm = false;
                 emitIR(ir, OP_STORE(), resSlot, 0);
                 emitIR(ir, OP_JMP(), endLbl, 0);
                 emitIR(ir, OP_LABEL(), nextLbl, 0);
@@ -4480,11 +4642,19 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
             if (peekK(ir) == TK_COMMA() || peekK(ir) == TK_SEMI()) { adv(ir); }
         }
         if (peekK(ir) == TK_RBRACE()) { adv(ir); }
+        if (fallback >= 0 && ir[ST_ERR_CNT()] == 0) {
+            // Delay conversion and storage until the fallback is last. An
+            // optional conversion can append instructions to this branch.
+            moveFallbackLast(ir, fallback, fallbackEnd);
+            resTy = matchArmType(ir, resTy, fallbackType, firstArm);
+            emitIR(ir, OP_STORE(), resSlot, 0);
+        }
         emitIR(ir, OP_LABEL(), endLbl, 0);
         emitIR(ir, OP_LOAD(), resSlot, 0);
         return resTy;
     }
     if (k == TK_IDENT()) {
+        const token = peekToken(ir);
         adv(ir);
         if (srcEqStr(mem, p, l, "null")) {
             emitIR(ir, OP_PUSH_INT(), 0, 0);
@@ -4526,7 +4696,18 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                 return intType;
             }
         }
-        if (peekK(ir) == TK_DOT() && srcEqStr(mem, p, l, "path") && findSym(ir, mem, p, l) < 0) {
+        let moduleCall = peekK(ir) == TK_DOT();
+        if (moduleCall) {
+            const ns = systemNamespace(ir, mem, token);
+            if (ns >= 0) {
+                if (findSym(ir, mem, p, l) < 0) {
+                    adv(ir);
+                    return parseModCall(ir, mem, ns, 2);
+                }
+                moduleCall = false;
+            }
+        }
+        if (moduleCall && srcEqStr(mem, p, l, "path") && findSym(ir, mem, p, l) < 0) {
             adv(ir);
             const join = srcEqStr(mem, peekPos(ir), peekLen(ir), "join");
             let valid = join || srcEqStr(mem, peekPos(ir), peekLen(ir), "dirname");
@@ -4544,7 +4725,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
             if (join) { textOp(ir, 4); } else { textOp(ir, 5); }
             return TY_STR();
         }
-        if (peekK(ir) == TK_DOT() && l == 4 && (srcEqStr(mem, p, l, "math") || srcEqStr(mem, p, l, "rand"))) {
+        if (moduleCall && l == 4 && (srcEqStr(mem, p, l, "math") || srcEqStr(mem, p, l, "rand"))) {
             adv(ir);
             const name = peekPos(ir);
             const size = peekLen(ir);
@@ -4558,13 +4739,12 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
             else { reportErr(ir, "E0002", "expected a call", "add parentheses", ln); }
             return parseNumeric(ir, mem, id, name);
         }
-        if (peekK(ir) == TK_DOT() && (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) &&
+        if (moduleCall && (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) &&
             (srcEqStr(mem, p, l, "json") || srcEqStr(mem, p, l, "regex"))) {
             adv(ir);
             return parseLibrary(ir, mem, l == 5, ln);
         }
-        // Module call: os.*, fs.*, net.*, crypto.*, gzip.*, tls.*, sync.*
-        if (peekK(ir) == TK_DOT() && (srcEqStr(mem, p, l, "os") || srcEqStr(mem, p, l, "fs") || srcEqStr(mem, p, l, "net") ||
+        if (moduleCall && (srcEqStr(mem, p, l, "net") ||
             srcEqStr(mem, p, l, "crypto") || srcEqStr(mem, p, l, "gzip") || srcEqStr(mem, p, l, "tls") || srcEqStr(mem, p, l, "sync"))) {
             adv(ir);
             return parseModCall(ir, mem, p, l);
@@ -4669,20 +4849,14 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                 }
                 if (width != 0) { return parseMemory(ir, mem, width, p); }
             }
-            const fid = findFn(ir, mem, p, l);
-            if (fid == -1 && recordTarget(ir)) {
-                const sym = findSym(ir, mem, p, l);
-                const b = SYM_BASE(ir) + 8 * sym;
-                if (sym >= 0 && optional(ir[b + 3]) && callable(optionalElement(ir, ir[b + 3]))) {
-                    emitIR(ir, OP_LOAD(), ir[b + 4], 0);
-                    checkPresent(ir);
-                    return callValue(ir, mem, optionalElement(ir, ir[b + 3]), 0);
-                }
-                if (sym >= 0 && callable(ir[b + 3])) {
-                    emitIR(ir, OP_LOAD(), ir[b + 4], 0);
-                    return callValue(ir, mem, ir[b + 3], 0);
-                }
+            const local = localCallable(ir, mem, token);
+            if (local != 0) { return callValue(ir, mem, loadCallable(ir, local), 0); }
+            if (srcEqStr(mem, p, l, "strEq")) {
+                builtinArgs(ir, mem, 2, TY_STR());
+                emitIR(ir, OP_STR_EQ(), 0, 0);
+                return TY_BOOL();
             }
+            const fid = findFn(ir, mem, token);
             if (fid == -1 && ir[genericState(ir)] != 0) {
                 const row = findTemplate(ir, mem, p, l);
                 if (row != 0 && ir[TOK_BASE() + ir[row] * 4] == TK_FN()) {
@@ -4692,10 +4866,11 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                     return callArguments(ir, mem, id, 0);
                 }
             }
-            if (fid <= -300) { return parseStream(ir, mem, -300 - fid, ln); }
-            if (fid <= -200) { return parseSystem(ir, mem, -200 - fid, ln); }
+            if (fid <= -200) {
+                const row = -200 - fid;
+                return parseSystemCall(ir, mem, systemModule(ir, mem, ir[row + 1]), importedName(ir, row));
+            }
             if (fid <= -100) { return parseSocket(ir, mem, -100 - fid, p); }
-            if (fid == -1 && srcEqStr(mem, p, l, "strEq")) { return parseSocket(ir, mem, 7, p); }
             if (fid < -1) { return parseNumeric(ir, mem, -2 - fid, p); }
             return callArguments(ir, mem, fid, 0);
         }
@@ -5148,7 +5323,8 @@ function parseUnary(ir: i64[], mem: u8[]): i64 {
         const next = peekNextK(ir);
         if (next == TK_IDENT() || next == TK_INT() || next == TK_FLOAT() || next == TK_STR() ||
             next == TK_TRUE() || next == TK_FALSE() || next == TK_BANG() || next == TK_TILDE() ||
-            (next == TK_LPAREN() && findSym(ir, mem, peekPos(ir), 5) < 0 && findFn(ir, mem, peekPos(ir), 5) < 0)) {
+            (next == TK_LPAREN() && ir[peekToken(ir) + 8] != TK_RPAREN() &&
+             findSym(ir, mem, peekPos(ir), 5) < 0 && findFn(ir, mem, peekToken(ir)) == -1)) {
             adv(ir);
             return parseUnary(ir, mem);
         }
@@ -5321,7 +5497,7 @@ function parseBit(ir: i64[], mem: u8[], outer: i64): i64 {
 }
 
 // The backend label table is scratch space until emission. During parsing
-// it holds the number of active string guards, then their symbol addresses.
+// it holds the number of active null guards, then their symbol addresses.
 // Assignments revoke a guard even in a nested block.
 function stringGuarded(ir: i64[], sb: i64, revoke: bool): bool {
     const guards = LBL_BASE(ir);
@@ -5386,7 +5562,7 @@ function guardStrings(ir: i64[], mem: u8[], first: i64, signedEnd: i64) {
         else if (!srcEqStr(mem, ir[rhs + 1], ir[rhs + 2], "null")) { return; }
         const id = findSym(ir, mem, ir[name + 1], ir[name + 2]);
         const sb = SYM_BASE(ir) + id * 8;
-        if (id >= 0 && ir[sb + 3] == TY_OPT_STR() && !stringGuarded(ir, sb, false)) {
+        if (id >= 0 && (ir[sb + 3] == TY_OPT_STR() || optional(ir[sb + 3])) && !stringGuarded(ir, sb, false)) {
             if (ir[guards] >= 64) { compilerLimit(ir, "nested null checks"); return; }
             ir[guards] += 1;
             ir[guards + ir[guards]] = sb;
@@ -5482,6 +5658,56 @@ function parseAnd(ir: i64[], mem: u8[]): i64 {
     return t;
 }
 
+// Check the value's final instruction. Parsing a pipeline callback may
+// have emitted more instructions since the argument was evaluated.
+function checkArgumentType(ir: i64[], expected: i64, actual: i64, end: i64) {
+    if (ir[ST_ERR_CNT()] != 0 || expected == actual || (expected == TY_OPT_STR() && actual == TY_STR())) { return; }
+    if (isFloatTy(expected) || isFloatTy(actual)) { adaptFloat(ir, expected, actual, end); return; }
+    if (isIntTy(expected) && isIntTy(actual)) {
+        const last = IR_BASE(ir) + (end - 1) * 3;
+        if (ir[last] == OP_PUSH_INT() && ir[last + 2] == 1) {
+            checkLiteral(ir, ir[last + 1], actual, expected, peekLine(ir));
+            return;
+        }
+        if (intWidth(expected) > intWidth(actual) && (!unsignedInt(expected) || unsignedInt(actual))) { return; }
+    }
+    reportErr(ir, "E0401", "argument type mismatch in function call", "check the argument or match arm types", peekLine(ir));
+}
+
+function pipelineCall(ir: i64[], mem: u8[], input: i64): i64 {
+    const end = ir[ST_IR_CNT()];
+    const lambda = peekK(ir) == TK_LPAREN() && lambdaAhead(ir);
+    let local = 0;
+    if (peekK(ir) == TK_IDENT()) { local = localCallable(ir, mem, peekToken(ir)); }
+    if (lambda || local != 0) {
+        // Indirect calls expect the closure before its arguments.
+        const value = allocSlots(ir, 1);
+        emitIR(ir, OP_STORE(), value, 0);
+        let callback = TY_VOID();
+        if (lambda) { callback = parseLambda(ir, mem, input); }
+        else { callback = loadCallable(ir, local); adv(ir); }
+        if (!callable(callback)) { compilerLimit(ir, "pipeline callback"); return TY_VOID(); }
+        const sig = ir[genericState(ir) + callback];
+        const extra = !lambda && peekK(ir) == TK_LPAREN();
+        if ((sig & 255) == 0 || (!extra && (sig & 0xFFFF00) != 0)) { arityError(ir); return TY_VOID(); }
+        checkArgumentType(ir, sig & 255, input, end);
+        emitIR(ir, OP_LOAD(), value, 0);
+        if (extra) { adv(ir); return callValue(ir, mem, callback, 1); }
+        return indirectCall(ir, sig, 1);
+    }
+    const fid = findFn(ir, mem, peekToken(ir));
+    if (fid < 0) { compilerLimit(ir, "pipeline target"); return TY_VOID(); }
+    const f = FN_BASE(ir) + fid * 6;
+    if (ir[f + 3] == 0 || (peekNextK(ir) != TK_LPAREN() && ir[f + 3] != 1)) {
+        arityError(ir); return TY_VOID();
+    }
+    if (ir[f + 4] < 0) { compilerLimit(ir, "pipeline signature"); return TY_VOID(); }
+    checkArgumentType(ir, ir[ir[f + 4]], input, end);
+    adv(ir);
+    if (peekK(ir) == TK_LPAREN()) { adv(ir); return callArguments(ir, mem, fid, -1); }
+    return recordCall(ir, fid, 1);
+}
+
 function parseCoalesce(ir: i64[], mem: u8[]): i64 {
     let operand = ir[ST_TOK_POS()];
     let t = parseAnd(ir, mem);
@@ -5540,35 +5766,9 @@ function parseCoalesce(ir: i64[], mem: u8[]): i64 {
 
 function parseExpr(ir: i64[], mem: u8[]): i64 {
     let t = parseCoalesce(ir, mem);
-    while (peekK(ir) == TK_PIPELINE() && ir[genericState(ir) + 10] == 0 && ir[ST_ERR_CNT()] == 0) {
+    while (peekK(ir) == TK_PIPELINE() && ir[ST_ERR_CNT()] == 0) {
         adv(ir);
-        if (peekK(ir) == TK_LPAREN() && lambdaAhead(ir)) {
-            const value = allocSlots(ir, 1);
-            emitIR(ir, OP_STORE(), value, 0);
-            const callback = parseLambda(ir, mem);
-            if (!callable(callback)) { compilerLimit(ir, "pipeline callback"); return TY_VOID(); }
-            t = (ir[genericState(ir) + callback] >> 24) & 255;
-            emitIR(ir, OP_LOAD(), value, 0);
-            emitIR(ir, OP_INDIRECT(), 1, t);
-        } else {
-            const fid = findFn(ir, mem, peekPos(ir), peekLen(ir));
-            if (fid < 0) { compilerLimit(ir, "pipeline target"); return TY_VOID(); }
-            adv(ir);
-            let n = 1;
-            if (peekK(ir) == TK_LPAREN()) {
-                adv(ir);
-                while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF() && ir[ST_ERR_CNT()] == 0) {
-                    parseExpr(ir, mem);
-                    n += 1;
-                    if (peekK(ir) != TK_COMMA()) { break; }
-                    adv(ir);
-                }
-                if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-            }
-            const f = FN_BASE(ir) + fid * 6;
-            if (ir[f + 3] != n || ir[f + 4] < 0) { compilerLimit(ir, "pipeline signature"); return TY_VOID(); }
-            t = recordCall(ir, fid, n);
-        }
+        t = pipelineCall(ir, mem, t);
     }
     return t;
 }
@@ -6797,7 +6997,8 @@ function parseStmt(ir: i64[], mem: u8[]) {
         const site = ir[ST_TOK_POS()];
         const first = ir[ST_IR_CNT()];
         adv(ir);
-        const expected = ir[FN_BASE(ir) + ir[ST_CUR_FN()] * 6 + 2];
+        const currentFn = FN_BASE(ir) + ir[ST_CUR_FN()] * 6;
+        const expected = ir[currentFn + 2];
         const vc = ir[ST_VEC_CNT()];
         if (peekK(ir) != TK_SEMI() && peekK(ir) != TK_RBRACE()) {
             let actual = TY_VOID();
@@ -6807,6 +7008,10 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 if (actual != expected) { compilerLimit(ir, "closure result type"); }
             }
             else { actual = scalarExpr(ir, mem, expected); }
+            // Infer the scalar result of an unannotated block lambda from
+            // its first return, so subsequent returns use that same width.
+            if (expected == TY_VOID() && ir[currentFn + 1] == 0 && ir[ST_CUR_FN()] != ir[ST_MAIN_FN()] &&
+                actual > TY_VOID() && actual < TY_STRUCT_BASE()) { ir[currentFn + 2] = actual; }
             // The reference reports the return statement when combining
             // the two results of a binary-recursive function.
             const last = IR_BASE(ir) + 3 * (ir[ST_IR_CNT()] - 1);
@@ -7069,7 +7274,7 @@ function parseStmt(ir: i64[], mem: u8[]) {
                 const rhs = ir[ST_TOK_POS()];
                 scalarExpr(ir, mem, vty);
                 if (vty == TY_INT() && ir[genericState(ir) + 13] != 0) { ir[sb + 6] = syncOwner(ir, mem, rhs); }
-                if (vty == TY_OPT_STR()) { stringGuarded(ir, sb, true); }
+                if (vty == TY_OPT_STR() || optional(vty)) { stringGuarded(ir, sb, true); }
                 emitIR(ir, OP_STORE(), slot, 0);
             } else {
                 emitIR(ir, OP_LOAD(), slot, 0);
@@ -7087,6 +7292,67 @@ function parseStmt(ir: i64[], mem: u8[]) {
     if (peekK(ir) == TK_SEMI()) { adv(ir); }
 }
 
+// Validate exports independently of target support. Some operations only
+// exist in the full compiler, but an unused import is valid on every host.
+function systemExport(mem: u8[], p: i64, l: i64, osModule: bool): bool {
+    if (systemId(mem, p, l, osModule) >= 0) { return true; }
+    if (!osModule) {
+        return streamId(mem, p, l) >= 0 || srcEqStr(mem, p, l, "readBytes") ||
+            srcEqStr(mem, p, l, "writeBytes") || srcEqStr(mem, p, l, "writeExec") || srcEqStr(mem, p, l, "readLine");
+    }
+    return srcEqStr(mem, p, l, "arg") || srcEqStr(mem, p, l, "env") || srcEqStr(mem, p, l, "exit") ||
+        srcEqStr(mem, p, l, "fork") || srcEqStr(mem, p, l, "exec") || srcEqStr(mem, p, l, "strMark") ||
+        srcEqStr(mem, p, l, "strRewind") || srcEqStr(mem, p, l, "strAlloc") || srcEqStr(mem, p, l, "ptrToStr") ||
+        srcEqStr(mem, p, l, "cpuCount") || srcEqStr(mem, p, l, "platform") || srcEqStr(mem, p, l, "arch") ||
+        srcEqStr(mem, p, l, "kill") || srcEqStr(mem, p, l, "tempDir");
+}
+
+function scanImport(ir: i64[], mem: u8[], start: i64, limit: i64): i64 {
+    let row = start;
+    let name = peekToken(ir) + 4;
+    const namespace = ir[name] == TK_STAR();
+    if (!namespace && ir[name] != TK_LBRACE()) { return row; }
+    const end = TOK_BASE() + ir[ST_TOK_CNT()] * 4;
+    let path = name + 4;
+    while (path < end && ir[path] != TK_STR() && ir[path] != TK_SEMI()) { path += 4; }
+    if (path >= end || ir[path] != TK_STR() || ir[path - 4] != TK_IDENT() ||
+        !srcEqStr(mem, ir[path - 3], ir[path - 2], "from")) { return row; }
+    if (namespace) {
+        if (path != name + 16 || ir[name + 4] != TK_AS()) { return row; }
+        name += 8;
+    } else { name += 4; }
+    const module = systemModule(ir, mem, path);
+    while (name < path - 4 && ir[name] == TK_IDENT()) {
+        if (!namespace && module >= 0 && !systemExport(mem, ir[name + 1], ir[name + 2], srcEqStr(mem, module, 2, "os"))) {
+            reportAt(ir, mem, ir[name + 1], "error[E0306]: imported function does not exist");
+            println("  help: check the spelling and module name");
+            return row;
+        }
+        if (ir[name + 4] == TK_AS()) {
+            name += 8;
+            if (name >= path - 4 || ir[name] != TK_IDENT()) { break; }
+        }
+        if (lookupImport(ir, mem, name, namespace) != 0) {
+            reportAt(ir, mem, ir[name + 1], "error[E0202]: imported name is already taken");
+            println("  help: use 'as' to choose a different name");
+            return row;
+        }
+        if (row + 3 > limit) { compilerLimit(ir, "imports"); return row; }
+        const head = importBucket(ir, mem, name, namespace);
+        ir[row] = name;
+        ir[row + 1] = path;
+        ir[row + 2] = ir[head];
+        ir[head] = row;
+        if (!namespace && (ir[name - 4] == TK_AS() || mem[MEM_SRC() + ir[path + 1]] != 46)) {
+            ir[importBase(ir) + 129] = 1;
+        }
+        row += 3;
+        if (ir[name + 4] != TK_COMMA()) { break; }
+        name += 8;
+    }
+    return row;
+}
+
 // Pass 1: prescan all struct definitions and function signatures
 function prescanDecls(ir: i64[], mem: u8[]) {
     ir[ST_STRUCT_CNT()] = 0;
@@ -7097,7 +7363,10 @@ function prescanDecls(ir: i64[], mem: u8[]) {
 
     // Keep the parsed signatures after the function-name index. The
     // backend reuses this region for patches once parsing is complete.
-    let sig = PAT_BASE(ir) + 1024 + FN_MAX(ir);
+    const aliases = importBase(ir);
+    // 128 named buckets, one namespace list and a flag for aliases or builtins.
+    for (let z = 0; z < 130; z += 1) { ir[aliases + z] = 0; }
+    let sig = aliases + 130;
     const g = genericState(ir);
     for (let z = 0; z < 100; z += 1) { ir[g + z] = 0; }
     for (let z = 16; z < 64; z += 1) { ir[g + z] = -1; }
@@ -7116,6 +7385,11 @@ function prescanDecls(ir: i64[], mem: u8[]) {
         const k = ir[TOK_BASE() + i * 4 + 0];
         if (k == TK_LBRACE()) { depth = depth + 1; i = i + 1; continue; }
         if (k == TK_RBRACE()) { if (depth > 0) { depth = depth - 1; } i = i + 1; continue; }
+        if (depth == 0 && k == TK_IMPORT()) {
+            seekToken(ir, i);
+            sig = scanImport(ir, mem, sig, sigEnd);
+            if (ir[ST_ERR_CNT()] != 0) { return; }
+        }
         if (depth == 0 && k == TK_ENUM()) {
             if (!recordTarget(ir) || ir[ST_STRUCT_CNT()] >= STRUCT_MAX(ir)) { compilerLimit(ir, "enum declarations"); return; }
             seekToken(ir, i + 1);

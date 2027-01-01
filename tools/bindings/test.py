@@ -39,16 +39,31 @@ def exercise(root, args):
     portable = root / "portable.h"
     portable.write_text("""
         #include <stddef.h>
-        unsigned long amount(long value, size_t count, const unsigned char *bytes);
+        #include <stdint.h>
+        unsigned long amount(long value, size_t count, uint64_t address);
+        void *getptr(void);
+        void takeBytes(const unsigned char *bytes);
+        typedef struct Hidden *Handle;
+        Handle getHandle(void);
+        int readArray(int values[]);
         double unsupported(float number);
     """)
+    native = generate(portable)
+    assert "function getptr(): ptr;" in native
+    assert "function takeBytes(bytes: ptr): void;" in native
+    assert "function getHandle(): ptr;" in native
+    assert "function readArray(values: ptr): i32;" in native
     packet = HERE.parents[1] / "tests/ffi/packet"
     for target in PORTABLE:
         options = ("--portable", target)
         width = 32 if target.startswith("windows-") else 64
         result = generate(portable, *options, "--only", "amount")
-        assert f"function amount(value: i{width}, count: u64, bytes: ptr): u{width};" in result, result
-        assert "unsupported:" in generate(portable, *options, reject=True)
+        assert f"function amount(value: i{width}, count: u64, address: u64): u{width};" in result, result
+        errors = generate(portable, *options, "--only", "unsupported", reject=True)
+        assert "unsupported:" in errors
+        for name in ("getptr", "takeBytes", "getHandle", "readArray"):
+            errors = generate(portable, *options, "--only", name, reject=True)
+            assert f"{name}: portable pointer" in errors, errors
         declaration = generate(packet / "packet.h", *options, "--only", "invoke")
         assert declaration.splitlines()[1] in (packet / "packet.lm").read_text().splitlines()
 

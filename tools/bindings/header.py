@@ -58,6 +58,10 @@ def abi_type(raw, aliases, portable, *, result=False):
     if pointer:
         if (name in SCALARS or name in {"void", "char"} or
                 re.fullmatch(r"(struct|union) [a-zA-Z_]\w*", name)):
+            if portable:
+                # linux-kernel-c lowers ptr to lm_i64, which changes the C prototype.
+                raise ValueError("portable pointer parameters and results require a C wrapper "
+                                 "with an integer signature")
             return "ptr"
     elif name in SCALARS:
         if portable and name in ("float", "double"):
@@ -166,7 +170,7 @@ def main():
     parser.add_argument("--only", action="append", default=[], metavar="SYMBOL",
                         help="select one public function, repeat for several")
     parser.add_argument("--portable", choices=PORTABLE,
-                        help="draft integer and pointer declarations for linux-kernel-c")
+                        help="draft integer declarations for linux-kernel-c")
     parser.add_argument("--clang", default="clang", help="Clang executable")
     parser.add_argument("-o", "--output", type=Path, help="create a new file instead of stdout")
     args = parser.parse_args()

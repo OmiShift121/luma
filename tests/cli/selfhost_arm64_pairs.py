@@ -16,7 +16,7 @@ RUN = Path(__file__).resolve().parents[1] / "run"
 REQUIRED = frozenset("""
 addr_of affine_range arrays ascii_case binrec binrec_base borrowed_containers bounded_mod
 byte_store checked_loops contextual_names div_empty_range divmod_pair early_continue enums_switch
-expression_calls float_struct floats frame_copy frame_operands functional generics
+expression_calls float_expressions float_struct floats frame_copy frame_operands functional generics
 guard_assignment guard_chains ifconv ifconv2 imports index_updates inline_alias
 inplace_ops int_types int_widening json_full large_fixed_arrays leaf_three_slices
 loop_literal_cases loop_ranges loop_sink loops map_set_str mask_width math math_full
