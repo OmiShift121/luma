@@ -874,7 +874,18 @@ a64_try_shifted_ireg:
     jmp .Las_ret
 
 .Las_if:
-    mov rdi, r12
+    # The test that ran before the prologue, and that tail calls repeat, needs no copy here.
+    mov rax, qword ptr [rip + a64_guard_fn]
+    cmp rax, qword ptr [rip + a64_cur_fn_idx]
+    jne 1f
+    cmp r12, qword ptr [rip + eg_if]
+    jne 1f
+    cmp qword ptr [rip + eg_if + 8], 1
+    je .Las_ret                             # its block is the base case
+    mov rdi, qword ptr [r12 + NODE_OFF_B]
+    call a64_emit_block
+    jmp .Las_ret
+1:  mov rdi, r12
     call a64_try_if_fcsel
     test eax, eax
     jnz .Las_ret

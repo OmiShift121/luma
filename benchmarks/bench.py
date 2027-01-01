@@ -64,8 +64,8 @@ dyn = "dynamic libSystem" if MAC else "dynamic glibc"
 LANGS = [
     Lang("Luma", "lm", LUMA, "--version", [LUMA, "build", "--release", "{s}", "-o", "{o}"], link="static, no libc"),
     Lang("C (Apple clang)" if MAC else "C (gcc)", "c", first("/usr/bin/cc"), "--version", ["/usr/bin/cc", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
-    Lang("C (clang 22)", "c", CLANG, "--version", [CLANG, "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
-    Lang("C++ (clang 22)", "cpp", str(CLANG) + "++", "--version", [str(CLANG) + "++", "-std=c++20", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn + " + libc++", strip=True),
+    Lang("C (clang 22)" if "22" in CLANG else "C (clang)", "c", CLANG, "--version", [CLANG, "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn, strip=True),
+    Lang("C++ (clang 22)" if "22" in CLANG else "C++ (clang)", "cpp", str(CLANG) + "++", "--version", [str(CLANG) + "++", "-std=c++20", "-O3", "-march=native", "-flto", S, "{s}", "-o", "{o}"], link=dyn + " + libc++", strip=True),
     Lang("Rust", "rs", first("rustc"), "--version", [first("rustc"), "--edition=2021", "-Copt-level=3", "-Ctarget-cpu=native", "-Clto=fat", "-Ccodegen-units=1", "-Cpanic=abort", "-Cstrip=symbols", "{s}", "-o", "{o}"], link="static std, " + dyn),
     Lang("Zig", "zig", first("zig"), "version", [first("zig"), "build-exe", "-OReleaseFast", "-fstrip", "-mcpu=native", "--cache-dir", "{d}", "-femit-bin={o}", "{s}"], link="static std, " + (dyn if MAC else "no libc")),
     Lang("Go", "go", first("go"), "version", [first("go"), "build", "-trimpath", "-ldflags=-s -w", "-o", "{o}", "{s}"], link="static std, " + (dyn if MAC else "no libc")),
@@ -150,7 +150,7 @@ def place(l, kernel, folder):
         cmd = [fill(x) for x in l.build]
         if l.ext == "ml" and kernel != "kernels":
             cmd = [x for x in cmd if x not in ("-I", "+unix", "unix.cmxa")]
-        if kernel == "kernels" and l.ext == "c" and not MAC:
+        if kernel == "kernels" and l.ext in ("c", "cpp") and not MAC:
             cmd.append("-lcrypto")
         built = sh(cmd, cwd=folder)
     if built is not None and built.returncode:

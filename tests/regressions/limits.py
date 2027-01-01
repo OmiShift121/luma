@@ -121,6 +121,8 @@ runs("loop body 120000", "function f(a: i32): i32 { let s = a; let k = 0; while 
      "k += 1; } return s; }\n" + body("println(f(1));"), f"{1 ^ x}\n", 0, LARGE)
 runs("if body 120000", "function f(a: i32): i32 { let s = a; if (a == 2) {\n" + steps + "} return s; }\n" +
      body("println(f(1));"), "1\n", 0, LARGE)
+runs("repeated by its last call 120000", "function f(n: i64, a: i64): i64 { if (n <= 0) { return a; } let s = a;\n" + steps +
+     "return f(n - 1, s); }\n" + body("println(f(3, 1));"), f"{1 ^ x}\n")
 stops("variables 70000", body(rep(70000, lambda i: f"let v{i}: i64 = {i};\n")), "more than 65,536 variables")
 for word in ("break", "continue"):
     def loop(n):

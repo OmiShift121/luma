@@ -24,10 +24,13 @@ def main():
     for kind, values, lead in (("i64", I64, 1), ("u64", U64, 1), ("i64", I64, 0), ("u64", U64, 0)):
         first, given = ("s: readonly i64[], ", "s, ") if lead else ("", "")
         for op, rule in OPS.items():
-            for shape in ("return first", "return last"):
+            # The last call either stays a call or becomes a jump, which has its own test.
+            for shape, tail in (("return first", 0), ("return last", 0), ("return first", 1), ("return last", 1)):
                 for left, right, result in (("a", "5", "a"), ("a", "5", "7"), ("a", "5", "c"), ("a", "b", "7"), ("b", "a", "b"), ("c", "127", "a"), ("c", "b", "c")):
                     head = f"function f{n}({first}a: {kind}, b: {kind}, c: {kind}, d: i64): {kind} {{"
                     again = f"if (d == 0) {{ return 99; }} const r = f{n}({given}b, c, a, d - 1); if (r == 99) {{ return 98; }} return r;"
+                    if tail:
+                        again = f"if (d == 0) {{ return 99; }} return f{n}({given}b, c, a, d - 1);"
                     test = f"{left} {op} {right}"
                     if shape == "return first":
                         source.append(f"{head} if ({test}) {{ return {result}; }} {again} }}")
@@ -41,7 +44,7 @@ def main():
                         if d == 0:
                             return 99
                         r = run(b, c, a, d - 1)
-                        return 98 if r == 99 else r
+                        return 98 if r == 99 and not tail else r
 
                     for i in range(len(values)):
                         a, b, c = values[i], values[(i * 3 + 1) % len(values)], values[(i * 5 + 2) % len(values)]

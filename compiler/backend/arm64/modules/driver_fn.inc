@@ -552,52 +552,58 @@ a64_emit_epilogue:
     jne 10f
     call a64_ret    # zero-frame leaf ret
     ret
-10: push rbx
-    mov rax, qword ptr [rip + a64_save_bytes]
-    test eax, eax
-    jnz 11f
+10: mov esi, 0x400000
+    xor edx, edx
+    call a64_emit_saved_pairs
     mov edi, 0x910003BF; call a64_emit32    # mov sp, x29
-    jmp 12f
-11: shl eax, 10
-    or eax, 0xD10003BF                      # sub sp, x29, #save_bytes
-    mov edi, eax
-    call a64_emit32
-12: # Pop callee-saved d8..d31 pairs in reverse (p = 11..0)
-    mov ebx, 11
-13: cmp ebx, 0
-    jl 14f
-    mov rax, qword ptr [rip + a64_used_fp_mask]
-    mov ecx, ebx; shl ecx, 1
-    shr rax, cl
-    test eax, 3
-    jz 131f
-    lea edx, [ecx + 8]                      # dA = 8 + 2*p
-    lea edi, [edx + 1]                      # dB = dA + 1
-    shl edi, 10
-    or edi, edx
-    or edi, 0x6CC103E0                      # ldp dA, dB, [sp], #16
-    call a64_emit32
-131:dec ebx
-    jmp 13b
-14: # Pop callee-saved x19..x28 pairs in reverse (p = 4..0)
-    mov ebx, 4
-15: cmp ebx, 0
-    jl 16f
-    mov rax, qword ptr [rip + a64_used_int_mask]
-    mov ecx, ebx; shl ecx, 1
-    shr rax, cl
-    test eax, 3
-    jz 151f
-    lea edx, [ecx + 19]                     # xA = 19 + 2*p
-    lea edi, [edx + 1]                      # xB = xA + 1
-    shl edi, 10
-    or edi, edx
-    or edi, 0xA8C103E0                      # ldp xA, xB, [sp], #16
-    call a64_emit32
-151:dec ebx
-    jmp 15b
-16:
     WORD_PAIR 0xA8C17BFD, 0xD65F03C0  # ldp x29, x30, [sp], #16 ; ret
+    ret
+
+# a64_emit_saved_pairs(esi = 0 to save or 0x400000 to restore, edx = 1 when the first
+# pair also reserves the area): the used pairs of x19..x28 and d8..d31, which lie below x29.
+# The offsets are fixed: with one push or pop per pair every call waited for the stack pointer
+# of the one before, and recursive functions took up to 30% longer.
+a64_emit_saved_pairs:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, esi
+    mov r13d, edx
+    mov r14, qword ptr [rip + a64_save_bytes]
+    neg r14d                                # offset of the next pair
+    xor ebx, ebx                            # 0..4 for x19..x28, 5..16 for d8..d31
+1:  mov rax, qword ptr [rip + a64_used_int_mask]
+    mov edi, 0xA9000000 | (20 << 10) | (29 << 5) | 19   # stp x19, x20, [x29]
+    lea ecx, [rbx + rbx]
+    cmp ebx, 5
+    jb 2f
+    mov rax, qword ptr [rip + a64_used_fp_mask]
+    mov edi, 0x6D000000 | (9 << 10) | (29 << 5) | 8     # stp d8, d9, [x29]
+    sub ecx, 10
+2:  shr rax, cl
+    test eax, 3
+    jz 4f
+    imul ecx, ecx, 0x401
+    add edi, ecx
+    or edi, r12d
+    test r13d, r13d
+    jz 3f
+    xor r13d, r13d
+    add edi, 0x800000 | (2 << 5)            # stp ..., [sp, #-save_bytes]!
+3:  mov eax, r14d
+    sar eax, 3
+    and eax, 0x7F
+    shl eax, 15
+    or edi, eax
+    call a64_emit32
+    add r14d, 16
+4:  inc ebx
+    cmp ebx, 17
+    jb 1b
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
 
@@ -812,25 +818,28 @@ a64_emit_entry_guard:
     mov edi, eax
     call a64_emit_bcond_ph
     push rax
-    mov rsi, qword ptr [rip + eg_ret + 8]
-    xor edi, edi
-    cmp qword ptr [rip + eg_ret], 1
-    je 3f
-    call a64_mov_imm64
-    jmp 4f
-3:  test esi, esi
-    jz 4f                                   # already in x0
-    mov edi, esi
-    shl edi, 16
-    or edi, 0xAA0003E0                      # mov x0, xC
-    call a64_emit32
-4:  call a64_ret    # ret
+    call a64_emit_guard_result
+    call a64_ret    # ret
     pop rdi
     call a64_patch_b19_here
     mov rax, qword ptr [rip + a64_cur_fn_idx]
     mov qword ptr [rip + a64_guard_fn], rax
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + a64_guard_body], rax
+9:  ret
+
+# The result of the base case in x0. The arguments are still in their registers.
+a64_emit_guard_result:
+    mov rsi, qword ptr [rip + eg_ret + 8]
+    xor edi, edi
+    cmp qword ptr [rip + eg_ret], 1
+    jne a64_mov_imm64
+    test esi, esi
+    jz 9f                                   # already in x0
+    mov edi, esi
+    shl edi, 16
+    or edi, 0xAA0003E0                      # mov x0, xC
+    jmp a64_emit32
 9:  ret
 
 # Compare as entry_guard found -> eax = condition code for the base case
@@ -951,47 +960,32 @@ a64_emit_fn:
     # Prologue: stp x29, x30, [sp, #-16]!; mov x29, sp
     WORD_PAIR 0xA9BF7BFD, 0x910003FD
 
-    # Save used callee-saved x19..x28 pairs (p = 0..4)
-    xor ebx, ebx
-.Laf_save_int:
-    cmp ebx, 5
-    jae .Laf_save_fp_init
-    mov rax, qword ptr [rip + a64_used_int_mask]
-    mov ecx, ebx; shl ecx, 1
-    shr rax, cl
-    test eax, 3
-    jz 1f
-    lea edx, [ecx + 19]
-    lea edi, [edx + 1]
+    # Reserve the saved registers and the locals in one step when the offset allows it
+    mov r9, qword ptr [rip + a64_frame_sz]
+    mov eax, dword ptr [rip + a64_save_bytes]
+    test eax, eax
+    jz .Laf_sub_frame
+    mov edx, 1
+    test r9d, r9d
+    jz 2f                                   # the first store does it
+    lea edi, [r9 + rax]
+    xor r9d, r9d
+    cmp edi, 4095
+    jbe 1f
+    mov edi, eax
+    mov r9, qword ptr [rip + a64_frame_sz]
+1:  push r9
     shl edi, 10
-    or edi, edx
-    or edi, 0xA9BF03E0                      # stp xA, xB, [sp, #-16]!
+    or edi, 0xD10003FF                      # sub sp, sp, #bytes
     call a64_emit32
-1:  inc ebx
-    jmp .Laf_save_int
-
-.Laf_save_fp_init:
-    # Save used callee-saved d8..d31 pairs (p = 0..11)
-    xor ebx, ebx
-.Laf_save_fp:
-    cmp ebx, 12
-    jae .Laf_sub_frame
-    mov rax, qword ptr [rip + a64_used_fp_mask]
-    mov ecx, ebx; shl ecx, 1
-    shr rax, cl
-    test eax, 3
-    jz 2f
-    lea edx, [ecx + 8]
-    lea edi, [edx + 1]
-    shl edi, 10
-    or edi, edx
-    or edi, 0x6DBF03E0                      # stp dA, dB, [sp, #-16]!
-    call a64_emit32
-2:  inc ebx
-    jmp .Laf_save_fp
+    pop r9
+    xor edx, edx
+2:  push r9
+    xor esi, esi
+    call a64_emit_saved_pairs
+    pop r9
 
 .Laf_sub_frame:
-    mov r9, qword ptr [rip + a64_frame_sz]
     test r9d, r9d
     jz .Laf_params
     cmp r9d, 4095

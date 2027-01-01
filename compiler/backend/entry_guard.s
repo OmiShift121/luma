@@ -2,8 +2,8 @@
 #
 # Most calls of a recursive function end at once in `if (a <= b) { return c; }`.
 # When a, b and c are i64 parameters or small constants, the backend can test
-# and return before it saves any register. The body keeps its own copy of the
-# test, because tail calls jump past the prologue. The other form is
+# and return before it saves any register. Tail calls jump past the prologue, so
+# either they or the body must test again. The other form is
 # `if (a > b) { ... } return c;`, which also returns c whenever a <= b.
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
@@ -12,11 +12,13 @@ SEC_BSS
 .p2align 3
 # eg_op: TOK_EQ..TOK_GE. The left side is always an argument register.
 # Each operand has a kind (1 = argument register number, 2 = constant) and a value.
-.global eg_op, eg_lhs, eg_rhs, eg_ret
+# eg_if: the if statement, and which form it has (1 or 2, see entry_guard).
+.global eg_op, eg_lhs, eg_rhs, eg_ret, eg_if
 eg_op:      .quad 0
 eg_lhs:     .quad 0, 0
 eg_rhs:     .quad 0, 0
 eg_ret:     .quad 0, 0
+eg_if:      .quad 0, 0
 
 SEC_TEXT
 
@@ -99,6 +101,8 @@ entry_guard:
 .Leg_no:
     xor eax, eax
 .Leg_done:
+    mov qword ptr [rip + eg_if], r12
+    mov qword ptr [rip + eg_if + 8], rax
     pop r12
     pop rbx
     ret

@@ -143,8 +143,10 @@ _luma_a64_stdlib_ext_start:
 // ============================================================================
 
 .Lse_time_now_ns_leaf:
+    // macOS and Linux let programs read the counter. On Linux a system call here also made the next
+    // 15 us of vector code slower.
     cmp x7, #1
-    b.ne .Lse_now_ns_linux
+    b.hi .Lse_now_ns_freebsd
     mrs x0, cntvct_el0
     mrs x9, cntfrq_el0
     movz x10, #0xca00
@@ -179,14 +181,11 @@ _luma_a64_stdlib_ext_start:
     udiv x12, x12, x9
     add x0, x11, x12
     ret
-.Lse_now_ns_linux:
+.Lse_now_ns_freebsd:
     sub sp, sp, #32
-    mov x0, #1                      // Linux CLOCK_MONOTONIC
-    mov x8, #113                    // Linux SYS_clock_gettime
-    cbz x7, 1f
-    mov x0, #4                      // FreeBSD CLOCK_MONOTONIC
-    mov x8, #232                    // FreeBSD SYS_clock_gettime
-1:  mov x1, sp
+    mov x0, #4                      // CLOCK_MONOTONIC
+    mov x8, #232                    // SYS_clock_gettime
+    mov x1, sp
     svc #0
     ldr x9, [sp, #0]
     ldr x10, [sp, #8]

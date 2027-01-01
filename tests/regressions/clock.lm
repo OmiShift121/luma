@@ -1,0 +1,25 @@
+// time.nowNs never goes backwards and runs at the speed of the system clock.
+import * as time from "time";
+import * as os from "os";
+
+// One attempt: a busy computer can delay the two clock reads, so main tries a few times.
+function agrees(): bool {
+    const w0 = os.nowMs(); const t0 = time.nowNs();
+    os.sleepMs(200);
+    const t1 = time.nowNs(); const w1 = os.nowMs();
+    const off = (t1 - t0) / 1000000 - (w1 - w0);
+    return off > -5 && off < 5;
+}
+
+function main() {
+    let last: i64 = time.nowNs(); let back: i64 = 0;
+    for (let i: i64 = 0; i < 300000; i += 1) {
+        const n = time.nowNs();
+        if (n < last) { back += 1; }
+        last = n;
+    }
+    println(back);
+    let ok = false;
+    for (let i = 0; i < 5; i += 1) { if (!ok) { ok = agrees(); } }
+    println(ok);
+}

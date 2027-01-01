@@ -1849,7 +1849,38 @@ a64_try_emit_tail_self_call:
 
 .Latsc_jump:
     add rsp, 32
+    mov rax, qword ptr [rip + a64_guard_fn]
+    cmp rax, qword ptr [rip + a64_cur_fn_idx]
+    jne 2f
+    # The body has no copy of the base case test, so it is made here.
+    call a64_emit_guard_cmp
+    mov r13d, eax
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, qword ptr [rip + a64_tre_top_off]
+    cmp rax, 0xF0000
+    ja 1f
+    xor r13d, 1
+    mov edi, r13d
+    call a64_emit_bcond_ph
+    mov rdi, rax
+    mov rsi, qword ptr [rip + a64_tre_top_off]
+    call a64_patch_b19
+    jmp 3f
+1:  mov edi, r13d                           # too far for a conditional branch
+    call a64_emit_bcond_ph
+    mov r13, rax
     call a64_emit_b_ph
+    mov edi, eax
+    mov rsi, qword ptr [rip + a64_tre_top_off]
+    call a64_patch_b26
+    mov rdi, r13
+    call a64_patch_b19_here
+3:  call a64_emit_guard_result
+    call a64_emit_epilogue
+    mov eax, 1
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    ret
+2:  call a64_emit_b_ph
     mov edi, eax
     mov rsi, qword ptr [rip + a64_tre_top_off]
     call a64_patch_b26
