@@ -1357,6 +1357,7 @@ a64_try_decimal_scan_loop:
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Ladsl_no
     mov ebx, dword ptr [rax + NODE_OFF_SYM] # val_var
+    cmp ebx, dword ptr [rsp + 40]; je .Ladsl_no  # c is local to one iteration
     mov edi, ebx; call a64_var_reg_or_neg
     cmp eax, 10; jl .Ladsl_no
     cmp eax, dword ptr [rsp]; je .Ladsl_no
@@ -1442,15 +1443,16 @@ a64_try_decimal_scan_loop:
     call a64_emit_str_length
     mov edi, 0xAA0003E2; call a64_emit32    # x2 = len
     mov edi, 8; call a64_pop
-    mov eax, dword ptr [rsp + 32]; shl eax, 5; or eax, 0xF100001F
-    mov edi, eax; call a64_emit32
-    mov edi, 11; call a64_emit_bcond_ph
+    # Reject invalid starts first, including negative indices.
+    mov edi, dword ptr [rsp + 32]; shl edi, 5; or edi, 0xEB02001F; call a64_emit32 # cmp xI, x2
+    mov edi, 2; call a64_emit_bcond_ph      # b.hs
     mov edi, eax; mov esi, dword ptr [rsp + 32]; mov edx, 2; xor ecx, ecx
     call a64_record_trap_idx
-    mov edi, 0xEB02011F; call a64_emit32
-    mov edi, 8; call a64_emit_bcond_ph
-    mov edi, eax; mov esi, 2; mov edx, 2; xor ecx, ecx
-    call a64_record_trap_idx
+    # Scan the valid prefix before reporting a later invalid access.
+    # A valid start implies len > 0, so x6 == 0 means no pending trap.
+    mov edi, 0xEB02011F; call a64_emit32    # cmp x8, x2
+    mov edi, 0x9A9F8046; call a64_emit32    # csel x6, x2, xzr, hi
+    mov edi, 0x9A888048; call a64_emit32    # csel x8, x2, x8, hi
 
 .Ladsl_nobc:
     # x9 = text + start, x8 = text + end, x5 = M
@@ -1551,8 +1553,15 @@ a64_try_decimal_scan_loop:
     add rsp, 16                                       # discard SEP2, SEP1
     pop rdi; mov rsi, r15; call a64_patch_b26         # [DDONE]
     add rsp, 16                                       # discard DOVF, ND
-    mov rdi, qword ptr [rsp + 56]; test rdi, rdi; jz .Ladsl_done
-    mov rsi, r15; call a64_patch_b19
+    cmp qword ptr [rsp + 56], 0; je .Ladsl_done  # fixed array
+    cmp qword ptr [rip + g_no_bounds_checks], 0; jne .Ladsl_empty
+    mov rdi, qword ptr [rbp - 56]; call a64_set_loc
+    mov edi, 6; call a64_emit_cbnz_ph
+    mov edi, eax; mov esi, 6; mov edx, 6; xor ecx, ecx
+    call a64_record_trap_idx
+.Ladsl_empty:
+    mov rdi, qword ptr [rsp + 56]
+    mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b19
 .Ladsl_done:
     mov eax, 1
     add rsp, 96; pop r15; pop r14; pop r13; pop rbx; leave; ret

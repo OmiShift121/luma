@@ -102,15 +102,18 @@ function main() {{ println(fold({seed})); }}
     check(folded([97, 65], 0, 2, 65, 90, 32, "i64.MAX"), error="integer overflow")
     check(folded([97, 65], 0, 3, 65, 90, 32, 0), error="index 2, length 2")
 
-    def scan(data, initial, separator=44):
+    def scan(data, initial=0, separator=44, *, start=1, end=None, value="n"):
+        decl = f'str = "{data}"' if isinstance(data, str) else f"u8[{len(data)}] = {data}"
+        if end is None:
+            end = len(data)
         return f"""function scan(initial: i64) {{
-    let text: u8[{len(data)}] = {data};
+    let text: {decl};
     let s = 1;
     let n = initial;
-    for (const i of 1..{len(data)}) {{
+    for (const i of {start}..{end}) {{
         let c = text[i] as i64;
-        if (c == {separator} || c == 93) {{ s = (s * 31 + n) & 255; n = 0; }}
-        else {{ n = n * 10 + c - 48; }}
+        if (c == {separator} || c == 93) {{ s = (s * 31 + {value}) & 255; {value} = 0; }}
+        else {{ {value} = {value} * 10 + c - 48; }}
     }}
     println(s);
     println(n);
@@ -122,12 +125,24 @@ function main() {{ scan({initial}); }}
         check(scan([0, 57], initial), ["1", str(initial * 10 + 9)], opcode="22154038")
     check(scan([0, 49, 50, 44, 53, 93, 0, 255], 0), ["58", "-273"], opcode="22154038")
     # A digit separator must take priority over decimal accumulation.
-    digit = scan([0, 49, 50, 49], 0, 50)
-    check(digit, ["32", "1"])
-    check(digit.replace("u8[4] = [0, 49, 50, 49]", 'str = "x121"'), ["32", "1"])
+    for data in ([0, 49, 50, 49], "x121"):
+        check(scan(data, separator=50), ["32", "1"])
     limit = (2**63 - 1) // 10
     for initial, byte, column in [("i64.MAX", 57, 22), (limit, 57, 27), (-limit, 0, 31)]:
         check(scan([0, byte], initial), error="integer overflow", line=8, column=column)
+
+    # The byte temporary is reinitialized on every iteration. It cannot
+    # double as the decimal accumulator across iterations.
+    for data in ([0, 49, 44], "x1,"):
+        check(scan(data, value="c"), ["75", "0"])
+
+    check(scan("1,", start=0), ["32", "0"], opcode="22154038")
+    check(scan("1,", start=4, end=4), ["1", "0"])
+    check(scan("1,", start=4, end=5), error="index 4, length 2")
+    check(scan("1,", start=-1), error="index -1, length 2")
+    for text in ("1,", "12", "1x"):
+        check(scan(text, start=0, end=5), error="index 2, length 2", line=6, column=17)
+    check(scan("1,", "i64.MAX", start=0, end=5), error="integer overflow", line=8, column=22)
 
 
 def main():
