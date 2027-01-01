@@ -786,8 +786,6 @@ a64_emit_fn:
 
     mov edi, dword ptr [r12 + FN_OFF_DEF_TOK]
     call a64_set_loc_tok
-    mov eax, dword ptr [rip + a64_trap_loc]
-    mov dword ptr [rip + a64_fn_loc], eax
 
     mov rax, qword ptr [rip + g_code_len]
     mov dword ptr [r12 + FN_OFF_CODE_OFF], eax

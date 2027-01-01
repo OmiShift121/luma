@@ -24,7 +24,6 @@ a64_frame_sz:       .quad 0
 a64_cur_fn_has_drop:.quad 0
 a64_cur_vmeta:      .quad 0
 a64_cur_fn_idx:     .quad 0
-a64_fn_loc:         .quad 0
 a64_trap_loc:       .quad 0
 a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
@@ -45,7 +44,7 @@ a64_mod_trap:       .space MOD_MAX * 4          # code_off + 1 of module trap tr
 # Encoded as var_id + 1 (0 = no active fast path) so the BSS starts zero-initialized.
 a64_safe_str_var:   .quad 0                     # var id + 1 of the string whose length bounds the loop
 a64_safe_idx_var:   .quad 0                     # loop variable id + 1 matching that length
-# Per-function cold trap stubs: { branch_off(4), code(4), is_idx(4), stub_off(4) } = 16B
+# Per-function cold trap stubs: { branch_off(4), code(4), fn_idx(4), stub_off(4) } = 16B
 a64_trap_cnt:       .quad 0
 a64_trap_tab:       .quad 0
 a64_time_cold_cnt:  .quad 0

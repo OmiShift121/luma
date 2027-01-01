@@ -2364,8 +2364,24 @@ a64_guard_vec_sum_loop:
     je .Las_ret_f64
     cmp rdi, -1
     je 1f
-    # Pass 3: Direct tail-recursion elimination for scalar `return self(...)`
     mov rcx, rdi; shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    # The accumulator check for an additive recursive return belongs
+    # to the return statement. Its arguments keep their own locations.
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_TRE_RET
+    jz .Las_tail_call
+    cmp byte ptr [rax + FN_OFF_TRE_KIND], 2
+    jne .Las_tail_call
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_BINARY
+    jne .Las_tail_call
+    mov rax, qword ptr [rip + a64_tre_return]
+    push rax
+    mov qword ptr [rip + a64_tre_return], r12
+    call a64_emit_expr
+    pop rax
+    mov qword ptr [rip + a64_tre_return], rax
+    jmp .Las_ret_finish
+.Las_tail_call:
+    # Pass 3: Direct tail-recursion elimination for scalar `return self(...)`
     cmp dword ptr [rcx + NODE_OFF_KIND], NODE_CALL
     jne 10f
     push rdi
