@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lossless LZSS (+ Base91 for selfhost .lm) compressor for Luma's embedded runtime blobs.
+"""Lossless compressor for Luma's embedded runtime blobs: tools/huff_lz.py for the main
+compiler, LZSS and Base91 for the .lm files of the self-hosted one.
 
 Produces 100% bit-identical output when decoded at compile time by:
   - Main compiler: emit_lz_code() in compiler/common/arena.s
@@ -20,6 +21,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import huff_lz
 
 ALPH = [c for c in range(35, 127) if c != 92]  # 91 printable ASCII chars (no '"' or '\\')
 assert len(ALPH) == 91
@@ -187,14 +190,6 @@ def parse_inc_bytes(path: Path) -> bytes:
     return bytes(buf)
 
 
-def write_byte_inc(path: Path, raw_len: int, comp: bytes, sha: str) -> None:
-    lines = [f"# LZSS-compressed blob (raw={raw_len}B, lz={len(comp)}B, sha256={sha})"]
-    for off in range(0, len(comp), 16):
-        chunk = ",".join(f"0x{b:02x}" for b in comp[off:off + 16])
-        lines.append(f".byte {chunk}")
-    path.write_text("\n".join(lines) + "\n")
-
-
 def _gnu_binutils_available() -> bool:
     if not all(shutil.which(t) for t in ("as", "readelf", "objcopy")):
         return False
@@ -258,11 +253,10 @@ def main():
             continue
         src = ROOT / rel
         raw = parse_inc_bytes(src)
-        lz = lz_compress(raw)
-        assert lz_decompress(lz) == raw, f"roundtrip failed for {rel}"
+        lz = huff_lz.pack(raw, "arm64" in rel)
         sha = hashlib.sha256(raw).hexdigest()[:16]
         dst = src.with_suffix(".lz.inc")
-        write_byte_inc(dst, len(raw), lz, sha)
+        huff_lz.write_inc(dst, lz, len(raw), f"sha256 {sha}")
         tot_raw += len(raw)
         tot_lz += len(lz)
         print(f"  {dst.relative_to(ROOT)}: {len(raw):6d}B -> {len(lz):6d}B ({len(lz)*100/len(raw):4.1f}%)  sha={sha}")

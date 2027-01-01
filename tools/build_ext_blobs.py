@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from compress_blobs import lz_compress, lz_decompress, write_byte_inc
+import huff_lz
 
 BLOBS = [  # architecture, source, output
     ("x86_64", "compiler/backend/x86_64/prod_ext/entry.s", "compiler/backend/x86_64/prod_ext_blob.lz.inc"),
@@ -242,9 +242,8 @@ def main():
     for arch, source, output in BLOBS:
         body, table, parts, ops = pack(arch, source)
         raw = body + table
-        lz = lz_compress(raw)
-        assert lz_decompress(lz) == raw
-        write_byte_inc(ROOT / output, len(raw), lz, f"code {len(body)}B")
+        lz = huff_lz.pack(raw, arch == "aarch64")
+        huff_lz.write_inc(ROOT / output, lz, len(raw), f"code {len(body)}")
         print(f"{output}: {len(parts)} sections, {len(ops)} operations, {len(body)} + {len(table)} table bytes -> {len(lz)}")
 
 

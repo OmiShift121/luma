@@ -822,63 +822,208 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
     ret
 
-# emit_lz_code(rdi=src, esi=src_len): decode LZSS blob directly into g_code_buf + g_code_len
-# Format: tag < 128 => (tag+1) literal bytes; tag >= 128 => match dist=((tag&15)<<8)|lo,
-# len=((tag>>4)&7)+3 or next_byte+10 when ((tag>>4)&7)==7.
+# emit_lz_code(rdi=src): decode a blob packed by tools/huff_lz.py, where the format is
+# described, into g_code_buf + g_code_len.
+# r8 = next input, rbx = unread bits from the top, ebp = how many, r12 = bytes written,
+# r13 = their start, r14 = the size, r15d = 3 for ARM64 code and 0 for x86-64,
+# r11d = last distance
+.equ LZ_SYMBOLS, 280
+.equ LZ_SLOTS,   36
+.equ LZ_REPEAT,  34
+.equ LZ_BITS,    12                         # longest code; each table has 2^12 entries
+
+SEC_BSS
+.p2align 3
+lz_lengths:     .zero LZ_SYMBOLS + 280
+lz_tables:      .zero 5 << (LZ_BITS + 1)    # symbol * 16 + code length; the last one: distances
+
+SEC_TEXT
+.macro LZ_REFILL
+    mov rax, qword ptr [r8]
+    bswap rax
+    mov ecx, ebp
+    shr rax, cl
+    or rbx, rax
+    mov eax, 63
+    sub eax, ebp
+    shr eax, 3
+    add r8, rax
+    or ebp, 56
+.endm
+# Drop the ecx bits at the top
+.macro LZ_DROP
+    shl rbx, cl
+    sub ebp, ecx
+.endm
+
 .global emit_lz_code
 emit_lz_code:
     push rbx
-    mov r8, rdi
-    mov eax, esi
-    lea r9, [rdi + rax]
-    mov r10, qword ptr [rip + g_code_buf]
-    mov r11, qword ptr [rip + g_code_len]
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r14d, dword ptr [rdi]
+    lea r8, [rdi + 4]
+    xor ebx, ebx
+    xor ebp, ebp
+    mov r15d, r14d
+    sar r15d, 31
+    and r15d, 3
+    and r14d, 0x7FFFFFFF
+    mov r13, qword ptr [rip + g_code_buf]
+    add r13, qword ptr [rip + g_code_len]
+    add qword ptr [rip + g_code_len], r14
+
+    lea r12, [rip + lz_tables]
+    lea r11d, [r15 + 1]                     # tables of LZ_SYMBOLS
+1:  mov r10d, LZ_SYMBOLS
+    call lz_read_table
+    add r12, 2 << LZ_BITS
+    dec r11d
+    jnz 1b
+    lea r12, [rip + lz_tables + (4 * 2 << LZ_BITS)]
+    mov r10d, LZ_SLOTS
+    call lz_read_table
+
+    lea r9, [rip + lz_tables]
+    xor r12d, r12d
 .Lelz_loop:
-    cmp r8, r9
+    cmp r12, r14
     jae .Lelz_done
-    movzx eax, byte ptr [r8]
-    inc r8
-    cmp eax, 128
+    LZ_REFILL
+    mov ecx, r12d
+    and ecx, r15d
+    shl ecx, LZ_BITS
+    mov rax, rbx
+    shr rax, 64 - LZ_BITS
+    add eax, ecx
+    movzx eax, word ptr [r9 + rax * 2]
+    mov ecx, eax
+    and ecx, 15
+    LZ_DROP
+    shr eax, 4
+    cmp eax, 256
     jae .Lelz_match
-    lea ecx, [eax + 1]
-.Lelz_lit:
-    movzx edx, byte ptr [r8]
-    inc r8
-    mov byte ptr [r10 + r11], dl
-    inc r11
-    dec ecx
-    jnz .Lelz_lit
+    mov byte ptr [r13 + r12], al
+    inc r12
     jmp .Lelz_loop
 .Lelz_match:
+    sub eax, 256
+    call lz_number
+    mov ecx, r15d
+    and ecx, 1
+    lea r10d, [rax + rcx + 2]               # length; ARM64 code starts at 3
+    mov rax, rbx
+    shr rax, 64 - LZ_BITS
+    movzx eax, word ptr [r9 + rax * 2 + (4 * 2 << LZ_BITS)]
     mov ecx, eax
-    shr ecx, 4
-    and ecx, 7
-    and eax, 15
-    shl eax, 8
-    movzx edx, byte ptr [r8]
-    inc r8
-    or eax, edx
-    cmp ecx, 7
-    jne .Lelz_mshort
-    movzx ecx, byte ptr [r8]
-    inc r8
-    add ecx, 10
-    jmp .Lelz_mcopy
-.Lelz_mshort:
-    add ecx, 3
-.Lelz_mcopy:
-    mov rbx, r11
-    sub rbx, rax
-    add rbx, r10
-.Lelz_mcl:
-    movzx edx, byte ptr [rbx]
-    inc rbx
-    mov byte ptr [r10 + r11], dl
-    inc r11
-    dec ecx
-    jnz .Lelz_mcl
+    and ecx, 15
+    LZ_DROP
+    shr eax, 4
+    cmp eax, LZ_REPEAT
+    je 1f
+    call lz_number
+    lea r11d, [rax + 1]
+    test r15d, r15d
+    jz 1f
+    shl r11d, 2
+1:  lea rdi, [r13 + r12]
+    mov rsi, rdi
+    sub rsi, r11
+    add r12, r10
+2:  movzx eax, byte ptr [rsi]
+    inc rsi
+    mov byte ptr [rdi], al
+    inc rdi
+    dec r10d
+    jnz 2b
     jmp .Lelz_loop
 .Lelz_done:
-    mov qword ptr [rip + g_code_len], r11
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
+    ret
+
+# eax = slot -> eax = number. Clobbers rcx, rdx.
+lz_number:
+    cmp eax, 4
+    jb 1f
+    mov edx, eax
+    and edx, 1
+    or edx, 2
+    shr eax, 1
+    lea ecx, [rax - 1]                      # bits that follow
+    shl edx, cl
+    mov rax, rbx
+    LZ_DROP
+    neg ecx                                 # the shift counts modulo 64
+    shr rax, cl
+    add eax, edx
+1:  ret
+
+# Code lengths of r10d symbols -> table at r12. Clobbers rax, rcx, rdx, rdi, rsi, r9.
+lz_read_table:
+    lea rsi, [rip + lz_lengths]
+    xor r9d, r9d                            # symbols read
+1:  LZ_REFILL
+    mov rdx, rbx
+    shr rdx, 60
+    mov ecx, 4
+    LZ_DROP
+    mov edi, 1
+    cmp edx, 13
+    jb 3f
+    mov rdi, rbx
+    cmp edx, 15
+    je 2f
+    shr rdi, 60
+    LZ_DROP
+    add edi, 2
+    cmp edx, 14
+    mov edx, 0
+    jne 3f
+    movzx edx, byte ptr [rsi + r9 - 1]
+    jmp 3f
+2:  shr rdi, 56
+    mov ecx, 8
+    LZ_DROP
+    add edi, 18
+    xor edx, edx
+3:  mov byte ptr [rsi + r9], dl
+    inc r9d
+    dec edi
+    jnz 3b
+    cmp r9d, r10d
+    jb 1b
+
+    # A code of n bits has 2^(12 - n) entries. Shorter codes come first, then lower symbols.
+    mov rdi, r12
+    mov edx, 1                              # n
+4:  xor r9d, r9d
+5:  movzx eax, byte ptr [rsi + r9]
+    cmp eax, edx
+    jne 7f
+    mov ecx, LZ_BITS
+    sub ecx, edx
+    mov eax, 1
+    shl eax, cl
+    mov ecx, eax
+    mov eax, r9d
+    shl eax, 4
+    or eax, edx
+6:  mov word ptr [rdi], ax
+    add rdi, 2
+    dec ecx
+    jnz 6b
+7:  inc r9d
+    cmp r9d, r10d
+    jb 5b
+    inc edx
+    cmp edx, LZ_BITS
+    jbe 4b
     ret
