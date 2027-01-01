@@ -27,13 +27,14 @@ parser arena. For that release, the bootstrap tool builds a temporary
 Linux x86-64 compiler with fixed arenas and explicit vector initialization.
 This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
-do not need, including lambdas and generic specialization. It skips optional
-instruction selection and temporary string optimizations to fit the legacy
-parser. The bridge and earlier self-hosted seeds without descriptor I/O
-build stage 1 with the editor commands disabled. Stages 2 and 3 always
-use the complete sources for the host. All temporary sources live in an
-isolated directory. To start over with the current full compiler,
-run `make bootstrap BOOTSTRAP_SEED=build/luma`.
+do not need, including match expressions, pipelines, lambdas and generic
+specialization. It skips optional instruction selection and temporary
+string optimizations to fit the legacy parser. The bridge and earlier
+self-hosted seeds without descriptor I/O build stage 1 with the editor
+commands disabled. Stages 2 and 3 always use the complete sources for
+the host. All temporary sources live in an isolated directory. To start
+over with the current full compiler, run
+`make bootstrap BOOTSTRAP_SEED=build/luma`.
 
 ## What bootstrap checks
 

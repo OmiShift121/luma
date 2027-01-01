@@ -142,6 +142,21 @@ function main() {
           'function main() { const v: f32 = 1.0; println(v |> label(v)); }', "E0401")
     check("println(1.5 |> (x) => x); println((1.5 as f32) |> (x) => x + 1.5);", output=b"1.5\n3\n")
     check("println(match (2) { 1 => 1.0 as f32, default => -1.5 });", output=b"-1.5\n")
+    # The first explicit case fixes the result type, even if the fallback is earlier.
+    for arms in ('2 => "str", _ => 1', '_ => 1, 2 => "str"',
+                 '1 => "str", 2 => 1, _ => "other"', '1 => null, _ => "str"'):
+        check(f"println(match (1) {{ {arms} }});", "E0401")
+    for arms in ("1 => 1 as u8, _ => 300", "_ => -1, 1 => 1 as u8",
+                 "1 => 1 as u8, 2 => 256, _ => 0"):
+        check(f"println(match (2) {{ {arms} }});", "E0402")
+    check("println(match (2) { _ => 255, 1 => 1 as u8 });", output=b"255\n")
+    check("function pick(n: i64): i64? { const x: i64? = null; "
+          "return match (n) { _ => 42, 1 => x, 2 => ((x)) }; } "
+          "function main() { println(pick(1) ?? 7); println(pick(2) ?? 8); println(pick(3) ?? 9); }",
+          output=b"7\n8\n42\n")
+    check("function guarded(x: i64?, n: i64): i64 { if (x != null) { "
+          "return match (n) { 1 => (x), _ => 0 }; } return -1; } "
+          "function main() { println(guarded(10, 1)); }", output=b"10\n")
     check('println("hello" |> (x) => x); println(true |> (x) => x);', output=b"hello\ntrue\n")
     check('import { argc as count } from "os"; function scale(n: f32): f32 { return n; } '
           'function main() { const scale = (n: f32) => n + 1.0; '
@@ -227,6 +242,28 @@ function main() {
     check('import { missing as read } from "std/fs"; function main() {}', "E0306", site=(src, 1, 10))
     check('import { argc as count } from "os"; function main() { const count = () => 77; println(count()); }',
           output=b"77\n")
+    # Locals take precedence over strEq, and the builtin takes precedence over imports.
+    alias = 'import { argc as strEq } from "os"; '
+    check(alias + 'function main() { println(strEq("a", "a")); }', output=b"true\n")
+    check(alias + 'function main() { println(strEq()); }', "E0303")
+    check(alias + 'function main() { println(strEq("a", 1)); }', "E0401")
+    check(alias + 'function main() { const strEq = () => 3; println(strEq()); }', output=b"3\n")
+    check('import { argc as await } from "std/os"; function main() { println(await()); println(await 3); }',
+          output=b"1\n3\n")
+    check('import { exists as await } from "std/fs"; function main() { println(await("case.lm")); }',
+          output=b"true\n")
+    check("function main() { println(await()); }", "E0302")
+    for args in ('"x", "y",', '"x" "y"'):
+        check(f'import {{ rename }} from "fs"; function main() {{ rename({args}); }}', "E0002")
+    check('import { exit as stop } from "os"; function main() { const v: usize = 1; stop(v); }', "E0401")
+    for library, name, wrong in (("os", "exit", '"abc"'), ("os", "exec", "11"), ("os", "chdir", "1"),
+                                ("fs", "mkdir", "false"), ("fs", "remove", "1"), ("os", "argStr", "1 as u64")):
+        call = f'import {{ {name} as run }} from "{library}"; function main() {{ if (false) {{ run('
+        for args, code in ((wrong, "E0401"), ("", "E0303"), ("1, 2", "E0303")):
+            check(call + args + "); } }", code)
+    check('import * as io from "os"; function main() { if (false) { io.exit(9223372036854775808); } }',
+          "E0402")
+    check('import * as io from "os"; function main() { if (false) { io.exit(1 as u32); } }')
     # A namespace and a callable may share a name, in either declaration order.
     namespace, named = 'import * as io from "fs"; ', 'import { argc as io } from "os"; '
     for imports in (namespace + named, named + namespace):

@@ -89,7 +89,7 @@ The [CLI reference](docs/ai/parts/cli.md) lists available commands. Some propose
 - [x] Run the [Healthcheck CLI](examples/healthcheck/tests/integration.py) in four build modes on emulated Linux RISC-V 64. Check [watcher memory, reloads](examples/healthcheck/tests/watch.py), [blocked I/O and rollback](examples/healthcheck/tests/service.py).
 - [x] Compare the first error code, message and source location in `check` and `build --release` on all 19 [diagnostic and safety fixtures](tests/cli/selfhost_diagnostics.py). Reject script imports, unguarded optional strings, ordered string comparisons and unsupported versions.
 - [x] Compare checked arithmetic, shifts, division and indexing in [debug and release](tests/cli/selfhost_runtime.py) on Linux x86-64 and emulated ARM64. Check all 17 [native examples](tests/cli/selfhost_libraries.py) on Linux x86-64.
-- [x] Match all 100 [Linux ARM64 output fixtures](tests/cli/selfhost_arm64_pairs.py) in debug and release. Test both the Linux x86-64 cross-compiler and the ARM64 compiler itself.
+- [x] Match all 101 [Linux ARM64 output fixtures](tests/cli/selfhost_arm64_pairs.py) in debug and release. Test both the Linux x86-64 cross-compiler and the ARM64 compiler itself.
 - [x] Build all 12 host images with a Luma-built seed. [Exercise compact Linux compilers](tests/cli/selfhost_hosts.py) on x86, ARM32 and both RISC-V targets with QEMU.
 - [x] Check the index and length for Linux x86-64 [bounds failures](tests/cli/selfhost_runtime.py), including negative indices and invalid destinations with an observable right-hand side.
 - [x] Compare 235 [runtime diagnostics](tests/cli/selfhost_runtime.py) on Linux x86-64 and ARM64. Check debug source locations, release function names and index details on grouped operations.

@@ -121,6 +121,7 @@ export function textCursor(ir: i64[], mem: u8[], slots: i64, rewind: bool) {}
     frontend = dest / "frontend/frontend.lm"
     code = frontend.read_text()
     for name in ("parseStream", "parseInlineBytes", "popVector", "cloneVector",
+                 "parseMatchArm", "matchArmType", "pipelineCall",
                  "parseLambda", "functionalCall", "parseLibrary", "parseSocket", "parseSync",
                  "mapMethod", "inferArguments", "specializeRecord", "specializeFunction",
                  "vectorBuiltin", "chainedValue", "parseNumeric", "parseIntegerResult",
