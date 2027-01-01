@@ -1,0 +1,66 @@
+import * as bytes from "bytes";
+import * as crypto from "crypto";
+import * as encoding from "encoding";
+import * as os from "os";
+import * as time from "time";
+
+function loop(): i64 {
+    let x: i64 = 42; let s: i64 = 0;
+    for (let i: i64 = 0; i < 20000000; i += 1) {
+        x = x * 16807 % 2147483647;
+        if (x % 2 == 0) { s += x % 7; } else { s = s ^ (x / 8); }
+    }
+    return s;
+}
+function tak(x: i64, y: i64, z: i64): i64 {
+    if (y < x) { return tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y)); }
+    return z;
+}
+function fib(n: i64): i64 { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+function mem(src: u8[], dst: u8[]): i64 {
+    const n = src.len() as i64; let t: i64 = 0;
+    for (let i: i64 = 0; i < 100; i += 1) {
+        bytes.copy(dst, src, n);
+        dst[n - 1 - i] = 1;
+        t += bytes.findByte(dst, 1, 0);
+        if (bytes.equal(dst, src)) { t += 1; }
+    }
+    return t;
+}
+function churn(): i64 {
+    let v = Vec<str>.new(); let t: i64 = 0;
+    for (let i: i64 = 0; i < 1024; i += 1) { v.push(""); }
+    for (let i: i64 = 0; i < 1000000; i += 1) {
+        v[i % 1024] = "key-" + i.toString();
+        t += v[i * 7 % 1024].len() as i64;
+    }
+    return t;
+}
+function b64(text: str): i64 {
+    const s = encoding.base64Encode(text);
+    return s.len() as i64 + s[s.len() / 2] as i64;
+}
+function number(s: str): i64 {
+    let n: i64 = 0;
+    for (let i: i64 = 0; i < s.len() as i64; i += 1) { n = n * 10 + s[i] as i64 - 48; }
+    return n;
+}
+function main() {
+    const k = os.argStr(1); const reps = number(os.argStr(2));
+    const digits = "0123456789abcdef"; const text = digits.repeat(65536);
+    let src = Vec<u8>.new(); let dst = Vec<u8>.new();
+    for (let i: i64 = 0; i < 1048576; i += 1) { src.push(digits[i % 16]); dst.push(0); }
+    const big = number("32"); const x = number("24");
+    for (let r: i64 = 0; r < reps; r += 1) {
+        const t = time.nowNs(); let o = "";
+        if (k == "loop") { o = loop().toString(); }
+        else if (k == "tak") { o = tak(x, 16, 8).toString(); }
+        else if (k == "fib") { o = fib(big).toString(); }
+        else if (k == "mem") { o = mem(src, dst).toString(); }
+        else if (k == "churn") { o = churn().toString(); }
+        else if (k == "sha1") { o = crypto.sha1(text); }
+        else { o = b64(text).toString(); }
+        const d = time.nowNs() - t;
+        println(o + " " + d.toString());
+    }
+}

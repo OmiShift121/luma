@@ -1,0 +1,2264 @@
+{
+ "hardware": {
+  "cpu": "Apple M4 Max",
+  "cores": "12 performance + 4 efficiency",
+  "l1i": "196608",
+  "l1d": "131072",
+  "l2": "16777216",
+  "ram": "51539607552",
+  "os": "macOS 26.3.1",
+  "kernel": "macOS-26.3.1-arm64-arm-64bit-Mach-O"
+ },
+ "languages": {
+  "Luma": {
+   "version": "luma 0.11.0 (81e5bd5 2027-01-01)",
+   "path": "<luma>/build/luma",
+   "flags": "build --release {s} -o {o}",
+   "link": "static, no libc",
+   "executable": 1222344,
+   "installed_kb": null
+  },
+  "Luma (before)": {
+   "version": "luma 0.11.0 (2027-01-01)",
+   "path": "<before>/build/luma",
+   "flags": "build --release {s} -o {o}",
+   "link": "static, no libc",
+   "executable": 1336920,
+   "installed_kb": null
+  },
+  "C (Apple clang)": {
+   "version": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+   "path": "/usr/bin/cc",
+   "flags": "-O3 -march=native -flto -Wl,-x {s} -o {o}",
+   "link": "dynamic libSystem",
+   "executable": 118880,
+   "installed_kb": 2020792
+  },
+  "C (clang 22)": {
+   "version": "Homebrew clang version 22.1.8",
+   "path": "/opt/homebrew/opt/llvm@22/bin/clang",
+   "flags": "-O3 -march=native -flto -Wl,-x {s} -o {o}",
+   "link": "dynamic libSystem",
+   "executable": 168584,
+   "installed_kb": 1550928
+  },
+  "C++ (clang 22)": {
+   "version": "Homebrew clang version 22.1.8",
+   "path": "/opt/homebrew/opt/llvm@22/bin/clang++",
+   "flags": "-std=c++20 -O3 -march=native -flto -Wl,-x {s} -o {o}",
+   "link": "dynamic libSystem + libc++",
+   "executable": 168584,
+   "installed_kb": 1550928
+  },
+  "Rust": {
+   "version": "rustc 1.100.0-nightly (bff8e12ff 2026-08-26)",
+   "path": "~/.cargo/bin/rustc",
+   "flags": "--edition=2021 -Copt-level=3 -Ctarget-cpu=native -Clto=fat -Ccodegen-units=1 -Cpanic=abort -Cstrip=symbols {s} -o {o}",
+   "link": "static std, dynamic libSystem",
+   "executable": 11053296,
+   "installed_kb": 1990564
+  },
+  "Zig": {
+   "version": "0.17.1",
+   "path": "/opt/homebrew/bin/zig",
+   "flags": "build-exe -OReleaseFast -fstrip -mcpu=native --cache-dir {d} -femit-bin={o} {s}",
+   "link": "static std, dynamic libSystem",
+   "executable": 22350896,
+   "installed_kb": 256444
+  },
+  "Go": {
+   "version": "go version go1.27.1 darwin/arm64",
+   "path": "/opt/homebrew/bin/go",
+   "flags": "build -trimpath -ldflags=-s -w -o {o} {s}",
+   "link": "static std, dynamic libSystem",
+   "executable": 16052994,
+   "installed_kb": 276644
+  },
+  "Swift": {
+   "version": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+   "path": "/usr/bin/swiftc",
+   "flags": "-Ounchecked -wmo {s} -o {o}",
+   "link": "dynamic Swift runtime",
+   "executable": 118880,
+   "installed_kb": 2020792
+  },
+  "Nim": {
+   "version": "Nim Compiler Version 2.4.4 [MacOSX: arm64]",
+   "path": "/opt/homebrew/bin/nim",
+   "flags": "c -d:danger --opt:speed -d:lto --mm:arc --passC:-march=native --hints:off --nimcache:{d} -o:{o} {s}",
+   "link": "static std, dynamic libSystem",
+   "executable": 8908640,
+   "installed_kb": 35392
+  },
+  "OCaml": {
+   "version": "5.5.2",
+   "path": "/opt/homebrew/bin/ocamlopt",
+   "flags": "-O3 -unsafe -inline 200 -I +unix unix.cmxa {s} -o {o}",
+   "link": "static runtime, dynamic libSystem",
+   "executable": 14585184,
+   "installed_kb": 337076
+  },
+  "Blood": {
+   "version": "blood 0.0.28 (#43475fb3, store vintage #b6a0044a)",
+   "path": "~/.blood/bin/blood",
+   "flags": "build --release --opt 3 --lto full -o {o}",
+   "link": "static std, dynamic libSystem",
+   "executable": 45345648,
+   "installed_kb": 254384
+  },
+  "Java (HotSpot)": {
+   "version": "?",
+   "path": "/opt/homebrew/opt/openjdk/bin/java",
+   "flags": "-",
+   "link": "JIT runtime",
+   "executable": 51856,
+   "installed_kb": 382636
+  },
+  "Node.js": {
+   "version": "v22.23.3",
+   "path": "/opt/homebrew/opt/node@22/bin/node",
+   "flags": "-",
+   "link": "JIT runtime",
+   "executable": 67024,
+   "installed_kb": 59256
+  },
+  "Bun": {
+   "version": "1.3.14",
+   "path": "~/.bun/bin/bun",
+   "flags": "-",
+   "link": "JIT runtime",
+   "executable": 63096576,
+   "installed_kb": null
+  },
+  "Deno": {
+   "version": "deno 2.9.8 (stable, release, aarch64-apple-darwin)",
+   "path": "/opt/homebrew/bin/deno",
+   "flags": "-",
+   "link": "JIT runtime",
+   "executable": 131575696,
+   "installed_kb": 128852
+  },
+  "LuaJIT": {
+   "version": "LuaJIT 2.1.1795877850 -- Copyright (C) 2005-2026 Mike Pall. https://luajit.org/",
+   "path": "/opt/homebrew/bin/luajit",
+   "flags": "-",
+   "link": "JIT runtime",
+   "executable": 542872,
+   "installed_kb": 2320
+  },
+  "Lua": {
+   "version": "Lua 5.5.1  Copyright (C) 1994-2026 Lua.org, PUC-Rio",
+   "path": "/opt/homebrew/bin/lua",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 53568,
+   "installed_kb": 900
+  },
+  "Python": {
+   "version": "Python 3.15.2",
+   "path": "/opt/homebrew/bin/python3.15",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 34640,
+   "installed_kb": 94576
+  },
+  "Ruby (YJIT)": {
+   "version": "ruby 4.0.7 (2026-09-15 revision 229531a6cf) +PRISM [arm64-darwin25]",
+   "path": "/opt/homebrew/opt/ruby/bin/ruby",
+   "flags": "-",
+   "link": "interpreter + JIT",
+   "executable": 33968,
+   "installed_kb": 120804
+  },
+  "PHP (JIT)": {
+   "version": "PHP 8.5.11 (cli) (built: Sep 22 2026 13:32:06) (NTS)",
+   "path": "/opt/homebrew/bin/php",
+   "flags": "-",
+   "link": "interpreter + JIT",
+   "executable": 23813168,
+   "installed_kb": 128084
+  },
+  "Perl": {
+   "version": "This is perl 5, version 34, subversion 1 (v5.34.1) built for darwin-thread-multi-2level",
+   "path": "/usr/bin/perl",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 101840,
+   "installed_kb": null
+  },
+  "Tcl": {
+   "version": "8.5.9",
+   "path": "/usr/bin/tclsh",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 101520,
+   "installed_kb": null
+  },
+  "zsh": {
+   "version": "zsh 5.9 (arm64-apple-darwin25.0)",
+   "path": "/bin/zsh",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 1361200,
+   "installed_kb": null
+  },
+  "bash": {
+   "version": "GNU bash, version 3.2.57(1)-release (arm64-apple-darwin25)",
+   "path": "/bin/bash",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 1310208,
+   "installed_kb": null
+  },
+  "awk": {
+   "version": "?",
+   "path": "/usr/bin/awk",
+   "flags": "-",
+   "link": "interpreter",
+   "executable": 302368,
+   "installed_kb": null
+  }
+ },
+ "size": {
+  "Luma": {
+   "hello": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "empty": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "compute": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "kernels": {
+    "raw": 33185,
+    "stripped": 33185
+   }
+  },
+  "Luma (before)": {
+   "hello": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "empty": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "compute": {
+    "raw": 16673,
+    "stripped": 16673
+   },
+   "kernels": {
+    "raw": 115745,
+    "stripped": 115745
+   }
+  },
+  "C (Apple clang)": {
+   "hello": {
+    "raw": 33440,
+    "stripped": 33440
+   },
+   "empty": {
+    "raw": 16848,
+    "stripped": 16832
+   },
+   "compute": {
+    "raw": 33480,
+    "stripped": 33496
+   },
+   "kernels": {
+    "raw": 34120,
+    "stripped": 34136
+   }
+  },
+  "C (clang 22)": {
+   "hello": {
+    "raw": 33440,
+    "stripped": 33440
+   },
+   "empty": {
+    "raw": 16848,
+    "stripped": 16832
+   },
+   "compute": {
+    "raw": 33472,
+    "stripped": 33488
+   },
+   "kernels": {
+    "raw": 34112,
+    "stripped": 34128
+   }
+  },
+  "C++ (clang 22)": {
+   "hello": {
+    "raw": 35344,
+    "stripped": 35360
+   },
+   "empty": {
+    "raw": 16848,
+    "stripped": 16832
+   },
+   "compute": {
+    "raw": 35760,
+    "stripped": 35776
+   },
+   "kernels": {
+    "raw": 35936,
+    "stripped": 35952
+   }
+  },
+  "Rust": {
+   "hello": {
+    "raw": 302432,
+    "stripped": 302432
+   },
+   "empty": {
+    "raw": 285904,
+    "stripped": 285904
+   },
+   "compute": {
+    "raw": 302576,
+    "stripped": 302576
+   },
+   "kernels": {
+    "raw": 302720,
+    "stripped": 302720
+   }
+  },
+  "Zig": {
+   "hello": {
+    "raw": 207240,
+    "stripped": 207240
+   },
+   "empty": {
+    "raw": 49912,
+    "stripped": 49912
+   },
+   "compute": {
+    "raw": 207240,
+    "stripped": 207240
+   },
+   "kernels": {
+    "raw": 223736,
+    "stripped": 223736
+   }
+  },
+  "Go": {
+   "hello": {
+    "raw": 1571202,
+    "stripped": 1571202
+   },
+   "empty": {
+    "raw": 1178738,
+    "stripped": 1178738
+   },
+   "compute": {
+    "raw": 1571298,
+    "stripped": 1571298
+   },
+   "kernels": {
+    "raw": 1808354,
+    "stripped": 1808354
+   }
+  },
+  "Swift": {
+   "hello": {
+    "raw": 50648,
+    "stripped": 50376
+   },
+   "empty": {
+    "raw": 33400,
+    "stripped": 33336
+   },
+   "compute": {
+    "raw": 53360,
+    "stripped": 52224
+   },
+   "kernels": {
+    "raw": 61104,
+    "stripped": 56928
+   }
+  },
+  "Nim": {
+   "hello": {
+    "raw": 52072,
+    "stripped": 51016
+   },
+   "empty": {
+    "raw": 51880,
+    "stripped": 50872
+   },
+   "compute": {
+    "raw": 52840,
+    "stripped": 51032
+   },
+   "kernels": {
+    "raw": 70488,
+    "stripped": 67784
+   }
+  },
+  "OCaml": {
+   "hello": {
+    "raw": 385000,
+    "stripped": 316168
+   },
+   "empty": {
+    "raw": 384952,
+    "stripped": 316152
+   },
+   "compute": {
+    "raw": 1035408,
+    "stripped": 854432
+   },
+   "kernels": {
+    "raw": 1428736,
+    "stripped": 1170752
+   }
+  },
+  "Blood": {
+   "hello": {
+    "raw": 118648,
+    "stripped": 118648
+   },
+   "empty": {
+    "raw": 101944,
+    "stripped": 101960
+   },
+   "compute": {
+    "raw": 168426,
+    "stripped": 168432
+   },
+   "kernels": {
+    "raw": 168506,
+    "stripped": 168528
+   }
+  }
+ },
+ "startup": {
+  "Luma": {
+   "ms": {
+    "median": 0.9255,
+    "min": 0.846,
+    "max": 1.825,
+    "stdev": 0.22087080867397074,
+    "n": 60
+   },
+   "rss_kb": 1296.0
+  },
+  "Luma (before)": {
+   "ms": {
+    "median": 0.9724999999999999,
+    "min": 0.861,
+    "max": 1.234,
+    "stdev": 0.0983662862528948,
+    "n": 60
+   },
+   "rss_kb": 1296.0
+  },
+  "C (Apple clang)": {
+   "ms": {
+    "median": 1.016,
+    "min": 0.907,
+    "max": 1.364,
+    "stdev": 0.09449259529175687,
+    "n": 60
+   },
+   "rss_kb": 1328.0
+  },
+  "C (clang 22)": {
+   "ms": {
+    "median": 1.001,
+    "min": 0.906,
+    "max": 1.358,
+    "stdev": 0.09901189793253834,
+    "n": 60
+   },
+   "rss_kb": 1392.0
+  },
+  "C++ (clang 22)": {
+   "ms": {
+    "median": 0.958,
+    "min": 0.889,
+    "max": 1.353,
+    "stdev": 0.09793074342858106,
+    "n": 60
+   },
+   "rss_kb": 1392.0
+  },
+  "Rust": {
+   "ms": {
+    "median": 1.0545,
+    "min": 1.005,
+    "max": 1.159,
+    "stdev": 0.03502981377494527,
+    "n": 60
+   },
+   "rss_kb": 1408.0
+  },
+  "Zig": {
+   "ms": {
+    "median": 1.188,
+    "min": 1.118,
+    "max": 1.309,
+    "stdev": 0.04066892649088372,
+    "n": 60
+   },
+   "rss_kb": 1488.0
+  },
+  "Go": {
+   "ms": {
+    "median": 1.5125,
+    "min": 1.426,
+    "max": 2.432,
+    "stdev": 0.23056811682705644,
+    "n": 60
+   },
+   "rss_kb": 4048.0
+  },
+  "Swift": {
+   "ms": {
+    "median": 1.2774999999999999,
+    "min": 1.189,
+    "max": 2.057,
+    "stdev": 0.19489485141312643,
+    "n": 60
+   },
+   "rss_kb": 1680.0
+  },
+  "Nim": {
+   "ms": {
+    "median": 1.0025,
+    "min": 0.936,
+    "max": 1.265,
+    "stdev": 0.07730205448187417,
+    "n": 60
+   },
+   "rss_kb": 1408.0
+  },
+  "OCaml": {
+   "ms": {
+    "median": 1.3145,
+    "min": 1.248,
+    "max": 1.443,
+    "stdev": 0.04355928163949853,
+    "n": 60
+   },
+   "rss_kb": 1792.0
+  },
+  "Blood": {
+   "ms": {
+    "median": 1.0390000000000001,
+    "min": 0.99,
+    "max": 1.151,
+    "stdev": 0.03226179546038449,
+    "n": 60
+   },
+   "rss_kb": 1408.0
+  },
+  "Java (HotSpot)": {
+   "ms": {
+    "median": 16.467,
+    "min": 15.341,
+    "max": 20.369,
+    "stdev": 0.9895203540470738,
+    "n": 60
+   },
+   "rss_kb": 39024.0
+  },
+  "Node.js": {
+   "ms": {
+    "median": 38.1165,
+    "min": 36.975,
+    "max": 42.652,
+    "stdev": 1.101608292555021,
+    "n": 60
+   },
+   "rss_kb": 37296.0
+  },
+  "Bun": {
+   "ms": {
+    "median": 7.4465,
+    "min": 6.959,
+    "max": 10.315,
+    "stdev": 0.6256467668230677,
+    "n": 60
+   },
+   "rss_kb": 22768.0
+  },
+  "Deno": {
+   "ms": {
+    "median": 8.5095,
+    "min": 8.175,
+    "max": 9.644,
+    "stdev": 0.23383500085983416,
+    "n": 60
+   },
+   "rss_kb": 33680.0
+  },
+  "LuaJIT": {
+   "ms": {
+    "median": 1.2335,
+    "min": 1.146,
+    "max": 1.435,
+    "stdev": 0.06382165298572663,
+    "n": 60
+   },
+   "rss_kb": 1616.0
+  },
+  "Lua": {
+   "ms": {
+    "median": 1.298,
+    "min": 1.193,
+    "max": 1.502,
+    "stdev": 0.06533425572968143,
+    "n": 60
+   },
+   "rss_kb": 1664.0
+  },
+  "Python": {
+   "ms": {
+    "median": 10.589,
+    "min": 10.292,
+    "max": 12.854,
+    "stdev": 0.613354847018903,
+    "n": 60
+   },
+   "rss_kb": 13648.0
+  },
+  "Ruby (YJIT)": {
+   "ms": {
+    "median": 23.9375,
+    "min": 23.388,
+    "max": 25.206,
+    "stdev": 0.3929594978482547,
+    "n": 60
+   },
+   "rss_kb": 18696.0
+  },
+  "PHP (JIT)": {
+   "ms": {
+    "median": 35.932500000000005,
+    "min": 34.831,
+    "max": 50.669,
+    "stdev": 2.437922741032401,
+    "n": 60
+   },
+   "rss_kb": 29136.0
+  },
+  "Perl": {
+   "ms": {
+    "median": 1.8054999999999999,
+    "min": 1.686,
+    "max": 4.099,
+    "stdev": 0.4102799774385848,
+    "n": 60
+   },
+   "rss_kb": 3264.0
+  },
+  "Tcl": {
+   "ms": {
+    "median": 4.6865,
+    "min": 4.412,
+    "max": 5.198,
+    "stdev": 0.1414632361256494,
+    "n": 60
+   },
+   "rss_kb": 8800.0
+  },
+  "zsh": {
+   "ms": {
+    "median": 1.6615,
+    "min": 1.584,
+    "max": 1.928,
+    "stdev": 0.07017901846541003,
+    "n": 60
+   },
+   "rss_kb": 2336.0
+  },
+  "bash": {
+   "ms": {
+    "median": 1.0474999999999999,
+    "min": 0.978,
+    "max": 1.234,
+    "stdev": 0.04685108033774206,
+    "n": 60
+   },
+   "rss_kb": 1920.0
+  },
+  "awk": {
+   "ms": {
+    "median": 0.848,
+    "min": 0.806,
+    "max": 0.938,
+    "stdev": 0.02833401959953207,
+    "n": 60
+   },
+   "rss_kb": 1536.0
+  }
+ },
+ "kernels": {
+  "Luma": {
+   "loop": {
+    "median": 102.350021,
+    "min": 101.221583,
+    "max": 108.730375,
+    "stdev": 3.3332403726370328,
+    "n": 6
+   },
+   "tak": {
+    "median": 1.567979,
+    "min": 1.451875,
+    "max": 1.691792,
+    "stdev": 0.03358664698885724,
+    "n": 300
+   },
+   "fib": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 4.2e-05,
+    "stdev": 2.0735489479845535e-05,
+    "n": 300
+   },
+   "mem": {
+    "median": 4.3233125,
+    "min": 3.983167,
+    "max": 5.516375,
+    "stdev": 0.13891595519938849,
+    "n": 168
+   },
+   "churn": {
+    "median": 17.817833,
+    "min": 16.557,
+    "max": 20.068,
+    "stdev": 0.7919498312669293,
+    "n": 42
+   },
+   "sha1": {
+    "median": 0.316,
+    "min": 0.310542,
+    "max": 0.382833,
+    "stdev": 0.008806010890244062,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.1172085,
+    "min": 0.108459,
+    "max": 0.151333,
+    "stdev": 0.006340311003638944,
+    "n": 300
+   }
+  },
+  "C (Apple clang)": {
+   "loop": {
+    "median": 92.949,
+    "min": 92.755,
+    "max": 95.209,
+    "stdev": 0.9510033999238228,
+    "n": 6
+   },
+   "tak": {
+    "median": 1.502,
+    "min": 1.362,
+    "max": 1.618,
+    "stdev": 0.02882734886116711,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.599,
+    "min": 3.348,
+    "max": 3.861,
+    "stdev": 0.09121984195166322,
+    "n": 207
+   },
+   "mem": {
+    "median": 4.664,
+    "min": 4.414,
+    "max": 4.852,
+    "stdev": 0.06286439802170501,
+    "n": 151
+   },
+   "churn": {
+    "median": 19.008,
+    "min": 18.2,
+    "max": 20.023,
+    "stdev": 0.4694920766999518,
+    "n": 35
+   },
+   "sha1": {
+    "median": 0.302,
+    "min": 0.301,
+    "max": 0.359,
+    "stdev": 0.007986384037150466,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.244,
+    "min": 0.223,
+    "max": 0.275,
+    "stdev": 0.0052754706764815765,
+    "n": 300
+   }
+  },
+  "C (clang 22)": {
+   "loop": {
+    "median": 94.117917,
+    "min": 93.249333,
+    "max": 95.549625,
+    "stdev": 0.7794439395175393,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.8651455000000001,
+    "min": 1.665417,
+    "max": 3.398459,
+    "stdev": 0.13177133422912046,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.510333,
+    "min": 3.210917,
+    "max": 3.916958,
+    "stdev": 0.12533018101063237,
+    "n": 183
+   },
+   "mem": {
+    "median": 4.6973755,
+    "min": 4.445125,
+    "max": 4.993542,
+    "stdev": 0.08194024142352226,
+    "n": 154
+   },
+   "churn": {
+    "median": 13.592541,
+    "min": 12.544917,
+    "max": 14.10875,
+    "stdev": 0.358974584244421,
+    "n": 51
+   },
+   "sha1": {
+    "median": 0.302208,
+    "min": 0.302042,
+    "max": 0.395083,
+    "stdev": 0.010574839626605078,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.45964550000000004,
+    "min": 0.431625,
+    "max": 0.498791,
+    "stdev": 0.006980356090232339,
+    "n": 300
+   }
+  },
+  "C++ (clang 22)": {
+   "loop": {
+    "median": 93.78075,
+    "min": 93.314917,
+    "max": 95.689708,
+    "stdev": 0.9413904304617476,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.8638335,
+    "min": 1.677375,
+    "max": 2.24925,
+    "stdev": 0.04668235232159284,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.4691245,
+    "min": 3.279,
+    "max": 3.738542,
+    "stdev": 0.08409128271307104,
+    "n": 202
+   },
+   "mem": {
+    "median": 4.677125,
+    "min": 4.457792,
+    "max": 4.911208,
+    "stdev": 0.047300594329029055,
+    "n": 149
+   },
+   "churn": {
+    "median": 13.3933335,
+    "min": 12.435875,
+    "max": 14.415375,
+    "stdev": 0.6547954910295402,
+    "n": 52
+   },
+   "sha1": {
+    "median": 0.30225,
+    "min": 0.302083,
+    "max": 0.375333,
+    "stdev": 0.01436653115314561,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.462083,
+    "min": 0.448875,
+    "max": 0.502042,
+    "stdev": 0.007515946121207206,
+    "n": 300
+   }
+  },
+  "Rust": {
+   "loop": {
+    "median": 93.7961455,
+    "min": 93.210042,
+    "max": 95.735958,
+    "stdev": 0.9592705260944366,
+    "n": 6
+   },
+   "tak": {
+    "median": 1.5114375,
+    "min": 1.428708,
+    "max": 1.649417,
+    "stdev": 0.027563146881081673,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.386667,
+    "min": 3.1035,
+    "max": 4.806417,
+    "stdev": 0.15000710707480996,
+    "n": 210
+   },
+   "mem": {
+    "median": 28.275791,
+    "min": 27.570083,
+    "max": 29.378208,
+    "stdev": 0.3766878491555576,
+    "n": 25
+   },
+   "churn": {
+    "median": 48.4604585,
+    "min": 47.043792,
+    "max": 50.178375,
+    "stdev": 0.8823217446894438,
+    "n": 14
+   },
+   "sha1": {
+    "median": 2.1936875000000002,
+    "min": 1.996166,
+    "max": 2.774917,
+    "stdev": 0.12583593916258926,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.254667,
+    "min": 0.252375,
+    "max": 0.285167,
+    "stdev": 0.0044659593053404025,
+    "n": 300
+   }
+  },
+  "Zig": {
+   "loop": {
+    "median": 94.79575,
+    "min": 94.417542,
+    "max": 96.755,
+    "stdev": 0.7847891947231659,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.5085205,
+    "min": 1.354542,
+    "max": 2.995834,
+    "stdev": 0.09299373105328854,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.50275,
+    "min": 3.294291,
+    "max": 3.8375,
+    "stdev": 0.12035840131826352,
+    "n": 199
+   },
+   "mem": {
+    "median": 4.711416,
+    "min": 4.4915,
+    "max": 4.8895,
+    "stdev": 0.06128679551520863,
+    "n": 155
+   },
+   "churn": {
+    "median": 24.266917,
+    "min": 23.703375,
+    "max": 26.207458,
+    "stdev": 0.5968799012353275,
+    "n": 29
+   },
+   "sha1": {
+    "median": 0.857437,
+    "min": 0.806625,
+    "max": 1.06725,
+    "stdev": 0.021712525132216283,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.297979,
+    "min": 0.272709,
+    "max": 0.334917,
+    "stdev": 0.008444625162031344,
+    "n": 300
+   }
+  },
+  "Go": {
+   "loop": {
+    "median": 89.815209,
+    "min": 89.258542,
+    "max": 90.130417,
+    "stdev": 0.30580074339697244,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.9889584999999999,
+    "min": 1.791958,
+    "max": 3.331666,
+    "stdev": 0.09549148733744607,
+    "n": 300
+   },
+   "fib": {
+    "median": 4.6094165,
+    "min": 4.328334,
+    "max": 5.509583,
+    "stdev": 0.25175378860881786,
+    "n": 148
+   },
+   "mem": {
+    "median": 4.4346250000000005,
+    "min": 4.089208,
+    "max": 4.63625,
+    "stdev": 0.08183010084550539,
+    "n": 166
+   },
+   "churn": {
+    "median": 21.051459,
+    "min": 20.482375,
+    "max": 21.941042,
+    "stdev": 0.3849524795806806,
+    "n": 33
+   },
+   "sha1": {
+    "median": 0.30775,
+    "min": 0.302375,
+    "max": 0.362375,
+    "stdev": 0.008054850325598398,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.4042295,
+    "min": 0.369917,
+    "max": 0.492208,
+    "stdev": 0.016791779844553368,
+    "n": 300
+   }
+  },
+  "Swift": {
+   "loop": {
+    "median": 91.372542,
+    "min": 90.940875,
+    "max": 95.594042,
+    "stdev": 1.672048040858249,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.5101875,
+    "min": 1.352709,
+    "max": 1.82675,
+    "stdev": 0.046305797818822665,
+    "n": 300
+   },
+   "fib": {
+    "median": 3.582125,
+    "min": 3.332916,
+    "max": 4.033583,
+    "stdev": 0.10536130168669386,
+    "n": 191
+   },
+   "mem": {
+    "median": 28.82525,
+    "min": 28.185917,
+    "max": 29.516084,
+    "stdev": 0.3404841124462087,
+    "n": 24
+   },
+   "churn": {
+    "median": 17.622958500000003,
+    "min": 17.2195,
+    "max": 19.749084,
+    "stdev": 0.3951521392493046,
+    "n": 40
+   },
+   "sha1": {
+    "median": 0.312959,
+    "min": 0.312583,
+    "max": 0.383584,
+    "stdev": 0.011429771379962778,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.2719375,
+    "min": 0.249166,
+    "max": 0.316542,
+    "stdev": 0.008970351878662478,
+    "n": 300
+   }
+  },
+  "Nim": {
+   "loop": {
+    "median": 92.20525,
+    "min": 91.953458,
+    "max": 92.956542,
+    "stdev": 0.3361233347224679,
+    "n": 7
+   },
+   "tak": {
+    "median": 1.8198954999999999,
+    "min": 1.638166,
+    "max": 3.110541,
+    "stdev": 0.08702628153133508,
+    "n": 300
+   },
+   "fib": {
+    "median": 5.052125,
+    "min": 4.620333,
+    "max": 6.685,
+    "stdev": 0.20557051666478945,
+    "n": 146
+   },
+   "mem": {
+    "median": 4.84075,
+    "min": 4.529083,
+    "max": 5.0655,
+    "stdev": 0.0710467465994471,
+    "n": 149
+   },
+   "churn": {
+    "median": 18.2051665,
+    "min": 17.074875,
+    "max": 20.287125,
+    "stdev": 0.7676354038232874,
+    "n": 38
+   },
+   "sha1": {
+    "median": 0.9351045,
+    "min": 0.890417,
+    "max": 1.003917,
+    "stdev": 0.01827442539565621,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.3695,
+    "min": 0.34925,
+    "max": 0.403125,
+    "stdev": 0.006121602262328825,
+    "n": 300
+   }
+  },
+  "OCaml": {
+   "loop": {
+    "median": 139.371395,
+    "min": 138.109922,
+    "max": 140.84506,
+    "stdev": 1.1336098999126552,
+    "n": 4
+   },
+   "tak": {
+    "median": 2.0419355,
+    "min": 1.857042,
+    "max": 2.263069,
+    "stdev": 0.052827204205119216,
+    "n": 300
+   },
+   "fib": {
+    "median": 7.017136,
+    "min": 6.765842,
+    "max": 7.185936,
+    "stdev": 0.08439612962874553,
+    "n": 103
+   },
+   "mem": {
+    "median": 56.065798,
+    "min": 55.16386,
+    "max": 67.836046,
+    "stdev": 3.9987898126333197,
+    "n": 9
+   },
+   "churn": {
+    "median": 51.154494,
+    "min": 50.254822,
+    "max": 52.870989,
+    "stdev": 0.8004753585144804,
+    "n": 14
+   },
+   "sha1": null,
+   "b64": null
+  },
+  "Blood": {
+   "loop": {
+    "median": 90.901583,
+    "min": 90.7515,
+    "max": 91.345292,
+    "stdev": 0.2660243489763042,
+    "n": 6
+   },
+   "tak": {
+    "median": 1.521354,
+    "min": 1.34975,
+    "max": 1.757083,
+    "stdev": 0.04069736110543216,
+    "n": 300
+   },
+   "fib": {
+    "median": 4.4636455,
+    "min": 4.155333,
+    "max": 5.570084,
+    "stdev": 0.1873765015055198,
+    "n": 160
+   },
+   "mem": {
+    "median": 4.3317915,
+    "min": 4.059167,
+    "max": 4.556917,
+    "stdev": 0.07617966312383928,
+    "n": 164
+   },
+   "churn": {
+    "median": 10.5535,
+    "min": 10.273875,
+    "max": 11.352667,
+    "stdev": 0.27177961293198255,
+    "n": 63
+   },
+   "sha1": {
+    "median": 0.3101875,
+    "min": 0.302166,
+    "max": 0.38825,
+    "stdev": 0.013093712170648652,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.090167,
+    "min": 0.07575,
+    "max": 0.10925,
+    "stdev": 0.005019880152934094,
+    "n": 300
+   }
+  },
+  "Luma (before)": {
+   "loop": {
+    "median": 102.262125,
+    "min": 101.10325,
+    "max": 105.543167,
+    "stdev": 2.1038552887416926,
+    "n": 6
+   },
+   "tak": {
+    "median": 2.5567295,
+    "min": 2.322042,
+    "max": 3.72575,
+    "stdev": 0.09247769263151273,
+    "n": 268
+   },
+   "fib": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 4.2e-05,
+    "stdev": 2.082954230836385e-05,
+    "n": 300
+   },
+   "mem": {
+    "median": 63.675416,
+    "min": 63.192125,
+    "max": 64.733,
+    "stdev": 0.519782427168156,
+    "n": 11
+   },
+   "churn": {
+    "median": 17.7129375,
+    "min": 16.079875,
+    "max": 19.108417,
+    "stdev": 0.6599705273923377,
+    "n": 38
+   },
+   "sha1": {
+    "median": 2.5401875,
+    "min": 2.322708,
+    "max": 3.345791,
+    "stdev": 0.15841725993074376,
+    "n": 272
+   },
+   "b64": {
+    "median": 0.1201875,
+    "min": 0.105834,
+    "max": 0.151625,
+    "stdev": 0.006620234947933621,
+    "n": 300
+   }
+  },
+  "Java (HotSpot)": {
+   "loop": {
+    "median": 82.645042,
+    "min": 69.543833,
+    "max": 88.727833,
+    "stdev": 4.959565292095001,
+    "n": 10
+   },
+   "tak": {
+    "median": 1.622521,
+    "min": 1.506417,
+    "max": 2.672625,
+    "stdev": 0.09461467538385135,
+    "n": 166
+   },
+   "fib": {
+    "median": 3.369625,
+    "min": 3.194,
+    "max": 4.455917,
+    "stdev": 0.1797225356991827,
+    "n": 126
+   },
+   "mem": {
+    "median": 24.0698955,
+    "min": 23.097292,
+    "max": 24.88175,
+    "stdev": 0.4129168638794642,
+    "n": 22
+   },
+   "churn": {
+    "median": 4.907958,
+    "min": 4.771,
+    "max": 8.75775,
+    "stdev": 0.8981092050308329,
+    "n": 39
+   },
+   "sha1": {
+    "median": 0.397334,
+    "min": 0.35725,
+    "max": 0.423042,
+    "stdev": 0.013233561476478055,
+    "n": 30
+   },
+   "b64": {
+    "median": 0.360709,
+    "min": 0.334166,
+    "max": 0.524291,
+    "stdev": 0.030130507963487374,
+    "n": 177
+   }
+  },
+  "Node.js": {
+   "loop": {
+    "median": 1578.798917,
+    "min": 1577.949458,
+    "max": 1587.782667,
+    "stdev": 5.448567761238693,
+    "n": 3
+   },
+   "tak": {
+    "median": 4.39525,
+    "min": 4.168542,
+    "max": 4.813917,
+    "stdev": 0.12377461791488337,
+    "n": 151
+   },
+   "fib": {
+    "median": 13.306625,
+    "min": 11.167834,
+    "max": 15.211625,
+    "stdev": 0.9992336756514927,
+    "n": 49
+   },
+   "mem": {
+    "median": 4.9096045,
+    "min": 4.633625,
+    "max": 5.987959,
+    "stdev": 0.1405970543214722,
+    "n": 130
+   },
+   "churn": {
+    "median": 14.160833,
+    "min": 13.441792,
+    "max": 14.708291,
+    "stdev": 0.324674123583055,
+    "n": 37
+   },
+   "sha1": {
+    "median": 0.319771,
+    "min": 0.302875,
+    "max": 0.45075,
+    "stdev": 0.019768577451234077,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.048959,
+    "min": 0.040083,
+    "max": 0.4765,
+    "stdev": 0.05599687923171188,
+    "n": 300
+   }
+  },
+  "Bun": {
+   "loop": {
+    "median": 615.120375,
+    "min": 603.586209,
+    "max": 616.385,
+    "stdev": 7.052721847720194,
+    "n": 3
+   },
+   "tak": {
+    "median": 4.144042,
+    "min": 3.933541,
+    "max": 6.614333,
+    "stdev": 0.2631708262631316,
+    "n": 129
+   },
+   "fib": {
+    "median": 8.149083,
+    "min": 7.909208,
+    "max": 10.815625,
+    "stdev": 0.3243380062346187,
+    "n": 81
+   },
+   "mem": {
+    "median": 4.922334,
+    "min": 4.646458,
+    "max": 6.750959,
+    "stdev": 0.19511882870162942,
+    "n": 143
+   },
+   "churn": {
+    "median": 21.570459,
+    "min": 20.969875,
+    "max": 22.399959,
+    "stdev": 0.4208058529833496,
+    "n": 29
+   },
+   "sha1": {
+    "median": 0.339625,
+    "min": 0.30525,
+    "max": 0.429209,
+    "stdev": 0.022303789480476635,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.049458,
+    "min": 0.044541,
+    "max": 0.251291,
+    "stdev": 0.036995938496878794,
+    "n": 300
+   }
+  },
+  "Deno": {
+   "loop": {
+    "median": 269.02475,
+    "min": 267.667291,
+    "max": 275.65125,
+    "stdev": 4.271939421003898,
+    "n": 3
+   },
+   "tak": {
+    "median": 3.89725,
+    "min": 3.686917,
+    "max": 5.884166,
+    "stdev": 0.20227467939326887,
+    "n": 121
+   },
+   "fib": {
+    "median": 11.621625,
+    "min": 11.336958,
+    "max": 12.18225,
+    "stdev": 0.17726961780826353,
+    "n": 57
+   },
+   "mem": {
+    "median": 41.768354,
+    "min": 40.909167,
+    "max": 45.612708,
+    "stdev": 1.3966970167561459,
+    "n": 14
+   },
+   "churn": {
+    "median": 12.871354,
+    "min": 11.71,
+    "max": 14.31875,
+    "stdev": 0.6485461541322384,
+    "n": 40
+   },
+   "sha1": {
+    "median": 2.579667,
+    "min": 2.423292,
+    "max": 2.787958,
+    "stdev": 0.06593472888813987,
+    "n": 179
+   },
+   "b64": {
+    "median": 0.119896,
+    "min": 0.044209,
+    "max": 0.863792,
+    "stdev": 0.06423181216849992,
+    "n": 300
+   }
+  },
+  "LuaJIT": {
+   "loop": {
+    "median": 315.465,
+    "min": 314.454,
+    "max": 316.231,
+    "stdev": 0.8913104584449346,
+    "n": 3
+   },
+   "tak": {
+    "median": 4.856,
+    "min": 4.77,
+    "max": 5.57,
+    "stdev": 0.1208230169883167,
+    "n": 118
+   },
+   "fib": {
+    "median": 8.3105,
+    "min": 8.209,
+    "max": 8.674,
+    "stdev": 0.1102092136010904,
+    "n": 78
+   },
+   "mem": {
+    "median": 25.999,
+    "min": 24.77,
+    "max": 27.817,
+    "stdev": 0.7757561300649407,
+    "n": 25
+   },
+   "churn": {
+    "median": 59.808,
+    "min": 58.641,
+    "max": 60.846,
+    "stdev": 0.6597506875305019,
+    "n": 12
+   },
+   "sha1": null,
+   "b64": null
+  },
+  "Lua": {
+   "loop": {
+    "median": 494.899,
+    "min": 490.081,
+    "max": 494.917,
+    "stdev": 2.786884281774165,
+    "n": 3
+   },
+   "tak": {
+    "median": 25.297,
+    "min": 24.754,
+    "max": 28.222,
+    "stdev": 0.8063421261093981,
+    "n": 28
+   },
+   "fib": {
+    "median": 58.92700000000001,
+    "min": 57.758,
+    "max": 59.665,
+    "stdev": 0.4824694918915187,
+    "n": 12
+   },
+   "mem": {
+    "median": 6.147,
+    "min": 6.1,
+    "max": 6.826,
+    "stdev": 0.10516071238811305,
+    "n": 111
+   },
+   "churn": {
+    "median": 145.429,
+    "min": 144.688,
+    "max": 148.413,
+    "stdev": 1.5231507476280959,
+    "n": 5
+   },
+   "sha1": null,
+   "b64": null
+  },
+  "Python": {
+   "loop": {
+    "median": 1985.813792,
+    "min": 1974.319916,
+    "max": 1988.88325,
+    "stdev": 7.677037787157904,
+    "n": 3
+   },
+   "tak": {
+    "median": 44.353167,
+    "min": 44.08225,
+    "max": 46.044208,
+    "stdev": 0.5694508817327516,
+    "n": 15
+   },
+   "fib": {
+    "median": 119.1745415,
+    "min": 118.744917,
+    "max": 119.87225,
+    "stdev": 0.42467308294989137,
+    "n": 6
+   },
+   "mem": {
+    "median": 6.360125,
+    "min": 6.20875,
+    "max": 6.45275,
+    "stdev": 0.04702283328722846,
+    "n": 109
+   },
+   "churn": {
+    "median": 88.17304150000001,
+    "min": 87.353584,
+    "max": 89.687625,
+    "stdev": 0.9961980656853691,
+    "n": 8
+   },
+   "sha1": {
+    "median": 0.301959,
+    "min": 0.301792,
+    "max": 0.377708,
+    "stdev": 0.011144093730831629,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.251479,
+    "min": 0.223875,
+    "max": 0.34025,
+    "stdev": 0.010028728215691306,
+    "n": 300
+   }
+  },
+  "Ruby (YJIT)": {
+   "loop": {
+    "median": 887.537,
+    "min": 883.535,
+    "max": 887.902,
+    "stdev": 2.4228054674970365,
+    "n": 3
+   },
+   "tak": {
+    "median": 7.18,
+    "min": 7.047,
+    "max": 7.6,
+    "stdev": 0.10262320128236814,
+    "n": 75
+   },
+   "fib": {
+    "median": 18.672,
+    "min": 18.318,
+    "max": 19.272,
+    "stdev": 0.2361165570825741,
+    "n": 37
+   },
+   "mem": {
+    "median": 4.845,
+    "min": 4.716,
+    "max": 5.343,
+    "stdev": 0.09347714755183673,
+    "n": 135
+   },
+   "churn": {
+    "median": 146.725,
+    "min": 142.645,
+    "max": 150.201,
+    "stdev": 2.9745306856712648,
+    "n": 5
+   },
+   "sha1": {
+    "median": 0.445,
+    "min": 0.429,
+    "max": 0.448,
+    "stdev": 0.010214368964029717,
+    "n": 3
+   },
+   "b64": {
+    "median": 0.354,
+    "min": 0.308,
+    "max": 0.955,
+    "stdev": 0.06113069683780104,
+    "n": 300
+   }
+  },
+  "PHP (JIT)": {
+   "loop": {
+    "median": 373.447792,
+    "min": 365.5755,
+    "max": 376.955875,
+    "stdev": 5.8279865420912245,
+    "n": 3
+   },
+   "tak": {
+    "median": 17.849458,
+    "min": 17.428125,
+    "max": 18.3955,
+    "stdev": 0.242048954036658,
+    "n": 35
+   },
+   "fib": {
+    "median": 41.494417,
+    "min": 40.263875,
+    "max": 42.579208,
+    "stdev": 0.8064566432052662,
+    "n": 17
+   },
+   "mem": {
+    "median": 5.165416,
+    "min": 4.874708,
+    "max": 5.721375,
+    "stdev": 0.13452630303977814,
+    "n": 119
+   },
+   "churn": {
+    "median": 19.7350415,
+    "min": 18.830375,
+    "max": 29.829583,
+    "stdev": 1.8134640089960918,
+    "n": 36
+   },
+   "sha1": {
+    "median": 0.9940625000000001,
+    "min": 0.890625,
+    "max": 1.911666,
+    "stdev": 0.06472324079240543,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.064167,
+    "min": 0.056583,
+    "max": 0.120208,
+    "stdev": 0.0044613471350764,
+    "n": 300
+   }
+  },
+  "Perl": {
+   "loop": {
+    "median": 1442.111,
+    "min": 1416.589,
+    "max": 1464.195,
+    "stdev": 23.823681411570295,
+    "n": 3
+   },
+   "tak": {
+    "median": 215.205,
+    "min": 213.634,
+    "max": 220.949,
+    "stdev": 3.850774857090463,
+    "n": 3
+   },
+   "fib": {
+    "median": 536.495,
+    "min": 531.093,
+    "max": 539.861,
+    "stdev": 4.423222505519418,
+    "n": 3
+   },
+   "mem": {
+    "median": 5.006,
+    "min": 4.666,
+    "max": 6.095,
+    "stdev": 0.1523818665544418,
+    "n": 137
+   },
+   "churn": {
+    "median": 68.4685,
+    "min": 67.438,
+    "max": 70.295,
+    "stdev": 1.0589294174358888,
+    "n": 10
+   },
+   "sha1": {
+    "median": 0.984,
+    "min": 0.903,
+    "max": 1.09,
+    "stdev": 0.03052136265954254,
+    "n": 300
+   },
+   "b64": {
+    "median": 0.389,
+    "min": 0.319,
+    "max": 0.471,
+    "stdev": 0.024801480473306055,
+    "n": 300
+   }
+  },
+  "Tcl": {
+   "loop": {
+    "median": 1953.793,
+    "min": 1951.815,
+    "max": 1979.456,
+    "stdev": 15.419289510220587,
+    "n": 3
+   },
+   "tak": {
+    "median": 273.705,
+    "min": 273.222,
+    "max": 278.621,
+    "stdev": 2.98746118524297,
+    "n": 3
+   },
+   "fib": {
+    "median": 713.248,
+    "min": 706.523,
+    "max": 730.212,
+    "stdev": 12.207727347872718,
+    "n": 3
+   },
+   "mem": null,
+   "churn": {
+    "median": 208.897,
+    "min": 205.951,
+    "max": 211.011,
+    "stdev": 2.5413746936123642,
+    "n": 3
+   },
+   "sha1": null,
+   "b64": null
+  }
+ },
+ "compile_small": {
+  "Luma": {
+   "ms": {
+    "median": 1.566,
+    "min": 1.457,
+    "max": 1.717,
+    "stdev": 0.0782164274549121,
+    "n": 7
+   },
+   "cpu_per_wall": 0.7378640776699029,
+   "rss_mb": 2.515625,
+   "source_kb": 2,
+   "output": 16673
+  },
+  "Luma (before)": {
+   "ms": {
+    "median": 2.041,
+    "min": 1.761,
+    "max": 2.451,
+    "stdev": 0.26679517736770786,
+    "n": 7
+   },
+   "cpu_per_wall": 0.7320430107526881,
+   "rss_mb": 2.5625,
+   "source_kb": 2,
+   "output": 16673
+  },
+  "C (clang 22)": {
+   "ms": {
+    "median": 91.786,
+    "min": 88.786,
+    "max": 92.043,
+    "stdev": 1.1685065763818439,
+    "n": 7
+   },
+   "cpu_per_wall": 1.6742626758403085,
+   "rss_mb": 52.203125,
+   "source_kb": 2,
+   "output": 33424
+  },
+  "C++ (clang 22)": {
+   "ms": {
+    "median": 90.433,
+    "min": 88.542,
+    "max": 100.039,
+    "stdev": 4.35379313549308,
+    "n": 7
+   },
+   "cpu_per_wall": 1.5963309853703844,
+   "rss_mb": 54.265625,
+   "source_kb": 2,
+   "output": 33424
+  },
+  "Rust": {
+   "ms": {
+    "median": 1306.122,
+    "min": 1289.995,
+    "max": 1356.117,
+    "stdev": 23.651164797652434,
+    "n": 7
+   },
+   "cpu_per_wall": 1.027395614717635,
+   "rss_mb": 193.984375,
+   "source_kb": 2,
+   "output": 302432
+  },
+  "Zig": {
+   "ms": {
+    "median": 1236.185,
+    "min": 1228.663,
+    "max": 1243.843,
+    "stdev": 5.20542040294815,
+    "n": 7
+   },
+   "cpu_per_wall": 1.3779815264507638,
+   "rss_mb": 159.03125,
+   "source_kb": 2,
+   "output": 207232
+  },
+  "Go": {
+   "ms": {
+    "median": 78.715,
+    "min": 77.286,
+    "max": 81.088,
+    "stdev": 1.2618500967494761,
+    "n": 7
+   },
+   "cpu_per_wall": 2.3561576482157185,
+   "rss_mb": 58.28125,
+   "source_kb": 2,
+   "output": 1571202
+  }
+ },
+ "compile_medium": {
+  "Luma": {
+   "ms": {
+    "median": 6.366,
+    "min": 5.945,
+    "max": 6.606,
+    "stdev": 0.23851939124524013,
+    "n": 5
+   },
+   "cpu_per_wall": 0.9173671689135606,
+   "rss_mb": 6.65625,
+   "source_kb": 122,
+   "output": 379937
+  },
+  "Luma (before)": {
+   "ms": {
+    "median": 6.547,
+    "min": 6.28,
+    "max": 6.826,
+    "stdev": 0.19915270522892706,
+    "n": 5
+   },
+   "cpu_per_wall": 0.9138409371146732,
+   "rss_mb": 6.703125,
+   "source_kb": 122,
+   "output": 379937
+  },
+  "C (clang 22)": {
+   "ms": {
+    "median": 172.535,
+    "min": 169.641,
+    "max": 174.54,
+    "stdev": 1.914086805764042,
+    "n": 5
+   },
+   "cpu_per_wall": 6.062966934245226,
+   "rss_mb": 59.859375,
+   "source_kb": 112,
+   "output": 33424
+  },
+  "C++ (clang 22)": {
+   "ms": {
+    "median": 172.676,
+    "min": 171.277,
+    "max": 173.679,
+    "stdev": 1.0671380885340005,
+    "n": 5
+   },
+   "cpu_per_wall": 6.0386566789469684,
+   "rss_mb": 61.796875,
+   "source_kb": 112,
+   "output": 33424
+  },
+  "Rust": {
+   "ms": {
+    "median": 2560.596,
+    "min": 2553.13,
+    "max": 2574.096,
+    "stdev": 7.873713164701876,
+    "n": 5
+   },
+   "cpu_per_wall": 1.0154151355277596,
+   "rss_mb": 221.40625,
+   "source_kb": 101,
+   "output": 434544
+  },
+  "Zig": {
+   "ms": {
+    "median": 2756.205,
+    "min": 2746.498,
+    "max": 2769.029,
+    "stdev": 8.13449406539829,
+    "n": 5
+   },
+   "cpu_per_wall": 1.1678142382097956,
+   "rss_mb": 245.625,
+   "source_kb": 131,
+   "output": 338560
+  },
+  "Go": {
+   "ms": {
+    "median": 129.248,
+    "min": 124.494,
+    "max": 130.454,
+    "stdev": 2.4259216805165,
+    "n": 5
+   },
+   "cpu_per_wall": 3.5310584453443847,
+   "rss_mb": 111.84375,
+   "source_kb": 104,
+   "output": 1686786
+  }
+ },
+ "compile_large": {
+  "Luma": {
+   "ms": {
+    "median": 76.489,
+    "min": 75.787,
+    "max": 77.287,
+    "stdev": 0.7505118253565363,
+    "n": 3
+   },
+   "cpu_per_wall": 0.9686489767374351,
+   "rss_mb": 83.109375,
+   "source_kb": 2464,
+   "output": 5102369
+  },
+  "Luma (before)": {
+   "ms": {
+    "median": 75.682,
+    "min": 74.834,
+    "max": 76.986,
+    "stdev": 1.0840221399953054,
+    "n": 3
+   },
+   "cpu_per_wall": 0.9699135857931873,
+   "rss_mb": 83.15625,
+   "source_kb": 2464,
+   "output": 5102369
+  },
+  "C (clang 22)": {
+   "ms": {
+    "median": 2018.145,
+    "min": 2005.822,
+    "max": 2081.612,
+    "stdev": 40.66948183835156,
+    "n": 3
+   },
+   "cpu_per_wall": 9.877636146064827,
+   "rss_mb": 236.453125,
+   "source_kb": 2278,
+   "output": 33424
+  },
+  "C++ (clang 22)": {
+   "ms": {
+    "median": 1991.008,
+    "min": 1966.665,
+    "max": 2002.403,
+    "stdev": 18.255740275321656,
+    "n": 3
+   },
+   "cpu_per_wall": 10.072107696202124,
+   "rss_mb": 238.4375,
+   "source_kb": 2278,
+   "output": 33424
+  },
+  "Go": {
+   "ms": {
+    "median": 1202.476,
+    "min": 1183.863,
+    "max": 1205.885,
+    "stdev": 11.853505346520906,
+    "n": 3
+   },
+   "cpu_per_wall": 5.434347130420897,
+   "rss_mb": 1026.515625,
+   "source_kb": 2111,
+   "output": 3899394
+  },
+  "Zig": {
+   "ms": {
+    "median": 21107.259,
+    "min": 21061.437,
+    "max": 21153.081,
+    "stdev": 64.80209385505755,
+    "n": 2
+   },
+   "cpu_per_wall": 1.0215751460009819,
+   "rss_mb": 695.890625,
+   "source_kb": 2649,
+   "output": 2915872
+  },
+  "Rust": {
+   "ms": {
+    "median": 20266.1905,
+    "min": 20251.682,
+    "max": 20280.699,
+    "stdev": 20.518117469689926,
+    "n": 2
+   },
+   "cpu_per_wall": 1.0040564573166466,
+   "rss_mb": 838.2109375,
+   "source_kb": 2052,
+   "output": 3192192
+  }
+ },
+ "selfbuild": {
+  "Luma": {
+   "1": {
+    "ms": {
+     "median": 7478.348,
+     "min": 7442.61,
+     "max": 7521.101,
+     "stdev": 39.297711413431344,
+     "n": 3
+    },
+    "cpu_per_wall": 0.9910211284225541,
+    "rss_mb": 66.140625
+   },
+   "2": {
+    "ms": {
+     "median": 3907.211,
+     "min": 3896.984,
+     "max": 3907.766,
+     "stdev": 6.071121230876561,
+     "n": 3
+    },
+    "cpu_per_wall": 1.925978679378448,
+    "rss_mb": 66.109375
+   },
+   "4": {
+    "ms": {
+     "median": 2608.869,
+     "min": 2601.584,
+     "max": 2613.592,
+     "stdev": 6.049380381493773,
+     "n": 3
+    },
+    "cpu_per_wall": 2.9377460039729644,
+    "rss_mb": 65.609375
+   },
+   "8": {
+    "ms": {
+     "median": 2423.757,
+     "min": 2420.917,
+     "max": 2431.36,
+     "stdev": 5.399497785288403,
+     "n": 3
+    },
+    "cpu_per_wall": 3.219714265296993,
+    "rss_mb": 67.953125
+   },
+   "16": {
+    "ms": {
+     "median": 2279.849,
+     "min": 2235.9,
+     "max": 2286.48,
+     "stdev": 27.488849745548336,
+     "n": 3
+    },
+    "cpu_per_wall": 3.7216223530593466,
+    "rss_mb": 66.640625
+   },
+   "nothing changed": {
+    "ms": {
+     "median": 70.448,
+     "min": 70.448,
+     "max": 70.448,
+     "stdev": 0.0,
+     "n": 1
+    },
+    "cpu_per_wall": 1.0335992505110152,
+    "rss_mb": 3.609375
+   },
+   "one file changed": {
+    "ms": {
+     "median": 170.418,
+     "min": 170.418,
+     "max": 170.418,
+     "stdev": 0.0,
+     "n": 1
+    },
+    "cpu_per_wall": 0.988416716544027,
+    "rss_mb": 30.90625
+   },
+   "compiler_bytes": 1222344
+  },
+  "Luma (before)": {
+   "1": {
+    "ms": {
+     "median": 7366.954,
+     "min": 7329.533,
+     "max": 7377.319,
+     "stdev": 25.137177851408236,
+     "n": 3
+    },
+    "cpu_per_wall": 0.9873357787564832,
+    "rss_mb": 64.453125
+   },
+   "2": {
+    "ms": {
+     "median": 3869.658,
+     "min": 3850.044,
+     "max": 3951.505,
+     "stdev": 53.81755433251633,
+     "n": 3
+    },
+    "cpu_per_wall": 1.9171185153830133,
+    "rss_mb": 66.15625
+   },
+   "4": {
+    "ms": {
+     "median": 2597.597,
+     "min": 2594.412,
+     "max": 2603.017,
+     "stdev": 4.350606279589063,
+     "n": 3
+    },
+    "cpu_per_wall": 2.9213112643635633,
+    "rss_mb": 65.703125
+   },
+   "8": {
+    "ms": {
+     "median": 2404.357,
+     "min": 2400.106,
+     "max": 2418.366,
+     "stdev": 9.554673219599486,
+     "n": 3
+    },
+    "cpu_per_wall": 3.239049010778352,
+    "rss_mb": 65.90625
+   },
+   "16": {
+    "ms": {
+     "median": 2378.476,
+     "min": 2319.238,
+     "max": 2444.393,
+     "stdev": 62.60719548369297,
+     "n": 3
+    },
+    "cpu_per_wall": 3.5965387079793953,
+    "rss_mb": 66.390625
+   },
+   "nothing changed": {
+    "ms": {
+     "median": 81.528,
+     "min": 81.528,
+     "max": 81.528,
+     "stdev": 0.0,
+     "n": 1
+    },
+    "cpu_per_wall": 1.0338534000588753,
+    "rss_mb": 3.625
+   },
+   "one file changed": {
+    "ms": {
+     "median": 252.597,
+     "min": 252.597,
+     "max": 252.597,
+     "stdev": 0.0,
+     "n": 1
+    },
+    "cpu_per_wall": 1.248886566348769,
+    "rss_mb": 57.4375
+   },
+   "compiler_bytes": 1336920
+  }
+ }
+}

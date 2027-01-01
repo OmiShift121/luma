@@ -10,6 +10,54 @@ and treats indirect calls as barriers for cached lengths. The
 [rewind fixtures](../tests/fs/rewind/) cover reused bytes, same-length
 inputs, the 256-byte template boundary and a checked out-of-bounds access.
 
+## C library builtins (2027-01-01)
+
+76 C functions can be called in `unsafe` without a declaration on Linux x86-64, including
+the 63 that were asked for. Design, limits and signatures: `docs/libc_builtins.md`. Audit:
+`docs/luma_c_parity_gap_matrix.md`.
+
+- Assembly: `compiler/backend/x86_64/libc_ext/`. After editing it, or `SIGS` in
+  `tools/build_libc_ext.py`, run `python3 tools/build_libc_ext.py` and rebuild.
+- Tests: `sh tests/libc_ext/all.sh build/luma [iterations] [seed]`, also part of
+  `tests/run_tests.sh`. Not in it: the DNS tests, which need a machine whose resolver is
+  `tests/libc_ext/dns_server.py`, and `harness shabig` (4 GiB SHA-1).
+- `SSL_*` is OpenSSL. The existing `tls.connect` does not authenticate servers, so it
+  could not be used for this.
+
+## Size, speed and benchmarks (2027-01-02)
+
+Results: `benchmarks/results/REPORT.md`. Method and rules: `benchmarks/README.md`.
+Run everything with `benchmarks/run_all.sh`.
+
+Programs:
+
+- Crypto, encoding, time, path and network code is linked per operation (`compiler/backend/ext_link.s`,
+  `tools/build_ext_blobs.py`), so a program carries only what it calls.
+- `bytes.copy/fill/compare/equal/findByte` use SIMD. `bytes.equal` still reads both inputs to
+  the end, so its time does not depend on the contents. SHA-1 uses the CPU's instructions on macOS.
+- `compiler/backend/entry_guard.s`: a recursive function tests its first `if` before it builds a
+  stack frame. Tail calls keep the last argument in its register.
+
+Compiler:
+
+- Release builds are stripped on Linux and FreeBSD. On macOS they have no export or function tables.
+- `tools/x64_to_arm64.py` saves the return address in the called function instead of around every
+  call, and computes `lea` in the destination register. A function jumping or falling into another
+  enters it after the save; `find_entries` decides which labels are functions.
+- `make` uses all cores. One `luma build` still compiles its modules on one core: the front end
+  shares one token array, one node array and one arena, so threads would need all three split.
+
+Bugs found and fixed on the way, all older than this work:
+
+1. x86-64: the early test of a `u64` base case compared as signed.
+2. ARM64: `uuid.v7` gave wrong values.
+3. ARM64: `s[i]` measured the whole string again after some library calls.
+4. macOS: `luma build` over a program that was open could hang.
+5. 32-bit x86, 32-bit ARM and Cortex-M: `addrOf(a[i])` and `addrOf(s.field)` crashed the compiler.
+   They now give error E0501. Supporting them there is still open.
+
+Tests added: `tests/cli/{ext_isolation,bytes_ops,entry_guard,rebuild_after_run,no_crash}.py`.
+
 ## Original phase
 
 Compiler performance optimization pass (ARM64 codegen + stdlib runtime) with correctness checks.
@@ -52,7 +100,7 @@ fix any bugs found in the optimizations, and re-verify the test suites.
 
 3. **Persistent `path.join` template cache** (`compiler/backend/arm64/stdlib_ext_blob.s`,
    regenerated `.inc` and `.lz.inc` with `tools/asm_to_blob.py` and
-   `tools/compress_blobs.py`).
+   `tools/compress_blobs.py`; now `tools/build_ext_blobs.py` does both).
    - Stores the last join output (<= 256 bytes) plus `total_len`, `last_slash`,
      `ext_len` and the two input pointers in BSS (x6+0x100..0x2FF).
    - On a hit: validates the input pointers against the live arena tail
@@ -115,9 +163,8 @@ Rust 29.92 ms. `bench/results.md` was regenerated with `bench/make_results.py`.
 ## Commands run
 
 ```sh
-make -j16
-python3 tools/asm_to_blob.py arm64 compiler/backend/arm64/stdlib_ext_blob.s compiler/backend/arm64/stdlib_ext_blob.inc
-python3 tools/compress_blobs.py
+make                                  # all cores; DEBUG=1 keeps symbols
+python3 tools/build_ext_blobs.py      # after editing prod_ext/*.s or stdlib_ext_blob.s
 python3 tools/run_examples.py
 python3 tools/run_regressions.py
 python3 bench/bench_stdlib/bench_stdlib_20langs.py
