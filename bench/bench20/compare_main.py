@@ -73,6 +73,54 @@ def compare_compilers(compilers, work, source, expected, rounds, launches):
     return result
 
 
+def paired_times(row):
+    # The seeds within one process share the same scheduling conditions.
+    # Count that launch once when comparing it with its partner.
+    n = measure.SAMPLES
+    kernels = {k: [statistics.median(times[i:i+n]) for i in range(0, len(times), n)]
+               for k, times in row["kernels_ms"].items()}
+    totals = [sum(values) for values in zip(*kernels.values(), strict=True)]
+    return {**row["timings_ms"], "All kernels": totals, **kernels}
+
+
+def slowdown(before, after):
+    changes = [100 * (b - a) / a for a, b in zip(before, after, strict=True)]
+    mid = len(changes) // 2
+    halves = statistics.median(changes[:mid]), statistics.median(changes[mid:])
+    warn = min(halves) > 10 and sum(c > 0 for c in changes) >= 0.75 * len(changes)
+    return statistics.median(changes), warn
+
+
+def ci_summary(report):
+    rows = report["results"]
+    base, pr = (paired_times(rows[k]) for k in ("baseline", "candidate"))
+    lines = ["### Assembly compiler performance on Linux x86-64", "",
+             f"{report['rounds']} pairs per command and {report['launches']} pairs of launches. "
+             f"All {len(report['answers'])} answers matched on each launch.", "",
+             "| Workload | Base median (ms) | PR median (ms) | Median paired change |",
+             "| --- | ---: | ---: | ---: |"]
+    for name, before in base.items():
+        after = pr[name]
+        change, warn = slowdown(before, after)
+        label = f"**{name}**" if warn else name
+        lines.append(f"| {label} | {statistics.median(before):.4f} | "
+                     f"{statistics.median(after):.4f} | {change:+.1f}% |")
+        if warn:
+            print(f"::warning title=Assembly compiler performance::{name} took {change:.1f}% "
+                  "longer in paired runs. Inspect assembly.json in linux-comparisons.")
+    lines += ["", "Bold rows were over 10% slower in both halves by median paired change "
+              "and slower in at least 75% of pairs. Confirm on a quiet CPU.", "",
+              "| Release executable | Base bytes | PR bytes |", "| --- | ---: | ---: |"]
+    for name, binary in rows["baseline"]["programs"].items():
+        size = rows["candidate"]["programs"][name]["bytes"]
+        lines.append(f"| {name} | {binary['bytes']} | {size} |")
+    summary = "\n".join(lines) + "\n"
+    print(summary)
+    if dest := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(dest, "a") as out:
+            out.write(summary)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
@@ -80,9 +128,15 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=60)
     parser.add_argument("--launches", type=int, default=12)
+    parser.add_argument("--ci", action="store_true",
+                        help="pin to one available CPU and warn about repeated slowdowns")
     args = parser.parse_args()
     if min(args.rounds, args.launches) < 1 or args.output.exists():
         parser.error("Use positive counts and a new output path")
+    if args.ci:
+        if args.rounds < 40 or args.launches < 12:
+            parser.error("--ci needs at least 40 rounds and 12 launches")
+        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
     compilers = {"baseline": args.baseline.resolve(), "candidate": suite.ROOT / "build/luma"}
     if args.previous:
         compilers["previous"] = args.previous.resolve()
@@ -95,3 +149,5 @@ if __name__ == "__main__":
               "platform": platform.platform(), "cpu_affinity": sorted(os.sched_getaffinity(0)),
               "rounds": args.rounds, "launches": args.launches, "answers": answers, "results": rows}
     args.output.write_text(json.dumps(report, indent=2) + "\n")
+    if args.ci:
+        ci_summary(report)
