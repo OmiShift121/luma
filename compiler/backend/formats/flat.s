@@ -18,9 +18,8 @@ flat_emit_mbr:
     cmp rax, 510
     jbe .Lfm_fits
 
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lfm_too_big]
-    call write_cstr
+    mov edi, TEXT_ERR_MBR_SIZE
+    call text_err
     mov rax, -1
     jmp .Lfm_ret
 
@@ -56,7 +55,3 @@ flat_emit_mbr:
     pop r12
     pop rbx
     ret
-
-SEC_RODATA
-.Lfm_too_big:
-    .asciz "error[E0501]: MBR boot sector exceeds 510-byte limit\n  caused by: legacy x86 Master Boot Records must fit within 510 bytes plus the 2-byte 0xAA55 signature\n  help / what you can do: shorten strings or load a second-stage kernel from disk\n"

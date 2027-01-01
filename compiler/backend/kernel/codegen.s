@@ -600,10 +600,7 @@ kc_error:
     lea rdx, [rip + .Ltitle]
     lea rcx, [rip + .Lcause]
     lea r8, [rip + .Lhelp]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 3:  ret
 
 SEC_RODATA

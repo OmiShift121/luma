@@ -1,0 +1,3 @@
+error[E0302]: missing entry point function 'main'
+  caused by: executable targets require either 'function main()' or top-level statements
+  help / what you can do: add 'function main() { ... }' to your source file

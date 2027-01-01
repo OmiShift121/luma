@@ -52,9 +52,7 @@
     lea rcx, [rip + .Le_recv_bytes_cause]
 1:  lea r8, [rip + .Le_wait_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsbn_socket_args:
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_RECV_BYTES
     jne .Lsbn_i64_2_unchecked
@@ -390,10 +388,7 @@
     shl rax, VAR_SHIFT; add rax, qword ptr [rip + g_vars]
     test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT; jnz 1f
     mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]; inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]; lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]; lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_immut
 1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT] # arg2: timeoutMs
     call sema_want_i64

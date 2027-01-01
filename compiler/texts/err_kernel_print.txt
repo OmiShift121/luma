@@ -1,0 +1,3 @@
+error[E0501]: print/println cannot be used with freestanding --target linux-kernel
+  caused by: kernel object files cannot invoke Linux userspace write syscalls
+  help / what you can do: remove print/println for '--target linux-kernel', or use '--obj' for hosted Linux C linking

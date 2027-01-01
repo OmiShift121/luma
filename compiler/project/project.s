@@ -534,7 +534,7 @@ project_load_manifest:
     mov edi, STDERR_FD; call sys_write
     mov edi, STDERR_FD; lea rsi, [rip + .Lver_err2]; call write_cstr
     mov edi, STDERR_FD; lea rsi, [rip + g_luma_version_str]; call write_cstr
-    mov edi, STDERR_FD; lea rsi, [rip + .Lver_err3]; call write_cstr
+    mov edi, TEXT_ERR_LUMA_VERSION; call text_err
     mov rax, -2
     jmp .Lplm_ret
 
@@ -786,7 +786,6 @@ g_manifest_path: .asciz "luma.toml"
 .Lk_paths:      .asciz "paths"
 .Lver_err1:     .asciz "error[E0502]: luma.toml requires a newer Luma compiler (>= "
 .Lver_err2:     .asciz "), but installed compiler is "
-.Lver_err3:     .asciz "\n  caused by: 'luma_version' in luma.toml exceeds the current compiler version\n  help / what you can do: upgrade Luma or lower 'luma_version' in luma.toml if compatible\n"
 .Ldir_build:    .asciz "build"
 .Ldir_b_dbg:    .asciz "build/debug"
 .Ldir_b_rel:    .asciz "build/release"

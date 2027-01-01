@@ -23,9 +23,7 @@
     lea rcx, [rip + .Le_fsos_cause]
     lea r8, [rip + .Le_fsos_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     ret
 
 # fs.readFile(path: str): Result<str, i64>
@@ -115,7 +113,7 @@
     lea rcx, [rip + .Le_stream_cause]
     lea r8, [rip + .Le_stream_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call diag_report_fn
 1:  ret
 
 .Lsbf_stream_open:
@@ -154,10 +152,7 @@
     shl rax, VAR_SHIFT; add rax, qword ptr [rip + g_vars]
     test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT; jnz .Lsbf_stream_bounds
     mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]; inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]; lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]; lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_immut
 .Lsbf_stream_bounds:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
@@ -200,10 +195,7 @@
     shl rax, VAR_SHIFT; add rax, qword ptr [rip + g_vars]
     test dword ptr [rax + VAR_OFF_FLAGS], FLAG_MUT; jnz .Lsbf_rb_ok
     mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]; inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]; lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]; lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_immut
 .Lsbf_rb_ok:
     mov eax, TY_I64
     jmp .Lse_ret
@@ -252,10 +244,7 @@
     call sema_want_i64
     cmp eax, -1
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
 1:  cmp r15d, TY_UNKNOWN
     je 2f
     mov edi, r15d; call sema_alloc_temp_var
@@ -295,14 +284,7 @@
     inc r9
     jmp 3f
 2:  xor r9d, r9d
-3:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]
-    lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]
-    lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+3:  call sema_err_immut
 1:  ret
 
 # str.split(delim: str): Vec<str>
@@ -347,10 +329,7 @@
     movsxd rdi, dword ptr [rbx + NODE_OFF_NEXT]
     call sema_want_str
     cmp eax, -1; jne 2f
-1:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  call sema_err_arg
 2:  mov eax, TY_STR; jmp .Lse_ret
 
 .Lse_m_str_trim_start:
@@ -461,10 +440,7 @@
     movsxd rdi, dword ptr [rbx + NODE_OFF_NEXT]
     mov esi, r15d; call sema_coerce
     cmp eax, -1; jne .Lse_ret_void
-1:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+1:  call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_mm_get:
@@ -563,10 +539,7 @@
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     mov esi, r13d; call sema_coerce
     cmp eax, -1; jne .Lse_ret_void
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_mv_pop:
@@ -696,10 +669,7 @@
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_want_str
     cmp eax, -1; jne .Lse_ret_void
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_msb_app_byte:
@@ -709,10 +679,7 @@
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_U8; call sema_coerce
     cmp eax, -1; jne .Lse_ret_void
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_msb_app_int:
@@ -722,10 +689,7 @@
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1; jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_want_i64
     cmp eax, -1; jne .Lse_ret_void
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_msb_clear:
@@ -825,9 +789,7 @@
     lea rcx, [rip + .Le_fork_cause]
     lea r8, [rip + .Le_fork_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsbn_i64_0_unchecked
 
 # os.nowMs(): i64

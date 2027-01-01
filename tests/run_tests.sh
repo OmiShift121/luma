@@ -136,6 +136,12 @@ else
     fail "calls between C and Luma (x86-64 System V)"
 fi
 
+if python3 "$ROOT/tests/regressions/cortex_m.py" "$LUMA"; then
+    ok "addresses and strings on Cortex-M"
+else
+    fail "addresses and strings on Cortex-M"
+fi
+
 if python3 "$ROOT/tests/regressions/many_files.py" "$LUMA"; then
     ok "programs with hundreds of source files"
 else

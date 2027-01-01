@@ -39,9 +39,7 @@ sema_libc_builtin:
     lea rcx, [rip + .Llxs_cause]
     lea r8, [rip + .Llxs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 4:  # NODE_FN without a body
     mov edi, NODE_FN
     mov esi, dword ptr [r12 + NODE_OFF_TOK]

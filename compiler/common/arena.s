@@ -802,7 +802,9 @@ node_alloc:
 # fatal_too_large(): a table with a fixed size is full. There is no way to go on.
 .global fatal_too_large
 fatal_too_large:
-    lea rsi, [rip + .Lar_too_large]
+    mov edi, TEXT_ERR_TOO_LARGE
+    call text_get
+    mov rsi, rax
 # fatal_error(rsi=message)
 .global fatal_error
 fatal_error:
@@ -810,7 +812,6 @@ fatal_error:
     call write_cstr
     mov edi, 1
     call sys_exit
-.Lar_too_large: .asciz "error: this program is too large for one build\n  caused by: a compiler table is full (16,777,216 tokens or syntax nodes, 262,144 functions or visible variables)\n  help / what you can do: split the program into several executables or libraries\n"
 .Lar_res_full:  .asciz "too many different Result types (the limit is 32)"
 .Lar_fnty_full: .asciz "too many different function types (the limit is 30)"
 .p2align 4
@@ -882,6 +883,14 @@ switch_find:
     mov rcx, qword ptr [rsp + 8]
     ret 8
 .endif
+
+# text_err(edi=TEXT_*): print a text to stderr
+.global text_err
+text_err:
+    call text_get
+    mov rsi, rax
+    mov edi, STDERR_FD
+    jmp write_cstr
 
 # text_get(edi=TEXT_*) -> rax=a text of compiler/texts, with a 0 at the end
 .global text_get

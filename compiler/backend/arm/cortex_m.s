@@ -343,12 +343,22 @@ cm_is_unsigned:
     mov eax, 1
 1:  ret
 
+# cm_str_len(): r1 = length of the text at r2. A str is a pointer to text with a 0 at the end
+# here, so its length has to be counted. Changes r3.
+cm_str_len:
+    mov edi, 0x2100; call cm_emit16             # movs r1, #0
+    mov edi, 0x5C53; call cm_emit16             # 1: ldrb r3, [r2, r1]
+    mov edi, 0xB10B; call cm_emit16             # cbz r3, 2f
+    mov edi, 0x3101; call cm_emit16             # adds r1, #1
+    mov edi, 0xE7FB; jmp cm_emit16              # b 1b; 2:
+
 # cm_emit_elem_addr(edi=base var_id, esi=arr_or_slice_type, edx=1 to bounds-check)
 # Input: r0 = index. Output: r2 = element address. Clobbers r1, r2, r3.
 cm_emit_elem_addr:
     push rbx; push r12; push r13
     mov ebx, edi; mov r12d, esi; mov r13d, edx
-    movzx eax, r12b; cmp eax, TY_ARRAY_BASE; jb .Lcmea_slice
+    movzx eax, r12b; cmp eax, TY_STR; je .Lcmea_str
+    cmp eax, TY_ARRAY_BASE; jb .Lcmea_slice
     test r13d, r13d; jz .Lcmea_arr
     mov edi, 1; mov esi, r12d; shr esi, 16; call cm_mov_imm # r1 = N
     mov edi, 0x4288; call cm_emit16             # cmp r0, r1
@@ -356,6 +366,13 @@ cm_emit_elem_addr:
 .Lcmea_arr:
     mov edi, ebx; mov esi, 2; call cm_lea_var   # r2 = &arr
     jmp .Lcmea_scale
+.Lcmea_str:
+    mov edi, ebx; mov esi, 2; call cm_load_var  # r2 = text
+    call cm_str_len
+    mov edi, 0x4288; call cm_emit16             # cmp r0, r1
+    mov edi, CM_HS; mov esi, TRAP_INDEX; call cm_emit_bc_trap
+    mov edi, 0x1812; call cm_emit16             # adds r2, r2, r0
+    pop r13; pop r12; pop rbx; ret
 .Lcmea_slice:
     test r13d, r13d; jz .Lcmea_sptr
     lea edi, [ebx + 1]; mov esi, 1; call cm_load_var # r1 = len
@@ -973,8 +990,11 @@ cm_emit_binop:
 .Lcmb_cmp:
     # cmp r0, r1; movs r0, #1; b<cond> +2; movs r0, #0
     push rdx
+    cmp r12d, TY_STR; je 2f
     mov edi, 0x4288; call cm_emit16             # cmp r0, r1
-    mov edi, 0x2001; call cm_emit16             # movs r0, #1 (note: movs clobbers flags! Do branch FIRST!)
+    jmp 3f
+2:  lea rdi, [rip + .Lcm_str_eq]; mov esi, 16; call emit_bytes
+3:  mov edi, 0x2001; call cm_emit16             # movs r0, #1 (note: movs clobbers flags! Do branch FIRST!)
     pop rdx
     # Wait: movs clobbers NZCV! Rewind 2 bytes and emit branch BEFORE movs!
     sub qword ptr [rip + g_code_len], 2
@@ -1044,7 +1064,11 @@ cm_emit_expr:
     mov ebx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ebx, TOK_AND; je .Lcme_and
     cmp ebx, TOK_OR;  je .Lcme_or
-    call cm_expr_a
+    cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR; jne 1f
+    cmp ebx, TOK_EQ;  je 1f
+    cmp ebx, TOK_NEQ; je 1f
+    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # no new strings without a heap
+1:  call cm_expr_a
     call cm_push_r0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
     mov edi, 0x4601; call cm_emit16             # mov r1, r0
@@ -1093,8 +1117,12 @@ cm_emit_expr:
 
 .Lcme_len:
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
-    movzx ecx, al; cmp ecx, TY_ARRAY_BASE; jb 1f
+    movzx ecx, al; cmp ecx, TY_STR; je 2f
+    cmp ecx, TY_ARRAY_BASE; jb 1f
     xor edi, edi; mov esi, eax; shr esi, 16; call cm_mov_imm; jmp .Lcme_ret
+2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, 2; call cm_load_var
+    call cm_str_len
+    mov edi, 0x4608; call cm_emit16; jmp .Lcme_ret  # mov r0, r1
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; xor esi, esi; call cm_load_var; jmp .Lcme_ret
 
 .Lcme_call:
@@ -1216,7 +1244,13 @@ cm_emit_expr:
 .Lcmc_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
     cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; je 1f
-    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # elements and fields: not on this target
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je 2f
+    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # no structs on this target
+2:  mov r12, r13
+    call cm_expr_a
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
+    call cm_emit_elem_addr
+    mov edi, 0x4610; call cm_emit16; jmp .Lcme_ret  # mov r0, r2
 1:
     mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call cm_lea_var; jmp .Lcme_ret
 
@@ -1253,7 +1287,7 @@ cm_emit_expr:
     mov edi, eax; call cm_emit16; jmp .Lcma_loop
 11: mov edi, eax; mov esi, ecx; call cm_emit_t2; jmp .Lcma_loop
 9:  add rsp, 16
-    mov edi, STDERR_FD; lea rsi, [rip + .Lcm_asm_err]; call write_cstr
+    mov edi, TEXT_ERR_ASM_CORTEX_M; call text_err
     inc qword ptr [rip + g_err_count]; jmp .Lcme_ret
 
 .Lcmc_unsup:
@@ -1451,7 +1485,6 @@ SEC_RODATA
 .Lcm_s_assert: .ascii "assertion failed"
 .Lcm_t_msg:    .ascii "error: runtime trap\n"
 .Lcm_unsup:    .asciz "error[E0501]: builtin or feature not yet supported on --target arm-cortex-m\n"
-.Lcm_asm_err:  .asciz "error[E0501]: unsupported instruction in inline asm() for arm-cortex-m\n  help / what you can do: supported Thumb-2 instructions are nop, yield, wfe, wfi, sev, cpsid i, cpsie i, bkpt, dsb, dmb, isb\n"
 
 .Lasm_cm_nop:   .asciz "nop"
 .Lasm_cm_yield: .asciz "yield"
@@ -1480,6 +1513,12 @@ SEC_RELRO
     .quad .Lasm_cm_dmb;   .long 0xF3BF, 0x8F5F
     .quad .Lasm_cm_isb;   .long 0xF3BF, 0x8F6F
     .quad 0;              .long 0, 0
+
+.Lcm_str_eq:                                    # compares the texts at r0 and r1 like cmp does
+    .short 0x7802, 0x780B                       # 1: ldrb r2, [r0]; ldrb r3, [r1]
+    .short 0x3001, 0x3101                       # adds r0, #1; adds r1, #1
+    .short 0x429A, 0xD101                       # cmp r2, r3; bne 2f
+    .short 0x2A00, 0xD1F7                       # cmp r2, #0; bne 1b; 2:
 
 # Calls with the arguments that occur most often
 SEC_TEXT

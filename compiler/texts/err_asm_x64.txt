@@ -1,0 +1,2 @@
+error[E0501]: unknown or unsupported inline asm instruction for x86_64
+  help / what you can do: use supported instructions (nop, cli, sti, hlt, pause, mfence, lfence, sfence, cpuid, rdtsc, syscall, sysretq, iretq, ud2, wbinvd, invd, cld, std, int3, rdmsr, wrmsr, swapgs, ret, or .byte 0xNN)

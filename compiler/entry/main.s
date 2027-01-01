@@ -717,14 +717,12 @@ luma_entry:
     jmp .Lct_run_file
 .Lct_ssl:
     # Tests run as static executables in memory, without a linker.
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_test_ssl]
-    call write_cstr
+    mov edi, TEXT_ERR_TEST_SSL
+    call text_err
     jmp .Lexit_fail
 .Lct_no_proj:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_no_input]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_INPUT
+    call text_err
     jmp .Lexit_fail
 
 .Lct_run_file:
@@ -1461,9 +1459,8 @@ resolve_input_only:
 1:  xor eax, eax
     ret
 .Lrio_no_proj:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_no_input]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_INPUT
+    call text_err
 .Lrio_ver_err:
     mov eax, 1
     ret
@@ -1651,9 +1648,8 @@ require_runnable_target:
     call sys_is_runnable_target
     test eax, eax
     jnz 1f
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_run_nonhost]
-    call write_cstr
+    mov edi, TEXT_ERR_RUN_TARGET
+    call text_err
     jmp .Lexit_fail
 1:  ret
 
@@ -1912,7 +1908,6 @@ SEC_RODATA
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
 .Lerr_cc_ssl: .asciz "  note: SSL_* and TLS_* builtins link with OpenSSL 1.1 or later; install its development package (libssl-dev, openssl-devel)\n"
-.Lerr_test_ssl: .asciz "error[E0501]: 'luma test' cannot link OpenSSL, which SSL_* and TLS_* builtins need\n  help / what you can do: keep those calls in a program started with 'luma run' or 'luma build'\n"
 .Llnk_ssl:      .asciz "-lssl"
 .Llnk_crypto:   .asciz "-lcrypto"
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 4096)\n"
@@ -2112,14 +2107,12 @@ project_targets:
 
 SEC_RODATA
 .Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|http|lib|mbr|uefi|kernel|embedded]\n"
-.Lerr_no_input: .asciz "error: no input file provided and no 'luma.toml' found in current directory\n  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'\n"
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
 .Lerr_wout:     .asciz "error: failed to write output binary file\n"
 .Lerr_collision1: .asciz "error: refusing to overwrite build input '"
 .Lerr_collision2: .asciz "'\n  help / what you can do: choose a different output path with -o\n"
 .Lerr_oom:      .asciz "fatal: mmap arena allocation failed\n"
-.Lerr_run_nonhost: .asciz "error[E0501]: cannot run this target on the current host\n  help / what you can do: check the target in luma.toml or use 'luma build' to cross-compile\n"
 
 .Lb_ok1:        .asciz "Compiled -> "
 .Lb_ok2:        .asciz " ("

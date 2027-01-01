@@ -379,9 +379,7 @@ sema_call_gfn:
     lea rcx, [rip + .Le_tbound_cause]
     lea r8, [rip + .Le_tbound_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop r11; pop r10; pop r9; pop r8; pop rcx
 .Lscg_bbit_sh:
     shr r9, 1
@@ -610,9 +608,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_unsafe_fn_title]
     lea rcx, [rip + .Le_unsafe_fn_cause]
     lea r8, [rip + .Le_unsafe_op_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lse_cu_arity:
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -682,9 +678,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_arity_title]
     lea rcx, [rip + .Le_arity_cause]
     lea r8, [rip + .Le_arity_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_cu_ret
 
 .Lse_cu_ptypes:
@@ -768,9 +762,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_mut_arg_cause]
     lea r8, [rip + .Le_mut_arg_help]
     push rax
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
     jmp .Lse_pt_next
 .Lse_pt_tyerr:
@@ -783,9 +775,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     push rax
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
 .Lse_pt_next:
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
@@ -824,9 +814,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_borrow_title]
     lea rcx, [rip + .Le_borrow_cause]
     lea r8, [rip + .Le_borrow_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_borrow_next:
     movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
     movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
@@ -876,9 +864,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ev_arity_cause]
     lea r8, [rip + .Le_ev_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_ev_slot
 .Lse_ev_types:
     mov r13, qword ptr [r12 + NODE_OFF_A]
@@ -900,9 +886,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_ev_tnext:
     mov rax, r13
     shl rax, NODE_SHIFT
@@ -987,9 +971,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_unk_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_sl_next
 .Lse_sl_found:
     mov ecx, eax
@@ -1010,9 +992,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_dup_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
     cmp qword ptr [rsp + 16], 0
     jne 11f
@@ -1036,9 +1016,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_ty_cause]
     lea r8, [rip + .Le_ty_let_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_sl_next:
     movsxd r15, dword ptr [rbx + NODE_OFF_NEXT]
     jmp .Lse_sl_loop
@@ -1080,9 +1058,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_miss_cause]
     lea r8, [rip + .Le_sf_miss_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_sl_alloc:
     mov edi, r13d
     call sema_alloc_temp_var
@@ -1122,9 +1098,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_not_struct_cause]
     lea r8, [rip + .Le_not_struct_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 .Lse_f_unk:
@@ -1134,9 +1108,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_unk_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1169,9 +1141,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_qq_rhs_cause]
     lea r8, [rip + .Le_qq_rhs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_qq_ok
 .Lse_qq_chain:
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -1189,9 +1159,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_qq_lhs_cause]
     lea r8, [rip + .Le_qq_lhs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1232,9 +1200,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_q_fn_cause]
     lea r8, [rip + .Le_q_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_q_ok
 .Lse_q_in_try:
     mov dword ptr [r12 + NODE_OFF_SYM], 1
@@ -1251,9 +1217,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_try_mix_cause]
     lea r8, [rip + .Le_q_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_q_ok:
     mov eax, r14d
     jmp .Lse_ret
@@ -1264,9 +1228,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_q_res_cause]
     lea r8, [rip + .Le_q_res_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1362,9 +1324,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arity_cause]
     lea r8, [rip + .Le_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsci_finish
 
 .Lsci_args_ok:
@@ -1404,9 +1364,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rcx
 .Lsci_anext:
     mov rax, r15; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -1448,9 +1406,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_not_callable_cause]
     lea r8, [rip + .Le_not_callable_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1512,9 +1468,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_lam_param_cause]
     lea r8, [rip + .Le_lam_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
 .Lscl_pchk:
@@ -1530,9 +1484,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arr_param_cause]
     lea r8, [rip + .Le_arr_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
 1:  cmp r14d, 4
@@ -1610,9 +1562,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_lam_depth_cause]
     lea r8, [rip + .Le_lam_depth_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     add rsp, 160
     mov eax, TY_I64
     jmp .Lse_ret
@@ -1866,9 +1816,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_ret_cause]
     lea r8, [rip + .Le_ty_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 14: pop rax
     mov edi, NODE_RETURN
     mov esi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1976,9 +1924,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arr_ret_cause]
     lea r8, [rip + .Le_arr_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov qword ptr [rsp + 16], TY_I64
 19:
     # 6. Restore outer function's sema state
@@ -2481,9 +2427,7 @@ sema_cap_try_var:
     lea rdx, [rip + .Le_unsafe_var_title]
     lea rcx, [rip + .Le_unsafe_var_cause]
     lea r8, [rip + .Le_unsafe_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 5:  # Check max 8 captures per closure
     mov ecx, dword ptr [r15 + 0]
     cmp ecx, 8
@@ -2516,9 +2460,7 @@ sema_cap_try_var:
     lea rdx, [rip + .Le_cap_own_title]
     lea rcx, [rip + .Le_cap_own_cause]
     lea r8, [rip + .Le_cap_own_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lctv_ret
 .Lctv_lim_err:
     mov edi, r12d
@@ -2527,9 +2469,7 @@ sema_cap_try_var:
     lea rcx, [rip + .Le_cap_limit_cause]
     lea r8, [rip + .Le_cap_limit_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lctv_ret:
     pop r15; pop r14; pop r13; pop r12; pop rbx
     ret

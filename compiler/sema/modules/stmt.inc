@@ -320,10 +320,7 @@ sema_stmt:
     lea rdx, [rip + .Le_defer]
     lea rcx, [rip + .Le_defer_cause]
     lea r8, [rip + .Le_defer_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lss_ret
 .Lss_block_check:
     call sema_block
@@ -368,9 +365,7 @@ sema_stmt:
     lea rcx, [rip + .Le_slice_var_cause]
     lea r8, [rip + .Le_slice_var_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r13d, TY_I64
 .Lss_let_not_slice:
 
@@ -392,9 +387,7 @@ sema_stmt:
     lea rcx, [rip + .Le_infer_cause]
     lea r8, [rip + .Le_infer_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r14d, TY_I64
     mov dword ptr [r12 + NODE_OFF_TYPE], r14d
     jmp .Lss_let_dup
@@ -412,9 +405,7 @@ sema_stmt:
     lea rcx, [rip + .Le_ty_let_cause]
     lea r8, [rip + .Le_ty_let_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lss_let_dup:
     # Check duplicate variable in current scope
@@ -440,9 +431,7 @@ sema_stmt:
     lea rdx, [rip + .Le_dup_var_title]
     lea rcx, [rip + .Le_dup_var_cause]
     lea r8, [rip + .Le_dup_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 
 .Lss_let_add:
@@ -501,9 +490,7 @@ sema_stmt:
     lea rcx, [rip + .Le_undef_var_cause]
     lea r8, [rip + .Le_undef_var_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 
 .Lss_as_found:
@@ -530,9 +517,7 @@ sema_stmt:
     lea rdx, [rip + .Le_unsafe_var_title]
     lea rcx, [rip + .Le_unsafe_var_cause]
     lea r8, [rip + .Le_unsafe_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lss_as_mut:
     # Safety Check 2: immutable by default
@@ -540,14 +525,7 @@ sema_stmt:
     jnz .Lss_as_type
     mov r9d, dword ptr [rbx + VAR_OFF_DEF_TOK]
     inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]
-    lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]
-    lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_immut
 
 .Lss_as_type:
     mov rax, qword ptr [r12 + NODE_OFF_A]
@@ -596,9 +574,7 @@ sema_stmt:
     lea rdx, [rip + .Le_ty_as_title]
     lea rcx, [rip + .Le_ty_as_cause]
     lea r8, [rip + .Le_ty_as_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 
 .Lss_return:
@@ -683,9 +659,7 @@ sema_stmt:
     lea rcx, [rip + .Le_ty_ret_cause]
     lea r8, [rip + .Le_ty_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 .Lss_ret_void:
     # A bare return constrains inferred block closures to void as well.
@@ -844,9 +818,7 @@ sema_stmt:
     lea rcx, [rip + .Le_loop_opt_cause]
     lea r8, [rip + .Le_loop_opt_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 2:  ret
 
 .Lss_while:
@@ -913,9 +885,7 @@ sema_stmt:
     lea rcx, [rip + .Le_ty_range_cause]
     lea r8, [rip + .Le_ty_range_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lss_fr_scope:
     # Open private lexical scope for loop variable + hidden end_bound slot
@@ -994,9 +964,7 @@ sema_stmt:
     lea rdx, [rip + .Le_roslice_title]
     lea rcx, [rip + .Le_roslice_cause]
     lea r8, [rip + .Le_roslice_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR
     je .Lss_ret
     jmp .Lss_ia_index
@@ -1005,14 +973,7 @@ sema_stmt:
     jnz .Lss_ia_index
     mov r9d, dword ptr [rbx + VAR_OFF_DEF_TOK]
     inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]
-    lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]
-    lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_immut
     jmp .Lss_ia_index
 .Lss_ia_notidx:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1021,9 +982,7 @@ sema_stmt:
     lea rcx, [rip + .Le_noindex_cause]
     lea r8, [rip + .Le_noindex_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 .Lss_ia_index:
     mov rdi, r12
@@ -1079,9 +1038,7 @@ sema_stmt:
     lea rcx, [rip + .Le_elem_cause]
     lea r8, [rip + .Le_elem_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 
 # `for (let v of xs) { ... }`
@@ -1109,9 +1066,7 @@ sema_stmt:
     lea rcx, [rip + .Le_foreach_cause]
     lea r8, [rip + .Le_foreach_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r13d, TY_ARRAY_BASE + TY_I64 + 0x10000
 .Lss_fe_ok:
     mov dword ptr [r12 + NODE_OFF_AUX], r13d
@@ -1153,9 +1108,7 @@ sema_stmt:
     lea rcx, [rip + .Le_loop_cause]
     lea r8, [rip + .Le_loop_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 
 .Lss_expr:
@@ -1217,9 +1170,7 @@ sema_stmt:
     lea rcx, [rip + .Le_try_noq_cause]
     lea r8, [rip + .Le_try_noq_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r13d, TY_I64
 .Lss_try_catch:
     mov dword ptr [r12 + NODE_OFF_TYPE], r13d
@@ -1276,14 +1227,7 @@ sema_stmt:
     jnz .Lss_fa_base
     mov r9d, dword ptr [rax + VAR_OFF_DEF_TOK]
     inc r9
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_immut_code]
-    lea rdx, [rip + .Le_immut_title]
-    lea rcx, [rip + .Le_immut_cause]
-    lea r8, [rip + .Le_immut_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_immut
     jmp .Lss_fa_base
 .Lss_fa_notmut:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1292,9 +1236,7 @@ sema_stmt:
     lea rcx, [rip + .Le_immut_cause]
     lea r8, [rip + .Le_immut_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lss_fa_base:
     call sema_expr_a
     mov r13d, eax
@@ -1360,9 +1302,7 @@ sema_stmt:
     lea rcx, [rip + .Le_ty_as_cause]
     lea r8, [rip + .Le_ty_as_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 .Lss_fa_nostruct:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1371,9 +1311,7 @@ sema_stmt:
     lea rcx, [rip + .Le_not_struct_cause]
     lea r8, [rip + .Le_not_struct_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lss_ret
 .Lss_fa_unk:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1382,9 +1320,7 @@ sema_stmt:
     lea rcx, [rip + .Le_sf_unk_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lss_ret:
     xor eax, eax                  # loops and other statements propagate no releases
@@ -1433,9 +1369,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_scrut_cause]
     lea r8, [rip + .Le_sw_scrut_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r13d, TY_I64
     mov dword ptr [r12 + NODE_OFF_AUX], r13d
 
@@ -1492,9 +1426,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_pat_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov rdi, qword ptr [rbx + NODE_OFF_C]
     call .Lsw_arm_body
     jmp .Lsw_case_next
@@ -1559,9 +1491,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_arity_cause]
     lea r8, [rip + .Le_sw_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsw_rb_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
     call .Lsw_arm_body
@@ -1580,9 +1510,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_pat_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov rdi, qword ptr [rbx + NODE_OFF_C]
     call .Lsw_arm_body
     jmp .Lsw_case_next
@@ -1607,9 +1535,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_enum_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lsw_enum_var:
     mov eax, dword ptr [rbx + NODE_OFF_TOK]
@@ -1628,9 +1554,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_var_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov rdi, qword ptr [rbx + NODE_OFF_C]
     call .Lsw_arm_body
     jmp .Lsw_case_next
@@ -1706,9 +1630,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_arity_cause]
     lea r8, [rip + .Le_sw_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lsw_bind_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
@@ -1727,9 +1649,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_pat_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsw_sc_body
 .Lsw_sc_lit:
     mov rdi, qword ptr [rbx + NODE_OFF_A]
@@ -1745,9 +1665,7 @@ sema_switch:
     lea rcx, [rip + .Le_sw_pat_cause]
     lea r8, [rip + .Le_sw_pat_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsw_sc_body:
     mov rdi, qword ptr [rbx + NODE_OFF_C]
     call .Lsw_arm_body
@@ -1784,15 +1702,7 @@ sema_switch:
     call sema_coerce
     cmp eax, -1
     jne 2f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 2:  ret
 
 .Lsw_chk_exhaust:
@@ -1878,9 +1788,7 @@ sema_switch:
     lea rcx, [rip + .Le_exh_cause]
     lea r8, [rip + .Le_exh_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lsw_ret:
     xor eax, eax

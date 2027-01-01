@@ -256,10 +256,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_exp_expr]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_expr_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 
@@ -365,10 +362,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_exp_expr]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_expr_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 3:  mov r15d, eax                           # kind (MID or TAIL)
@@ -566,10 +560,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_exp_limit]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_limit_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 .Lpp_limit_make:
@@ -897,10 +888,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_enum_var]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_enum_var_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpp_ev_err:
     mov rax, -1
     jmp .Lpp_ret
@@ -1075,10 +1063,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_prop]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_prop_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 .Lpp_len_ok:
@@ -1160,10 +1145,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_arr_len]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_arr_len_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 .Lpp_arr_empty:
@@ -1172,10 +1154,7 @@ parse_primary:                 # eax = current token kind
     lea rdx, [rip + .Lerr_arr_empty]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_arr_len_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     mov rax, -1
     jmp .Lpp_ret

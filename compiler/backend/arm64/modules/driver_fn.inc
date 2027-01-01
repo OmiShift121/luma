@@ -467,9 +467,8 @@ arm64_codegen:
     cmp dword ptr [rip + a64_far_branch], 0
     je 1f
     mov dword ptr [rip + a64_far_branch], 0
-    mov edi, STDERR_FD
-    lea rsi, [rip + .La64_far_err]
-    call write_cstr
+    mov edi, TEXT_ERR_FAR_BRANCH
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .La64_ret

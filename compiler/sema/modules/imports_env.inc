@@ -920,10 +920,7 @@ process_directive:
     lea rdx, [rip + .Le_ver_title]
     lea rcx, [rip + .Le_ver_cause]
     lea r8, [rip + .Le_ver_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lpd_done
 
 .Lpd_chk_target2:

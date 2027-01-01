@@ -897,7 +897,7 @@ r32_emit_expr:
 10: add rsp, 16
     mov edi, dword ptr [r13 + 8]; call r32_emit32; jmp .Lr32a_loop
 9:  add rsp, 16
-    mov edi, STDERR_FD; lea rsi, [rip + .Lr32_asm_err]; call write_cstr
+    mov edi, TEXT_ERR_ASM_RISCV32; call text_err
     inc qword ptr [rip + g_err_count]; jmp .Lr32e_ret
 
 .Lr32c_unsup:

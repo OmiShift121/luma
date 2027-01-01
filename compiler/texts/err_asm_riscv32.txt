@@ -1,0 +1,2 @@
+error[E0501]: unsupported instruction in inline asm() for riscv32
+  help / what you can do: supported RV32 instructions are nop, wfi, ebreak, ecall, fence, ret

@@ -246,9 +246,8 @@ asm_dotbyte:
 .Lca_tmiss:
     add rsp, 16
 .Lca_bad:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_asm_err]
-    call write_cstr
+    mov edi, TEXT_ERR_ASM_X64
+    call text_err
     inc qword ptr [rip + g_err_count]
     jmp .Lce_ret
 

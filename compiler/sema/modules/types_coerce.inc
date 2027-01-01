@@ -305,9 +305,7 @@ sema_coerce:
     lea rcx, [rip + .Le_lit_cause]
     lea r8, [rip + .Le_lit_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, -2
     jmp .Lco_ret
 .Lco_widen:
@@ -500,9 +498,7 @@ sema_var_ref:
     lea rcx, [rip + .Le_undef_var_cause]
     lea r8, [rip + .Le_undef_var_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     xor eax, eax
     jmp .Lsvr_ret
 .Lsvr_found:
@@ -521,9 +517,7 @@ sema_var_ref:
     lea rdx, [rip + .Le_unsafe_var_title]
     lea rcx, [rip + .Le_unsafe_var_cause]
     lea r8, [rip + .Le_unsafe_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsvr_ok:
     mov rax, rbx
 .Lsvr_ret:
@@ -551,9 +545,7 @@ sema_index_expr:
     lea rcx, [rip + .Le_idx_type_cause]
     lea r8, [rip + .Le_idx_type_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsie_ret
 .Lsie_int:
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
@@ -583,9 +575,7 @@ sema_index_expr:
     lea rcx, [rip + .Le_oob_cause]
     lea r8, [rip + .Le_oob_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsie_ret:
     pop r12
     pop rbx
@@ -630,9 +620,7 @@ sema_array_lit:
     lea rcx, [rip + .Le_arrlen_cause]
     lea r8, [rip + .Le_arrlen_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsal_mismatch_reported
 
 .Lsal_elems:
@@ -693,9 +681,7 @@ sema_array_lit:
     lea rcx, [rip + .Le_elem_cause]
     lea r8, [rip + .Le_elem_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsal_e2_next:
     mov rax, rbx
     shl rax, NODE_SHIFT
@@ -716,9 +702,7 @@ sema_array_lit:
     lea rcx, [rip + .Le_elem_cause]
     lea r8, [rip + .Le_elem_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r15d, TY_I64
     jmp .Lsal_ok
 .Lsal_len_err:
@@ -728,9 +712,7 @@ sema_array_lit:
     lea rcx, [rip + .Le_arrcount_cause]
     lea r8, [rip + .Le_arrcount_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r14d, 1
     mov dword ptr [r12 + NODE_OFF_EXTRA], 1
     jmp .Lsal_elems
@@ -803,9 +785,7 @@ sema_slice_arg:
     lea rdx, [rip + .Le_mutarg_title]
     lea rcx, [rip + .Le_mutarg_cause]
     lea r8, [rip + .Le_mutarg_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lssa_ok
 .Lssa_bad:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
@@ -814,9 +794,7 @@ sema_slice_arg:
     lea rcx, [rip + .Le_slicearg_cause]
     lea r8, [rip + .Le_slicearg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lssa_ok:
     pop r13
     pop r12

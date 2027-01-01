@@ -447,6 +447,20 @@ diag_report_loc:
     leave
     ret
 
+# diag_report(): diag_report_tok without a definition and a function in use (r9, stack)
+.global diag_report
+diag_report:
+    xor r9d, r9d
+    push 0
+    jmp 1f
+# diag_report_fn(): diag_report_tok in the function being checked
+.global diag_report_fn
+diag_report_fn:
+    push qword ptr [rip + g_cur_fn_tok]
+1:  call diag_report_tok
+    pop rcx
+    ret
+
 # diag_report_tok(
 #   rdi = tok_idx
 #   rsi = code_cstr

@@ -1,0 +1,2 @@
+error[E0501]: unsupported instruction in inline asm() for arm-cortex-m
+  help / what you can do: supported Thumb-2 instructions are nop, yield, wfe, wfi, sev, cpsid i, cpsie i, bkpt, dsb, dmb, isb

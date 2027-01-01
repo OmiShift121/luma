@@ -221,10 +221,7 @@ sema_run:
 .Ls1_pt_report:
     mov rdi, r14
     lea rsi, [rip + .Le_np_code]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 
 .Ls1_next:
     movsxd r12, dword ptr [r13 + NODE_OFF_NEXT]
@@ -294,10 +291,7 @@ sema_run:
     lea rdx, [rip + .Le_arr_ret_title]
     lea rcx, [rip + .Le_arr_ret_cause]
     lea r8, [rip + .Le_arr_ret_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Ls2_next
 .Ls2_sig_ok:
     # Extern declarations have a signature but no body.
@@ -380,9 +374,7 @@ sema_run:
     lea rcx, [rip + .Le_mut_param_cause]
     lea r8, [rip + .Le_mut_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rsi
     xor edx, edx
 1:  or edx, FLAG_PARAM
@@ -417,9 +409,7 @@ sema_run:
     lea rcx, [rip + .Le_arr_no_ret_cause]
     lea r8, [rip + .Le_arr_no_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Ls2_frame:
     # Compute 16-byte aligned stack frame size & store total unique var_ids
     mov rax, qword ptr [rip + s_fn_var_total]
@@ -453,6 +443,32 @@ sema_run:
     leave
     ret
 
+# Errors that many checks share, at the token of the node r12 points to
+sema_err_arg:                       # an argument has the wrong type
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+sema_err_arg_at:                    # the same at token edi
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_ty_arg_title]
+    lea rcx, [rip + .Le_ty_arg_cause]
+    lea r8, [rip + .Le_ty_arg_help]
+    xor r9d, r9d
+    jmp diag_report_fn
+sema_err_unsafe:                    # an unsafe operation in safe code
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_unsafe_code]
+    lea rdx, [rip + .Le_unsafe_op_title]
+    lea rcx, [rip + .Le_unsafe_op_cause]
+    lea r8, [rip + .Le_unsafe_op_help]
+    xor r9d, r9d
+    jmp diag_report_fn
+sema_err_immut:                     # a write to an immutable variable; r9 = its token + 1
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_immut_code]
+    lea rdx, [rip + .Le_immut_title]
+    lea rcx, [rip + .Le_immut_cause]
+    lea r8, [rip + .Le_immut_help]
+    jmp diag_report_fn
+
 # sema_array_param_error(rax=NODE_PARAM ptr)
 sema_array_param_error:
     mov edi, dword ptr [rax + NODE_OFF_TOK]
@@ -460,10 +476,7 @@ sema_array_param_error:
     lea rdx, [rip + .Le_arr_param_title]
     lea rcx, [rip + .Le_arr_param_cause]
     lea r8, [rip + .Le_arr_param_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     ret
 
 # sema_check_extern(rdi=FnSym): Windows x64 imports use simple DLL basenames
@@ -536,10 +549,7 @@ sema_check_extern:
 .Lext_report:
     mov edi, dword ptr [rdi + FN_OFF_DEF_TOK]
     lea rsi, [rip + .Le_fsos_code]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     ret
 
 # Resolve an immutable alias by its unique ID, even if the name is shadowed.

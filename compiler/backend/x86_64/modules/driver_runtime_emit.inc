@@ -84,9 +84,8 @@ x86_64_codegen:
     cmp rax, -1
     jne .Lcg_has_main
 
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_no_main]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_MAIN
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -493,9 +492,8 @@ x86_64_codegen:
 .Lcg_emit_helpers_kernel:
     test rbx, HBIT_PRINT_STR | HBIT_PRINT_NL | HBIT_PRINT_I64 | HBIT_PRINT_BOOL | HBIT_PRINT_U64
     jz .Lcg_kh3
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_kern_print_err]
-    call write_cstr
+    mov edi, TEXT_ERR_KERNEL_PRINT
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -1988,9 +1986,8 @@ x86_64_codegen:
     je .Lcg_net_ok
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je .Lcg_net_ok
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_net_err]
-    call write_cstr
+    mov edi, TEXT_ERR_NET_TARGET
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -2637,9 +2634,8 @@ x86_64_codegen:
     je .Lcg_p_next
     cmp qword ptr [rip + g_target], TARGET_KERNEL
     je .Lcg_p_next
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_ext_err]
-    call write_cstr
+    mov edi, TEXT_ERR_EXTERN_C
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret

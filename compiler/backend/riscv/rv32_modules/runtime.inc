@@ -764,7 +764,6 @@ SEC_RODATA
 .Lr32_t_div:    .ascii "error: division by zero\n"
 .Lr32_t_shf:    .ascii "error: shift count out of bounds\n"
 .Lr32_unsup:    .asciz "error[E0501]: builtin or feature not yet supported on --target riscv32\n"
-.Lr32_asm_err:  .asciz "error[E0501]: unsupported instruction in inline asm() for riscv32\n  help / what you can do: supported RV32 instructions are nop, wfi, ebreak, ecall, fence, ret\n"
 
 .Lasm_r32_nop:    .asciz "nop"
 .Lasm_r32_wfi:    .asciz "wfi"

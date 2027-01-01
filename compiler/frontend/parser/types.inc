@@ -177,10 +177,7 @@ parse_type_name:
     lea rdx, [rip + .Lerr_exp_type]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_type_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov eax, TY_I64
 .Lpt_ret:
     pop r12
@@ -486,10 +483,7 @@ pt_check_vec_elem:
     lea rdx, [rip + .Lerr_arr_len]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_arr_len_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     lea eax, [rbx + TY_ARRAY_BASE]
     or eax, 0x10000
     jmp .Lpt_ret
@@ -513,10 +507,7 @@ pt_check_elem:
 .Lpce_report:
     lea rsi, [rip + .Lerr_p_code]
     lea rcx, [rip + .Lerr_p_cause]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov ebx, TY_I64
     ret
 

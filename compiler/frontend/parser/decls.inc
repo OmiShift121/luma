@@ -177,10 +177,7 @@ parse_import:
     xor ecx, ecx
     xor r8d, r8d
 1:
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     xor eax, eax
     jmp .Lpi_ret
 .Lpi_from:
@@ -396,10 +393,7 @@ parse_enum:
     lea rdx, [rip + .Lerr_enum_field]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_enum_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov r14d, TY_I64
 .Lpe_field_ok:
     cmp r13d, 4
@@ -413,10 +407,7 @@ parse_enum:
     lea rdx, [rip + .Lerr_enum_maxf]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_enum_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpe_fnext:
     call peek_kind
     cmp eax, TOK_COMMA
@@ -457,10 +448,7 @@ parse_enum:
     lea rdx, [rip + .Lerr_enum_empty]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_enum_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpe_ok:
     xor eax, eax
     jmp .Lpe_ret
@@ -471,10 +459,7 @@ parse_enum:
     lea rdx, [rip + .Lerr_dup_type]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lpe_err
 .Lpe_dup_var:
     mov rdi, r12
@@ -482,10 +467,7 @@ parse_enum:
     lea rdx, [rip + .Lerr_dup_var]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpe_err:
     mov eax, -1
 .Lpe_ret:
@@ -662,10 +644,7 @@ parse_struct:
     lea rdx, [rip + .Lerr_struct_field]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_struct_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov r14d, TY_I64
     mov ecx, 8
     mov edx, 8
@@ -808,10 +787,7 @@ parse_struct:
     lea rdx, [rip + .Lerr_struct_empty]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_struct_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 5:  # Round total size to max_align (unless @packed)
     mov rax, qword ptr [rsp + 16]
     mov rdx, qword ptr [rsp + 24]
@@ -839,10 +815,7 @@ parse_struct:
     lea rdx, [rip + .Lerr_dup_type]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lpst_err
 .Lpst_dup_field:
     mov rdi, r12
@@ -850,10 +823,7 @@ parse_struct:
     lea rdx, [rip + .Lerr_dup_field]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_p_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpst_err:
     mov eax, -1
 .Lpst_ret:
@@ -1187,10 +1157,7 @@ parse_impl:
     lea rdx, [rip + .Lerr_trait_undef]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_trait_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lpim_err
 1:  mov qword ptr [rsp + 0], rax            # trait_id
     call advance                            # consume 'for'
@@ -1287,10 +1254,7 @@ parse_impl:
     lea rdx, [rip + .Lerr_trait_miss]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_trait_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpim_record:
     # g_trait_impls[trait_id * 256 + (TY_STRUCT_BASE + sid)] = 1
     mov rax, r14
@@ -1309,10 +1273,7 @@ parse_impl:
     lea rdx, [rip + .Lerr_exp_ident]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_struct_field_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpim_err:
     mov eax, -1
 .Lpim_ret:
@@ -1679,10 +1640,7 @@ parse_fn:
     lea rsi, [rip + .Lerr_p_code]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_default_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpfn_err:
     mov rax, -1
 .Lpfn_ret:

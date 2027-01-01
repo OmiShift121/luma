@@ -164,10 +164,7 @@ p_parse_tparams:
     lea rdx, [rip + .Lerr_trait_undef]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_trait_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp 6f
 5:  mov ecx, eax
     mov rax, 1
@@ -868,10 +865,7 @@ parser_module:
     lea rdx, [rip + .Lerr_lib_stmt]
     lea rcx, [rip + .Lerr_lib_stmt_cause]
     lea r8, [rip + .Lerr_lib_stmt_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Ltop_loop
 
 .Ltop_sync:

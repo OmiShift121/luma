@@ -289,10 +289,7 @@ pe64_plan_imports:
     lea rdx, [rip + .Lpe_missing_dll]
     lea rcx, [rip + .Lpe_missing_cause]
     lea r8, [rip + .Lpe_missing_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lpp_ret
 .Lpp_found:

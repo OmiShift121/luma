@@ -134,10 +134,7 @@ parse_switch:
     lea rdx, [rip + .Lerr_exp_case]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpsw_loop
 
@@ -173,10 +170,7 @@ parse_switch:
     lea rdx, [rip + .Lerr_exp_case_pat]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpsw_loop
 
@@ -407,10 +401,7 @@ parse_match_expr:
     lea rdx, [rip + .Lerr_exp_case_pat]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpm_loop
 

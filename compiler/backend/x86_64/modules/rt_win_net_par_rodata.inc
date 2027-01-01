@@ -2527,7 +2527,6 @@ SEC_RODATA
 .Lfc_inv_tab:   .byte TOK_NEQ, TOK_EQ, TOK_GE, TOK_GT, TOK_LE, TOK_LT
 .Lcg_main:      .asciz "main"
 .Lcg_s_x86_64:  .ascii "x86_64"
-.Lcg_no_main:   .asciz "error[E0302]: missing entry point function 'main'\n  caused by: executable targets require either 'function main()' or top-level statements\n  help / what you can do: add 'function main() { ... }' to your source file\n"
 # Narrow-type normalization: `movsx/movzx rcx, <low part of rax>` and the same into rax,
 # indexed by (type - TY_I8): i8, i16, i32, u8, u16, u32
 .Lnop_tab:  .byte 0x90,0,0,0,0,0,0,0, 0x66,0x90,0,0,0,0,0,0, 0x0F,0x1F,0x00,0,0,0,0,0, 0x0F,0x1F,0x40,0x00,0,0,0,0
@@ -2632,16 +2631,9 @@ SEC_RODATA
 .Lext_reg_rex:   .byte 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C
 .Lext_reg_mod:   .byte 0x7C, 0x74, 0x54, 0x4C, 0x44, 0x4C
 
-.Lcg_ext_err:
-    .asciz "error[E0501]: extern \"C\" calls require object output (--obj or --target linux-kernel)\n  caused by: static ELF64 mode has no dynamic linker to resolve foreign symbols\n  help / what you can do: compile an object file with 'luma build --obj file.lm -o file.o' and link with 'cc file.o -l<lib>'\n"
-.Lcg_kern_print_err:
-    .asciz "error[E0501]: print/println cannot be used with freestanding --target linux-kernel\n  caused by: kernel object files cannot invoke Linux userspace write syscalls\n  help / what you can do: remove print/println for '--target linux-kernel', or use '--obj' for hosted Linux C linking\n"
-.Lcg_net_err:
-    .asciz "error[E0501]: built-in 'net' module requires a hosted OS target\n  caused by: freestanding targets cannot use OS socket calls\n  help / what you can do: build for a supported desktop OS or use --obj for hosted Linux x86-64 linking\n"
 .Lcg_s_true:   .asciz "true"
 .Lcg_s_false:  .asciz "false"
 .Lcg_s_assert: .asciz "assertion failed"
-.Lcg_asm_err:  .asciz "error[E0501]: unknown or unsupported inline asm instruction for x86_64\n  help / what you can do: use supported instructions (nop, cli, sti, hlt, pause, mfence, lfence, sfence, cpuid, rdtsc, syscall, sysretq, iretq, ud2, wbinvd, invd, cld, std, int3, rdmsr, wrmsr, swapgs, ret, or .byte 0xNN)\n"
 .Lasm_dotbyte: .asciz ".byte "
 .Lasm_s_nop:   .asciz "nop"
 .Lasm_s_cli:   .asciz "cli"
