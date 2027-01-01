@@ -61,14 +61,18 @@ Additional tests cover file and directory operations, process output,
 HTTP requests split across reads and Healthcheck in watch mode.
 
 The x86-64 and ARM64 Linux backends check arithmetic overflow, division
-by zero, shifts and indexing in both profiles. Explicit wrapping operators
-retain their wrapping behavior. The [runtime tests](../tests/cli/selfhost_runtime.py)
-check exit status 101 and the error category for 215 debug and release
-cases. On Linux x86-64 the tests compare the index and length when the
-reference emits bounds details. An invalid array or slice destination
-traps before a call on the right-hand side can have side effects.
-Some fused checks still report only the category. Runtime source
-locations and function names remain open work. The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
+by zero, shifts and indexing in both profiles. Debug messages include the
+file, line and column. Release messages name the function and its definition.
+Bounds messages include the failing index and length, including for grouped
+stores, byte copies and strided dot products. An invalid destination traps
+before a call on the right-hand side can have side effects. Explicit wrapping
+operators retain their wrapping behavior. A failed assertion evaluates its
+optional message only on failure.
+
+The [runtime tests](../tests/cli/selfhost_runtime.py) check 227 debug and
+release cases, including panics. With the full compiler available they
+compare stdout, stderr and exit status 101 on both Linux targets.
+The [diagnostic tests](../tests/cli/selfhost_diagnostics.py) compare
 the first error code on 19 invalid programs in both `check` and release builds.
 They also test valid programs near those error cases.
 

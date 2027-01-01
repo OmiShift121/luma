@@ -1,0 +1,11 @@
+// expect-error: error: panic: invalid count
+// expect-release: error: panic: invalid count
+function message(): str {
+    println(1);
+    return "invalid count";
+}
+
+function main() {
+    assert(true, message());
+    assert(false, message());
+}

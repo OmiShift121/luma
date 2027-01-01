@@ -1,0 +1,12 @@
+// expect-error: index out of bounds (index 3, length 3) at index_fused_stores.lm:6:5
+// expect-release: index out of bounds (index 3, length 3) in function 'write' (defined at index_fused_stores.lm:3)
+function write(dst: i64[], start: i64, x: i64) {
+    dst[start + 0] = x;
+    dst[start + 1] = x;
+    dst[start + 2] = x;
+}
+
+function main() {
+    let dst = [0; 3];
+    write(dst, 1, 7);
+}

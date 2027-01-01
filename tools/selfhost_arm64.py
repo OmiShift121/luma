@@ -13,6 +13,7 @@ FULL = ROOT / "compiler/backend/arm64"
 BACKEND = ROOT / "compiler_selfhost/src/backend/arm64"
 SOURCES = {
     "Math": FULL / "math_blob.s",
+    "Bounds": BACKEND / "bounds_linux.s",
     "Float": BACKEND / "format_linux.s",
     "Text": BACKEND / "text_linux.s",
     "Parse": BACKEND / "parse_linux.s",

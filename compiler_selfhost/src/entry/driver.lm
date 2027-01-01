@@ -10,6 +10,7 @@ import {
     isTargetWin, MEM_SRC, SRC_MAX, initArenaLayout, ST_LARGE, ST_RETRY, ST_CODE_LEN, ST_RO_LEN,
     ST_SRC_LEN, ST_OUT_LEN, ST_TARGET, ST_MAIN_FN, ST_ERR_CNT
 } from "../common/defs.lm";
+import { rememberFile, reserveFiles, prepareLocations } from "../common/locations.lm";
 import { compileFrontend } from "../frontend/frontend.lm";
 import { codegenX64, codegenX32, codegenMBR } from "../backend/x86_64/codegen.lm";
 import { codegenA64, codegenA32 } from "../backend/arm64/codegen.lm";
@@ -363,6 +364,7 @@ function loadWithImports(mem: u8[], scratch: u8[], maxAndLarge: i64, entryPath: 
             if (nextSrc < 0) { return nextSrc; }
         }
         if (nextSrc >= maxSrc) { return -2; }
+        if (!rememberFile(mem, maxSrc, nextSrc, pstr)) { return -2; }
         // Each dynamic tier reserves at least 513 bytes between source and rodata.
         // Store up to 128 exclusive module ends there until parsing finishes.
         for (let j = 0; j < 4; j += 1) {
@@ -421,6 +423,7 @@ function loadMultiFiles(mem: u8[], scratch: u8[], fileArgIdx: i64[]): i64 {
             println("'");
         }
         if (totalSrc < 0) { return totalSrc; }
+        if (!rememberFile(mem, maxSrc, totalSrc, fpath)) { return -2; }
     }
     return totalSrc;
 }
@@ -447,6 +450,7 @@ function loadProjectFiles(mem: u8[], scratch: u8[], maxAndLarge: i64, flagsPacke
         totalSrc = appendFileToSrc(mem, scratch, totalSrc, "src/lib.lm");
         if (totalSrc >= maxSrc) { return -2; }
         if (totalSrc == -1) { println("error: could not read file 'src/lib.lm'"); }
+        if (totalSrc >= 0 && !rememberFile(mem, maxSrc, totalSrc, "src/lib.lm")) { return -2; }
     }
     if (totalSrc < 0) { return totalSrc; }
     return (totalSrc << 8) | (tgt & 255);
@@ -521,6 +525,8 @@ function writeBinaryOutput(out: u8[], outLen: i64, modeAndTgt: i64, outPathIn: s
 }
 
 function dispatchCodegen(ir: i64[], mem: u8[], tgt: i64, release: bool) {
+    prepareLocations(ir, mem, release);
+    if (ir[ST_ERR_CNT()] != 0) { return; }
     if (tgt == TGT_LINUX_X64() || tgt == TGT_MACOS_X64() || tgt == TGT_WIN_X64()) {
         codegenX64(ir, mem, release);
     } else if (tgt == TGT_LINUX_X86() || tgt == TGT_WIN_X86()) {
@@ -675,6 +681,7 @@ export function compileTierBody(tier: i64, ir: i64[], mem: u8[], hdr: i64[], loa
     ir[ST_SRC_LEN()] = totalSrc;
     ir[ST_TARGET()] = tgt;
 
+    reserveFiles(ir, mem);
     const errs = compileFrontend(ir, mem);
     if (ir[ST_RETRY()] != 0) { return 2; }
     if (errs > 0) { return 1; }
@@ -824,6 +831,7 @@ export function runDriverWithArenas(ir: i64[], mem: u8[], out: u8[]) {
     ir[ST_SRC_LEN()] = totalSrc;
     ir[ST_TARGET()] = tgt;
 
+    reserveFiles(ir, mem);
     const errs = compileFrontend(ir, mem);
     if (errs > 0) {
         os.exit(1);

@@ -31,33 +31,25 @@ def fixtures(full, compiler, work, target):
             reference = execute(full, source, work, flags) if full else None
             if reference:
                 assert reference.returncode == 101 and expected in reference.stderr, (source, flags, reference)
-            # Some debug headers specify only a location. The matching
-            # release header names the error even without a full compiler.
-            messages = [reference.stderr] if reference else [expected] + [msg for _, msg in cases]
-            kind = next((k for msg in messages for k in KINDS if k in msg), None)
-            assert kind, (source, profile, messages)
             for runner in ([None, target] if target else [None]):
                 result = execute(compiler, source, work, flags, runner)
-                assert result.returncode == 101 and kind in result.stderr, (source, flags, runner, kind, result)
-                if not runner:
-                    detail = re.search(rb"index out of bounds \(index -?\d+, length \d+\)", messages[0])
-                    if detail:
-                        assert detail[0] in result.stderr, (source, flags, detail[0], result)
+                assert result.returncode == 101 and expected in result.stderr, (source, flags, runner, result)
                 if reference:
                     assert result.stdout == reference.stdout, (source, flags, runner, reference, result)
+                    assert result.stderr == reference.stderr, (source, flags, runner, reference, result)
             count += 1
     assert count
-    print(f"Matched error category and status for {count} debug/release cases")
+    print(f"Matched runtime diagnostics and status for {count} debug/release cases")
 
 
-def indexed_stores(compiler, work):
+def indexed_stores(compiler, work, target):
     source = work / "store.lm"
     for ty in ("u8", "i16", "u32", "i64"):
         for index, expected in (("i64.MIN", -9223372036854775808), ("1", 1), ("4294967296", 4294967296)):
             source.write_text(f"function value(): {ty} {{ println(42); return 7; }}\n"
                               f"function main() {{ let a: {ty}[1] = [3]; let i = {index}; a[i] = value(); }}\n")
             for flags in ([], ["--release"]):
-                result = execute(compiler, source, work, flags, None)
+                result = execute(compiler, source, work, flags, target)
                 detail = f"index out of bounds (index {expected}, length 1)".encode()
                 assert result.returncode == 101 and detail in result.stderr, (ty, index, flags, result)
                 assert not result.stdout, (ty, index, flags, result)
@@ -75,14 +67,37 @@ function main() {{
 }}
 """)
             for flags in ([], ["--release"]):
-                result = execute(compiler, source, work, flags, None)
+                result = execute(compiler, source, work, flags, target)
                 if expected is None:
                     assert (result.returncode, result.stdout) == (0, b"8\n"), (ty, flags, result)
                 else:
                     detail = "index out of bounds (index %d, length %d)" % expected
                     assert result.returncode == 101 and detail.encode() in result.stderr, (ty, flags, result)
                     assert not result.stdout
-    print("Checked store destinations before side effects for four element widths")
+    print(f"Checked store destinations before side effects for four element widths on {target or 'native'}")
+
+
+def locations(compiler, work, target):
+    source = work / "location.lm"
+    # The release inliner substitutes the checked constant index into relay.
+    source.write_text(
+        "function second(a: readonly i64[]): i64 { return a[1]; }\n"
+        "function relay(a: readonly i64[]): i64 { return second(a); }\n"
+        "function main() { let a = [5]; println(relay(a)); }\n")
+    for flags, suffix in (([], "at location.lm:1:50"),
+                          (["--release"], "in function 'second' (defined at location.lm:1)")):
+        result = execute(compiler, source, work, flags, target)
+        expected = f"error: index out of bounds (index 1, length 1) {suffix}\n".encode()
+        assert (result.returncode, result.stderr) == (101, expected), (target, flags, result)
+    # A large source forces an arena retry. Match the reference's line
+    # and column saturation without carrying either into the error kind.
+    source.write_text("\n" * 131074 + "function bad(n: i64) { let a = [1];\n" +
+                      " " * 4100 + "println(a[n]); }\nfunction main() { bad(-1); }\n")
+    for flags, suffix in (([], "at location.lm:131071:4095"),
+                          (["--release"], "in function 'bad' (defined at location.lm:131071)")):
+        result = execute(compiler, source, work, flags, target)
+        expected = f"error: index out of bounds (index -1, length 1) {suffix}\n".encode()
+        assert (result.returncode, result.stderr) == (101, expected), (target, flags, result)
 
 
 def integers(compiler, work, target):
@@ -131,12 +146,15 @@ def integers(compiler, work, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
-    parser.add_argument("--full", type=Path, help="also compare stdout with the full compiler")
+    parser.add_argument("--full", type=Path, help="also compare exact stdout and stderr with the full compiler")
     parser.add_argument("--qemu", help="also run generated ARM64 programs with qemu-aarch64")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         fixtures(args.full and args.full.resolve(), args.compiler.resolve(), Path(tmp), args.qemu)
-        indexed_stores(args.compiler.resolve(), Path(tmp))
+        locations(args.compiler.resolve(), Path(tmp), None)
+        indexed_stores(args.compiler.resolve(), Path(tmp), None)
         integers(args.compiler.resolve(), Path(tmp), None)
         if args.qemu:
+            locations(args.compiler.resolve(), Path(tmp), args.qemu)
+            indexed_stores(args.compiler.resolve(), Path(tmp), args.qemu)
             integers(args.compiler.resolve(), Path(tmp), args.qemu)

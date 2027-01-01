@@ -1,12 +1,39 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# rcx = signed index, rdx = length. Called only on a failing scalar
-# access. Build the message backwards and issue a single write to stderr.
+# Linux checked operations. al = helper minus HLP_OVERFLOW, r9 = location.
+# Index errors also pass rcx = signed index and rdx = length.
+    sub rsp, 128
+    mov r10d, 2
+    cmp al, 5
+    je .Lpanic
+    cmp al, 4
+    je .Lbounds
+    lea rsi, [rip+.Loverflow]
+    test al, al
+    je .Lstatic
+    lea rsi, [rip+.Lshift]
+    cmp al, 1
+    je .Lstatic
+    lea rsi, [rip+.Lzero]
+    cmp al, 2
+    je .Lstatic
+    lea rsi, [rip+.Lindex]
+    jmp .Lstatic
+.Lpanic:
+    # r9 is the user message. Append a newline as a third iovec.
+    lea rsi, [rip+.Lnewline]
+    mov [rsp+32], rsi
+    mov qword ptr [rsp+40], 1
+    mov r10d, 3
+    lea rsi, [rip+.Lpanic_text]
+.Lstatic:
+    mov rdi, rsi
+    call .Lsize
+    jmp .Lwrite
+.Lbounds:
     mov r8, rcx
     mov rax, rdx
-    mov rsi, rsp
-    sub rsp, 96
-    mov word ptr [rsi-2], 0x0a29
-    sub rsi, 2
+    lea rsi, [rsp+127]
+    mov byte ptr [rsi], 41
     mov ecx, 10
     call .Lbounds_decimal
     lea rdi, [rip+.Lbounds_length]
@@ -24,15 +51,31 @@
 2:  lea rdi, [rip+.Lbounds_prefix]
     mov edx, offset .Lprefix_size
     call .Lbounds_prepend
-    lea rdx, [rsp+96]
+    lea rdx, [rsp+128]
     sub rdx, rsi
+.Lwrite:
+    mov [rsp], rsi
+    mov [rsp+8], rdx
+    mov [rsp+16], r9
+    mov rdi, r9
+    call .Lsize
+    mov [rsp+24], rdx
+    mov rsi, rsp
+    mov edx, r10d
     mov edi, 2
-    mov eax, 1
+    mov eax, 20              # writev
     syscall
     mov edi, 101
     mov eax, 231
     syscall
     ud2
+.Lsize:
+    xor edx, edx
+1:  cmp byte ptr [rdi+rdx], 0
+    je 2f
+    inc rdx
+    jmp 1b
+2:  ret
 .Lbounds_decimal:
     xor edx, edx
     div rcx
@@ -57,3 +100,15 @@
 .Lbounds_end:
 .set .Llength_size, .Lbounds_end-.Lbounds_length
 .set .Lprefix_size, .Lbounds_length-.Lbounds_prefix
+.Loverflow:
+    .asciz "error: integer overflow"
+.Lshift:
+    .asciz "error: shift amount out of range"
+.Lzero:
+    .asciz "error: division by zero"
+.Lindex:
+    .asciz "error: index out of bounds"
+.Lpanic_text:
+    .asciz "error: panic: "
+.Lnewline:
+    .byte 10

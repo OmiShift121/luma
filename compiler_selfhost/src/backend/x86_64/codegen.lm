@@ -3,7 +3,7 @@ import { emitLinuxI386, emitWindowsX64, emitWindowsI386 } from "../host/runtime.
 import {
     TGT_LINUX_X64, TGT_MACOS_X64, TGT_WIN_X64, TGT_LINUX_X86, TGT_WIN_X86, TGT_MBR,
     MEM_CODE,
-    ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
+    ST_CODE_LEN, ST_RO_LEN, ST_PATCH_CNT, ST_TOK_POS, ST_TARGET, ST_IR_CNT, ST_MAIN_FN,
     ST_H_PINT, ST_H_PSTR, ST_H_PBOOL, ST_H_PNL, ST_RO_TRUE, ST_RO_FALSE,
     ST_H_TRAP, ST_H_STRLEN, ST_H_STREQ, ST_H_EXIT, ST_H_FS_READ, ST_H_FS_WRITE, ST_H_ARG_STR,
     ST_H_FS_RLINE, ST_H_OS_EXEC, ST_H_VEC_Z, ST_H_VEC_FREE,
@@ -14,7 +14,7 @@ import {
     PAT_FN, PAT_LBL, PAT_RO, PAT_HELPER, PAT_IAT, PAT_BSS, PAT_INDEX,
     HLP_PINT, HLP_PSTR, HLP_PBOOL, HLP_PNL, HLP_TRAP, HLP_STRLEN, HLP_STREQ, HLP_EXIT,
     HLP_FS_READ, HLP_FS_WRITE, HLP_ARG_STR, HLP_FS_RLINE, HLP_OS_EXEC, HLP_VEC_Z, HLP_VEC_FREE,
-    HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_SHIFT, HLP_ZERO, HLP_BOUNDS, HLP_INDEX_DETAIL, arithmeticSlot,
+    HLP_PROD_EXT, HLP_ALLOC, HLP_OVERFLOW, HLP_SHIFT, HLP_ZERO, HLP_BOUNDS, HLP_PANIC, arithmeticSlot,
     OP_FUNC, OP_ENDFUNC, OP_PUSH_INT, OP_PUSH_STR, OP_LOAD, OP_STORE,
     OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_AND, OP_OR, OP_XOR, OP_SHL, OP_SHR, OP_NEG, OP_NOT,
     OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
@@ -31,7 +31,8 @@ import {
 import { emitBoundsLinuxX64, emitFilesLinuxX64, emitExecLinuxX64, emitWriteFileLinuxX64, emitSimdX64, emitParseIntX64, emitJsonX64, emitRegexX64, emitSyncX64, emitMapX64, emitSocketX64, emitTextX64, emitMathX64, emitPrintFloatX64, emitRandX64 } from "./numeric_blob.lm";
 import { emitProdExtX64 } from "./prod_ext_blob.lm";
 
-import { checkResult, checked, checkShift, emitIndexStubs } from "./checked.lm";
+import { hasTraps, emitTrapStubs, trapSite } from "../../common/traps.lm";
+import { checkResult, checked, checkShift, jumpIndexError } from "./checked.lm";
 import { reusableText, textCursor } from "./text_scope.lm";
 import { stridedDot, fixedIndex, initialCapacity, maskedFold, registerLoop, loopFrame } from "./opt_arrays.lm";
 import { inlineConstants } from "../../common/inline.lm";
@@ -203,13 +204,6 @@ function writeDescriptor(ir: i64[], mem: u8[], tgt: i64, fd: i64) {
     }
 }
 
-// Only scalar checks preserve the original index in rcx and length
-// in rdx. A failed map lookup or a fused loop has a different layout.
-function jumpIndexError(ir: i64[], mem: u8[]) {
-    if (ir[ST_TARGET()] == TGT_LINUX_X64()) { x64JmpHelper(ir, mem, HLP_INDEX_DETAIL()); }
-    else { x64JmpHelper(ir, mem, HLP_BOUNDS()); }
-}
-
 function emitRuntimeError(ir: i64[], mem: u8[], hid: i64, message: str) {
     if (!usesHelper(ir, hid)) { return; }
     ir[arithmeticSlot(hid)] = ir[ST_CODE_LEN()];
@@ -245,15 +239,11 @@ function emitX64Helpers(ir: i64[], mem: u8[], tgt: i64) {
         emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
     }
 
-    emitRuntimeError(ir, mem, HLP_OVERFLOW(), "error: integer overflow\n");
-    emitRuntimeError(ir, mem, HLP_SHIFT(), "error: shift amount out of range\n");
-    emitRuntimeError(ir, mem, HLP_ZERO(), "error: division by zero\n");
-
-    emitRuntimeError(ir, mem, HLP_BOUNDS(), "error: index out of bounds\n");
-
-    if (usesHelper(ir, HLP_INDEX_DETAIL())) {
-        ir[arithmeticSlot(HLP_INDEX_DETAIL())] = ir[ST_CODE_LEN()];
-        emitBoundsLinuxX64(ir, mem);
+    if (tgt != TGT_LINUX_X64()) {
+        emitRuntimeError(ir, mem, HLP_OVERFLOW(), "error: integer overflow\n");
+        emitRuntimeError(ir, mem, HLP_SHIFT(), "error: shift amount out of range\n");
+        emitRuntimeError(ir, mem, HLP_ZERO(), "error: division by zero\n");
+        emitRuntimeError(ir, mem, HLP_BOUNDS(), "error: index out of bounds\n");
     }
 
     // HLP_TRAP: print message and exit 101
@@ -916,6 +906,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     let recursive = -1;
     let acc = false;
     for (let i: i64 = 0; i < n; i = i + 1) {
+        ir[ST_TOK_POS()] = i;
         let p = start + i * 3;
         let op = ir[p];
         let a = ir[p + 1];
@@ -1217,6 +1208,7 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             let folded = release && reduceSlice(ir, mem, p, end);
             if (release && !folded && isFibonacciRecurrence(ir, i, n, a) &&
                 ir[p + 10] == 0 && ir[p + 50] == 64) {
+                trapSite(ir, p + 48);
                 emitRecurrence(ir, mem, ir[p + 50]);
                 folded = true;
             }
@@ -2132,6 +2124,10 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
             } else if (a == 10) {
                 emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0x47); emit8(ir, mem, 32); emit32(ir, mem, 1);
             }
+        } else if (op == OP_PANIC() && tgt == TGT_LINUX_X64()) {
+            emit8(ir, mem, 0x41); emit8(ir, mem, 0x59); // pop r9, panic message
+            emit8(ir, mem, 0xB0); emit8(ir, mem, HLP_PANIC() - HLP_OVERFLOW());
+            x64JmpHelper(ir, mem, HLP_PANIC());
         } else if (op == OP_TRAP() || op == OP_PANIC()) {
             x64JmpHelper(ir, mem, HLP_TRAP());
         } else if (op == OP_ENDFUNC()) {
@@ -2143,7 +2139,11 @@ export function codegenX64(ir: i64[], mem: u8[], release: bool) {
     }
 
     emitX64Helpers(ir, mem, tgt);
-    if (usesHelper(ir, HLP_INDEX_DETAIL())) { emitIndexStubs(ir, mem); }
+    if (tgt == TGT_LINUX_X64() && hasTraps(ir)) {
+        const handler = ir[ST_CODE_LEN()];
+        emitBoundsLinuxX64(ir, mem);
+        emitTrapStubs(ir, mem, handler);
+    }
 
     // Patch all RIP-relative displacements
     const codeLen = ir[ST_CODE_LEN()];
