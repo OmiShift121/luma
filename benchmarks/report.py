@@ -56,14 +56,18 @@ def inventory(d):
           [[n, x["version"], f"`{clean(x['flags'])}`" if x["flags"] != "-" else None, x["link"], f"`{x['path']}`"] for n, x in d["languages"].items() if n != OLD])
 
 
+ONE_FILE = ("Luma", "Luma (before)", "Bun")
+
+
 def master(d, title):
     print(f"## {title}\n")
     print("Times are medians in milliseconds; lower is better. Binary sizes are stripped bytes. `Kernels` is the program with every test "
-          "in this table. `fib` is listed apart because Luma rewrites that recursion into a loop.\n")
+          "in this table. `fib` is listed apart because Luma rewrites that recursion into a loop. Toolchains without a size are "
+          "spread over system folders and were not measured.\n")
     rows = []
     for n, x in d["languages"].items():
         size = d["size"].get(n, {})
-        rows.append([n, megabytes(x["installed_kb"]) or f"{x['executable'] / 1e6:,.2f} MB, one file", num(size.get("hello", {}).get("stripped"), 0), num(size.get("kernels", {}).get("stripped"), 0),
+        rows.append([n, megabytes(x["installed_kb"]) or (f"{x['executable'] / 1e6:,.2f} MB, one file" if n in ONE_FILE else "–"), num(size.get("hello", {}).get("stripped"), 0), num(size.get("kernels", {}).get("stripped"), 0),
                      num(med(d, "startup", n, "ms"), 2), num(med(d, "compile_medium", n, "ms"), 1),
                      *[kernel(d, n, k) for k in ("loop", "tak", "mem", "churn", "sha1", "b64", "fib")]])
     table(["Language", "Toolchain installed", "Hello bytes", "Kernels bytes", "Startup", "Compile 500 functions", "Loop", "Calls (tak)", "Memory/string", "Allocator", "SHA-1 1 MB", "Base64 1 MB", "fib"], rows)
@@ -71,7 +75,7 @@ def master(d, title):
     if means:
         print("\nThe table has medians. Languages with a garbage collector do part of their work in a few slow runs, which a median "
               "leaves out. Mean time for Base64: " + ", ".join(f"{n} {m:.4f} ms" for m, n in means[:5]) + ".")
-    print("### Compile speed\n")
+    print("\n### Compile speed\n")
     rows = []
     for size in ("small", "medium", "large"):
         for n, x in d.get("compile_" + size, {}).items():
@@ -126,12 +130,11 @@ def before_after(d, lin, arm):
     L = lin.get("languages", {})
     if OLD in L:
         a, b = L[OLD], L["Luma"]
-        if "compiler_bytes" in lin:
-            add("Compiler, Linux x86-64", "bytes", lin["compiler_bytes"][OLD], lin["compiler_bytes"]["Luma"], 0)
-        if "compiler_stripped_bytes" in lin:
-            add("Compiler, Linux x86-64, both stripped", "bytes", lin["compiler_stripped_bytes"][OLD], lin["compiler_stripped_bytes"]["Luma"], 0)
-        for jobs, ms in lin.get("selfbuild_ms", {}).get(OLD, {}).items():
-            add(f"Compiler builds itself on Linux, {jobs} job{'s' if jobs != '1' else ''}", "ms", ms, lin["selfbuild_ms"]["Luma"][jobs], 0)
+        sb = lin.get("selfbuild", {})
+        if OLD in sb:
+            add("Compiler, Linux x86-64", "bytes", sb[OLD]["compiler_bytes"], sb["Luma"]["compiler_bytes"], 0)
+            for jobs in [j for j in sb["Luma"] if j.isdigit()]:
+                add(f"Compiler builds itself on Linux, {jobs} job{'s' if jobs != '1' else ''}", "ms", med(sb, OLD, jobs, "ms"), med(sb, "Luma", jobs, "ms"), 0)
         for k in a["size"]:
             add(f"{k} program, Linux", "bytes", a["size"][k], b["size"][k], 0)
         add("Startup, Linux", "ms", med(a, "startup_ms"), med(b, "startup_ms"))

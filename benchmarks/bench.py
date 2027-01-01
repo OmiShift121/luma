@@ -206,7 +206,7 @@ def inventory():
         r = sh("echo 'puts [info patchlevel]' | tclsh") if l.name == "Tcl" else sh([l.tool, l.version])
         text = (r.stdout + r.stderr).strip()
         home = toolchain_dir(l)
-        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d", x)), "?")[:90], "path": str(l.tool).replace(str(ROOT), ".").replace(os.path.expanduser("~"), "~"),
+        langs[l.name] = {"version": next((x for x in text.splitlines() if re.search(r"\d+\.\d|^openjdk \d", x)), "?")[:90], "path": str(l.tool).replace(str(ROOT), ".").replace(os.path.expanduser("~"), "~"),
                          "flags": l.flags or "-", "link": l.link, "executable": os.path.getsize(os.path.realpath(l.tool)),
                          "installed_kb": tree_kb(home) if home and home.exists() else None}
     save("hardware", hw)
@@ -402,9 +402,12 @@ def selfbuild():
                 wall += w; cpu += c; rss += m
             row[str(n)] = {"ms": stats(wall), "cpu_per_wall": statistics.median(a / b for a, b in zip(cpu, wall)), "rss_mb": max(rss) / 1024}
         for label, touch in (("nothing changed", None), ("one file changed", "compiler/frontend/lexer.s")):
+            built = (copy / "build/luma").stat().st_mtime_ns
             if touch:
+                time.sleep(1.1)                 # the make of macOS compares whole seconds
                 os.utime(copy / touch)
             w, c, m = spawn(1, ["make", f"-j{CPUS}"], cwd=copy)
+            assert ((copy / "build/luma").stat().st_mtime_ns != built) == bool(touch), label
             row[label] = {"ms": stats(w), "cpu_per_wall": c[0] / w[0], "rss_mb": m[0] / 1024}
         row["compiler_bytes"] = (copy / "build/luma").stat().st_size
         save("selfbuild", {name: row})

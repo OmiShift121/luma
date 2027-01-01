@@ -13,31 +13,31 @@ LCFN memmove, 4
     jb 10f
     cmp rdx, 32
     ja 1f
-    movdqu xmm0, xmmword ptr [rsi]
-    movdqu xmm1, xmmword ptr [rsi + rdx - 16]
-    movdqu xmmword ptr [rdi], xmm0
-    movdqu xmmword ptr [rdi + rdx - 16], xmm1
+    movups xmm0, xmmword ptr [rsi]
+    movups xmm1, xmmword ptr [rsi + rdx - 16]
+    movups xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi + rdx - 16], xmm1
     ret
 1:  cmp rdx, 64
     ja 2f
-    movdqu xmm0, xmmword ptr [rsi]
-    movdqu xmm1, xmmword ptr [rsi + 16]
-    movdqu xmm2, xmmword ptr [rsi + rdx - 32]
-    movdqu xmm3, xmmword ptr [rsi + rdx - 16]
-    movdqu xmmword ptr [rdi], xmm0
-    movdqu xmmword ptr [rdi + 16], xmm1
-    movdqu xmmword ptr [rdi + rdx - 32], xmm2
-    movdqu xmmword ptr [rdi + rdx - 16], xmm3
+    movups xmm0, xmmword ptr [rsi]
+    movups xmm1, xmmword ptr [rsi + 16]
+    movups xmm2, xmmword ptr [rsi + rdx - 32]
+    movups xmm3, xmmword ptr [rsi + rdx - 16]
+    movups xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi + 16], xmm1
+    movups xmmword ptr [rdi + rdx - 32], xmm2
+    movups xmmword ptr [rdi + rdx - 16], xmm3
     ret
 2:  # Keep both ends in registers: the loop may overwrite them in the source.
-    movdqu xmm4, xmmword ptr [rsi]
-    movdqu xmm5, xmmword ptr [rsi + 16]
-    movdqu xmm6, xmmword ptr [rsi + 32]
-    movdqu xmm7, xmmword ptr [rsi + 48]
-    movdqu xmm8, xmmword ptr [rsi + rdx - 64]
-    movdqu xmm9, xmmword ptr [rsi + rdx - 48]
-    movdqu xmm10, xmmword ptr [rsi + rdx - 32]
-    movdqu xmm11, xmmword ptr [rsi + rdx - 16]
+    movups xmm4, xmmword ptr [rsi]
+    movups xmm5, xmmword ptr [rsi + 16]
+    movups xmm6, xmmword ptr [rsi + 32]
+    movups xmm7, xmmword ptr [rsi + 48]
+    movups xmm8, xmmword ptr [rsi + rdx - 64]
+    movups xmm9, xmmword ptr [rsi + rdx - 48]
+    movups xmm10, xmmword ptr [rsi + rdx - 32]
+    movups xmm11, xmmword ptr [rsi + rdx - 16]
     lea r8, [rdi + rdx]         # end of destination
     cmp rdx, 128
     jbe 9f
@@ -55,14 +55,14 @@ LCFN memmove, 4
     lea r10, [r8 - 64]
     cmp rdx, 1024
     jae 4f
-3:  movdqu xmm0, xmmword ptr [rsi]
-    movdqu xmm1, xmmword ptr [rsi + 16]
-    movdqu xmm2, xmmword ptr [rsi + 32]
-    movdqu xmm3, xmmword ptr [rsi + 48]
-    movdqa xmmword ptr [r9], xmm0
-    movdqa xmmword ptr [r9 + 16], xmm1
-    movdqa xmmword ptr [r9 + 32], xmm2
-    movdqa xmmword ptr [r9 + 48], xmm3
+3:  movups xmm0, xmmword ptr [rsi]
+    movups xmm1, xmmword ptr [rsi + 16]
+    movups xmm2, xmmword ptr [rsi + 32]
+    movups xmm3, xmmword ptr [rsi + 48]
+    movaps xmmword ptr [r9], xmm0
+    movaps xmmword ptr [r9 + 16], xmm1
+    movaps xmmword ptr [r9 + 32], xmm2
+    movaps xmmword ptr [r9 + 48], xmm3
     add rsi, 64
     add r9, 64
     cmp r9, r10
@@ -98,26 +98,26 @@ LCFN memmove, 4
     lea rsi, [rsi + rdx]
     sub rsi, rcx
     lea r10, [rdi + 64]
-6:  movdqu xmm0, xmmword ptr [rsi - 16]
-    movdqu xmm1, xmmword ptr [rsi - 32]
-    movdqu xmm2, xmmword ptr [rsi - 48]
-    movdqu xmm3, xmmword ptr [rsi - 64]
-    movdqa xmmword ptr [r9 - 16], xmm0
-    movdqa xmmword ptr [r9 - 32], xmm1
-    movdqa xmmword ptr [r9 - 48], xmm2
-    movdqa xmmword ptr [r9 - 64], xmm3
+6:  movups xmm0, xmmword ptr [rsi - 16]
+    movups xmm1, xmmword ptr [rsi - 32]
+    movups xmm2, xmmword ptr [rsi - 48]
+    movups xmm3, xmmword ptr [rsi - 64]
+    movaps xmmword ptr [r9 - 16], xmm0
+    movaps xmmword ptr [r9 - 32], xmm1
+    movaps xmmword ptr [r9 - 48], xmm2
+    movaps xmmword ptr [r9 - 64], xmm3
     sub rsi, 64
     sub r9, 64
     cmp r9, r10
     ja 6b
-9:  movdqu xmmword ptr [rdi], xmm4
-    movdqu xmmword ptr [rdi + 16], xmm5
-    movdqu xmmword ptr [rdi + 32], xmm6
-    movdqu xmmword ptr [rdi + 48], xmm7
-    movdqu xmmword ptr [r8 - 64], xmm8
-    movdqu xmmword ptr [r8 - 48], xmm9
-    movdqu xmmword ptr [r8 - 32], xmm10
-    movdqu xmmword ptr [r8 - 16], xmm11
+9:  movups xmmword ptr [rdi], xmm4
+    movups xmmword ptr [rdi + 16], xmm5
+    movups xmmword ptr [rdi + 32], xmm6
+    movups xmmword ptr [rdi + 48], xmm7
+    movups xmmword ptr [r8 - 64], xmm8
+    movups xmmword ptr [r8 - 48], xmm9
+    movups xmmword ptr [r8 - 32], xmm10
+    movups xmmword ptr [r8 - 16], xmm11
 99: ret
 10: cmp edx, 8
     jb 11f
@@ -155,8 +155,8 @@ LCFN memcmp, 4
     xor ecx, ecx
     cmp rdx, 128
     jae 10f
-1:  movdqu xmm0, xmmword ptr [rdi + rcx]
-    movdqu xmm1, xmmword ptr [rsi + rcx]
+1:  movups xmm0, xmmword ptr [rdi + rcx]
+    movups xmm1, xmmword ptr [rsi + rcx]
     pcmpeqb xmm0, xmm1
     pmovmskb eax, xmm0
     sub eax, 0xFFFF
@@ -209,17 +209,17 @@ LCFN memcmp, 4
     CPU_FLAGS
     test eax, CPU_AVX2
     jnz 13f
-11: movdqu xmm0, xmmword ptr [rdi + rcx]
-    movdqu xmm1, xmmword ptr [rsi + rcx]
+11: movups xmm0, xmmword ptr [rdi + rcx]
+    movups xmm1, xmmword ptr [rsi + rcx]
     pcmpeqb xmm0, xmm1
-    movdqu xmm2, xmmword ptr [rdi + rcx + 16]
-    movdqu xmm3, xmmword ptr [rsi + rcx + 16]
+    movups xmm2, xmmword ptr [rdi + rcx + 16]
+    movups xmm3, xmmword ptr [rsi + rcx + 16]
     pcmpeqb xmm2, xmm3
-    movdqu xmm4, xmmword ptr [rdi + rcx + 32]
-    movdqu xmm5, xmmword ptr [rsi + rcx + 32]
+    movups xmm4, xmmword ptr [rdi + rcx + 32]
+    movups xmm5, xmmword ptr [rsi + rcx + 32]
     pcmpeqb xmm4, xmm5
-    movdqu xmm6, xmmword ptr [rdi + rcx + 48]
-    movdqu xmm7, xmmword ptr [rsi + rcx + 48]
+    movups xmm6, xmmword ptr [rdi + rcx + 48]
+    movups xmm7, xmmword ptr [rsi + rcx + 48]
     pcmpeqb xmm6, xmm7
     pand xmm0, xmm2
     pand xmm4, xmm6
@@ -289,17 +289,17 @@ LCFN zero, 4
     vmovdqu ymmword ptr [rcx + 32], ymm0
     vzeroupper
     ret
-2:  movdqu xmmword ptr [rdi], xmm0
-    movdqu xmmword ptr [rdi + 16], xmm0
-    movdqu xmmword ptr [rdi + 32], xmm0
-    movdqu xmmword ptr [rdi + 48], xmm0
+2:  movups xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi + 16], xmm0
+    movups xmmword ptr [rdi + 32], xmm0
+    movups xmmword ptr [rdi + 48], xmm0
     add rdi, 64
     cmp rdi, rcx
     jb 2b
-    movdqu xmmword ptr [rcx], xmm0
-    movdqu xmmword ptr [rcx + 16], xmm0
-    movdqu xmmword ptr [rcx + 32], xmm0
-    movdqu xmmword ptr [rcx + 48], xmm0
+    movups xmmword ptr [rcx], xmm0
+    movups xmmword ptr [rcx + 16], xmm0
+    movups xmmword ptr [rcx + 32], xmm0
+    movups xmmword ptr [rcx + 48], xmm0
     ret
 
 LCFN strlen, 4
@@ -308,7 +308,7 @@ LCFN strlen, 4
     pxor xmm0, xmm0
     mov ecx, edi
     and ecx, 15
-    movdqa xmm1, xmmword ptr [rax]
+    movaps xmm1, xmmword ptr [rax]
     pcmpeqb xmm1, xmm0
     pmovmskb edx, xmm1
     shr edx, cl
@@ -319,15 +319,15 @@ LCFN strlen, 4
 1:  add rax, 16
     test al, 63
     jz 2f
-    movdqa xmm1, xmmword ptr [rax]
+    movaps xmm1, xmmword ptr [rax]
     pcmpeqb xmm1, xmm0
     pmovmskb edx, xmm1
     test edx, edx
     jz 1b
     jmp 4f
-2:  movdqa xmm1, xmmword ptr [rax]          # one cache line at a time
+2:  movaps xmm1, xmmword ptr [rax]          # one cache line at a time
     pminub xmm1, xmmword ptr [rax + 16]
-    movdqa xmm2, xmmword ptr [rax + 32]
+    movaps xmm2, xmmword ptr [rax + 32]
     pminub xmm2, xmmword ptr [rax + 48]
     pminub xmm1, xmm2
     pcmpeqb xmm1, xmm0
@@ -336,7 +336,7 @@ LCFN strlen, 4
     test edx, edx
     jz 2b
     sub rax, 64
-3:  movdqa xmm1, xmmword ptr [rax]
+3:  movaps xmm1, xmmword ptr [rax]
     pcmpeqb xmm1, xmm0
     pmovmskb edx, xmm1
     test edx, edx
@@ -358,7 +358,7 @@ LCFN strnlen
     pxor xmm0, xmm0
     mov ecx, edi
     and ecx, 15
-    movdqa xmm1, xmmword ptr [rdx]
+    movaps xmm1, xmmword ptr [rdx]
     pcmpeqb xmm1, xmm0
     pmovmskb r8d, xmm1
     shr r8d, cl
@@ -373,7 +373,7 @@ LCFN strnlen
     sub r9, rdi
     cmp r9, rax
     jae 9f
-    movdqa xmm1, xmmword ptr [rdx]
+    movaps xmm1, xmmword ptr [rdx]
     pcmpeqb xmm1, xmm0
     pmovmskb r8d, xmm1
     test r8d, r8d
@@ -395,8 +395,8 @@ LCFN strcmp, 4
     ja 4f
     cmp edx, 4080
     ja 4f
-2:  movdqu xmm0, xmmword ptr [rdi + rcx]
-    movdqu xmm1, xmmword ptr [rsi + rcx]
+2:  movups xmm0, xmmword ptr [rdi + rcx]
+    movups xmm1, xmmword ptr [rsi + rcx]
     pcmpeqb xmm1, xmm0
     pcmpeqb xmm0, xmm3
     pandn xmm0, xmm1            # equal and not NUL
@@ -432,9 +432,9 @@ LCFN strcasecmp
 
 LCFN strncasecmp
     xor ecx, ecx
-    movdqa xmm5, xmmword ptr [rip + 8f]
-    movdqa xmm6, xmmword ptr [rip + 8f + 16]
-    movdqa xmm7, xmmword ptr [rip + 8f + 32]
+    movaps xmm5, xmmword ptr [rip + 8f]
+    movaps xmm6, xmmword ptr [rip + 8f + 16]
+    movaps xmm7, xmmword ptr [rip + 8f + 32]
     pxor xmm4, xmm4
 1:  mov r9, rdx
     sub r9, rcx
@@ -449,17 +449,17 @@ LCFN strncasecmp
     ja 3f
     cmp r8d, 4080
     ja 3f
-    movdqu xmm0, xmmword ptr [rdi + rcx]
-    movdqu xmm1, xmmword ptr [rsi + rcx]
-    movdqa xmm2, xmm0
+    movups xmm0, xmmword ptr [rdi + rcx]
+    movups xmm1, xmmword ptr [rsi + rcx]
+    movaps xmm2, xmm0
     paddb xmm2, xmm5            # A-Z becomes the 26 smallest signed values
-    movdqa xmm3, xmm6
+    movaps xmm3, xmm6
     pcmpgtb xmm3, xmm2
     pand xmm3, xmm7
     por xmm3, xmm0              # folded a
-    movdqa xmm2, xmm1
+    movaps xmm2, xmm1
     paddb xmm2, xmm5
-    movdqa xmm8, xmm6
+    movaps xmm8, xmm6
     pcmpgtb xmm8, xmm2
     pand xmm8, xmm7
     por xmm8, xmm1              # folded b
@@ -512,8 +512,8 @@ LCFN strchr, 4
     mov ecx, edi
     and ecx, 15
     and rdi, -16
-    movdqa xmm2, xmmword ptr [rdi]
-    movdqa xmm3, xmm2
+    movaps xmm2, xmmword ptr [rdi]
+    movaps xmm3, xmm2
     pcmpeqb xmm2, xmm1
     pcmpeqb xmm3, xmm0
     por xmm2, xmm3
@@ -523,8 +523,8 @@ LCFN strchr, 4
     test eax, eax
     jnz 2f
 1:  add rdi, 16
-    movdqa xmm2, xmmword ptr [rdi]
-    movdqa xmm3, xmm2
+    movaps xmm2, xmmword ptr [rdi]
+    movaps xmm3, xmm2
     pcmpeqb xmm2, xmm1
     pcmpeqb xmm3, xmm0
     por xmm2, xmm3
@@ -633,8 +633,8 @@ LCFN memmem, 4
 2:  lea rax, [rbx + 15]
     cmp rax, r12
     ja 6f
-    movdqu xmm0, xmmword ptr [rbx]
-    movdqu xmm1, xmmword ptr [rbx + r14 - 1]
+    movups xmm0, xmmword ptr [rbx]
+    movups xmm1, xmmword ptr [rbx + r14 - 1]
     pcmpeqb xmm0, xmm6
     pcmpeqb xmm1, xmm7
     pand xmm0, xmm1

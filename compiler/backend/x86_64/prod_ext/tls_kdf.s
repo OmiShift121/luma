@@ -15,8 +15,8 @@ xpe_md5_raw:
     mov rbx, rdi; mov r12, rsi
     mov qword ptr [rsp+80], rdx
     mov qword ptr [rsp+88], rsi
-    movdqu xmm0, xmmword ptr [rip + .Lxmd5_iv]
-    movdqu xmmword ptr [rsp+0], xmm0
+    movups xmm0, xmmword ptr [rip + .Lxmd5_iv]
+    movups xmmword ptr [rsp+0], xmm0
 1:  cmp r12, 64; jb 2f
     mov rdi, rbx; mov rsi, rsp; call .Lxmd5_comp
     add rbx, 64; sub r12, 64; jmp 1b
@@ -29,9 +29,9 @@ xpe_md5_raw:
 3:  mov rax, qword ptr [rsp+88]; shl rax, 3
     mov qword ptr [rsp+72], rax
     lea rdi, [rsp+16]; mov rsi, rsp; call .Lxmd5_comp
-    movdqu xmm0, xmmword ptr [rsp+0]
+    movups xmm0, xmmword ptr [rsp+0]
     mov rax, qword ptr [rsp+80]
-    movdqu xmmword ptr [rax], xmm0
+    movups xmmword ptr [rax], xmm0
     add rsp, 128; pop r12; pop rbx; pop rbp; ret
 
 # .Lxmd5_comp(rdi=blk64, rsi=H[4])
@@ -168,7 +168,7 @@ xpe_aes_cbc:
     mov qword ptr [rsp+272], rax
     mov rdx, rsi; mov rsi, rsp; call xpe_aes_keyexp
     mov rax, qword ptr [rsp+240]
-    movdqu xmm15, xmmword ptr [rax]     # prev = iv
+    movups xmm15, xmmword ptr [rax]     # prev = iv
     mov rbx, qword ptr [rsp+248]        # in
     mov r12, qword ptr [rsp+256]        # out
     mov r9,  qword ptr [rsp+264]        # len
@@ -177,36 +177,36 @@ xpe_aes_cbc:
 
 .Lxcbc_enc:
     cmp r9, 16; jb .Lxcbc_done
-    movdqu xmm0, xmmword ptr [rbx]; add rbx, 16
+    movups xmm0, xmmword ptr [rbx]; add rbx, 16
     pxor xmm0, xmm15
     mov rdi, rsp; mov rsi, qword ptr [rsp+272]; call xpe_aes_enc1
-    movdqu xmmword ptr [r12], xmm0; add r12, 16
-    movdqa xmm15, xmm0
+    movups xmmword ptr [r12], xmm0; add r12, 16
+    movaps xmm15, xmm0
     sub r9, 16; jmp .Lxcbc_enc
 
 .Lxcbc_dec:
     cmp r9, 16; jb .Lxcbc_done
-    movdqu xmm14, xmmword ptr [rbx]; add rbx, 16    # ct
-    movdqa xmm0, xmm14
+    movups xmm14, xmmword ptr [rbx]; add rbx, 16    # ct
+    movaps xmm0, xmm14
     mov rcx, qword ptr [rsp+272]
     mov rax, rcx; shl rax, 4; lea rdx, [rsp + rax]  # &rk[rounds]
-    movdqu xmm1, xmmword ptr [rdx]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rdx]; pxor xmm0, xmm1
     dec rcx
 1:  sub rdx, 16
-    movdqu xmm1, xmmword ptr [rdx]
+    movups xmm1, xmmword ptr [rdx]
     aesimc xmm1, xmm1
     aesdec xmm0, xmm1
     dec rcx; jnz 1b
-    movdqu xmm1, xmmword ptr [rsp]
+    movups xmm1, xmmword ptr [rsp]
     aesdeclast xmm0, xmm1
     pxor xmm0, xmm15
-    movdqu xmmword ptr [r12], xmm0; add r12, 16
-    movdqa xmm15, xmm14
+    movups xmmword ptr [r12], xmm0; add r12, 16
+    movaps xmm15, xmm14
     sub r9, 16; jmp .Lxcbc_dec
 
 .Lxcbc_done:
     mov rax, qword ptr [rsp+240]
-    movdqu xmmword ptr [rax], xmm15
+    movups xmmword ptr [rax], xmm15
     add rsp, 304; pop r12; pop rbx; pop rbp; ret
 
 # xpe_rc4_init(rdi=ctx260, rsi=key, rdx=klen)

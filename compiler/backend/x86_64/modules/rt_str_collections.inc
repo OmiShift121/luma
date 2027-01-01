@@ -24,7 +24,7 @@
     test dl, 15
     jnz 1b
 2:  pxor xmm0, xmm0
-    movdqu xmm1, xmmword ptr [rdx]
+    movups xmm1, xmmword ptr [rdx]
     pcmpeqb xmm0, xmm1
     pmovmskb eax, xmm0
     test eax, eax
@@ -40,8 +40,8 @@
     # Reduce four aligned blocks to one zero test. Only revisit the line
     # containing a NUL to find the exact byte. Never cross a page boundary.
     pxor xmm1, xmm1
-5:  movdqa xmm0, xmmword ptr [rdx]
-    movdqa xmm2, xmmword ptr [rdx + 32]
+5:  movaps xmm0, xmmword ptr [rdx]
+    movaps xmm2, xmmword ptr [rdx + 32]
     pminub xmm0, xmmword ptr [rdx + 16]
     pminub xmm2, xmmword ptr [rdx + 48]
     pminub xmm0, xmm2
@@ -105,8 +105,8 @@
     cmp eax, 2
     je 6f
 5:  pxor xmm1, xmm1
-51: movdqa xmm0, xmmword ptr [rdx]
-    movdqa xmm2, xmmword ptr [rdx + 32]
+51: movaps xmm0, xmmword ptr [rdx]
+    movaps xmm2, xmmword ptr [rdx + 32]
     pminub xmm0, xmmword ptr [rdx + 16]
     pminub xmm2, xmmword ptr [rdx + 48]
     pminub xmm0, xmm2
@@ -202,10 +202,10 @@
     ret
 3:  cmp rcx, 32
     ja 4f
-    movdqu xmm0, xmmword ptr [rsi]
-    movdqu xmm1, xmmword ptr [rsi + rcx - 16]
-    movdqu xmmword ptr [rdi], xmm0
-    movdqu xmmword ptr [rdi + rcx - 16], xmm1
+    movups xmm0, xmmword ptr [rsi]
+    movups xmm1, xmmword ptr [rsi + rcx - 16]
+    movups xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi + rcx - 16], xmm1
     ret
 4:  rep movsb
     ret
@@ -2340,29 +2340,29 @@
     lea r8, [r12 + rcx]
     test r8b, 63
     jz .Llscf_v64
-    movdqa xmm0, xmmword ptr [r12 + rcx]
-    movdqa xmm1, xmm0
+    movaps xmm0, xmmword ptr [r12 + rcx]
+    movaps xmm1, xmm0
     pcmpeqb xmm1, xmm11
     pmovmskb edx, xmm1
     test edx, edx
     jnz .Llscf_tail
-    movdqa xmm1, xmm0
+    movaps xmm1, xmm0
     paddb xmm1, xmm2
     pcmpgtb xmm1, xmm3
     pandn xmm1, xmm4
     pxor xmm0, xmm1
-    movdqu xmmword ptr [rax + rcx], xmm0
+    movups xmmword ptr [rax + rcx], xmm0
     add rcx, 16
     jmp .Llscf_p16
 .Llscf_v64:
     cmp rcx, 65472
     jae .Llscf_spill
-    movdqa xmm0, xmmword ptr [r12 + rcx]
-    movdqa xmm5, xmmword ptr [r12 + rcx + 16]
-    movdqa xmm7, xmmword ptr [r12 + rcx + 32]
-    movdqa xmm9, xmmword ptr [r12 + rcx + 48]
-    movdqa xmm1, xmm0
-    movdqa xmm6, xmm7
+    movaps xmm0, xmmword ptr [r12 + rcx]
+    movaps xmm5, xmmword ptr [r12 + rcx + 16]
+    movaps xmm7, xmmword ptr [r12 + rcx + 32]
+    movaps xmm9, xmmword ptr [r12 + rcx + 48]
+    movaps xmm1, xmm0
+    movaps xmm6, xmm7
     pminub xmm1, xmm5
     pminub xmm6, xmm9
     pminub xmm1, xmm6
@@ -2370,10 +2370,10 @@
     pmovmskb edx, xmm1
     test edx, edx
     jnz .Llscf_tail
-    movdqa xmm1, xmm0
-    movdqa xmm6, xmm5
-    movdqa xmm8, xmm7
-    movdqa xmm10, xmm9
+    movaps xmm1, xmm0
+    movaps xmm6, xmm5
+    movaps xmm8, xmm7
+    movaps xmm10, xmm9
     paddb xmm1, xmm2
     paddb xmm6, xmm2
     paddb xmm8, xmm2
@@ -2390,10 +2390,10 @@
     pxor xmm5, xmm6
     pxor xmm7, xmm8
     pxor xmm9, xmm10
-    movdqu xmmword ptr [rax + rcx], xmm0
-    movdqu xmmword ptr [rax + rcx + 16], xmm5
-    movdqu xmmword ptr [rax + rcx + 32], xmm7
-    movdqu xmmword ptr [rax + rcx + 48], xmm9
+    movups xmmword ptr [rax + rcx], xmm0
+    movups xmmword ptr [rax + rcx + 16], xmm5
+    movups xmmword ptr [rax + rcx + 32], xmm7
+    movups xmmword ptr [rax + rcx + 48], xmm9
     add rcx, 64
     jmp .Llscf_v64
 .Llscf_tail:
@@ -2580,32 +2580,32 @@
     lea rsi, [rdi - 16]
     cmp rcx, rsi
     jae 2f
-1:  movdqu xmm0, [r12 + rcx]
-    movdqu xmm5, [r12 + rcx + 16]
-    movdqa xmm1, xmm0
+1:  movups xmm0, [r12 + rcx]
+    movups xmm5, [r12 + rcx + 16]
+    movaps xmm1, xmm0
     paddb xmm1, xmm2
     pcmpgtb xmm1, xmm3
     pandn xmm1, xmm4
     pxor xmm0, xmm1
-    movdqu [rax + rcx], xmm0
-    movdqa xmm1, xmm5
+    movups [rax + rcx], xmm0
+    movaps xmm1, xmm5
     paddb xmm1, xmm2
     pcmpgtb xmm1, xmm3
     pandn xmm1, xmm4
     pxor xmm5, xmm1
-    movdqu [rax + rcx + 16], xmm5
+    movups [rax + rcx + 16], xmm5
     add rcx, 32
     cmp rcx, rsi
     jb 1b
 2:  cmp rcx, rdi
     jae .Lcas_vec_end
-    movdqu xmm0, [r12 + rcx]
-    movdqa xmm1, xmm0
+    movups xmm0, [r12 + rcx]
+    movaps xmm1, xmm0
     paddb xmm1, xmm2
     pcmpgtb xmm1, xmm3
     pandn xmm1, xmm4
     pxor xmm0, xmm1
-    movdqu [rax + rcx], xmm0
+    movups [rax + rcx], xmm0
     add rcx, 16
 .Lcas_vec_end:
 .Lcas_vec64:
@@ -2627,14 +2627,14 @@
     mov rsi, r13
     and rsi, -64
     jz 2f
-1:  movdqu xmm0, [r12 + rcx]
-    movdqu xmm5, [r12 + rcx + 16]
-    movdqu xmm7, [r12 + rcx + 32]
-    movdqu xmm9, [r12 + rcx + 48]
-    movdqa xmm1, xmm0
-    movdqa xmm6, xmm5
-    movdqa xmm8, xmm7
-    movdqa xmm10, xmm9
+1:  movups xmm0, [r12 + rcx]
+    movups xmm5, [r12 + rcx + 16]
+    movups xmm7, [r12 + rcx + 32]
+    movups xmm9, [r12 + rcx + 48]
+    movaps xmm1, xmm0
+    movaps xmm6, xmm5
+    movaps xmm8, xmm7
+    movaps xmm10, xmm9
     paddb xmm1, xmm2
     paddb xmm6, xmm2
     paddb xmm8, xmm2
@@ -2651,22 +2651,22 @@
     pxor xmm5, xmm6
     pxor xmm7, xmm8
     pxor xmm9, xmm10
-    movdqu [rax + rcx], xmm0
-    movdqu [rax + rcx + 16], xmm5
-    movdqu [rax + rcx + 32], xmm7
-    movdqu [rax + rcx + 48], xmm9
+    movups [rax + rcx], xmm0
+    movups [rax + rcx + 16], xmm5
+    movups [rax + rcx + 32], xmm7
+    movups [rax + rcx + 48], xmm9
     add rcx, 64
     cmp rcx, rsi
     jb 1b
 2:  cmp rcx, rdi
     jae .Lcas_vec64_end
-3:  movdqu xmm0, [r12 + rcx]
-    movdqa xmm1, xmm0
+3:  movups xmm0, [r12 + rcx]
+    movaps xmm1, xmm0
     paddb xmm1, xmm2
     pcmpgtb xmm1, xmm3
     pandn xmm1, xmm4
     pxor xmm0, xmm1
-    movdqu [rax + rcx], xmm0
+    movups [rax + rcx], xmm0
     add rcx, 16
     cmp rcx, rdi
     jb 3b

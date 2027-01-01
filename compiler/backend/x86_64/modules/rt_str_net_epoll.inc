@@ -180,7 +180,7 @@
     mov qword ptr [r8 + 32], rax
     dec qword ptr [r8 + 24]
     sub rsp, 16
-    movdqu xmmword ptr [rsp], xmm0          # preserve f64 return across VirtualFree
+    movups xmmword ptr [rsp], xmm0          # preserve f64 return across VirtualFree
     push rdi
     push rsi
     push rdx
@@ -202,7 +202,7 @@
     pop rdx
     pop rsi
     pop rdi
-    movdqu xmm0, xmmword ptr [rsp]
+    movups xmm0, xmmword ptr [rsp]
     add rsp, 16
     jmp 4b
 5:  mov rax, qword ptr [rdi]
@@ -345,7 +345,7 @@
 .Lfh_vec:
     lea r11, [r9 + 16]
     cmp r11, r8; ja .Lfh_sc
-    movdqu xmm0, xmmword ptr [r9]
+    movups xmm0, xmmword ptr [r9]
     pcmpeqb xmm0, xmm2
     pmovmskb eax, xmm0
     test eax, eax; jz .Lfh_n16
@@ -397,8 +397,8 @@
     # Both unaligned loads stay entirely inside their checked ranges.
     sub r8, 16
     xor ecx, ecx
-1:  movdqu xmm0, [rdi + rcx]
-    movdqu xmm1, [rsi + rcx]
+1:  movups xmm0, [rdi + rcx]
+    movups xmm1, [rsi + rcx]
     pcmpeqb xmm0, xmm1
     pmovmskb edx, xmm0
     cmp edx, 0xffff

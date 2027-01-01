@@ -628,42 +628,42 @@ xpe_aes_ctr_apply:
 .Lctr4_loop:
     cmp r15, 64
     jb .Lctr1_loop
-    movdqu xmm0, xmmword ptr [rsp + 240]
-    movdqu xmmword ptr [rsp + 256], xmm0
+    movups xmm0, xmmword ptr [rsp + 240]
+    movups xmmword ptr [rsp + 256], xmm0
     lea rdi, [rsp + 256]; mov esi, 1; call xpe_ctr_add
-    movdqu xmm2, xmmword ptr [rsp + 256]
-    movdqu xmmword ptr [rsp + 272], xmm2
+    movups xmm2, xmmword ptr [rsp + 256]
+    movups xmmword ptr [rsp + 272], xmm2
     lea rdi, [rsp + 272]; mov esi, 1; call xpe_ctr_add
-    movdqu xmm3, xmmword ptr [rsp + 272]
-    movdqu xmmword ptr [rsp + 288], xmm3
+    movups xmm3, xmmword ptr [rsp + 272]
+    movups xmmword ptr [rsp + 288], xmm3
     lea rdi, [rsp + 288]; mov esi, 1; call xpe_ctr_add
     lea rdi, [rsp + 240]; mov esi, 4; call xpe_ctr_add
-    movdqu xmm1, xmmword ptr [rsp + 256]
-    movdqu xmm2, xmmword ptr [rsp + 272]
-    movdqu xmm3, xmmword ptr [rsp + 288]
+    movups xmm1, xmmword ptr [rsp + 256]
+    movups xmm2, xmmword ptr [rsp + 272]
+    movups xmm3, xmmword ptr [rsp + 288]
     mov rdi, rsp; mov rsi, r12
     call xpe_aes_enc4
-    movdqu xmm4, xmmword ptr [r13]
+    movups xmm4, xmmword ptr [r13]
     pxor xmm0, xmm4
-    movdqu xmmword ptr [r14], xmm0
-    movdqu xmm4, xmmword ptr [r13 + 16]
+    movups xmmword ptr [r14], xmm0
+    movups xmm4, xmmword ptr [r13 + 16]
     pxor xmm1, xmm4
-    movdqu xmmword ptr [r14 + 16], xmm1
-    movdqu xmm4, xmmword ptr [r13 + 32]
+    movups xmmword ptr [r14 + 16], xmm1
+    movups xmm4, xmmword ptr [r13 + 32]
     pxor xmm2, xmm4
-    movdqu xmmword ptr [r14 + 32], xmm2
-    movdqu xmm4, xmmword ptr [r13 + 48]
+    movups xmmword ptr [r14 + 32], xmm2
+    movups xmm4, xmmword ptr [r13 + 48]
     pxor xmm3, xmm4
-    movdqu xmmword ptr [r14 + 48], xmm3
+    movups xmmword ptr [r14 + 48], xmm3
     add r13, 64; add r14, 64; sub r15, 64
     jmp .Lctr4_loop
 .Lctr1_loop:
     test r15, r15
     jz .Lctr_done
-    movdqu xmm0, xmmword ptr [rsp + 240]
+    movups xmm0, xmmword ptr [rsp + 240]
     mov rdi, rsp; mov rsi, r12
     call xpe_aes_enc1
-    movdqu xmmword ptr [rsp + 304], xmm0
+    movups xmmword ptr [rsp + 304], xmm0
     mov rdx, 16
     cmp r15, 16
     cmovb rdx, r15
@@ -913,8 +913,8 @@ xpe_aes_cbc_apply:
 1:  lea rsi, [rdx + 16]
     cmp rsi, rcx
     ja 2f
-    movdqu xmm0, xmmword ptr [r10 + rdx]
-    movdqu xmm1, xmmword ptr [r11 + rdx]
+    movups xmm0, xmmword ptr [r10 + rdx]
+    movups xmm1, xmmword ptr [r11 + rdx]
     pcmpeqb xmm0, xmm1
     pmovmskb eax, xmm0
     xor eax, 0xFFFF
@@ -948,10 +948,10 @@ xpe_aes_cbc_apply:
     xor ecx, ecx
 1:  sub rdx, 32
     jb 2f
-    movdqu xmm0, xmmword ptr [rdi]
-    movdqu xmm1, xmmword ptr [rdi + 16]
-    movdqu xmm2, xmmword ptr [rsi]
-    movdqu xmm3, xmmword ptr [rsi + 16]
+    movups xmm0, xmmword ptr [rdi]
+    movups xmm1, xmmword ptr [rdi + 16]
+    movups xmm2, xmmword ptr [rsi]
+    movups xmm3, xmmword ptr [rsi + 16]
     add rdi, 32
     add rsi, 32
     pxor xmm0, xmm2
@@ -994,8 +994,8 @@ xpe_aes_cbc_apply:
 1:  lea rdx, [rcx + 32]
     cmp rdx, r8
     ja 2f
-    movdqu xmm0, xmmword ptr [r10 + rcx]
-    movdqu xmm1, xmmword ptr [r10 + rcx + 16]
+    movups xmm0, xmmword ptr [r10 + rcx]
+    movups xmm1, xmmword ptr [r10 + rcx + 16]
     pcmpeqb xmm0, xmm4
     pcmpeqb xmm1, xmm4
     pmovmskb eax, xmm0

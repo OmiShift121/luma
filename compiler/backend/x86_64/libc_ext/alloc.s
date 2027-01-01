@@ -481,14 +481,14 @@ LCFN calloc, 4
     cmp rbx, 16
     jbe 4f
 2:  lea r8, [rcx - 16]
-3:  movdqu xmmword ptr [rdx], xmm0
+3:  movups xmmword ptr [rdx], xmm0
     add rdx, 16
     cmp rdx, r8
     jb 3b
-    movdqu xmmword ptr [r8], xmm0
+    movups xmmword ptr [r8], xmm0
     pop rbx
     ret
-4:  movdqu xmmword ptr [rax], xmm0
+4:  movups xmmword ptr [rax], xmm0
     pop rbx
     ret
 5:  mov rdi, rax

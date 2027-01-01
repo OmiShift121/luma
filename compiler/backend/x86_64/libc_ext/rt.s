@@ -223,7 +223,7 @@ LCFN sigemptyset
     jz 9f
     pxor xmm0, xmm0
     xor eax, eax
-1:  movdqu xmmword ptr [rdi + rax], xmm0
+1:  movups xmmword ptr [rdi + rax], xmm0
     add eax, 16
     cmp eax, 128                # sizeof(sigset_t)
     jb 1b

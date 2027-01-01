@@ -111,16 +111,16 @@ LCFN sha1_blocks
 .endm
 # W[t..t+3] = (W[t-6] ^ W[t-16] ^ W[t-28] ^ W[t-32]) rol 2, for t >= 32. r11 points at W[t].
 .macro S1W
-    movdqa xmm1, xmmword ptr [r11 - 32]
+    movaps xmm1, xmmword ptr [r11 - 32]
     shufpd xmm1, xmm0, 1
     pxor xmm1, xmmword ptr [r11 - 64]
     pxor xmm1, xmmword ptr [r11 - 112]
     pxor xmm1, xmmword ptr [r11 - 128]
-    movdqa xmm0, xmm1
+    movaps xmm0, xmm1
     pslld xmm0, 2
     psrld xmm1, 30
     por xmm0, xmm1
-    movdqa xmmword ptr [r11], xmm0
+    movaps xmmword ptr [r11], xmm0
     add r11, 16
 .endm
 
@@ -136,14 +136,14 @@ LCFN sha1_x64, 4
 1:  mov r8, rsp
     lea r11, [rsp + 64]
     # W[0..15]: the input with its bytes swapped
-2:  movdqu xmm0, xmmword ptr [r13]
-    movdqa xmm1, xmm0
+2:  movups xmm0, xmmword ptr [r13]
+    movaps xmm1, xmm0
     psllw xmm0, 8
     psrlw xmm1, 8
     por xmm0, xmm1
     pshuflw xmm0, xmm0, 0xB1
     pshufhw xmm0, xmm0, 0xB1
-    movdqa xmmword ptr [r8], xmm0
+    movaps xmmword ptr [r8], xmm0
     add r13, 16
     add r8, 16
     cmp r8, r11
@@ -157,25 +157,25 @@ LCFN sha1_x64, 4
     mov ebp, dword ptr [r10 + 16]
     mov r9d, 0x5A827999
     # W[t] = (W[t-3] ^ W[t-8] ^ W[t-14] ^ W[t-16]) rol 1. W[t+3] needs W[t], so add it after.
-2:  movdqa xmm1, xmmword ptr [r11 - 64]
-    movdqa xmm2, xmm1
+2:  movaps xmm1, xmmword ptr [r11 - 64]
+    movaps xmm2, xmm1
     shufpd xmm1, xmmword ptr [r11 - 48], 1
     pxor xmm2, xmm1
     pxor xmm2, xmmword ptr [r11 - 32]
     psrldq xmm0, 4
     pxor xmm0, xmm2
-    movdqa xmm1, xmm0
-    movdqa xmm2, xmm0
+    movaps xmm1, xmm0
+    movaps xmm2, xmm0
     pslldq xmm2, 12
     paddd xmm0, xmm0
     psrld xmm1, 31
-    movdqa xmm3, xmm2
+    movaps xmm3, xmm2
     por xmm0, xmm1
     pslld xmm2, 2
     psrld xmm3, 30
     pxor xmm0, xmm2
     pxor xmm0, xmm3
-    movdqa xmmword ptr [r11], xmm0
+    movaps xmmword ptr [r11], xmm0
     add r11, 16
     S1R5 choose
     mov r9d, 0x6ED9EBA1
@@ -222,20 +222,20 @@ LCFN sha1_x64, 4
     jnz 2b
 .endm
 LCFN sha1_ni, 4
-    movdqu xmm0, xmmword ptr [rdi]
+    movups xmm0, xmmword ptr [rdi]
     pshufd xmm0, xmm0, 0x1B
     movd xmm1, dword ptr [rdi + 16]
     pslldq xmm1, 12
     movaps xmm7, xmmword ptr [rip + 9f]
 1:  movaps xmm8, xmm0
     movaps xmm9, xmm1
-    movdqu xmm3, xmmword ptr [rsi]
+    movups xmm3, xmmword ptr [rsi]
     pshufb xmm3, xmm7
-    movdqu xmm4, xmmword ptr [rsi + 16]
+    movups xmm4, xmmword ptr [rsi + 16]
     pshufb xmm4, xmm7
-    movdqu xmm5, xmmword ptr [rsi + 32]
+    movups xmm5, xmmword ptr [rsi + 32]
     pshufb xmm5, xmm7
-    movdqu xmm6, xmmword ptr [rsi + 48]
+    movups xmm6, xmmword ptr [rsi + 48]
     pshufb xmm6, xmm7
     paddd xmm1, xmm3            # the first E needs no rotation
     mov ecx, 5
@@ -250,7 +250,7 @@ LCFN sha1_ni, 4
     dec rdx
     jnz 1b
     pshufd xmm0, xmm0, 0x1B
-    movdqu xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi], xmm0
     psrldq xmm1, 12
     movd dword ptr [rdi + 16], xmm1
     ret
@@ -312,24 +312,24 @@ LCFN EVP_EncodeBlock, 4
     movaps xmm5, xmmword ptr [r8 - 32]
     movaps xmm6, xmmword ptr [r8 - 16]
     movaps xmm7, xmmword ptr [r8]
-3:  movdqu xmm0, xmmword ptr [rsi]          # 12 bytes used, 16 read
+3:  movups xmm0, xmmword ptr [rsi]          # 12 bytes used, 16 read
     pshufb xmm0, xmm3
-    movdqa xmm1, xmm0
+    movaps xmm1, xmm0
     pand xmm1, xmm4
     pmulhuw xmm1, xmm5
     pand xmm0, xmm6
     pmullw xmm0, xmm7
     por xmm0, xmm1              # sixteen 6-bit values
-    movdqa xmm1, xmm0
+    movaps xmm1, xmm0
     psubusb xmm1, xmmword ptr [r8 + 16]     # 51
-    movdqa xmm2, xmmword ptr [r8 + 32]      # 26
+    movaps xmm2, xmmword ptr [r8 + 32]      # 26
     pcmpgtb xmm2, xmm0
     pand xmm2, xmmword ptr [r8 + 64]
     por xmm1, xmm2
-    movdqa xmm2, xmmword ptr [r8 + 48]
+    movaps xmm2, xmmword ptr [r8 + 48]
     pshufb xmm2, xmm1
     paddb xmm0, xmm2
-    movdqu xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi], xmm0
     add rsi, 12
     add rdi, 16
     sub edx, 12

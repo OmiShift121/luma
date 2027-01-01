@@ -152,7 +152,7 @@ LCFN pton6
     mov r14, rdx
     mov dword ptr [rdx], 0
     pxor xmm0, xmm0
-    movdqu xmmword ptr [rsi], xmm0
+    movups xmmword ptr [rsi], xmm0
     xor ebx, ebx                # bytes written
     mov r15, -1                 # position of "::"
     cmp byte ptr [r12], ':'
@@ -292,9 +292,9 @@ LCFN pton6
     jmp 81b
 82: # Interface name -> index
     pxor xmm0, xmm0
-    movdqu xmmword ptr [rsp], xmm0
-    movdqu xmmword ptr [rsp + 16], xmm0
-    movdqu xmmword ptr [rsp + 32], xmm0
+    movups xmmword ptr [rsp], xmm0
+    movups xmmword ptr [rsp + 16], xmm0
+    movups xmmword ptr [rsp + 32], xmm0
     xor ecx, ecx
 83: movzx eax, byte ptr [r12 + rcx]
     mov byte ptr [rsp + rcx], al
@@ -344,7 +344,7 @@ LCFN addaddr
     movd xmm0, dword ptr [rsi]
     cmp edi, 2
     je 1f
-    movdqu xmm0, xmmword ptr [rsi]
+    movups xmm0, xmmword ptr [rsi]
 1:  lea rcx, [rbp + W_ADDRS]
 2:  cmp rcx, r8
     je 4f
@@ -352,7 +352,7 @@ LCFN addaddr
     jne 3f
     cmp dword ptr [rcx + 4], edx
     jne 3f
-    movdqu xmm1, xmmword ptr [rcx + 8]
+    movups xmm1, xmmword ptr [rcx + 8]
     pcmpeqb xmm1, xmm0
     pmovmskb esi, xmm1
     cmp esi, 0xFFFF
@@ -361,7 +361,7 @@ LCFN addaddr
     jmp 2b
 4:  mov dword ptr [r8], edi
     mov dword ptr [r8 + 4], edx
-    movdqu xmmword ptr [r8 + 8], xmm0
+    movups xmmword ptr [r8 + 8], xmm0
     inc dword ptr [rbp + W_NADDR]
 9:  ret
 
@@ -633,8 +633,8 @@ LCFN hosts
     call lc_pton6
     test eax, eax
     jz 6f
-    movdqu xmm0, xmmword ptr [rbp + W_TMP + 64]
-    movdqu xmmword ptr [rbp + W_TMP], xmm0
+    movups xmm0, xmmword ptr [rbp + W_TMP + 64]
+    movups xmmword ptr [rbp + W_TMP], xmm0
     mov edi, 10
 5:  pop r10; pop r9
     push r9; push r10
@@ -1591,8 +1591,8 @@ LCFN sockaddr
     mov dword ptr [rdi + 4], ecx
     mov edx, 16
     ret
-1:  movdqu xmm0, xmmword ptr [rsi + 8]
-    movdqu xmmword ptr [rdi + 8], xmm0
+1:  movups xmm0, xmmword ptr [rsi + 8]
+    movups xmmword ptr [rdi + 8], xmm0
     mov ecx, dword ptr [rsi + 4]
     mov dword ptr [rdi + 24], ecx
     mov edx, 28
@@ -1604,8 +1604,8 @@ LCFN reachable
     push rbx
     sub rsp, 32
     pxor xmm0, xmm0
-    movdqu xmmword ptr [rsp], xmm0
-    movdqu xmmword ptr [rsp + 16], xmm0
+    movups xmmword ptr [rsp], xmm0
+    movups xmmword ptr [rsp + 16], xmm0
     mov rdi, rsp
     call lc_sockaddr
     mov word ptr [rsp + 2], 0xFFFF
@@ -1698,13 +1698,13 @@ LCFN sortaddrs
     mov word ptr [rbp + rcx * 2 + W_TMP + 6], ax
     lea rax, [rcx + rcx * 2]
     lea rax, [rbp + rax * 8 + W_ADDRS]
-    movdqu xmm0, xmmword ptr [rax]
-    movdqu xmm1, xmmword ptr [rax - 24]
+    movups xmm0, xmmword ptr [rax]
+    movups xmm1, xmmword ptr [rax - 24]
     mov rdx, qword ptr [rax + 16]
     mov r9, qword ptr [rax - 8]
-    movdqu xmmword ptr [rax - 24], xmm0
+    movups xmmword ptr [rax - 24], xmm0
     mov qword ptr [rax - 8], rdx
-    movdqu xmmword ptr [rax], xmm1
+    movups xmmword ptr [rax], xmm1
     mov qword ptr [rax + 16], r9
     dec ecx
     jmp 5b
@@ -1748,9 +1748,9 @@ LCFN mapv4
     mov qword ptr [rsi + 8], 0
     mov dword ptr [rsi + 16], 0xFFFF0000
     mov dword ptr [rsi + 20], eax
-5:  movdqu xmm0, xmmword ptr [rsi]
+5:  movups xmm0, xmmword ptr [rsi]
     mov rax, qword ptr [rsi + 16]
-    movdqu xmmword ptr [rdi], xmm0
+    movups xmmword ptr [rdi], xmm0
     mov qword ptr [rdi + 16], rax
     add rdi, 24
 6:  add rsi, 24
@@ -1795,8 +1795,8 @@ LCFN getaddrinfo
     mov qword ptr [rbp + W_RESULT], r14
     test r13, r13
     jz 2f
-    movdqu xmm0, xmmword ptr [r13]          # flags, family, socktype, protocol
-    movdqu xmmword ptr [rbp + W_FLAGS], xmm0
+    movups xmm0, xmmword ptr [r13]          # flags, family, socktype, protocol
+    movups xmmword ptr [rbp + W_FLAGS], xmm0
     jmp 3f
 2:  mov dword ptr [rbp + W_FLAGS], 0x28     # AI_V4MAPPED | AI_ADDRCONFIG
 3:  mov ecx, dword ptr [rbp + W_FLAGS]
@@ -1936,7 +1936,7 @@ LCFN getaddrinfo
     mov r14, rax
     pxor xmm0, xmm0
     xor ecx, ecx
-54: movdqu xmmword ptr [rax + rcx], xmm0
+54: movups xmmword ptr [rax + rcx], xmm0
     add ecx, 16
     cmp ecx, 80
     jb 54b

@@ -58,6 +58,41 @@ Bugs found and fixed on the way, all older than this work:
 
 Tests added: `tests/cli/{ext_isolation,bytes_ops,entry_guard}.py`, `tests/regressions/{rebuild_after_run,no_crash}.py`.
 
+## Three targets: speed and bug audit (2027-01-02)
+
+Goal: first place in every benchmark column on Linux x86-64, Linux ARM64 and macOS ARM64, and every compiler
+bug found by adversarial testing fixed with a regression test. Numbers: `benchmarks/results/REPORT.md`.
+
+How things work now:
+
+- ARM64 functions reserve one area and save registers at fixed offsets (`a64_emit_saved_pairs`). The base case
+  test before the prologue is not repeated: the body leaves its `if` out, and a tail call makes the test itself.
+- Help, templates, tables and long error texts are Huffman-coded LZ data: `compiler/texts/` with
+  `tools/pack_texts.py`, and `tools/huff_lz.py` for the code blobs. `tools/host_info.sh` reports the build host.
+- Loops give string memory back on ARM64 (`HELPER_STR_SCOPE`), with up to 16 blocks of 1 MiB kept for reuse. x86-64
+  does not do this yet for a loop that assigns to a string declared outside it.
+- Shared error reporting: `diag_report*` in `compiler/diag/diagnostics.s`, `text_err` in `compiler/common/arena.s`,
+  `sema_err_*` in `compiler/sema/modules/pass_driver.inc`.
+
+Limits that are checked and reported: 16,384 source files, 65,536 variables and 65,536 `break` or `continue` per
+function, 1 MiB of compiler stack for nested blocks (about 10,000 levels), 100 errors per build. More than 63
+optional checks that hold at once share their tracking, which can only make the compiler ask for another check.
+
+Tests: `tests/fuzz/{programs,hostile}.py` (random valid programs against a Python model; damaged sources), and
+`tests/regressions/`, one file or case for each bug. `same_bytes.py --write` and `--compare` check that two hosts
+produce the same bytes for every program and target.
+
+Suites that fail in an x86-64 container on an Apple computer, with and without these changes (Rosetta has no
+ptrace and no SHA-NI): busy executable, socket I/O, file overwrites, self-hosted dist bootstrap, String loop
+lifetime, selfhost_builtins, self-hosted stream, persistent byte streams, concurrent request lifetimes, Logwatch.
+
+Open:
+
+1. x86-64: give string memory back in loops that assign to an outer string.
+2. `tls.connect` does not authenticate servers.
+3. macOS programs make system calls directly instead of through libSystem. That would add about 16 KB to each.
+4. CRC32 instructions are used without a check on ARM64 Linux. ARMv8.0 makes them optional.
+
 ## Original phase
 
 Compiler performance optimization pass (ARM64 codegen + stdlib runtime) with correctness checks.
