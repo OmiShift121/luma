@@ -976,6 +976,7 @@ a32_emit_expr:
 
 .La32c_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .La32e_unsupported   # elements and fields: not on this target
     mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call a32_lea_var
     mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
     jmp .La32e_ret

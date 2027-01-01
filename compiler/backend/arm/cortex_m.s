@@ -1205,6 +1205,9 @@ cm_emit_expr:
 
 .Lcmc_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; je 1f
+    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # elements and fields: not on this target
+1:
     mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call cm_lea_var; jmp .Lcme_ret
 
 .Lcmc_asm:

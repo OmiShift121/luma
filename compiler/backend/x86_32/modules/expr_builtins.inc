@@ -987,6 +987,7 @@ x32_emit_expr:
 
 .Lx32c_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; jne .Lx32e_unsupported   # elements and fields: not on this target
     mov edi, dword ptr [r13 + NODE_OFF_SYM]; call x32_lea_var
     mov edi, 0xD231; call x32_u16; jmp .Lx32e_ret
 
