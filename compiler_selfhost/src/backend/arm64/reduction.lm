@@ -33,10 +33,12 @@ function stride(ir: i64[], p: i64, k: i64, sum: i64, count: i64): i64 {
 // x0 and x1 hold the cursors. The ADD and MUL are safe when the invariant
 // is unsigned-below limit. A negative or too-large value takes the ordinary
 // checked loop, preserving the first failing iteration and diagnostic.
-function cursor(ir: i64[], mem: u8[], loop: i64, dst: i64, step: i64): i64 {
+function cursor(ir: i64[], mem: u8[], loop: i64, dst: i64): i64 {
     const p = loop + 9 + dst * 24;
     const scale = ir[p + 10];
     const byRow = ir[p + 7] != ir[loop - 2];
+    let step = scale;
+    if (byRow) { step = 1; }
     let invariant = a64SlotReg(ir, ir[p + 16]);
     let limit = ir[p + 4] - (ir[loop + 88] - 1) * step;
     if (byRow) {
@@ -94,8 +96,8 @@ export function a64StridedDot(ir: i64[], mem: u8[], p: i64, end: i64) {
     const right = stride(ir, p + 33, k, sum, count);
     if (left == 0 || right == 0) { return; }
 
-    const failLeft = cursor(ir, mem, p, 0, left);
-    const failRight = cursor(ir, mem, p, 1, right);
+    const failLeft = cursor(ir, mem, p, 0);
+    const failRight = cursor(ir, mem, p, 1);
     oMovImm(ir, mem, 2, count);
     emit32(ir, mem, 0x9E670002 | (accum << 5)); // fmov d2, accum
     const body = ir[ST_CODE_LEN()];

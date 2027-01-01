@@ -189,10 +189,12 @@ export function a64FrameAddress(ir: i64[], mem: u8[], rd: i64, slot: i64) {
     }
 }
 
-function a64StackWord(ir: i64[], mem: u8[], reg: i64, slot: i64, load: i64) {
+// Combine the register and LDR bit to stay within six argument words
+// on compact bootstrap hosts.
+function a64StackWord(ir: i64[], mem: u8[], bits: i64, slot: i64) {
     const off = ir[ST_HYB_SAVE()] + (slot + 1) * 8;
     if (off <= 256) {
-        emit32(ir, mem, 0xF80003A0 | load | (((0 - off) & 511) << 12) | reg);
+        emit32(ir, mem, 0xF80003A0 | (((0 - off) & 511) << 12) | bits);
         return;
     }
     // SUB can subtract a 12-bit immediate shifted left by 12. Round
@@ -205,15 +207,15 @@ function a64StackWord(ir: i64[], mem: u8[], reg: i64, slot: i64, load: i64) {
     } else {
         a64FrameAddress(ir, mem, 16, slot);
     }
-    emit32(ir, mem, 0xF9000200 | load | (disp << 10) | reg);
+    emit32(ir, mem, 0xF9000200 | (disp << 10) | bits);
 }
 
 export function a64LoadStack(ir: i64[], mem: u8[], dstReg: i64, slot: i64) {
-    a64StackWord(ir, mem, dstReg, slot, 0x00400000);
+    a64StackWord(ir, mem, 0x00400000 | dstReg, slot);
 }
 
 export function a64StoreStack(ir: i64[], mem: u8[], srcReg: i64, slot: i64) {
-    a64StackWord(ir, mem, srcReg, slot, 0);
+    a64StackWord(ir, mem, srcReg, slot);
 }
 
 export function a64PickHybridSlots(ir: i64[], startIdx: i64, n: i64): i64 {
