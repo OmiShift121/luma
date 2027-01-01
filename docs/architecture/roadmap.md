@@ -4,6 +4,11 @@ This roadmap tracks compiler and language changes. The [syntax reference](../ai/
 
 ## Current development work
 
+The [0.11.0 release notes](../releases/v0.11.0.md) cover Linux ARM64
+page sizes, compiler bootstrapping and runtime fixes. The
+[January measurements](../../bench/compare/linux-2027-01-01/verified/)
+track rebuild times separately from the performance of generated code.
+
 The 0.11.0 development compiler defaults to [Edition 2027](../ai/parts/cli.md#project-editions)
 for new projects. The [compatibility test](../../tests/cli/editions.py)
 builds an Edition 2026 project before and after the upgrade with both

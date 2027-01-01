@@ -26,7 +26,9 @@ parser arena. For that release, the bootstrap tool builds a temporary
 Linux x86-64 first stage with fixed arenas and explicit vector initialization.
 This keeps calls within the older six-word argument limit. That stage
 omits unused emitters and rejects several extensions the compiler sources
-do not need, including lambdas and generic specialization. Stages 2 and 3
+do not need, including lambdas and generic specialization. It skips the
+strided dot product, vector reservation and temporary string optimizations
+to fit the legacy parser. Stages 2 and 3
 use the complete, unmodified sources. All temporary sources live
 in an isolated directory. To start over with the current full compiler,
 run `make bootstrap BOOTSTRAP_SEED=build/luma`.
@@ -37,7 +39,7 @@ run `make bootstrap BOOTSTRAP_SEED=build/luma`.
 2. Stage 1 builds stage 2 with `--release`. Stage 2 builds stage 3 from
    the same sources with the same flags.
 3. The tool compares stages 2 and 3 byte for byte, verifies the compiler
-   version and host, then builds and runs the hello example with stage 3.
+   version and host, then checks, builds and runs the hello example with stage 3.
 4. It installs stage 3 as `build/luma-selfhost` with an atomic rename.
 
 This checks that the compiler can reproduce itself. Language support and
@@ -81,8 +83,13 @@ stride in the bootstrap and full compiler cannot expose raw addresses.
 On Linux and macOS x86-64, `StringBuilder` supports `append`, `appendInt`,
 `appendByte` and independent `toString()` snapshots. Template strings can
 include expressions and nested templates. ASCII case
-conversion preserves non-ASCII bytes. The runtime retains allocated
+conversion preserves non-ASCII bytes. The runtime generally retains allocated
 snapshots, boxed values and converted strings for the process lifetime.
+On Linux x86-64, release builds can reuse temporary storage in straight-line
+loops when each iteration replaces its string values before reading them.
+The final iteration stays live. Branches, indirect stores and user
+function calls prevent this optimization. A loop that fills multiple
+slabs per iteration can still grow its memory use.
 
 Integer vectors support mutable parameters, including nested pushes that
 grow the backing buffer. Word-vector sums check each addition in source
@@ -95,6 +102,10 @@ The standalone x86-64 compiler embeds selected runtime routines from
 `python3 tools/selfhost_numeric.py` and Clang. The generator checks that
 the assembled code has no relocations. Normal bootstrap builds use the
 checked-in source and need no runtime code generator.
+
+The x86-64 production routines have a separate generator.
+Run `python3 tools/compress_blobs.py --x86-prod` after editing the assembly
+in `compiler/backend/x86_64/prod_ext/`.
 
 ## Testing and benchmarks
 
@@ -144,3 +155,11 @@ and handles an odd final element separately. Checked vector sums retain
 their original order. Comparisons of indexed words can use a memory
 operand after a bounds check. Recursive procedures with an immediate
 return guard can test that guard before saving registers for the call.
+
+On ARM64 and x86-64, release builds share constant propagation.
+The ARM64 backend also uses checked register offsets for indexing.
+On x86-64, eligible fixed-array dot products check both spans and
+retain the source order of floating-point additions. A counted loop
+that fills a new vector can reserve capacity up front on Linux x86-64.
+See the [Linux benchmark results](../bench/compare/linux-2027-01-01/verified/)
+for timings of compiler rebuilds and the programs they generate.

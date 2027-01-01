@@ -141,7 +141,7 @@ def prepare(args, work, report):
              [[*luma, write('standard.lm', std.LUMA_SRC), '-o', binary('standard')]])
     register('Luma', 'production', [binary('production')],
              [[*luma, str(SRC / 'production.lm'), '-o', binary('production')]])
-    # Isolate the currently failing Linux x86-64 ChaCha fixture from unrelated results.
+    # Run ChaCha separately so a failure cannot hide unrelated measurements.
     if ('Luma', 'production') in jobs:
         register('Luma-ChaCha', 'production', [binary('production'), 'chacha'])
 
