@@ -21,7 +21,7 @@ Luma installs packages by name, exact version, Git tag or branch. The full compi
 - The x86_64 backend can use a register directly to index a fixed `i64` array. [Sorting measurements](../../bench/compare/sort/#fixed-array-indexing) cover five seeds, including a case with no clear speedup. Shift assignments such as `x = x >> 64` retain the shift count check.
 - Checked parallel sums replay uncertain cases in source order. Unsupported calls in the smaller backends now produce located diagnostics.
 - Windows file readers allow replacement by rename. The [file tests](../../tests/cli/file_results.py) check both rename and write access on Windows x86 and x64.
-- [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need 64-bit timestamps and more collection operations to run the watcher.
+- [Healthcheck](../../examples/healthcheck/) runs on Linux RISC-V 64 under QEMU. The five 32-bit targets now support full 64-bit `i64`/`u64` arithmetic, `os.nowMs()` timestamps, [file operations](../../tests/cli/file_results.py) and [text processing](../../tests/cli/portable_text.lm). They still need more collection operations to run the watcher.
 - [Checked vector sums](../../bench/compare/sum/) use AVX2 or SSE2 on Linux x86-64. The benchmark includes short vectors, wide integers and inputs read at runtime.
 - The x86_64 and ARM64 backends retain strings that escape a loop and cache one length per eligible invocation. The x86_64 backend also keeps arithmetic in XMM registers and constructs some structs directly at their destination.
 - The Windows x64 compiler uses wide paths. The macOS build handles LLVM assembler label differences. CI checks native desktop runtime output and traps. The self-hosted compiler has separate coverage.
@@ -43,7 +43,7 @@ Use the [development checklist](../../TODO.md) for project tasks, dependencies a
 | --- | --- |
 | Memory and ownership | Extend temporary string reuse to more ARM64 loops. Check retained network values and track memory during sustained server runs. |
 | Code generation | Compare inlining, loop-invariant code motion, SIMD, register allocation and profile-guided optimization against checked scalar baselines. Include sorting and floating-point workloads. |
-| Hosts and interoperability | Bring the native ARM64 compiler to full example parity. Test Windows x64 ABI calls, DLLs, Unicode runtime paths, macOS dylibs and complete 64-bit arithmetic on 32-bit targets. |
+| Hosts and interoperability | Bring the native ARM64 compiler to full example parity. Test Windows x64 ABI calls, DLLs, Unicode runtime paths and macOS dylibs. |
 | Parallelism and networking | Match worker lifetimes across languages. Add portable pools, cancellation and backpressure. Exercise IOCP and kqueue with partial reads and disconnects. |
 | Language and libraries | Specify ownership, generics, user methods, deferred cleanup and concurrency primitives. Test JSON, streaming I/O and HTTP parsing on malformed input. |
 | Developer tools | Test debugger metadata, language-server diagnostics and reproducible dependency resolution on each desktop OS. |
