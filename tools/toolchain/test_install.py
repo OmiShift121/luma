@@ -18,12 +18,22 @@ class ReleaseChecksums(unittest.TestCase):
             "linux-riscv32", "linux-riscv64", "macos-arm64", "macos-x86_64",
             "windows-arm32", "windows-arm64", "windows-x86", "windows-x86_64",
         }
-        for version in ("0.10.11", "0.10.12"):
+        for version in ("0.10.11", "0.10.12", "0.11.0"):
             with self.subTest(version=version):
                 self.assertEqual(set(install.assets(version)), hosts)
 
+    def test_intel_mac_asset(self):
+        name, _ = install.assets("0.11.0")["macos-x86_64"]
+        self.assertEqual(name, "luma-macos-intel")
+        self.assertEqual(install.assets("0.10.12")["macos-x86_64"][0], "luma-macos-x86_64")
+
 
 class InstallerTests(unittest.TestCase):
+    def test_reject_mislabeled_intel_asset(self):
+        (self.root / "0.11.0.sha256").write_text(f"{self.digest}  luma-macos-x86_64\n")
+        with self.assertRaisesRegex(ValueError, "corrected"):
+            install.assets("0.11.0")
+
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)

@@ -17,16 +17,24 @@ MAX_BYTES = 32 * 1024 * 1024
 
 def assets(version):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("expected a release number such as 0.10.12")
+        raise ValueError("expected a release number such as 0.11.0")
     path = HERE / f"{version}.sha256"
     if not path.is_file():
         raise ValueError(f"no checksums for Luma {version} in this checkout")
     result = {}
     for line in path.read_text(encoding="ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  (luma-([a-z]+-[a-z0-9_]+)(?:\.exe)?)", line)
-        if not match or match[3] in result or match[2].endswith(".exe") != match[3].startswith("windows-"):
+        if not match or match[2].endswith(".exe") != match[3].startswith("windows-"):
             raise ValueError(f"invalid or duplicate compiler in {path.name}")
         digest, name, target = match.groups()
+        # The first 0.11.0 asset named macos-x86_64 was an ARM64
+        # executable. Only use the verified Intel build for that host.
+        if version == "0.11.0" and target == "macos-x86_64":
+            raise ValueError("use the corrected 0.11.0 Intel Mac manifest")
+        if version == "0.11.0" and target == "macos-intel":
+            target = "macos-x86_64"
+        if target in result:
+            raise ValueError(f"invalid or duplicate compiler in {path.name}")
         result[target] = name, digest
     if not result:
         raise ValueError(f"empty release manifest {path.name}")
@@ -68,7 +76,7 @@ def install(version, target, directory, offline=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("version", help="release number, for example 0.10.12")
+    parser.add_argument("version", help="release number, for example 0.11.0")
     parser.add_argument("target", nargs="?", help="compiler host, for example linux-x86_64")
     parser.add_argument("--list", action="store_true", help="list available hosts offline")
     parser.add_argument("--into", type=Path, help="directory to receive luma or luma.exe")
