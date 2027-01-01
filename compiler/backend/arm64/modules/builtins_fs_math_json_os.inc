@@ -310,11 +310,14 @@
     jae 91f
     mov qword ptr [rip + g_bss_size], 0x61000
 91: mov rdi, qword ptr [r12 + NODE_OFF_A]; call .Lac_load_u8buf_ptr_x0
-    # Inline 5-instruction fast path when slab didn't grow (99.9999% of rewinds: 0 function call!)
+    # Restore a nonempty mark inline while its slab is still active.
     mov edi, 0xA9402809; call a64_emit32    # ldp x9, x10, [x0] (saved cur, rem)
     mov edi, 0xA941200B; call a64_emit32    # ldp x11, x8, [x0, #16] (saved slab, &hdr)
     mov edi, 0xF940090C; call a64_emit32    # ldr x12, [x8, #16] (cur slab)
-    mov edi, 0xEB0B019F; call a64_emit32    # cmp x12, x11
+    # Before the first allocation the mark is (0, 0), so the range test
+    # below cannot identify reused addresses. Clear all keys in that case.
+    mov edi, 0xF100013F; call a64_emit32    # cmp x9, #0
+    mov edi, 0xFA4B1180; call a64_emit32    # ccmp x12, x11, #0, ne
     mov edi, 1; call a64_emit_bcond_ph; mov r13, rax # b.ne slow_free
     mov edi, 0xA9002909; call a64_emit32    # stp x9, x10, [x8]
     # Invalidate output str-len cache slots 0..3; range-check input slots 4..5 against [cur, cur+rem)
@@ -348,16 +351,7 @@
     mov esi, HBIT2_STR_SCOPE
     call a64_emit_bl_helper2
     mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
-    mov r15, qword ptr [rip + g_code_len]
-    mov edi, 0x9000000C; call a64_emit32    # adrp x12, bss_page
-    mov edi, r15d; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
-    mov edi, 0x9141818C; call a64_emit32    # add x12, x12, #0x60, lsl #12
-    mov edi, 0x9105018C; call a64_emit32    # add x12, x12, #0x140
-    mov edi, 0x4F00E400; call a64_emit32    # movi v0.16b, #0
-    mov edi, 0xAD000180; call a64_emit32    # stp q0, q0, [x12, #0]
-    mov edi, 0xAD010180; call a64_emit32    # stp q0, q0, [x12, #32]
-    mov edi, 0xAD020180; call a64_emit32    # stp q0, q0, [x12, #64]
-    mov edi, 0xAD030180; call a64_emit32    # stp q0, q0, [x12, #96] (clear last-slash & ext caches!)
+    # HELPER_STR_SCOPE already resets all shared string and path keys.
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a64_patch_b26
     bt qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     jc 1f

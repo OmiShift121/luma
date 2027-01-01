@@ -1,0 +1,14 @@
+// expect-error: index out of bounds (index 3, length 3) at
+// expect-release: index out of bounds (index 3, length 3) in function
+import * as os from "os";
+import * as path from "path";
+
+function main() {
+    let mark: i64[4] = [0, 0, 0, 0];
+    os.strMark(mark);
+    const suffix = "b";
+    println(path.join("text".toUpper(), suffix));
+    os.strRewind(mark);
+    const p = path.join("x".toUpper(), suffix);
+    println(p[3]);
+}

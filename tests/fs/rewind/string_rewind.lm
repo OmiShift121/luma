@@ -1,0 +1,64 @@
+import * as os from "os";
+import * as enc from "encoding";
+import * as path from "path";
+
+function main() {
+    let mark: i64[4] = [0, 0, 0, 0];
+
+    // A mark before the first allocation has no active slab yet.
+    os.strMark(mark);
+    println(enc.hexEncode("abc".toUpper()));
+    os.strRewind(mark);
+    println(enc.hexEncode("q".toUpper()));
+
+    // Reuse each input address in turn, including a same-length replacement.
+    os.strMark(mark);
+    const suffix = "day.txt";
+    println(path.join("abc".toUpper(), suffix));
+    os.strRewind(mark);
+    println(path.join("x".toUpper(), suffix));
+
+    const base = "/data";
+    os.strMark(mark);
+    println(path.join(base, "cat".toLower()));
+    os.strRewind(mark);
+    println(path.join(base, "dog".toLower()));
+
+    // No variable references separate the definition from the rewind.
+    os.strMark(mark);
+    const before = path.join("test", "before");
+    os.strRewind(mark);
+    const after = "q".toUpper();
+    println(after);
+    println(before.len());
+
+    // Repeated literal pairs reuse the template and its path metadata.
+    os.strMark(mark);
+    for (let i = 0; i < 2; i += 1) {
+        os.strRewind(mark);
+        const p = path.join("/var/", "pkg/file.tar.gz");
+        const name = path.basename(p);
+        const dir = path.dirname(p);
+        const ext = path.ext(p);
+        println(p);
+        println(name.len());
+        println(dir.len());
+        println(ext.len());
+    }
+
+    // The template holds exactly 256 bytes, excluding the terminator.
+    for (let i = 0; i < 2; i += 1) {
+        const p = path.join(
+            "src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path",
+            "file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.aaaaaaaaaaaaa.lm");
+        assert(p.len() == 256 && p.endsWith("aaaaaaaaaaaaa.lm"));
+        assert(path.ext(p) == ".lm");
+    }
+    for (let i = 0; i < 2; i += 1) {
+        const p = path.join(
+            "src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path/src/pkg/subdir/path",
+            "file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.file_name.aaaaaaaaaaaaaa.lm");
+        assert(p.len() == 257 && p.endsWith("aaaaaaaaaaaaaa.lm"));
+        assert(path.ext(p) == ".lm");
+    }
+}
