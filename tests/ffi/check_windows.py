@@ -1,6 +1,7 @@
 """Check Windows imports and diagnostics on a Linux build host without Wine."""
 
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -78,6 +79,21 @@ def main():
         calls = [f"{name}();" for name in symbols]
         src.write_text("\n".join([*declarations, "function main() { unsafe {", *calls, "} }"]))
         assert build(src)["sample.dll"] == symbols
+
+        # VirtualFree can clobber xmm0. The export must restore the result
+        # after cleanup, with only frame teardown left before ret (#614).
+        src.write_text("""
+export "C" function blend(x: f64, n: i64): f64 {
+    let parts = Vec<f64>.new();
+    for (const i of 0..n) { parts.push(x); }
+    return parts[0] + parts[n - 1] + 0.25;
+}
+function main() { println(blend(1.5, 3)); }
+""")
+        assert "VirtualFree" in build(src)["kernel32.dll"]
+        # call rel32; movq xmm0,rax; leave; pop saved registers; ret
+        assert re.search(rb"\xe8....\x66\x48\x0f\x6e\xc0\xc9(?:\x41?[\x58-\x5f])*\xc3",
+                         exe.read_bytes(), re.DOTALL)
 
         cases = [
             ('extern "kernel32.dll" function Sleep(ms: u32);', "Sleep(0);", "E0101"),
