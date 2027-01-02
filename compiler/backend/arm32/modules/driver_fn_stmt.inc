@@ -585,20 +585,35 @@ a32_emit_stmt:
 9:
     mov edi, ebx; call a32_is_64; test eax, eax; jnz 13f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call a32_load_var
-    mov edi, 0xE2800001; call a32_emit32            # add r0, r0, #1
+    mov edi, 0xE2900001; call a32_emit32            # adds r0, r0, #1
+    call .La32fr_check_wrap
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call a32_store_var
     jmp 14f
 13: mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; mov edx, 1; call a32_load_var64
-    WORD_PAIR 0xE2900001, 0xE2A11000  # adds r0, r0, #1 ; adc r1, r1, #0
+    WORD_PAIR 0xE2900001, 0xE2B11000  # adds r0, r0, #1 ; adcs r1, r1, #0
+    call .La32fr_check_wrap
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; mov edx, 1; call a32_store_var64
 14: call a32_b_al
     call a32_patch_b_r13
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 15f
+    mov edi, r15d; mov esi, dword ptr [rip + g_code_len]; call a32_patch_b
+15:
     mov r15, qword ptr [rip + g_code_len]
     mov edi, r14d; mov esi, r15d; call a32_patch_b
     mov rdi, r15; call a32_patch_breaks
     pop rdi; call a32_end_strings
     dec qword ptr [rip + a32_loop_depth]
     jmp .La32s_ret
+
+# The high word supplies overflow (signed) or carry (unsigned) for ..= MAX.
+.La32fr_check_wrap:
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 1f
+    mov edi, ebx; call a32_is_unsigned
+    mov edi, CC_VS
+    test eax, eax; jz 2f
+    mov edi, CC_CS
+2:  call a32_emit_b_ph; mov r15, rax
+1:  ret
 
 .La32s_for_each:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]

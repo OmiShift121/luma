@@ -826,8 +826,14 @@ cm_emit_stmt:
     mov r15, qword ptr [rip + g_code_len]
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_load_var
     mov edi, 0x3001; call cm_emit16             # adds r0, #1
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 2f
+    mov edi, CM_VS; call cm_emit_bc_long; mov rbx, rax  # ..= i32.MAX
+2:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_store_var
     call cm_emit_b_ph; mov edi, eax; mov esi, r13d; xor edx, edx; call cm_patch_branch
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 3f
+    mov edi, ebx; mov esi, dword ptr [rip + g_code_len]; xor edx, edx; call cm_patch_branch
+3:
     mov rbx, qword ptr [rip + g_code_len]
     mov edi, r14d; mov esi, ebx; xor edx, edx; call cm_patch_branch
     mov rdi, r15; call cm_patch_continues

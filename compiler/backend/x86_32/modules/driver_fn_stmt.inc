@@ -590,9 +590,16 @@ x32_emit_stmt:
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
     mov edi, eax; call x32_load_var_edx
     mov edi, 0xD039; call x32_u16  # cmp eax, edx
+    mov edi, ebx; call x32_is_unsigned
+    test eax, eax; jnz .Lx32fr_unsigned
     mov edi, 0x8D                                   # jge (exclusive ..)
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 1f
     mov edi, 0x8F                                   # jg  (inclusive ..=)
+    jmp 1f
+.Lx32fr_unsigned:
+    mov edi, 0x83                                   # jae
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 1f
+    mov edi, 0x87                                   # ja
 1:  call x32_emit_jcc_ph; mov r14, rax
     jmp 11f
 10: mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_load_var64
@@ -613,19 +620,34 @@ x32_emit_stmt:
     mov edi, ebx; call x32_is_64
     test eax, eax; jnz 13f
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_load_var
-    mov edi, 0x40; call x32_u8                      # inc eax
+    mov edi, 0xC083; call x32_u16; mov edi, 1; call x32_u8  # add eax, 1 (sets carry)
+    call .Lx32fr_check_wrap
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_store_var
     jmp 14f
 13: mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_load_var64
     mov edi, 0x8301C083; call x32_u32; mov edi, 0xD2; call x32_u16  # add eax, 1 ; adc edx, 0
+    call .Lx32fr_check_wrap
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; call x32_store_var64
 14: call x32_jmp_to_r13
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 15f
+    mov edi, r15d; mov esi, dword ptr [rip + g_code_len]; call x32_patch_rel32
+15:
     mov r15, qword ptr [rip + g_code_len]
     mov edi, r14d; mov esi, r15d; call x32_patch_rel32
     mov rdi, r15; call x32_patch_breaks
     pop rdi; call x32_end_strings
     dec qword ptr [rip + x32_loop_depth]
     jmp .Lx32s_ret
+
+# At an inclusive maximum the step wraps before the next header test.
+.Lx32fr_check_wrap:
+    cmp dword ptr [r12 + NODE_OFF_EXTRA], 0; je 1f
+    mov edi, ebx; call x32_is_unsigned
+    mov edi, 0x80                                   # jo
+    test eax, eax; jz 2f
+    mov edi, 0x82                                   # jc
+2:  call x32_emit_jcc_ph; mov r15, rax
+1:  ret
 
 .Lx32s_for_each:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; shl rdi, NODE_SHIFT; add rdi, qword ptr [rip + g_nodes]
