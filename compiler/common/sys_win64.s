@@ -324,6 +324,101 @@ sys_read:
     leave; ret
 9:  mov rax, -1; leave; ret
 
+# Directory discovery for luma test. Opening a directory as a regular
+# file is unsupported on Windows.
+.global win64_is_dir
+win64_is_dir:
+    push rbp; mov rbp, rsp
+    sub rsp, 32; and rsp, -16
+    call w64_path
+    test eax, eax; jz 1f
+    call GetFileAttributesW
+    cmp eax, -1; je 1f
+    shr eax, 4; and eax, 1
+    leave; ret
+1:  xor eax, eax
+    leave; ret
+
+# rdi = UTF-8 directory, rsi = 64 KiB output. Return a count of UTF-8
+# bytes in the path list, or -1 on error. Never run a truncated list.
+.global win64_list_lm_files
+win64_list_lm_files:
+    push rbp; mov rbp, rsp
+    push rbx; push r12; push r13; push r14; push r15
+    sub rsp, 640; and rsp, -16              # shadow space + WIN32_FIND_DATAW
+    mov r12, rdi
+    mov r13, rsi
+    xor r14d, r14d
+    call cstr_len
+    mov r15, rax
+    mov rdi, r12
+    call w64_path
+    test eax, eax; jz .Lwlf_error
+    cmp eax, W64_WCHARS - 6; ja .Lwlf_error
+    lea rdx, [rcx + rax * 2 - 2]
+    cmp word ptr [rdx - 2], 92; je 1f
+    cmp word ptr [rdx - 2], 47; je 1f
+    mov word ptr [rdx], 92
+    add rdx, 2
+1:  mov dword ptr [rdx], 0x002e002a         # *.
+    mov dword ptr [rdx + 4], 0x006d006c     # lm
+    mov word ptr [rdx + 8], 0
+    lea rdx, [rsp + 32]
+    call FindFirstFileW
+    cmp rax, -1; jne .Lwlf_first
+    call GetLastError
+    cmp eax, 2; jne .Lwlf_error             # ERROR_FILE_NOT_FOUND = no matches
+    jmp .Lwlf_return
+.Lwlf_first:
+    mov rbx, rax
+.Lwlf_item:
+    test dword ptr [rsp + 32], 0x10
+    jnz .Lwlf_next
+    lea rdi, [rsp + 32 + 44]                # cFileName
+    lea rsi, [rip + w64_temp]
+    call w64_to_utf8
+    test eax, eax; jz .Lwlf_close_error
+    lea rsi, [rip + w64_temp]
+    cmp eax, 4; jb .Lwlf_next
+    cmp dword ptr [rsi + rax - 4], 0x006d6c2e
+    jne .Lwlf_next
+    lea rdx, [r14 + r15 + 1]
+    add rdx, rax                            # directory / filename newline
+    cmp rdx, 65535; ja .Lwlf_close_error
+    lea rdi, [r13 + r14]
+    mov r14, rdx
+    mov rsi, r12
+    mov rcx, r15
+    rep movsb
+    mov byte ptr [rdi], 47
+    inc rdi
+    lea rsi, [rip + w64_temp]
+    lea ecx, [rax - 1]
+    rep movsb
+    mov byte ptr [rdi], 10
+.Lwlf_next:
+    mov rcx, rbx
+    lea rdx, [rsp + 32]
+    call FindNextFileW
+    test eax, eax; jnz .Lwlf_item
+    call GetLastError
+    cmp eax, 18; jne .Lwlf_close_error      # ERROR_NO_MORE_FILES
+    mov rcx, rbx
+    call FindClose
+.Lwlf_return:
+    mov byte ptr [r13 + r14], 0
+    mov rax, r14
+    jmp .Lwlf_done
+.Lwlf_close_error:
+    mov rcx, rbx
+    call FindClose
+.Lwlf_error:
+    mov rax, -1
+.Lwlf_done:
+    lea rsp, [rbp - 40]
+    pop r15; pop r14; pop r13; pop r12; pop rbx
+    leave; ret
+
 # sys_replace_mode(rdi=path) -> 0 if this is a writable, unaliased file without reparse points (#790).
 .global sys_replace_mode
 sys_replace_mode:

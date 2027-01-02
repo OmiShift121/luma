@@ -91,6 +91,11 @@ def test_packages(compiler, root):
     (app / "tests/basic.lm").write_text('import { area } from "geometry";\n'
                                          '@test\nfunction test_area() { assert(area(6) == 48); }\n')
     assert "1 passed" in invoke(app, "test")
+    extra = app / "tests" / "second test.lm"
+    extra.write_text("@test\nfunction test_second() { assert(3 + 4 == 7); }\n")
+    assert "2 passed" in invoke(app, "test")
+    assert "2 passed" in invoke(app, "test", "tests")
+    extra.unlink()
     source.write_text('import { factor } from "units";\nprintln(factor());\n')
     invoke(app, "check", error="E0305")
     invoke(root, "new", "units", "--template", "lib")

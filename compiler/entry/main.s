@@ -2520,6 +2520,9 @@ print_extra_help:
 
 # is_dir_path(rdi=path) -> eax=1 if path is an existing directory, else 0
 is_dir_path:
+.if HOST_WIN64
+    jmp win64_is_dir
+.else
     push rbx
     mov esi, O_RDONLY
     xor edx, edx
@@ -2547,6 +2550,7 @@ is_dir_path:
     mov eax, 1
     pop rbx
     ret
+.endif
 
 # list_dir_lm_files(rdi=dir_path) -> rax=byte length in m_test_list_buf (0 if none) (#294)
 list_dir_lm_files:
@@ -2613,8 +2617,15 @@ list_dir_lm_files:
     pop rbx
     ret
 .else
-    xor eax, eax
-    ret
+    lea rsi, [rip + m_test_list_buf]
+    call win64_list_lm_files
+    test rax, rax
+    jns 1f
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_test_enum]
+    call write_cstr
+    jmp .Lexit_fail
+1:  ret
 .endif
 
 .if .Lcan_package
@@ -2968,6 +2979,9 @@ SEC_RODATA
 .Ltname_mx64:   .asciz "macos-x86_64"
 .Ltname_wx64:   .asciz "windows-x86_64"
 .Ltname_fx64:   .asciz "freebsd-x86_64"
+.if HOST_WIN64
+.Lerr_test_enum: .asciz "error: cannot enumerate test files or the file list exceeds 65535 bytes\n"
+.endif
 .Lerr_test_sig1:.asciz "error[E0104]: @test function '"
 .Lerr_test_sig2:.asciz "' cannot take parameters or type parameters\n  help / what you can do: remove parameters from '@test' functions, or remove '@test' from helper functions\n"
 .Lerr_test_native: .asciz "error[E0501]: luma test with extern \"C\" or native libraries requires a Linux x86_64 host and target\n"
