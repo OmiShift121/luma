@@ -794,11 +794,11 @@ X64_FS_HELPERS .Lmac, 1
     test r13, r13; jns 0f
     mov eax, 22; jmp 8f                     # -EINVAL
 0:  test r14, r14; jnz 5f
-01: mov eax, 0x2000005; xor esi, esi; xor edx, edx; syscall
-    jnc 02f
-    cmp eax, 4; je 01b
+41: mov eax, 0x2000005; xor esi, esi; xor edx, edx; syscall
+    jnc 42f
+    cmp eax, 4; je 41b
     jmp 8f
-02: mov rbx, rax; xor r14d, r14d
+42: mov rbx, rax; xor r14d, r14d
 1:  cmp r14, r13; jae 2f
     mov rdi, rbx; lea rsi, [r12 + r14]; mov rdx, r13; sub rdx, r14
     mov eax, 0x7ffff000; cmp rdx, rax; cmova rdx, rax

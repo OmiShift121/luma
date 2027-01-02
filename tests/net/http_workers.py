@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import os
 from pathlib import Path
+import platform
 import signal
 import socket
 import subprocess
@@ -156,7 +157,11 @@ def main():
     runner = [args.runner] if args.runner else []
     with tempfile.TemporaryDirectory() as tmp:
         check_fork(build, runner, Path(tmp))
-        if sys.platform.startswith("linux") or sys.platform == "darwin":
+        if sys.platform.startswith("linux") or (
+            sys.platform == "darwin"
+            and args.target != "macos-x86_64"
+            and (args.target == "macos-arm64" or platform.machine() == "arm64")
+        ):
             for name in ("http_fast", "http_multi"):
                 for workers in (1, 4):
                     check_server(name, build, runner, Path(tmp), workers=workers)

@@ -25,12 +25,31 @@ The score averages seven ranks across compute, checking, the fix cycle, file rea
 and writes, TCP and HTTP. The table lists release build time separately. Missing
 measurements are excluded, so Lua, for example, has five scores.
 
-The [HTTP test](bench20/results_io_net.json) used one persistent connection and
-the median of three rounds. Luma recorded 72,733 responses per second and C recorded 72,085, so Luma was 0.9% faster than C.
+The [fixed HTTP reply test](bench20/results_io_net.json) used one persistent
+connection and the median of three rounds. Each server counts 35 received bytes
+and writes a fixed 100-byte reply without parsing HTTP (no method, path, header,
+or blank-line parsing). Luma recorded 72,733 responses per second and C recorded 72,085, so Luma was 0.9% faster than C.
 
 ### Compute, development tools, files and networking
 
-| Rank | Language | Avg Rank ↓ | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | File Write | TCP Echo | HTTP |
+**Safety settings and sort-array element widths:** Compiler safety checks and
+array element widths in `quick` and `radix` vary by language.
+- **Safety / optimization flags:** Luma (`--release`), C (`clang -O3 -flto`,
+  unchecked), C++ (`clang++ -O3 -flto`, unchecked), Rust (`opt-level=3 lto=fat`,
+  bounds checks kept), Zig (`-OReleaseFast`, safety checks disabled), Nim
+  (`-d:release`, bounds and overflow checks kept; the standard library table
+  below uses `-d:danger`), OCaml (`ocamlopt -O3`, uses `Array.unsafe_get` /
+  `Array.unsafe_set`; `-O3` applies only with flambda), Go (bounds checks kept),
+  Swift (`-O`, bounds and overflow checks kept; the standard library table below
+  uses `-Ounchecked`), Blood (`--release --opt 3 --lto full`), Java (JVM bounds
+  checks), and dynamic/JIT runtimes (Bun, Node.js, Deno, LuaJIT, PHP, Lua, Ruby,
+  Python, Perl).
+- **Sort-array element widths (`quick`, `radix`):** 32-bit integers (`int` /
+  `Int32Array` / `int32_t`) in Java, Bun, Node.js, Deno, and LuaJIT; 64-bit
+  integers in Luma, C, C++, Rust, Zig, Nim, OCaml, Go, Swift, and Blood; dynamic
+  runtime numbers in PHP, Lua, Ruby, Python, and Perl.
+
+| Rank | Language | Avg Rank ↓ | Compute (11 kernels) | Release Build | Check | Fix Cycle | File Read | File Write | TCP Echo | Fixed HTTP reply |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | Luma (`0.11.0`) | `3.57` | `7.34` (#1) | `2.38` (#1) | `2.34` (#2) | `4.38` (#2) | `10.78` (#15) | `29.60` (#1) | `72,587` (#2) | `72,733` (#2) |
 | 2 | LuaJIT | `4.86` | `16.67` (#15) | — | `3.13` (#3) | `5.49` (#3) | `7.92` (#1) | `31.71` (#5) | `71,788` (#6) | `77,280` (#1) |
@@ -134,6 +153,8 @@ differ from the sum of the rounded rows by 0.01 ms.
 
 Peak physical memory footprint (`/usr/bin/time -l`, `peak memory footprint`) and maximum resident set size for a 200,000-iteration string-churn workload and a minimal runtime; lower is better. Ranking uses the churn footprint first, then the minimum footprint and the churn time. Compiler build memory reports `/usr/bin/time -l`'s `maximum resident set size`, which covers the largest single process across the build including waited child processes (such as `clang`'s compiler backend, `ld`, `swift-frontend`, and Go's `link`) rather than the sum of processes running concurrently. Luma recorded `992.3 KB` on the churn workload (`16.90 ms`) and `992.3 KB` at minimum. Its compiler build peaked at `2.6 MB` RSS (`3.88 ms`). The self-hosted compiler's build peaked at `1.7 MB` RSS (`3.77 ms`).
 
+**Program and sampling notes:** In the recorded macOS run, `Luma-Selfhost` built a byte-by-byte `StringBuilder` churn program (saving the last string only on the final iteration) with the default profile, whereas `Luma` used string concatenation with `--release` (the updated runner now passes `--release` to both Luma compilers). Blood also pushed bytes into a `Vec<u8>`; the remaining languages formatted or joined strings and updated `last` on every iteration. Compiler build memory and build time were measured once (1 build sample) for **Zig**, **Rust**, and **Blood**, and as the median of 3 build samples for all other compiled languages.
+
 | Rank | Language | Churn FP | Min FP | Churn RSS | Churn Time | Compiler Build RSS | Build Time |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | Luma | `992.3 KB` | `992.3 KB` | `1,312.0 KB` | `16.90 ms` | `2.6 MB` | `3.88 ms` |
@@ -176,6 +197,13 @@ benchmarks a non-repeated 64 KiB synthetic log/text fixture (zlib level 6 output
 `23,935 B`, ~2.7:1 ratio) alongside a `C (zlib -1)` row and verifies every output
 digest and decoded stream.
 
+**X25519 key derivation:** In the recorded historical run below, **Java**, **Bun**,
+**Node.js**, and **Deno** generated random X25519 key pairs on each iteration,
+whereas **Luma**, **C**, **C++**, **Rust**, **Zig**, **Go**, and **Swift** derived
+the public key from one fixed private key. The updated runner derives and verifies
+the RFC 7748 test-vector public key from the same fixed private key across all
+languages.
+
 Luma led GZIP Enc, GZIP Dec, CRC32; C led AES-GCM; PHP led ChaCha20; Bun led X25519; Swift led SHA-384.
 
 | Rank | Language | Avg Rank ↓ | Total (ms) | GZIP Size (phrase) | GZIP Enc | GZIP Dec | CRC32 | AES-GCM | ChaCha20 | X25519 | SHA-384 |
@@ -199,7 +227,7 @@ Luma led GZIP Enc, GZIP Dec, CRC32; C led AES-GCM; PHP led ChaCha20; Bun led X25
 
 This run used an older [self-hosted compiler](../compiler_selfhost/) before removal of its incorrect ARM64 optimizations. Its times cannot establish current performance. This comparison uses the same eleven compute kernels as the table above. The self-hosted compiler recorded `6.72 ms` against `7.34 ms` for the full compiler, and checked the source in `1.98 ms` against `2.34 ms`. Both produced `16.3 KB` executables.
 
-| Compiler / Language | Compute (11 kernels) | Build | Check | Fix Cycle | File Read | TCP Echo | HTTP | Binary Size |
+| Compiler / Language | Compute (11 kernels) | Build | Check | Fix Cycle | File Read | TCP Echo | Fixed HTTP reply | Binary Size |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Luma (`build/luma`) | `7.34 ms` | `2.38 ms` | `2.34 ms` | `4.38 ms` | `10.78 ms` | `72,587` | `72,733` | `16.3 KB` |
 | Self-hosted Luma (`0.10.12`) | `6.72 ms` | `2.44 ms` | `1.98 ms` | `3.66 ms` | `10.35 ms` | `72,758` | `77,432` | `16.3 KB` |
@@ -280,11 +308,11 @@ make
 make dist-compilers
 build/luma -V
 build/dist/luma-macos-arm64 -V
-python3 bench/bench20/bench_compute_dev.py
-python3 bench/bench20/bench_io_net.py
-python3 bench/bench20/bench_memory_all.py
+python3 bench/bench20/bench_compute_dev.py --output /tmp/compute_dev.json
+python3 bench/bench20/bench_io_net.py --output /tmp/io_net.json
+python3 bench/bench20/bench_memory_all.py --output /tmp/memory_22langs.json
 python3 bench/bench_stdlib/bench_stdlib_20langs.py --output /tmp/stdlib.json
-python3 bench/bench_stdlib/bench_prod_crypto_gzip_tls.py --output /tmp/crypto.json
+python3 bench/bench_stdlib/bench_prod_crypto_gzip.py --output /tmp/crypto.json
 python3 bench/bench_frameworks/run_bench_frameworks.py --work /tmp/fw_bench --output /tmp/frameworks.json
 python3 bench/desktop.py --luma build/luma > bench/bench20/results_compiler_quick.txt
 ```

@@ -9,12 +9,12 @@
     jmp .Lse_arity_err_bi
 
 # (a: i64) -> i64
-.Lsbn_accept:
-    # A parallel accept loop can move the body to a separate worker frame.
-    mov qword ptr [rip + g_recv_used], 1
 .Lsbn_epoll_i64_1:
     call .Lsbf_check_epoll
     jmp .Lsbn_i64_1_unchecked
+.Lsbn_accept:
+    # A parallel accept loop can move the body to a separate worker frame.
+    mov qword ptr [rip + g_recv_used], 1
 .Lsbn_i64_1:
     call .Lsbf_check_net
     jmp .Lsbn_i64_1_unchecked
