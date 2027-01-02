@@ -203,6 +203,8 @@ parse_unary:
     jmp .Lpu_ret
 .Lpu_neg_plain:
     neg qword ptr [rcx + NODE_OFF_A]
+    # NEG leaves i64.MIN unchanged on overflow. Keep the outer minus for runtime checks.
+    jo .Lpu_make
     jmp .Lpu_ret
 .Lpu_make:
     push rax
