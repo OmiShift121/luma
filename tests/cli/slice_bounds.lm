@@ -1,0 +1,17 @@
+import * as os from "std/os";
+
+function cut(s: str, start: i64, end: i64): str {
+    return s.slice(start, end);
+}
+
+function main() {
+    assert(cut("hello", 1, 4) == "ell");
+    assert(cut("hello", 3, 3).len() == 0);
+    assert(cut("hello", 5, 5).len() == 0);
+    const which = os.argStr(1);
+    if (which == "reversed") { println(cut("hello", 4, 1)); }
+    if (which == "zero") { println(cut("hello", 5, 0)); }
+    if (which == "end") { println(cut("hello", 4, 9)); }
+    if (which == "start") { println(cut("hello", 6, 1)); }
+    if (which == "negative") { println(cut("hello", 0, -1)); }
+}

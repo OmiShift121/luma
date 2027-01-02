@@ -2927,6 +2927,13 @@ cg_emit_obj_os_init_chk:
     cmp eax, TRAP_INDEX - 1
     jne 3f
     lea rsi, [rip + .\pfx\()_s_ix1]
+    # Lengths are nonnegative. A reversed str.slice passes ~end instead
+    # so the location and both bounds fit in the existing trap ABI.
+    test r15, r15
+    jns 30f
+    not r15
+    lea rsi, [rip + .\pfx\()_s_rev]
+30:
     call .\pfx\()_cat
     mov rax, r14
     call .\pfx\()_num
@@ -3018,6 +3025,9 @@ cg_emit_obj_os_init_chk:
                   .asciz "shift amount out of range"
 .\pfx\()_s_ix1:   .asciz " (index "
                   .asciz ", length "
+                  .asciz ")"
+.\pfx\()_s_rev:   .asciz " (slice start "
+                  .asciz " is after end "
                   .asciz ")"
 .\pfx\()_s_at:    .asciz " at "
 .\pfx\()_s_fn:    .asciz " in function '"

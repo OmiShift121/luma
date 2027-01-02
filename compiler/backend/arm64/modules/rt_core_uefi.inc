@@ -711,6 +711,8 @@ a64_emit_trap_helper:
     lea rdi, [rip + .La64_t_shf];  mov esi, 25; call a64_add_rodata; mov dword ptr [rbp - 20], eax
     lea rdi, [rip + .La64_t_ix1];  mov esi, 8;  call a64_add_rodata; mov dword ptr [rbp - 24], eax
     lea rdi, [rip + .La64_t_ix2];  mov esi, 9;  call a64_add_rodata; mov dword ptr [rbp - 28], eax
+    lea rdi, [rip + .La64_t_rev1]; mov esi, 14; call a64_add_rodata; mov dword ptr [rbp - 76], eax
+    lea rdi, [rip + .La64_t_rev2]; mov esi, 14; call a64_add_rodata; mov dword ptr [rbp - 80], eax
     lea rdi, [rip + .La64_t_at];   mov esi, 4;  call a64_add_rodata; mov dword ptr [rbp - 32], eax
     lea rdi, [rip + .La64_t_fn];   mov esi, 14; call a64_add_rodata; mov dword ptr [rbp - 36], eax
     lea rdi, [rip + .La64_t_def];  mov esi, 14; call a64_add_rodata; mov dword ptr [rbp - 40], eax
@@ -799,15 +801,25 @@ a64_emit_trap_helper:
     pop rdi; call a64_patch_b19_here
     mov rbx, qword ptr [rip + g_code_len]; call a64_bl_to
 
-    # If kind == 1 (TRAP_INDEX - 1): append " (index <x20>, length <x21>)"
+    # Index traps carry a nonnegative length, except for reversed string
+    # slices which carry the complemented end bound in x21.
     mov edi, 0xF100053F; call a64_word_b_ne    # cmp x9, #1
     mov qword ptr [rbp - 64], rax
     mov edi, 11; mov esi, dword ptr [rbp - 24]; call a64_emit_adr_rodata
+    mov edi, 0xF10002BF; call a64_word_b_ge    # cmp x21, #0 ; b.ge normal
+    push rax
+    mov edi, 11; mov esi, dword ptr [rbp - 76]; call a64_emit_adr_rodata
+    pop rdi; call a64_patch_b19_here
     mov rbx, qword ptr [rip + g_code_len]; call a64_bl_to
     mov edi, 0xAA1403EB; call a64_emit32    # mov x11, x20
     mov rbx, qword ptr [rip + g_code_len]; mov edi, 0x94000000; call a64_emit32
     mov edi, ebx; mov esi, r13d; call a64_patch_b26
     mov edi, 11; mov esi, dword ptr [rbp - 28]; call a64_emit_adr_rodata
+    mov edi, 0xF10002BF; call a64_word_b_ge    # cmp x21, #0 ; b.ge normal
+    push rax
+    mov edi, 11; mov esi, dword ptr [rbp - 80]; call a64_emit_adr_rodata
+    mov edi, 0xAA3503F5; call a64_emit32       # mvn x21, x21
+    pop rdi; call a64_patch_b19_here
     mov rbx, qword ptr [rip + g_code_len]; call a64_bl_to
     mov edi, 0xAA1503EB; call a64_emit32    # mov x11, x21
     mov rbx, qword ptr [rip + g_code_len]; mov edi, 0x94000000; call a64_emit32

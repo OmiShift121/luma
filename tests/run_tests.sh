@@ -2690,6 +2690,11 @@ else
 fi
 
 # String OOB runtime traps (s[i] & s.slice(a, b)) on x86_64 and qemu-aarch64
+if python3 -B "$ROOT/tests/cli/slice_bounds.py" "$LUMA"; then
+    ok "Reversed string slices report the start and end in debug and release"
+else
+    fail "String slice endpoint diagnostics"
+fi
 STR_OOB_OK=1
 for snippet in \
     'function main() { const s = "abc"; println(s[3]); }' \

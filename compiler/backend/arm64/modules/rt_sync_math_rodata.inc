@@ -1019,6 +1019,8 @@ SEC_RODATA
 .La64_t_shf:    .ascii "shift amount out of range"
 .La64_t_ix1:    .ascii " (index "
 .La64_t_ix2:    .ascii ", length "
+.La64_t_rev1:   .ascii " (slice start "
+.La64_t_rev2:   .ascii " is after end "
 .La64_t_at:     .ascii " at "
 .La64_t_fn:     .ascii " in function '"
 .La64_t_def:    .ascii "' (defined at "

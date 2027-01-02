@@ -211,7 +211,8 @@
     ret
 .Lrt_str_concat_end:
 
-# __rt_str_slice(rdi=s, rsi=start, rdx=end) -> rax=new str (or 0 with rdx=bad_idx, rcx=len on OOB)
+# __rt_str_slice(rdi=s, rsi=start, rdx=end) -> rax=new str, or 0 on error.
+# For OOB return (bad index, length); for reversed bounds return (start, ~end).
 .Lrt_str_slice_start:
     push rbx
     push r12
@@ -228,7 +229,7 @@
     cmp r14, rbx
     ja .Lss_bad_end
     cmp r13, r14
-    ja .Lss_bad_start
+    ja .Lss_reversed
     mov rcx, r14
     sub rcx, r13                            # slice_len
     push rcx
@@ -242,6 +243,12 @@
     rep movsb
     mov byte ptr [rdi], 0
     mov rax, rdx
+    jmp .Lss_out
+.Lss_reversed:
+    mov rdx, r13
+    mov rcx, r14
+    not rcx                                 # Negative tag includes end == 0.
+    xor eax, eax
     jmp .Lss_out
 .Lss_bad_start:
     mov rdx, r13

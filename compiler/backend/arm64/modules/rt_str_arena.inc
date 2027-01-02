@@ -374,9 +374,10 @@
     WORD_PAIR 0x3900001F, 0xAA1303E0  # strb wzr, [x0] ; mov x0, x19
     call a64_emit_b_ph
     mov r14, rax        # b done
-    # bad_rev (start > end): return x0=0, x1=start, x2=end so trap names both bounds (#663)
+    # Both bounds fit the string. Tag the end with ~ so the trap can
+    # distinguish (start, ~end) from (bad index, length), even for end 0.
     pop rdi; call a64_patch_b19_here # [3]
-    WORD_PAIR 0xAA1403E1, 0xAA1503E2  # mov x1, x20 (start) ; mov x2, x21 (end)
+    WORD_PAIR 0xAA1403E1, 0xAA3503E2  # mov x1, x20 (start) ; mvn x2, x21
     call a64_zero_x0  # mov x0, #0
     call a64_emit_b_ph; mov r13, rax  # b done
     # bad_end (end > len): return x0=0, x1=end, x2=len
