@@ -1,4 +1,4 @@
-"""Check Windows imports and diagnostics on a Linux build host without Wine."""
+"""Check Windows imports and diagnostics on native and cross-build hosts."""
 
 from pathlib import Path
 import re
@@ -72,7 +72,13 @@ def main():
         (project / "src/main.lm").write_text('@target("windows-x86_64")\nprintln(42);\n')
         subprocess.run([luma, "build"], check=True, cwd=project,
                        stdout=subprocess.DEVNULL, timeout=15)
-        assert (project / "build/debug/demo-windows-x86_64.exe").read_bytes().startswith(b"MZ")
+        # Only cross-target project builds append the target to the name.
+        version = subprocess.check_output([luma, "-vV"], text=True, timeout=15)
+        native = "host: x86_64-pc-windows" in version.splitlines()
+        name = "demo.exe" if native else "demo-windows-x86_64.exe"
+        image = (project / "build/debug" / name).read_bytes()
+        assert image.startswith(b"MZ")
+        assert "kernel32.dll" in imports(image)
 
         symbols = [f"ApiFunction_{i}" for i in range(160)]
         declarations = [f'extern "sample.dll" function {name}(): void;' for name in symbols]
