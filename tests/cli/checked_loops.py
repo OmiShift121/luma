@@ -116,32 +116,15 @@ function mix(seed: i64): i64 {{
             "function main() { println(mix(i64.MAX)); }", None, runner)
 
 
-def guest_instructions(trace):
-    # With chaining disabled QEMU logs one Trace per executed block.
-    # AArch64 has one instruction per disassembly line. Count executions,
-    # including back edges, rather than counting unique instructions.
-    sizes = {}
-    start = None
-    total = 0
-    with trace.open() as lines:
-        for line in lines:
-            if line.startswith("0x"):
-                if start is None:
-                    start = int(line.split(":", 1)[0], 16)
-                    sizes[start] = 0
-                sizes[start] += 1
-            elif line.startswith("Trace "):
-                start = None
-                pc = int(line.split("[", 1)[1].split("/")[1], 16)
-                total += sizes[pc]
-    return total
-
-
 def check_seed_cost(compiler, folder):
     # #629. A shorter run keeps QEMU's trace small, while startup and
     # printing still account for well under 1% of the instruction count.
     trips = 20000
     counts = {}
+    # Some QEMU builds lack a disassembler and dump a whole block as
+    # one line. Force single-instruction blocks and trace each execution.
+    help_text = subprocess.check_output(["qemu-aarch64", "-help"], timeout=10)
+    step = "-one-insn-per-tb" if b"-one-insn-per-tb" in help_text else "-singlestep"
     trace = folder / "seed.trace"
     for seed in (12, 1000, 123456789, -5):
         source = f"""
@@ -162,12 +145,13 @@ println(run({seed}));
             state ^= state >> 3
         run(compiler, folder, ["--release", "--target", "linux-arm64"],
             source, f"{state}\n".encode(),
-            ["qemu-aarch64", "-d", "in_asm,exec,nochain", "-D", trace])
-        counts[seed] = guest_instructions(trace)
+            ["qemu-aarch64", step, "-d", "exec,nochain", "-D", trace])
+        with trace.open("rb") as lines:
+            counts[seed] = sum(line.startswith(b"Trace ") for line in lines)
 
     # The fast loop uses seven instructions per trip. Guard the absolute
     # budget as well, so falling back to division for every seed fails.
-    assert min(counts.values()) >= trips, ("incomplete instruction trace", counts)
+    assert min(counts.values()) >= 2 * trips, ("incomplete instruction trace", counts)
     assert max(counts.values()) * 100 <= min(counts.values()) * 105, counts
     assert max(counts.values()) * 100 <= 7 * trips * 105, counts
     print("PASS #629 ARM64 guest instructions by seed", counts)
