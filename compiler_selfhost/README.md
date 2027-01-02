@@ -199,9 +199,10 @@ The standalone x86-64 compiler embeds selected runtime routines from
 the assembled code has no relocations. Normal bootstrap builds use the
 checked-in source and need no runtime code generator.
 
-The x86-64 production routines have a separate generator.
-Run `python3 tools/compress_blobs.py --x86-prod` after editing the assembly
-in `compiler/backend/x86_64/prod_ext/`.
+After editing assembly in the x86-64 or ARM64 `prod_ext` directory, run
+`python3 tools/compress_blobs.py --x86-prod --arm-prod` to regenerate the
+self-hosted runtimes. Run `python3 tools/build_ext_blobs.py` to update
+the full compiler’s runtime sections.
 
 The ARM64 and cross-platform host runtime generators are
 `python3 tools/selfhost_arm64.py` and `python3 tools/selfhost_hosts.py`.

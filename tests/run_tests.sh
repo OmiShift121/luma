@@ -4447,6 +4447,20 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+dns_args=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    dns_args+=(--qemu qemu-aarch64)
+fi
+for compiler in "$LUMA" "$BOOTSTRAP"; do
+    if python3 -B "$ROOT/tests/cli/dns_resolver.py" "$compiler" "${dns_args[@]}"; then
+        ok "Configured DNS, fallback and retries ($(basename "$compiler"))"
+    elif [ "$?" -eq 77 ]; then
+        skip "Configured DNS requires private network and mount namespaces"
+        break
+    else
+        fail "Configured DNS ($(basename "$compiler"))"
+    fi
+done
 if timeout 45s python3 tests/fs/loop_strings.py "$LUMA" "$BOOTSTRAP"; then
     ok "String loops bound temporary memory and retain the last live value"
 else
