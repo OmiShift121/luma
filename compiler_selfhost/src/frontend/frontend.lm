@@ -6840,6 +6840,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                         }
                     } else { emitIR(ir, OP_PUSH_STR(), addRodataStr(ir, mem, "assertion failed"), 0); }
                     emitIR(ir, OP_PANIC(), 0, 0);
+                    locate(ir, (token - TOK_BASE()) / 4);
                 } else { emitIR(ir, OP_TRAP(), 0, 0); }
                 if (peekK(ir) == TK_RPAREN()) { adv(ir); }
                 else { reportErr(ir, "E0303", "wrong number of arguments", "pass a condition and optional message", ln); }
@@ -6855,6 +6856,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                 if (peekK(ir) == TK_RPAREN()) { adv(ir); }
                 else { reportErr(ir, "E0303", "wrong number of arguments", "pass one panic message", ln); }
                 emitIR(ir, OP_PANIC(), 0, 0);
+                locate(ir, (token - TOK_BASE()) / 4);
                 return TY_VOID();
             }
             if (srcEqStr(mem, p, l, "print") || srcEqStr(mem, p, l, "println")) {

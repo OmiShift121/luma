@@ -494,7 +494,7 @@ export function addPatch(ir: i64[], codeOff: i64, kind: i64, target: i64, extra:
         }
         // After parsing, the token arena holds one suffix per IR instruction
         // and then one per pending trap. These two regions fit in every tier.
-        if (kind == PAT_INDEX() || (kind == PAT_HELPER() && target >= HLP_OVERFLOW() && target <= HLP_INDEX_DETAIL())) {
+        if (kind == PAT_INDEX() || (kind == PAT_HELPER() && target >= HLP_OVERFLOW() && target <= HLP_PANIC())) {
             let suffix = -1;
             if (ir[ST_TOK_CNT()] == -1) { suffix = ir[TOK_BASE() + ir[ST_TOK_POS()]]; }
             ir[TOK_BASE() + IR_MAX(ir) + idx] = suffix;

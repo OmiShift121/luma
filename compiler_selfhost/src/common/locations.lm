@@ -5,7 +5,7 @@ import {
     ST_TARGET, ST_LARGE, ST_IR_CNT, ST_TOK_CNT,
     ST_MAIN_FN, ST_RO_LEN, ST_ERR_CNT, TOK_BASE, PAT_BASE, IR_BASE, FN_BASE,
     ST_MEM_RO, ST_RO_MAX, SRC_MAX, MEM_RO, RO_MAX, compilerLimit, readCode32, patchCode32, addRodataStr,
-    OP_FUNC, OP_ADD, OP_MOD, OP_SHL, OP_SHR, OP_NEG, OP_IDX_LOAD, OP_IDX_STORE,
+    OP_FUNC, OP_PANIC, OP_ADD, OP_MOD, OP_SHL, OP_SHR, OP_NEG, OP_IDX_LOAD, OP_IDX_STORE,
     OP_INDEX_TYPED, OP_IDX_ADDR, OP_IDX_DEST, OP_STR_IDX, OP_VEC_SUM
 } from "./defs.lm";
 
@@ -67,7 +67,7 @@ export function reserveFiles(ir: i64[], mem: u8[]) {
 function checkedOp(op: i64): bool {
     return (op >= OP_ADD() && op <= OP_MOD()) || op == OP_NEG() || op == OP_SHL() || op == OP_SHR() ||
         op == OP_IDX_LOAD() || op == OP_IDX_STORE() || op == OP_INDEX_TYPED() || op == OP_IDX_ADDR() ||
-        op == OP_IDX_DEST() || op == OP_STR_IDX() || op == OP_VEC_SUM();
+        op == OP_PANIC() || op == OP_IDX_DEST() || op == OP_STR_IDX() || op == OP_VEC_SUM();
 }
 
 function locationTarget(tgt: i64): bool {
