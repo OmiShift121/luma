@@ -4,6 +4,7 @@ The current [project notice](NOTICE) lists both copyright holders.
 
 - Copyright (c) 2026–2027 Popsuk Klinmontha
 - Copyright (c) 2026–2027 Phapoom Saksri
+- Copyright (c) 2026–2027 Piyawat Nitayakun
 
 The Git history through [92b1d8a](https://github.com/luma-lang/luma/commit/92b1d8aeaca567756205ce077ecbaf3fb53ca506)
 also records contributions under these names, in alphabetical order.
