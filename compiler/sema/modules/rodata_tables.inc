@@ -41,30 +41,6 @@ g_ty_size:  .byte 0, 8, 1, 8, 8, 1, 2, 4, 1, 2, 4, 8, 4, 8     # bytes per array
 .Le_port_help:      .asciz "compile with an x86 target (e.g. --target linux-kernel, uefi, or x86_64) or use MMIO (memRead8/memWrite8)"
 .Lbi_ok:            .asciz "ok"
 .Lbi_err:           .asciz "err"
-.Lbi_net_tl:        .asciz "tcpListen"
-.Lbi_net_tlr:       .asciz "tcpListenReuse"
-.Lbi_net_ta:        .asciz "tcpAccept"
-.Lbi_net_tc:        .asciz "tcpConnect"
-.Lbi_net_sn:        .asciz "send"
-.Lbi_net_snb2:      .asciz "sendBytes"
-.Lbi_net_cpb:       .asciz "copyBytes"
-.Lbi_net_fhdr:      .asciz "findHeaderEnd"
-.Lbi_net_ru32:      .asciz "readU32BE"
-.Lbi_net_wu32:      .asciz "writeU32BE"
-.Lbi_net_ru64:      .asciz "readU64BE"
-.Lbi_net_wu64:      .asciz "writeU64BE"
-.Lbi_net_eqb:       .asciz "eqBytes"
-.Lbi_net_rv:        .asciz "recv"
-.Lbi_net_cl:        .asciz "close"
-.Lbi_net_ub:        .asciz "udpBind"
-.Lbi_net_us:        .asciz "udpSendTo"
-.Lbi_net_ur:        .asciz "udpRecv"
-.Lbi_net_urf:       .asciz "udpRecvFrom"
-.Lbi_net_usb:       .asciz "udpSendToBytes"
-.Lbi_net_urb:       .asciz "udpRecvBatch"
-.Lbi_net_usb2:      .asciz "udpSendBatch"
-.Lbi_net_rvb:       .asciz "recvBytes"
-.Lbi_net_wait:      .asciz "waitReadable"
 .Lbi_mem_read:      .asciz "memRead"
 .Lbi_mem_write:     .asciz "memWrite"
 .Lbi_mem_read8:     .asciz "memRead8"
@@ -84,459 +60,381 @@ SEC_RELRO
     .quad .Lbi_mem_write16;  .long BUILTIN_MEM_WRITE16,    2, TY_VOID, 0
     .quad .Lbi_mem_write32;  .long BUILTIN_MEM_WRITE32,    2, TY_VOID, 0
     .quad 0, 0, 0
+SEC_RODATA
+# Members of a builtin module: id (0 at the end), length, name
+.macro BUILTIN_NAME id, name
+    .short \id - BUILTIN_BASE + 1
+    .byte 773f - 772f
+772: .ascii "\name"
+773:
+.endm
+.p2align 2
 # Indexed by MOD_BUILTIN_* in defs.inc.
 .Lbi_modules:
-    .quad .Lbi_net_tab, .Lbi_fs_tab, .Lbi_os_tab
-    .quad .Lbi_uefi_tab, .Lbi_math_tab, .Lbi_sync_tab
-    .quad .Lbi_json_tab, .Lbi_regex_tab
-    .quad .Lbi_crypto_tab, .Lbi_encoding_tab, .Lbi_time_tab
-    .quad .Lbi_rand_tab, .Lbi_path_tab, .Lbi_gzip_tab, .Lbi_tls_tab
+    .long .Lbi_net_tab - .Lbi_modules, .Lbi_fs_tab - .Lbi_modules, .Lbi_os_tab - .Lbi_modules
+    .long .Lbi_uefi_tab - .Lbi_modules, .Lbi_math_tab - .Lbi_modules, .Lbi_sync_tab - .Lbi_modules
+    .long .Lbi_json_tab - .Lbi_modules, .Lbi_regex_tab - .Lbi_modules
+    .long .Lbi_crypto_tab - .Lbi_modules, .Lbi_encoding_tab - .Lbi_modules, .Lbi_time_tab - .Lbi_modules
+    .long .Lbi_rand_tab - .Lbi_modules, .Lbi_path_tab - .Lbi_modules, .Lbi_gzip_tab - .Lbi_modules, .Lbi_tls_tab - .Lbi_modules
+    .long .Lbi_uuid_tab - .Lbi_modules, .Lbi_bits_tab - .Lbi_modules, .Lbi_bytes_tab - .Lbi_modules
 .Lbi_net_tab:
-    .quad .Lbi_net_tl;       .long BUILTIN_NET_TCP_LISTEN, 0
-    .quad .Lbi_net_tlr;      .long BUILTIN_NET_TCP_LISTEN_REUSE, 0
-    .quad .Lbi_net_ta;       .long BUILTIN_NET_TCP_ACCEPT, 0
-    .quad .Lbi_net_tc;       .long BUILTIN_NET_TCP_CONNECT,0
-    .quad .Lbi_net_sn;       .long BUILTIN_NET_SEND,       0
-    .quad .Lbi_net_snb2;     .long BUILTIN_NET_SEND_BYTES, 0
-    .quad .Lbi_net_cpb;      .long BUILTIN_NET_COPY_BYTES, 0
-    .quad .Lbi_net_fhdr;     .long BUILTIN_NET_FIND_HDR,   0
-    .quad .Lbi_net_ru32;     .long BUILTIN_NET_READ_U32BE, 0
-    .quad .Lbi_net_wu32;     .long BUILTIN_NET_WRITE_U32BE, 0
-    .quad .Lbi_net_ru64;     .long BUILTIN_NET_READ_U64BE, 0
-    .quad .Lbi_net_wu64;     .long BUILTIN_NET_WRITE_U64BE, 0
-    .quad .Lbi_net_eqb;      .long BUILTIN_NET_EQ_BYTES,   0
-    .quad .Lbi_net_rv;       .long BUILTIN_NET_RECV,       0
-    .quad .Lbi_net_rvb;      .long BUILTIN_NET_RECV_BYTES, 0
-    .quad .Lbi_net_cl;       .long BUILTIN_NET_CLOSE,      0
-    .quad .Lbi_net_ub;       .long BUILTIN_NET_UDP_BIND,   0
-    .quad .Lbi_net_us;       .long BUILTIN_NET_UDP_SENDTO, 0
-    .quad .Lbi_net_ur;       .long BUILTIN_NET_UDP_RECV,   0
-    .quad .Lbi_net_urf;      .long BUILTIN_NET_UDP_RECV_FROM, 0
-    .quad .Lbi_net_usb;      .long BUILTIN_NET_UDP_SEND_BYTES, 0
-    .quad .Lbi_net_urb;      .long BUILTIN_NET_UDP_RECV_BATCH, 0
-    .quad .Lbi_net_usb2;     .long BUILTIN_NET_UDP_SEND_BATCH, 0
-    .quad .Lbi_net_wait;     .long BUILTIN_NET_WAIT,       0
-    .quad .Lbi_net_snb;      .long BUILTIN_NET_SET_NONBLOCK, 0
-    .quad .Lbi_net_epc;      .long BUILTIN_NET_EPOLL_CREATE, 0
-    .quad .Lbi_net_epa;      .long BUILTIN_NET_EPOLL_ADD,    0
-    .quad .Lbi_net_epm;      .long BUILTIN_NET_EPOLL_MOD,    0
-    .quad .Lbi_net_epd;      .long BUILTIN_NET_EPOLL_DEL,    0
-    .quad .Lbi_net_epw;      .long BUILTIN_NET_EPOLL_WAIT,   0
-    .quad .Lbi_net_pip4;     .long BUILTIN_NET_PEER_IPV4,    0
-    .quad .Lbi_net_shut;     .long BUILTIN_NET_SHUTDOWN,     0
-    .quad .Lbi_net_res;      .long BUILTIN_NET_RESOLVE,      0
-    .quad .Lbi_net_res6;     .long BUILTIN_NET_RESOLVE6,     0
-    .quad .Lbi_net_tl6;      .long BUILTIN_NET_TCP_LISTEN6,  0
-    .quad .Lbi_net_tc6;      .long BUILTIN_NET_TCP_CONNECT6, 0
-    .quad .Lbi_net_ub6;      .long BUILTIN_NET_UDP_BIND6,    0
-    .quad .Lbi_net_us6;      .long BUILTIN_NET_UDP_SENDTO6,  0
-    .quad .Lbi_net_ur6;      .long BUILTIN_NET_UDP_RECV6,    0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_NET_TCP_LISTEN, "tcpListen"
+    BUILTIN_NAME BUILTIN_NET_TCP_LISTEN_REUSE, "tcpListenReuse"
+    BUILTIN_NAME BUILTIN_NET_TCP_ACCEPT, "tcpAccept"
+    BUILTIN_NAME BUILTIN_NET_TCP_CONNECT, "tcpConnect"
+    BUILTIN_NAME BUILTIN_NET_SEND, "send"
+    BUILTIN_NAME BUILTIN_NET_SEND_BYTES, "sendBytes"
+    BUILTIN_NAME BUILTIN_NET_COPY_BYTES, "copyBytes"
+    BUILTIN_NAME BUILTIN_NET_FIND_HDR, "findHeaderEnd"
+    BUILTIN_NAME BUILTIN_NET_READ_U32BE, "readU32BE"
+    BUILTIN_NAME BUILTIN_NET_WRITE_U32BE, "writeU32BE"
+    BUILTIN_NAME BUILTIN_NET_READ_U64BE, "readU64BE"
+    BUILTIN_NAME BUILTIN_NET_WRITE_U64BE, "writeU64BE"
+    BUILTIN_NAME BUILTIN_NET_EQ_BYTES, "eqBytes"
+    BUILTIN_NAME BUILTIN_NET_RECV, "recv"
+    BUILTIN_NAME BUILTIN_NET_RECV_BYTES, "recvBytes"
+    BUILTIN_NAME BUILTIN_NET_CLOSE, "close"
+    BUILTIN_NAME BUILTIN_NET_UDP_BIND, "udpBind"
+    BUILTIN_NAME BUILTIN_NET_UDP_SENDTO, "udpSendTo"
+    BUILTIN_NAME BUILTIN_NET_UDP_RECV, "udpRecv"
+    BUILTIN_NAME BUILTIN_NET_UDP_RECV_FROM, "udpRecvFrom"
+    BUILTIN_NAME BUILTIN_NET_UDP_SEND_BYTES, "udpSendToBytes"
+    BUILTIN_NAME BUILTIN_NET_UDP_RECV_BATCH, "udpRecvBatch"
+    BUILTIN_NAME BUILTIN_NET_UDP_SEND_BATCH, "udpSendBatch"
+    BUILTIN_NAME BUILTIN_NET_WAIT, "waitReadable"
+    BUILTIN_NAME BUILTIN_NET_SET_NONBLOCK, "setNonBlocking"
+    BUILTIN_NAME BUILTIN_NET_EPOLL_CREATE, "epollCreate"
+    BUILTIN_NAME BUILTIN_NET_EPOLL_ADD, "epollAdd"
+    BUILTIN_NAME BUILTIN_NET_EPOLL_MOD, "epollMod"
+    BUILTIN_NAME BUILTIN_NET_EPOLL_DEL, "epollDel"
+    BUILTIN_NAME BUILTIN_NET_EPOLL_WAIT, "epollWait"
+    BUILTIN_NAME BUILTIN_NET_PEER_IPV4, "peerIpv4"
+    BUILTIN_NAME BUILTIN_NET_SHUTDOWN, "shutdown"
+    BUILTIN_NAME BUILTIN_NET_RESOLVE, "resolve"
+    BUILTIN_NAME BUILTIN_NET_RESOLVE6, "resolve6"
+    BUILTIN_NAME BUILTIN_NET_TCP_LISTEN6, "tcpListen6"
+    BUILTIN_NAME BUILTIN_NET_TCP_CONNECT6, "tcpConnect6"
+    BUILTIN_NAME BUILTIN_NET_UDP_BIND6, "udpBind6"
+    BUILTIN_NAME BUILTIN_NET_UDP_SENDTO6, "udpSendTo6"
+    BUILTIN_NAME BUILTIN_NET_UDP_RECV6, "udpRecvFrom6"
+    .short 0
 .Lbi_sync_tab:
-    .quad .Lbi_sync_sp;      .long BUILTIN_SYNC_SPAWN,       0
-    .quad .Lbi_sync_jn;      .long BUILTIN_SYNC_JOIN,        0
-    .quad .Lbi_sync_an;      .long BUILTIN_SYNC_ATOMIC_NEW,  0
-    .quad .Lbi_sync_al;      .long BUILTIN_SYNC_ATOMIC_LOAD, 0
-    .quad .Lbi_sync_as;      .long BUILTIN_SYNC_ATOMIC_STORE,0
-    .quad .Lbi_sync_aa;      .long BUILTIN_SYNC_ATOMIC_ADD,  0
-    .quad .Lbi_sync_ac;      .long BUILTIN_SYNC_ATOMIC_CAS,  0
-    .quad .Lbi_sync_af;      .long BUILTIN_SYNC_ATOMIC_FREE, 0
-    .quad .Lbi_sync_mn;      .long BUILTIN_SYNC_MUTEX_NEW,   0
-    .quad .Lbi_sync_ml;      .long BUILTIN_SYNC_MUTEX_LOCK,  0
-    .quad .Lbi_sync_mu;      .long BUILTIN_SYNC_MUTEX_UNLOCK,0
-    .quad .Lbi_sync_mf;      .long BUILTIN_SYNC_MUTEX_FREE,  0
-    .quad .Lbi_sync_cn;      .long BUILTIN_SYNC_CHAN_NEW,    0
-    .quad .Lbi_sync_cs;      .long BUILTIN_SYNC_CHAN_SEND,   0
-    .quad .Lbi_sync_cr;      .long BUILTIN_SYNC_CHAN_RECV,   0
-    .quad .Lbi_sync_cc;      .long BUILTIN_SYNC_CHAN_CLOSE,  0
-    .quad .Lbi_sync_cf;      .long BUILTIN_SYNC_CHAN_FREE,   0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_SYNC_SPAWN, "spawn"
+    BUILTIN_NAME BUILTIN_SYNC_JOIN, "join"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_NEW, "atomicNew"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_LOAD, "atomicLoad"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_STORE, "atomicStore"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_ADD, "atomicAdd"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_CAS, "atomicCas"
+    BUILTIN_NAME BUILTIN_SYNC_ATOMIC_FREE, "atomicFree"
+    BUILTIN_NAME BUILTIN_SYNC_MUTEX_NEW, "mutexNew"
+    BUILTIN_NAME BUILTIN_SYNC_MUTEX_LOCK, "mutexLock"
+    BUILTIN_NAME BUILTIN_SYNC_MUTEX_UNLOCK, "mutexUnlock"
+    BUILTIN_NAME BUILTIN_SYNC_MUTEX_FREE, "mutexFree"
+    BUILTIN_NAME BUILTIN_SYNC_CHAN_NEW, "chanNew"
+    BUILTIN_NAME BUILTIN_SYNC_CHAN_SEND, "chanSend"
+    BUILTIN_NAME BUILTIN_SYNC_CHAN_RECV, "chanRecv"
+    BUILTIN_NAME BUILTIN_SYNC_CHAN_CLOSE, "chanClose"
+    BUILTIN_NAME BUILTIN_SYNC_CHAN_FREE, "chanFree"
+    .short 0
 .Lbi_fs_tab:
-    .quad .Lbi_fs_open_read;   .long BUILTIN_FS_OPEN_READ,   0
-    .quad .Lbi_fs_open_write;  .long BUILTIN_FS_OPEN_WRITE,  0
-    .quad .Lbi_fs_open_append; .long BUILTIN_FS_OPEN_APPEND, 0
-    .quad .Lbi_fs_read;        .long BUILTIN_FS_READ,        0
-    .quad .Lbi_fs_write;       .long BUILTIN_FS_WRITE,       0
-    .quad .Lbi_net_cl;         .long BUILTIN_FS_CLOSE,       0
-    .quad .Lbi_fs_rf;        .long BUILTIN_FS_READ_FILE,   0
-    .quad .Lbi_fs_wf;        .long BUILTIN_FS_WRITE_FILE,  0
-    .quad .Lbi_fs_rb;        .long BUILTIN_FS_READ_BYTES,  0
-    .quad .Lbi_fs_wb;        .long BUILTIN_FS_WRITE_BYTES, 0
-    .quad .Lbi_fs_we;        .long BUILTIN_FS_WRITE_EXEC,  0
-    .quad .Lbi_fs_ex;        .long BUILTIN_FS_EXISTS,      0
-    .quad .Lbi_fs_rm;        .long BUILTIN_FS_REMOVE,      0
-    .quad .Lbi_fs_rl;        .long BUILTIN_FS_READ_LINE,   0
-    .quad .Lbi_fs_mk;        .long BUILTIN_FS_MKDIR,       0
-    .quad .Lbi_fs_rd;        .long BUILTIN_FS_RMDIR,       0
-    .quad .Lbi_fs_id;        .long BUILTIN_FS_IS_DIR,      0
-    .quad .Lbi_fs_if;        .long BUILTIN_FS_IS_FILE,     0
-    .quad .Lbi_fs_sz;        .long BUILTIN_FS_FILE_SIZE,   0
-    .quad .Lbi_fs_rn;        .long BUILTIN_FS_RENAME,      0
-    .quad .Lbi_fs_ld;        .long BUILTIN_FS_LIST_DIR,    0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_FS_OPEN_READ, "openRead"
+    BUILTIN_NAME BUILTIN_FS_OPEN_WRITE, "openWrite"
+    BUILTIN_NAME BUILTIN_FS_OPEN_APPEND, "openAppend"
+    BUILTIN_NAME BUILTIN_FS_READ, "read"
+    BUILTIN_NAME BUILTIN_FS_WRITE, "write"
+    BUILTIN_NAME BUILTIN_FS_CLOSE, "close"
+    BUILTIN_NAME BUILTIN_FS_READ_FILE, "readFile"
+    BUILTIN_NAME BUILTIN_FS_WRITE_FILE, "writeFile"
+    BUILTIN_NAME BUILTIN_FS_READ_BYTES, "readBytes"
+    BUILTIN_NAME BUILTIN_FS_WRITE_BYTES, "writeBytes"
+    BUILTIN_NAME BUILTIN_FS_WRITE_EXEC, "writeExec"
+    BUILTIN_NAME BUILTIN_FS_EXISTS, "exists"
+    BUILTIN_NAME BUILTIN_FS_REMOVE, "remove"
+    BUILTIN_NAME BUILTIN_FS_READ_LINE, "readLine"
+    BUILTIN_NAME BUILTIN_FS_MKDIR, "mkdir"
+    BUILTIN_NAME BUILTIN_FS_RMDIR, "rmdir"
+    BUILTIN_NAME BUILTIN_FS_IS_DIR, "isDir"
+    BUILTIN_NAME BUILTIN_FS_IS_FILE, "isFile"
+    BUILTIN_NAME BUILTIN_FS_FILE_SIZE, "fileSize"
+    BUILTIN_NAME BUILTIN_FS_RENAME, "rename"
+    BUILTIN_NAME BUILTIN_FS_LIST_DIR, "listDir"
+    .short 0
 .Lbi_os_tab:
-    .quad .Lbi_os_ac;        .long BUILTIN_OS_ARGC,        0
-    .quad .Lbi_os_ag;        .long BUILTIN_OS_ARG,         0
-    .quad .Lbi_os_as;        .long BUILTIN_OS_ARG_STR,     0
-    .quad .Lbi_os_ev;        .long BUILTIN_OS_ENV,         0
-    .quad .Lbi_os_nm;        .long BUILTIN_OS_NOW_MS,      0
-    .quad .Lbi_os_ex;        .long BUILTIN_OS_EXIT,        0
-    .quad .Lbi_os_pd;        .long BUILTIN_OS_PID,         0
-    .quad .Lbi_os_fk;        .long BUILTIN_OS_FORK,        0
-    .quad .Lbi_os_sl;        .long BUILTIN_OS_SLEEP_MS,    0
-    .quad .Lbi_os_cw;        .long BUILTIN_OS_CWD,         0
-    .quad .Lbi_os_cd;        .long BUILTIN_OS_CHDIR,       0
-    .quad .Lbi_os_xc;        .long BUILTIN_OS_EXEC,        0
-    .quad .Lbi_os_xo;        .long BUILTIN_OS_EXEC_OUT,    0
-    .quad .Lbi_os_sm;        .long BUILTIN_OS_STR_MARK,    0
-    .quad .Lbi_os_sr;        .long BUILTIN_OS_STR_REWIND,  0
-    .quad .Lbi_os_sa;        .long BUILTIN_OS_STR_ALLOC,   0
-    .quad .Lbi_os_ps;        .long BUILTIN_OS_PTR_TO_STR,  0
-    .quad .Lbi_os_cpu;       .long BUILTIN_OS_CPU_COUNT,   0
-    .quad .Lbi_os_plat;      .long BUILTIN_OS_PLATFORM,    0
-    .quad .Lbi_os_arch;      .long BUILTIN_OS_ARCH,        0
-    .quad .Lbi_os_kill;      .long BUILTIN_OS_KILL,        0
-    .quad .Lbi_os_tmp;       .long BUILTIN_OS_TEMP_DIR,    0
-    .quad 0, 0
-.Lbi_sqrt:  .asciz "sqrt"
-.Lbi_abs:   .asciz "abs"
-.Lbi_floor: .asciz "floor"
-.Lbi_ceil:  .asciz "ceil"
-.Lbi_round: .asciz "round"
-.Lbi_trunc: .asciz "trunc"
-.Lbi_min:   .asciz "min"
-.Lbi_max:   .asciz "max"
-.Lbi_isnan: .asciz "isNaN"
-.Lbi_isinf: .asciz "isInf"
-.Lbi_fmod:  .asciz "fmod"
-.Lbi_sin:   .asciz "sin"
-.Lbi_cos:   .asciz "cos"
-.Lbi_tan:   .asciz "tan"
-.Lbi_exp:   .asciz "exp"
-.Lbi_ln:    .asciz "ln"
-.Lbi_log2:  .asciz "log2"
-.Lbi_log10: .asciz "log10"
-.Lbi_pow:   .asciz "pow"
-.Lbi_atan:  .asciz "atan"
-.Lbi_atan2: .asciz "atan2"
-.Lbi_asin:  .asciz "asin"
-.Lbi_acos:  .asciz "acos"
-.Lbi_pi:    .asciz "pi"
-.Lbi_e:     .asciz "e"
-.Lbi_net_snb:  .asciz "setNonBlocking"
-.Lbi_net_pip4: .asciz "peerIpv4"
-.Lbi_net_epc:  .asciz "epollCreate"
-.Lbi_net_epa:  .asciz "epollAdd"
-.Lbi_net_epm:  .asciz "epollMod"
-.Lbi_net_epd:  .asciz "epollDel"
-.Lbi_net_epw:  .asciz "epollWait"
+    BUILTIN_NAME BUILTIN_OS_ARGC, "argc"
+    BUILTIN_NAME BUILTIN_OS_ARG, "arg"
+    BUILTIN_NAME BUILTIN_OS_ARG_STR, "argStr"
+    BUILTIN_NAME BUILTIN_OS_ENV, "env"
+    BUILTIN_NAME BUILTIN_OS_NOW_MS, "nowMs"
+    BUILTIN_NAME BUILTIN_OS_EXIT, "exit"
+    BUILTIN_NAME BUILTIN_OS_PID, "pid"
+    BUILTIN_NAME BUILTIN_OS_FORK, "fork"
+    BUILTIN_NAME BUILTIN_OS_SLEEP_MS, "sleepMs"
+    BUILTIN_NAME BUILTIN_OS_CWD, "cwd"
+    BUILTIN_NAME BUILTIN_OS_CHDIR, "chdir"
+    BUILTIN_NAME BUILTIN_OS_EXEC, "exec"
+    BUILTIN_NAME BUILTIN_OS_EXEC_OUT, "execOutput"
+    BUILTIN_NAME BUILTIN_OS_STR_MARK, "strMark"
+    BUILTIN_NAME BUILTIN_OS_STR_REWIND, "strRewind"
+    BUILTIN_NAME BUILTIN_OS_STR_ALLOC, "strAlloc"
+    BUILTIN_NAME BUILTIN_OS_PTR_TO_STR, "ptrToStr"
+    BUILTIN_NAME BUILTIN_OS_CPU_COUNT, "cpuCount"
+    BUILTIN_NAME BUILTIN_OS_PLATFORM, "platform"
+    BUILTIN_NAME BUILTIN_OS_ARCH, "arch"
+    BUILTIN_NAME BUILTIN_OS_KILL, "kill"
+    BUILTIN_NAME BUILTIN_OS_TEMP_DIR, "tempDir"
+    .short 0
 .Lbi_sync_sp:  .asciz "spawn"
-.Lbi_sync_jn:  .asciz "join"
-.Lbi_sync_an:  .asciz "atomicNew"
-.Lbi_sync_al:  .asciz "atomicLoad"
-.Lbi_sync_as:  .asciz "atomicStore"
-.Lbi_sync_aa:  .asciz "atomicAdd"
-.Lbi_sync_ac:  .asciz "atomicCas"
-.Lbi_sync_af:  .asciz "atomicFree"
-.Lbi_sync_mn:  .asciz "mutexNew"
-.Lbi_sync_ml:  .asciz "mutexLock"
-.Lbi_sync_mu:  .asciz "mutexUnlock"
-.Lbi_sync_mf:  .asciz "mutexFree"
-.Lbi_sync_cn:  .asciz "chanNew"
-.Lbi_sync_cs:  .asciz "chanSend"
-.Lbi_sync_cr:  .asciz "chanRecv"
-.Lbi_sync_cc:  .asciz "chanClose"
-.Lbi_sync_cf:  .asciz "chanFree"
 .balign 8
 .Lbi_math_tab:
-    .quad .Lbi_sqrt;  .long BUILTIN_MATH_SQRT,   0
-    .quad .Lbi_abs;   .long BUILTIN_MATH_ABS,    0
-    .quad .Lbi_floor; .long BUILTIN_MATH_FLOOR,  0
-    .quad .Lbi_ceil;  .long BUILTIN_MATH_CEIL,   0
-    .quad .Lbi_round; .long BUILTIN_MATH_ROUND,  0
-    .quad .Lbi_trunc; .long BUILTIN_MATH_TRUNC,  0
-    .quad .Lbi_min;   .long BUILTIN_MATH_MIN,    0
-    .quad .Lbi_max;   .long BUILTIN_MATH_MAX,    0
-    .quad .Lbi_isnan; .long BUILTIN_MATH_IS_NAN, 0
-    .quad .Lbi_isinf; .long BUILTIN_MATH_IS_INF, 0
-    .quad .Lbi_fmod;  .long BUILTIN_MATH_FMOD,   0
-    .quad .Lbi_sin;   .long BUILTIN_MATH_SIN,    0
-    .quad .Lbi_cos;   .long BUILTIN_MATH_COS,    0
-    .quad .Lbi_tan;   .long BUILTIN_MATH_TAN,    0
-    .quad .Lbi_exp;   .long BUILTIN_MATH_EXP,    0
-    .quad .Lbi_ln;    .long BUILTIN_MATH_LN,     0
-    .quad .Lbi_log2;  .long BUILTIN_MATH_LOG2,   0
-    .quad .Lbi_log10; .long BUILTIN_MATH_LOG10,  0
-    .quad .Lbi_pow;   .long BUILTIN_MATH_POW,    0
-    .quad .Lbi_atan;  .long BUILTIN_MATH_ATAN,   0
-    .quad .Lbi_atan2; .long BUILTIN_MATH_ATAN2,  0
-    .quad .Lbi_asin;  .long BUILTIN_MATH_ASIN,   0
-    .quad .Lbi_acos;  .long BUILTIN_MATH_ACOS,   0
-    .quad .Lbi_pi;    .long BUILTIN_MATH_PI,     0
-    .quad .Lbi_e;     .long BUILTIN_MATH_E,      0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_MATH_SQRT, "sqrt"
+    BUILTIN_NAME BUILTIN_MATH_ABS, "abs"
+    BUILTIN_NAME BUILTIN_MATH_FLOOR, "floor"
+    BUILTIN_NAME BUILTIN_MATH_CEIL, "ceil"
+    BUILTIN_NAME BUILTIN_MATH_ROUND, "round"
+    BUILTIN_NAME BUILTIN_MATH_TRUNC, "trunc"
+    BUILTIN_NAME BUILTIN_MATH_MIN, "min"
+    BUILTIN_NAME BUILTIN_MATH_MAX, "max"
+    BUILTIN_NAME BUILTIN_MATH_IS_NAN, "isNaN"
+    BUILTIN_NAME BUILTIN_MATH_IS_INF, "isInf"
+    BUILTIN_NAME BUILTIN_MATH_FMOD, "fmod"
+    BUILTIN_NAME BUILTIN_MATH_SIN, "sin"
+    BUILTIN_NAME BUILTIN_MATH_COS, "cos"
+    BUILTIN_NAME BUILTIN_MATH_TAN, "tan"
+    BUILTIN_NAME BUILTIN_MATH_EXP, "exp"
+    BUILTIN_NAME BUILTIN_MATH_LN, "ln"
+    BUILTIN_NAME BUILTIN_MATH_LOG2, "log2"
+    BUILTIN_NAME BUILTIN_MATH_LOG10, "log10"
+    BUILTIN_NAME BUILTIN_MATH_POW, "pow"
+    BUILTIN_NAME BUILTIN_MATH_ATAN, "atan"
+    BUILTIN_NAME BUILTIN_MATH_ATAN2, "atan2"
+    BUILTIN_NAME BUILTIN_MATH_ASIN, "asin"
+    BUILTIN_NAME BUILTIN_MATH_ACOS, "acos"
+    BUILTIN_NAME BUILTIN_MATH_PI, "pi"
+    BUILTIN_NAME BUILTIN_MATH_E, "e"
+    .short 0
 .Lbi_json_tab:
-    .quad .Lbi_j_val;   .long BUILTIN_JSON_VALIDATE,      0
-    .quad .Lbi_j_has;   .long BUILTIN_JSON_HAS,           0
-    .quad .Lbi_j_gstr;  .long BUILTIN_JSON_GET_STR,       0
-    .quad .Lbi_j_gint;  .long BUILTIN_JSON_GET_INT,       0
-    .quad .Lbi_j_gflt;  .long BUILTIN_JSON_GET_FLOAT,     0
-    .quad .Lbi_j_gbool; .long BUILTIN_JSON_GET_BOOL,      0
-    .quad .Lbi_j_graw;  .long BUILTIN_JSON_GET_RAW,       0
-    .quad .Lbi_j_gpath; .long BUILTIN_JSON_GET_PATH,      0
-    .quad .Lbi_j_alen;  .long BUILTIN_JSON_ARRAY_LEN,     0
-    .quad .Lbi_j_aget;  .long BUILTIN_JSON_ARRAY_GET,     0
-    .quad .Lbi_j_sstr;  .long BUILTIN_JSON_STRINGIFY_STR, 0
-    .quad .Lbi_j_min;   .long BUILTIN_JSON_MINIFY,        0
-    .quad .Lbi_j_cnt;   .long BUILTIN_JSON_COUNT_MATCHES, 0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_JSON_VALIDATE, "validate"
+    BUILTIN_NAME BUILTIN_JSON_HAS, "has"
+    BUILTIN_NAME BUILTIN_JSON_GET_STR, "getStr"
+    BUILTIN_NAME BUILTIN_JSON_GET_INT, "getInt"
+    BUILTIN_NAME BUILTIN_JSON_GET_FLOAT, "getFloat"
+    BUILTIN_NAME BUILTIN_JSON_GET_BOOL, "getBool"
+    BUILTIN_NAME BUILTIN_JSON_GET_RAW, "getRaw"
+    BUILTIN_NAME BUILTIN_JSON_GET_PATH, "getPath"
+    BUILTIN_NAME BUILTIN_JSON_ARRAY_LEN, "arrayLen"
+    BUILTIN_NAME BUILTIN_JSON_ARRAY_GET, "arrayGet"
+    BUILTIN_NAME BUILTIN_JSON_STRINGIFY_STR, "stringifyStr"
+    BUILTIN_NAME BUILTIN_JSON_MINIFY, "minify"
+    BUILTIN_NAME BUILTIN_JSON_COUNT_MATCHES, "countMatches"
+    .short 0
 .Lbi_regex_tab:
-    .quad .Lbi_r_test;  .long BUILTIN_REGEX_TEST,         0
-    .quad .Lbi_r_find;  .long BUILTIN_REGEX_FIND,         0
-    .quad .Lbi_r_fidx;  .long BUILTIN_REGEX_FIND_INDEX,   0
-    .quad .Lbi_r_cnt;   .long BUILTIN_REGEX_COUNT,        0
-    .quad .Lbi_r_fall;  .long BUILTIN_REGEX_FIND_ALL,     0
-    .quad .Lbi_r_repl;  .long BUILTIN_REGEX_REPLACE,      0
-    .quad .Lbi_r_repla; .long BUILTIN_REGEX_REPLACE_ALL,  0
-    .quad .Lbi_r_split; .long BUILTIN_REGEX_SPLIT,        0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_REGEX_TEST, "test"
+    BUILTIN_NAME BUILTIN_REGEX_FIND, "find"
+    BUILTIN_NAME BUILTIN_REGEX_FIND_INDEX, "findIndex"
+    BUILTIN_NAME BUILTIN_REGEX_COUNT, "count"
+    BUILTIN_NAME BUILTIN_REGEX_FIND_ALL, "findAll"
+    BUILTIN_NAME BUILTIN_REGEX_REPLACE, "replace"
+    BUILTIN_NAME BUILTIN_REGEX_REPLACE_ALL, "replaceAll"
+    BUILTIN_NAME BUILTIN_REGEX_SPLIT, "split"
+    .short 0
 .Lbi_crypto_tab:
-    .quad .Lbi_c_sha;    .long BUILTIN_CRYPTO_SHA256,        0
-    .quad .Lbi_c_shab;   .long BUILTIN_CRYPTO_SHA256_B,      0
-    .quad .Lbi_c_hmac;   .long BUILTIN_CRYPTO_HMAC256,       0
-    .quad .Lbi_c_randb;  .long BUILTIN_CRYPTO_RAND_B,        0
-    .quad .Lbi_c_md5;    .long BUILTIN_CRYPTO_MD5,           0
-    .quad .Lbi_c_md5b;   .long BUILTIN_CRYPTO_MD5_B,         0
-    .quad .Lbi_c_sha1;   .long BUILTIN_CRYPTO_SHA1,          0
-    .quad .Lbi_c_sha384; .long BUILTIN_CRYPTO_SHA384,        0
-    .quad .Lbi_c_sha512; .long BUILTIN_CRYPTO_SHA512,        0
-    .quad .Lbi_c_hm384;  .long BUILTIN_CRYPTO_HMAC384,       0
-    .quad .Lbi_c_hm512;  .long BUILTIN_CRYPTO_HMAC512,       0
-    .quad .Lbi_c_hkext;  .long BUILTIN_CRYPTO_HKDF_EXT,      0
-    .quad .Lbi_c_hkexp;  .long BUILTIN_CRYPTO_HKDF_EXP,      0
-    .quad .Lbi_c_a128e;  .long BUILTIN_CRYPTO_AES128_GCM_ENC,0
-    .quad .Lbi_c_a128d;  .long BUILTIN_CRYPTO_AES128_GCM_DEC,0
-    .quad .Lbi_c_a256e;  .long BUILTIN_CRYPTO_AES256_GCM_ENC,0
-    .quad .Lbi_c_a256d;  .long BUILTIN_CRYPTO_AES256_GCM_DEC,0
-    .quad .Lbi_c_cce;    .long BUILTIN_CRYPTO_CHACHA_ENC,    0
-    .quad .Lbi_c_ccd;    .long BUILTIN_CRYPTO_CHACHA_DEC,    0
-    .quad .Lbi_c_xpub;   .long BUILTIN_CRYPTO_X25519_PUB,    0
-    .quad .Lbi_c_xshr;   .long BUILTIN_CRYPTO_X25519_SHARED, 0
-    .quad .Lbi_c_edpub;  .long BUILTIN_CRYPTO_ED25519_PUB,   0
-    .quad .Lbi_c_edsig;  .long BUILTIN_CRYPTO_ED25519_SIGN,  0
-    .quad .Lbi_c_edver;  .long BUILTIN_CRYPTO_ED25519_VERIFY,0
-    .quad .Lbi_c_p2pub;  .long BUILTIN_CRYPTO_P256_PUB,      0
-    .quad .Lbi_c_p2shr;  .long BUILTIN_CRYPTO_P256_SHARED,   0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA256, "sha256"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA256_B, "sha256Bytes"
+    BUILTIN_NAME BUILTIN_CRYPTO_HMAC256, "hmacSha256"
+    BUILTIN_NAME BUILTIN_CRYPTO_RAND_B, "randomBytes"
+    BUILTIN_NAME BUILTIN_CRYPTO_MD5, "md5"
+    BUILTIN_NAME BUILTIN_CRYPTO_MD5_B, "md5Bytes"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA1, "sha1"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA384, "sha384"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA512, "sha512"
+    BUILTIN_NAME BUILTIN_CRYPTO_HMAC384, "hmacSha384"
+    BUILTIN_NAME BUILTIN_CRYPTO_HMAC512, "hmacSha512"
+    BUILTIN_NAME BUILTIN_CRYPTO_HKDF_EXT, "hkdfExtract"
+    BUILTIN_NAME BUILTIN_CRYPTO_HKDF_EXP, "hkdfExpand"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES128_GCM_ENC, "aes128GcmEncrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES128_GCM_DEC, "aes128GcmDecrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES256_GCM_ENC, "aes256GcmEncrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES256_GCM_DEC, "aes256GcmDecrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_CHACHA_ENC, "chacha20Poly1305Encrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_CHACHA_DEC, "chacha20Poly1305Decrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_X25519_PUB, "x25519Public"
+    BUILTIN_NAME BUILTIN_CRYPTO_X25519_SHARED, "x25519Shared"
+    BUILTIN_NAME BUILTIN_CRYPTO_ED25519_PUB, "ed25519Public"
+    BUILTIN_NAME BUILTIN_CRYPTO_ED25519_SIGN, "ed25519Sign"
+    BUILTIN_NAME BUILTIN_CRYPTO_ED25519_VERIFY, "ed25519Verify"
+    BUILTIN_NAME BUILTIN_CRYPTO_P256_PUB, "p256Public"
+    BUILTIN_NAME BUILTIN_CRYPTO_P256_SHARED, "p256Shared"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA3_256, "sha3_256"
+    BUILTIN_NAME BUILTIN_CRYPTO_SHA3_512, "sha3_512"
+    BUILTIN_NAME BUILTIN_CRYPTO_BLAKE2B, "blake2b"
+    BUILTIN_NAME BUILTIN_CRYPTO_PBKDF2_SHA256, "pbkdf2Sha256"
+    BUILTIN_NAME BUILTIN_CRYPTO_HMAC_SHA1, "hmacSha1"
+    BUILTIN_NAME BUILTIN_CRYPTO_HMAC_MD5, "hmacMd5"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES128_CTR_XOR, "aes128CtrXor"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES256_CTR_XOR, "aes256CtrXor"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES128_CBC_ENC, "aes128CbcEncrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES128_CBC_DEC, "aes128CbcDecrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES256_CBC_ENC, "aes256CbcEncrypt"
+    BUILTIN_NAME BUILTIN_CRYPTO_AES256_CBC_DEC, "aes256CbcDecrypt"
+    .short 0
 .Lbi_gzip_tab:
-    .quad .Lbi_gz_comp;  .long BUILTIN_GZIP_COMPRESS,        0
-    .quad .Lbi_gz_dec;   .long BUILTIN_GZIP_DECOMPRESS,      0
-    .quad .Lbi_gz_def;   .long BUILTIN_GZIP_DEFLATE,         0
-    .quad .Lbi_gz_inf;   .long BUILTIN_GZIP_INFLATE,         0
-    .quad .Lbi_gz_crc;   .long BUILTIN_GZIP_CRC32,           0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_GZIP_COMPRESS, "compress"
+    BUILTIN_NAME BUILTIN_GZIP_DECOMPRESS, "decompress"
+    BUILTIN_NAME BUILTIN_GZIP_DEFLATE, "deflate"
+    BUILTIN_NAME BUILTIN_GZIP_INFLATE, "inflate"
+    BUILTIN_NAME BUILTIN_GZIP_CRC32, "crc32"
+    .short 0
 .Lbi_tls_tab:
-    .quad .Lbi_t_conn;   .long BUILTIN_TLS_CONNECT,          0
-    .quad .Lbi_t_connv;  .long BUILTIN_TLS_CONNECT_VER,      0
-    .quad .Lbi_t_lstn;   .long BUILTIN_TLS_LISTEN,           0
-    .quad .Lbi_t_lstnv;  .long BUILTIN_TLS_LISTEN_VER,       0
-    .quad .Lbi_t_acc;    .long BUILTIN_TLS_ACCEPT,           0
-    .quad .Lbi_t_snd;    .long BUILTIN_TLS_SEND,             0
-    .quad .Lbi_t_sndb;   .long BUILTIN_TLS_SEND_BYTES,       0
-    .quad .Lbi_t_rcv;    .long BUILTIN_TLS_RECV,             0
-    .quad .Lbi_t_rcvb;   .long BUILTIN_TLS_RECV_BYTES,       0
-    .quad .Lbi_t_ver;    .long BUILTIN_TLS_VERSION,          0
-    .quad .Lbi_t_cls;    .long BUILTIN_TLS_CLOSE,            0
-    .quad .Lbi_t_dconn;  .long BUILTIN_TLS_DTLS_CONNECT,     0
-    .quad .Lbi_t_dlstn;  .long BUILTIN_TLS_DTLS_LISTEN,      0
-    .quad .Lbi_t_dacc;   .long BUILTIN_TLS_DTLS_ACCEPT,      0
-    .quad .Lbi_t_wrap;   .long BUILTIN_TLS_WRAP_FD,          0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_TLS_CONNECT, "connect"
+    BUILTIN_NAME BUILTIN_TLS_CONNECT_VER, "connectVersion"
+    BUILTIN_NAME BUILTIN_TLS_LISTEN, "listen"
+    BUILTIN_NAME BUILTIN_TLS_LISTEN_VER, "listenVersion"
+    BUILTIN_NAME BUILTIN_TLS_ACCEPT, "accept"
+    BUILTIN_NAME BUILTIN_TLS_SEND, "send"
+    BUILTIN_NAME BUILTIN_TLS_SEND_BYTES, "sendBytes"
+    BUILTIN_NAME BUILTIN_TLS_RECV, "recv"
+    BUILTIN_NAME BUILTIN_TLS_RECV_BYTES, "recvBytes"
+    BUILTIN_NAME BUILTIN_TLS_VERSION, "protocolVersion"
+    BUILTIN_NAME BUILTIN_TLS_CLOSE, "close"
+    BUILTIN_NAME BUILTIN_TLS_DTLS_CONNECT, "dtlsConnect"
+    BUILTIN_NAME BUILTIN_TLS_DTLS_LISTEN, "dtlsListen"
+    BUILTIN_NAME BUILTIN_TLS_DTLS_ACCEPT, "dtlsAccept"
+    BUILTIN_NAME BUILTIN_TLS_WRAP_FD, "wrapFd"
+    .short 0
+.Lbi_uuid_tab:
+    BUILTIN_NAME BUILTIN_UUID_V4, "v4"
+    BUILTIN_NAME BUILTIN_UUID_V7, "v7"
+    BUILTIN_NAME BUILTIN_UUID_NIL, "nil"
+    BUILTIN_NAME BUILTIN_UUID_IS_VALID, "isValid"
+    BUILTIN_NAME BUILTIN_UUID_VERSION, "version"
+    BUILTIN_NAME BUILTIN_UUID_VARIANT, "variant"
+    BUILTIN_NAME BUILTIN_UUID_V3, "v3"
+    BUILTIN_NAME BUILTIN_UUID_V5, "v5"
+    BUILTIN_NAME BUILTIN_UUID_TO_BYTES, "toBytes"
+    BUILTIN_NAME BUILTIN_UUID_FROM_BYTES, "fromBytes"
+    .short 0
+.Lbi_bits_tab:
+    BUILTIN_NAME BUILTIN_BITS_POPCOUNT, "popcount"
+    BUILTIN_NAME BUILTIN_BITS_CLZ, "clz"
+    BUILTIN_NAME BUILTIN_BITS_CTZ, "ctz"
+    BUILTIN_NAME BUILTIN_BITS_WIDTH, "width"
+    BUILTIN_NAME BUILTIN_BITS_ROTL, "rotl"
+    BUILTIN_NAME BUILTIN_BITS_ROTR, "rotr"
+    BUILTIN_NAME BUILTIN_BITS_BSWAP, "bswap"
+    BUILTIN_NAME BUILTIN_BITS_BITREVERSE, "bitReverse"
+    BUILTIN_NAME BUILTIN_BITS_IS_POW2, "isPow2"
+    .short 0
+.Lbi_bytes_tab:
+    BUILTIN_NAME BUILTIN_BYTES_COPY, "copy"
+    BUILTIN_NAME BUILTIN_BYTES_FILL, "fill"
+    BUILTIN_NAME BUILTIN_BYTES_COMPARE, "compare"
+    BUILTIN_NAME BUILTIN_BYTES_EQUAL, "equal"
+    BUILTIN_NAME BUILTIN_BYTES_FIND_BYTE, "findByte"
+    .short 0
 .Lbi_encoding_tab:
-    .quad .Lbi_e_b64e;  .long BUILTIN_ENC_B64_ENC,        0
-    .quad .Lbi_e_b64d;  .long BUILTIN_ENC_B64_DEC,        0
-    .quad .Lbi_e_hexe;  .long BUILTIN_ENC_HEX_ENC,        0
-    .quad .Lbi_e_hexd;  .long BUILTIN_ENC_HEX_DEC,        0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_ENC_B64_ENC, "base64Encode"
+    BUILTIN_NAME BUILTIN_ENC_B64_DEC, "base64Decode"
+    BUILTIN_NAME BUILTIN_ENC_HEX_ENC, "hexEncode"
+    BUILTIN_NAME BUILTIN_ENC_HEX_DEC, "hexDecode"
+    BUILTIN_NAME BUILTIN_ENC_B64U_ENC, "base64UrlEncode"
+    BUILTIN_NAME BUILTIN_ENC_B64U_DEC, "base64UrlDecode"
+    BUILTIN_NAME BUILTIN_ENC_BASE32_ENC, "base32Encode"
+    BUILTIN_NAME BUILTIN_ENC_BASE32_DEC, "base32Decode"
+    BUILTIN_NAME BUILTIN_ENC_URL_ENC, "urlEncode"
+    BUILTIN_NAME BUILTIN_ENC_URL_DEC, "urlDecode"
+    .short 0
 .Lbi_time_tab:
-    .quad .Lbi_t_ns;    .long BUILTIN_TIME_NOW_NS,        0
-    .quad .Lbi_t_ums;   .long BUILTIN_TIME_UNIX_MS,       0
-    .quad .Lbi_t_usec;  .long BUILTIN_TIME_UNIX_SEC,      0
-    .quad .Lbi_t_slpu;  .long BUILTIN_TIME_SLEEP_US,      0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_TIME_NOW_NS, "nowNs"
+    BUILTIN_NAME BUILTIN_TIME_UNIX_MS, "unixMs"
+    BUILTIN_NAME BUILTIN_TIME_UNIX_SEC, "unixSec"
+    BUILTIN_NAME BUILTIN_TIME_SLEEP_US, "sleepUs"
+    BUILTIN_NAME BUILTIN_TIME_ISO8601, "iso8601"
+    BUILTIN_NAME BUILTIN_TIME_YEAR, "year"
+    BUILTIN_NAME BUILTIN_TIME_MONTH, "month"
+    BUILTIN_NAME BUILTIN_TIME_DAY, "day"
+    BUILTIN_NAME BUILTIN_TIME_HOUR, "hour"
+    BUILTIN_NAME BUILTIN_TIME_MINUTE, "minute"
+    BUILTIN_NAME BUILTIN_TIME_SECOND, "second"
+    BUILTIN_NAME BUILTIN_TIME_WEEKDAY, "weekday"
+    BUILTIN_NAME BUILTIN_TIME_YEAR_DAY, "yearDay"
+    BUILTIN_NAME BUILTIN_TIME_DAYS_FROM_CIVIL, "daysFromCivil"
+    .short 0
 .Lbi_rand_tab:
-    .quad .Lbi_rn_seed; .long BUILTIN_RAND_SEED,          0
-    .quad .Lbi_rn_u64;  .long BUILTIN_RAND_U64,           0
-    .quad .Lbi_rn_i64;  .long BUILTIN_RAND_I64,           0
-    .quad .Lbi_rn_rng;  .long BUILTIN_RAND_RANGE,         0
-    .quad .Lbi_rn_f64;  .long BUILTIN_RAND_F64,           0
-    .quad .Lbi_rn_sec;  .long BUILTIN_RAND_SECURE_U64,    0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_RAND_SEED, "seed"
+    BUILTIN_NAME BUILTIN_RAND_U64, "u64"
+    BUILTIN_NAME BUILTIN_RAND_I64, "i64"
+    BUILTIN_NAME BUILTIN_RAND_RANGE, "range"
+    BUILTIN_NAME BUILTIN_RAND_F64, "f64"
+    BUILTIN_NAME BUILTIN_RAND_SECURE_U64, "secureU64"
+    .short 0
 .Lbi_path_tab:
-    .quad .Lbi_p_join;  .long BUILTIN_PATH_JOIN,          0
-    .quad .Lbi_p_base;  .long BUILTIN_PATH_BASENAME,      0
-    .quad .Lbi_p_dir;   .long BUILTIN_PATH_DIRNAME,       0
-    .quad .Lbi_p_ext;   .long BUILTIN_PATH_EXT,           0
-    .quad 0, 0
-.Lbi_net_shut: .asciz "shutdown"
-.Lbi_os_cpu:   .asciz "cpuCount"
-.Lbi_os_plat:  .asciz "platform"
-.Lbi_os_arch:  .asciz "arch"
-.Lbi_os_kill:  .asciz "kill"
-.Lbi_os_tmp:   .asciz "tempDir"
-.Lbi_c_sha:    .asciz "sha256"
-.Lbi_c_sha1:   .asciz "sha1"
-.Lbi_c_sha384: .asciz "sha384"
-.Lbi_c_sha512: .asciz "sha512"
-.Lbi_c_hm384:  .asciz "hmacSha384"
-.Lbi_c_hm512:  .asciz "hmacSha512"
-.Lbi_c_hkext:  .asciz "hkdfExtract"
-.Lbi_c_hkexp:  .asciz "hkdfExpand"
-.Lbi_c_a128e:  .asciz "aes128GcmEncrypt"
-.Lbi_c_a128d:  .asciz "aes128GcmDecrypt"
-.Lbi_c_a256e:  .asciz "aes256GcmEncrypt"
-.Lbi_c_a256d:  .asciz "aes256GcmDecrypt"
-.Lbi_c_cce:    .asciz "chacha20Poly1305Encrypt"
-.Lbi_c_ccd:    .asciz "chacha20Poly1305Decrypt"
-.Lbi_c_xpub:   .asciz "x25519Public"
-.Lbi_c_xshr:   .asciz "x25519Shared"
-.Lbi_c_edpub:  .asciz "ed25519Public"
-.Lbi_c_edsig:  .asciz "ed25519Sign"
-.Lbi_c_edver:  .asciz "ed25519Verify"
-.Lbi_c_p2pub:  .asciz "p256Public"
-.Lbi_c_p2shr:  .asciz "p256Shared"
-.Lbi_gz_comp:  .asciz "compress"
-.Lbi_gz_dec:   .asciz "decompress"
-.Lbi_gz_def:   .asciz "deflate"
-.Lbi_gz_inf:   .asciz "inflate"
-.Lbi_gz_crc:   .asciz "crc32"
-.Lbi_net_res:  .asciz "resolve"
-.Lbi_net_res6: .asciz "resolve6"
-.Lbi_net_tl6:  .asciz "tcpListen6"
-.Lbi_net_tc6:  .asciz "tcpConnect6"
-.Lbi_net_ub6:  .asciz "udpBind6"
-.Lbi_net_us6:  .asciz "udpSendTo6"
-.Lbi_net_ur6:  .asciz "udpRecvFrom6"
-.Lbi_t_conn:   .asciz "connect"
-.Lbi_t_connv:  .asciz "connectVersion"
-.Lbi_t_lstn:   .asciz "listen"
-.Lbi_t_lstnv:  .asciz "listenVersion"
-.Lbi_t_acc:    .asciz "accept"
-.Lbi_t_snd:    .asciz "send"
-.Lbi_t_sndb:   .asciz "sendBytes"
-.Lbi_t_rcv:    .asciz "recv"
-.Lbi_t_rcvb:   .asciz "recvBytes"
-.Lbi_t_ver:    .asciz "protocolVersion"
-.Lbi_t_cls:    .asciz "close"
-.Lbi_t_dconn:  .asciz "dtlsConnect"
-.Lbi_t_dlstn:  .asciz "dtlsListen"
-.Lbi_t_dacc:   .asciz "dtlsAccept"
-.Lbi_t_wrap:   .asciz "wrapFd"
-.Lbi_c_shab:   .asciz "sha256Bytes"
-.Lbi_c_hmac:   .asciz "hmacSha256"
-.Lbi_c_randb:  .asciz "randomBytes"
-.Lbi_c_md5:    .asciz "md5"
-.Lbi_c_md5b:   .asciz "md5Bytes"
-.Lbi_e_b64e:   .asciz "base64Encode"
-.Lbi_e_b64d:   .asciz "base64Decode"
-.Lbi_e_hexe:   .asciz "hexEncode"
-.Lbi_e_hexd:   .asciz "hexDecode"
-.Lbi_t_ns:     .asciz "nowNs"
-.Lbi_t_ums:    .asciz "unixMs"
-.Lbi_t_usec:   .asciz "unixSec"
-.Lbi_t_slpu:   .asciz "sleepUs"
-.Lbi_rn_seed:  .asciz "seed"
-.Lbi_rn_u64:   .asciz "u64"
-.Lbi_rn_i64:   .asciz "i64"
-.Lbi_rn_rng:   .asciz "range"
-.Lbi_rn_f64:   .asciz "f64"
-.Lbi_rn_sec:   .asciz "secureU64"
-.Lbi_p_join:   .asciz "join"
-.Lbi_p_base:   .asciz "basename"
-.Lbi_p_dir:    .asciz "dirname"
-.Lbi_p_ext:    .asciz "ext"
-.Lbi_j_val:   .asciz "validate"
-.Lbi_j_has:   .asciz "has"
-.Lbi_j_gstr:  .asciz "getStr"
-.Lbi_j_gint:  .asciz "getInt"
-.Lbi_j_gflt:  .asciz "getFloat"
-.Lbi_j_gbool: .asciz "getBool"
-.Lbi_j_graw:  .asciz "getRaw"
-.Lbi_j_gpath: .asciz "getPath"
-.Lbi_j_alen:  .asciz "arrayLen"
-.Lbi_j_aget:  .asciz "arrayGet"
-.Lbi_j_sstr:  .asciz "stringifyStr"
-.Lbi_j_min:   .asciz "minify"
-.Lbi_j_cnt:   .asciz "countMatches"
-.Lbi_r_test:  .asciz "test"
-.Lbi_r_find:  .asciz "find"
-.Lbi_r_fidx:  .asciz "findIndex"
-.Lbi_r_cnt:   .asciz "count"
-.Lbi_r_fall:  .asciz "findAll"
-.Lbi_r_repl:  .asciz "replace"
-.Lbi_r_repla: .asciz "replaceAll"
-.Lbi_r_split: .asciz "split"
+    BUILTIN_NAME BUILTIN_PATH_JOIN, "join"
+    BUILTIN_NAME BUILTIN_PATH_BASENAME, "basename"
+    BUILTIN_NAME BUILTIN_PATH_DIRNAME, "dirname"
+    BUILTIN_NAME BUILTIN_PATH_EXT, "ext"
+    .short 0
 .balign 8
 .Lbi_uefi_tab:
-    .quad .Lbi_uefi_arch;    .long BUILTIN_UEFI_ARCH,      0
-    .quad .Lbi_uefi_vendor;  .long BUILTIN_UEFI_VENDOR,    0
-    .quad .Lbi_uefi_smaj;    .long BUILTIN_UEFI_SPEC_MAJ,  0
-    .quad .Lbi_uefi_smin;    .long BUILTIN_UEFI_SPEC_MIN,  0
-    .quad .Lbi_uefi_fwrev;   .long BUILTIN_UEFI_FW_REV,    0
-    .quad .Lbi_uefi_mem;     .long BUILTIN_UEFI_MEM_BYTES, 0
-    .quad .Lbi_uefi_st;      .long BUILTIN_UEFI_SYSTAB,    0
-    .quad .Lbi_uefi_ih;      .long BUILTIN_UEFI_IMGH,      0
-    .quad .Lbi_uefi_clr;     .long BUILTIN_UEFI_CLEAR,     0
-    .quad .Lbi_uefi_col;     .long BUILTIN_UEFI_SETCOLOR,  0
-    .quad .Lbi_uefi_cur;     .long BUILTIN_UEFI_SETCURSOR, 0
-    .quad .Lbi_uefi_enc;     .long BUILTIN_UEFI_EN_CURSOR, 0
-    .quad .Lbi_uefi_rk;      .long BUILTIN_UEFI_READ_KEY,  0
-    .quad .Lbi_uefi_wk;      .long BUILTIN_UEFI_WAIT_KEY,  0
-    .quad .Lbi_uefi_slp;     .long BUILTIN_UEFI_SLEEP_MS,  0
-    .quad .Lbi_uefi_reb;     .long BUILTIN_UEFI_REBOOT,    0
-    .quad .Lbi_uefi_shd;     .long BUILTIN_UEFI_SHUTDOWN,  0
-    .quad .Lbi_uefi_fex;     .long BUILTIN_UEFI_FEXISTS,   0
-    .quad .Lbi_uefi_fsz;     .long BUILTIN_UEFI_FSIZE,     0
-    .quad .Lbi_uefi_rf;      .long BUILTIN_UEFI_READFILE,  0
-    .quad .Lbi_uefi_cmd;     .long BUILTIN_UEFI_CMDLINE,   0
-    .quad .Lbi_uefi_boot;    .long BUILTIN_UEFI_BOOTIMG,   0
-    .quad .Lbi_uefi_gw;      .long BUILTIN_UEFI_GOP_W,     0
-    .quad .Lbi_uefi_gh;      .long BUILTIN_UEFI_GOP_H,     0
-    .quad .Lbi_uefi_gs;      .long BUILTIN_UEFI_GOP_STRIDE,0
-    .quad .Lbi_uefi_gf;      .long BUILTIN_UEFI_GOP_FMT,   0
-    .quad .Lbi_uefi_gfb;     .long BUILTIN_UEFI_GOP_FB,    0
-    .quad .Lbi_uefi_gsz;     .long BUILTIN_UEFI_GOP_SIZE,  0
-    .quad .Lbi_uefi_grect;   .long BUILTIN_UEFI_GOP_RECT,  0
-    .quad .Lbi_uefi_apg;     .long BUILTIN_UEFI_ALLOC_PG,  0
-    .quad .Lbi_uefi_fpg;     .long BUILTIN_UEFI_FREE_PG,   0
-    .quad .Lbi_uefi_ebs;     .long BUILTIN_UEFI_EXIT_BS,   0
-    .quad .Lbi_uefi_locp;    .long BUILTIN_UEFI_LOC_PROTO, 0
-    .quad .Lbi_uefi_ty;      .long BUILTIN_UEFI_TIME_Y,    0
-    .quad .Lbi_uefi_tmo;     .long BUILTIN_UEFI_TIME_MO,   0
-    .quad .Lbi_uefi_td;      .long BUILTIN_UEFI_TIME_D,    0
-    .quad .Lbi_uefi_th;      .long BUILTIN_UEFI_TIME_H,    0
-    .quad .Lbi_uefi_tmi;     .long BUILTIN_UEFI_TIME_MI,   0
-    .quad .Lbi_uefi_ts;      .long BUILTIN_UEFI_TIME_S,    0
-    .quad .Lbi_uefi_wf;      .long BUILTIN_UEFI_WRITEFILE,  0
-    .quad .Lbi_uefi_rmf;     .long BUILTIN_UEFI_REMOVEFILE, 0
-    .quad .Lbi_uefi_mkd;     .long BUILTIN_UEFI_MKDIR,      0
-    .quad .Lbi_uefi_ld;      .long BUILTIN_UEFI_LISTDIR,    0
-    .quad .Lbi_uefi_rfb;     .long BUILTIN_UEFI_READ_BYTES, 0
-    .quad .Lbi_uefi_wfb;     .long BUILTIN_UEFI_WRITE_BYTES,0
-    .quad .Lbi_uefi_ccols;   .long BUILTIN_UEFI_CON_COLS,   0
-    .quad .Lbi_uefi_crows;   .long BUILTIN_UEFI_CON_ROWS,   0
-    .quad .Lbi_uefi_gmcnt;   .long BUILTIN_UEFI_GOP_MCNT,   0
-    .quad .Lbi_uefi_gmode;   .long BUILTIN_UEFI_GOP_MODE,   0
-    .quad .Lbi_uefi_gmw;     .long BUILTIN_UEFI_GOP_MW,     0
-    .quad .Lbi_uefi_gmh;     .long BUILTIN_UEFI_GOP_MH,     0
-    .quad .Lbi_uefi_gsetm;   .long BUILTIN_UEFI_GOP_SETM,   0
-    .quad .Lbi_uefi_gvar;    .long BUILTIN_UEFI_GETVAR,     0
-    .quad .Lbi_uefi_svar;    .long BUILTIN_UEFI_SETVAR,     0
-    .quad .Lbi_uefi_dvar;    .long BUILTIN_UEFI_DELVAR,     0
-    .quad .Lbi_uefi_sboot;   .long BUILTIN_UEFI_SECBOOT,    0
-    .quad .Lbi_uefi_cfgt;    .long BUILTIN_UEFI_CFGTAB,     0
-    .quad .Lbi_uefi_wdog;    .long BUILTIN_UEFI_WATCHDOG,   0
-    .quad 0, 0
+    BUILTIN_NAME BUILTIN_UEFI_ARCH, "arch"
+    BUILTIN_NAME BUILTIN_UEFI_VENDOR, "vendor"
+    BUILTIN_NAME BUILTIN_UEFI_SPEC_MAJ, "specMajor"
+    BUILTIN_NAME BUILTIN_UEFI_SPEC_MIN, "specMinor"
+    BUILTIN_NAME BUILTIN_UEFI_FW_REV, "firmwareRev"
+    BUILTIN_NAME BUILTIN_UEFI_MEM_BYTES, "memoryBytes"
+    BUILTIN_NAME BUILTIN_UEFI_SYSTAB, "systemTable"
+    BUILTIN_NAME BUILTIN_UEFI_IMGH, "imageHandle"
+    BUILTIN_NAME BUILTIN_UEFI_CLEAR, "clear"
+    BUILTIN_NAME BUILTIN_UEFI_SETCOLOR, "setColor"
+    BUILTIN_NAME BUILTIN_UEFI_SETCURSOR, "setCursor"
+    BUILTIN_NAME BUILTIN_UEFI_EN_CURSOR, "enableCursor"
+    BUILTIN_NAME BUILTIN_UEFI_READ_KEY, "readKey"
+    BUILTIN_NAME BUILTIN_UEFI_WAIT_KEY, "waitKey"
+    BUILTIN_NAME BUILTIN_UEFI_SLEEP_MS, "sleepMs"
+    BUILTIN_NAME BUILTIN_UEFI_REBOOT, "reboot"
+    BUILTIN_NAME BUILTIN_UEFI_SHUTDOWN, "shutdown"
+    BUILTIN_NAME BUILTIN_UEFI_FEXISTS, "fileExists"
+    BUILTIN_NAME BUILTIN_UEFI_FSIZE, "fileSize"
+    BUILTIN_NAME BUILTIN_UEFI_READFILE, "readFile"
+    BUILTIN_NAME BUILTIN_UEFI_CMDLINE, "cmdline"
+    BUILTIN_NAME BUILTIN_UEFI_BOOTIMG, "bootImage"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_W, "gopWidth"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_H, "gopHeight"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_STRIDE, "gopStride"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_FMT, "gopPixelFormat"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_FB, "gopFramebuffer"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_SIZE, "gopSize"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_RECT, "gopFillRect"
+    BUILTIN_NAME BUILTIN_UEFI_ALLOC_PG, "allocatePages"
+    BUILTIN_NAME BUILTIN_UEFI_FREE_PG, "freePages"
+    BUILTIN_NAME BUILTIN_UEFI_EXIT_BS, "exitBootServices"
+    BUILTIN_NAME BUILTIN_UEFI_LOC_PROTO, "locateProtocol"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_Y, "timeYear"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_MO, "timeMonth"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_D, "timeDay"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_H, "timeHour"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_MI, "timeMinute"
+    BUILTIN_NAME BUILTIN_UEFI_TIME_S, "timeSecond"
+    BUILTIN_NAME BUILTIN_UEFI_WRITEFILE, "writeFile"
+    BUILTIN_NAME BUILTIN_UEFI_REMOVEFILE, "removeFile"
+    BUILTIN_NAME BUILTIN_UEFI_MKDIR, "mkdir"
+    BUILTIN_NAME BUILTIN_UEFI_LISTDIR, "listDir"
+    BUILTIN_NAME BUILTIN_UEFI_READ_BYTES, "readFileBytes"
+    BUILTIN_NAME BUILTIN_UEFI_WRITE_BYTES, "writeFileBytes"
+    BUILTIN_NAME BUILTIN_UEFI_CON_COLS, "consoleCols"
+    BUILTIN_NAME BUILTIN_UEFI_CON_ROWS, "consoleRows"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_MCNT, "gopModeCount"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_MODE, "gopMode"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_MW, "gopModeWidth"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_MH, "gopModeHeight"
+    BUILTIN_NAME BUILTIN_UEFI_GOP_SETM, "gopSetMode"
+    BUILTIN_NAME BUILTIN_UEFI_GETVAR, "getVar"
+    BUILTIN_NAME BUILTIN_UEFI_SETVAR, "setVar"
+    BUILTIN_NAME BUILTIN_UEFI_DELVAR, "deleteVar"
+    BUILTIN_NAME BUILTIN_UEFI_SECBOOT, "secureBoot"
+    BUILTIN_NAME BUILTIN_UEFI_CFGTAB, "configTable"
+    BUILTIN_NAME BUILTIN_UEFI_WATCHDOG, "setWatchdog"
+    .short 0
 
 SEC_RODATA
 
@@ -681,6 +579,7 @@ SEC_RODATA
 .Le_lit_code:        .asciz "E0402"
 .Le_lit_title:       .asciz "integer literal does not fit in the expected type"
 .Le_lit_cause:       .asciz "the value is outside the range of the integer type required here"
+.Le_fn_full:        .asciz "error: a function has more than 65,536 variables and temporary values\n  help / what you can do: split the function into smaller ones\n"
 .Le_lit_help:        .asciz "use a wider type, or check the limits with constants like u8.MAX and i32.MIN"
 .Le_ty_arg_title:    .asciz "argument type mismatch in function call"
 .Le_ty_strcmp_title: .asciz "ordered comparison and logical operators are not supported on 'str' values"
@@ -781,29 +680,9 @@ SEC_RODATA
 .Le_try_noq_help:    .asciz "use '?' on a Result<T, E> inside 'try { ... }', or remove the unused try/catch"
 .Le_try_mix_title:   .asciz "mismatched error types inside 'try' block"
 .Le_try_mix_cause:   .asciz "all '?' expressions inside a single 'try' block must have the same error type E"
-.Lbi_fs_rf:          .asciz "readFile"
-.Lbi_fs_rb:          .asciz "readBytes"
-.Lbi_fs_open_read:   .asciz "openRead"
-.Lbi_fs_open_write:  .asciz "openWrite"
-.Lbi_fs_open_append: .asciz "openAppend"
-.Lbi_fs_read:        .asciz "read"
-.Lbi_fs_write:       .asciz "write"
 .Le_stream_title:   .asciz "persistent file streams are unavailable on this target"
 .Le_stream_cause:   .asciz "fs.openRead/openWrite/openAppend/read/write/close currently require Linux x86_64"
 .Le_stream_help:    .asciz "build with --target x86_64"
-.Lbi_fs_wb:          .asciz "writeBytes"
-.Lbi_fs_we:          .asciz "writeExec"
-.Lbi_fs_wf:          .asciz "writeFile"
-.Lbi_fs_ex:          .asciz "exists"
-.Lbi_fs_rm:          .asciz "remove"
-.Lbi_fs_rl:          .asciz "readLine"
-.Lbi_fs_mk:          .asciz "mkdir"
-.Lbi_fs_rd:          .asciz "rmdir"
-.Lbi_fs_id:          .asciz "isDir"
-.Lbi_fs_if:          .asciz "isFile"
-.Lbi_fs_sz:          .asciz "fileSize"
-.Lbi_fs_rn:          .asciz "rename"
-.Lbi_fs_ld:          .asciz "listDir"
 .Lbi_m_push:         .asciz "push"
 .Lbi_m_pop:          .asciz "pop"
 .Lbi_m_cap:          .asciz "cap"
@@ -822,23 +701,6 @@ SEC_RODATA
 .Lbi_m_replace:      .asciz "replace"
 .Lbi_m_upper:        .asciz "toUpper"
 .Lbi_m_lower:        .asciz "toLower"
-.Lbi_os_ac:          .asciz "argc"
-.Lbi_os_ag:          .asciz "arg"
-.Lbi_os_as:          .asciz "argStr"
-.Lbi_os_ev:          .asciz "env"
-.Lbi_os_nm:          .asciz "nowMs"
-.Lbi_os_ex:          .asciz "exit"
-.Lbi_os_pd:          .asciz "pid"
-.Lbi_os_fk:          .asciz "fork"
-.Lbi_os_sl:          .asciz "sleepMs"
-.Lbi_os_cw:          .asciz "cwd"
-.Lbi_os_cd:          .asciz "chdir"
-.Lbi_os_xc:          .asciz "exec"
-.Lbi_os_xo:          .asciz "execOutput"
-.Lbi_os_sm:          .asciz "strMark"
-.Lbi_os_sr:          .asciz "strRewind"
-.Lbi_os_sa:          .asciz "strAlloc"
-.Lbi_os_ps:          .asciz "ptrToStr"
 .Le_recv_bytes_title: .asciz "net.recvBytes is unavailable on this target"
 .Le_recv_bytes_cause: .asciz "this backend has no byte socket receiver"
 .Le_wait_title:      .asciz "net.waitReadable is unavailable on this target"
@@ -854,64 +716,6 @@ SEC_RODATA
 .Le_fsos_title:      .asciz "'fs' and 'os' modules require a hosted OS target"
 .Le_fsos_cause:      .asciz "freestanding targets (linux-kernel, linux-kernel-c, esp32s3-c, mbr, uefi) have no hosted filesystem or process environment"
 .Le_fsos_help:       .asciz "compile for a hosted target (x86_64, linux-arm64, macos-arm64, macos-x86_64, or windows-x86_64)"
-.Lbi_uefi_arch:      .asciz "arch"
-.Lbi_uefi_vendor:    .asciz "vendor"
-.Lbi_uefi_smaj:      .asciz "specMajor"
-.Lbi_uefi_smin:      .asciz "specMinor"
-.Lbi_uefi_fwrev:     .asciz "firmwareRev"
-.Lbi_uefi_mem:       .asciz "memoryBytes"
-.Lbi_uefi_st:        .asciz "systemTable"
-.Lbi_uefi_ih:        .asciz "imageHandle"
-.Lbi_uefi_clr:       .asciz "clear"
-.Lbi_uefi_col:       .asciz "setColor"
-.Lbi_uefi_cur:       .asciz "setCursor"
-.Lbi_uefi_enc:       .asciz "enableCursor"
-.Lbi_uefi_rk:        .asciz "readKey"
-.Lbi_uefi_wk:        .asciz "waitKey"
-.Lbi_uefi_slp:       .asciz "sleepMs"
-.Lbi_uefi_reb:       .asciz "reboot"
-.Lbi_uefi_shd:       .asciz "shutdown"
-.Lbi_uefi_fex:       .asciz "fileExists"
-.Lbi_uefi_fsz:       .asciz "fileSize"
-.Lbi_uefi_rf:        .asciz "readFile"
-.Lbi_uefi_cmd:       .asciz "cmdline"
-.Lbi_uefi_boot:      .asciz "bootImage"
-.Lbi_uefi_gw:        .asciz "gopWidth"
-.Lbi_uefi_gh:        .asciz "gopHeight"
-.Lbi_uefi_gs:        .asciz "gopStride"
-.Lbi_uefi_gf:        .asciz "gopPixelFormat"
-.Lbi_uefi_gfb:       .asciz "gopFramebuffer"
-.Lbi_uefi_gsz:       .asciz "gopSize"
-.Lbi_uefi_grect:     .asciz "gopFillRect"
-.Lbi_uefi_apg:       .asciz "allocatePages"
-.Lbi_uefi_fpg:       .asciz "freePages"
-.Lbi_uefi_ebs:       .asciz "exitBootServices"
-.Lbi_uefi_locp:      .asciz "locateProtocol"
-.Lbi_uefi_ty:        .asciz "timeYear"
-.Lbi_uefi_tmo:       .asciz "timeMonth"
-.Lbi_uefi_td:        .asciz "timeDay"
-.Lbi_uefi_th:        .asciz "timeHour"
-.Lbi_uefi_tmi:       .asciz "timeMinute"
-.Lbi_uefi_ts:        .asciz "timeSecond"
-.Lbi_uefi_wf:        .asciz "writeFile"
-.Lbi_uefi_rmf:       .asciz "removeFile"
-.Lbi_uefi_mkd:       .asciz "mkdir"
-.Lbi_uefi_ld:        .asciz "listDir"
-.Lbi_uefi_rfb:       .asciz "readFileBytes"
-.Lbi_uefi_wfb:       .asciz "writeFileBytes"
-.Lbi_uefi_ccols:     .asciz "consoleCols"
-.Lbi_uefi_crows:     .asciz "consoleRows"
-.Lbi_uefi_gmcnt:     .asciz "gopModeCount"
-.Lbi_uefi_gmode:     .asciz "gopMode"
-.Lbi_uefi_gmw:       .asciz "gopModeWidth"
-.Lbi_uefi_gmh:       .asciz "gopModeHeight"
-.Lbi_uefi_gsetm:     .asciz "gopSetMode"
-.Lbi_uefi_gvar:      .asciz "getVar"
-.Lbi_uefi_svar:      .asciz "setVar"
-.Lbi_uefi_dvar:      .asciz "deleteVar"
-.Lbi_uefi_sboot:     .asciz "secureBoot"
-.Lbi_uefi_cfgt:      .asciz "configTable"
-.Lbi_uefi_wdog:      .asciz "setWatchdog"
 .Le_uefi_title:      .asciz "'uefi' module requires a UEFI target"
 .Le_uefi_cause:      .asciz "UEFI firmware queries (SystemTable, BootServices, ConOut) only exist on UEFI PE32+ targets"
 .Le_uefi_help:       .asciz "compile with '--target uefi' (x86_64) or '--target uefi-arm64' (AArch64)"
@@ -982,3 +786,9 @@ SEC_RODATA
 .Le_lam_depth_title:    .asciz "closures nested too deeply"
 .Le_lam_depth_cause:    .asciz "Luma supports up to 4 levels of nested closure definitions"
 .Le_lam_depth_help:     .asciz "extract an inner lambda into a named helper function"
+
+.Llxs_title:  .asciz "C library builtins are unavailable on this target"
+.Llxs_cause:  .asciz "memcpy, socket, SSL_read and the other C functions built into Luma need Linux x86_64"
+.Llxs_help:   .asciz "build with --target x86_64, or use the net, tls, fs, time and crypto modules"
+.Llxs_table:
+.include "compiler/sema/modules/libc_ext_sigs.inc"

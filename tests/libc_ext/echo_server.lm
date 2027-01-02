@@ -1,0 +1,48 @@
+// Nonblocking TCP echo server on 127.0.0.1:PORT using the epoll builtins.
+// Stops when a client sends a message that starts with "QUIT".
+import * as os from "os";
+
+function number(s: str): i64 {
+    let n: i64 = 0;
+    for (let i: i64 = 0; i < s.len() as i64; i += 1) { n = n * 10 + s[i] as i64 - 48; }
+    return n;
+}
+function main(): i64 { unsafe {
+    const port = number(os.arg(1) ?? "44344");
+    const addr = calloc(1, 16); const one = calloc(1, 4);
+    memWrite8(addr, 2); memWrite8(addr + 2, port / 256); memWrite8(addr + 3, port % 256);
+    memWrite8(addr + 4, 127); memWrite8(addr + 7, 1); memWrite32(one, 1);
+    const l = socket(2, 526337, 0);             // SOCK_STREAM | NONBLOCK | CLOEXEC
+    setsockopt(l, 1, 2, one, 4);
+    if (bind(l, addr, 16) != 0 || listen(l, 1024) != 0) { println("bind"); return 1; }
+    const ep = epoll_create1(0);
+    const ev = calloc(256, 12); const buf = calloc(1, 65536);
+    memWrite32(ev, 1); memWrite(ev + 4, l as i64); epoll_ctl(ep, 1, l, ev);
+    println("ready");
+    while (true) {
+        const n = epoll_wait(ep, ev, 256, -1);
+        for (let i: i64 = 0; i < n as i64; i += 1) {
+            const fd = memRead(ev + i * 12 + 4) as i32;
+            if (fd == l) {
+                while (true) {
+                    const c = accept4(l, 0, 0, 526336);
+                    if (c < 0) { break; }
+                    setsockopt(c, 6, 1, one, 4);
+                    memWrite32(addr, 1); memWrite(addr + 4, c as i64); epoll_ctl(ep, 1, c, addr);
+                }
+            } else {
+                const r = recv(fd, buf, 65536, 0);
+                if (r <= 0) {
+                    if (r == 0 || memRead32(__errno_location()) != 11) { close(fd); }
+                } else {
+                    if (r >= 4 && memRead32(buf) == 1414092113) { return 0; }
+                    let at: i64 = 0;
+                    while (at < r) {
+                        const w = send(fd, buf + at, (r - at) as u64, 16384);
+                        if (w > 0) { at += w; } else if (memRead32(__errno_location()) != 11) { break; }
+                    }
+                }
+            }
+        }
+    }
+} return 0; }

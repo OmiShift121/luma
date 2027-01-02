@@ -3,8 +3,9 @@
 # Enforces Luma runtime safety traps (overflow, bounds, div0, shift) with exit code 101.
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
+.include "compiler/backend/riscv/encode.inc"
 
-.equ R32_MAX_JUMPS,  16384
+.equ R32_MAX_JUMPS,  JUMPS_MAX
 .equ R32_MAX_TRAPS,  65536
 .equ R32_HELPER_DIVMOD64, HELPER_PAR_FOR
 .equ R32_HELPER_MUL64,    HELPER_PAR_BINREC
@@ -38,28 +39,28 @@
 
 # Short forms for the RV32 instructions used by the string runtime.
 .macro RV32_ADDI dst, src, imm
-    mov edi, 0x13; xor esi, esi; mov edx, \dst; mov ecx, \src; mov r8d, \imm; call r32_i
+    RV_I 0x13, 0, \dst, \src, \imm
 .endm
 .macro RV32_ADD dst, lhs, rhs
-    mov edi, 0x33; xor esi, esi; xor edx, edx; mov ecx, \dst; mov r8d, \lhs; mov r9d, \rhs; call r32_r
+    RV_R 0x33, 0, 0, \dst, \lhs, \rhs
 .endm
 .macro RV32_SUB dst, lhs, rhs
-    mov edi, 0x33; xor esi, esi; mov edx, 0x20; mov ecx, \dst; mov r8d, \lhs; mov r9d, \rhs; call r32_r
+    RV_R 0x33, 0, 0x20, \dst, \lhs, \rhs
 .endm
 .macro RV32_LW dst, base, off
-    mov edi, 0x03; mov esi, 2; mov edx, \dst; mov ecx, \base; mov r8d, \off; call r32_i
+    RV_I 0x03, 2, \dst, \base, \off
 .endm
 .macro RV32_SW src, base, off
-    mov edi, 0x23; mov esi, 2; mov edx, \base; mov ecx, \src; mov r8d, \off; call r32_s
+    RV_S 0x23, 2, \base, \src, \off
 .endm
 .macro RV32_LBU dst, base, off
-    mov edi, 0x03; mov esi, 4; mov edx, \dst; mov ecx, \base; mov r8d, \off; call r32_i
+    RV_I 0x03, 4, \dst, \base, \off
 .endm
 .macro RV32_SB src, base, off
-    mov edi, 0x23; xor esi, esi; mov edx, \base; mov ecx, \src; mov r8d, \off; call r32_s
+    RV_S 0x23, 0, \base, \src, \off
 .endm
 .macro RV32_B cond, lhs, rhs, delta
-    mov edi, \cond; mov esi, \lhs; mov edx, \rhs; mov ecx, \delta; call r32_emit_b_short
+    RV_B \cond, \lhs, \rhs, \delta
 .endm
 
 # Copy a bounded span, leaving dst at the first byte after the copy.
@@ -117,3 +118,4 @@ r32_ensure_bufs:
 .include "compiler/backend/riscv/rv32_modules/stmt.inc"
 .include "compiler/backend/riscv/rv32_modules/expr_builtins.inc"
 .include "compiler/backend/riscv/rv32_modules/runtime.inc"
+.include "compiler/backend/riscv/rv32_modules/short_calls.inc"

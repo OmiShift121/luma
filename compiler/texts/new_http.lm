@@ -1,0 +1,11 @@
+import { serve, text, json, notFound } from "http";
+import * as os from "os";
+
+const code = serve(8080, (req) => {
+    if (req.path == "/") { return text("Hello, Luma!\n"); }
+    if (req.path == "/health") { return json("{\"ok\":true}\n"); }
+    if (req.method == "POST" && req.path == "/echo") { return text(req.body); }
+    return notFound();
+});
+println("Could not serve on 127.0.0.1:8080. Check the port and try again.");
+os.exit(code);

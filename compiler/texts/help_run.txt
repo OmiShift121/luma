@@ -1,0 +1,13 @@
+Usage: luma run [options] [FILE] [-- ARGS...]
+
+Compile FILE or the current project. Use -- to pass arguments verbatim.
+Example: luma run -- 8080
+`luma FILE` does the same.
+
+Options:
+    --release            same code as `luma build --release`
+    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)
+    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)
+    --single-core        do not run loops on several cores
+    --multi-core         enable multi-core mode using host CPU count
+    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)

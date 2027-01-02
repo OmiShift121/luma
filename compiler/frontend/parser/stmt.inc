@@ -238,14 +238,13 @@ parse_defer_error:
     lea rsi, [rip + .Lerr_p_code]
     lea rdx, [rip + .Lerr_defer]
     lea r8, [rip + .Lerr_defer_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 1:  ret
 
 # parse_stmt() -> rax (node idx or -1)
 parse_stmt:
+    cmp rsp, qword ptr [rip + g_block_floor]
+    jb .Lp_too_deep
     push rbp
     mov rbp, rsp
     push rbx
@@ -365,10 +364,7 @@ parse_stmt:
     lea rdx, [rip + .Lerr_exp_unsafe_body]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_unsafe_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lps_ret
 
@@ -417,10 +413,7 @@ parse_stmt:
     lea rdx, [rip + .Lerr_old_mut]
     lea rcx, [rip + .Lerr_old_mut_cause]
     lea r8, [rip + .Lerr_old_mut_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance            # skip 'mut' to continue cleanly
 .Lps_let_after_kw:
     mov edi, TOK_IDENT
@@ -681,10 +674,7 @@ parse_stmt:
     lea rdx, [rip + .Lerr_exp_range]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_range_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 .Lpf_r_end_expr:
     call parse_expr
     push rax                # end expr
@@ -871,10 +861,7 @@ parse_stmt:
     lea rdx, [rip + .Lerr_bad_target]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_bad_target_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     mov rax, -1
     jmp .Lps_ret
 

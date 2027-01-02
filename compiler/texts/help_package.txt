@@ -1,0 +1,3 @@
+Usage: luma package [--all-targets | --target T] [build flags]
+
+Build a desktop project in release mode and archive each executable in build/release. Requires GNU tar on Linux x86-64. Native dependencies stay external.

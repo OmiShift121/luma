@@ -1,0 +1,6 @@
+Usage: luma new <name> [--template <template>]
+
+Create a new directory with luma.toml and src/main.lm. The destination must not exist.
+
+Options:
+    --template <template>    app (default), http, lib, mbr, uefi, kernel, embedded

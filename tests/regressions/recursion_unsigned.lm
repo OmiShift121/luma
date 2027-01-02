@@ -1,0 +1,14 @@
+// The base case of a recursive function is tested before its prologue on x86-64. That test used a
+// signed comparison for u64, so values of 2^63 and more ended the recursion at once.
+function turn(a: u64, b: u64, c: u64, d: i64): u64 {
+    if (a < 5) { return a; }
+    if (d == 0) { return 99; }
+    return turn(b, c, a, d - 1);
+}
+
+function main() {
+    println(turn(4, 20, 30, 2));
+    println(turn(20, 3, 30, 2));
+    println(turn(9223372036854775808, 20, 2, 2));
+    println(turn(18446744073709551615, 9223372036854775808, 20, 2));
+}

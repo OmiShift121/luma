@@ -8,6 +8,32 @@
 // ============================================================================
 // 1. Hardware AES-128 & AES-256 Key Schedule (using ARMv8 `aese` for SubWord!)
 // ============================================================================
+// pe_need_aes: every operation that uses AES calls this first, while x21 and x22 still hold
+// the state block and the system. Ends the program if the processor has no AES instructions.
+// Clobbers x8, x9, x10 and x11.
+pe_need_aes:
+    mov x11, x30
+    add x8, x21, #PE_HWCAP
+    bl pe_hwcap
+    mov x30, x11
+    tbnz x9, #HWCAP_BIT_AES, 1f
+    tbz x9, #HWCAP_BIT_UNKNOWN, .Laes_missing
+1:  ret
+.Laes_missing:
+    // There is no software version. A table would leak the key through its timing.
+    mov x0, #2
+    adr x1, .Laes_missing_text
+    mov x2, #.Laes_missing_end - .Laes_missing_text
+    mov x8, #64                 // write
+    svc #0
+    mov x0, #101
+    mov x8, #94                 // exit_group
+    svc #0
+.Laes_missing_text:
+    .ascii "error: this processor has no AES instructions, which AES and TLS need on ARM64\n"
+.Laes_missing_end:
+    .p2align 2
+
 // pe_aes_keyexp(x0=key_ptr, x1=rk_out[240B], x2=is256)
 // Uses ARMv8 hardware `aese v0.16b, v31.16b` (with v31=0) to perform SubBytes in 1 cycle!
 pe_aes_keyexp:
@@ -2818,18 +2844,22 @@ pe_rc4_crypt:
 //   [48]=in_ptr, [56]=in_len
 //   [64]=out_ptr, [72]=out_cap
 .Lpe_op_aes128_gcm_enc:
+    bl pe_need_aes
     mov x23, #0                 // is256=0
     mov x24, #0                 // is_dec=0
     b .Lpe_gcm_common
 .Lpe_op_aes128_gcm_dec:
+    bl pe_need_aes
     mov x23, #0
     mov x24, #1
     b .Lpe_gcm_common
 .Lpe_op_aes256_gcm_enc:
+    bl pe_need_aes
     mov x23, #1
     mov x24, #0
     b .Lpe_gcm_common
 .Lpe_op_aes256_gcm_dec:
+    bl pe_need_aes
     mov x23, #1
     mov x24, #1
 

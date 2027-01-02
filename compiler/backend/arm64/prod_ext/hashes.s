@@ -3,7 +3,10 @@
 
 // ============================================================================
 // 1. SHA-1 (FIPS 180-4): pe_sha1_raw(x0=in, x1=len, x2=out20)
+// pe_sha1_str(x0=zero-terminated in, x2=out20)
 // ============================================================================
+pe_sha1_str:
+    mov x1, #-1             // length not known yet
 pe_sha1_raw:
     stp x29, x30, [sp, #-480]!
     mov x29, sp
@@ -25,6 +28,35 @@ pe_sha1_raw:
     stp x10, x11, [sp, #64]
     str w12, [sp, #80]
 
+    add x8, x21, #PE_HWCAP
+    bl pe_hwcap
+    tbz x9, #HWCAP_BIT_SHA1, .Ls1_software
+    cmn x24, #1
+    b.ne 1f
+    mov x27, x23
+    add x1, sp, #64
+    bl .Ls1_string_hw
+    mov x23, x0
+    bl pe_strlen                // what is left is at most one block and a page edge
+    mov x24, x0
+    sub x25, x23, x27
+    add x25, x25, x0
+1:  lsr x2, x24, #6
+    cbz x2, .Ls1_tail
+    mov x0, x23
+    add x1, sp, #64
+    add x23, x23, x2, lsl #6
+    and x24, x24, #63
+    bl .Ls1_blocks_hw
+    b .Ls1_tail
+
+.Ls1_software:
+    cmn x24, #1
+    b.ne .Ls1_blk_loop
+    mov x0, x23
+    bl pe_strlen
+    mov x24, x0
+    mov x25, x0
 .Ls1_blk_loop:
     cmp x24, #64
     b.lo .Ls1_tail
@@ -85,7 +117,11 @@ pe_sha1_raw:
 
 // .Ls1_compress(x0=blk64, x1=H[5], x2=W[80])
 .Ls1_compress:
-    mov x3, #0
+    ldr x9, [x21, #PE_HWCAP]
+    tbz x9, #HWCAP_BIT_SHA1, 1f
+    mov x2, #1
+    b .Ls1_blocks_hw
+1:  mov x3, #0
 1:  ldr w4, [x0, x3, lsl #2]
     rev w4, w4
     str w4, [x2, x3, lsl #2]
@@ -176,6 +212,85 @@ pe_sha1_raw:
     str w9, [x1, #16]
     ret
 
+// Four rounds, then the message words for sixteen rounds later
+.macro S1_ROUNDS op, e, next, w0, w1, w2, w3, k, more
+    add v20.4s, v\w0\().4s, v\k\().4s
+    sha1h s\next, s0
+    \op q0, s\e, v20.4s
+.if \more
+    sha1su0 v\w0\().4s, v\w1\().4s, v\w2\().4s
+    sha1su1 v\w0\().4s, v\w3\().4s
+.endif
+.endm
+
+// .Ls1_blocks_hw(x0=data, x1=H[5], x2=number of blocks, at least 1)
+// .Ls1_string_hw(x0=data, x1=H[5]) -> x0=first block that holds the zero byte
+// Looking for the end inside the loop costs no time: the rounds depend on each other
+// and leave most of the processor idle.
+.Ls1_string_hw:
+    mov x2, #-1
+    mov x4, #1
+    b 1f
+.Ls1_blocks_hw:
+    mov x4, #0
+1:  ldr q0, [x1]
+    ldr s1, [x1, #16]
+    adr x3, .Ls1_k
+    ld4r {v16.4s, v17.4s, v18.4s, v19.4s}, [x3]
+1:  cbnz x4, 4f
+2:  ld1 {v4.16b, v5.16b, v6.16b, v7.16b}, [x0], #64
+    mov v2.16b, v0.16b
+    mov v3.16b, v1.16b
+    rev32 v4.16b, v4.16b
+    rev32 v5.16b, v5.16b
+    rev32 v6.16b, v6.16b
+    rev32 v7.16b, v7.16b
+    S1_ROUNDS sha1c, 1, 21, 4, 5, 6, 7, 16, 1
+    S1_ROUNDS sha1c, 21, 1, 5, 6, 7, 4, 16, 1
+    S1_ROUNDS sha1c, 1, 21, 6, 7, 4, 5, 16, 1
+    S1_ROUNDS sha1c, 21, 1, 7, 4, 5, 6, 16, 1
+    S1_ROUNDS sha1c, 1, 21, 4, 5, 6, 7, 16, 1
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 17, 1
+    S1_ROUNDS sha1p, 1, 21, 6, 7, 4, 5, 17, 1
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 17, 1
+    S1_ROUNDS sha1p, 1, 21, 4, 5, 6, 7, 17, 1
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 17, 1
+    S1_ROUNDS sha1m, 1, 21, 6, 7, 4, 5, 18, 1
+    S1_ROUNDS sha1m, 21, 1, 7, 4, 5, 6, 18, 1
+    S1_ROUNDS sha1m, 1, 21, 4, 5, 6, 7, 18, 1
+    S1_ROUNDS sha1m, 21, 1, 5, 6, 7, 4, 18, 1
+    S1_ROUNDS sha1m, 1, 21, 6, 7, 4, 5, 18, 1
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 19, 1
+    S1_ROUNDS sha1p, 1, 21, 4, 5, 6, 7, 19, 0
+    S1_ROUNDS sha1p, 21, 1, 5, 6, 7, 4, 19, 0
+    S1_ROUNDS sha1p, 1, 21, 6, 7, 4, 5, 19, 0
+    S1_ROUNDS sha1p, 21, 1, 7, 4, 5, 6, 19, 0
+    add v0.4s, v0.4s, v2.4s
+    add v1.4s, v1.4s, v3.4s
+    subs x2, x2, #1
+    b.ne 1b
+3:  str q0, [x1]
+    str s1, [x1, #16]
+    ret
+4:  and x5, x0, #4095
+    cmp x5, #4096 - 64
+    b.hi 6f
+5:  ldp q20, q21, [x0]
+    ldp q22, q23, [x0, #32]
+    umin v20.16b, v20.16b, v21.16b
+    umin v22.16b, v22.16b, v23.16b
+    umin v20.16b, v20.16b, v22.16b
+    uminv b20, v20.16b
+    fmov w5, s20
+    cbnz w5, 2b
+    b 3b
+6:  mov x6, x0                  // the block continues on the next page: first search this one
+7:  ldrb w5, [x6], #1
+    cbz w5, 3b
+    tst x6, #4095
+    b.ne 7b
+    b 5b
+
 .p2align 4
 .Ls1_iv:
     .long 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0
@@ -195,15 +310,17 @@ pe_sha256_raw:
     mov x25, x1
     mov x26, x2
 
+    add x8, x21, #PE_HWCAP
+    bl pe_hwcap
     adr x9, .Ls256_iv
     ld1 {v0.4s, v1.4s}, [x9]
-    adr x10, .Ls256_k
+    adr x10, .Lsha256_k
 
 .Ls256_blk:
     cmp x24, #64
     b.lo .Ls256_tail
     mov x0, x23
-    bl .Ls256_hw_block
+    bl .Ls256_block
     add x23, x23, #64
     sub x24, x24, #64
     b .Ls256_blk
@@ -223,7 +340,7 @@ pe_sha256_raw:
     cmp x24, #56
     b.lo .Ls256_flen
     add x0, sp, #64
-    bl .Ls256_hw_block
+    bl .Ls256_block
     add x0, sp, #64
     mov w1, #0
     mov x2, #64
@@ -233,7 +350,7 @@ pe_sha256_raw:
     rev x9, x9
     str x9, [sp, #120]      // sp+64+56
     add x0, sp, #64
-    bl .Ls256_hw_block
+    bl .Ls256_block
 
     rev32 v0.16b, v0.16b
     rev32 v1.16b, v1.16b
@@ -244,7 +361,26 @@ pe_sha256_raw:
     ldp x29, x30, [sp], #144
     ret
 
-// .Ls256_hw_block(x0=blk64, v0/v1=state, x10=.Ls256_k) — pure ARMv8 sha256h/h2/su0/su1!
+// .Ls256_block(x0=blk64, v0/v1=state, x10=.Lsha256_k): the same with or without the instructions
+.Ls256_block:
+    ldr x9, [x21, #PE_HWCAP]
+    tbz x9, #HWCAP_BIT_SHA2, 1f
+    b .Ls256_hw_block
+1:  stp q0, q1, [sp, #-48]!
+    str x30, [sp, #32]
+    mov x1, x0
+    mov x0, sp
+    mov x2, #1
+    bl .Ls256_scalar
+    ldr x30, [sp, #32]
+    ldp q0, q1, [sp], #48
+    adr x10, .Lsha256_k
+    ret
+.Ls256_scalar:
+.include "compiler/backend/arm64/sha256_scalar.inc"
+    ret
+
+// .Ls256_hw_block(x0=blk64, v0/v1=state, x10=.Lsha256_k) — pure ARMv8 sha256h/h2/su0/su1!
 .Ls256_hw_block:
     ld1 {v2.16b, v3.16b, v4.16b, v5.16b}, [x0]
     rev32 v2.16b, v2.16b
@@ -387,7 +523,7 @@ pe_sha256_raw:
 .Ls256_iv:
     .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
     .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-.Ls256_k:
+.Lsha256_k:
     .long 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
     .long 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
     .long 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3
@@ -1177,13 +1313,9 @@ pe_hkdf_expand_raw:
 // Op 0: crypto.sha1(s: str) -> hex str
 .Lpe_op_sha1:
     sub sp, sp, #32
-    ldr x23, [x19, #0]
-    mov x0, x23
-    bl pe_strlen
-    mov x1, x0
-    mov x0, x23
+    ldr x0, [x19, #0]
     mov x2, sp
-    bl pe_sha1_raw
+    bl pe_sha1_str
     mov x0, sp
     mov x1, #20
     bl pe_bytes_to_hex

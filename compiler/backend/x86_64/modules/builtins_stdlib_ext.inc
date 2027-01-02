@@ -1,7 +1,13 @@
 # compiler/backend/x86_64/modules/builtins_stdlib_ext.inc — Builtins: crypto, encoding, time, rand, path, os/net ext
 
 # Helper: emit `call HELPER_STDLIB_EXT` with 64-bit STDLIB_EXT_BIT set
+# The operation is the constant that the last instruction (mov edi, imm32) loads.
 .Lcc_call_stdlib_ext:
+    mov rax, qword ptr [rip + g_code_len]
+    add rax, qword ptr [rip + g_code_buf]
+    mov esi, dword ptr [rax - 4]
+    lea rdi, [rip + g_stdlib_ops]
+    call ext_use
     bts qword ptr [rip + g_used_helpers2], STDLIB_EXT_BIT
     mov edi, HELPER_STDLIB_EXT
     xor esi, esi
@@ -9,14 +15,10 @@
 
 # net.shutdown(fd: i64, how: i64): i64
 .Lcc_net_shutdown:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push fd
+    call cg_first_arg_push  # push fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr
-    mov edi, 0xC68948; call emit_u24        # mov rsi, rax (how)
-    mov edi, 0x5F; call emit_u8             # pop rdi (fd)
-    mov edi, 0xB8; call emit_u8
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_expr_to_rsi
+    mov edi, 0xB8; call emit_u8  # mov rsi, rax (how) ; pop rdi (fd)
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
@@ -34,14 +36,10 @@
 
 # os.kill(pid: i64, sig: i64): i64
 .Lcc_os_kill:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push pid
+    call cg_first_arg_push  # push pid
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
-    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr
-    mov edi, 0xC68948; call emit_u24        # mov rsi, rax (sig)
-    mov edi, 0x5F; call emit_u8             # pop rdi (pid)
-    mov edi, 0xB8; call emit_u8
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_expr_to_rsi
+    mov edi, 0xB8; call emit_u8  # mov rsi, rax (sig) ; pop rdi (pid)
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 1f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
@@ -73,8 +71,8 @@
     mov rbx, rax
     mov edi, 0x058D48; call emit_u24
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; call patch_add_plain
     jmp .Lce_ret
 
 # os.arch(): str
@@ -84,8 +82,8 @@
     mov rbx, rax
     mov edi, 0x058D48; call emit_u24
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; call patch_add_plain
     jmp .Lce_ret
 
 # os.tempDir(): str
@@ -95,8 +93,8 @@
     mov rbx, rax
     mov edi, 0x058D48; call emit_u24
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; call patch_add_plain
     jmp .Lce_ret
 
 # 0-arg stdlib_ext ops: nowNs(8), unixMs(9), unixSec(10), rand.u64/i64(13), rand.f64(15), rand.secureU64(16), cpuCount(21)
@@ -109,7 +107,7 @@
     mov r14d, 15; cmp ebx, BUILTIN_RAND_F64;      je 1f
     mov r14d, 16; cmp ebx, BUILTIN_RAND_SECURE_U64; je 1f
     mov r14d, 21
-1:  mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+1:  call emit_mov_edi_r14
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
@@ -124,23 +122,26 @@
     mov r14d, 18; cmp ebx, BUILTIN_PATH_BASENAME; je 1f
     mov r14d, 19; cmp ebx, BUILTIN_PATH_DIRNAME;  je 1f
     mov r14d, 20
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
-    mov edi, 0xC68948; call emit_u24        # mov rsi, rax
-    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+1:  call cg_expr_a
+    call emit_mov_rsi_rax        # mov rsi, rax
+    call emit_mov_edi_r14
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
 
-# 1-arg Optional<str> ops: b64Dec(5), hexDec(7)
+# 1-arg Optional<str> ops: b64Dec(5), hexDec(7), b64uDec(28), b32Dec(29), urlDec(30)
 .Lcc_se_1arg_opt:
-    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;   je 1f
-    mov r14d, 7
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cg_emit_expr
-    mov edi, 0xC68948; call emit_u24        # mov rsi, rax
+    mov r14d, 5;  cmp ebx, BUILTIN_ENC_B64_DEC;    je 1f
+    mov r14d, 7;  cmp ebx, BUILTIN_ENC_HEX_DEC;    je 1f
+    mov r14d, 28; cmp ebx, BUILTIN_ENC_B64U_DEC;   je 1f
+    mov r14d, 29; cmp ebx, BUILTIN_ENC_BASE32_DEC; je 1f
+    mov r14d, 30
+1:  call cg_expr_a
+    call emit_mov_rsi_rax        # mov rsi, rax
     mov edi, dword ptr [r12 + NODE_OFF_D]
     call cg_get_var_loc
     mov esi, eax; mov edi, 8; call cg_emit_lea_rbp # lea r8, [rbp + temp_opt]
-    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    call emit_mov_edi_r14
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
@@ -150,14 +151,11 @@
     mov r14d, 2;  cmp ebx, BUILTIN_CRYPTO_HMAC256; je 1f
     mov r14d, 14; cmp ebx, BUILTIN_RAND_RANGE;     je 1f
     mov r14d, 17
-1:  mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call cg_emit_expr
-    mov edi, 0x50; call emit_u8             # push arg0
+1:  call cg_first_arg_push  # push arg0
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr
-    mov edi, 0xC28948; call emit_u24        # mov rdx, rax (arg1)
-    mov edi, 0x5E; call emit_u8             # pop rsi (arg0)
-    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    mov edi, 0x5EC28948; call emit_u32  # mov rdx, rax (arg1) ; pop rsi (arg0)
+    call emit_mov_edi_r14
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
@@ -171,14 +169,8 @@
     mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then cap
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call cg_emit_expr # rax = req_len
-    mov edi, 0xD231; call emit_u16          # xor edx, edx
-    mov edi, 0xC08548; call emit_u24        # test rax, rax (after xor, which clears SF)
-    mov edi, 0xC2480F48; call emit_u32      # cmovs rax, rdx
-    mov edi, 0x5A; call emit_u8             # pop rdx (cap)
-    mov edi, 0xD03948; call emit_u24        # cmp rax, rdx
-    mov edi, 0x0F48; call emit_u16; mov edi, 0xD042; call emit_u16 # cmovb rdx, rax
-    mov edi, 0x5E; call emit_u8             # pop rsi (ptr)
-    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    movabs rdi, 0x480F48C08548D231; call emit_u64; movabs rdi, 0x420F48D039485AC2; call emit_u64; mov edi, 0x5ED0; call emit_u16  # xor edx, edx ; test rax, rax (after xor, which clears SF) ; cmovs rax, rdx ; pop rdx (cap) ; cmp rax, rdx ; cmovb rdx, rax ; pop rsi (ptr)
+    call emit_mov_edi_r14
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
@@ -197,15 +189,14 @@
     cmp ecx, TY_MSLICE_BASE + TY_U8; je .Lcc_pe_buf
     cmp ecx, TY_ARRAY_BASE + TY_U8;  je .Lcc_pe_buf
     cmp ecx, TY_VEC_BASE + TY_U8;    je .Lcc_pe_buf
-    mov rdi, r13; call cg_emit_expr
+    call cg_expr_r13
     mov edi, 0x24448948; call emit_u32; mov edi, r15d; call emit_u8
     mov edi, 0x2444C748; call emit_u32; lea edi, [r15d + 8]; call emit_u8
-    xor edi, edi; call emit_u32
+    call emit_zero32
     jmp .Lcc_pe_next
 .Lcc_pe_buf:
     mov rdi, r13; call .Lcc_push_u8buf      # pushes ptr, then len
-    mov edi, 0x5A; call emit_u8             # pop rdx (len)
-    mov edi, 0x58; call emit_u8             # pop rax (ptr)
+    mov edi, 0x585A; call emit_u16  # pop rdx (len) ; pop rax (ptr)
     mov edi, 0x24448948; call emit_u32; mov edi, r15d; call emit_u8
     mov edi, 0x24548948; call emit_u32; lea edi, [r15d + 8]; call emit_u8
 .Lcc_pe_next:
@@ -215,14 +206,94 @@
     jmp .Lcc_pe_loop
 .Lcc_pe_call:
     mov edi, 0xE68948; call emit_u24        # mov rsi, rsp (&ProdArgs)
-    mov edi, 0xBF; call emit_u8; mov edi, r14d; call emit_u32
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov r14d, eax                           # operations are numbered by first use
+    call emit_mov_edi_r14
     or  qword ptr [rip + g_used_helpers], HBIT_STR_ALLOC
     bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     mov edi, 0xE8; call emit_u8
     mov r8, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; call patch_add_plain
     mov edi, 0x60C48348; call emit_u32      # add rsp, 96
+    jmp .Lce_ret
+
+# ----------------------------------------------------------------------------
+# bits.* emitter: ProdArgs = { value, width, count }. The width is known at
+# compile time from the argument's static type, so clz/ctz/popcount/rotate
+# use the programmer's intended width rather than always 64.
+# ----------------------------------------------------------------------------
+.Lcc_bits_ext:
+    mov r14d, ebx
+    sub r14d, BUILTIN_PROD_BASE
+    mov edi, 0x30EC8348; call emit_u32      # sub rsp, 48
+    call cg_expr_a
+    mov edi, 0x24448948; call emit_u32; xor edi, edi; call emit_u8   # mov [rsp+0], rax
+    # width from the first argument's type
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    movzx ecx, byte ptr [rax + NODE_OFF_TYPE]
+    mov r8d, 64
+    cmp ecx, TY_I8;  je .Lcbi_w8
+    cmp ecx, TY_U8;  je .Lcbi_w8
+    cmp ecx, TY_I16; je .Lcbi_w16
+    cmp ecx, TY_U16; je .Lcbi_w16
+    cmp ecx, TY_I32; je .Lcbi_w32
+    cmp ecx, TY_U32; je .Lcbi_w32
+    jmp .Lcbi_wdone
+.Lcbi_w8:  mov r8d, 8;  jmp .Lcbi_wdone
+.Lcbi_w16: mov r8d, 16; jmp .Lcbi_wdone
+.Lcbi_w32: mov r8d, 32
+.Lcbi_wdone:
+    mov edi, 0x2444C748; call emit_u32; mov edi, 8; call emit_u8
+    mov edi, r8d; call emit_u32             # mov qword [rsp+8], width
+    # rotate count only for rotl/rotr
+    cmp ebx, BUILTIN_BITS_ROTL; je .Lcbi_arg1
+    cmp ebx, BUILTIN_BITS_ROTR; jne .Lcbi_call
+.Lcbi_arg1:
+    mov rax, qword ptr [r12 + NODE_OFF_A]; shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
+    call cg_emit_expr
+    mov edi, 0x24448948; call emit_u32; mov edi, 16; call emit_u8
+.Lcbi_call:
+    mov edi, 0xE68948; call emit_u24         # mov rsi, rsp
+    lea rdi, [rip + g_prod_ops]; mov esi, r14d; call ext_use
+    mov r14d, eax
+    call emit_mov_edi_r14
+    bts qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
+    mov edi, 0xE8; call emit_u8
+    mov r8, qword ptr [rip + g_code_len]
+    call emit_zero32
+    mov edi, r8d; mov esi, PATCH_HELPER; mov edx, HELPER_PROD_EXT; call patch_add_plain
+    mov edi, 0x30C48348; call emit_u32       # add rsp, 48
+    # canonicalize narrow return values
+    movzx eax, byte ptr [r12 + NODE_OFF_TYPE]
+    cmp eax, TY_I8;  je .Lcbi_ret_i8
+    cmp eax, TY_U8;  je .Lcbi_ret_u8
+    cmp eax, TY_BOOL; je .Lcbi_ret_u8
+    cmp eax, TY_I16; je .Lcbi_ret_i16
+    cmp eax, TY_U16; je .Lcbi_ret_u16
+    cmp eax, TY_I32; je .Lcbi_ret_i32
+    cmp eax, TY_U32; je .Lcbi_ret_u32
+    jmp .Lce_ret
+.Lcbi_ret_i8:
+    mov edi, 0xC0BE0F48; call emit_u32
+    jmp .Lce_ret
+.Lcbi_ret_i16:
+    mov edi, 0xC0BF0F48; call emit_u32
+    jmp .Lce_ret
+.Lcbi_ret_i32:
+    mov edi, 0xC06348; call emit_u24
+    jmp .Lce_ret
+.Lcbi_ret_u8:
+    mov edi, 0xC0B60F; call emit_u24
+    jmp .Lce_ret
+.Lcbi_ret_u16:
+    mov edi, 0xC0B70F; call emit_u24
+    jmp .Lce_ret
+.Lcbi_ret_u32:
+    mov edi, 0xC089; call emit_u16
     jmp .Lce_ret
 
 # ============================================================================
@@ -304,12 +375,9 @@ cg_try_rand_while:
     cmp qword ptr [r11 + NODE_OFF_A], 1; jne .Lcrw_no
 
     # === MATCHED! Emit call to x86_64 4x WyRand Reduction (op 22/23)! ===
-    mov rdi, qword ptr [rsp + 16]; call cg_emit_expr # rax = limit
-    mov edi, 0x50; call emit_u8                      # push rax (limit)
+    mov rdi, qword ptr [rsp + 16]; call cg_expr_push # rax = limit ; push rax (limit)
     mov edi, dword ptr [rsp + 0]; call cg_load_var_rax # rax = i
-    mov edi, 0x5E; call emit_u8                      # pop rsi (limit)
-    mov edi, 0x56; call emit_u8                      # push rsi (limit)
-    mov edi, 0xC62948; call emit_u24                 # sub rsi, rax (rem = limit - i)
+    mov edi, 0x2948565E; call emit_u32; mov edi, 0xC6; call emit_u8  # pop rsi (limit) ; push rsi (limit) ; sub rsi, rax (rem = limit - i)
     mov edi, 0x8E0F                                  # jle .done (signed)
     cmp dword ptr [r15 + NODE_OFF_AUX], TY_U64
     jne .Lcrw_emit_skip
@@ -317,22 +385,19 @@ cg_try_rand_while:
 .Lcrw_emit_skip:
     call emit_u16
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     # Store i = limit, load acc -> rdx, call HELPER_STDLIB_EXT(op=22|23)
-    mov edi, 0x58; call emit_u8                      # pop rax (limit)
-    mov edi, 0x56; call emit_u8                      # push rsi (rem)
+    mov edi, 0x5658; call emit_u16  # pop rax (limit) ; push rsi (rem)
     mov edi, dword ptr [rsp + 0]; call cg_store_var_rax # i = limit
     mov edi, dword ptr [rsp + 4]; call cg_load_var_rax  # rax = acc
-    mov edi, 0xC28948; call emit_u24                 # mov rdx, rax
-    mov edi, 0x5E; call emit_u8                      # pop rsi (rem)
-    mov edi, 0xBF; call emit_u8
+    mov edi, 0x5EC28948; call emit_u32; mov edi, 0xBF; call emit_u8  # mov rdx, rax ; pop rsi (rem)
     mov edi, 22
     cmp dword ptr [rsp + 8], 0; je 5f
     mov edi, 23
 5:  call emit_u32
     call .Lcc_call_stdlib_ext
     mov edi, dword ptr [rsp + 4]; call cg_store_var_rax # acc = rax
-    mov edi, 0xEB; call emit_u8; mov edi, 1; call emit_u8 # skip the empty-loop pop
+    mov edi, 0x1EB; call emit_u16  # skip the empty-loop pop
     # .done: pop unused limit
     mov rax, qword ptr [rip + g_code_len]
     lea rcx, [r13 + 4]; sub rax, rcx

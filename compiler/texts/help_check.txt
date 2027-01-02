@@ -1,0 +1,3 @@
+Usage: luma check [FILE]
+
+Check types and memory safety of FILE, or the current project, without generating code.

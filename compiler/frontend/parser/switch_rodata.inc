@@ -134,10 +134,7 @@ parse_switch:
     lea rdx, [rip + .Lerr_exp_case]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpsw_loop
 
@@ -173,10 +170,7 @@ parse_switch:
     lea rdx, [rip + .Lerr_exp_case_pat]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpsw_loop
 
@@ -407,10 +401,7 @@ parse_match_expr:
     lea rdx, [rip + .Lerr_exp_case_pat]
     lea rcx, [rip + .Lerr_p_cause]
     lea r8, [rip + .Lerr_case_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     call advance
     jmp .Lpm_loop
 
@@ -661,6 +652,7 @@ SEC_RODATA
 .Lerr_mod_code:         .asciz "E0305"
 .Lerr_pkg_title:        .asciz "cannot resolve local package"
 .Lerr_mod_title:        .asciz "cannot find the imported file"
+.Lerr_files_full:       .asciz "too many source files in one program (the limit is 16384)"
 .Lerr_mod_cause:        .asciz "could not read "
 .Lerr_mod_help:         .asciz "import paths are relative to the importing file, e.g. import { f } from \"./util.lm\";"
 .Lerr_exp_fn:           .asciz "expected 'function' (or 'fn') keyword"
@@ -693,6 +685,21 @@ SEC_RODATA
 .Lerr_old_mut:          .asciz "'let mut' is no longer used in Luma"
 .Lerr_old_mut_cause:    .asciz "Luma uses TypeScript mutability: 'let' is mutable and 'const' is immutable"
 .Lerr_old_mut_help:     .asciz "remove 'mut' (use 'let x = ...;' for mutable variables or 'const x = ...;' for immutable ones)"
+.Lerr_deep:             .asciz "this code is nested too deeply"
+.Lerr_deep_cause:       .asciz "the compiler ran out of room for nested expressions, blocks or types"
+.Lerr_deep_help:        .asciz "move the inner parts into variables or functions of their own"
+.Lerr_full_cause:       .asciz "the compiler keeps these in a table with a fixed size"
+.Lerr_full_help:        .asciz "combine some of them, or split the program into several executables"
+.Lerr_structs_full:     .asciz "too many struct types (the limit is 64, counting each generic instance)"
+.Lerr_enums_full:       .asciz "too many enum types (the limit is 32)"
+.Lerr_evars_full:       .asciz "too many enum variants in one program (the limit is 16384)"
+.Lerr_sfields_full:     .asciz "too many struct fields in one program (the limit is 16384)"
+.Lerr_gstructs_full:    .asciz "too many generic structs (the limit is 256)"
+.Lerr_gfields_full:     .asciz "too many fields in a generic struct (the limit is 120)"
+.Lerr_traits_full:      .asciz "too many traits (the limit is 64)"
+.Lerr_tmeths_full:      .asciz "too many trait methods in one program (the limit is 4096)"
+.Lerr_bounds_full:      .asciz "too many generic functions with trait bounds (the limit is 16384)"
+.Lerr_targs_full:       .asciz "too many calls with explicit type arguments (the limit is 65536)"
 .Lerr_exp_expr:         .asciz "expected an expression"
 .Lerr_expr_help:        .asciz "provide a literal, variable name, function call, or parenthesized expression"
 .Lerr_exp_range:        .asciz "expected '..' or '..=' in range for-loop"

@@ -1,0 +1,3 @@
+error[E0501]: extern "C" calls require object output (--obj or --target linux-kernel)
+  caused by: static ELF64 mode has no dynamic linker to resolve foreign symbols
+  help / what you can do: compile an object file with 'luma build --obj file.lm -o file.o' and link with 'cc file.o -l<lib>'

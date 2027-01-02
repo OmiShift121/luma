@@ -1,0 +1,61 @@
+// tls_get HOST PORT CA-FILE NAME: HTTPS GET over a nonblocking socket with the
+// SSL_* builtins and epoll. Prints the status line, or the step that failed.
+import * as os from "os";
+
+function arg(i: i64): str { return os.arg(i) ?? ""; }
+unsafe function ptrOf(s: str): ptr { let v = s; return memRead(addrOf(v)) as ptr; }
+unsafe function text(p: ptr): str { return strstr(p, ""); }
+
+// Waits until the socket is ready for what OpenSSL asked. false: real failure.
+unsafe function ready(ssl: ptr, r: i32, ep: i32, fd: i32, ev: ptr): bool {
+    const e = SSL_get_error(ssl, r);
+    if (e != 2 && e != 3) { return false; }
+    memWrite32(ev, 1); if (e == 3) { memWrite32(ev, 4); }
+    epoll_ctl(ep, 3, fd, ev);
+    return epoll_wait(ep, ev, 1, 10000) == 1;
+}
+
+function main(): i64 { unsafe {
+    const hints = calloc(1, 48); const out = calloc(1, 8); const ev = calloc(1, 12);
+    memWrite32(hints + 8, 1);
+    const g = getaddrinfo(ptrOf(arg(1)), ptrOf(arg(2)), hints, out);
+    if (g != 0) { println("dns " + g.toString()); return 2; }
+    const ctx = SSL_CTX_new(TLS_client_method());
+    SSL_CTX_ctrl(ctx, 123, 771, 0);                     // at least TLS 1.2
+    SSL_CTX_set_verify(ctx, 1, 0);                      // SSL_VERIFY_PEER
+    if (SSL_CTX_load_verify_locations(ctx, arg(3), 0) != 1) { println("ca"); return 3; }
+    const ai = memRead(out) as ptr;
+    const fd = socket(memRead32(ai + 4) as i32, 2049, 0);
+    const ep = epoll_create1(0); memWrite32(ev, 4); epoll_ctl(ep, 1, fd, ev);
+    connect(fd, memRead(ai + 24) as ptr, memRead32(ai + 16) as u32);
+    if (epoll_wait(ep, ev, 1, 10000) != 1) { println("connect"); return 4; }
+    const ssl = SSL_new(ctx);
+    SSL_set_fd(ssl, fd);
+    SSL_ctrl(ssl, 55, 0, ptrOf(arg(4)));             // server name indication
+    SSL_set1_host(ssl, ptrOf(arg(4)));
+    SSL_set_connect_state(ssl);
+    while (true) {
+        ERR_clear_error();
+        const r = SSL_do_handshake(ssl);
+        if (r == 1) { break; }
+        if (!ready(ssl, r, ep, fd, ev)) { println("handshake rejected"); return 5; }
+    }
+    const req = "GET / HTTP/1.1\r\nHost: " + arg(4) + "\r\nConnection: close\r\n\r\n";
+    while (true) {
+        const r = SSL_write(ssl, ptrOf(req), req.len() as i32);
+        if (r > 0) { break; }
+        if (!ready(ssl, r, ep, fd, ev)) { println("write"); return 6; }
+    }
+    const buf = calloc(1, 16385); let total: i64 = 0;
+    while (true) {
+        const r = SSL_read(ssl, buf, 16384);
+        if (r > 0) {
+            if (total == 0) { memWrite8(strchr(text(buf), 13), 0); println(text(buf)); }
+            total += r as i64;
+        } else if (!ready(ssl, r, ep, fd, ev)) { break; }
+    }
+    println("closed cleanly: " + (total > 0).toString());
+    SSL_free(ssl); SSL_CTX_free(ctx); close(fd); close(ep); freeaddrinfo(ai);
+    free(buf); free(ev); free(hints); free(out);
+    return 0;
+} }

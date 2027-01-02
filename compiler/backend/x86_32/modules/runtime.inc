@@ -9,30 +9,20 @@ x32_emit_write_buf:
     mov edi, 0x53; call x32_u8
     mov edi, 3; mov esi, 1; add esi, r8d; call x32_emit_mov_imm # mov ebx, fd
     xor edi, edi; mov esi, 4; call x32_emit_mov_imm             # mov eax, 4 (SYS_write)
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
+    mov edi, 0x80CD; call x32_u16
     mov edi, 0x5B; jmp x32_u8
 .Lx32wb_win:
     # Windows stdcall: GetStdHandle(-11/-12) -> WriteFile(h, buf, len, &written, 0)
     # Preserve ecx (buf) & edx (len) across GetStdHandle!
     push r8
-    mov edi, 0x51; call x32_u8                      # push ecx (buf)
-    mov edi, 0x52; call x32_u8                      # push edx (len)
-    mov edi, 0x6A; call x32_u8
+    mov edi, 0x6A5251; call x32_u24  # push ecx (buf) ; push edx (len)
     pop r8
     mov edi, -11; test r8d, r8d; jz 1f; mov edi, -12
 1:  and edi, 0xFF; call x32_u8                      # push -11/-12
     mov edi, WIN_IAT_GET_STD_HANDLE; call x32_emit_call_iat # eax = handle
-    mov edi, 0x5A; call x32_u8                      # pop edx (len)
-    mov edi, 0x59; call x32_u8                      # pop ecx (buf)
-    mov edi, 0x83; call x32_u8; mov edi, 0xEC; call x32_u8; mov edi, 4; call x32_u8 # sub esp, 4 (&written)
-    mov edi, 0x89; call x32_u8; mov edi, 0xE3; call x32_u8 # mov ebx, esp
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8  # push 0 (overlapped)
-    mov edi, 0x53; call x32_u8                             # push ebx (&written)
-    mov edi, 0x52; call x32_u8                             # push edx (len)
-    mov edi, 0x51; call x32_u8                             # push ecx (buf)
-    mov edi, 0x50; call x32_u8                             # push eax (handle)
+    mov edi, 0xEC83595A; call x32_u32; mov edi, 0x6AE38904; call x32_u32; mov edi, 0x51525300; call x32_u32; call x32_push_eax  # pop edx (len) ; pop ecx (buf) ; sub esp, 4 (&written) ; mov ebx, esp ; push 0 (overlapped) ; push ebx (&written) ; push edx (len) ; push ecx (buf) ; push eax (handle)
     mov edi, WIN_IAT_WRITE_FILE; call x32_emit_call_iat
-    mov edi, 0x83; call x32_u8; mov edi, 0xC4; call x32_u8; mov edi, 4; jmp x32_u8
+    mov edi, 0xC483; call x32_u16; mov edi, 4; jmp x32_u8
 
 x32_emit_runtime_helpers:
     push rbp; mov rbp, rsp
@@ -51,46 +41,38 @@ x32_emit_runtime_helpers:
     # --- HELPER_PRINT_NL ---
     bt rbx, HELPER_PRINT_NL; jnc .Lx32h_pstr
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_NL * 8], rax
-    mov edi, 0x53; call x32_u8                      # push ebx
-    mov edi, 0x6A; call x32_u8; mov edi, 10; call x32_u8 # push 10 ('\n')
-    mov edi, 0x89; call x32_u8; mov edi, 0xE1; call x32_u8 # mov ecx, esp
+    mov edi, 0x890A6A53; call x32_u32; mov edi, 0xE1; call x32_u8  # push ebx ; push 10 ('\n') ; mov ecx, esp
     mov edi, 2; mov esi, 1; call x32_emit_mov_imm   # mov edx, 1
     xor r8d, r8d; call x32_emit_write_buf
-    mov edi, 0x83; call x32_u8; mov edi, 0xC4; call x32_u8; mov edi, 4; call x32_u8
-    mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0x5B04C483; call x32_u32; mov edi, 0xC3; call x32_u8
 
     # --- HELPER_PRINT_STR (eax = cstr) ---
 .Lx32h_pstr:
     bt rbx, HELPER_PRINT_STR; jnc .Lx32h_pint
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_STR * 8], rax
-    mov edi, 0x53; call x32_u8                      # push ebx
-    mov edi, 0x89; call x32_u8; mov edi, 0xC1; call x32_u8 # mov ecx, eax
-    mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8 # xor edx, edx
+    mov edi, 0x31C18953; call x32_u32; mov edi, 0xD2; call x32_u8  # push ebx ; mov ecx, eax ; xor edx, edx
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x80; call x32_u8; mov edi, 0x3C; call x32_u8; mov edi, 0x11; call x32_u8; xor edi, edi; call x32_u8 # cmp byte [ecx+edx], 0
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0x113C80; call x32_u32  # cmp byte [ecx+edx], 0
+    call x32_je; push rax
     mov edi, 0x42; call x32_u8                      # inc edx
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x85; call x32_u8; mov edi, 0xD2; call x32_u8 # test edx, edx
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0xD285; call x32_u16  # test edx, edx
+    call x32_je; push rax
     xor r8d, r8d; call x32_emit_write_buf
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC35B; call x32_u16
 
     # --- HELPER_PRINT_I64 / HELPER_PRINT_U64 (edx:eax = 64-bit integer) ---
 .Lx32h_pint:
     mov rax, HBIT_PRINT_I64 | HBIT_PRINT_U64
     test rbx, rax; jz .Lx32h_pbool
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_I64 * 8], rax
-    mov edi, 0xC931; call x32_u16                      # xor ecx, ecx (signed)
-    mov edi, 0x05EB; call x32_u16                      # jmp +5 (skip mov ecx, 1)
+    mov edi, 0x5EBC931; call x32_u32  # xor ecx, ecx (signed) ; jmp +5 (skip mov ecx, 1)
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_U64 * 8], rax
     mov edi, 1; mov esi, 1; call x32_emit_mov_imm      # mov ecx, 1 (unsigned)
     # Prologue & 64-bit decimal formatting into [ebp-32..ebp-1]
-    mov edi, 0x55; call x32_u8; mov edi, 0x89; call x32_u8; mov edi, 0xE5; call x32_u8 # push ebp; mov ebp, esp
-    mov edi, 0x83; call x32_u8; mov edi, 0xEC; call x32_u8; mov edi, 32; call x32_u8   # sub esp, 32
-    mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8 # push ebx, esi, edi
+    mov edi, 0x83E58955; call x32_u32; mov edi, 0x565320EC; call x32_u32; mov edi, 0x57; call x32_u8  # push ebp; mov ebp, esp ; sub esp, 32 ; push ebx, esi, edi
     mov r13, qword ptr [rip + g_code_len]
     lea rsi, [rip + .Lx32_fmt64]
     lea rcx, [rip + .Lx32_fmt64_end]
@@ -100,8 +82,7 @@ x32_emit_runtime_helpers:
     rep movsb
     # .Lx32_fmt64 leaves ecx=ptr, edx=len
     xor r8d, r8d; call x32_emit_write_buf
-    mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0x5B; call x32_u8
-    mov edi, 0xC9; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC95B5E5F; call x32_u32; mov edi, 0xC3; call x32_u8
 
     # --- HELPER_PRINT_BOOL (eax = b) ---
 .Lx32h_pbool:
@@ -109,9 +90,8 @@ x32_emit_runtime_helpers:
     lea rdi, [rip + .Lx32_s_true];  mov esi, 4; call x32_add_rodata; mov r13d, eax
     lea rdi, [rip + .Lx32_s_false]; mov esi, 5; call x32_add_rodata; mov r14d, eax
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_PRINT_BOOL * 8], rax
-    mov edi, 0x53; call x32_u8
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0xC08553; call x32_u24
+    call x32_je; push rax
     mov edi, 1; mov esi, PATCH_RODATA; mov edx, r13d; call x32_emit_mov_abs
     mov edi, 2; mov esi, 4; call x32_emit_mov_imm
     call x32_emit_jmp_ph; mov r15, rax
@@ -120,7 +100,7 @@ x32_emit_runtime_helpers:
     mov edi, 2; mov esi, 5; call x32_emit_mov_imm
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor r8d, r8d; call x32_emit_write_buf
-    mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC35B; call x32_u16
 
     # --- HELPER_TRAP (eax = trap_code) ---
 .Lx32h_trap:
@@ -133,34 +113,30 @@ x32_emit_runtime_helpers:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 1f
     mov edi, 3; mov esi, 101; call x32_emit_mov_imm # mov ebx, 101
     xor edi, edi; mov esi, 252; call x32_emit_mov_imm
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
+    mov edi, 0x80CD; call x32_u16
     jmp .Lx32h_streq
-1:  mov edi, 0x6A; call x32_u8; mov edi, 101; call x32_u8
+1:  mov edi, 0x656A; call x32_u16
     mov edi, WIN_IAT_EXIT_PROCESS; call x32_emit_call_iat
 
     # --- HELPER_STR_EQ (eax = s1, edx = s2) -> eax (0/1) ---
 .Lx32h_streq:
     bt rbx, HELPER_STR_EQ; jnc .Lx32h_ends
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_EQ * 8], rax
-    mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8
-    mov edi, 0x89; call x32_u8; mov edi, 0xC6; call x32_u8 # mov esi, eax
-    mov edi, 0x89; call x32_u8; mov edi, 0xD7; call x32_u8 # mov edi, edx
+    mov edi, 0xC6895756; call x32_u32; mov edi, 0xD789; call x32_u16  # mov esi, eax ; mov edi, edx
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x06; call x32_u8 # movzx eax, [esi]
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x0F; call x32_u8 # movzx ecx, [edi]
-    mov edi, 0x39; call x32_u8; mov edi, 0xC8; call x32_u8 # cmp eax, ecx
+    mov edi, 0xF06B60F; call x32_u32; mov edi, 0xC8390FB6; call x32_u32  # movzx eax, [esi] ; movzx ecx, [edi] ; cmp eax, ecx
     mov edi, 0x85; call x32_emit_jcc_ph; push rax          # jne neq
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8 # test eax, eax
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax          # je eq
-    mov edi, 0x46; call x32_u8; mov edi, 0x47; call x32_u8 # inc esi; inc edi
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    mov edi, 0xC085; call x32_u16  # test eax, eax
+    call x32_je; push rax          # je eq
+    mov edi, 0x4746; call x32_u16  # inc esi; inc edi
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor edi, edi; mov esi, 1; call x32_emit_mov_imm
     call x32_emit_jmp_ph; mov r14, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x31; call x32_u8; mov edi, 0xC0; call x32_u8
+    mov edi, 0xC031; call x32_u16
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC35E5F; call x32_u24
 
     # A suffix must fit before we can align it. Check both strings while
     # counting its bytes, then advance the receiver until the ends match.
@@ -173,35 +149,32 @@ x32_emit_runtime_helpers:
     mov edi, 0xC931; call x32_u16                  # xor ecx, ecx
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x000A3C80; call x32_u32             # cmp byte [edx+ecx], 0
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    call x32_je; push rax
     mov edi, 0x00083C80; call x32_u32             # cmp byte [eax+ecx], 0
     mov edi, 0x85; call x32_emit_jcc_ph; push rax
-    mov edi, 0xC031; call x32_u16                  # xor eax, eax
-    mov edi, 0xC3; call x32_u8                     # ret
+    mov edi, 0xC3C031; call x32_u24  # xor eax, eax ; ret
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov edi, 0x41; call x32_u8                     # inc ecx
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0x00083C80; call x32_u32             # cmp byte [eax+ecx], 0
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    call x32_je; push rax
     mov edi, 0x40; call x32_u8                     # inc eax
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
 
     # Both paths compare bytes up to the pattern's terminator.
 .Lx32h_starts:
     mov r13, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_STARTS * 8], r13
-    mov edi, 0x0A8A; call x32_u16                  # mov cl, [edx]
-    mov edi, 0xC984; call x32_u16                  # test cl, cl
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0xC9840A8A; call x32_u32  # mov cl, [edx] ; test cl, cl
+    call x32_je; push rax
     mov edi, 0x0838; call x32_u16                  # cmp [eax], cl
     mov edi, 0x85; call x32_emit_jcc_ph; push rax
     mov edi, 0x4240; call x32_u16                  # inc eax, inc edx
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0xC031; call x32_u16                  # xor eax, eax
-    mov edi, 0xC3; call x32_u8                     # ret
+    mov edi, 0xC3C031; call x32_u24  # xor eax, eax ; ret
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor edi, edi; mov esi, 1; call x32_emit_mov_imm
     mov edi, 0xC3; call x32_u8
@@ -210,13 +183,12 @@ x32_emit_runtime_helpers:
 .Lx32h_slen:
     bt rbx, HELPER_STR_LEN; jnc .Lx32h_os_ac
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_STR_LEN * 8], rax
-    mov edi, 0x89; call x32_u8; mov edi, 0xC1; call x32_u8 # mov ecx, eax
-    mov edi, 0x31; call x32_u8; mov edi, 0xC0; call x32_u8 # xor eax, eax
+    mov edi, 0xC031C189; call x32_u32  # mov ecx, eax ; xor eax, eax
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x80; call x32_u8; mov edi, 0x3C; call x32_u8; mov edi, 0x01; call x32_u8; xor edi, edi; call x32_u8 # cmp byte [ecx+eax], 0
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax
+    mov edi, 0x13C80; call x32_u32  # cmp byte [ecx+eax], 0
+    call x32_je; push rax
     mov edi, 0x40; call x32_u8                             # inc eax
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     mov edi, 0xC3; call x32_u8
 
@@ -226,8 +198,7 @@ x32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_ARGC * 8], rax
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je .Lx32h_win_ac
     xor edi, edi; mov esi, PATCH_BSS; mov edx, 0x60000; call x32_emit_mov_abs
-    mov edi, 0x8B; call x32_u8; mov edi, 0x00; call x32_u8 # mov eax, [eax]
-    mov edi, 0xC3; call x32_u8
+    mov edi, 0xC3008B; call x32_u24  # mov eax, [eax]
     jmp .Lx32h_os_arg
 .Lx32h_win_ac:
     # Lazily parse GetCommandLineA into BSS+0x60000 via HELPER_OS_ARG(-1), then read [BSS+0x60000]
@@ -236,8 +207,7 @@ x32_emit_runtime_helpers:
     xor edi, edi; mov esi, -1; call x32_emit_mov_imm
     mov edi, HELPER_OS_ARG; call x32_emit_call_helper
     xor edi, edi; mov esi, PATCH_BSS; mov edx, 0x60000; call x32_emit_mov_abs
-    mov edi, 0x8B; call x32_u8; mov edi, 0x00; call x32_u8
-    mov edi, 0xC3; call x32_u8
+    mov edi, 0xC3008B; call x32_u24
 
     # --- HELPER_OS_ARG (eax = idx) -> eax (cstr or "") ---
 .Lx32h_os_arg:
@@ -246,14 +216,12 @@ x32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_ARG * 8], rax
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je .Lx32h_win_arg
     # Linux: if idx < 0 || idx >= argc -> ""; else argv[idx]
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8 # test eax, eax
+    mov edi, 0xC085; call x32_u16  # test eax, eax
     mov edi, 0x88; call x32_emit_jcc_ph; push rax          # js empty
     mov edi, 1; mov esi, PATCH_BSS; mov edx, 0x60000; call x32_emit_mov_abs # mov ecx, BSS+0x60000
-    mov edi, 0x3B; call x32_u8; mov edi, 0x01; call x32_u8 # cmp eax, [ecx]
+    mov edi, 0x13B; call x32_u16  # cmp eax, [ecx]
     mov edi, 0x8D; call x32_emit_jcc_ph; push rax          # jge empty
-    mov edi, 0x8B; call x32_u8; mov edi, 0x51; call x32_u8; mov edi, 4; call x32_u8 # mov edx, [ecx+4] (argv)
-    mov edi, 0x8B; call x32_u8; mov edi, 0x04; call x32_u8; mov edi, 0x82; call x32_u8 # mov eax, [edx+eax*4]
-    mov edi, 0xC3; call x32_u8
+    mov edi, 0x8B04518B; call x32_u32; mov edi, 0xC38204; call x32_u24  # mov edx, [ecx+4] (argv) ; mov eax, [edx+eax*4]
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor edi, edi; mov esi, PATCH_RODATA; mov edx, r14d; call x32_emit_mov_abs
@@ -262,98 +230,71 @@ x32_emit_runtime_helpers:
 
 .Lx32h_win_arg:
     # Windows PE32 command-line tokenizer -> BSS+0x60000: [0]=argc, [4]=inited, [0x10..]=argv[64], [0x200..]=strings
-    mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8
-    mov edi, 0x50; call x32_u8                      # push idx
+    mov edi, 0x50575653; call x32_u32  # push idx
     mov edi, 3; mov esi, PATCH_BSS; mov edx, 0x60000; call x32_emit_mov_abs # ebx = BSS+0x60000
-    mov edi, 0x83; call x32_u8; mov edi, 0x7B; call x32_u8; mov edi, 4; call x32_u8; xor edi, edi; call x32_u8 # cmp dword [ebx+4], 0
+    mov edi, 0x47B83; call x32_u32  # cmp dword [ebx+4], 0
     mov edi, 0x85; call x32_emit_jcc_ph; push rax   # jne lookup
-    mov edi, 0xC7; call x32_u8; mov edi, 0x43; call x32_u8; mov edi, 4; call x32_u8; mov edi, 1; call x32_u32
+    mov edi, 0x10443C7; call x32_u32; xor edi, edi; call x32_u24
     mov edi, WIN_IAT_GET_CMD_LINE_A; call x32_emit_call_iat
-    mov edi, 0x89; call x32_u8; mov edi, 0xC6; call x32_u8 # esi = src
-    mov edi, 0x8D; call x32_u8; mov edi, 0xBB; call x32_u8; mov edi, 0x200; call x32_u32 # edi = dst
+    mov edi, 0xBB8DC689; call x32_u32; mov edi, 0x200; call x32_u32  # esi = src ; edi = dst
     # Loop: skip spaces/tabs; if NUL -> done; if argc>=64 -> done; record argv[argc]=edi; parse token
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x06; call x32_u8
-    mov edi, 0x84; call x32_u8; mov edi, 0xC0; call x32_u8 # test al, al
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax          # je parse_done
-    mov edi, 0x3C; call x32_u8; mov edi, 32; call x32_u8   # cmp al, ' '
-    mov edi, 0x74; call x32_u8; mov edi, 4; call x32_u8
-    mov edi, 0x3C; call x32_u8; mov edi, 9; call x32_u8    # cmp al, '\t'
-    mov edi, 0x75; call x32_u8; mov edi, 6; call x32_u8
+    mov edi, 0x8406B60F; call x32_u32; mov edi, 0xC0; call x32_u8  # test al, al
+    call x32_je; push rax          # je parse_done
+    mov edi, 0x474203C; call x32_u32; mov edi, 0x675093C; call x32_u32  # cmp al, ' ' ; cmp al, '\t'
     mov edi, 0x46; call x32_u8                             # inc esi
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    call x32_jmp_to_r13
     # Check argc < 64
-    mov edi, 0x8B; call x32_u8; mov edi, 0x0B; call x32_u8 # mov ecx, [ebx]
-    mov edi, 0x83; call x32_u8; mov edi, 0xF9; call x32_u8; mov edi, 64; call x32_u8
+    mov edi, 0xF9830B8B; call x32_u32; mov edi, 0x40; call x32_u8  # mov ecx, [ebx]
     mov edi, 0x8D; call x32_emit_jcc_ph; push rax          # jge parse_done
     # argv[ecx] = edi; [ebx]++
-    mov edi, 0x89; call x32_u8; mov edi, 0x7C; call x32_u8; mov edi, 0x8B; call x32_u8; mov edi, 0x10; call x32_u8
-    mov edi, 0xFF; call x32_u8; mov edi, 0x03; call x32_u8 # inc dword [ebx]
-    mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8 # edx = in_quote (0)
+    mov edi, 0x108B7C89; call x32_u32; mov edi, 0xD23103FF; call x32_u32  # inc dword [ebx] ; edx = in_quote (0)
     mov r15, qword ptr [rip + g_code_len]
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0x06; call x32_u8
-    mov edi, 0x84; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax          # je tok_end
-    mov edi, 0x3C; call x32_u8; mov edi, 34; call x32_u8   # cmp al, '"'
-    mov edi, 0x75; call x32_u8; mov edi, 9; call x32_u8
-    mov edi, 0x83; call x32_u8; mov edi, 0xF2; call x32_u8; mov edi, 1; call x32_u8 # xor edx, 1
-    mov edi, 0x46; call x32_u8
+    mov edi, 0x8406B60F; call x32_u32; mov edi, 0xC0; call x32_u8
+    call x32_je; push rax          # je tok_end
+    mov edi, 0x975223C; call x32_u32; mov edi, 0x4601F283; call x32_u32  # cmp al, '"' ; xor edx, 1
     call x32_emit_jmp_ph; mov edi, eax; mov esi, r15d; call x32_patch_rel32
-    mov edi, 0x85; call x32_u8; mov edi, 0xD2; call x32_u8 # test edx, edx
-    mov edi, 0x75; call x32_u8; mov edi, 16; call x32_u8   # jnz copy_ch
-    mov edi, 0x3C; call x32_u8; mov edi, 32; call x32_u8
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax          # je tok_end
-    mov edi, 0x3C; call x32_u8; mov edi, 9; call x32_u8
-    mov edi, 0x84; call x32_emit_jcc_ph; push rax          # je tok_end
+    mov edi, 0x1075D285; call x32_u32; mov edi, 0x203C; call x32_u16  # test edx, edx ; jnz copy_ch
+    call x32_je; push rax          # je tok_end
+    mov edi, 0x93C; call x32_u16
+    call x32_je; push rax          # je tok_end
     # copy_ch: [edi++] = al; esi++; jmp r15
-    mov edi, 0x88; call x32_u8; mov edi, 0x07; call x32_u8
-    mov edi, 0x47; call x32_u8; mov edi, 0x46; call x32_u8
+    mov edi, 0x46470788; call x32_u32
     call x32_emit_jmp_ph; mov edi, eax; mov esi, r15d; call x32_patch_rel32
     # tok_end:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0xC6; call x32_u8; mov edi, 0x07; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x47; call x32_u8
-    call x32_emit_jmp_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
+    mov edi, 0x470007C6; call x32_u32
+    call x32_jmp_to_r13
     # parse_done:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     # lookup:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x58; call x32_u8                             # pop eax = idx
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8
+    mov edi, 0xC08558; call x32_u24  # pop eax = idx
     mov edi, 0x88; call x32_emit_jcc_ph; push rax
-    mov edi, 0x3B; call x32_u8; mov edi, 0x03; call x32_u8 # cmp eax, [ebx]
+    mov edi, 0x33B; call x32_u16  # cmp eax, [ebx]
     mov edi, 0x8D; call x32_emit_jcc_ph; push rax
-    mov edi, 0x8B; call x32_u8; mov edi, 0x44; call x32_u8; mov edi, 0x83; call x32_u8; mov edi, 0x10; call x32_u8 # mov eax, [ebx+eax*4+0x10]
+    mov edi, 0x1083448B; call x32_u32  # mov eax, [ebx+eax*4+0x10]
     call x32_emit_jmp_ph; mov r15, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor edi, edi; mov esi, PATCH_RODATA; mov edx, r14d; call x32_emit_mov_abs
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC35B5E5F; call x32_u32
 
 .Lx32h_fsex:
     bt rbx, HELPER_FS_EXISTS; jnc .Lx32h_stat
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_FS_EXISTS * 8], rax
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 1f
-    mov edi, 0x53; call x32_u8                             # push ebx
-    mov edi, 0x89; call x32_u8; mov edi, 0xC3; call x32_u8 # ebx = path
-    mov edi, 0x31; call x32_u8; mov edi, 0xC9; call x32_u8 # ecx = 0 (F_OK)
+    mov edi, 0x31C38953; call x32_u32; mov edi, 0xC9; call x32_u8  # push ebx ; ebx = path ; ecx = 0 (F_OK)
     xor edi, edi; mov esi, 33; call x32_emit_mov_imm       # SYS_access = 33
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0x0F; call x32_u8; mov edi, 0x94; call x32_u8; mov edi, 0xC0; call x32_u8 # sete al
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0xC0; call x32_u8 # movzx eax, al
-    mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC08580CD; call x32_u32; mov edi, 0xFC0940F; call x32_u32; mov edi, 0xC35BC0B6; call x32_u32  # sete al ; movzx eax, al
     jmp .Lx32h_stat
-1:  mov edi, 0x50; call x32_u8
+1:  call x32_push_eax
     mov edi, WIN_IAT_GET_FILE_ATTR; call x32_emit_call_iat
-    mov edi, 0x83; call x32_u8; mov edi, 0xF8; call x32_u8; mov edi, 0xFF; call x32_u8
-    mov edi, 0x0F; call x32_u8; mov edi, 0x95; call x32_u8; mov edi, 0xC0; call x32_u8 # setne al
-    mov edi, 0x0F; call x32_u8; mov edi, 0xB6; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0xC3; call x32_u8
+    mov edi, 0xFFFF883; call x32_u32; mov edi, 0xB60FC095; call x32_u32; mov edi, 0xC3C0; call x32_u16  # setne al
 
 .Lx32h_stat:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_STAT_OP; jz .Lx32h_fs_raw
@@ -364,9 +305,9 @@ x32_emit_runtime_helpers:
     lea rcx, [rip + .Lx32_linux_stat_end]
     jmp 2f
 1:  lea rdi, [r13 + .Lx32_stat_attrs - .Lx32_win_stat]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_PE32_GET_FILE_ATTR_EX; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_PE32_GET_FILE_ATTR_EX; call patch_add_plain
     lea rdi, [r13 + .Lx32_stat_error - .Lx32_win_stat]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
     lea rsi, [rip + .Lx32_win_stat]
     lea rcx, [rip + .Lx32_win_stat_end]
 2:  sub rcx, rsi
@@ -384,15 +325,15 @@ x32_emit_runtime_helpers:
     jmp 2f
 1:
     lea rdi, [r13 + .Lx32_write_open - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_A; call patch_add_plain
     lea rdi, [r13 + .Lx32_read_data - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_data - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_close - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; call patch_add_plain
     lea rdi, [r13 + .Lx32_write_error - .Lx32_win_io]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
     lea rsi, [rip + .Lx32_win_io]
     lea rcx, [rip + .Lx32_win_io_end]
 2:  sub rcx, rsi
@@ -409,9 +350,9 @@ x32_emit_runtime_helpers:
     lea rcx, [rip + .Lx32_sleep_end]
     jmp 2f
 1:  lea rdi, [r13 + .Lx32_win_sleep_iat - .Lx32_win_sleep]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; call patch_add_plain
     lea rdi, [r13 + .Lx32_win_sleep_iat2 - .Lx32_win_sleep]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_SLEEP; call patch_add_plain
     lea rsi, [rip + .Lx32_win_sleep]
     lea rcx, [rip + .Lx32_win_sleep_end]
 2:  sub rcx, rsi
@@ -451,7 +392,7 @@ x32_emit_runtime_helpers:
     lea rax, [r13 + .Lx32m_sh64 - .Lx32m_start]
     mov qword ptr [r12 + X32_HELPER_SH64 * 8], rax
     lea rdi, [r13 + .Lx32m_trap - .Lx32m_start]
-    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; call patch_add_plain
 
     # --- HELPER_OS_EXEC(eax=cmd) -> eax=exit_code ---
 .Lx32h_osexec:
@@ -459,104 +400,76 @@ x32_emit_runtime_helpers:
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [r12 + HELPER_OS_EXEC * 8], rax
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je .Lx32h_win_osexec
     # Linux i386: fork(2), child execve("/bin/sh", argv, NULL)(11), parent wait4(114)
-    mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8
-    mov edi, 0x89; call x32_u8; mov edi, 0xC6; call x32_u8 # esi = cmd
+    mov edi, 0x89575653; call x32_u32; mov edi, 0xC6; call x32_u8  # esi = cmd
     xor edi, edi; mov esi, 2; call x32_emit_mov_imm        # SYS_fork = 2
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8
+    mov edi, 0xC08580CD; call x32_u32
     mov edi, 0x88; call x32_emit_jcc_ph; push rax          # [1] js err
     mov edi, 0x85; call x32_emit_jcc_ph; push rax          # [2] jnz parent
     # child: push 0; push cmd; push "-c"; push "/bin/sh"
     lea rdi, [rip + .Lx32_s_sh]; mov esi, 7; call x32_add_rodata; mov r13d, eax
     lea rdi, [rip + .Lx32_s_dashc]; mov esi, 2; call x32_add_rodata; mov r14d, eax
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8  # push 0
-    mov edi, 0x56; call x32_u8                             # push cmd
-    xor edi, edi; mov esi, PATCH_RODATA; mov edx, r14d; call x32_emit_mov_abs; mov edi, 0x50; call x32_u8
-    xor edi, edi; mov esi, PATCH_RODATA; mov edx, r13d; call x32_emit_mov_abs; mov edi, 0x50; call x32_u8
-    mov edi, 0x89; call x32_u8; mov edi, 0xC3; call x32_u8 # ebx = "/bin/sh"
-    mov edi, 0x89; call x32_u8; mov edi, 0xE1; call x32_u8 # ecx = esp (argv)
-    mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8 # edx = NULL
+    mov edi, 0x56006A; call x32_u24  # push 0 ; push cmd
+    xor edi, edi; mov esi, PATCH_RODATA; mov edx, r14d; call x32_emit_mov_abs; call x32_push_eax
+    xor edi, edi; mov esi, PATCH_RODATA; mov edx, r13d; call x32_emit_mov_abs; mov edi, 0x89C38950; call x32_u32; mov edi, 0xD231E1; call x32_u24  # ebx = "/bin/sh" ; ecx = esp (argv) ; edx = NULL
     xor edi, edi; mov esi, 11; call x32_emit_mov_imm       # SYS_execve = 11
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
+    mov edi, 0x80CD; call x32_u16
     mov edi, 3; mov esi, 127; call x32_emit_mov_imm        # ebx = 127
     xor edi, edi; mov esi, 252; call x32_emit_mov_imm      # SYS_exit_group = 252
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
+    mov edi, 0x80CD; call x32_u16
     # parent:
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32 # [2]
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8  # status slot on stack
-    mov edi, 0x89; call x32_u8; mov edi, 0xC3; call x32_u8 # ebx = pid
-    mov edi, 0x89; call x32_u8; mov edi, 0xE1; call x32_u8 # ecx = &status
-    mov edi, 0x31; call x32_u8; mov edi, 0xD2; call x32_u8 # edx = 0
-    mov edi, 0x31; call x32_u8; mov edi, 0xF6; call x32_u8 # esi = 0
+    mov edi, 0xC389006A; call x32_u32; mov edi, 0xD231E189; call x32_u32  # status slot on stack ; ebx = pid ; ecx = &status ; edx = 0
+    mov edi, 0xF631; call x32_u16  # esi = 0
     xor edi, edi; mov esi, 114; call x32_emit_mov_imm      # SYS_wait4 = 114
-    mov edi, 0xCD; call x32_u8; mov edi, 0x80; call x32_u8
-    mov edi, 0x58; call x32_u8                             # pop eax (status)
-    mov edi, 0xC1; call x32_u8; mov edi, 0xE8; call x32_u8; mov edi, 8; call x32_u8 # shr eax, 8
-    mov edi, 0x25; call x32_u8; mov edi, 0xFF; call x32_u32
+    mov edi, 0xC15880CD; call x32_u32; mov edi, 0xFF2508E8; call x32_u32; xor edi, edi; call x32_u24  # pop eax (status) ; shr eax, 8
     call x32_emit_jmp_ph; mov r15, rax
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32 # [1]
     xor edi, edi; mov esi, -1; call x32_emit_mov_imm
     mov edi, r15d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0x5B; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC35B5E5F; call x32_u32
     jmp .Lx32h_done
 
 .Lx32h_win_osexec:
     # Windows x86 PE32 CreateProcessA(NULL, "cmd.exe /c "+cmd, ...)
     # Frame: [ebp-68]=STARTUPINFOA(68B), [ebp-84]=PROCESS_INFO(16B), [ebp-88]=code, [ebp-600]=cmdline(512B)
-    mov edi, 0x55; call x32_u8; mov edi, 0x89; call x32_u8; mov edi, 0xE5; call x32_u8
-    mov edi, 0x81; call x32_u8; mov edi, 0xEC; call x32_u8; mov edi, 608; call x32_u32
-    mov edi, 0x53; call x32_u8; mov edi, 0x56; call x32_u8; mov edi, 0x57; call x32_u8
-    mov edi, 0x89; call x32_u8; mov edi, 0xC3; call x32_u8 # ebx = cmd
+    mov edi, 0x81E58955; call x32_u32; mov edi, 0x260EC; call x32_u32; mov edi, 0x57565300; call x32_u32; mov edi, 0xC389; call x32_u16  # ebx = cmd
     # Zero [ebp-88..ebp)
-    mov edi, 0x8D; call x32_u8; mov edi, 0x7D; call x32_u8; mov edi, 0xA8; call x32_u8 # lea edi, [ebp-88]
+    mov edi, 0xA87D8D; call x32_u24  # lea edi, [ebp-88]
     mov edi, 1; mov esi, 22; call x32_emit_mov_imm
-    mov edi, 0x31; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0xFC; call x32_u8; mov edi, 0xF3; call x32_u8; mov edi, 0xAB; call x32_u8 # rep stosd
+    mov edi, 0xF3FCC031; call x32_u32; mov edi, 0xAB; call x32_u8  # rep stosd
     # Build "cmd.exe /c " + cmd at [ebp-600]
     lea rdi, [rip + .Lx32_s_cmd]; mov esi, 11; call x32_add_rodata
     mov edi, 6; mov esi, PATCH_RODATA; mov edx, eax; call x32_emit_mov_abs # esi = "cmd.exe /c "
-    mov edi, 0x8D; call x32_u8; mov edi, 0xBD; call x32_u8; mov edi, -600; call x32_u32 # lea edi, [ebp-600]
+    mov edi, 0xBD8D; call x32_u16; mov edi, -600; call x32_u32  # lea edi, [ebp-600]
     mov edi, 1; mov esi, 11; call x32_emit_mov_imm
-    mov edi, 0xF3; call x32_u8; mov edi, 0xA4; call x32_u8 # rep movsb
-    mov edi, 0x89; call x32_u8; mov edi, 0xDE; call x32_u8 # esi = cmd
+    mov edi, 0xDE89A4F3; call x32_u32  # rep movsb ; esi = cmd
     mov r13, qword ptr [rip + g_code_len]
-    mov edi, 0xAC; call x32_u8                             # lodsb
-    mov edi, 0xAA; call x32_u8                             # stosb
-    mov edi, 0x84; call x32_u8; mov edi, 0xC0; call x32_u8
+    mov edi, 0xC084AAAC; call x32_u32  # lodsb ; stosb
     mov edi, 0x85; call x32_emit_jcc_ph; mov edi, eax; mov esi, r13d; call x32_patch_rel32
     # STARTUPINFOA.cb = 68 at [ebp-68]
-    mov edi, 0xC7; call x32_u8; mov edi, 0x45; call x32_u8; mov edi, 0xBC; call x32_u8; mov edi, 68; call x32_u32
+    mov edi, 0x44BC45C7; call x32_u32; xor edi, edi; call x32_u24
     # CreateProcessA(0, &cmdline, 0, 0, 0, 0, 0, 0, &si, &pi) (stdcall right-to-left)
-    mov edi, 0x8D; call x32_u8; mov edi, 0x45; call x32_u8; mov edi, 0xAC; call x32_u8; mov edi, 0x50; call x32_u8 # &pi (-84)
-    mov edi, 0x8D; call x32_u8; mov edi, 0x45; call x32_u8; mov edi, 0xBC; call x32_u8; mov edi, 0x50; call x32_u8 # &si (-68)
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
-    mov edi, 0x8D; call x32_u8; mov edi, 0x85; call x32_u8; mov edi, -600; call x32_u32; mov edi, 0x50; call x32_u8
-    mov edi, 0x6A; call x32_u8; xor edi, edi; call x32_u8
+    mov edi, 0x50AC458D; call x32_u32; mov edi, 0x50BC458D; call x32_u32  # &pi (-84) ; &si (-68)
+    mov edi, 0x6A006A; call x32_u32; mov edi, 0x6A006A; call x32_u32
+    mov edi, 0x6A006A; call x32_u32
+    mov edi, 0x858D; call x32_u16; mov edi, -600; call x32_u32; mov edi, 0x6A50; call x32_u24
     mov edi, WIN_IAT_CREATE_PROC_A; call x32_emit_call_iat
-    mov edi, 0x85; call x32_u8; mov edi, 0xC0; call x32_u8
-    mov edi, 0x84; call x32_emit_jcc_ph; mov r13, rax      # je err
-    mov edi, 0x6A; call x32_u8; mov edi, 0xFF; call x32_u8 # INFINITE (-1)
-    mov edi, 0xFF; call x32_u8; mov edi, 0x75; call x32_u8; mov edi, 0xAC; call x32_u8 # pi.hProcess
+    mov edi, 0xC085; call x32_u16
+    call x32_je; mov r13, rax      # je err
+    mov edi, 0x75FFFF6A; call x32_u32; mov edi, 0xAC; call x32_u8  # INFINITE (-1) ; pi.hProcess
     mov edi, WIN_IAT_WAIT_SINGLE; call x32_emit_call_iat
-    mov edi, 0x8D; call x32_u8; mov edi, 0x45; call x32_u8; mov edi, 0xA8; call x32_u8; mov edi, 0x50; call x32_u8 # &code
-    mov edi, 0xFF; call x32_u8; mov edi, 0x75; call x32_u8; mov edi, 0xAC; call x32_u8
+    mov edi, 0x50A8458D; call x32_u32; mov edi, 0xAC75FF; call x32_u24  # &code
     mov edi, WIN_IAT_GET_EXIT_CODE; call x32_emit_call_iat
-    mov edi, 0xFF; call x32_u8; mov edi, 0x75; call x32_u8; mov edi, 0xAC; call x32_u8
+    mov edi, 0xAC75FF; call x32_u24
     mov edi, WIN_IAT_CLOSE_HANDLE; call x32_emit_call_iat
-    mov edi, 0xFF; call x32_u8; mov edi, 0x75; call x32_u8; mov edi, 0xB0; call x32_u8 # pi.hThread
+    mov edi, 0xB075FF; call x32_u24  # pi.hThread
     mov edi, WIN_IAT_CLOSE_HANDLE; call x32_emit_call_iat
-    mov edi, 0x8B; call x32_u8; mov edi, 0x45; call x32_u8; mov edi, 0xA8; call x32_u8 # eax = code
+    mov edi, 0xA8458B; call x32_u24  # eax = code
     call x32_emit_jmp_ph; mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
     xor edi, edi; mov esi, -1; call x32_emit_mov_imm
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call x32_patch_rel32
-    mov edi, 0x5F; call x32_u8; mov edi, 0x5E; call x32_u8; mov edi, 0x5B; call x32_u8
-    mov edi, 0xC9; call x32_u8; mov edi, 0xC3; call x32_u8
+    mov edi, 0xC95B5E5F; call x32_u32; mov edi, 0xC3; call x32_u8
 
 .Lx32h_done:
     bt rbx, HELPER_STR_ALLOC; jnc .Lx32h_exit
@@ -588,9 +501,9 @@ x32_emit_runtime_helpers:
     lea rax, [r13 + .Lx32t_rewind - .Lx32t_text]
     mov qword ptr [r12 + HELPER_STR_SCOPE * 8], rax
     lea rdi, [r13 + .Lx32t_base - .Lx32t_text]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     lea rdi, [r13 + .Lx32t_trap - .Lx32t_text]
-    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_TRAP; call patch_add_plain
     lea rdi, [r13 + .Lx32t_unmap - .Lx32t_text]
     mov rsi, qword ptr [rip + g_code_len]
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X86; je 2f
@@ -603,13 +516,13 @@ x32_emit_runtime_helpers:
     call x32_patch_rel32
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_exit - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_vf - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; call patch_add_plain
     mov rdi, qword ptr [rip + g_code_len]
     add rdi, .Lx32t_va - .Lx32t_win_map
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; call patch_add_plain
     lea rsi, [rip + .Lx32t_win_map]
     lea rcx, [rip + .Lx32t_win_end]
 1:  sub rcx, rsi

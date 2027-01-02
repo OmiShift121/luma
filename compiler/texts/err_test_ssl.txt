@@ -1,0 +1,2 @@
+error[E0501]: 'luma test' cannot link OpenSSL, which SSL_* and TLS_* builtins need
+  help / what you can do: keep those calls in a program started with 'luma run' or 'luma build'

@@ -10,9 +10,7 @@
     lea rcx, [rip + .Le_uefi_cause]
     lea r8, [rip + .Le_uefi_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 1:  ret
 
 # uefi.arch() / uefi.vendor(): str
@@ -37,15 +35,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 1:  cmp r13d, 0; jne .Lse_arity_err_bi
     mov eax, TY_I64
     jmp .Lse_ret
@@ -63,7 +53,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_VOID
     jmp .Lse_ret
@@ -83,11 +73,11 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_VOID
     jmp .Lse_ret
@@ -97,7 +87,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL
     jmp .Lse_ret
@@ -107,7 +97,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
@@ -116,11 +106,10 @@
 .Lsbu_optstr_str:
     call .Lsbu_check_uefi
     mov r15d, TY_OPT_BASE + TY_STR
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d; call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d
     jmp .Lse_ret
@@ -130,11 +119,11 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
@@ -143,15 +132,7 @@
 .Lsbu_req_unsafe:
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 1:  ret
 
 # uefi.gopFillRect(x, y, w, h, rgb): void
@@ -161,7 +142,7 @@
     cmp r13d, 5; jne .Lse_arity_err_bi
     mov rbx, r14
     mov r15d, 5
-1:  mov rdi, rbx; mov esi, TY_I64; call sema_coerce
+1:  mov rdi, rbx; call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     dec r15d; jz 2f
     shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
@@ -176,7 +157,7 @@
     call .Lsbu_req_unsafe
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
@@ -187,11 +168,11 @@
     call .Lsbu_req_unsafe
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_VOID
     jmp .Lse_ret
@@ -203,11 +184,11 @@
     call .Lsbu_req_unsafe
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
@@ -225,7 +206,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL
     jmp .Lse_ret
@@ -235,7 +216,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_I64; call sema_coerce
+    call sema_r14_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
@@ -245,11 +226,11 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR; call sema_coerce
+    call sema_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_BOOL
     jmp .Lse_ret
@@ -258,11 +239,10 @@
 .Lsbu_list_dir:
     call .Lsbu_check_uefi
     mov r15d, TY_VEC_BASE + TY_STR
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d; call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax
     cmp r13d, 1; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbf_tyerr_r15
     mov eax, r15d
     jmp .Lse_ret
@@ -272,7 +252,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 2; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     jmp .Lsbf_mut_bytes
 
@@ -281,7 +261,7 @@
     call .Lsbu_check_uefi
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp r13d, 3; jne .Lse_arity_err_bi
-    mov rdi, r14; mov esi, TY_STR; call sema_coerce
+    call sema_r14_want_str
     cmp eax, -1; je .Lsbn_tyerr
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r14, dword ptr [rax + NODE_OFF_NEXT]
@@ -293,46 +273,22 @@
     cmp ecx, TY_VEC_BASE + TY_U8; jne .Lsbn_tyerr
 1:  mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr
     mov eax, TY_I64
     jmp .Lse_ret
 
 .Lsbf_tyerr_r15:
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
     mov eax, r15d
     jmp .Lse_ret
 
 .Lsbn_tyerr_str:
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
     mov eax, TY_STR
     jmp .Lse_ret
 .Lsbn_tyerr:
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
     mov eax, TY_I64
     jmp .Lse_ret
 
@@ -341,15 +297,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp qword ptr [rip + s_in_unsafe], 0
     jne .Lse_bmr_arity
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 .Lse_bmr_arity:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     je .Lse_i64
@@ -361,15 +309,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 1:  cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rax, qword ptr [r12 + NODE_OFF_A]
@@ -385,9 +325,7 @@
     lea rcx, [rip + .Le_ao_lval_cause]
     lea r8, [rip + .Le_ao_lval_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_ao_ok:
     mov eax, TY_I64
     jmp .Lse_ret
@@ -398,15 +336,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 1:  cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rax, qword ptr [r12 + NODE_OFF_A]
@@ -424,7 +354,7 @@
     pop rcx
     test rax, rax
     js .Lse_fp_undef
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_fp_undef
     mov rdx, rax; shl rdx, FN_SHIFT; add rdx, qword ptr [rip + g_fns]
     test dword ptr [rdx + FN_OFF_FLAGS], FLAG_EXTERN
@@ -440,9 +370,7 @@
     lea rcx, [rip + .Le_undef_fn_cause]
     lea r8, [rip + .Le_undef_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     jmp .Lse_ret
 .Lse_fp_bad:
@@ -452,9 +380,7 @@
     lea rcx, [rip + .Le_fp_bad_cause]
     lea r8, [rip + .Le_fp_bad_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     jmp .Lse_ret
 
@@ -463,15 +389,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp qword ptr [rip + s_in_unsafe], 0
     jne .Lse_bmw_arity
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 .Lse_bmw_arity:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     je .Lse_ret_void
@@ -485,15 +403,7 @@
     mov dword ptr [r12 + NODE_OFF_TYPE], eax
     cmp qword ptr [rip + s_in_unsafe], 0
     jne .Lse_buh_arity
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]
-    lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]
-    lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_unsafe
 .Lse_buh_arity:
     mov eax, dword ptr [rbx + 12]
     cmp dword ptr [r12 + NODE_OFF_EXTRA], eax
@@ -508,9 +418,7 @@
     lea rcx, [rip + .Le_arity_cause]
     lea r8, [rip + .Le_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_ret_void:
     mov eax, TY_VOID
     jmp .Lse_ret

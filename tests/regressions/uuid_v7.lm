@@ -1,0 +1,8 @@
+import * as uuid from "uuid";
+// uuid.v7 crashed on ARM64 in a program that used no other part of the library.
+function main() {
+    const u = uuid.v7();
+    println(u.len());
+    println(u.slice(14, 15));
+    println(uuid.v7() == u);
+}

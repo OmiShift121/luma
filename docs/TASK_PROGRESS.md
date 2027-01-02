@@ -10,6 +10,89 @@ and treats indirect calls as barriers for cached lengths. The
 [rewind fixtures](../tests/fs/rewind/) cover reused bytes, same-length
 inputs, the 256-byte template boundary and a checked out-of-bounds access.
 
+## C library builtins (2027-01-01)
+
+76 C functions can be called in `unsafe` without a declaration on Linux x86-64, including
+the 63 that were asked for. Design, limits and signatures: `docs/libc_builtins.md`. Audit:
+`docs/luma_c_parity_gap_matrix.md`.
+
+- Assembly: `compiler/backend/x86_64/libc_ext/`. After editing it, or `SIGS` in
+  `tools/build_libc_ext.py`, run `python3 tools/build_libc_ext.py` and rebuild.
+- Tests: `sh tests/libc_ext/all.sh build/luma [iterations] [seed]`, also part of
+  `tests/run_tests.sh`. Not in it: the DNS tests, which need a machine whose resolver is
+  `tests/libc_ext/dns_server.py`, and `harness shabig` (4 GiB SHA-1).
+- `SSL_*` is OpenSSL. The existing `tls.connect` does not authenticate servers, so it
+  could not be used for this.
+
+## Size, speed and benchmarks (2027-01-02)
+
+Results: `benchmarks/results/REPORT.md`. Method and rules: `benchmarks/README.md`.
+Run everything with `benchmarks/run_all.sh`.
+
+Programs:
+
+- Crypto, encoding, time, path and network code is linked per operation (`compiler/backend/ext_link.s`,
+  `tools/build_ext_blobs.py`), so a program carries only what it calls.
+- `bytes.copy/fill/compare/equal/findByte` use SIMD. `bytes.equal` still reads both inputs to
+  the end, so its time does not depend on the contents. SHA-1 uses the CPU's instructions on macOS.
+- `compiler/backend/entry_guard.s`: a recursive function tests its first `if` before it builds a
+  stack frame. Tail calls keep the last argument in its register.
+
+Compiler:
+
+- Release builds are stripped on Linux and FreeBSD. On macOS they have no export or function tables.
+- `tools/x64_to_arm64.py` saves the return address in the called function instead of around every
+  call, and computes `lea` in the destination register. A function jumping or falling into another
+  enters it after the save; `find_entries` decides which labels are functions.
+- `make` uses all cores. One `luma build` still compiles its modules on one core: the front end
+  shares one token array, one node array and one arena, so threads would need all three split.
+
+Bugs found and fixed on the way, all older than this work:
+
+1. x86-64: the early test of a `u64` base case compared as signed.
+2. ARM64: `uuid.v7` gave wrong values.
+3. ARM64: `s[i]` measured the whole string again after some library calls.
+4. macOS: `luma build` over a program that was open could hang.
+5. 32-bit x86, 32-bit ARM and Cortex-M: `addrOf(a[i])` and `addrOf(s.field)` crashed the compiler.
+   They now give error E0501. Supporting them there is still open.
+
+Tests added: `tests/cli/{ext_isolation,bytes_ops,entry_guard}.py`, `tests/regressions/{rebuild_after_run,no_crash}.py`.
+
+## Three targets: speed and bug audit (2027-01-02)
+
+Goal: first place in every benchmark column on Linux x86-64, Linux ARM64 and macOS ARM64, and every compiler
+bug found by adversarial testing fixed with a regression test. Numbers: `benchmarks/results/REPORT.md`.
+
+How things work now:
+
+- ARM64 functions reserve one area and save registers at fixed offsets (`a64_emit_saved_pairs`). The base case
+  test before the prologue is not repeated: the body leaves its `if` out, and a tail call makes the test itself.
+- Help, templates, tables and long error texts are Huffman-coded LZ data: `compiler/texts/` with
+  `tools/pack_texts.py`, and `tools/huff_lz.py` for the code blobs. `tools/host_info.sh` reports the build host.
+- Loops give string memory back on ARM64 (`HELPER_STR_SCOPE`), with up to 16 blocks of 1 MiB kept for reuse. x86-64
+  does not do this yet for a loop that assigns to a string declared outside it.
+- Shared error reporting: `diag_report*` in `compiler/diag/diagnostics.s`, `text_err` in `compiler/common/arena.s`,
+  `sema_err_*` in `compiler/sema/modules/pass_driver.inc`.
+
+Limits that are checked and reported: 16,384 source files, 65,536 variables and 65,536 `break` or `continue` per
+function, 1 MiB of compiler stack for nested blocks (about 10,000 levels), 100 errors per build. More than 63
+optional checks that hold at once share their tracking, which can only make the compiler ask for another check.
+
+Tests: `tests/fuzz/{programs,hostile}.py` (random valid programs against a Python model; damaged sources), and
+`tests/regressions/`, one file or case for each bug. `same_bytes.py --write` and `--compare` check that two hosts
+produce the same bytes for every program and target.
+
+Suites that fail in an x86-64 container on an Apple computer, with and without these changes (Rosetta has no
+ptrace and no SHA-NI): busy executable, socket I/O, file overwrites, self-hosted dist bootstrap, String loop
+lifetime, selfhost_builtins, self-hosted stream, persistent byte streams, concurrent request lifetimes, Logwatch.
+
+Open:
+
+1. x86-64: give string memory back in loops that assign to an outer string.
+2. `tls.connect` does not authenticate servers.
+3. macOS programs make system calls directly instead of through libSystem. That would add about 16 KB to each.
+4. CRC32 instructions are used without a check on ARM64 Linux. ARMv8.0 makes them optional.
+
 ## Original phase
 
 Compiler performance optimization pass (ARM64 codegen + stdlib runtime) with correctness checks.
@@ -52,7 +135,7 @@ fix any bugs found in the optimizations, and re-verify the test suites.
 
 3. **Persistent `path.join` template cache** (`compiler/backend/arm64/stdlib_ext_blob.s`,
    regenerated `.inc` and `.lz.inc` with `tools/asm_to_blob.py` and
-   `tools/compress_blobs.py`).
+   `tools/compress_blobs.py`; now `tools/build_ext_blobs.py` does both).
    - Stores the last join output (<= 256 bytes) plus `total_len`, `last_slash`,
      `ext_len` and the two input pointers in BSS (x6+0x100..0x2FF).
    - On a hit: validates the input pointers against the live arena tail
@@ -115,9 +198,8 @@ Rust 29.92 ms. `bench/results.md` was regenerated with `bench/make_results.py`.
 ## Commands run
 
 ```sh
-make -j16
-python3 tools/asm_to_blob.py arm64 compiler/backend/arm64/stdlib_ext_blob.s compiler/backend/arm64/stdlib_ext_blob.inc
-python3 tools/compress_blobs.py
+make                                  # all cores; DEBUG=1 keeps symbols
+python3 tools/build_ext_blobs.py      # after editing prod_ext/*.s or stdlib_ext_blob.s
 python3 tools/run_examples.py
 python3 tools/run_regressions.py
 python3 bench/bench_stdlib/bench_stdlib_20langs.py

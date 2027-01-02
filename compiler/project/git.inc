@@ -20,7 +20,7 @@ pg_cache:    .space 64
 pg_stage:    .space 64
 pg_head:     .space 96
 pg_hash:     .space 64
-pg_verified: .space MOD_MAX * 8
+pg_verified: .space PK_MAX * 8
 pg_count:    .quad 0
 pg_has_ver:  .quad 0
 
@@ -654,7 +654,7 @@ pg_materialize:
     call pg_git
     test eax, eax; jnz .Lpgm_dirty
     mov rdx, qword ptr [rip + pg_count]
-    cmp rdx, MOD_MAX; jae .Lpgm_done
+    cmp rdx, PK_MAX; jae .Lpgm_done
     lea rcx, [rip + pg_verified]
     mov rsi, qword ptr [rbx + DEP_REV]
     mov qword ptr [rcx + rdx * 8], rsi

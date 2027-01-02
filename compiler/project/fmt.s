@@ -212,26 +212,18 @@ luma_format_source:
     je .Lfmt_bc_start
 
 .Lfmt_chk_braces:
-    cmp eax, 123                            # '{'
-    je .Lfmt_lbrace
-    cmp eax, 125                            # '}'
-    je .Lfmt_rbrace
-    cmp eax, 44                             # ','
-    je .Lfmt_comma
-    cmp eax, 59                             # ';'
-    je .Lfmt_semi
-    cmp eax, 41                             # ')'
-    je .Lfmt_nospace_before
-    cmp eax, 93                             # ']'
-    je .Lfmt_nospace_before
-    cmp eax, 46                             # '.' (handle '..=' and '..')
-    je .Lfmt_dot
-    cmp eax, 40                             # '('
-    je .Lfmt_open_delim
-    cmp eax, 91                             # '['
-    je .Lfmt_open_delim
-    cmp eax, 58                             # ':'
-    je .Lfmt_colon
+    SWITCH_SMALL eax
+    CASE eax, 123, .Lfmt_lbrace  # '{'
+    CASE eax, 125, .Lfmt_rbrace  # '}'
+    CASE eax, 44, .Lfmt_comma  # ','
+    CASE eax, 59, .Lfmt_semi  # ';'
+    CASE eax, 41, .Lfmt_nospace_before  # ')'
+    CASE eax, 93, .Lfmt_nospace_before  # ']'
+    CASE eax, 46, .Lfmt_dot  # '.' (handle '..=' and '..')
+    CASE eax, 40, .Lfmt_open_delim  # '('
+    CASE eax, 91, .Lfmt_open_delim  # '['
+    CASE eax, 58, .Lfmt_colon  # ':'
+    SWITCH_END
 
     # Match <<= and >>= before their trailing <= or >= can be split off.
     lea rcx, [rbx + 1]
@@ -255,15 +247,17 @@ luma_format_source:
 30: cmp eax, 45; jne 31f; cmp edx, 45; je .Lfmt_tight2 # '--'
 31: cmp edx, 61                             # '?='
     jne 32f
-    cmp eax, 61; je .Lfmt_spaced2           # '=='
-    cmp eax, 33; je .Lfmt_spaced2           # '!='
-    cmp eax, 60; je .Lfmt_spaced2           # '<='
-    cmp eax, 62; je .Lfmt_spaced2           # '>='
-    cmp eax, 43; je .Lfmt_spaced2           # '+='
-    cmp eax, 45; je .Lfmt_spaced2           # '-='
-    cmp eax, 42; je .Lfmt_spaced2           # '*='
-    cmp eax, 47; je .Lfmt_spaced2           # '/='
-    cmp eax, 37; je .Lfmt_spaced2           # '%='
+    SWITCH_SMALL eax
+    CASE eax, 61, .Lfmt_spaced2  # '=='
+    CASE eax, 33, .Lfmt_spaced2  # '!='
+    CASE eax, 60, .Lfmt_spaced2  # '<='
+    CASE eax, 62, .Lfmt_spaced2  # '>='
+    CASE eax, 43, .Lfmt_spaced2  # '+='
+    CASE eax, 45, .Lfmt_spaced2  # '-='
+    CASE eax, 42, .Lfmt_spaced2  # '*='
+    CASE eax, 47, .Lfmt_spaced2  # '/='
+    CASE eax, 37, .Lfmt_spaced2  # '%='
+    SWITCH_END
     cmp eax, '&'; je .Lfmt_spaced2
     cmp eax, '|'; je .Lfmt_spaced2
     cmp eax, '^'; je .Lfmt_spaced2

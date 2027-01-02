@@ -1309,7 +1309,7 @@ cg_trap_range:
     cmp r14, 1
     jl .Ltr_none
     cmp r15, r14
-    jl .Ltr_none
+    jl .Ltr_none                            # no value at all: code that never runs
     mov rax, r12; cqo; idiv r14; mov r10, rax
     mov rax, r12; cqo; idiv r15
     cmp rax, r10; cmovg rax, r10
@@ -1386,6 +1386,9 @@ cg_bin_range:
     push r14
     push r15
     mov rbx, rdi
+    inc dword ptr [rip + cg_bin_depth]
+    cmp dword ptr [rip + cg_bin_depth], CG_RANGE_DEPTH_MAX
+    ja .Lbr_deep
     mov rdi, qword ptr [rbx + NODE_OFF_A]
     call cg_expr_range
     mov r12, rax
@@ -1431,12 +1434,23 @@ cg_bin_range:
     xor ecx, ecx
     test rsi, rsi
     cmovs rsi, rcx
-1:  pop r15
+1:  dec dword ptr [rip + cg_bin_depth]
+    pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     ret
+.Lbr_deep:
+    # Nothing is known below this depth. Without a limit, a sum of n terms takes n * n steps.
+    mov r8, 0x8000000000000000
+    mov r9, 0x7FFFFFFFFFFFFFFF
+    mov r10, r8
+    mov r11, r9
+    mov rsi, r8
+    mov rdx, r9
+    xor eax, eax
+    jmp 1b
 
 # cg_try_lea(rsi=disp32) -> eax = 1 after emitting `lea rax, [reg + disp]` for the i64 node in
 # r12 (`reg + c` or `reg - c`) when it is proven not to overflow
@@ -1595,6 +1609,8 @@ cg_cond_cheap:
     jb 9f
     cmp ecx, TOK_GE
     ja 9f
+    cmp dword ptr [rdi + NODE_OFF_AUX], TY_STR # calls a helper, which clobbers rdx and rdi
+    je 9f
     mov rsi, qword ptr [rdi + NODE_OFF_B]
     shl rsi, NODE_SHIFT
     add rsi, qword ptr [rip + g_nodes]
@@ -1978,8 +1994,7 @@ cg_try_ifconv:
     jnz 3f
     mov qword ptr [rip + cg_guard_len], 3
     mov qword ptr [rip + cg_guard_buf], 0xF68440 # test sil, sil
-    mov edi, 0x40; call emit_u8
-    mov edi, 0x0F; call emit_u8
+    mov edi, 0xF40; call emit_u16
     mov rdi, qword ptr [rip + cg_ic_cc]
     or edi, 0x90
     call emit_u8
@@ -2009,8 +2024,7 @@ cg_try_ifconv:
     xor rax, qword ptr [rip + cg_ic_inv]
     xor eax, 1
 1:  mov qword ptr [rip + cg_guard], rax
-    mov rdi, r13
-    call cg_emit_expr
+    call cg_expr_r13
     mov qword ptr [rip + cg_guard], 0
     mov edi, 7
     call cg_rax_take
@@ -2110,15 +2124,12 @@ cg_try_ifconv:
     call emit_cmov_hw                       # cmovcc v, rdi
     jmp .Lic_facts
 6:  # test sil, sil; cmovnz v, rdi
-    mov edi, 0x40; call emit_u8
-    mov edi, 0x84; call emit_u8
-    mov edi, 0xF6; call emit_u8
+    mov edi, 0xF68440; call emit_u24
     mov edi, r15d
     shr edi, 3
     lea edi, [rdi * 4 + 0x48]
     call emit_u8
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x45; call emit_u8
+    mov edi, 0x450F; call emit_u16
     mov edi, r15d
     and edi, 7
     lea edi, [rdi * 8 + 0xC7]
@@ -2224,8 +2235,7 @@ cg_try_ifconv2:
     lea eax, [r15d + 0x80]
     xor eax, 1                              # skip trap when !c
     mov qword ptr [rip + cg_guard], rax
-    mov rdi, r13
-    call cg_emit_expr
+    call cg_expr_r13
     mov qword ptr [rip + cg_guard], 0
     mov edi, 7
     call cg_rax_take                        # a -> rdi
@@ -2651,12 +2661,9 @@ cg_dot_base:
     call cg_emit_lea_rbp
     cmp dword ptr [rbx + 4], 0; je 1f
     mov edi, dword ptr [rbx]; call cg_load_var_rax
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x69; call emit_u8
-    mov edi, 0xC0; call emit_u8
+    mov edi, 0xC06948; call emit_u24
     mov edi, dword ptr [rbx + 4]; shl edi, 3; call emit_u32
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x01; call emit_u8
+    mov edi, 0x148; call emit_u16
     lea edi, [r12 + 0xC0]; call emit_u8
 1:  pop r12
     pop rbx

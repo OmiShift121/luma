@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Lossless LZSS (+ Base91 for selfhost .lm) compressor for Luma's embedded runtime blobs.
+"""Lossless compressor for Luma's embedded runtime blobs: tools/huff_lz.py for the main
+compiler, LZSS and Base91 for the .lm files of the self-hosted one.
 
 Produces 100% bit-identical output when decoded at compile time by:
   - Main compiler: emit_lz_code() in compiler/common/arena.s
@@ -13,11 +14,15 @@ import base64
 import hashlib
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import huff_lz
 
 ALPH = [c for c in range(35, 127) if c != 92]  # 91 printable ASCII chars (no '"' or '\\')
 assert len(ALPH) == 91
@@ -185,12 +190,15 @@ def parse_inc_bytes(path: Path) -> bytes:
     return bytes(buf)
 
 
-def write_byte_inc(path: Path, raw_len: int, comp: bytes, sha: str) -> None:
-    lines = [f"# LZSS-compressed blob (raw={raw_len}B, lz={len(comp)}B, sha256={sha})"]
-    for off in range(0, len(comp), 16):
-        chunk = ",".join(f"0x{b:02x}" for b in comp[off:off + 16])
-        lines.append(f".byte {chunk}")
-    path.write_text("\n".join(lines) + "\n")
+def _gnu_binutils_available() -> bool:
+    if not all(shutil.which(t) for t in ("as", "readelf", "objcopy")):
+        return False
+    try:
+        out = subprocess.check_output(["as", "--version"], text=True,
+                                      stderr=subprocess.DEVNULL)
+    except Exception:
+        return False
+    return "GNU assembler" in out or "GNU Binutils" in out
 
 
 def build_x86_prod() -> bytes:
@@ -199,13 +207,23 @@ def build_x86_prod() -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / "prod.o"
         binary = Path(tmp) / "prod.bin"
-        subprocess.run(["as", "--64", "-o", obj, src], cwd=ROOT, check=True)
-        relocations = subprocess.check_output(["readelf", "-r", obj], text=True,
-                                              env={**os.environ, "LC_ALL": "C"})
-        if "There are no relocations" not in relocations:
-            raise SystemExit(f"Runtime requires relocations:\n{relocations}")
-        subprocess.run(["objcopy", "-j", ".text", "-O", "binary", obj, binary], check=True)
-        raw = binary.read_bytes()
+        if _gnu_binutils_available():
+            subprocess.run(["as", "--64", "-o", obj, src], cwd=ROOT, check=True)
+            relocations = subprocess.check_output(["readelf", "-r", obj], text=True,
+                                                  env={**os.environ, "LC_ALL": "C"})
+            if "There are no relocations" not in relocations:
+                raise SystemExit(f"Runtime requires relocations:\n{relocations}")
+            subprocess.run(["objcopy", "-j", ".text", "-O", "binary", obj, binary], check=True)
+            raw = binary.read_bytes()
+        else:
+            # macOS/LLVM hosts: assemble with clang's integrated assembler and
+            # extract .text (raises when .text carries relocations).
+            sys.path.insert(0, str(ROOT / "tools"))
+            from asm_to_blob import extract_elf64_text
+            subprocess.run(["clang", "-target", "x86_64-unknown-linux-gnu",
+                            "-x", "assembler", "-c", "-I", str(ROOT),
+                            str(src), "-o", str(obj)], check=True)
+            raw = extract_elf64_text(str(obj))
     lines = [f"# Generated from pure x86_64 assembly entry.s ({len(raw)} bytes, 0 relocations)"]
     for off in range(0, len(raw), 16):
         lines.append("    .byte " + ", ".join(f"0x{b:02x}" for b in raw[off:off + 16]))
@@ -219,14 +237,11 @@ def main():
                         help="rebuild only the x86-64 production blobs using GNU binutils")
     args = parser.parse_args()
     prod = build_x86_prod() if args.x86_prod else None
+    # stdlib_ext and prod_ext are linked by section: see tools/build_ext_blobs.py.
     asm_blobs = [
-        "compiler/backend/arm64/stdlib_ext_blob.inc",
-        "compiler/backend/arm64/prod_ext_blob.inc",
         "compiler/backend/arm64/json_blob.inc",
         "compiler/backend/arm64/regex_blob.inc",
         "compiler/backend/arm64/simd_str_blob.inc",
-        "compiler/backend/x86_64/stdlib_ext_blob.inc",
-        "compiler/backend/x86_64/prod_ext_blob.inc",
         "compiler/backend/x86_64/json_blob.inc",
         "compiler/backend/x86_64/regex_blob.inc",
         "compiler/backend/x86_64/simd_str_blob.inc",
@@ -234,19 +249,19 @@ def main():
     tot_raw = 0
     tot_lz = 0
     for rel in asm_blobs:
-        if args.x86_prod and rel != "compiler/backend/x86_64/prod_ext_blob.inc":
+        if args.x86_prod:
             continue
         src = ROOT / rel
         raw = parse_inc_bytes(src)
-        lz = lz_compress(raw)
-        assert lz_decompress(lz) == raw, f"roundtrip failed for {rel}"
+        lz = huff_lz.pack(raw, "arm64" in rel)
         sha = hashlib.sha256(raw).hexdigest()[:16]
         dst = src.with_suffix(".lz.inc")
-        write_byte_inc(dst, len(raw), lz, sha)
+        huff_lz.write_inc(dst, lz, len(raw), f"sha256 {sha}")
         tot_raw += len(raw)
         tot_lz += len(lz)
         print(f"  {dst.relative_to(ROOT)}: {len(raw):6d}B -> {len(lz):6d}B ({len(lz)*100/len(raw):4.1f}%)  sha={sha}")
-    print(f"  ASM BLOBS TOTAL: {tot_raw:,}B -> {tot_lz:,}B (saves {tot_raw - tot_lz:,}B)")
+    if tot_raw:
+        print(f"  ASM BLOBS TOTAL: {tot_raw:,}B -> {tot_lz:,}B (saves {tot_raw - tot_lz:,}B)")
 
     lm_blobs = [
         ("compiler_selfhost/src/backend/arm64/prod_ext_blob.lm", "emitProdExtA64"),

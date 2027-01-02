@@ -10,6 +10,7 @@
 #   - Dead-helper elimination for tiny ELF64 binaries
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
+.include "compiler/backend/x86_64/libc_ext_defs.inc"
 
 # BIN_CHECK opclass: runtime overflow check for the binary node in r12 whose operand type is r15d
 # (opclass 0 = add/sub, 1 = mul, 2 = value-range only); skipped when the operand ranges prove it
@@ -22,6 +23,7 @@
 
 .equ CG_MAX_VARS,   4096
 .equ TRE_ACC_REG,   8       # r15 (canonical reg_id 8)
+.equ CG_RANGE_DEPTH_MAX, 128
 .equ CG_TRAP_CAP,   65536   # pending out-of-line trap stubs per function
 .equ CG_FACT_CAP,   65536   # range-fact undo log entries
 .equ CG_JS_CAP,     32768   # assigned-variable frame entries
@@ -37,6 +39,7 @@ cg_loop_bool_ret:    .quad 0, 0     # shared return guards for false and true
 cg_loop_depth:       .quad 0
 cg_range_head:       .quad 0        # current scalar range frame, or zero
 cg_brk_cnt:          .quad 0
+cg_bin_depth:        .quad 0        # nested calls of cg_bin_range
 cg_cnt_cnt:          .quad 0
 cg_brk_offs:         .quad 0
 cg_brk_depths:       .quad 0
@@ -129,11 +132,13 @@ cg_fact_n:           .quad 0
 cg_rax_start:        .quad 0
 cg_rax_end:          .quad 0        # -1 when nothing is known
 cg_rax_kind:         .quad 0        # 0 = copy of hardware register cg_rax_val, 1 = constant,
-                                    # 2 = register cg_rax_val plus cg_rax_disp
+                                    # 2 = register cg_rax_val plus cg_rax_disp, 3 = frame slot cg_rax_val,
+                                    # 4 = address of the constant at cg_rax_val
 cg_rax_val:          .quad 0
 cg_rax_disp:         .quad 0
-cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax`, or -1
-cg_rax_copy_hw:      .quad 0        # hw reg that already matches rax at cg_rax_copy_end
+cg_rax_copy_end:     .quad 0        # g_code_len right after `mov hw, rax` or a store to the frame, or -1
+cg_rax_copy_hw:      .quad 0        # hw reg, or frame offset if negative, that matches rax at cg_rax_copy_end
+cg_unused_call:      .quad 0        # node of the call whose result the current statement ignores
 cg_rel_le_a:         .quad 0        # var_id a where a <= b holds, or -1
 cg_rel_le_b:         .quad 0        # var_id b
 cg_tracked_vars:     .quad 0        # min(current function's variable count, CG_MAX_VARS)
@@ -190,6 +195,7 @@ SEC_TEXT
 .include "compiler/backend/x86_64/modules/opt_simd_loops.inc"
 .include "compiler/backend/x86_64/modules/opt_arith_scope.inc"
 .include "compiler/backend/x86_64/modules/driver_runtime_emit.inc"
+.include "compiler/backend/x86_64/modules/libc_ext.inc"
 .include "compiler/backend/x86_64/modules/fn_epilogue.inc"
 .include "compiler/backend/x86_64/modules/stmt.inc"
 .include "compiler/backend/x86_64/modules/expr.inc"
@@ -206,3 +212,4 @@ SEC_TEXT
 .include "compiler/backend/x86_64/modules/rt_sync_math.inc"
 .include "compiler/backend/x86_64/modules/rt_str_collections.inc"
 .include "compiler/backend/x86_64/modules/rt_win_net_par_rodata.inc"
+.include "compiler/backend/x86_64/modules/short_calls.inc"
