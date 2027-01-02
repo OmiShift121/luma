@@ -50,12 +50,12 @@ pe32plus_emit:
     and r8, -PE_SECT_ALIGN
     add r8, PE_TEXT_RVA                     # r8 = data_rva
 
-    # data_vsize = max(UEFI_DATA_SIZE, g_bss_size) — preserves 64B default when bss unused,
-    # while letting UEFI zero-fill virtual pages for string bump arena if g_bss_size > 0
+    # data_vsize = max(UEFI_DATA_SIZE + 64, g_bss_size) so EDK2 zeroes the trailing
+    # arena header read by UEFI_ARENA_ALLOC / UEFI_FREE_EXIT_SLABS even when g_bss_size == 0.
     mov rax, qword ptr [rip + g_bss_size]
-    cmp rax, UEFI_DATA_SIZE
+    cmp rax, UEFI_DATA_SIZE + 64
     jae 2f
-    mov eax, UEFI_DATA_SIZE
+    mov eax, UEFI_DATA_SIZE + 64
 2:  mov qword ptr [rbp - 8], rax
     add rax, PE_SECT_ALIGN - 1
     and rax, -PE_SECT_ALIGN
