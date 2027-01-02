@@ -116,9 +116,68 @@ function mix(seed: i64): i64 {{
             "function main() { println(mix(i64.MAX)); }", None, runner)
 
 
+def guest_instructions(trace):
+    # With chaining disabled QEMU logs one Trace per executed block.
+    # AArch64 has one instruction per disassembly line. Count executions,
+    # including back edges, rather than counting unique instructions.
+    sizes = {}
+    start = None
+    total = 0
+    with trace.open() as lines:
+        for line in lines:
+            if line.startswith("0x"):
+                if start is None:
+                    start = int(line.split(":", 1)[0], 16)
+                    sizes[start] = 0
+                sizes[start] += 1
+            elif line.startswith("Trace "):
+                start = None
+                pc = int(line.split("[", 1)[1].split("/")[1], 16)
+                total += sizes[pc]
+    return total
+
+
+def check_seed_cost(compiler, folder):
+    # #629. A shorter run keeps QEMU's trace small, while startup and
+    # printing still account for well under 1% of the instruction count.
+    trips = 20000
+    counts = {}
+    trace = folder / "seed.trace"
+    for seed in (12, 1000, 123456789, -5):
+        source = f"""
+function run(seed: i64): i64 {{
+    let s = seed;
+    for (const i of 0..{trips}) {{
+        s = (s * 31 + i) % 1000;
+        s = s ^ (s >> 3);
+    }}
+    return s;
+}}
+println(run({seed}));
+"""
+        state = seed
+        for i in range(trips):
+            x = state * 31 + i
+            state = (abs(x) % 1000) * (-1 if x < 0 else 1)
+            state ^= state >> 3
+        run(compiler, folder, ["--release", "--target", "linux-arm64"],
+            source, f"{state}\n".encode(),
+            ["qemu-aarch64", "-d", "in_asm,exec,nochain", "-D", trace])
+        counts[seed] = guest_instructions(trace)
+
+    # The fast loop uses seven instructions per trip. Guard the absolute
+    # budget as well, so falling back to division for every seed fails.
+    assert min(counts.values()) >= trips, ("incomplete instruction trace", counts)
+    assert max(counts.values()) * 100 <= min(counts.values()) * 105, counts
+    assert max(counts.values()) * 100 <= 7 * trips * 105, counts
+    print("PASS #629 ARM64 guest instructions by seed", counts)
+
+
 def main():
     compiler = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory() as tmp:
+        if shutil.which("qemu-aarch64"):
+            check_seed_cost(compiler, Path(tmp))
         for flags in ([], ["--release", "--single-core"]):
             recurrence(compiler, Path(tmp), flags, [])
             if shutil.which("qemu-aarch64"):
