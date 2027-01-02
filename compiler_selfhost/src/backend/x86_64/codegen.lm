@@ -799,6 +799,12 @@ function x64EmitRuntime(ir: i64[], mem: u8[], tgt: i64) {
 
     // HLP_PROD_EXT: trampoline setting r9=&HLP_ALLOC, r10=&bss[0x1000], r11=os_flag -> pure x86_64 prod_ext blob!
     if ((ir[ST_NEED_EXTRA()] & EXTRA_PROD_EXT()) != 0) {
+        if (tgt != TGT_WIN_X64()) {
+            // The assembled helper contains 16-byte-aligned SIMD constants.
+            // Pad before the two 7-byte LEAs and 6-byte OS selector.
+            const pad = (0 - ir[ST_CODE_LEN()] - 20) & 15;
+            for (const i of 0..pad) { emit8(ir, mem, 0x90); }
+        }
         ir[ST_H_PROD_EXT()] = ir[ST_CODE_LEN()];
         if (tgt == TGT_WIN_X64()) {
             emit8(ir, mem, 0x48); emit8(ir, mem, 0xC7); emit8(ir, mem, 0xC0); emit32(ir, mem, -1); emit8(ir, mem, 0xC3);
