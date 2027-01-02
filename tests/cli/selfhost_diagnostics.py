@@ -89,6 +89,17 @@ def variants(compiler, work, full=False):
                 actual = actual[0]
             assert actual == code, (mode, source, code, actual)
 
+    # A one-trip move reaches the exit but never another iteration. Empty
+    # ranges leave the source live. Test both compilers, including builds.
+    for bounds, trips in (("0..0", 0), ("3..2", 0), ("2..=1", 0),
+                          ("0..1", 1), ("0..=0", 1), ("-2..-1", 1),
+                          ("9223372036854775807..=9223372036854775807", 1),
+                          ("0..2", 2), ("0..=1", 2)):
+        loop = ("function main() { let a = Vec<i64>.new(); a.push(42); "
+                "for (const i of " + bounds + ") { let b = a; println(b.len()); }")
+        check(loop + "}", "E0206" if trips > 1 else None, output=b"1\n" * trips)
+        check(loop + "println(a.len()); }", "E0206" if trips else None, output=b"1\n")
+
     for literal in (
         "0b", "0B2", "0b_1", "0b1_", "0b1__0", "0b10z",
         "0o", "0O8", "0o_7", "0o7_", "0o7__1", "0o10x",

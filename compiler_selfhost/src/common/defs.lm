@@ -28,7 +28,7 @@ export function isTargetWin(tgt: i64): bool {
 // Byte arena regions (dynamic via ir[60..81] initialized by initArenaLayout):
 //   Tier 0 (compact, 32-bit hosts): 65,535 B mem (56 KiB src/code + 8 KiB rodata), 65,535 i64 ir
 //   Tier 1 (64-bit small):          128 KiB mem (96 KiB src/code + 32 KiB rodata), 65,536 i64 ir
-//   Tier 2 (64-bit medium):         4 MiB mem (3 MiB src/code + 1 MiB rodata), 2,097,152 i64 ir
+//   Tier 2 (64-bit medium):         4 MiB mem (3 MiB src/code + 1 MiB rodata), 2,883,584 i64 ir
 //   Tier 3 (64-bit full):           160 MiB mem (128 MiB src/code + 32 MiB rodata), 67,108,864 i64 ir
 // MEM_SRC and MEM_CODE both start at byte 0: emitted machine code overwrites
 // the concatenated source bytes once code generation starts (after prepareLocations
@@ -144,7 +144,7 @@ export function tierMemCap(tier: i64): i64 {
 
 export function tierIrCap(tier: i64): i64 {
     if (tier == 1) { return 65536; }
-    if (tier == 2) { return 2097152; }
+    if (tier == 2) { return 2883584; }
     if (tier != 0) { return 67108864; }
     return 65535;
 }
@@ -172,19 +172,21 @@ export function initArenaLayout(ir: i64[], isLarge: i64) {
         ir[81] = 7600;      // IR_MAX
         vsWords = 1024;     // 512 VS slots * 2
     } else if (isLarge == 2) {
-        // Tier 2 (64-bit medium: 16 MiB ir + 4 MiB mem)
+        // Tier 2 (64-bit medium: 22 MiB ir + 4 MiB mem)
+        // Compiler sources require over 300k tokens and 208k instructions.
+        // Leave headroom here to avoid falling back to the full 512 MiB IR arena.
         ir[61] = 3145728;   // MEM_RO (3 MiB code/src, 1 MiB rodata)
         ir[62] = tierSrcMax(2);
         ir[63] = tierSrcMax(2);
         ir[64] = 1048000;   // RO_MAX
-        ir[74] = 262144;    // TOK_MAX
+        ir[74] = 393216;    // TOK_MAX
         ir[75] = 2048;      // FN_MAX
         ir[76] = 8192;      // SYM_MAX
         ir[77] = 512;       // STRUCT_MAX
         ir[78] = 2048;      // FIELD_MAX
         ir[79] = 65536;     // PAT_MAX
         ir[80] = 24576;     // LBL_MAX
-        ir[81] = 212992;    // IR_MAX
+        ir[81] = 245760;    // IR_MAX
         vsWords = 8192;     // 4096 VS slots * 2
     } else if (isLarge != 0) {
         // Tier 3 (64-bit full: 512 MiB ir + 160 MiB mem)

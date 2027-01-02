@@ -1541,6 +1541,11 @@ own_check_call_node:
     jmp .Lccn_bi_loop
 
 .Lccn_bi_verify:
+    # Stream operations evaluate the scalar offset/count before taking
+    # the buffer address. The emitter reloads Vec storage at that point.
+    mov edx, 2
+    cmp r14d, BUILTIN_FS_READ;  je .Lccn_bi_do_ov
+    cmp r14d, BUILTIN_FS_WRITE; je .Lccn_bi_do_ov
     xor edx, edx
     # Memmove-safe & in-place XOR builtins exempt from direct arg-vs-arg overlap
     cmp r14d, BUILTIN_NET_COPY_BYTES;        je .Lccn_bi_skip_ov
@@ -2504,8 +2509,28 @@ own_walk_stmt:
     mov ecx, dword ptr [r12 + NODE_OFF_TOK]
     lea rdx, [rip + own_def_tok]
     mov dword ptr [rdx + rax * 4], ecx
-1:  mov rdi, r12
-    mov esi, 2                              # kind = for_range (body=C)
+1:  mov esi, 2                              # ordinary range, may repeat
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    cmp rax, qword ptr [rip + g_node_count]; jae 4f
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne 4f
+    mov rdx, qword ptr [r12 + NODE_OFF_B]
+    cmp rdx, qword ptr [rip + g_node_count]; jae 4f
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_INT; jne 4f
+    mov rax, qword ptr [rax + NODE_OFF_A]
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    # Compare first. Subtracting the bounds could overflow for a wide range.
+    cmp rax, rdx; jg .Lows_ret
+    jl 2f
+    test dword ptr [r12 + NODE_OFF_EXTRA], 1; jz .Lows_ret
+    jmp 3f
+2:  test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz 4f
+    inc rax                                 # first < last, so first + 1 fits
+    cmp rax, rdx; jne 4f
+3:  test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_MUT; jnz 4f
+    mov esi, 3                              # one iteration, no back edge
+4:  mov rdi, r12
     call own_walk_loop
     jmp .Lows_ret
 
@@ -2603,7 +2628,7 @@ own_walk_stmt:
     leave
     ret
 
-# own_walk_loop(rdi=loop_node_ptr, esi=kind: 0=while, 1=for, 2=for_range/for_each)
+# own_walk_loop(rdi=loop_node_ptr, esi=kind: 0=while, 1=for, 2=range/each, 3=single iteration)
 # 2-pass fixed point: Pass 1 silent discovers back-edge moves/frees; Pass 2 diagnoses from fixed-point header.
 own_walk_loop:
     push rbp
@@ -2644,6 +2669,19 @@ own_walk_loop:
     mov rsi, qword ptr [rsp + 80]
     call own_loop_run_one
 
+    # A single iteration always enters the body. Its normal, continue and
+    # break paths exit directly. Preserve moves and do not revisit the body.
+    cmp qword ptr [rsp + 80], 3
+    jne .Lowl_repeating
+    cmp qword ptr [rip + own_cont_hit], 0
+    je .Lowl_break_exit
+    mov rdi, qword ptr [rsp + 72]; call own_snap_restore
+    cmp qword ptr [rip + own_break_hit], 0
+    je 1f
+    mov rdi, qword ptr [rsp + 64]; call own_snap_join_into_cur
+1:  mov qword ptr [rip + own_diverged], 0
+    jmp .Lowl_done
+.Lowl_repeating:
     # Compute S_hdr2 = join(S_entry, back_edge); skip Pass 2 if fixed point already reached (prevents 2^N blowup on nested loops!)
     mov rdi, qword ptr [rsp + 48]
     call own_snap_restore
@@ -2686,6 +2724,7 @@ own_walk_loop:
 .Lowl_norm_exit:
     test r14d, r14d
     jz .Lowl_finite_exit
+.Lowl_break_exit:
     # `while (true)`: exits ONLY via break
     cmp qword ptr [rip + own_break_hit], 0
     je .Lowl_inf_div

@@ -5314,9 +5314,9 @@ function parseMemory(ir: i64[], mem: u8[], width: i64, pos: i64): i64 {
             "wrap this call inside 'unsafe { ... }'");
     }
     const target = ir[ST_TARGET()];
-    if (target != TGT_LINUX_X64() && target != TGT_MACOS_X64() && target != TGT_WIN_X64() && target != TGT_LINUX_A64()) {
+    if (target != TGT_LINUX_X64() && target != TGT_MACOS_X64() && target != TGT_WIN_X64() && target != TGT_LINUX_A64() && target != TGT_MACOS_A64()) {
         reportAtHelp(ir, mem, pos, "error[E0501]: unsupported memory intrinsic on this target",
-            "use the full compiler or target x86_64 or Linux ARM64");
+            "use the full compiler or target x86_64, Linux ARM64 or macOS ARM64");
     }
     let valid = false;
     if (width == 0) { valid = parseAddress(ir, mem); }
@@ -9155,7 +9155,10 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                     }
                 }
                 // Range loop `for (const i of start..[=]end)` — bottom-tested with constant-end folding!
+                const rangeStart = ir[ST_IR_CNT()];
                 parseExpr(ir, mem);
+                const fromIR = IR_BASE(ir) + rangeStart * 3;
+                const knownStart = ir[ST_IR_CNT()] == rangeStart + 1 && ir[fromIR] == OP_PUSH_INT();
                 let isInc: i64 = 0;
                 if (peekK(ir) == TK_DOTDOTEQ()) { isInc = 1; adv(ir); }
                 else if (peekK(ir) == TK_DOTDOT()) { adv(ir); }
@@ -9197,11 +9200,24 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                 const beforeBody = ir[genericState(ir) + 14];
                 const movBefore = ir[resultTable(ir) + 42];
                 const bodyExits = parseBlock(ir, mem);
-                if (!bodyExits) {
+                let empty = false;
+                let single = false;
+                if (knownStart && endIsConst) {
+                    const begin = ir[fromIR + 1];
+                    empty = begin > endConstVal || (begin == endConstVal && isInc == 0);
+                    if (isMut == 0) {
+                        single = (isInc != 0 && begin == endConstVal) ||
+                            (isInc == 0 && begin < endConstVal && begin + 1 == endConstVal);
+                    }
+                }
+                if (empty) {
+                    ir[genericState(ir) + 14] = beforeBody;
+                    ir[resultTable(ir) + 42] = movBefore;
+                } else if (!single && !bodyExits) {
                     checkLoopReleases(ir, mem, beforeBody, loopTok);
                     checkLoopMoves(ir, mem, movBefore, loopSymMark);
                 }
-                mergeMoves(ir, movBefore, ir[resultTable(ir) + 42], false);
+                if (!empty && !single) { mergeMoves(ir, movBefore, ir[resultTable(ir) + 42], false); }
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 armTextBody(ir, body, first, -1);
                 // Continue also reaches lStep. Exit before incrementing the inclusive maximum.

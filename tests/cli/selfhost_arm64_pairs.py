@@ -129,7 +129,8 @@ def check_frame_access(compiler, runner, work, target="linux-arm64"):
         source.write_text("function main() {\n" + "\n".join(body) + "\n}")
         expected = "".join(f"{i + 6 if i else 3}\n" for i in fields).encode()
         for flags in ([], ["--release"]):
-            assert run_pair(compiler, runner, work, source, expected, flags, target=target) is None
+            reason = run_pair(compiler, runner, work, source, expected, flags, target=target)
+            assert reason is None, (size, flags, reason)
 
 
 def check(compiler, runner, work, target="linux-arm64"):
