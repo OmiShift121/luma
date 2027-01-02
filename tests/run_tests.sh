@@ -3254,6 +3254,34 @@ else
     fail "luma test mismatch: pass=[$UT_PASS_OUT] fail_rc=$UT_FAIL_RC fail=[$UT_FAIL_OUT]"
 fi
 
+# Issue #128: luma test must run files with >256 tests without silently skipping later tests
+python3 - "$LUMA" "$TMP" <<'PY' && ok "luma test runs more than 256 tests without silent truncation (257 failing + 1000 passing)" || fail "luma test >256 tests check failed"
+import subprocess, sys, os
+luma, tmp = sys.argv[1], sys.argv[2]
+f257 = os.path.join(tmp, "many257.lm")
+with open(f257, "w") as f:
+    for i in range(257):
+        cond = "1 == 2" if i == 256 else "1 == 1"
+        if i % 2 == 0:
+            f.write(f"@test\nfunction t{i}() {{ assert({cond}); }}\n")
+        else:
+            f.write(f"function test_fn_{i}() {{ assert({cond}); }}\n")
+r1 = subprocess.run([luma, "test", f257], capture_output=True, text=True)
+assert r1.returncode == 1, f"expected rc=1, got {r1.returncode}"
+assert "running 257 tests" in r1.stdout, r1.stdout[:200]
+assert "test t256 ... FAILED" in r1.stdout, r1.stdout[-300:]
+assert "test result: FAILED. 256 passed; 1 failed" in r1.stdout, r1.stdout[-300:]
+
+f1000 = os.path.join(tmp, "many1000.lm")
+with open(f1000, "w") as f:
+    for i in range(1000):
+        f.write(f"@test\nfunction t{i}() {{ assert(1 == 1); }}\n")
+r2 = subprocess.run([luma, "test", f1000], capture_output=True, text=True)
+assert r2.returncode == 0, f"expected rc=0, got {r2.returncode}: {r2.stderr}"
+assert "running 1000 tests" in r2.stdout, r2.stdout[:200]
+assert "test result: ok. 1000 passed; 0 failed" in r2.stdout, r2.stdout[-300:]
+PY
+
 cat > "$TMP/fmt_raw.lm" <<'EOF'
 // top comment
 function   add( a : i64 ,b:i64 ) : i64{
@@ -4300,6 +4328,46 @@ if os.path.exists(pnew):
 subprocess.run([sh, "new", "sh_proj"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
 rproj = subprocess.run([sh, "run"], cwd=pnew, capture_output=True, text=True)
 assert rproj.returncode == 0 and "Hello from sh_proj!" in rproj.stdout, f"sh_proj run: rc={rproj.returncode} out={rproj.stdout!r} err={rproj.stderr!r}"
+
+# Issue #199: self-hosted ARM64/macOS-ARM64 StringBuilder grows past 4095 bytes
+sb_src = os.path.join(tmp, "sh_sb_grow.lm")
+open(sb_src, "w").write("""
+function check_len(n: i64) {
+    let sb = StringBuilder.new();
+    for (let i: i64 = 0; i < n; i = i + 1) {
+        sb.appendByte((65 + i % 26) as u8);
+    }
+    sb.append("END");
+    const s = sb.toString();
+    assert(sb.len() == n + 3);
+    assert(s.len() == n + 3);
+    assert(s[0] == 65);
+    assert(s[n - 1] == (65 + (n - 1) % 26) as u8);
+    assert(s[n] == 69 && s[n + 1] == 78 && s[n + 2] == 68);
+}
+function main() {
+    check_len(1);
+    check_len(4095);
+    check_len(4096);
+    check_len(9000);
+    check_len(100000);
+    println("sb_ok");
+}
+""")
+if subprocess.run(["which", "qemu-aarch64"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+    sb_a64 = os.path.join(tmp, "sh_sb_a64")
+    subprocess.run([sh, "build", "--target", "linux-arm64", sb_src, "-o", sb_a64], check=True, stdout=subprocess.DEVNULL)
+    ra64 = subprocess.run(["qemu-aarch64", sb_a64], capture_output=True, text=True)
+    assert ra64.returncode == 0 and ra64.stdout == "sb_ok\n", f"selfhost linux-arm64 SB: {ra64}"
+for sb_flags in ([], ["--release"]):
+    sb_mac = os.path.join(tmp, "sh_sb_macos_arm64")
+    subprocess.run([sh, "build", "--target", "macos-arm64", *sb_flags, sb_src, "-o", sb_mac], check=True, stdout=subprocess.DEVNULL)
+    raw_mac = open(sb_mac, "rb").read()
+    assert raw_mac[:4] == b"\xcf\xfa\xed\xfe", "macos-arm64 SB not Mach-O"
+    assert struct.pack("<I", 0xAB020040) in raw_mac, "macos-arm64 SB missing growArmPacked"
+    mac_words = [struct.unpack_from("<I", raw_mac, i)[0] for i in range(0, len(raw_mac) - 3, 4)]
+    assert any((w & 0xFFE0FC1F) == 0x38207803 for w in mac_words), "macos-arm64 SB missing strb w3"
+    assert not any((w & 0xFFE0FC1F) == 0x38206800 for w in mac_words), "macos-arm64 SB still truncates"
 
 # Stage-1 -> Stage-2 (stage2_minic.lm) -> Stage-3 native execution!
 st2 = os.path.join(tmp, "luma_stage2")
