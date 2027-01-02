@@ -62,10 +62,24 @@ def run(luma, root, target, runner, mode):
         loop = "for (const i of START..END) { total += requestLength(i); }"
     elif mode == "trim":
         loop = TRIM
-    flat = mode in ("flat", "trim", "for_of")
+    flat = mode in ("flat", "trim", "for_of", "for_of_direct")
     probe = mode == "cursor"
     if flat:
-        if mode == "for_of":
+        if mode == "for_of_direct":
+            # Allocate in a single loop without a callee's or outer loop's rewind.
+            prefix = """
+    let items = Vec<i64>.new();
+    for (const k of 0..1000000) { items.push(k); }
+"""
+            warmup = loop.replace("START", "0").replace("END", "10000")
+            rest = """
+    total = 0;
+    for (const i of items) {
+        const text = `request-${i}`;
+        total += text.len();
+    }
+"""
+        elif mode == "for_of":
             prefix = (
                 "    let warm = Vec<i64>.new();\n"
                 "    for (const k of 0..10) { warm.push(k); }\n"
@@ -141,7 +155,7 @@ def run(luma, root, target, runner, mode):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    for mode in ("flat", "trim", "nested", "cursor", "scalar", "for_of"):
+    for mode in ("flat", "trim", "nested", "cursor", "scalar", "for_of", "for_of_direct"):
         run(sys.argv[1], Path(tmp), "x86_64", [], mode)
         if shutil.which("qemu-aarch64"):
             run(sys.argv[1], Path(tmp), "linux-arm64", ["qemu-aarch64"], mode)

@@ -91,7 +91,33 @@ function nestedEscape() {
     assert(items[5] == "batch51");
 }
 
+function forEachStrings() {
+    let numbers = Vec<i64>.new();
+    for (const i of 0..20) { numbers.push(i); }
+    let total = 0;
+    for (const n of numbers) {
+        const label = `item ${n}`;
+        total += label.len();
+    }
+    assert(total == 130);
+
+    let names = Vec<str>.new();
+    for (const n of numbers) { names.push(`name ${n}`); }
+    let last = "none";
+    for (const name of names) { last = name + "!"; }
+    for (const name of names) {
+        const label = "[" + name + "]";
+        if (label == "[name 0]") { continue; }
+        total += label.len();
+    }
+    assert(total == 292);
+    assert(last == "name 19!");
+    assert(names[0] == "name 0");
+    assert(names[19] == "name 19");
+}
+
 function main() {
+    forEachStrings();
     nestedEscape();
     // 1. Heavy non-escaping loop: ~6 to 8 MB of transient strings reclaimed in-place
     // (real memory-growth bound is checked in tests/fs/string_arena.py)

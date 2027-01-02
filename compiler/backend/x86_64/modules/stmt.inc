@@ -2969,6 +2969,9 @@ cg_range_is_unsigned:
     jmp .Lcs_ret
 .Lfe_normal:
     push qword ptr [rsp]
+    mov rdi, r12
+    call cg_begin_str_scope
+    mov dword ptr [rbp - 40], eax
     # idx = 0
     mov rax, qword ptr [r12 + NODE_OFF_D]
     shr rax, 32
@@ -3009,6 +3012,9 @@ cg_range_is_unsigned:
     mov eax, dword ptr [rsp + 24]; movzx ecx, byte ptr [r8 + rax] # idx_hw
     mov edi, 0x8B
     call emit_sib8_op
+    cmp dword ptr [rbp - 40], 0; je 1f
+    mov edi, 1; call cg_emit_str_scope_op
+1:
     push rbx
     push qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_C]
@@ -3117,7 +3123,11 @@ cg_range_is_unsigned:
     mov edi, eax
     call cg_emit_rep_movsb
 .Lcs_fe_body:
-
+    # Rewind only after the guard: an empty or finished loop keeps the last
+    # assignment to an outer string in overwrite mode, as for range loops.
+    cmp dword ptr [rbp - 40], 0; je 1f
+    mov edi, 1; call cg_emit_str_scope_op
+1:
     push rbx
     push qword ptr [rip + cg_fact_n]
     mov rdi, qword ptr [r12 + NODE_OFF_C]
@@ -3140,23 +3150,9 @@ cg_range_is_unsigned:
     mov rdi, r13
     call cg_emit_jmp_back
 .Lcs_fe_exit:
-    mov rax, qword ptr [rip + g_code_len]
-    lea rcx, [r14 + 4]
-    mov r8, rax
-    sub r8, rcx
-    mov rdx, qword ptr [rip + g_code_buf]
-    mov dword ptr [rdx + r14], r8d
-    mov rdi, rax
-    mov rsi, qword ptr [rip + cg_brk_offs]
-    mov rdx, qword ptr [rip + cg_brk_depths]
-    lea rcx, [rip + cg_brk_cnt]
-    call cg_patch_loop_jumps
-    dec qword ptr [rip + cg_loop_depth]
-    pop rsi
-    pop rsi
-    mov rdi, r12
-    call cg_loop_leave
-    jmp .Lcs_ret
+    add rsp, 8
+    pop rbx
+    jmp .Lcs_loop_exit
 
 .Lcs_jumps_full:
     call backend_too_many_jumps
