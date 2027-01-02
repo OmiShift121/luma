@@ -194,6 +194,38 @@ function main() {{
             assert out == b"fd\nsize\nok\n", out
 
 
+def check_empty_limits(cc, root):
+    """A non-positive limit must leave the next message intact (#735)."""
+    targets = [("x86_64", [])]
+    if shutil.which("qemu-aarch64"):
+        targets.append(("linux-arm64", ["qemu-aarch64"]))
+    for target, runner in targets:
+        for flags in ([], ["--release"]):
+            tx, rx = socket.socketpair()
+            with tx, rx:
+                src = root / "limits.lm"
+                exe = root / "limits"
+                src.write_text(f'''import * as net from "net";
+function receive(fd: i64, n: i64): str {{ return net.recv(fd, n); }}
+function main() {{
+    const fd = {rx.fileno()};
+    assert(receive(fd, 0) == "");
+    assert(receive(fd, -1) == "");
+    assert(net.recv(fd, 0).len() == 0);
+    assert(net.recv(fd, i64.MIN).len() == 0);
+    println(receive(fd, 5));
+}}
+''')
+                subprocess.run([cc, "build", "--target", target, *flags, src, "-o", exe],
+                               check=True, stdout=subprocess.DEVNULL, timeout=15)
+                tx.sendall(b"hello")
+                tx.shutdown(socket.SHUT_WR)
+                result = subprocess.run([*runner, exe], pass_fds=(rx.fileno(),),
+                                        capture_output=True, timeout=5)
+                assert (result.returncode, result.stdout, result.stderr) == (0, b"hello\n", b""), (
+                    target, flags, result)
+
+
 def check_budget(cc, root):
     # Nonblocking descriptors force every retry and make the final read
     # return immediately. The UDP descriptor must skip all probes.
@@ -563,6 +595,7 @@ def main():
         check_equal_ranges(cc, root)
         check_lengths(cc, root)
         check_direct_lengths(cc, root)
+        check_empty_limits(cc, root)
         check_auto(cc, root)
         check_send(cc, root)
         trace = bool(shutil.which("strace")) and subprocess.run(

@@ -391,19 +391,21 @@
 .Larh_net_rv:
     test rbx, HBIT_NET_RECV
     jz .Larh_net_cl
-    # --- HELPER_NET_RECV(x0=fd, x1=maxBytes) -> x0=cstr (uses 64 KiB RW .bss ring, leaf+branchless) ---
+    # --- HELPER_NET_RECV(x0=fd, x1=maxBytes) -> x0=cstr (64 KiB BSS ring) ---
     cmp qword ptr [rip + g_bss_size], 0x10000
     jae 1f
     mov qword ptr [rip + g_bss_size], 0x10000
 1:  mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_NET_RECV * 8], rax
+    # Return an empty string before touching the ring or reading from fd.
+    WORD_PAIR 0xF100003F, 0x5400008C  # cmp x1, #0 ; b.gt +16
+    WORD_PAIR 0x10000040, 0xD65F03C0  # adr x0, +8 ; ret
+    xor edi, edi; call a64_emit32     # NUL, outside the zero-terminated WORDS block
     WORDS
     .long 0xA9BE53F3         # stp x19, x20, [sp, #-32]!
     .long 0xA9015BF5         # stp x21, x22, [sp, #16]
     .long 0xAA0003F3         # x19 = fd
-    .long 0xD2800029         # x9 = 1
-    .long 0xF100043F         # cmp x1, #1
-    .long 0x9A89A034         # csel x20, x1, x9, ge
+    .long 0xAA0103F4         # x20 = maxBytes
     WORDS_END
     mov edi, 9; mov esi, 65500; call a64_mov_imm64
     WORD_PAIR 0xEB09029F, 0x9A89D294  # cmp x20, x9 ; csel x20, x20, x9, le
