@@ -1,0 +1,84 @@
+// Regression test for #159: compound assignments with 0 in a range loop must
+// not be rewritten as zero-fills.
+
+function shift_i64(xs: i64[], n: i64) {
+    const offset = 0;
+    for (const i of 0..n) {
+        xs[i] += offset;
+    }
+}
+
+function shift_u8(xs: u8[], n: i64) {
+    const zero: u8 = 0;
+    for (const i of 0..n) {
+        xs[i] += zero;
+    }
+}
+
+function total_i64(xs: readonly i64[]): i64 {
+    let t = 0;
+    for (const x of xs) {
+        t += x;
+    }
+    return t;
+}
+
+function total_u8(xs: readonly u8[]): i64 {
+    let t = 0;
+    for (const x of xs) {
+        t += x as i64;
+    }
+    return t;
+}
+
+function main() {
+    let a = [10, 20, 30, 40, 50];
+    shift_i64(a, 5);
+    println(total_i64(a));
+
+    let b = [10, 20, 30, 40, 50];
+    for (const i of 0..b.len()) {
+        b[i] -= 0;
+    }
+    println(total_i64(b));
+
+    let c: u8[4] = [1, 2, 3, 4];
+    shift_u8(c, 4);
+    for (const i of 0..=3) {
+        c[i] ^= 0;
+    }
+    println(total_u8(c));
+
+    let d = [7, 8, 9];
+    for (const i of 0..3) {
+        d[i] |= 0;
+    }
+    println(total_i64(d));
+
+    let e = [7, 8, 9];
+    for (const i of 0..3) {
+        e[i] <<= 0;
+    }
+    println(total_i64(e));
+
+    let f = [7, 8, 9];
+    for (const i of 0..3) {
+        f[i] >>= 0;
+    }
+    println(total_i64(f));
+
+    let g: u8[4] = [5, 6, 7, 8];
+    for (const i of 0..4) {
+        g[i] -= 0;
+    }
+    for (const i of 0..4) {
+        g[i] |= 0;
+    }
+    for (const i of 0..4) {
+        g[i] <<= 0;
+    }
+    for (const i of 0..4) {
+        g[i] >>= 0;
+    }
+    println(total_u8(g));
+}

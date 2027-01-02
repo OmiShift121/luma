@@ -1071,6 +1071,19 @@ opt_analyze_fn:
     jne .Loaf_ret
     cmp dword ptr [rax + NODE_OFF_EXTRA], TOK_PLUS
     jne .Loaf_ret
+    cmp dword ptr [rax + NODE_OFF_TYPE], TY_I64
+    jne .Loaf_ret
+    mov rdx, qword ptr [rip + opt_cur_fn]
+    shl rdx, FN_SHIFT
+    add rdx, qword ptr [rip + g_fns]
+    test dword ptr [rdx + FN_OFF_FLAGS], FLAG_FN_HAS_ARR
+    jnz .Loaf_ret
+    cmp dword ptr [rdx + FN_OFF_NPARAMS], 1
+    jb .Loaf_ret
+    cmp dword ptr [rdx + FN_OFF_NPARAMS], 4
+    ja .Loaf_ret
+    cmp dword ptr [rdx + FN_OFF_RET_TYPE], TY_I64
+    jne .Loaf_ret
 
     # Check if RHS is self-call
     mov rbx, qword ptr [rax + NODE_OFF_B]
@@ -1083,7 +1096,7 @@ opt_analyze_fn:
     je .Loaf_mark_add
 
 .Loaf_ret_chk_lhs:
-    # Check if LHS is self-call (if so, swap A and B so self-call is always B)
+    # Check if LHS is self-call; only swap when RHS is a pure int literal or plain ident
     mov rbx, qword ptr [rax + NODE_OFF_A]
     cmp rbx, -1; je .Loaf_ret
     mov r14, rbx; shl r14, NODE_SHIFT; add r14, qword ptr [rip + g_nodes]
@@ -1093,7 +1106,12 @@ opt_analyze_fn:
     cmp rdx, qword ptr [rip + opt_cur_fn]
     jne .Loaf_ret
     mov rcx, qword ptr [rax + NODE_OFF_B]
-    mov qword ptr [rax + NODE_OFF_A], rcx
+    cmp rcx, -1; je .Loaf_ret
+    mov rdx, rcx; shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    mov esi, dword ptr [rdx + NODE_OFF_KIND]
+    cmp esi, NODE_INT; je 1f
+    cmp esi, NODE_IDENT; jne .Loaf_ret
+1:  mov qword ptr [rax + NODE_OFF_A], rcx
     mov qword ptr [rax + NODE_OFF_B], rbx
 
 .Loaf_mark_add:
