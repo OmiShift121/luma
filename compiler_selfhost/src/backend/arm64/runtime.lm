@@ -953,7 +953,7 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
         return;
     }
     if (op == OP_VEC_PUSH() || op == OP_SB_APP_BYTE()) {
-        const narrow = b < 3 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_WIN_A64());
+        const narrow = op == OP_SB_APP_BYTE() || (b < 3 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_WIN_A64()));
         let store = 0xF8207803;
         if (narrow) { store = 0x38207803 | (b << 30); }
         const sp = ir[ST_VSP()];
@@ -1068,28 +1068,8 @@ export function a64EmitExtOp(ir: i64[], mem: u8[], opIdx: i64, unused: i64) {
         oVsPush(ir, 2, t);
         return;
     }
-    if (op == OP_SB_APP_BYTE() && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_WIN_A64())) {
-        emitVecOp(ir, mem, opIdx);
-        return;
-    }
     if (op == OP_SB_APP_BYTE()) {
-        const sp = ir[ST_VSP()];
-        oVsMatTo(ir, mem, sp - 1, 0);                                         // x0 = byte
-        ir[ST_VSP()] = sp - 1;
-        const rP = a64SlotReg(ir, a);
-        const rL = a64SlotReg(ir, a + 1);
-        const rC = a64SlotReg(ir, a + 2);
-        let pReg = rP; let lReg = rL; let cReg = rC;
-        if (pReg == 0) { a64LoadStack(ir, mem, 1, a); pReg = 1; }
-        if (lReg == 0) { a64LoadStack(ir, mem, 2, a + 1); lReg = 2; }
-        if (cReg == 0) { a64LoadStack(ir, mem, 3, a + 2); cReg = 3; }
-        emit32(ir, mem, 0x91000404 | (lReg << 5));                            // add x4, lReg, #1
-        emit32(ir, mem, 0xEB00009F | (cReg << 16));                           // cmp x4, cReg
-        const sbFull = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000002);        // b.hs full
-        emit32(ir, mem, 0x38206800 | (lReg << 16) | (pReg << 5));             // strb w0, [pReg, lReg]
-        emit32(ir, mem, 0x91000400 | (lReg << 5) | lReg);                     // add lReg, lReg, #1
-        if (rL == 0) { a64StoreStack(ir, mem, lReg, a + 1); }
-        oPatchB19(mem, sbFull, ir[ST_CODE_LEN()]);
+        emitVecOp(ir, mem, opIdx);
         return;
     }
     if (op == OP_SB_TO_STR()) {

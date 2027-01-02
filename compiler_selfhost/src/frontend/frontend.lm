@@ -7127,7 +7127,9 @@ function parseStmt(ir: i64[], mem: u8[]) {
                     return;
                 }
                 const step = afterK == TK_PLUSPLUS() || afterK == TK_MINMIN();
-                if (afterK == TK_ASSIGN() || afterK == TK_PLUSEQ() || afterK == TK_MINUSEQ() || afterK == TK_STAREQ() || afterK == TK_SLASHEQ() || step) {
+                if (afterK == TK_ASSIGN() || afterK == TK_PLUSEQ() || afterK == TK_MINUSEQ() || afterK == TK_STAREQ() ||
+                    afterK == TK_SLASHEQ() || afterK == TK_PCTEQ() || afterK == TK_SHLEQ() || afterK == TK_SHREQ() ||
+                    afterK == TK_OREQ() || afterK == TK_ANDEQ() || afterK == TK_XOREQ() || step) {
                     if ((ir[sb + 2] & 1) == 0) {
                         if ((ir[sb + 2] & 8) != 0) {
                             reportAt(ir, mem, vp, "error[E0201]: cannot modify elements through a read-only slice");
