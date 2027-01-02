@@ -84,6 +84,17 @@ function main() {{
     print(f"PASS multiply side effects and u64 if-conversion ({target})")
 
 
+def check_tail_strings(compiler, root, target, runner):
+    src = Path(__file__).with_name("arm64_tail_strings.lm")
+    exe = root / "tail_strings"
+    for flags in ([], ["--release"]):
+        subprocess.run([compiler, "build", "--target", target, *flags, src, "-o", exe],
+                       check=True, stdout=subprocess.DEVNULL, timeout=20)
+        if runner is not None:
+            out = subprocess.check_output([*runner, exe], text=True, timeout=20)
+            assert out == "900000\n18000000\n18000000\n1!\n", (target, flags, out)
+
+
 def check_no_overflow_rand_sum(compiler, root, target, runner):
     """Issue #554: Compare `sum = sum + rand.u64()` with `sum = sum +% rand.u64()`
     built with --no-overflow-checks for lengths 0..40 on ARM64."""
@@ -234,6 +245,7 @@ def main():
         x64, x64_runner = x64_target_and_runner()
         if x64:
             check_multiply(compiler, root, x64, x64_runner)
+        check_tail_strings(compiler, root, target, runner)
         check_no_overflow_rand_sum(compiler, root, target, runner)
         check_arm64_fast_loop_insns(compiler, root, target, runner)
 

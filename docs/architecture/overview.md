@@ -23,6 +23,20 @@ Source (.lm)
 - **Compiled programs (implemented)**: on hosted `x86_64` targets, pure `for .. of` reductions and pure binary recursion are split across CPU cores using Linux `clone` + `futex` with a work-stealing counter. Each worker thread gets an 8 MiB stack with a guard page. Functions that run repeatedly (called from loops or recursion) stay sequential to avoid nested or repeated thread creation. Opt out with `@singleCore` or `--single-core`. MBR and other bare-metal targets are always single-core.
 - **Compiler (not yet parallel)**: the compiler detects the CPU count but runs its stages sequentially. `--single-core` / `-j 1` are accepted for forward compatibility.
 
+### ARM64 self tail calls
+
+The full compiler can reuse the current frame for `return self(...)`, including
+an `f64` result. In a `void` function it also recognizes a final self call in
+a block or in either arm of a trailing `if`/`else`, including nested branches
+(up to 32 call sites). Argument evaluation can use temporary stack space.
+
+The arguments must fit in seven integer and seven floating-point argument
+registers. A forwarded slice uses two integer registers. An aggregate argument
+must be the same parameter in the same position. Functions with a hidden result
+pointer, spilled parameters or pending drops, and calls inside active `try` or
+`defer` scopes can still use a new frame. A function that rewinds temporary
+strings on exit also keeps its frame if arguments could carry those strings.
+
 ## 3. Universal Targets & Tiny Binaries
 
 Because Luma emits machine code directly and includes only the runtime helpers a program uses (no libc, no GC):

@@ -1164,7 +1164,7 @@ a64_emit_fn:
     leave
     ret
 .Laf_normal_fn:
-    # Analyze function: leaf detection, weighted int/FP register allocation, 3-pass stack layout
+    # Analyze function: leaf detection, weighted int/FP register allocation, 4-pass stack layout
     mov qword ptr [rip + a64_inl_depth], 0
     mov qword ptr [rip + a64_inl_x_cur], 10
     mov qword ptr [rip + a64_inl_d_cur], 20
@@ -1394,7 +1394,19 @@ a64_emit_fn:
     mov rsi, qword ptr [rip + a64_cur_vmeta]
     call cg_check_str_fn
     test eax, eax; jz .Laf_no_fn_str
+    # A scalar self-call rewinds the outer mark and jumps back before
+    # this mark is created (#669). Keep the frame when a string or
+    # slice argument could still refer to storage owned by this scope.
+    mov ecx, dword ptr [r12 + FN_OFF_NPARAMS]
+1:  test ecx, ecx; jz .Laf_fn_mark
+    dec ecx
+    movzx eax, byte ptr [r12 + FN_OFF_PTYPES + rcx]
+    cmp eax, TY_STR; je 2f
+    cmp eax, TY_PTR; je 2f
+    cmp eax, TY_F64; jbe 1b
+2:
     mov qword ptr [rip + a64_tre_eligible], 0
+.Laf_fn_mark:
     mov r14, qword ptr [rip + g_code_len]
     call a64_adrp_x8    # adrp x8, bss_page
     mov edi, r14d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain

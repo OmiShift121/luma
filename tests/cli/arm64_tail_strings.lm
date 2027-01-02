@@ -1,0 +1,46 @@
+// #669: the mut call prevents a function-wide mark, leaving only the loop mark.
+struct Box { n: i64; }
+function set(mut b: Box) { b.n = 7; }
+
+function steps(n: i64, sum: i64): i64 {
+    let b = Box { n: 0 };
+    set(b);
+    let k = 0;
+    while (k < 4) {
+        const s = k.toString() + "!";
+        if (n == 0) { return sum; }
+        if (k == 2) { return steps(n - 1, sum + b.n + s.len()); }
+        k += 1;
+    }
+    return -1;
+}
+
+// Both a function mark and a loop mark must be removed before the jump.
+function nested(n: i64, sum: i64): i64 {
+    let k = 0;
+    while (k < 4) {
+        const s = k.toString() + "!";
+        if (n == 0) { return sum; }
+        if (k == 2) { return nested(n - 1, sum + 7 + s.len()); }
+        k += 1;
+    }
+    return -1;
+}
+
+function text(n: i64, prior: str): str {
+    let k = 0;
+    while (k < 4) {
+        const s = n.toString() + "!";
+        if (n == 0) { return prior; }
+        if (k == 2) { return text(n - 1, s); }
+        k += 1;
+    }
+    return "wrong";
+}
+
+function main() {
+    println(steps(100000, 0));
+    println(steps(2000000, 0));
+    println(nested(2000000, 0));
+    println(text(5, ""));
+}
