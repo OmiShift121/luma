@@ -948,7 +948,7 @@ function emitVecOp(ir: i64[], mem: u8[], opIdx: i64) {
     const rC = a64SlotReg(ir, a + 2);
     if (op == OP_VEC_NEW()) {
         vsFlushPrefix(ir, mem, ir[ST_VSP()]);
-        if (b == 4 && ir[ST_TARGET()] == TGT_LINUX_A64()) {
+        if (b == 4 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64())) {
             // A map starts with a zero descriptor, never a cached vector.
             emit32(ir, mem, 0xD2800000);
             emit32(ir, mem, 0xD2800001);
