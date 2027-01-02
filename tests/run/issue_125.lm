@@ -1,0 +1,22 @@
+// A failed constant-multiply optimization must leave the call unevaluated.
+function once(v: i64): i64 {
+    print("call ");
+    return v;
+}
+
+function unsignedOnce(v: u64): u64 {
+    print("call ");
+    return v;
+}
+
+function main() {
+    println(once(3) *% 9223372036854775807);
+    let r: i64 = once(3) *% 9223372036854775807;
+    println(r);
+    println(unsignedOnce(3) *% 9223372036854775807);
+    let u: u64 = unsignedOnce(3) *% 9223372036854775807;
+    println(u);
+    println(once(1) *% 4611686018427387903);
+    println(once(1) *% 4611686018427387905);
+    println(unsignedOnce(1) *% 9223372036854775809);
+}

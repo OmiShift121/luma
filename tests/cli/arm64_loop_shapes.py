@@ -45,6 +45,45 @@ def has_insn_mask(binary_bytes: bytes, mask: int, value: int) -> bool:
     return False
 
 
+def check_multiply(compiler, root, target, runner):
+    """Check side effects (#125) and selected-arm u64 overflow (#514)."""
+    if runner is None:
+        return
+    src = root / "multiply.lm"
+    exe = root / "multiply"
+    case = Path(__file__).resolve().parents[1] / "run" / "issue_125.lm"
+    src.write_text(case.read_text().replace("*%", "*"))
+    for flags in ([], ["--release"]):
+        subprocess.run([compiler, "build", "--target", target, *flags, "--no-overflow-checks",
+                        src, "-o", exe], check=True, stdout=subprocess.DEVNULL, timeout=20)
+        assert subprocess.check_output([*runner, exe], timeout=10) == case.with_suffix(".out").read_bytes()
+
+    for product in ("x * 3", "3 * x"):
+        for other in ("", "else { v = x; }"):
+            for x in (6148914691236517205, 15372286728091293014, 18446744073709551615):
+                # Multiple call sites keep both operands dynamic during constant propagation.
+                src.write_text(f"""function pick(x: u64, c: u64): u64 {{
+    let v: u64 = x;
+    if (c > 2) {{ v = {product} + 1; }} {other}
+    return v;
+}}
+function main() {{
+    println(pick(3074457345618258603, 5));
+    println(pick(6148914691236517204, 5));
+    println(pick({x}, 1));
+    println(pick({x}, 5));
+}}
+""")
+                expected = f"9223372036854775810\n18446744073709551613\n{x}\n"
+                for flags in ([], ["--release"]):
+                    subprocess.run([compiler, "build", "--target", target, *flags, src, "-o", exe],
+                                   check=True, stdout=subprocess.DEVNULL, timeout=20)
+                    result = subprocess.run([*runner, exe], capture_output=True, text=True, timeout=10)
+                    assert result.stdout == expected, (target, flags, product, other, x, result)
+                    assert result.returncode == 101 and "integer overflow" in result.stderr, result
+    print(f"PASS multiply side effects and u64 if-conversion ({target})")
+
+
 def check_no_overflow_rand_sum(compiler, root, target, runner):
     """Issue #554: Compare `sum = sum + rand.u64()` with `sum = sum +% rand.u64()`
     built with --no-overflow-checks for lengths 0..40 on ARM64."""
@@ -191,6 +230,10 @@ def main():
         print(f"SKIP arm64_loop_shapes execution on {target}: qemu-aarch64 not found (build+insn checks still run)")
     with tempfile.TemporaryDirectory(prefix="luma_a64_shapes_") as tmp:
         root = Path(tmp)
+        check_multiply(compiler, root, target, runner)
+        x64, x64_runner = x64_target_and_runner()
+        if x64:
+            check_multiply(compiler, root, x64, x64_runner)
         check_no_overflow_rand_sum(compiler, root, target, runner)
         check_arm64_fast_loop_insns(compiler, root, target, runner)
 
