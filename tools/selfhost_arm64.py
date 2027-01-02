@@ -16,6 +16,9 @@ SOURCES = {
     "Math": FULL / "math_blob.s",
     "Bounds": BACKEND / "bounds_linux.s",
     "Float": BACKEND / "format_linux.s",
+    "FloatMac": BACKEND / "format_linux.s",
+    "MapMac": BACKEND / "map_linux.s",
+    "SocketMac": BACKEND / "socket_linux.s",
     "Text": BACKEND / "text_linux.s",
     "Parse": BACKEND / "parse_linux.s",
     "Map": BACKEND / "map_linux.s",
@@ -30,6 +33,9 @@ SOURCES = {
 
 def assembly(name, source):
     text = source.read_text()
+    if name.endswith("Mac"):
+        text = ".set LUMA_DARWIN, 1\n" + text
+        name = name[:-3]
     # The shared SIMD runtime includes an indexOf entry and a complete radix
     # sorter. Assemble each independent entry with only its local dependencies.
     # Clang and extract_elf64_text reject missing labels and relocations.
@@ -107,6 +113,10 @@ def main():
             if only:
                 # Keep the shared decoder and all unrelated runtime entries unchanged.
                 current = dest.read_text()
+                if f"export function emit{name}A64(" not in current:
+                    helper = luma.read_text()
+                    dest.write_text(current.rstrip() + "\n\n" + helper[helper.index("export function"):])
+                    return
                 first = current.index(f"export function emit{name}A64(")
                 end = current.index("\n}", first) + 2
                 helper = luma.read_text()

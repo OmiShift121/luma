@@ -15,8 +15,13 @@
     ldr x3, [sp, #16]
     cbnz x3, .Lstring
     mov x0, #1
+.ifdef LUMA_DARWIN
+    mov x16, #4
+    svc #0x80
+.else
     mov x8, #64
     svc #0
+.endif
     b .Lreturn
 .Lstring:
     strb wzr, [x9]

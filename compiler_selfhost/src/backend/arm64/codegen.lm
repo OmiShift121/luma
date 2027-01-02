@@ -43,7 +43,7 @@ import {
     a64EmitHybridPrologue, a64EmitHybridEpilogue, a64EmitExtHelpers, a64EmitExtOp
 } from "./runtime.lm";
 import { hasTraps, emitTrapStubs, trapSite } from "../../common/traps.lm";
-import { emitBoundsA64, emitMathA64, emitFloatA64, emitSyncA64, emitWorkerExitA64, emitMapA64, emitSocketA64, emitTextA64, emitParseA64, emitJsonA64, emitRegexA64, emitStringExtA64, emitVectorA64 } from "./helper_blobs.lm";
+import { emitBoundsA64, emitMathA64, emitFloatA64, emitFloatMacA64, emitMapMacA64, emitSocketMacA64, emitSyncA64, emitWorkerExitA64, emitMapA64, emitSocketA64, emitTextA64, emitParseA64, emitJsonA64, emitRegexA64, emitStringExtA64, emitVectorA64 } from "./helper_blobs.lm";
 import { emitProdExtA64 } from "./prod_ext_blob.lm";
 import { a64StridedDot } from "./reduction.lm";
 
@@ -1303,25 +1303,32 @@ function a64EmitStartAndBlobs(ir: i64[], mem: u8[], tgt: i64, entries: i64[]) {
 
     const extra = ir[ST_NEED_EXTRA()];
     entries[0] = ir[ST_CODE_LEN()];
-    if (tgt == TGT_LINUX_A64() && (extra & EXTRA_MATH()) != 0) { emitMathA64(ir, mem); }
+    if ((tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64()) && (extra & EXTRA_MATH()) != 0) { emitMathA64(ir, mem); }
     entries[1] = ir[ST_CODE_LEN()];
-    if (tgt == TGT_LINUX_A64() && (extra & EXTRA_PRINT_FLOAT()) != 0) { emitFloatA64(ir, mem); }
+    if ((extra & EXTRA_PRINT_FLOAT()) != 0) {
+        if (tgt == TGT_MACOS_A64()) { emitFloatMacA64(ir, mem); }
+        else if (tgt == TGT_LINUX_A64()) { emitFloatA64(ir, mem); }
+    }
     entries[2] = ir[ST_CODE_LEN()];
-    if (tgt == TGT_LINUX_A64() && (extra & EXTRA_TEXT()) != 0) { emitTextA64(ir, mem); }
+    if ((tgt == TGT_LINUX_A64() || tgt == TGT_MACOS_A64()) && (extra & EXTRA_TEXT()) != 0) { emitTextA64(ir, mem); }
     entries[3] = ir[ST_CODE_LEN()];
     if ((extra & EXTRA_SOCKET()) != 0) {
         emit32(ir, mem, 0xF100045F); // cmp x2, #1 (tcpConnect)
         const skip = ir[ST_CODE_LEN()]; emit32(ir, mem, 0x54000001);
         emitA64ListenAddress(ir, mem);
         a64PatchB19(mem, skip, ir[ST_CODE_LEN()]);
-        emitSocketA64(ir, mem);
+        if (tgt == TGT_MACOS_A64()) { emitSocketMacA64(ir, mem); }
+        else { emitSocketA64(ir, mem); }
     }
     entries[4] = ir[ST_CODE_LEN()];
     if ((extra & LINUX_SYNC()) != 0) { emitWorkerExitA64(ir, mem); }
     entries[5] = ir[ST_CODE_LEN()];
     if ((ir[ST_NEED_EXTRA()] & LINUX_SYNC()) != 0) { emitSyncA64(ir, mem); }
     entries[6] = ir[ST_CODE_LEN()];
-    if ((extra & EXTRA_MAP()) != 0) { emitMapA64(ir, mem); }
+    if ((extra & EXTRA_MAP()) != 0) {
+        if (tgt == TGT_MACOS_A64()) { emitMapMacA64(ir, mem); }
+        else { emitMapA64(ir, mem); }
+    }
     entries[7] = ir[ST_CODE_LEN()];
     if ((extra & EXTRA_PARSE_INT()) != 0) { emitParseA64(ir, mem); }
     const simd = a64SimdUses(ir);

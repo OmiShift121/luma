@@ -203,11 +203,21 @@
     cbnz x2, .Lerror
     mul x1, x27, x1
     mov x2, #3
+.ifdef LUMA_DARWIN
+    mov x3, #0x1002
+.else
     mov x3, #34
+.endif
     mov x4, #-1
     mov x5, #0
+.ifdef LUMA_DARWIN
+    mov x16, #197
+    svc #0x80
+    b.cs .Lerror
+.else
     mov x8, #222
     svc #0
+.endif
     cmp x0, #0
     b.lt .Lerror
     ret
@@ -215,18 +225,33 @@
     mov x0, x24
     mov x1, #24
     mul x1, x26, x1
+.ifdef LUMA_DARWIN
+    mov x16, #73
+    svc #0x80
+.else
     mov x8, #215
     svc #0
+.endif
     ret
 .Lerror:
     mov x0, #2
     adr x1, .Loom_msg
     mov x2, #21
+.ifdef LUMA_DARWIN
+    mov x16, #4
+    svc #0x80
+.else
     mov x8, #64
     svc #0
+.endif
     mov x0, #101
+.ifdef LUMA_DARWIN
+    mov x16, #1
+    svc #0x80
+.else
     mov x8, #94
     svc #0
+.endif
     brk #0
 .Loom_msg:
     .ascii "error: out of memory\n"

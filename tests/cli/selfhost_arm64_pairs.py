@@ -133,7 +133,27 @@ def check_frame_access(compiler, runner, work, target="linux-arm64"):
             assert reason is None, (size, flags, reason)
 
 
+def check_mac_task(compiler, work):
+    source = work / "scalar-task.lm"
+    prefix = ("async function inc(x: i64): i64 { return x + 1; }\n"
+              "function main() { const task = inc(3); ")
+    for flags in ([], ["--release"]):
+        for i, statement in enumerate(("println(await task);", "", "println(1); println(await task);",
+                                       "const other = inc(5); println(await other);",
+                                       "println(await task); println(await task);")):
+            source.write_text(prefix + statement + " }\n")
+            output = work / f"scalar-task-{i}-{len(flags)}"
+            proc = subprocess.run([*compiler, "build", "--target", "macos-arm64", *flags,
+                                   source, "-o", output], capture_output=True, timeout=30)
+            if i == 0:
+                assert proc.returncode == 0 and output.exists(), proc.stderr
+            else:
+                assert proc.returncode and not output.exists(), statement
+                assert b"immediate await" in proc.stderr + proc.stdout, proc.stderr
+
+
 def check(compiler, runner, work, target="linux-arm64"):
+    check_mac_task(compiler, work)
     check_strided_dot(compiler, runner, work, target=target)
     check_frame_access(compiler, runner, work, target=target)
     required = REQUIRED | LINUX_REQUIRED if target == "linux-arm64" else REQUIRED

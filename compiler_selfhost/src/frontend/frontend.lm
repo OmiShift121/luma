@@ -1532,7 +1532,7 @@ function fieldType(ir: i64[], sid: i64, fidx: i64): i64 {
 // receive a snapshot. A mut parameter receives the original field address.
 // Calls returning a struct pass caller-owned storage as their final argument.
 function recordTarget(ir: i64[]): bool {
-    return ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_MACOS_X64() || ir[ST_TARGET()] == TGT_LINUX_A64();
+    return ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_MACOS_X64() || ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64();
 }
 
 // Signatures grow up from PAT_BASE. Layout metadata grows down from
@@ -1541,7 +1541,7 @@ function recordTarget(ir: i64[]): bool {
 // Keep them below the record layouts in the reserved end of the patch arena.
 // Slots 44..48 hold the next guarded statement, its entry/true/false
 // release lists, and whether a local address has escaped in the function.
-function resultTable(ir: i64[]): i64 { return LBL_BASE(ir) - STRUCT_MAX(ir) - 49; }
+function resultTable(ir: i64[]): i64 { return LBL_BASE(ir) - STRUCT_MAX(ir) - 50; }
 function isResult(t: i64): bool { return t >= 208 && t < TY_OPTION(); }
 
 function resultId(ir: i64[], ok: i64, err: i64): i64 {
@@ -2493,7 +2493,7 @@ function namedValue(ir: i64[], fid: i64): i64 {
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | EXTRA_ALLOC();
     // ARM64 passes arguments in registers. Named functions need an
     // adapter to discard the closure environment before tail-calling.
-    if (ir[ST_TARGET()] == TGT_LINUX_A64()) { emitIR(ir, OP_CLOSURE(), fid, -1); }
+    if (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64()) { emitIR(ir, OP_CLOSURE(), fid, -1); }
     else { emitIR(ir, OP_CLOSURE(), fid, 0); }
     return callableType(ir, params, ir[f + 2]);
 }
@@ -3174,7 +3174,7 @@ function mapMethod(ir: i64[], mem: u8[], sb: i64, ln: i64): i64 {
 // Negative result types identify an owned vector by its element type.
 // The caller provides three contiguous words for capacity, length and data.
 function resultType(ir: i64[], mem: u8[]): i64 {
-    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) && peekNextK(ir) == TK_LT() &&
+    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64()) && peekNextK(ir) == TK_LT() &&
         (srcEqStr(mem, peekPos(ir), peekLen(ir), "Map") || srcEqStr(mem, peekPos(ir), peekLen(ir), "Set"))) {
         return -mapType(ir, mem);
     }
@@ -3244,7 +3244,7 @@ function parseParamSpec(ir: i64[], mem: u8[], owner: i64): i64 {
             adv(ir);
             spec = parseBaseType(ir, mem) | 256 | 1024;
             if (mutable) {
-                if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) {
+                if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
                     reportTargetFeature(ir, mem, peekPos(ir), "mutable Vec parameter");
                 }
                 spec = spec | 2048;
@@ -3589,9 +3589,10 @@ function socketId(mem: u8[], p: i64, l: i64): i64 {
     return -1;
 }
 
-function linuxSocket(target: i64, mem: u8[], id: i64, p: i64, l: i64): bool {
+function supportsSocket(target: i64, mem: u8[], id: i64, p: i64, l: i64): bool {
     if (target == TGT_LINUX_X64()) { return true; }
-    return target == TGT_LINUX_A64() && id != 8 && id != 9 && !srcEqStr(mem, p, l, "udpRecv");
+    return (target == TGT_LINUX_A64() || target == TGT_MACOS_A64()) &&
+        id != 8 && id != 9 && !srcEqStr(mem, p, l, "udpRecv");
 }
 
 function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
@@ -3635,7 +3636,7 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
             "check the number and types of arguments");
     }
     if (peekK(ir) == TK_RPAREN()) { adv(ir); }
-    if (ir[ST_TARGET()] == TGT_LINUX_A64()) {
+    if (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64()) {
         if (id == 0) { emitIR(ir, OP_NET_LISTEN(), argc, 0); return TY_INT(); }
         if (id == 2) { emitIR(ir, OP_NET_ACCEPT(), 0, 0); return TY_INT(); }
         if (id == 3) { emitIR(ir, OP_NET_SEND(), 0, 0); return TY_INT(); }
@@ -3715,7 +3716,7 @@ function findFn(ir: i64[], mem: u8[], token: i64): i64 {
     if (srcEqStr(mem, ir[path + 1], ir[path + 2], "net")) {
         if (srcEqStr(mem, p, l, "localPort")) { return -112; }
         const id = socketId(mem, p, l);
-        if (id >= 0 && linuxSocket(ir[ST_TARGET()], mem, id, p, l)) { return -100 - id; }
+        if (id >= 0 && supportsSocket(ir[ST_TARGET()], mem, id, p, l)) { return -100 - id; }
     }
     return lookupFnInMod(ir, mem, name, ir[row + 3]);
 }
@@ -4823,7 +4824,7 @@ function parseModCall(ir: i64[], mem: u8[], mp: i64, ml: i64): i64 {
         if (endRet >= 0) { return endRet; }
         if (srcEqStr(mem, fnPos, fnLen, "localPort")) { return parseNetLocalPort(ir, mem, ln); }
         const id = socketId(mem, fnPos, fnLen);
-        if (id >= 0 && linuxSocket(ir[ST_TARGET()], mem, id, fnPos, fnLen)) { return parseSocket(ir, mem, id, fnPos); }
+        if (id >= 0 && supportsSocket(ir[ST_TARGET()], mem, id, fnPos, fnLen)) { return parseSocket(ir, mem, id, fnPos); }
         if (id == 8 || id == 9 || srcEqStr(mem, fnPos, fnLen, "udpRecv")) {
             reportErr(ir, "E0501", "unsupported UDP operation on this target", "use the full compiler or target linux-x86_64", ln);
             return TY_VOID();
@@ -5439,7 +5440,7 @@ function parseMemory(ir: i64[], mem: u8[], width: i64, pos: i64): i64 {
 
 function textOp(ir: i64[], mem: u8[], id: i64) {
     if (!recordTarget(ir)) { reportTargetFeature(ir, mem, peekPos(ir), "text formatting"); return; }
-    if (id == 3 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_LINUX_X64() ||
+    if (id == 3 && (ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64() || ir[ST_TARGET()] == TGT_LINUX_X64() ||
                     ir[ST_TARGET()] == TGT_MACOS_X64() || ir[ST_TARGET()] == TGT_WIN_X64())) { ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | EXTRA_PRINT_FLOAT(); }
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | EXTRA_TEXT() | EXTRA_ALLOC();
     emitIR(ir, OP_TEXT(), id, 0);
@@ -5679,7 +5680,7 @@ function parseCase(ir: i64[], mem: u8[], pos: i64, len: i64): i64 {
     if (peekK(ir) != TK_LPAREN() || peekNextK(ir) != TK_RPAREN()) {
         reportErr(ir, "E0401", "expected an empty argument list", "pass no arguments", peekLine(ir));
     } else { adv(ir); adv(ir); }
-    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) {
+    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
         reportErr(ir, "E0501", "unsupported string conversion on this target", "use the full compiler", peekLine(ir));
     }
     ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | EXTRA_ALLOC();
@@ -5718,7 +5719,7 @@ function mathId(mem: u8[], pos: i64, len: i64): i64 {
 }
 
 function parseNumeric(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
-    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) {
+    if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
         reportTargetFeature(ir, mem, pos, "numeric runtime");
         while (peekK(ir) != TK_RPAREN() && peekK(ir) != TK_EOF()) { adv(ir); }
         if (peekK(ir) == TK_RPAREN()) { adv(ir); }
@@ -5788,6 +5789,24 @@ function parseNumeric(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
     if (id == 28) { return TY_INT(); }
     if (precision == TY_F32()) { emitIR(ir, OP_FLOAT_CAST(), 1, 0); }
     return precision;
+}
+
+// Without worker support, a scalar task may be lowered to the same
+// synchronous call as a direct await. Validate the complete use before
+// accepting the function, including which local received the result.
+function inlineTaskScalar(t: i64): bool {
+    return isIntTy(t) || isFloatTy(t) || t == TY_BOOL();
+}
+
+function consumeInlineTask(ir: i64[]) {
+    const slot = resultTable(ir) + 49;
+    const pending = ir[slot];
+    const at = IR_BASE(ir) + pending * 3;
+    if (pending == 0 || ir[ST_IR_CNT()] != pending + 2 ||
+        ir[at] != OP_STORE() || ir[at + 3] != OP_LOAD() || ir[at + 1] != ir[at + 4]) {
+        compilerLimit(ir, "macOS ARM64 requires an immediate await of the scalar task");
+    }
+    ir[slot] = 0;
 }
 
 function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
@@ -5954,6 +5973,16 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
     if ((ir[FN_BASE(ir) + fid * 6 + 5] & 536870912) != 0 && awaited == 0) {
         const res = ir[FN_BASE(ir) + fid * 6 + 2];
         const tgt = ir[ST_TARGET()];
+        if (tgt == TGT_MACOS_A64() && receiver == 0 && inlineTaskScalar(res) &&
+            (expected == 0 || (expected == 1 && inlineTaskScalar(ir[param])))) {
+            if (ir[rt + 49] != 0) {
+                compilerLimit(ir, "macOS ARM64 requires an immediate await of the scalar task");
+                return TY_VOID();
+            }
+            recordCall(ir, fid, argWords);
+            ir[rt + 49] = ir[ST_IR_CNT()];
+            return 256 + res;
+        }
         if ((tgt == TGT_LINUX_X64() || tgt == TGT_LINUX_A64()) && argWords <= 1 && res >= 0 && res < TY_STRUCT_BASE()) {
             if (argWords == 1) {
                 const tmp = allocSlots(ir, 1);
@@ -6540,7 +6569,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
         emitIR(ir, OP_PUSH_INT(), value, 1);
         adv(ir);
         if (value < 0 && isTarget64(ir[ST_TARGET()])) {
-            if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_WIN_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) {
+            if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_MACOS_X64() && ir[ST_TARGET()] != TGT_WIN_X64() && ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
                 compilerLimit(ir, "unsigned 64-bit literals on this target");
             }
             return TY_U64();
@@ -6886,7 +6915,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
             else { reportErr(ir, "E0002", "expected a call", "add parentheses", ln); }
             return parseNumeric(ir, mem, id, name);
         }
-        if (moduleCall && (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) &&
+        if (moduleCall && (ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64()) &&
             (srcEqStr(mem, p, l, "json") || srcEqStr(mem, p, l, "regex"))) {
             adv(ir);
             return parseLibrary(ir, mem, l == 5, ln);
@@ -7015,7 +7044,7 @@ function parsePrimary(ir: i64[], mem: u8[]): i64 {
                     else if (aty == TY_BOOL()) { emitIR(ir, OP_PRINT_BOOL(), 0, 0); }
                     else if (isFloatTy(aty)) {
                         if (aty == TY_F32()) { emitIR(ir, OP_FLOAT_CAST(), 2, 0); }
-                        if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64()) {
+                        if (ir[ST_TARGET()] != TGT_LINUX_X64() && ir[ST_TARGET()] != TGT_LINUX_A64() && ir[ST_TARGET()] != TGT_MACOS_A64()) {
                             reportTargetFeature(ir, mem, p, "printing floats");
                         }
                         ir[ST_NEED_EXTRA()] = ir[ST_NEED_EXTRA()] | EXTRA_PRINT_FLOAT();
@@ -7537,7 +7566,7 @@ function checkedBits(t: i64): i64 {
 
 function saturate(ir: i64[], op: i64, t: i64) {
     const target = ir[ST_TARGET()];
-    if (target != TGT_LINUX_X64() && target != TGT_MACOS_X64() && target != TGT_WIN_X64() && target != TGT_LINUX_A64()) {
+    if (target != TGT_LINUX_X64() && target != TGT_MACOS_X64() && target != TGT_WIN_X64() && target != TGT_LINUX_A64() && target != TGT_MACOS_A64()) {
         compilerLimit(ir, "saturating arithmetic on this target");
     }
     emitIR(ir, OP_SAT(), op, checkedBits(t));
@@ -7558,6 +7587,10 @@ function parseUnary(ir: i64[], mem: u8[]): i64 {
             const inner = parseUnary(ir, mem);
             ir[g + 10] = prevAwait;
             if (inner >= 256 && inner < 512) {
+                if (ir[ST_TARGET()] == TGT_MACOS_A64()) {
+                    consumeInlineTask(ir);
+                    return inner - 256;
+                }
                 emitIR(ir, OP_SYNC_OP(), 33, 1);
                 const ret = inner - 256;
                 if (ret == TY_VOID()) { emitIR(ir, OP_POP(), 0, 0); }
@@ -8420,7 +8453,7 @@ function parseVarDecl(ir: i64[], mem: u8[], isMutIn: i64, isUnsafe: i64) {
         return;
     }
 
-    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64()) && peekK(ir) == TK_IDENT() &&
+    if ((ir[ST_TARGET()] == TGT_LINUX_X64() || ir[ST_TARGET()] == TGT_LINUX_A64() || ir[ST_TARGET()] == TGT_MACOS_A64()) && peekK(ir) == TK_IDENT() &&
         (srcEqStr(mem, peekPos(ir), peekLen(ir), "Map") || srcEqStr(mem, peekPos(ir), peekLen(ir), "Set"))) {
         const set = srcEqStr(mem, peekPos(ir), peekLen(ir), "Set");
         let kind = -spec;
@@ -10598,6 +10631,7 @@ function beginFunction(ir: i64[], fid: i64) {
     ir[rt + 43] = 0;
     ir[rt + 44] = -1;
     ir[rt + 48] = 0;
+    ir[rt + 49] = 0;
 }
 
 // A pure signed countdown with a zero base case can unwind in ascending
@@ -10684,6 +10718,9 @@ function lowerVoidTails(ir: i64[], fid: i64, start: i64, words: i64, rt: i64) {
 }
 
 function endFunction(ir: i64[], fid: i64, funcIRIdx: i64, paramWords: i64, markLeaf: bool) {
+    if (ir[resultTable(ir) + 49] != 0 && ir[ST_ERR_CNT()] == 0) {
+        compilerLimit(ir, "macOS ARM64 requires an immediate await of the scalar task");
+    }
     if (paramWords == 1 && ir[ST_VEC_CNT()] == 0) { lowerCountdownSum(ir, fid, funcIRIdx); }
     const vc = ir[ST_VEC_CNT()];
     for (let vi: i64 = 0; vi < vc; vi = vi + 1) {
