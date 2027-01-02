@@ -2166,6 +2166,90 @@ own_walk_block:
     jmp .Lowb_loop
 
 .Lowb_plain:
+    # A second guard on the same stable local must see the corresponding
+    # predecessor, not the union of mutually exclusive releases. Only pair
+    # adjacent statements. Never reuse an address-taken or reassigned local.
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_IF
+    je .Lowb_pair
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_FOR_RANGE
+    jne .Lowb_single
+.Lowb_pair:
+    movsxd r13, dword ptr [r12 + NODE_OFF_NEXT]
+    cmp r13, qword ptr [rip + g_node_count]; jae .Lowb_single
+    shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IF; jne .Lowb_single
+    mov rax, qword ptr [rip + own_cur_fn]
+    shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
+    test dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_ADDR_TAKEN; jnz .Lowb_single
+    mov rax, qword ptr [r12 + NODE_OFF_A]
+    mov rdx, qword ptr [r13 + NODE_OFF_A]
+    cmp rax, qword ptr [rip + g_node_count]; jae .Lowb_single
+    cmp rdx, qword ptr [rip + g_node_count]; jae .Lowb_single
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_IF; je .Lowb_compare_guards
+    # for (const i of 0..n) cannot run when the next if tests n == 0.
+    test dword ptr [r12 + NODE_OFF_EXTRA], 1; jnz .Lowb_single
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_INT; jne .Lowb_single
+    cmp qword ptr [rax + NODE_OFF_A], 0; jne .Lowb_single
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_BINARY; jne .Lowb_single
+    cmp dword ptr [rdx + NODE_OFF_EXTRA], TOK_EQ; jne .Lowb_single
+    mov rcx, qword ptr [rdx + NODE_OFF_B]
+    cmp rcx, qword ptr [rip + g_node_count]; jae .Lowb_single
+    shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
+    cmp dword ptr [rcx + NODE_OFF_KIND], NODE_INT; jne .Lowb_single
+    cmp qword ptr [rcx + NODE_OFF_A], 0; jne .Lowb_single
+    mov rax, qword ptr [r12 + NODE_OFF_B]
+    mov rdx, qword ptr [rdx + NODE_OFF_A]
+    cmp rax, qword ptr [rip + g_node_count]; jae .Lowb_single
+    cmp rdx, qword ptr [rip + g_node_count]; jae .Lowb_single
+    shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
+    shl rdx, NODE_SHIFT; add rdx, qword ptr [rip + g_nodes]
+.Lowb_compare_guards:
+    cmp dword ptr [rax + NODE_OFF_KIND], NODE_IDENT; jne .Lowb_single
+    cmp dword ptr [rdx + NODE_OFF_KIND], NODE_IDENT; jne .Lowb_single
+    mov ecx, dword ptr [rax + NODE_OFF_SYM]
+    cmp ecx, dword ptr [rdx + NODE_OFF_SYM]; jne .Lowb_single
+    cmp rcx, qword ptr [rip + own_nvars]; jae .Lowb_single
+    add rcx, qword ptr [rip + own_vmeta_base]
+    cmp rcx, VMETA_MAX; jae .Lowb_single
+    mov rax, qword ptr [rip + g_var_meta]
+    cmp byte ptr [rax + rcx + VMETA_IMM_OFF], 1; jne .Lowb_single
+    cmp dword ptr [r12 + NODE_OFF_KIND], NODE_FOR_RANGE; je .Lowb_range_guard
+    mov rdi, rbx
+    mov rsi, r13
+    call .Lows_paired
+    jmp .Lowb_skip_pair
+
+.Lowb_range_guard:
+    mov r14, qword ptr [rip + own_snap_sp]
+    call own_snap_alloc
+    mov r15, rax
+    mov rdi, rax; call own_snap_save
+    mov rdi, rbx; call own_walk_stmt
+    mov rdi, qword ptr [r13 + NODE_OFF_A]; call own_walk_expr
+    # The nonzero edge keeps the normal (possibly empty) loop exit.
+    mov rdi, qword ptr [r13 + NODE_OFF_C]; call own_walk_stmt
+    mov rbx, qword ptr [rip + own_diverged]
+    call own_snap_alloc
+    mov r12, rax
+    mov rdi, rax; call own_snap_save
+    mov rdi, r15; call own_snap_restore
+    mov qword ptr [rip + own_diverged], 0
+    mov rdi, qword ptr [r13 + NODE_OFF_B]; call own_walk_block
+    test rbx, rbx; jnz 2f
+    mov rdi, r12
+    cmp qword ptr [rip + own_diverged], 0; jne 1f
+    call own_snap_join_into_cur
+    jmp 2f
+1:  call own_snap_restore
+    mov qword ptr [rip + own_diverged], 0
+2:  mov qword ptr [rip + own_snap_sp], r14
+.Lowb_skip_pair:
+    movsxd rbx, dword ptr [r13 + NODE_OFF_NEXT]
+    jmp .Lowb_loop
+
+.Lowb_single:
     mov rdi, rbx
     call own_walk_stmt
     movsxd rbx, dword ptr [r12 + NODE_OFF_NEXT]
@@ -2183,6 +2267,8 @@ own_walk_block:
 
 # own_walk_stmt(rdi=node_idx)
 own_walk_stmt:
+    xor esi, esi
+.Lows_paired:
     push rbp
     mov rbp, rsp
     push rbx
@@ -2203,6 +2289,7 @@ own_walk_stmt:
     cmp eax, NODE_LET;          je .Lows_let
     cmp eax, NODE_ASSIGN;       je .Lows_assign
     cmp eax, NODE_RETURN;       je .Lows_return
+    mov rbx, rsi                            # optional second if, only used by .Lows_if
     cmp eax, NODE_IF;           je .Lows_if
     cmp eax, NODE_WHILE;        je .Lows_while
     cmp eax, NODE_FOR;          je .Lows_for
@@ -2444,7 +2531,11 @@ own_walk_stmt:
     # Walk then block B
     mov rdi, qword ptr [r12 + NODE_OFF_B]
     call own_walk_block
-    mov r14, qword ptr [rip + own_diverged] # div_then
+    test rbx, rbx; jz 1f
+    cmp qword ptr [rip + own_diverged], 0; jne 1f
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; call own_walk_expr
+    mov rdi, qword ptr [rbx + NODE_OFF_B]; call own_walk_block
+1:  mov r14, qword ptr [rip + own_diverged] # div_then
     call own_snap_alloc
     mov r15, rax                            # S_then
     mov rdi, r15
@@ -2456,8 +2547,12 @@ own_walk_stmt:
     mov qword ptr [rip + own_diverged], 0
     mov rdi, qword ptr [r12 + NODE_OFF_C]
     cmp rdi, -1
-    je .Lows_if_merge
+    je 1f
     call own_walk_stmt
+1:  test rbx, rbx; jz .Lows_if_merge
+    cmp qword ptr [rip + own_diverged], 0; jne .Lows_if_merge
+    mov rdi, qword ptr [rbx + NODE_OFF_A]; call own_walk_expr
+    mov rdi, qword ptr [rbx + NODE_OFF_C]; call own_walk_stmt
 
 .Lows_if_merge:
     mov rax, qword ptr [rip + own_diverged] # div_else

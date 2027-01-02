@@ -330,6 +330,9 @@ def check_optimizations(compiler, work):
 function copyBytes(dst: u8[], src: u8[], offset: i64, n: i64) {
     for (let i = 0; i < n; i += 1) { dst[offset + i] = src[i]; }
 }
+function shiftWithin(buf: u8[], offset: i64, n: i64) {
+    for (let i = 0; i < n; i += 1) { buf[offset + i] = buf[i]; }
+}
 function step(dst: i64[], pos: i64, x: i64) {
     dst[pos + 1] = x;
     dst[pos - 1] = x;
@@ -346,7 +349,7 @@ function main() {
     assert(dst[0] == 1 && dst[1] == 3 && dst[2] == 98 && dst[5] == 3);
     copyBytes(dst, src, -1, 0);
     copyBytes(dst, src, 22, -1);
-    copyBytes(src, src, 1, 4);
+    shiftWithin(src, 1, 4);
     assert(src[2] == 3 && src[4] == 3);
     let words = [2, 4, 6];
     step(words, 1, 55);
@@ -356,6 +359,14 @@ function main() {
     src.write_text(copy_loop + normal)
     for release in (False, True):
         assert run(compiler, work, src, release)[:2] == (0, b"")
+    # Overlap within one borrow is valid. Two mutable arguments aliasing the
+    # same array are now rejected before optimization (E0205).
+    src.write_text(copy_loop + "function main() { let a: u8[5] = [1; 5]; copyBytes(a, a, 1, 4); }")
+    for flags in ([], ["--release"]):
+        target = ["--target", _TARGET] if _TARGET else []
+        result = subprocess.run([compiler, "build", *flags, *target, src, "-o", work / "alias"],
+                                cwd=work, capture_output=True, timeout=15)
+        assert result.returncode == 1 and b"E0205" in result.stdout + result.stderr, result
     for offset, count in ((-1, 1), (2, 5), (0, 6), (7, 1)):
         src.write_text(copy_loop + "function main() { let a: u8[6] = [0; 6]; let b: u8[5] = [1; 5]; "
                        + f"copyBytes(a, b, {offset}, {count}); }}")

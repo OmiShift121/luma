@@ -249,6 +249,19 @@ function main() {
     header, *functions, _ = re.split(r"(?=^function )", sync, flags=re.M)
     for function in functions:
         check(header + function + "function main() {}", "E0204")
+    # Narrowing a repeated guard must preserve errors on the taken edge,
+    # after the join, and when a guard or loop bound changes.
+    for body in (
+        "if (x) { sync.atomicFree(n); } else {} if (x) { sync.atomicLoad(n); }",
+        "if (x) { sync.atomicFree(n); } else {} if (y) { sync.atomicLoad(n); }",
+        "if (x) { sync.atomicFree(n); } else {} if (x) {} sync.atomicLoad(n);",
+        "let z = x; if (z) { sync.atomicFree(n); z = false; } else {} if (z) {} else { sync.atomicLoad(n); }",
+        "for (const i of 0..k) { sync.atomicFree(n); break; } if (k == 1) { sync.atomicLoad(n); }",
+        "for (const i of 0..=k) { sync.atomicFree(n); break; } if (k == 0) { sync.atomicLoad(n); }",
+        "for (const i of 0..k) { sync.atomicFree(n); break; } if (k == 0) {} sync.atomicLoad(n);",
+    ):
+        check(header + "function use(x: bool, y: bool, k: i64) { const n = sync.atomicNew(0); " +
+              body + " } function main() {}", "E0204")
     check(header + """function main() {
         const n = sync.atomicNew(0);
         if (true) { sync.atomicFree(n); } else { sync.atomicFree(n); }

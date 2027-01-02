@@ -1042,7 +1042,7 @@ function x64EmitTextOrSocket(ir: i64[], mem: u8[], op: i64, a: i64, b: i64, entr
         else { emit8(ir, mem, 0x5F); }
     } else {
         if (a == 10 || a == 12) { emit8(ir, mem, 0x59); }
-        if (a == 0 || a == 4 || (a >= 6 && a != 9)) { emit8(ir, mem, 0x5E); }
+        if (a == 0 || a == 4 || (a >= 6 && a != 9 && a != 15)) { emit8(ir, mem, 0x5E); }
         emit8(ir, mem, 0x5F);
     }
     x64LoadInt(ir, mem, a, 2);
@@ -1066,6 +1066,7 @@ function x64EmitNumeric(ir: i64[], mem: u8[], a: i64, b: i64, mathEntry: i64, fl
         emit8(ir, mem, 0x50);
     } else if (a == 25) {
         emit8(ir, mem, 0x5F);
+        emit8(ir, mem, 0x31); emit8(ir, mem, 0xF6); // xor esi,esi selects stdout
         emit8(ir, mem, 0xE8); emit32(ir, mem, floatEntry - ir[ST_CODE_LEN()] - 4);
     } else if (a >= 26) {
         // A dedicated state word follows argc and argv.
@@ -1819,6 +1820,21 @@ function x64EmitLibAndUnary(ir: i64[], mem: u8[], op: i64, a: i64, b: i64, entri
         emit8(ir, mem, 0xF3); emit8(ir, mem, 0xA4); // rep movsb, including packed tails
         return true;
     }
+    if (op == OP_LIBRARY() && a == 83) {
+        // Linux clock_gettime(CLOCK_MONOTONIC, &ts).
+        emit32(ir, mem, 0x10EC8348); // sub rsp,16
+        x64LoadInt(ir, mem, 1, 7);
+        x64LoadInt(ir, mem, 228, 0);
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x89); emit8(ir, mem, 0xE6);
+        emit8(ir, mem, 0x0F); emit8(ir, mem, 0x05);
+        emit8(ir, mem, 0x85); emit8(ir, mem, 0xC0);
+        emit8(ir, mem, 0x74); emit8(ir, mem, 5); x64JmpHelper(ir, mem, HLP_TRAP());
+        emit8(ir, mem, 0x58); emit8(ir, mem, 0x59); // pop seconds, nanoseconds
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x69); emit8(ir, mem, 0xC0);
+        emit32(ir, mem, 1000000000);
+        emit32(ir, mem, 0x50C80148); // add rax,rcx; push rax
+        return true;
+    }
     if (op == OP_LIBRARY() && a >= 64) { x64EmitLibraryFiles(ir, mem, a, b, entries[0], entries[1], entries[6]); return true; }
     if (op == OP_LIBRARY() && a >= 48) { x64EmitLibrarySimd(ir, mem, a, b, entries[2]); return true; }
     if (op == OP_LIBRARY() && a == 32) {
@@ -1844,6 +1860,15 @@ function x64EmitLibAndUnary(ir: i64[], mem: u8[], op: i64, a: i64, b: i64, entri
         emit8(ir, mem, 0x41); emit8(ir, mem, 0xB8); emit32(ir, mem, a);
         emit8(ir, mem, 0xE8); emit32(ir, mem, entries[8] - ir[ST_CODE_LEN()] - 4);
         if (a < 4) { emit8(ir, mem, 0x50); }
+        return true;
+    }
+    if (op == OP_TEXT() && a == 3) {
+        emit8(ir, mem, 0x5F); // pop rdi (binary64)
+        emit8(ir, mem, 0x48); emit8(ir, mem, 0x8D); emit8(ir, mem, 0x35); // lea rsi,[rip+alloc]
+        addPatch(ir, ir[ST_CODE_LEN()], PAT_HELPER(), HLP_ALLOC(), 0);
+        emit32(ir, mem, 0);
+        emit8(ir, mem, 0xE8); emit32(ir, mem, entries[12] - ir[ST_CODE_LEN()] - 4);
+        emit8(ir, mem, 0x50);
         return true;
     }
     if (op == OP_TEXT() || op == OP_SOCKET()) {

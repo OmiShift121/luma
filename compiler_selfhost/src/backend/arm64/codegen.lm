@@ -259,7 +259,7 @@ function a64Closure(ir: i64[], mem: u8[], fid: i64, count: i64) {
 
 function a64Text(ir: i64[], mem: u8[], id: i64, entry: i64, floatEntry: i64) {
     let argc = 1;
-    if (id == 0 || id == 4 || (id >= 6 && id != 9)) { argc = 2; }
+    if (id == 0 || id == 4 || (id >= 6 && id != 9 && id != 15)) { argc = 2; }
     if (id == 10 || id == 12) { argc = 3; }
     a64Args(ir, mem, argc, 0);
     if (id == 3) {
@@ -1463,6 +1463,21 @@ function a64EmitFuncEnd(ir: i64[], mem: u8[], cold: i64[]) {
 function a64EmitLibraryOp(ir: i64[], mem: u8[], op: i64, a: i64, b: i64, entries: i64[]): bool {
     if (op == OP_TEXT()) {
         a64Text(ir, mem, a, entries[2], entries[1]);
+        return true;
+    }
+    if (op == OP_LIBRARY() && a == 83) {
+        // Convert the virtual counter using seconds and remainder separately
+        // so the tick count times 1e9 cannot overflow before division.
+        a64Args(ir, mem, 0, 0);
+        emit32(ir, mem, 0xD53BE040); // mrs x0,cntvct_el0
+        emit32(ir, mem, 0xD53BE001); // mrs x1,cntfrq_el0
+        a64MovImm(ir, mem, 3, 1000000000);
+        emit32(ir, mem, 0x9AC10802); // udiv x2,x0,x1
+        emit32(ir, mem, 0x9B018040); // msub x0,x2,x1,x0
+        emit32(ir, mem, 0x9B037C00); // mul x0,x0,x3
+        emit32(ir, mem, 0x9AC10800); // udiv x0,x0,x1
+        emit32(ir, mem, 0x9B030040); // madd x0,x2,x3,x0
+        a64Result(ir, mem);
         return true;
     }
     if (op == OP_LIBRARY() && a < 16) {
