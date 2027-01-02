@@ -349,7 +349,10 @@
     xor r9d, r9d
     call diag_report_fn
 .Lse_ao_ok:
-    mov eax, TY_I64
+    mov rax, qword ptr [rip + s_cur_fnsym]
+    test rax, rax; jz 1f
+    or dword ptr [rax + FN_OFF_FLAGS], FLAG_FN_ADDR_TAKEN
+1:  mov eax, TY_I64
     jmp .Lse_ret
 
 # fnPtr(funcName): ptr (UNSAFE — returns raw code address of a defined Luma function)

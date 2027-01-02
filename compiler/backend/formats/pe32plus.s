@@ -567,6 +567,8 @@ pe32plus_win64_emit:
     add rdi, r12
     mov esi, dword ptr [rbp - 16]
     call pe64_emit_imports
+    # Cover all reserved import pages up to .reloc, including extra DLL slots.
+    mov eax, dword ptr [rbp - 48]
     mov dword ptr [r12 + 0x198 + 8], eax    # .idata VirtualSize
 
     # Copy .text machine code & .rodata at offset 0x200

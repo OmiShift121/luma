@@ -1889,24 +1889,38 @@
     mov qword ptr [rbp - 80], rax           # dlen
     test rax, rax
     jnz .Lspl_nonempty
-    # Empty delimiter: split into 1-byte strings
+    # Empty delimiter: match the ARM64 UTF-8 split, clamping the final unit.
     xor r12d, r12d
 .Lspl_el:
-    cmp r12, qword ptr [rbp - 72]
-    jae .Lspl_done
-    mov edi, 2
+    mov r13, qword ptr [rbp - 72]
+    sub r13, r12
+    jbe .Lspl_done
+    mov rcx, qword ptr [rbp - 48]
+    movzx edx, byte ptr [rcx + r12]
+    mov edi, 1
+    cmp dl, 0xc0; jb 1f
+    inc edi
+    cmp dl, 0xe0; jb 1f
+    inc edi
+    cmp dl, 0xf0; jb 1f
+    inc edi
+1:  cmp r13, rdi
+    cmova r13, rdi
+    lea rdi, [r13 + 1]
     .byte 0xE8; .long 0
 .Lspl_p_sa1:
-    mov rcx, qword ptr [rbp - 48]
-    mov dl, byte ptr [rcx + r12]
-    mov byte ptr [rax], dl
-    mov byte ptr [rax + 1], 0
+    mov rsi, qword ptr [rbp - 48]
+    add rsi, r12
+    mov rdi, rax
+    mov rcx, r13
+    rep movsb
+    mov byte ptr [rdi], 0
     mov rdi, qword ptr [rbp - 64]
     mov rsi, rax
     mov edx, 8
     .byte 0xE8; .long 0
 .Lspl_p_vp1:
-    inc r12
+    add r12, r13
     jmp .Lspl_el
 .Lspl_nonempty:
     xor r12d, r12d                          # start = 0

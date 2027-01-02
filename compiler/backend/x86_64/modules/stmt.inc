@@ -3222,11 +3222,10 @@ cg_range_is_unsigned:
     jmp .Lcs_ret
 
 .Lcs_expr:
-    mov rax, r12
-    sub rax, qword ptr [rip + g_nodes]
-    shr rax, NODE_SHIFT
-    cmp rax, qword ptr [rip + cg_tail_void_stmt]
-    jne 1f
+    cmp qword ptr [rip + cg_tail_void_stmt], -1
+    je 1f
+    test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_TRE_RET
+    jz 1f
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     call cg_emit_void_tail_call
     test eax, eax

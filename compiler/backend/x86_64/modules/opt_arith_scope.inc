@@ -3865,34 +3865,36 @@ cg_try_emit_void_sw:
     pop rbx
     ret
 
-# cg_find_void_tail_stmt(rdi=FnSym ptr) -> rax (stmt_idx of final self-call stmt, or -1)
-# #562: descend into a trailing `if (...) { ... }` without `else` even when other statements precede it,
-# and repeat for nested trailing `if` statements (matching ARM64 `a64_find_tail_stmt`).
+# Mark direct calls in final position in each branch. The caller checks for
+# pending cleanups before entering this walk. No fixed-size tail-site list.
 cg_find_void_tail_stmt:
     mov rax, -1
     cmp dword ptr [rdi + FN_OFF_RET_TYPE], TY_VOID
     jne 9f
     mov ecx, dword ptr [rdi + FN_OFF_NODE]
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    mov rcx, qword ptr [rcx + NODE_OFF_B]   # body block
-    cmp rcx, -1; je 9f
-0:  shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
-    mov rdx, qword ptr [rcx + NODE_OFF_A]   # first stmt
+    mov rdx, qword ptr [rcx + NODE_OFF_B]
+.Lvt_mark:
     cmp rdx, -1; je 9f
-1:  mov r8, rdx
+    mov r8, rdx
+    shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
+    cmp dword ptr [r8 + NODE_OFF_KIND], NODE_BLOCK
+    jne 2f
+    mov rdx, qword ptr [r8 + NODE_OFF_A]
+1:  cmp rdx, -1; je 9f
+    mov r8, rdx
     shl r8, NODE_SHIFT; add r8, qword ptr [rip + g_nodes]
     movsxd r9, dword ptr [r8 + NODE_OFF_NEXT]
-    cmp r9, -1
-    je 2f
+    cmp r9, -1; je 2f
     mov rdx, r9
     jmp 1b
 2:  cmp dword ptr [r8 + NODE_OFF_KIND], NODE_IF
     jne 3f
-    cmp qword ptr [r8 + NODE_OFF_C], -1     # no else
-    jne 9f
-    mov rcx, qword ptr [r8 + NODE_OFF_B]
-    cmp rcx, -1; je 9f
-    jmp 0b
+    push qword ptr [r8 + NODE_OFF_C]
+    mov rdx, qword ptr [r8 + NODE_OFF_B]
+    call .Lvt_mark
+    pop rdx
+    jmp .Lvt_mark
 3:  cmp dword ptr [r8 + NODE_OFF_KIND], NODE_EXPR_STMT
     jne 9f
     mov rcx, qword ptr [r8 + NODE_OFF_A]
@@ -3903,6 +3905,7 @@ cg_find_void_tail_stmt:
     mov r9d, dword ptr [rcx + NODE_OFF_SYM]
     cmp r9, qword ptr [rip + cg_cur_fn_idx]
     jne 9f
+    or dword ptr [r8 + NODE_OFF_FLAGS], FLAG_TRE_RET
     mov rax, rdx
 9:  ret
 

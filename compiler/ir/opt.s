@@ -204,8 +204,8 @@ opt_run:
     mov r13, r12
     shl r13, FN_SHIFT
     add r13, qword ptr [rip + g_fns]
-    # Skip exported/extern functions and functions with slice parameters or aggregate sret
-    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXPORT | FLAG_EXTERN | FLAG_FN_SLICE_PARAMS | FLAG_FN_SRET
+    # An indirect write through addrOf can change even an otherwise constant parameter.
+    test dword ptr [r13 + FN_OFF_FLAGS], FLAG_EXPORT | FLAG_EXTERN | FLAG_FN_SLICE_PARAMS | FLAG_FN_SRET | FLAG_FN_ADDR_TAKEN
     jnz .Lo2_fn_next
 
     # Seed opt_vconst_flag from constant params (var_id == param_idx)
@@ -302,7 +302,7 @@ opt_run:
 .Lo3_set_leaf:
     mov byte ptr [r13 + FN_OFF_IS_LEAF], al
 
-    # Tail-Recursion Eligibility (only if 1..4 params, ret_type == TY_I64, no void returns)
+    # Direct tail calls preserve scalar bits. Only integer returns may accumulate.
     mov byte ptr [r13 + FN_OFF_TRE_KIND], 0
     cmp qword ptr [rip + g_no_kernels], 0
     jne .Lo3_next
@@ -313,8 +313,12 @@ opt_run:
     cmp dword ptr [r13 + FN_OFF_NPARAMS], 4
     ja .Lo3_next
     cmp dword ptr [r13 + FN_OFF_RET_TYPE], TY_I64
+    je 1f
+    cmp dword ptr [r13 + FN_OFF_RET_TYPE], TY_F64
     jne .Lo3_next
-    cmp qword ptr [rip + opt_tre_bad], 0
+    cmp qword ptr [rip + opt_tre_add_cnt], 0
+    jne .Lo3_next
+1:  cmp qword ptr [rip + opt_tre_bad], 0
     jne .Lo3_next
 
     cmp qword ptr [rip + opt_tre_add_cnt], 0
@@ -3152,12 +3156,14 @@ opt_verify_node:
     push r13
     push r14
     push r15
-
+.Lovn_visit:
     cmp rdi, -1
     je .Lovn_ret
     cmp rdi, qword ptr [rip + g_node_count]
     jae .Lov_fail
-    cmp rsi, 8192
+    # A path longer than the arena is cyclic. Valid left spines can span
+    # millions of nodes, so visit them iteratively below.
+    cmp rsi, qword ptr [rip + g_node_count]
     jae .Lov_fail
 
     mov r12, rdi
@@ -3192,7 +3198,7 @@ opt_verify_node:
     cmp eax, NODE_TRY_OP;       je .Lovn_a
     cmp eax, NODE_AWAIT;        je .Lovn_a
     cmp eax, NODE_SLICE_EXPR;   je .Lovn_abc
-    cmp eax, NODE_BINARY;       je .Lovn_ab
+    cmp eax, NODE_BINARY;       je .Lovn_binary
     cmp eax, NODE_WHILE;        je .Lovn_ab
     cmp eax, NODE_INDEX_ASSIGN; je .Lovn_ab
     cmp eax, NODE_COALESCE;     je .Lovn_ab
@@ -3222,13 +3228,15 @@ opt_verify_node:
 
 .Lovn_return:
     # Invariant (#204): if function has active TRE kind and this return has FLAG_TRE_RET,
-    # verify exact TRE return tree shape and TY_I64 type.
+    # verify the return tree and permit f64 for direct self calls only.
     movzx eax, byte ptr [r15 + FN_OFF_TRE_KIND]
     test eax, eax; jz .Lovn_a
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_TRE_RET
     jz .Lovn_a
-    cmp dword ptr [r15 + FN_OFF_RET_TYPE], TY_I64; jne .Lov_fail
-    cmp dword ptr [r15 + FN_OFF_NPARAMS], 1; jb .Lov_fail
+    cmp dword ptr [r15 + FN_OFF_RET_TYPE], TY_I64; je 1f
+    cmp eax, 1; jne .Lov_fail
+    cmp dword ptr [r15 + FN_OFF_RET_TYPE], TY_F64; jne .Lov_fail
+1:  cmp dword ptr [r15 + FN_OFF_NPARAMS], 1; jb .Lov_fail
     cmp dword ptr [r15 + FN_OFF_NPARAMS], 4; ja .Lov_fail
     test dword ptr [r15 + FN_OFF_FLAGS], FLAG_FN_HAS_ARR; jnz .Lov_fail
     mov rbx, qword ptr [r12 + NODE_OFF_A]
@@ -3295,9 +3303,12 @@ opt_verify_node:
     mov rax, rbx; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 1b
+.Lovn_binary:
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov rsi, r13; mov rdx, r14; mov rcx, r15
+    call opt_verify_node
 .Lovn_a:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov rsi, r13; mov rdx, r14; mov rcx, r15
-    call opt_verify_node; jmp .Lovn_ret
+    jmp .Lovn_visit
 .Lovn_c:
     mov rdi, qword ptr [r12 + NODE_OFF_C]; mov rsi, r13; mov rdx, r14; mov rcx, r15
     call opt_verify_node; jmp .Lovn_ret

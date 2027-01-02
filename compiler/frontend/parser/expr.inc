@@ -1580,6 +1580,14 @@ p_match_head:
     sub rdi, qword ptr [rip + p_pos]
     inc rdi
     call peek_kind_n
+    # A closing delimiter or terminator cannot start a match arm block.
+    # Avoid a second scan of the entire suffix for nested calls named match.
+    cmp eax, TOK_RPAREN; je 8f
+    cmp eax, TOK_RBRACKET; je 8f
+    cmp eax, TOK_RBRACE; je 8f
+    cmp eax, TOK_COMMA; je 8f
+    cmp eax, TOK_SEMI; je 8f
+    cmp eax, TOK_EOF; je 8f
     cmp eax, TOK_LBRACE; jne 7f
 6:  mov eax, 1
     ret
