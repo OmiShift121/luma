@@ -14,13 +14,11 @@ _RUNNER = []
 # Every skip is logged by name; anything NOT listed here must pass.
 UNSUPPORTED_FIXTURES = {
     "macos-arm64": frozenset({
-        "net_strings",
         "par_deep_stack",
         "par_leaf_regs",
         "par_mod_reduce",
         "par_nested",
         "par_stress",
-        "socket_wait",
     }),
 }
 

@@ -115,8 +115,11 @@
     mov x4, #0
     mov x5, #0
 .ifdef LUMA_DARWIN
+    // Darwin also returns a result in x1. Keep the buffer across recvfrom.
+    str x1, [sp, #-16]!
     mov x16, #29
     svc #0x80
+    ldr x1, [sp], #16
     cneg x0, x0, cs
 .else
     mov x8, #207
