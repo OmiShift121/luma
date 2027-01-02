@@ -209,16 +209,23 @@ rv_emit_runtime_helpers:
     RV64_ADD RV_T3, RV_T3, RV_A0 # field bytes
     RV64_ADDI RV_T4, RV_A0, 0 # output pointers
     RV64_LBU RV_T5, RV_T1, 0
-    RV64_B 1, RV_T5, RV_ZERO, 40 # start field
+    RV64_B 1, RV_T5, RV_ZERO, 60 # start field
+    # For an empty delimiter, copy a UTF-8 code point per field. Keep
+    # continuation bytes (10xxxxxx) with the preceding leading byte.
     RV64_LBU RV_T5, RV_T0, 0
-    RV64_B 0, RV_T5, RV_ZERO, 120 # split done
+    RV64_B 0, RV_T5, RV_ZERO, 140 # split done
     RV64_SD RV_T3, RV_T4, 0
     RV64_ADDI RV_T4, RV_T4, 8
     RV64_SB RV_T5, RV_T3, 0
-    RV64_SB RV_ZERO, RV_T3, 1
-    RV64_ADDI RV_T3, RV_T3, 2
+    RV64_ADDI RV_T3, RV_T3, 1
     RV64_ADDI RV_T0, RV_T0, 1
-    RV64_B 0, RV_ZERO, RV_ZERO, -32 # single byte
+    RV64_LBU RV_T5, RV_T0, 0
+    RV_I 0x13, 5, RV_A1, RV_T5, 6
+    RV64_ADDI RV_A1, RV_A1, -2
+    RV64_B 0, RV_A1, RV_ZERO, -24 # copy continuation byte
+    RV64_SB RV_ZERO, RV_T3, 0
+    RV64_ADDI RV_T3, RV_T3, 1
+    RV64_B 0, RV_ZERO, RV_ZERO, -48 # next code point or NUL
     RV64_SD RV_T3, RV_T4, 0
     RV64_ADDI RV_T4, RV_T4, 8
     RV64_LBU RV_T5, RV_T0, 0

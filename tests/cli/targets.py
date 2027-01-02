@@ -42,6 +42,23 @@ def main():
         assert {"x86_64", "windows-arm64", "freebsd-x86_64", "freebsd-arm64",
                 "linux-kernel", "linux-kernel-c", "esp32s3-c", "uefi-arm64"} <= {
             row.split()[0] for row in rows}
+
+        cases = [
+            ("riscv64", "qemu-riscv64", "issue_644_str_split_empty"),
+            ("linux-x86", "qemu-i386", "mut_struct_fields"),
+            ("linux-arm32", "qemu-arm", "mut_struct_fields"),
+        ]
+        for target, emulator, name in cases:
+            case = Path(__file__).resolve().parents[1] / "run" / (name + ".lm")
+            runner = shutil.which(emulator)
+            for flags in ([], ["--release"]):
+                run("build", "--target", target, *flags, case, "-o", output)
+                if runner:
+                    assert subprocess.check_output([runner, output], timeout=10) == case.with_suffix(".out").read_bytes()
+                output.unlink()
+            if not runner:
+                print(f"Built {name} for {target}; execution requires {emulator}")
+
         run("new", "portable")
         root = root / "portable"
         (root / "src/main.lm").write_text(source.read_text())
