@@ -22,6 +22,21 @@
 .equ SEM_SYNC_OWNER, 48   # pointer, or 0 for an untracked i64
 .equ SEM_SYNC_NEXT,  56   # next owner in the list of definite releases
 
+# --- Target capability bitmasks (bit t = 1 << TARGET_t; 23 targets 0..22) ---
+# Must precede all sema module includes so `test reg, TMASK_*` encodes an immediate,
+# not a forward-reference memory operand.
+.if TARGET_ESP32S3_C != 22
+.error "Update target capability bitmasks in compiler/sema/sema.s for new TARGET_*"
+.endif
+.equ TMASK_FULL64_HOSTED, (1<<TARGET_X86_64)|(1<<TARGET_OBJ)|(1<<TARGET_MACOS_X64)|(1<<TARGET_MACOS_ARM64)|(1<<TARGET_LINUX_ARM64)|(1<<TARGET_WINDOWS_X64)|(1<<TARGET_WINDOWS_ARM64)|(1<<TARGET_FREEBSD_X64)|(1<<TARGET_FREEBSD_ARM64)
+.equ TMASK_FULL64_ALLOC,  TMASK_FULL64_HOSTED|(1<<TARGET_UEFI)|(1<<TARGET_UEFI_ARM64)
+.equ TMASK_NET,           TMASK_FULL64_HOSTED & ~(1<<TARGET_WINDOWS_ARM64)
+.equ TMASK_EPOLL,         (1<<TARGET_X86_64)|(1<<TARGET_OBJ)|(1<<TARGET_LINUX_ARM64)|(1<<TARGET_MACOS_ARM64)|(1<<TARGET_FREEBSD_X64)|(1<<TARGET_FREEBSD_ARM64)
+.equ TMASK_POSIX64,       (1<<TARGET_X86_64)|(1<<TARGET_OBJ)|(1<<TARGET_MACOS_X64)|(1<<TARGET_MACOS_ARM64)|(1<<TARGET_LINUX_ARM64)|(1<<TARGET_FREEBSD_X64)|(1<<TARGET_FREEBSD_ARM64)
+.equ TMASK_BASIC_HOSTED,  TMASK_FULL64_HOSTED|(1<<TARGET_LINUX_X86)|(1<<TARGET_WINDOWS_X86)|(1<<TARGET_LINUX_ARM32)|(1<<TARGET_WINDOWS_ARM32)|(1<<TARGET_RISCV64)|(1<<TARGET_RISCV32)
+.equ TMASK_BASIC_ALLOC,   TMASK_BASIC_HOSTED|(1<<TARGET_UEFI)|(1<<TARGET_UEFI_ARM64)
+.equ TMASK_RV_AND_64,     TMASK_FULL64_ALLOC|(1<<TARGET_RISCV64)
+.equ TMASK_X86_PORT,      (1<<TARGET_X86_64)|(1<<TARGET_MBR)|(1<<TARGET_UEFI)|(1<<TARGET_KERNEL)|(1<<TARGET_OBJ)|(1<<TARGET_MACOS_X64)|(1<<TARGET_WINDOWS_X64)|(1<<TARGET_LINUX_X86)|(1<<TARGET_WINDOWS_X86)|(1<<TARGET_FREEBSD_X64)
 
 # Modular subsystems (zero-overhead assembler includes)
 .include "compiler/sema/modules/state.inc"

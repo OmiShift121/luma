@@ -202,7 +202,7 @@ pe32plus_emit:
 #   Section 2 (.idata): RVA idata_rva, RW — IAT (offset 0) + ILT + IDT + kernel32.dll Hint/Names
 #   Section 3 (.reloc): RVA reloc_rva, R|Discardable — empty base relocation block (ASLR-safe)
 # ==============================================================================
-.equ PE_IDATA_RAW_SIZE, 0x800   # space for the fixed runtime imports
+.equ PE_IDATA_RAW_SIZE, 0x1000  # space for the fixed runtime imports
 .equ PE_FIXED_SLOTS,    WIN_IAT_WSA_STARTUP + WIN_IAT_WS2_COUNT + 1
 .equ PE_DESC_SIZE,      20
 .equ PE_NET_BITS, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
