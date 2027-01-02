@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 IS_MAC = platform.system() == "Darwin"
 IS_ARM64 = platform.machine() in ("arm64", "aarch64")
+HOST = ("macos-arm64" if IS_ARM64 else "macos-x86_64") if IS_MAC else ("linux-arm64" if IS_ARM64 else "x86_64")
 
 
 def run_cmd(cmd, cwd=None, stdin_data=None, timeout=20, extra_env=None):
@@ -78,7 +79,7 @@ def measure_max_rss_bytes(cmd, cwd=None, timeout=30):
         m = re.search(r"(\d+)\s+maximum resident set size", r.stderr)
         rss = int(m.group(1)) if m else 0
         return r.returncode, r.stdout, r.stderr, rss
-    r = run_cmd(["/usr/bin/time", "-v", *cmd], cwd=cwd, timeout=timeout)
+    r = run_cmd(["time", "-v", *cmd], cwd=cwd, timeout=timeout)
     m = re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", r.stderr)
     rss = int(m.group(1)) * 1024 if m else 0
     return r.returncode, r.stdout, r.stderr, rss
@@ -208,7 +209,10 @@ function main() {
     println(h(1) ?? 99);
 }
 """
-        r, o = build_one(compiler, src, td, target="macos-x86_64")
+        if HOST != "macos-x86_64":
+            cross, _ = build_one(compiler, src, td, target="macos-x86_64")
+            assert cross.returncode == 0, cross.stderr
+        r, o = build_one(compiler, src, td, target=HOST)
         assert r.returncode == 0, f"#177 closure coercion failed: {r.stderr}"
         rr = run_cmd([str(o)])
         assert rr.returncode == 0 and rr.stdout.strip() == "42\n10\n99", f"#177 got {rr.stdout!r}"
@@ -345,7 +349,7 @@ def test_261_336_409_traps_and_panic(compiler):
         pan_src = 'function main() { panic("disk is full"); }\n'
         asrt_src = 'function main() { assert(false); }\n'
         loc_src = 'function pick(a: i64[], k: i64): i64 {\n    return a[k];\n}\nfunction main() {\n    let xs: i64[4] = [1, 2, 3, 4];\n    println(pick(xs, 9));\n}\n'
-        run_targets = ["macos-arm64", "macos-x86_64"] if (IS_MAC and IS_ARM64) else ["x86_64"]
+        run_targets = ["macos-arm64", "macos-x86_64"] if (IS_MAC and IS_ARM64) else [HOST]
         for tgt in run_targets:
             for rel in (False, True):
                 r, o = build_one(compiler, pan_src, td, name=f"pan_{tgt}_{int(rel)}.lm", target=tgt, release=rel)
@@ -585,7 +589,7 @@ function main() {
     println(retFn(7));
 }
 """
-    run_tgt = "macos-x86_64" if IS_MAC else "x86_64"
+    run_tgt = HOST
     with tempfile.TemporaryDirectory() as td:
         for name, src in progs_284.items():
             for rel in (False, True):
@@ -679,7 +683,10 @@ enum Color { Red, Blue }
 function main_helper(): i64 { return 2; }
 println(main_helper());
 """
-        r, o = build_one(compiler, src, td, target="macos-x86_64")
+        if HOST != "macos-x86_64":
+            cross, _ = build_one(compiler, src, td, target="macos-x86_64")
+            assert cross.returncode == 0, cross.stderr
+        r, o = build_one(compiler, src, td, target=HOST)
         assert r.returncode == 0, f"#315 enum after top-level stmt failed: {r.stderr}"
         rr = run_cmd([str(o)])
         assert rr.returncode == 0 and rr.stdout.strip() == "1\n2", f"#315 got {rr.stdout!r}"
@@ -695,7 +702,10 @@ def test_316_lambda_return_and_defer(compiler):
     println(g(21));
 }
 """
-        r, o = build_one(compiler, src, td, target="macos-x86_64")
+        if HOST != "macos-x86_64":
+            cross, _ = build_one(compiler, src, td, target="macos-x86_64")
+            assert cross.returncode == 0, cross.stderr
+        r, o = build_one(compiler, src, td, target=HOST)
         assert r.returncode == 0, f"#316 lambda return type failed: {r.stderr}"
         rr = run_cmd([str(o)])
         assert rr.returncode == 0 and rr.stdout.strip() == "42\n42", f"#316 got {rr.stdout!r}"
@@ -812,7 +822,7 @@ function main() {
     println(swapTail(10, 0, 1));
 }
 """
-    targets = ["macos-arm64", "macos-x86_64"] if (IS_MAC and IS_ARM64) else ["x86_64"]
+    targets = ["macos-arm64", "macos-x86_64"] if (IS_MAC and IS_ARM64) else [HOST]
     with tempfile.TemporaryDirectory() as td:
         for tgt in targets:
             for rel in (False, True):

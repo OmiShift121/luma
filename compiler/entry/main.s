@@ -1837,11 +1837,11 @@ parse_common_flags:
     mov rdi, rbx; lea rsi, [rip + .Lf_no_bnd];  call cstr_eq; test eax, eax; jnz .Lpcf_no_bnd
     mov rdi, rbx; lea rsi, [rip + .Lf_no_kernels]; call cstr_eq; test eax, eax; jnz .Lpcf_no_kernels
     mov rdi, rbx; lea rsi, [rip + .Lf_fast];    call cstr_eq; test eax, eax; jnz .Lpcf_fast
+    mov rdi, rbx; lea rsi, [rip + .Lf_obj];     call cstr_eq; test eax, eax; jnz .Lpcf_obj
+    mov rdi, rbx; lea rsi, [rip + .Lf_c];       call cstr_eq; test eax, eax; jnz .Lpcf_obj
     cmp qword ptr [rip + m_is_build], 0
     je 2f
     mov rdi, rbx; lea rsi, [rip + .Lf_out];     call cstr_eq; test eax, eax; jnz .Lpcf_out
-    mov rdi, rbx; lea rsi, [rip + .Lf_obj];     call cstr_eq; test eax, eax; jnz .Lpcf_obj
-    mov rdi, rbx; lea rsi, [rip + .Lf_c];       call cstr_eq; test eax, eax; jnz .Lpcf_obj
     mov rdi, rbx; lea rsi, [rip + .Lf_libc];    call cstr_eq; test eax, eax; jnz .Lpcf_libc
     mov rdi, rbx; lea rsi, [rip + .Lf_static];  call cstr_eq; test eax, eax; jnz .Lpcf_static
     mov rdi, rbx; lea rsi, [rip + .Lf_root]
@@ -1851,8 +1851,8 @@ parse_common_flags:
     mov rdi, rbx; lea rsi, [rip + .Lf_all_targets]; call cstr_eq; test eax, eax; jnz .Lpcf_all
 2:  mov rdi, rbx; lea rsi, [rip + .Lf_target];  call cstr_eq; test eax, eax; jnz .Lpcf_target
     mov rdi, rbx; lea rsi, [rip + .Lf_j];       call cstr_eq; test eax, eax; jnz .Lpcf_j
-    cmp qword ptr [rip + m_is_check], 0
-    jne 3f
+    # Parse linker intent during check too, so incompatible target options
+    # are diagnosed consistently before either command starts code generation.
     mov rdi, rbx; lea rsi, [rip + .Lf_lib];     call cstr_eq; test eax, eax; jnz .Lpcf_lib
     mov rdi, rbx; lea rsi, [rip + .Lf_link];    call cstr_eq; test eax, eax; jnz .Lpcf_link_file
 

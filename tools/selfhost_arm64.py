@@ -96,6 +96,13 @@ def main():
             code = extract_elf64_text(obj)
             if not code or len(code) % 4:
                 raise ValueError(f"Invalid ARM64 helper in {source}")
+            if name == "Math":
+                # Both compiler backends embed this assembly, in different formats.
+                words = struct.unpack(f"<{len(code) // 4}I", code)
+                lines = [f"# Generated from pure ARM64 assembly {source.name} ({len(code)} bytes, 0 relocations)"]
+                for i in range(0, len(words), 8):
+                    lines.append("    .long " + ", ".join(f"0x{w:08x}" for w in words[i:i + 8]))
+                (FULL / "math_blob.inc").write_text("\n".join(lines) + "\n")
             emit_luma_blob(code, str(luma), f"emit{name}A64", "ARM64")
             if only:
                 # Keep the shared decoder and all unrelated runtime entries unchanged.

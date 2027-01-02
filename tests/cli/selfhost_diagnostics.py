@@ -289,7 +289,9 @@ function main() {
     check('import { exists as await } from "std/fs"; function main() { println(await("case.lm")); }',
           output=b"true\n")
     check("function main() { println(await()); }", "E0302")
-    for args in ('"x", "y",', '"x" "y"'):
+    # #705 permits one trailing comma. Missing and repeated separators remain errors.
+    check('import { rename } from "fs"; function main() { if (false) { rename("x", "y",); } }', output=b"")
+    for args in ('"x", "y",,', '"x" "y"'):
         check(f'import {{ rename }} from "fs"; function main() {{ rename({args}); }}', "E0002")
     check('import { exit as stop } from "os"; function main() { const v: usize = 1; stop(v); }', "E0401")
     for library, name, wrong in (("os", "exit", '"abc"'), ("os", "exec", "11"), ("os", "chdir", "1"),

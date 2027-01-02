@@ -41,7 +41,7 @@ function copy(a: readonly u8[], n: i64, b: u8[]) {
 """
 
 
-def invalid_cases():
+def invalid_cases(full):
     sink = 'import * as fs from "fs"; function fill(a: u8[]) { fs.readBytes("in", a); }'
     for body, code in (
         ("let a = 1; fill(a);", "E0401"),
@@ -55,7 +55,9 @@ def invalid_cases():
     ):
         yield sink + "function main() {" + body + "}", code
     for literal in ("[1]", "[1,]", "[1, 2, 3]", "[1; 1]", "[1; 3]", "[1; 0]", "[1; 65536]"):
-        yield "function main() { let a: u8[2] = " + literal + "; }", "E0401"
+        # The full parser rejects invalid repeat counts before comparing lengths.
+        code = "E0002" if full and literal in ("[1; 0]", "[1; 65536]") else "E0401"
+        yield "function main() { let a: u8[2] = " + literal + "; }", code
     for ty, code in (("readonly u8", "E0201"), ("i64", "E0401")):
         yield sink + f"function pass(a: {ty}[]) {{ fill(a); }} function main() {{}}", code
     yield "function f(a: i64[]) {} function main() { let a: i32[2] = [0; 2]; f(a); }", "E0401"
@@ -96,7 +98,7 @@ def test(compiler, root, target, runner):
     execute([b"2", b"2", b"12", b"9", b"20"])
     assert (root / "bytes").read_bytes() == b"AB"
     (root / "bytes").unlink()
-    for source, error in invalid_cases():
+    for source, error in invalid_cases(target == "x86_64"):
         compile_case(source, error)
     for n in (30, 64):
         compile_case(late_slice(n, "1"), "E0401")

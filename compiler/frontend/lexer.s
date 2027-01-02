@@ -1270,7 +1270,15 @@ lexer_run:
     jmp .Lp_emit2
 
 .Llex_eof:
-    mov edi, TOK_EOF
+    # EOF inside a template interpolation is reached via the ordinary lexer.
+    # Reuse the saved opening location unless a lexical error was already reported.
+    cmp dword ptr [rip + lx_tpl_depth], 0
+    je 1f
+    cmp qword ptr [rip + g_err_count], 0
+    jne 1f
+    mov r11d, 1
+    jmp .Ltpl_unterm
+1:  mov edi, TOK_EOF
     mov esi, r15d
     mov edx, ebx
     lea rcx, [r12 + r14]

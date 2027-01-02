@@ -105,7 +105,9 @@ export "C" function lm_tmp_div(n: i64): i64 { return 48 / n; }
     ):
         source.write_text(code + "\n")
         for command in ("check", "build"):
-            run(LUMA, command, *KERNEL, source, error="E0501")
+            # The front end diagnoses a void condition before kernel lowering.
+            code_id = "E0401" if "if (memWrite(" in code else "E0501"
+            run(LUMA, command, *KERNEL, source, error=code_id)
             assert output.read_bytes() == saved
 
     for code, error in (

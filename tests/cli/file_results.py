@@ -203,7 +203,8 @@ function main() {
                 # A handle requesting DELETE permits reads. An in-place writer
                 # still conflicts with the reader's sharing mode (error 32).
                 check_open_file(exe, counter, 0x10000, "2\n52\n50\n" + ("42\n2\n" if full else ""))
-                check_open_file(exe, counter, 0x40000000, "-1\n" + ("-32\n-32\n" if full else ""))
+                # Win64 raw reads now preserve ERROR_SHARING_VIOLATION (#732).
+                check_open_file(exe, counter, 0x40000000, "-32\n" * 3 if full else "-1\n")
 
 
 def check_open_file(exe, path, access, expected):

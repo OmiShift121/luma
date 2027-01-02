@@ -3504,6 +3504,7 @@ function builtinArgs(ir: i64[], mem: u8[], count: i64, expected: i64) {
         argc = 1;
         while (peekK(ir) == TK_COMMA() && ir[ST_ERR_CNT()] == 0) {
             adv(ir);
+            if (peekK(ir) == TK_RPAREN()) { break; }
             second = parseExpr(ir, mem);
             argc += 1;
         }
@@ -3586,10 +3587,14 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
     let first = TY_VOID();
     let second = TY_VOID();
     let argc = 1;
+    let secondPos = pos;
     if (peekK(ir) != TK_RPAREN()) { first = parseExpr(ir, mem); }
     if (peekK(ir) == TK_COMMA()) {
         argc = 2;
         adv(ir);
+        secondPos = peekPos(ir);
+        // String tokens point past the opening quote.
+        if (peekK(ir) == TK_STR() && secondPos > 0 && mem[MEM_SRC() + secondPos - 1] == 34) { secondPos -= 1; }
         if (peekK(ir) != TK_RPAREN()) { second = parseExpr(ir, mem); }
     }
     let valid = isIntTy(first) && isIntTy(second);
@@ -3608,7 +3613,9 @@ function parseSocket(ir: i64[], mem: u8[], id: i64, pos: i64): i64 {
         if (argc != 4) { valid = false; }
     }
     if (!valid || peekK(ir) != TK_RPAREN()) {
-        reportAtHelp(ir, mem, pos, "error[E0401]: argument type mismatch in function call",
+        let site = pos;
+        if (id == 6 && isIntTy(first) && argc == 2 && !isIntTy(second)) { site = secondPos; }
+        reportAtHelp(ir, mem, site, "error[E0401]: argument type mismatch in function call",
             "check the number and types of arguments");
     }
     if (peekK(ir) == TK_RPAREN()) { adv(ir); }
@@ -4198,8 +4205,13 @@ function markLive(ir: i64[], sb: i64) {
 
 function checkNotMoved(ir: i64[], mem: u8[], sb: i64, pos: i64) {
     if (ir[resultTable(ir) + 42] != 0 && isMoved(ir, sb)) {
-        reportAtHelp(ir, mem, pos, "error[E0206]: use of moved value",
-            "this container was moved earlier; assign a new value or clone it before reusing");
+        if ((ir[sb + 2] & 1) == 0) {
+            reportAtHelp(ir, mem, pos, "error[E0206]: use of moved value",
+                "use the new owner or clone the container before moving it");
+        } else {
+            reportAtHelp(ir, mem, pos, "error[E0206]: use of moved value",
+                "assign a new value or clone the container before moving it");
+        }
     }
 }
 
@@ -5011,6 +5023,12 @@ function parseSliceBinding(ir: i64[], mem: u8[], spec: i64, deferred: bool): i64
                 reportErr(ir, "E0401", "subslice start must be an integer", "use an integer index", line);
             }
             emitIR(ir, OP_STORE(), slotA, 0);
+            if (peekK(ir) == TK_RBRACK()) {
+                reportAtHelp(ir, mem, idPos, "error[E0401]: array element cannot be passed as a slice",
+                    "pass the array or a range of its elements");
+                adv(ir);
+                return 0;
+            }
             expectTok(ir, mem, TK_DOTDOT(), "error[E0002]: expected '..' in subslice expression");
             if (!isIntTy(parseExpr(ir, mem))) {
                 reportErr(ir, "E0401", "subslice end must be an integer", "use an integer index", line);
@@ -5737,7 +5755,7 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
                 checkNotMoved(ir, mem, sb, argPos);
                 const conflict = recordBorrow(ir, sb, spec, first, argPos);
                 if (conflict >= 0) {
-                    reportAtHelp(ir, mem, conflict, "error[E0205]: cannot borrow a collection mutably while it is already borrowed in this call",
+                    reportAtHelp(ir, mem, conflict, "error[E0205]: overlapping mutable borrow or active async borrow",
                         "pass distinct bindings or avoid overlapping mutable borrows");
                 }
                 mapAddress(ir, sb); adv(ir);
@@ -5749,7 +5767,7 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
             if (vector != 0 && ir[ST_ERR_CNT()] == 0) {
                 const conflict = recordBorrow(ir, vector, spec, first, argPos);
                 if (conflict >= 0) {
-                    reportAtHelp(ir, mem, conflict, "error[E0205]: cannot borrow a slice and pass the same vector as a mutable parameter",
+                    reportAtHelp(ir, mem, conflict, "error[E0205]: overlapping mutable borrow or active async borrow",
                         "finish using the slice before growing or replacing the vector");
                 }
             }
@@ -5767,7 +5785,7 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
                 } else {
                     const conflict = recordBorrow(ir, sb, spec, first, argPos);
                     if (conflict >= 0) {
-                        reportAtHelp(ir, mem, conflict, "error[E0205]: cannot borrow a value mutably while it is already borrowed in this call",
+                        reportAtHelp(ir, mem, conflict, "error[E0205]: overlapping mutable borrow or active async borrow",
                             "avoid passing overlapping mutable arguments in the same call");
                     }
                     adv(ir);
@@ -5788,7 +5806,7 @@ function callArguments(ir: i64[], mem: u8[], fid: i64, receiver: i64): i64 {
                 if (rootSb != 0 && ir[ST_ERR_CNT()] == 0) {
                     const conflict = recordBorrow(ir, rootSb, spec, first, argPos);
                     if (conflict >= 0) {
-                        reportAtHelp(ir, mem, conflict, "error[E0205]: cannot borrow a value while it is mutably borrowed in the same call",
+                        reportAtHelp(ir, mem, conflict, "error[E0205]: overlapping mutable borrow or active async borrow",
                             "avoid passing overlapping mutable arguments in the same call");
                     }
                 }
@@ -8623,6 +8641,21 @@ function parseUpdate(ir: i64[], mem: u8[], elem: i64, op: i64) {
     if (op != TK_ANDEQ() && op != TK_OREQ() && op != TK_XOREQ()) { locate(ir, site); }
 }
 
+// A clear on a local builder or vector only resets its length. The backing
+// store predates the loop, and zero cannot point into the temporary arena.
+function resetsOuterLength(ir: i64[], slot: i64, p: i64, start: i64): bool {
+    if (p <= start || ir[p - 3] != OP_PUSH_INT() || ir[p - 2] != 0) { return false; }
+    for (let j = ir[ST_SYM_CNT()] - 1; j >= 0; j -= 1) {
+        const sb = SYM_BASE(ir) + j * 8;
+        if (ir[sb + 4] == slot) { return false; }
+        if (ir[sb + 4] + 1 == slot) {
+            const flags = ir[sb + 2];
+            return (flags & 96) != 0 && (flags & 256) == 0;
+        }
+    }
+    return false;
+}
+
 function isOuterScalarSlot(ir: i64[], slot: i64): bool {
     let scalar = false;
     for (let j = 0; j < ir[ST_SYM_CNT()]; j += 1) {
@@ -8765,7 +8798,7 @@ function localTextLoop(ir: i64[], start: i64, first: i64): bool {
         const a = ir[p + 1];
         const b = ir[p + 2];
         if (op == OP_LOAD() && a < first && isOuterCallableSlot(ir, a)) { outerCallable = true; }
-        if (op == OP_STORE() && a < first && !isOuterScalarSlot(ir, a)) { return false; }
+        if (op == OP_STORE() && a < first && !isOuterScalarSlot(ir, a) && !resetsOuterLength(ir, a, p, start)) { return false; }
         if (op == OP_RET()) {
             if (a != 0) {
                 const retTy = ir[FN_BASE(ir) + ir[ST_CUR_FN()] * 6 + 2];

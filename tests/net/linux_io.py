@@ -171,8 +171,11 @@ function main() {{
     assert(n == 4096);
     assert(net.recv({fd}, 4096).len() == 2);
     assert(net.recv({fd}, 4097).len() == 4097);
-    assert(net.recv({fd}, 0).len() == 1);
-    assert(net.recv({fd}, -1).len() == 1);
+    // Nonpositive limits return empty without consuming the next packet (#735).
+    assert(net.recv({fd}, 0).len() == 0);
+    assert(net.recv({fd}, -1).len() == 0);
+    assert(net.recv({fd}, 2) == "ab");
+    assert(net.recv({fd}, 2) == "cd");
     const saved = net.recv({fd}, 4);
     const count = saved.len();
     assert(net.recv({fd}, 32).len() == 0);
@@ -185,7 +188,7 @@ function main() {{
             for packet in (b"x" * 16 + b"\0", b"Q", b"x" * 62 + b"\0",
                            b"x" * 31 + b"\0\0" + b"x" * 31, b"x" * 127 + b"\0z",
                            b"x" * 4096, b"ab\0c",
-                           b"z" * 4097, b"ab", b"ab", b"live", b"\0z"):
+                           b"z" * 4097, b"ab", b"cd", b"live", b"\0z"):
                 tx.sendall(packet)
             out = subprocess.check_output([exe], pass_fds=(fd,), timeout=5)
             assert out == b"fd\nsize\nok\n", out

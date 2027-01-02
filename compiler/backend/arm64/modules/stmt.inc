@@ -2941,20 +2941,20 @@ a64_emit_switch:
     mov edi, 1
     mov rsi, r10
     call a64_mov_imm64                      # x1 = jt_min
-    mov edi, 0xCB010009; call a64_emit32    # sub x9, x0, x1
-    jmp 106f
-105: mov edi, 0xAA0003E9; call a64_emit32   # mov x9, x0
-106: mov edi, dword ptr [rbp - 88]
+    mov edi, 0xCB010000; call a64_emit32    # sub x0, x0, x1
+105: mov edi, dword ptr [rbp - 88]
     shl edi, 10
-    or edi, 0xF100013F                      # cmp x9, #span (<= 1024 fits imm12)
+    or edi, 0xF100001F                      # cmp x0, #span (<= 1024 fits imm12)
     call a64_emit32
     call a64_b_hs                           # b.hs default
     mov qword ptr [rbp - 96], rax           # jt_def_ph
     WORDS
-    .long 0x1000008A                        # adr x10, +16 (table)
-    .long 0xB8A9794B                        # ldrsw x11, [x10, x9, lsl #2]
-    .long 0x8B0B014A                        # add x10, x10, x11
-    .long 0xD61F0140                        # br x10
+    # Leaf functions may keep the scrutinee and live locals in x10/x11.
+    # Limit dispatch to the expression scratch registers.
+    .long 0x10000081                        # adr x1, +16 (table)
+    .long 0xB8A07822                        # ldrsw x2, [x1, x0, lsl #2]
+    .long 0x8B020021                        # add x1, x1, x2
+    .long 0xD61F0020                        # br x1
     WORDS_END
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rbp - 72], rax           # jt_tbl_off

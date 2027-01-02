@@ -783,6 +783,15 @@ if echo "$ERR_ARR" | grep -q "error\[E0403\]: array index is out of bounds" \
 else
     fail "Array diagnostics failed: $ERR_ARR"
 fi
+# Include the contributor regressions in every core run.
+for check in arm64_math_blob_test epics_63_69_test expr_parser_errors \
+             issue_428_arena_layout issue_429_opcodes issue_449_ports issue_507_bench_kernels; do
+    if python3 -B "$ROOT/tests/cli/$check.py" "$LUMA"; then
+        ok "$check"
+    else
+        fail "$check"
+    fi
+done
 fi # group: core
 
 if should_run_group "mbr"; then
@@ -2926,9 +2935,9 @@ for j in range(len(code) - 5):
         tgt = tva + j + 6 + struct.unpack_from("<i", code, j + 2)[0]
         if tgt in slots: called.add(slots[tgt])
 need = {
-    "CreateDirectoryW", "RemoveDirectoryW", "MoveFileW", "FindFirstFileW", "FindNextFileW", "FindClose",
+    "CreateDirectoryW", "RemoveDirectoryW", "MoveFileExW", "FindFirstFileW", "FindNextFileW", "FindClose",
     "GetCurrentProcessId", "Sleep", "GetCurrentDirectoryW", "SetCurrentDirectoryW",
-    "CreateProcessA", "WaitForSingleObject", "GetExitCodeProcess", "CreatePipe", "SetHandleInformation"
+    "CreateProcessW", "WaitForSingleObject", "GetExitCodeProcess", "CreatePipe", "SetHandleInformation"
 }
 missing = need - called
 assert not missing, f"missing Win64 IAT calls: {sorted(missing)}"
@@ -2998,7 +3007,8 @@ for idx, path in enumerate(sys.argv[1:]):
     slots = {}
     wide = ["GetCommandLineW", "WideCharToMultiByte", "MultiByteToWideChar",
             "CreateFileW", "GetFileAttributesW", "DeleteFileW"]
-    for i, fn in [*enumerate(expected), *enumerate(wide, 30)]:
+    extra = [(47, "GetEnvironmentVariableW"), (49, "SetConsoleOutputCP")]
+    for i, fn in [*enumerate(expected), *enumerate(wide, 30), *extra]:
         iv = struct.unpack_from("<Q", data, r2o(orig_ft) + i * 8)[0]
         assert iv == struct.unpack_from("<Q", data, r2o(ft) + i * 8)[0]
         assert data[r2o(iv) + 2:].startswith(fn.encode() + b"\0")
@@ -3013,8 +3023,8 @@ for idx, path in enumerate(sys.argv[1:]):
     assert "ExitProcess" in called and "WriteFile" in called
     if idx == 1:
         # Returned strings grow past the initial slab through the platform allocator.
-        unused = {"GetCommandLineA", "CreateFileA", "GetFileAttributesA", "DeleteFileA"}
-        assert called == (set(expected) - unused) | set(wide), f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
+        unused = {"GetCommandLineA", "CreateFileA", "GetFileAttributesA", "DeleteFileA", "GetEnvironmentVariableA"}
+        assert called == (set(expected) - unused) | set(wide) | {name for _, name in extra}, f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
     elif idx == 2:
         assert "VirtualAlloc" in called and "VirtualFree" in called, f"missing VirtualAlloc/VirtualFree: {sorted(called)}"
 PY
@@ -3190,10 +3200,14 @@ def target(offset, condition):
     imm = (word >> 5) & 0x7ffff
     return offset + 4 * ((imm ^ 0x40000) - 0x40000)
 
-error = target(read + 8, 2)   # b.hs
-assert struct.unpack_from("<I", data, read + 12)[0] == 0xf100041f  # cmp x0, #1
-eof = target(read + 16, 1)    # b.ne
-assert error == eof and read + 16 < eof < len(data), (read, error, eof)
+# Darwin reports positive errno with carry set. Normalize it, retry EINTR,
+# then send EOF and all other errors to the pending-line check.
+assert target(read + 8, 3) == read + 16  # b.lo skips negation on success
+assert struct.unpack_from("<II", data, read + 12) == (0xcb0003e0, 0xb100101f)
+assert target(read + 20, 0) == read - 12  # b.eq refill
+assert struct.unpack_from("<I", data, read + 24)[0] == 0xf100001f  # cmp x0, #0
+eof = target(read + 28, 13)  # b.le
+assert read + 28 < eof < len(data)
 assert struct.unpack_from("<I", data, eof)[0] & 0xff00001f == 0xb5000014  # cbnz x20, finish
 PYEOF
 then
