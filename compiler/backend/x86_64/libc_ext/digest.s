@@ -23,7 +23,7 @@ LCFN SHA1
     # The bytes after the last whole block, 0x80, zeros and the length in bits
     pxor xmm0, xmm0
     mov ecx, 112
-2:  movaps xmmword ptr [rsp + rcx + 32], xmm0
+2:  movups xmmword ptr [rsp + rcx + 32], xmm0
     sub ecx, 16
     jns 2b
     mov ecx, r13d
@@ -132,7 +132,10 @@ LCFN sha1_x64, 4
     mov r10, rdi
     mov r13, rsi
     mov r14, rdx
-    sub rsp, 320                            # 80 words
+    mov rax, rsp
+    and rsp, -16
+    sub rsp, 336                            # 80 words + saved rsp at [rsp + 320]
+    mov qword ptr [rsp + 320], rax
 1:  mov r8, rsp
     lea r11, [rsp + 64]
     # W[0..15]: the input with its bytes swapped
@@ -192,7 +195,7 @@ LCFN sha1_x64, 4
     add dword ptr [r10 + 16], ebp
     dec r14
     jnz 1b
-    add rsp, 320
+    mov rsp, qword ptr [rsp + 320]
     pop r14; pop r13; pop r12; pop rbp; pop rbx
     ret
 8:

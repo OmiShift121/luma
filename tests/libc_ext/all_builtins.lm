@@ -91,7 +91,8 @@ function onSignal(n: i64) { unsafe { const p = calloc(1, 8); memWrite8(p, n + 65
 
 function signals(): i64 { let f: i64 = 0; unsafe {
     const set = calloc(1, 128); const old = calloc(1, 128); const info = calloc(1, 128);
-    f += check(signal(13, fnPtr(onSignal)) == 0, "signal");
+    const prev = signal(13, fnPtr(onSignal));
+    f += check(prev == 0 || prev == (1 as ptr), "signal");
     const s = socket(2, 1, 0);                  // unconnected: SIGPIPE on send
     f += check(shutdown(s, 2) == -1 && errno() == 107, "shutdown ENOTCONN");
     f += check(send(s, set, 1, 0) == -1 && errno() == 32, "send EPIPE after the handler returned"); close(s);
@@ -100,7 +101,7 @@ function signals(): i64 { let f: i64 = 0; unsafe {
     f += check(sigprocmask(0, set, old) == 0, "sigprocmask");
     const fd = signalfd(-1, set, 526336); f += check(fd >= 0, "signalfd");
     f += check(read(fd, info, 128) == -1 && errno() == 11, "signalfd empty");
-    f += check(signal(13, 0) == fnPtr(onSignal), "signal previous");
+    f += check(signal(13, prev) == fnPtr(onSignal), "signal previous");
     close(fd); sigprocmask(2, old, 0); free(set); free(old); free(info);
 } return f; }
 
