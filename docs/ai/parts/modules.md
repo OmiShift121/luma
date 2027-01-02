@@ -184,8 +184,8 @@ The call leaves the blocking mode unchanged. Use one reader per socket
 or a nonblocking socket, since another reader can consume the data.
 
 `net.recv(fd, limit)` returns `""` without consuming data when `limit`
-is zero or negative. A positive limit can return a short read. Accumulate fragments until a complete
-message arrives. The returned string ends at the first NUL; EOF and
+is zero or negative. A positive limit can return a short read. Accumulate
+fragments until a complete message arrives. The returned string ends at the first NUL; EOF and
 errors produce an empty string. On Linux x86_64, the full compiler can
 use a temporary stack buffer for `net.recv(fd, limit).len()` when the
 limit is 1 through 4096. The length still stops at the first NUL, even

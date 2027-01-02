@@ -47,6 +47,8 @@ def main():
             ("riscv64", "qemu-riscv64", "issue_644_str_split_empty"),
             ("linux-x86", "qemu-i386", "mut_struct_fields"),
             ("linux-arm32", "qemu-arm", "mut_struct_fields"),
+            ("linux-x86", "qemu-i386", "issue_219"),
+            ("linux-arm32", "qemu-arm", "issue_219"),
         ]
         for target, emulator, name in cases:
             case = Path(__file__).resolve().parents[1] / "run" / (name + ".lm")
