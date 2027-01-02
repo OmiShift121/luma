@@ -138,7 +138,49 @@
     jmp .Lce_ret
 
 # 0-arg stdlib_ext ops: nowNs(8), unixMs(9), unixSec(10), rand.u64/i64(13), rand.f64(15), rand.secureU64(16), cpuCount(21)
+# Win64 time.nowNs uses the monotonic performance counter. Keep the full
+# 128-bit product so nanosecond conversion works on long-running machines.
+.Lwin_clock_start:
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 48
+    lea rcx, [rsp + 40]
+    .byte 0xff, 0x15; .long 0
+.Lwin_clock_frequency:
+    test eax, eax
+    jz .Lwin_clock_done
+    lea rcx, [rsp + 32]
+    .byte 0xff, 0x15; .long 0
+.Lwin_clock_counter:
+    test eax, eax
+    jz .Lwin_clock_done
+    xor eax, eax
+    cmp qword ptr [rsp + 40], 0
+    jle .Lwin_clock_done
+    mov rax, [rsp + 32]
+    mov ecx, 1000000000
+    mul rcx
+    div qword ptr [rsp + 40]
+.Lwin_clock_done:
+    leave
+.Lwin_clock_end:
+
 .Lcc_se_0arg:
+    cmp ebx, BUILTIN_TIME_NOW_NS; jne .Lcc_se_common
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64; jne .Lcc_se_common
+    mov r13, qword ptr [rip + g_code_len]
+    lea rdi, [rip + .Lwin_clock_start]
+    mov esi, .Lwin_clock_end - .Lwin_clock_start
+    call emit_bytes
+    mov edi, .Lwin_clock_frequency - .Lwin_clock_start - 4
+    add edi, r13d
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_PERF_FREQUENCY; call patch_add_plain
+    mov edi, .Lwin_clock_counter - .Lwin_clock_start - 4
+    add edi, r13d
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_PERF_COUNTER; call patch_add_plain
+    jmp .Lce_ret
+.Lcc_se_common:
     mov r14d, 8;  cmp ebx, BUILTIN_TIME_NOW_NS;   je 1f
     mov r14d, 9;  cmp ebx, BUILTIN_TIME_UNIX_MS;  je 1f
     mov r14d, 10; cmp ebx, BUILTIN_TIME_UNIX_SEC; je 1f

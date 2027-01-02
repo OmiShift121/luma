@@ -640,25 +640,27 @@
 .equ WIN_IAT_GET_ENV_VAR_W,   47
 .equ WIN_IAT_CREATE_PROC_W,   48
 .equ WIN_IAT_SET_CONSOLE_CP,  49
-.equ WIN_IAT_K32_WIN64_CNT, 50
+.equ WIN_IAT_PERF_COUNTER,    50
+.equ WIN_IAT_PERF_FREQUENCY,  51
+.equ WIN_IAT_K32_WIN64_CNT, 52
 # The maximum number of tokens is reached with alternating letters and spaces.
 .equ WIN_ARGS_SLOTS,        16385
 .equ WIN_ARGS_BYTES,        32768 * 3
 .equ WIN_ARGS_TEXT,         64 + WIN_ARGS_SLOTS * 8
 # Winsock follows the kernel32 terminator when "net" is imported.
-.equ WIN_IAT_WSA_STARTUP,   51
-.equ WIN_IAT_SOCKET,        52
-.equ WIN_IAT_BIND,          53
-.equ WIN_IAT_LISTEN,        54
-.equ WIN_IAT_ACCEPT,        55
-.equ WIN_IAT_CONNECT,       56
-.equ WIN_IAT_SEND,          57
-.equ WIN_IAT_RECV,          58
-.equ WIN_IAT_CLOSESOCKET,   59
-.equ WIN_IAT_SENDTO,        60
-.equ WIN_IAT_RECVFROM,      61
-.equ WIN_IAT_SETSOCKOPT,    62
-.equ WIN_IAT_WSA_POLL,      63
+.equ WIN_IAT_WSA_STARTUP,   53
+.equ WIN_IAT_SOCKET,        54
+.equ WIN_IAT_BIND,          55
+.equ WIN_IAT_LISTEN,        56
+.equ WIN_IAT_ACCEPT,        57
+.equ WIN_IAT_CONNECT,       58
+.equ WIN_IAT_SEND,          59
+.equ WIN_IAT_RECV,          60
+.equ WIN_IAT_CLOSESOCKET,   61
+.equ WIN_IAT_SENDTO,        62
+.equ WIN_IAT_RECVFROM,      63
+.equ WIN_IAT_SETSOCKOPT,    64
+.equ WIN_IAT_WSA_POLL,      65
 .equ WIN_IAT_WS2_COUNT,     13
 
 # --- UEFI .data Section Offsets (relative to .data start) ---

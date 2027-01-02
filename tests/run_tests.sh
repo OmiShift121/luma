@@ -2967,7 +2967,8 @@ fi
 "$LUMA" build --target windows-x86_64 "$ROOT/tests/run/vec_sb.lm" -o "$TMP/vec_sb.exe" >/dev/null
 "$LUMA" build --target macos-arm64 "$TMP/fs_os_suite.lm" -o "$TMP/fs_os_mac_a64" >/dev/null
 "$LUMA" build --target macos-x86_64 "$TMP/fs_os_suite.lm" -o "$TMP/fs_os_mac_x64" >/dev/null
-if python3 - "$TMP/hello.exe" "$TMP/fs_os.exe" "$TMP/vec_sb.exe" <<'PY'
+"$LUMA" build --target windows-x86_64 "$ROOT/tests/run/arm64_loop_near_misses.lm" -o "$TMP/clock.exe" >/dev/null
+if python3 - "$TMP/hello.exe" "$TMP/fs_os.exe" "$TMP/vec_sb.exe" "$TMP/clock.exe" <<'PY'
 import struct, sys
 expected = [
     "ExitProcess", "GetStdHandle", "WriteFile", "CreateFileA", "ReadFile",
@@ -3008,7 +3009,8 @@ for idx, path in enumerate(sys.argv[1:]):
     wide = ["GetCommandLineW", "WideCharToMultiByte", "MultiByteToWideChar",
             "CreateFileW", "GetFileAttributesW", "DeleteFileW"]
     extra = [(47, "GetEnvironmentVariableW"), (49, "SetConsoleOutputCP")]
-    for i, fn in [*enumerate(expected), *enumerate(wide, 30), *extra]:
+    timers = [(50, "QueryPerformanceCounter"), (51, "QueryPerformanceFrequency")]
+    for i, fn in [*enumerate(expected), *enumerate(wide, 30), *extra, *timers]:
         iv = struct.unpack_from("<Q", data, r2o(orig_ft) + i * 8)[0]
         assert iv == struct.unpack_from("<Q", data, r2o(ft) + i * 8)[0]
         assert data[r2o(iv) + 2:].startswith(fn.encode() + b"\0")
@@ -3025,6 +3027,8 @@ for idx, path in enumerate(sys.argv[1:]):
         # Returned strings grow past the initial slab through the platform allocator.
         unused = {"GetCommandLineA", "CreateFileA", "GetFileAttributesA", "DeleteFileA", "GetEnvironmentVariableA"}
         assert called == (set(expected) - unused) | set(wide) | {name for _, name in extra}, f"unexpected fs/os kernel32 IAT calls: {sorted(called)}"
+    elif idx == 3:
+        assert {name for _, name in timers} <= called, f"missing Win64 performance counter calls: {sorted(called)}"
     elif idx == 2:
         assert "VirtualAlloc" in called and "VirtualFree" in called, f"missing VirtualAlloc/VirtualFree: {sorted(called)}"
 PY
