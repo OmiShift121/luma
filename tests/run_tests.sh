@@ -1619,7 +1619,7 @@ EOF
     else
         fail "QEMU AArch64 + EDK2 UEFI runtime trap failed: $ABORT_DIAG"
     fi
-    if grep -axqF "error: panic: uefi arm64 boom" <<< "$ABORT_OUT" &&
+    if grep -axqF "error: panic: uefi arm64 boom at $TMP/uefi_a64_panic.lm:1:22" <<< "$ABORT_OUT" &&
        grep -axqF "PANIC_STATUS=$EFI_ABORTED" <<< "$ABORT_OUT"; then
         ok "QEMU AArch64 + EDK2 UEFI panic(\"msg\") prints error and returns EFI_ABORTED cleanly"
     else
