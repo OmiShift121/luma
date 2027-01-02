@@ -2179,6 +2179,18 @@ if command -v qemu-aarch64 >/dev/null 2>&1; then
         fail "qemu-aarch64 example output mismatch"
     fi
 
+    for mode in debug release; do
+        flags=()
+        if [ "$mode" = release ]; then flags=(--release); fi
+        case_path="$ROOT/tests/run/arm64/vec_sum_inclusive"
+        if "$LUMA" build --target linux-arm64 "${flags[@]}" "$case_path.lm" -o "$TMP/a64_sum" >/dev/null &&
+           qemu-aarch64 "$TMP/a64_sum" | cmp - "$case_path.out"; then
+            ok "ARM64 inclusive vector sum at i64.MAX ($mode)"
+        else
+            fail "ARM64 inclusive vector sum at i64.MAX ($mode)"
+        fi
+    done
+
     # Verify ARM64 runtime traps (debug + --release + multi-file module path)
     "$LUMA" build --target linux-arm64 "$ROOT/tests/runtime/import_trap.lm" -o "$TMP/a64_itrap" >/dev/null
     "$LUMA" build --release --target linux-arm64 "$ROOT/tests/runtime/import_trap.lm" -o "$TMP/a64_itrap_rel" >/dev/null
