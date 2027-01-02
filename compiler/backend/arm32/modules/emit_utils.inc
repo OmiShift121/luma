@@ -84,8 +84,7 @@ a32_mov_abs:
     mov edi, ebx; xor esi, esi; call a32_movw
     mov edi, ebx; xor esi, esi; call a32_movt
     pop rdi
-    mov esi, r12d; mov edx, r13d; xor ecx, ecx
-    call patch_add
+    mov esi, r12d; mov edx, r13d; call patch_add_plain
     pop r13; pop r12; pop rbx
     ret
 
@@ -133,8 +132,7 @@ a32_emit_bl_helper:
     push rdi
     mov edi, 0xEB000000; call a32_emit32
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 
@@ -152,7 +150,7 @@ a32_emit_b_trap:
     cmp qword ptr [rip + a32_trap_cnt], A32_MAX_TRAPS
     jb 1f
     # Patch this batch before reusing the table. Normal execution skips it.
-    mov edi, CC_AL; call a32_emit_b_ph; push rax
+    call a32_b_al; push rax
     call a32_flush_traps
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 1:  pop rbx
@@ -405,12 +403,10 @@ a32_emit_memcpy:
     push r12
     mov esi, edi; mov edi, 3; call a32_mov_imm32    # r3 = count
     mov r12, qword ptr [rip + g_code_len]
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
-    mov edi, 0xE4D10001; call a32_emit32            # ldrb r0, [r1], #1
-    mov edi, 0xE4C20001; call a32_emit32            # strb r0, [r2], #1
-    mov edi, 0xE2433001; call a32_emit32            # sub r3, r3, #1
-    mov edi, CC_AL; call a32_emit_b_ph
+    mov edi, 0xE3530000; call a32_word_b_eq            # cmp r3, #0
+    push rax
+    WORD_PAIR 0xE4D10001, 0xE4C20001  # ldrb r0, [r1], #1 ; strb r0, [r2], #1
+    mov edi, 0xE2433001; call a32_word_b_al  # sub r3, r3, #1
     mov edi, eax; mov esi, r12d; call a32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     pop r12
@@ -430,8 +426,7 @@ a32_emit_init_agg:
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL; jne .La32ia_bad_sb
     cmp dword ptr [r14 + NODE_OFF_SYM], BUILTIN_SB_NEW; jne .La32ia_bad_sb
     mov edi, ebx; xor esi, esi; call a32_lea_var
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
-    mov edi, 0xE5801008; call a32_emit32            # str r1, [r0, #8]
+    WORD_PAIR 0xE3A01000, 0xE5801008  # mov r1, #0 ; str r1, [r0, #8]
     jmp .La32ia_ret
 .La32ia_bad_sb:
     mov rdi, r14; call backend_unsupported_expr; jmp .La32ia_ret
@@ -488,12 +483,11 @@ a32_emit_init_agg:
     lea rsi, [rip + .La32_ty_size]
     movzx r13d, byte ptr [rsi + r15]
     mov r14, qword ptr [rip + g_code_len]
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; push rax
+    mov edi, 0xE3530000; call a32_word_b_eq            # cmp r3, #0
+    push rax
     mov edi, r15d; call a32_store_r2
     mov edi, 0xE2822000; or edi, r13d; call a32_emit32 # add r2, r2, #elem_sz
-    mov edi, 0xE2433001; call a32_emit32            # sub r3, r3, #1
-    mov edi, CC_AL; call a32_emit_b_ph
+    mov edi, 0xE2433001; call a32_word_b_al            # sub r3, r3, #1
     mov edi, eax; mov esi, r14d; call a32_patch_b
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
 .La32ia_ret:

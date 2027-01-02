@@ -9,7 +9,7 @@
 .include "compiler/common/defs.inc"
 
 .equ CM_MAX_VARS,   256
-.equ CM_MAX_JUMPS,  16384
+.equ CM_MAX_JUMPS,  JUMPS_MAX
 .equ CM_MAX_TRAPS,  65536
 
 # ARMv7-M condition codes
@@ -210,8 +210,7 @@ cm_emit_bl_helper:
     push rax
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2
     pop rdi
-    mov esi, PATCH_HELPER; mov edx, ebx; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, ebx; call patch_add_plain
     pop rbx
     ret
 
@@ -298,7 +297,8 @@ cm_record_trap:
     mov r9, qword ptr [rip + cm_trap_tab]
     mov dword ptr [r9 + r8 * 8], edi
     mov dword ptr [r9 + r8 * 8 + 4], esi
-9:  ret
+    ret
+9:  call fatal_too_large
 
 cm_emit_bc_trap:
     # edi = cond, esi = trap_kind
@@ -343,12 +343,22 @@ cm_is_unsigned:
     mov eax, 1
 1:  ret
 
+# cm_str_len(): r1 = length of the text at r2. A str is a pointer to text with a 0 at the end
+# here, so its length has to be counted. Changes r3.
+cm_str_len:
+    mov edi, 0x2100; call cm_emit16             # movs r1, #0
+    mov edi, 0x5C53; call cm_emit16             # 1: ldrb r3, [r2, r1]
+    mov edi, 0xB10B; call cm_emit16             # cbz r3, 2f
+    mov edi, 0x3101; call cm_emit16             # adds r1, #1
+    mov edi, 0xE7FB; jmp cm_emit16              # b 1b; 2:
+
 # cm_emit_elem_addr(edi=base var_id, esi=arr_or_slice_type, edx=1 to bounds-check)
 # Input: r0 = index. Output: r2 = element address. Clobbers r1, r2, r3.
 cm_emit_elem_addr:
     push rbx; push r12; push r13
     mov ebx, edi; mov r12d, esi; mov r13d, edx
-    movzx eax, r12b; cmp eax, TY_ARRAY_BASE; jb .Lcmea_slice
+    movzx eax, r12b; cmp eax, TY_STR; je .Lcmea_str
+    cmp eax, TY_ARRAY_BASE; jb .Lcmea_slice
     test r13d, r13d; jz .Lcmea_arr
     mov edi, 1; mov esi, r12d; shr esi, 16; call cm_mov_imm # r1 = N
     mov edi, 0x4288; call cm_emit16             # cmp r0, r1
@@ -356,6 +366,13 @@ cm_emit_elem_addr:
 .Lcmea_arr:
     mov edi, ebx; mov esi, 2; call cm_lea_var   # r2 = &arr
     jmp .Lcmea_scale
+.Lcmea_str:
+    mov edi, ebx; mov esi, 2; call cm_load_var  # r2 = text
+    call cm_str_len
+    mov edi, 0x4288; call cm_emit16             # cmp r0, r1
+    mov edi, CM_HS; mov esi, TRAP_INDEX; call cm_emit_bc_trap
+    mov edi, 0x1812; call cm_emit16             # adds r2, r2, r0
+    pop r13; pop r12; pop rbx; ret
 .Lcmea_slice:
     test r13d, r13d; jz .Lcmea_sptr
     lea edi, [ebx + 1]; mov esi, 1; call cm_load_var # r1 = len
@@ -437,7 +454,7 @@ cortex_m_codegen:
     # --- Reset_Handler at 0x40 (8 bytes) ---
     mov r12, qword ptr [rip + g_code_len]       # 0x40
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2 # bl main
-    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r12d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     mov edi, 0xBF30; call cm_emit16             # wfi
     mov edi, 0xE7FD; call cm_emit16             # b -4 (halt loop)
 
@@ -642,19 +659,21 @@ cm_emit_stmt:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_LET;          je .Lcms_let
-    cmp eax, NODE_ASSIGN;       je .Lcms_let
-    cmp eax, NODE_INDEX_ASSIGN; je .Lcms_idx_assign
-    cmp eax, NODE_IF;           je .Lcms_if
-    cmp eax, NODE_WHILE;        je .Lcms_while
-    cmp eax, NODE_FOR;          je .Lcms_for
-    cmp eax, NODE_FOR_RANGE;    je .Lcms_for_range
-    cmp eax, NODE_FOR_EACH;     je .Lcms_for_each
-    cmp eax, NODE_BREAK;        je .Lcms_break
-    cmp eax, NODE_CONTINUE;     je .Lcms_continue
-    cmp eax, NODE_RETURN;       je .Lcms_return
-    cmp eax, NODE_EXPR_STMT;    je .Lcms_expr
-    cmp eax, NODE_BLOCK;        je .Lcms_block
+    SWITCH_SMALL eax
+    CASE eax, NODE_LET, .Lcms_let
+    CASE eax, NODE_ASSIGN, .Lcms_let
+    CASE eax, NODE_INDEX_ASSIGN, .Lcms_idx_assign
+    CASE eax, NODE_IF, .Lcms_if
+    CASE eax, NODE_WHILE, .Lcms_while
+    CASE eax, NODE_FOR, .Lcms_for
+    CASE eax, NODE_FOR_RANGE, .Lcms_for_range
+    CASE eax, NODE_FOR_EACH, .Lcms_for_each
+    CASE eax, NODE_BREAK, .Lcms_break
+    CASE eax, NODE_CONTINUE, .Lcms_continue
+    CASE eax, NODE_RETURN, .Lcms_return
+    CASE eax, NODE_EXPR_STMT, .Lcms_expr
+    CASE eax, NODE_BLOCK, .Lcms_block
+    SWITCH_END
     jmp .Lcms_ret
 
 .Lcms_let:
@@ -665,12 +684,12 @@ cm_emit_stmt:
     cmp ecx, TY_ARRAY_BASE + 16; jae 1f
     mov rdi, qword ptr [r12 + NODE_OFF_A]; mov esi, ebx; mov edx, r14d
     call cm_emit_arr_init; jmp .Lcms_ret
-1:  mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+1:  call cm_expr_a
     mov edi, ebx; xor esi, esi; call cm_store_var
     jmp .Lcms_ret
 
 .Lcms_idx_assign:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
     call cm_emit_elem_addr                      # r2 = elem addr
     mov edi, 0xB404; call cm_emit16             # push {r2}
@@ -687,7 +706,7 @@ cm_emit_stmt:
     jmp .Lcms_ret
 
 .Lcms_if:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16             # cmp r0, #0
     mov edi, CM_EQ; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_block
@@ -703,7 +722,7 @@ cm_emit_stmt:
 .Lcms_while:
     inc qword ptr [rip + cm_loop_depth]
     mov r13, qword ptr [rip + g_code_len]
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16             # cmp r0, #0
     mov edi, CM_EQ; call cm_emit_bc_long; mov r14, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_block
@@ -737,7 +756,7 @@ cm_emit_stmt:
     jmp .Lcms_ret
 
 .Lcms_for_range:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_store_var
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
     mov rax, qword ptr [r12 + NODE_OFF_D]; shr rax, 32
@@ -800,16 +819,18 @@ cm_emit_stmt:
     dec qword ptr [rip + cm_loop_depth]
     jmp .Lcms_ret
 
+.Lcms_jumps_full:
+    call backend_too_many_jumps
 .Lcms_break:
     call cm_emit_b_ph
-    mov rcx, qword ptr [rip + cm_brk_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
+    mov rcx, qword ptr [rip + cm_brk_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_jumps_full
     mov rdx, qword ptr [rip + cm_brk_offs]; mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + cm_brk_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_brk_cnt]; jmp .Lcms_ret
 
 .Lcms_continue:
     call cm_emit_b_ph
-    mov rcx, qword ptr [rip + cm_cnt_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_ret
+    mov rcx, qword ptr [rip + cm_cnt_cnt]; cmp rcx, CM_MAX_JUMPS; jae .Lcms_jumps_full
     mov rdx, qword ptr [rip + cm_cnt_offs]; mov dword ptr [rdx + rcx * 4], eax
     mov rdx, qword ptr [rip + cm_cnt_depths]; mov r8, qword ptr [rip + cm_loop_depth]; mov dword ptr [rdx + rcx * 4], r8d
     inc qword ptr [rip + cm_cnt_cnt]; jmp .Lcms_ret
@@ -821,7 +842,7 @@ cm_emit_stmt:
 2:  call cm_emit_epilogue; jmp .Lcms_ret
 
 .Lcms_expr:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr; jmp .Lcms_ret
+    call cm_expr_a; jmp .Lcms_ret
 .Lcms_block:
     mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_stmts
 .Lcms_ret:
@@ -872,7 +893,7 @@ cm_emit_arr_init:
     movsxd rbx, dword ptr [rax + NODE_OFF_NEXT]
     jmp 1b
 .Lcmai_rep:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     call cm_push_r0
     mov edi, r13d; mov esi, 2; call cm_lea_var
     mov edi, 1; mov esi, dword ptr [r12 + NODE_OFF_EXTRA]; call cm_mov_imm
@@ -892,25 +913,27 @@ cm_emit_arr_init:
 cm_emit_binop:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .Lcmb_add
-    cmp ebx, TOK_PLUS_WRAP;  je .Lcmb_add
-    cmp ebx, TOK_MINUS;      je .Lcmb_sub
-    cmp ebx, TOK_MINUS_WRAP; je .Lcmb_sub
-    cmp ebx, TOK_STAR;       je .Lcmb_mul
-    cmp ebx, TOK_STAR_WRAP;  je .Lcmb_mul
-    cmp ebx, TOK_SLASH;      je .Lcmb_div
-    cmp ebx, TOK_PERCENT;    je .Lcmb_rem
-    cmp ebx, TOK_AMP;        je .Lcmb_and
-    cmp ebx, TOK_PIPE;       je .Lcmb_or
-    cmp ebx, TOK_CARET;      je .Lcmb_xor
-    cmp ebx, TOK_SHL;        je .Lcmb_shl
-    cmp ebx, TOK_SHR;        je .Lcmb_shr
-    cmp ebx, TOK_EQ;         je .Lcmb_eq
-    cmp ebx, TOK_NEQ;        je .Lcmb_neq
-    cmp ebx, TOK_LT;         je .Lcmb_lt
-    cmp ebx, TOK_LE;         je .Lcmb_le
-    cmp ebx, TOK_GT;         je .Lcmb_gt
-    cmp ebx, TOK_GE;         je .Lcmb_ge
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .Lcmb_add
+    CASE ebx, TOK_PLUS_WRAP, .Lcmb_add
+    CASE ebx, TOK_MINUS, .Lcmb_sub
+    CASE ebx, TOK_MINUS_WRAP, .Lcmb_sub
+    CASE ebx, TOK_STAR, .Lcmb_mul
+    CASE ebx, TOK_STAR_WRAP, .Lcmb_mul
+    CASE ebx, TOK_SLASH, .Lcmb_div
+    CASE ebx, TOK_PERCENT, .Lcmb_rem
+    CASE ebx, TOK_AMP, .Lcmb_and
+    CASE ebx, TOK_PIPE, .Lcmb_or
+    CASE ebx, TOK_CARET, .Lcmb_xor
+    CASE ebx, TOK_SHL, .Lcmb_shl
+    CASE ebx, TOK_SHR, .Lcmb_shr
+    CASE ebx, TOK_EQ, .Lcmb_eq
+    CASE ebx, TOK_NEQ, .Lcmb_neq
+    CASE ebx, TOK_LT, .Lcmb_lt
+    CASE ebx, TOK_LE, .Lcmb_le
+    CASE ebx, TOK_GT, .Lcmb_gt
+    CASE ebx, TOK_GE, .Lcmb_ge
+    SWITCH_END
     jmp .Lcmb_ret
 
 .Lcmb_add:
@@ -967,8 +990,11 @@ cm_emit_binop:
 .Lcmb_cmp:
     # cmp r0, r1; movs r0, #1; b<cond> +2; movs r0, #0
     push rdx
+    cmp r12d, TY_STR; je 2f
     mov edi, 0x4288; call cm_emit16             # cmp r0, r1
-    mov edi, 0x2001; call cm_emit16             # movs r0, #1 (note: movs clobbers flags! Do branch FIRST!)
+    jmp 3f
+2:  lea rdi, [rip + .Lcm_str_eq]; mov esi, 16; call emit_bytes
+3:  mov edi, 0x2001; call cm_emit16             # movs r0, #1 (note: movs clobbers flags! Do branch FIRST!)
     pop rdx
     # Wait: movs clobbers NZCV! Rewind 2 bytes and emit branch BEFORE movs!
     sub qword ptr [rip + g_code_len], 2
@@ -993,16 +1019,18 @@ cm_emit_expr:
     mov r12, rdi; shl r12, NODE_SHIFT; add r12, qword ptr [rip + g_nodes]
     mov eax, dword ptr [r12 + NODE_OFF_KIND]
 
-    cmp eax, NODE_INT;        je .Lcme_int
-    cmp eax, NODE_BOOL;       je .Lcme_int
-    cmp eax, NODE_STR;        je .Lcme_str
-    cmp eax, NODE_IDENT;      je .Lcme_ident
-    cmp eax, NODE_UNARY;      je .Lcme_unary
-    cmp eax, NODE_BINARY;     je .Lcme_binary
-    cmp eax, NODE_CAST;       je .Lcme_cast
-    cmp eax, NODE_INDEX;      je .Lcme_index
-    cmp eax, NODE_LEN;        je .Lcme_len
-    cmp eax, NODE_CALL;       je .Lcme_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .Lcme_int
+    CASE eax, NODE_BOOL, .Lcme_int
+    CASE eax, NODE_STR, .Lcme_str
+    CASE eax, NODE_IDENT, .Lcme_ident
+    CASE eax, NODE_UNARY, .Lcme_unary
+    CASE eax, NODE_BINARY, .Lcme_binary
+    CASE eax, NODE_CAST, .Lcme_cast
+    CASE eax, NODE_INDEX, .Lcme_index
+    CASE eax, NODE_LEN, .Lcme_len
+    CASE eax, NODE_CALL, .Lcme_call
+    SWITCH_END
     jmp .Lcme_ret
 
 .Lcme_int:
@@ -1017,7 +1045,7 @@ cm_emit_expr:
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; xor esi, esi; call cm_load_var; jmp .Lcme_ret
 
 .Lcme_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, TOK_BANG;  je 1f
     cmp eax, TOK_TILDE; je 2f
@@ -1036,7 +1064,11 @@ cm_emit_expr:
     mov ebx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ebx, TOK_AND; je .Lcme_and
     cmp ebx, TOK_OR;  je .Lcme_or
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    cmp dword ptr [r12 + NODE_OFF_AUX], TY_STR; jne 1f
+    cmp ebx, TOK_EQ;  je 1f
+    cmp ebx, TOK_NEQ; je 1f
+    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # no new strings without a heap
+1:  call cm_expr_a
     call cm_push_r0
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
     mov edi, 0x4601; call cm_emit16             # mov r1, r0
@@ -1045,7 +1077,7 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_and:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_EQ; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
@@ -1058,7 +1090,7 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_or:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_NE; call cm_emit_bc_long; mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call cm_emit_expr
@@ -1074,38 +1106,44 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcme_cast:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_EXTRA]; call cm_emit_wrap; jmp .Lcme_ret
 
 .Lcme_index:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
     call cm_emit_elem_addr
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call cm_load_r2; jmp .Lcme_ret
 
 .Lcme_len:
     mov eax, dword ptr [r12 + NODE_OFF_AUX]
-    movzx ecx, al; cmp ecx, TY_ARRAY_BASE; jb 1f
+    movzx ecx, al; cmp ecx, TY_STR; je 2f
+    cmp ecx, TY_ARRAY_BASE; jb 1f
     xor edi, edi; mov esi, eax; shr esi, 16; call cm_mov_imm; jmp .Lcme_ret
+2:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, 2; call cm_load_var
+    call cm_str_len
+    mov edi, 0x4608; call cm_emit16; jmp .Lcme_ret  # mov r0, r1
 1:  mov edi, dword ptr [r12 + NODE_OFF_SYM]; inc edi; xor esi, esi; call cm_load_var; jmp .Lcme_ret
 
 .Lcme_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;       je .Lcmc_print
-    cmp ebx, BUILTIN_PRINTLN;     je .Lcmc_println
-    cmp ebx, BUILTIN_PANIC;       je .Lcmc_panic
-    cmp ebx, BUILTIN_ASSERT;      je .Lcmc_assert
-    cmp ebx, BUILTIN_MEM_READ;    je .Lcmc_mread32
-    cmp ebx, BUILTIN_MEM_WRITE;   je .Lcmc_mwrite32
-    cmp ebx, BUILTIN_MEM_READ8;   je .Lcmc_mread8
-    cmp ebx, BUILTIN_MEM_READ16;  je .Lcmc_mread16
-    cmp ebx, BUILTIN_MEM_READ32;  je .Lcmc_mread32
-    cmp ebx, BUILTIN_MEM_WRITE8;  je .Lcmc_mwrite8
-    cmp ebx, BUILTIN_MEM_WRITE16; je .Lcmc_mwrite16
-    cmp ebx, BUILTIN_MEM_WRITE32; je .Lcmc_mwrite32
-    cmp ebx, BUILTIN_ADDR_OF;     je .Lcmc_addr_of
-    cmp ebx, BUILTIN_ASM;         je .Lcmc_asm
-    cmp ebx, 0x10000;             jae .Lcmc_unsup
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .Lcmc_print
+    CASE ebx, BUILTIN_PRINTLN, .Lcmc_println
+    CASE ebx, BUILTIN_PANIC, .Lcmc_panic
+    CASE ebx, BUILTIN_ASSERT, .Lcmc_assert
+    CASE ebx, BUILTIN_MEM_READ, .Lcmc_mread32
+    CASE ebx, BUILTIN_MEM_WRITE, .Lcmc_mwrite32
+    CASE ebx, BUILTIN_MEM_READ8, .Lcmc_mread8
+    CASE ebx, BUILTIN_MEM_READ16, .Lcmc_mread16
+    CASE ebx, BUILTIN_MEM_READ32, .Lcmc_mread32
+    CASE ebx, BUILTIN_MEM_WRITE8, .Lcmc_mwrite8
+    CASE ebx, BUILTIN_MEM_WRITE16, .Lcmc_mwrite16
+    CASE ebx, BUILTIN_MEM_WRITE32, .Lcmc_mwrite32
+    CASE ebx, BUILTIN_ADDR_OF, .Lcmc_addr_of
+    CASE ebx, BUILTIN_ASM, .Lcmc_asm
+    SWITCH_END
+    cmp ebx, BUILTIN_BASE;           jae .Lcmc_unsup
 
     # User function call (args 0..3 -> r0..r3)
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
@@ -1145,7 +1183,7 @@ cm_emit_expr:
     dec r13d; mov edi, r13d; call cm_pop_reg; jmp 4b
 5:  mov r14, qword ptr [rip + g_code_len]
     mov edi, 0xF000; mov esi, 0xD000; call cm_emit_t2 # bl fn
-    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r14d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     jmp .Lcme_ret
 
 .Lcmc_print:
@@ -1168,11 +1206,11 @@ cm_emit_expr:
     mov edi, HELPER_PRINT_NL; call cm_emit_bl_helper; jmp .Lcme_ret
 
 .Lcmc_panic:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, HELPER_PANIC; call cm_emit_bl_helper; jmp .Lcme_ret
 
 .Lcmc_assert:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x2800; call cm_emit16
     mov edi, CM_NE; call cm_emit_bc_long; mov r13, rax
     lea rdi, [rip + .Lcm_s_assert]; mov esi, 16; call cm_add_rodata
@@ -1182,13 +1220,13 @@ cm_emit_expr:
     jmp .Lcme_ret
 
 .Lcmc_mread8:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x7800; call cm_emit16; jmp .Lcme_ret # ldrb r0, [r0, #0]
 .Lcmc_mread16:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x8800; call cm_emit16; jmp .Lcme_ret # ldrh r0, [r0, #0]
 .Lcmc_mread32:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call cm_emit_expr
+    call cm_expr_a
     mov edi, 0x6800; call cm_emit16; jmp .Lcme_ret # ldr r0, [r0, #0]
 .Lcmc_mwrite8:
     mov r14d, 0x7010; jmp 1f                    # strb r0, [r2, #0]
@@ -1205,6 +1243,15 @@ cm_emit_expr:
 
 .Lcmc_addr_of:
     mov r13, qword ptr [r12 + NODE_OFF_A]; shl r13, NODE_SHIFT; add r13, qword ptr [rip + g_nodes]
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_IDENT; je 1f
+    cmp dword ptr [r13 + NODE_OFF_KIND], NODE_INDEX; je 2f
+    mov rdi, r12; call backend_unsupported_expr; jmp .Lcme_ret   # no structs on this target
+2:  mov r12, r13
+    call cm_expr_a
+    mov edi, dword ptr [r12 + NODE_OFF_SYM]; mov esi, dword ptr [r12 + NODE_OFF_AUX]; mov edx, 1
+    call cm_emit_elem_addr
+    mov edi, 0x4610; call cm_emit16; jmp .Lcme_ret  # mov r0, r2
+1:
     mov edi, dword ptr [r13 + NODE_OFF_SYM]; xor esi, esi; call cm_lea_var; jmp .Lcme_ret
 
 .Lcmc_asm:
@@ -1240,7 +1287,7 @@ cm_emit_expr:
     mov edi, eax; call cm_emit16; jmp .Lcma_loop
 11: mov edi, eax; mov esi, ecx; call cm_emit_t2; jmp .Lcma_loop
 9:  add rsp, 16
-    mov edi, STDERR_FD; lea rsi, [rip + .Lcm_asm_err]; call write_cstr
+    mov edi, TEXT_ERR_ASM_CORTEX_M; call text_err
     inc qword ptr [rip + g_err_count]; jmp .Lcme_ret
 
 .Lcmc_unsup:
@@ -1438,7 +1485,6 @@ SEC_RODATA
 .Lcm_s_assert: .ascii "assertion failed"
 .Lcm_t_msg:    .ascii "error: runtime trap\n"
 .Lcm_unsup:    .asciz "error[E0501]: builtin or feature not yet supported on --target arm-cortex-m\n"
-.Lcm_asm_err:  .asciz "error[E0501]: unsupported instruction in inline asm() for arm-cortex-m\n  help / what you can do: supported Thumb-2 instructions are nop, yield, wfe, wfi, sev, cpsid i, cpsie i, bkpt, dsb, dmb, isb\n"
 
 .Lasm_cm_nop:   .asciz "nop"
 .Lasm_cm_yield: .asciz "yield"
@@ -1467,3 +1513,16 @@ SEC_RELRO
     .quad .Lasm_cm_dmb;   .long 0xF3BF, 0x8F5F
     .quad .Lasm_cm_isb;   .long 0xF3BF, 0x8F6F
     .quad 0;              .long 0, 0
+
+.Lcm_str_eq:                                    # compares the texts at r0 and r1 like cmp does
+    .short 0x7802, 0x780B                       # 1: ldrb r2, [r0]; ldrb r3, [r1]
+    .short 0x3001, 0x3101                       # adds r0, #1; adds r1, #1
+    .short 0x429A, 0xD101                       # cmp r2, r3; bne 2f
+    .short 0x2A00, 0xD1F7                       # cmp r2, #0; bne 1b; 2:
+
+# Calls with the arguments that occur most often
+SEC_TEXT
+
+cm_expr_a:
+    mov rdi, qword ptr [r12 + NODE_OFF_A]
+    jmp cm_emit_expr

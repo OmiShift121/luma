@@ -665,3 +665,5 @@ sys_spawn_cc:
 SEC_RODATA
 .Lw64_pref: .asciz "luma_run_"
 .Lw64_exe:  .asciz ".exe"
+
+.include "compiler/common/sha256_x64.inc"

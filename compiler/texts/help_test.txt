@@ -1,0 +1,4 @@
+Usage: luma test [options] [FILE]
+
+Discover and run all '@test' and 'test_*' functions in isolated processes.
+Inside a project, runs tests/basic.lm (or src/main.lm) when FILE is omitted.

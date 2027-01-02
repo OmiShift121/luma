@@ -17,8 +17,9 @@ g_src_text:     .quad 0         # text of the module being lexed or reported on
 g_imp_count:    .quad 0
 # Module m owns the half-open interval [start[m], start[m + 1]).
 .global g_mod_imp_start
-g_mod_imp_start: .space (MOD_MAX + 1) * 4
+g_mod_imp_start: .space (MOD_MAX + 2) * 4     # one more than needed: keeps 8-byte alignment
 md_src_used:    .quad 0
+md_tok_mod:     .quad 0         # the last answer of mod_of_tok
 md_path_len:    .quad 0
 .global g_mod_tab
 g_mod_tab:      .space MOD_MAX << MOD_SHIFT
@@ -413,6 +414,24 @@ mod_import:
     lea rdx, [rip + .Lmd_tls2];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_tls3];   call slice_eq_cstr; test eax, eax; jnz .Lmi_is_tls
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid1]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid2]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_uuid3]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_uuid
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits1]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits2]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bits3]; call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bits
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes1];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes2];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
+    mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
+    lea rdx, [rip + .Lmd_bytes3];call slice_eq_cstr; test eax, eax; jnz .Lmi_is_bytes
     # Bare "json" / "regex": honor explicit [dependencies] in luma.toml before falling back to builtin
     mov rdi, qword ptr [rsp + 8]; mov rsi, qword ptr [rsp]
     lea rdx, [rip + .Lmd_json1];call slice_eq_cstr; test eax, eax; jnz .Lmi_chk_json
@@ -531,6 +550,18 @@ mod_import:
     add rsp, 24
     mov eax, MOD_BUILTIN_TLS
     jmp .Lmi_ret
+.Lmi_is_uuid:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_UUID
+    jmp .Lmi_ret
+.Lmi_is_bits:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_BITS
+    jmp .Lmi_ret
+.Lmi_is_bytes:
+    add rsp, 24
+    mov eax, MOD_BUILTIN_BYTES
+    jmp .Lmi_ret
 .Lmi_fail:
     lea rax, [rip + .Lmd_empty]
     mov qword ptr [rip + g_mod_last_path], rax
@@ -561,12 +592,22 @@ mod_view:
     mov qword ptr [rip + g_src_len], rcx
     ret
 
-# mod_of_tok(edi=token idx) -> eax = module the token belongs to (0 for synthesized tokens)
+# mod_of_tok(edi=token idx) -> eax = module the token belongs to (0 for synthesized tokens).
+# Modules own ascending token ranges, and most questions come in order: start at the last answer.
 .global mod_of_tok
 mod_of_tok:
-    xor eax, eax
     mov rcx, qword ptr [rip + g_mod_count]
     lea rdx, [rip + g_mod_tab]
+    mov eax, dword ptr [rip + md_tok_mod]
+    cmp rax, rcx
+    jae 3f
+    shl rax, MOD_SHIFT
+    add rdx, rax
+    shr rax, MOD_SHIFT
+    cmp edi, dword ptr [rdx + MOD_OFF_TOK0]
+    jae 1f
+    lea rdx, [rip + g_mod_tab]
+3:  xor eax, eax
 1:  cmp rax, rcx
     jae 8f
     cmp edi, dword ptr [rdx + MOD_OFF_TOK0]
@@ -577,7 +618,9 @@ mod_of_tok:
     add rdx, 1 << MOD_SHIFT
     jmp 1b
 8:  xor eax, eax
-9:  ret
+    ret
+9:  mov dword ptr [rip + md_tok_mod], eax
+    ret
 
 # mod_resolve(rdi=importing file's path, rsi=import path ptr, rdx=len) -> rax = normalized path
 # (stored in md_paths) of the import relative to the importing file's directory, with `.lm` added
@@ -802,3 +845,12 @@ SEC_RODATA
 .Lmd_tls1:      .asciz "tls"
 .Lmd_tls2:      .asciz "std/tls"
 .Lmd_tls3:      .asciz "luma/tls"
+.Lmd_uuid1:    .asciz "uuid"
+.Lmd_uuid2:    .asciz "std/uuid"
+.Lmd_uuid3:    .asciz "luma/uuid"
+.Lmd_bits1:    .asciz "bits"
+.Lmd_bits2:    .asciz "std/bits"
+.Lmd_bits3:    .asciz "luma/bits"
+.Lmd_bytes1:   .asciz "bytes"
+.Lmd_bytes2:   .asciz "std/bytes"
+.Lmd_bytes3:   .asciz "luma/bytes"

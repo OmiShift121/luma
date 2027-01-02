@@ -12,16 +12,16 @@
 xpe_aes_keyexp:
     test rdx, rdx; jnz .Lxak_256
     # AES-128 (10 rounds)
-    movdqu xmm0, xmmword ptr [rdi]
-    movdqu xmmword ptr [rsi], xmm0
+    movups xmm0, xmmword ptr [rdi]
+    movups xmmword ptr [rsi], xmm0
     .macro AES128_EXP rc, off
         aeskeygenassist xmm1, xmm0, \rc
         pshufd xmm1, xmm1, 0xff
-        movdqa xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
-        movdqa xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
-        movdqa xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
+        movaps xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
+        movaps xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
+        movaps xmm2, xmm0; pslldq xmm2, 4; pxor xmm0, xmm2
         pxor xmm0, xmm1
-        movdqu xmmword ptr [rsi + \off], xmm0
+        movups xmmword ptr [rsi + \off], xmm0
     .endm
     AES128_EXP 0x01, 16
     AES128_EXP 0x02, 32
@@ -36,27 +36,27 @@ xpe_aes_keyexp:
     ret
 
 .Lxak_256:
-    movdqu xmm0, xmmword ptr [rdi]
-    movdqu xmm1, xmmword ptr [rdi + 16]
-    movdqu xmmword ptr [rsi], xmm0
-    movdqu xmmword ptr [rsi + 16], xmm1
+    movups xmm0, xmmword ptr [rdi]
+    movups xmm1, xmmword ptr [rdi + 16]
+    movups xmmword ptr [rsi], xmm0
+    movups xmmword ptr [rsi + 16], xmm1
     .macro AES256_EXP_A rc, off
         aeskeygenassist xmm2, xmm1, \rc
         pshufd xmm2, xmm2, 0xff
-        movdqa xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
-        movdqa xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
-        movdqa xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
+        movaps xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
+        movaps xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
+        movaps xmm3, xmm0; pslldq xmm3, 4; pxor xmm0, xmm3
         pxor xmm0, xmm2
-        movdqu xmmword ptr [rsi + \off], xmm0
+        movups xmmword ptr [rsi + \off], xmm0
     .endm
     .macro AES256_EXP_B off
         aeskeygenassist xmm2, xmm0, 0x00
         pshufd xmm2, xmm2, 0xaa
-        movdqa xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
-        movdqa xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
-        movdqa xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
+        movaps xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
+        movaps xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
+        movaps xmm3, xmm1; pslldq xmm3, 4; pxor xmm1, xmm3
         pxor xmm1, xmm2
-        movdqu xmmword ptr [rsi + \off], xmm1
+        movups xmmword ptr [rsi + \off], xmm1
     .endm
     AES256_EXP_A 0x01, 32;  AES256_EXP_B 48
     AES256_EXP_A 0x02, 64;  AES256_EXP_B 80
@@ -69,29 +69,29 @@ xpe_aes_keyexp:
 
 # xpe_aes_enc1(xmm0=blk, rdi=rk, rsi=rounds) -> xmm0
 xpe_aes_enc1:
-    movdqu xmm1, xmmword ptr [rdi]
+    movups xmm1, xmmword ptr [rdi]
     pxor xmm0, xmm1
     lea rax, [rdi + 16]
     lea rcx, [rsi - 1]
-1:  movdqu xmm1, xmmword ptr [rax]
+1:  movups xmm1, xmmword ptr [rax]
     aesenc xmm0, xmm1
     add rax, 16
     dec rcx; jnz 1b
-    movdqu xmm1, xmmword ptr [rax]
+    movups xmm1, xmmword ptr [rax]
     aesenclast xmm0, xmm1
     ret
 
 # xpe_aes_enc4(xmm0..xmm3=4 blks, rdi=rk, rsi=rounds) -> xmm0..xmm3
 xpe_aes_enc4:
-    movdqu xmm4, xmmword ptr [rdi]
+    movups xmm4, xmmword ptr [rdi]
     pxor xmm0, xmm4; pxor xmm1, xmm4; pxor xmm2, xmm4; pxor xmm3, xmm4
     lea rax, [rdi + 16]
     lea rcx, [rsi - 1]
-1:  movdqu xmm4, xmmword ptr [rax]
+1:  movups xmm4, xmmword ptr [rax]
     aesenc xmm0, xmm4; aesenc xmm1, xmm4; aesenc xmm2, xmm4; aesenc xmm3, xmm4
     add rax, 16
     dec rcx; jnz 1b
-    movdqu xmm4, xmmword ptr [rax]
+    movups xmm4, xmmword ptr [rax]
     aesenclast xmm0, xmm4; aesenclast xmm1, xmm4; aesenclast xmm2, xmm4; aesenclast xmm3, xmm4
     ret
 
@@ -104,46 +104,46 @@ xpe_aes_enc4:
 # xpe_ghash_reduce(xmm4=lo, xmm5=hi) -> xmm4 = GF(2^128) reduced
 xpe_ghash_reduce:
     # Shift 256-bit [xmm5:xmm4] left by 1 bit
-    movdqa xmm6, xmm4; psrlq xmm6, 63
-    movdqa xmm7, xmm5; psrlq xmm7, 63
+    movaps xmm6, xmm4; psrlq xmm6, 63
+    movaps xmm7, xmm5; psrlq xmm7, 63
     psllq xmm4, 1; psllq xmm5, 1
-    movdqa xmm8, xmm6; pslldq xmm8, 8; por xmm4, xmm8
+    movaps xmm8, xmm6; pslldq xmm8, 8; por xmm4, xmm8
     pslldq xmm7, 8; psrldq xmm6, 8; por xmm5, xmm7; por xmm5, xmm6
     # Exact reflected reduction mod x^128 + x^127 + x^126 + x^121 + 1:
     # r1' = r1 ^ (r0 << 57) ^ (r0 << 62) ^ (r0 << 63)
-    movdqa xmm6, xmm4; psllq xmm6, 57
-    movdqa xmm7, xmm4; psllq xmm7, 62
-    movdqa xmm8, xmm4; psllq xmm8, 63
+    movaps xmm6, xmm4; psllq xmm6, 57
+    movaps xmm7, xmm4; psllq xmm7, 62
+    movaps xmm8, xmm4; psllq xmm8, 63
     pxor xmm6, xmm7; pxor xmm6, xmm8
     pslldq xmm6, 8                                  # [r0<<57^62^63 : 0]
     pxor xmm4, xmm6                                 # xmm4 = [r1' : r0]
     # [r3'':r2''] = [r3:r2] ^ [r1':r0] ^ [r1'>>1^2^7 : r0>>1^2^7] ^ [0 : r1'<<57^62^63]
     pxor xmm5, xmm4
-    movdqa xmm6, xmm4; psrlq xmm6, 1
-    movdqa xmm7, xmm4; psrlq xmm7, 2
-    movdqa xmm8, xmm4; psrlq xmm8, 7
+    movaps xmm6, xmm4; psrlq xmm6, 1
+    movaps xmm7, xmm4; psrlq xmm7, 2
+    movaps xmm8, xmm4; psrlq xmm8, 7
     pxor xmm6, xmm7; pxor xmm6, xmm8                # [r1'>>1^2^7 : r0>>1^2^7]
     pxor xmm5, xmm6
-    movdqa xmm6, xmm4; psllq xmm6, 57
-    movdqa xmm7, xmm4; psllq xmm7, 62
-    movdqa xmm8, xmm4; psllq xmm8, 63
+    movaps xmm6, xmm4; psllq xmm6, 57
+    movaps xmm7, xmm4; psllq xmm7, 62
+    movaps xmm8, xmm4; psllq xmm8, 63
     pxor xmm6, xmm7; pxor xmm6, xmm8
     psrldq xmm6, 8                                  # [0 : r1'<<57^62^63]
     pxor xmm5, xmm6
-    movdqa xmm4, xmm5
+    movaps xmm4, xmm5
     ret
 
 # xpe_ghash_mul(xmm0=a, xmm1=b) -> xmm0 = a * b
 xpe_ghash_mul:
-    movdqa xmm4, xmm0; pclmulqdq xmm4, xmm1, 0x00   # lo
-    movdqa xmm5, xmm0; pclmulqdq xmm5, xmm1, 0x11   # hi
-    movdqa xmm6, xmm0; pclmulqdq xmm6, xmm1, 0x01
-    movdqa xmm7, xmm0; pclmulqdq xmm7, xmm1, 0x10
+    movaps xmm4, xmm0; pclmulqdq xmm4, xmm1, 0x00   # lo
+    movaps xmm5, xmm0; pclmulqdq xmm5, xmm1, 0x11   # hi
+    movaps xmm6, xmm0; pclmulqdq xmm6, xmm1, 0x01
+    movaps xmm7, xmm0; pclmulqdq xmm7, xmm1, 0x10
     pxor xmm6, xmm7
-    movdqa xmm7, xmm6; pslldq xmm7, 8; pxor xmm4, xmm7
+    movaps xmm7, xmm6; pslldq xmm7, 8; pxor xmm4, xmm7
     psrldq xmm6, 8; pxor xmm5, xmm6
     call xpe_ghash_reduce
-    movdqa xmm0, xmm4
+    movaps xmm0, xmm4
     ret
 
 # xpe_aes_gcm_raw(rdi=key, rsi=is256, rdx=iv12, rcx=aad, r8=aad_len,
@@ -172,37 +172,37 @@ xpe_aes_gcm_raw:
     mov rdx, rsi; mov rsi, rsp; call xpe_aes_keyexp
 
     # 2. H1..H4
-    movdqu xmm15, xmmword ptr [rip + .Lx_bswap16]
+    movups xmm15, xmmword ptr [rip + .Lx_bswap16]
     pxor xmm0, xmm0; mov rdi, rsp; mov rsi, qword ptr [rsp + 368]; call xpe_aes_enc1
-    pshufb xmm0, xmm15; movdqu xmmword ptr [rsp + 272], xmm0
-    movdqa xmm1, xmm0; call xpe_ghash_mul; movdqu xmmword ptr [rsp + 288], xmm0
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul; movdqu xmmword ptr [rsp + 304], xmm0
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul; movdqu xmmword ptr [rsp + 320], xmm0
+    pshufb xmm0, xmm15; movups xmmword ptr [rsp + 272], xmm0
+    movaps xmm1, xmm0; call xpe_ghash_mul; movups xmmword ptr [rsp + 288], xmm0
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul; movups xmmword ptr [rsp + 304], xmm0
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul; movups xmmword ptr [rsp + 320], xmm0
 
     # 3. J0 = IV12 || 0x00000001; tag_mask = AES(J0)
     mov rax, qword ptr [rsp + 384]
     mov rcx, qword ptr [rax]; mov edx, dword ptr [rax + 8]
     mov qword ptr [rsp + 240], rcx; mov dword ptr [rsp + 248], edx
     mov dword ptr [rsp + 252], 0x01000000
-    movdqu xmm0, xmmword ptr [rsp + 240]
+    movups xmm0, xmmword ptr [rsp + 240]
     mov rdi, rsp; mov rsi, qword ptr [rsp + 368]; call xpe_aes_enc1
-    movdqu xmmword ptr [rsp + 256], xmm0
+    movups xmmword ptr [rsp + 256], xmm0
 
     # 4. GHASH AAD
-    pxor xmm0, xmm0; movdqu xmmword ptr [rsp + 336], xmm0
+    pxor xmm0, xmm0; movups xmmword ptr [rsp + 336], xmm0
 1:  cmp r12, 16; jb 2f
-    movdqu xmm0, xmmword ptr [rbx]; pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
-    movdqu xmmword ptr [rsp + 336], xmm0
+    movups xmm0, xmmword ptr [rbx]; pshufb xmm0, xmm15
+    movups xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
+    movups xmmword ptr [rsp + 336], xmm0
     add rbx, 16; sub r12, 16; jmp 1b
 2:  test r12, r12; jz 3f
     lea rdi, [rsp + 352]; xor esi, esi; mov edx, 16; call xpe_memset
     lea rdi, [rsp + 352]; mov rsi, rbx; mov rdx, r12; call xpe_memcpy
-    movdqu xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
-    movdqu xmmword ptr [rsp + 336], xmm0
+    movups xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
+    movups xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
+    movups xmmword ptr [rsp + 336], xmm0
 
 3:  # 5. 4-block pipelined CTR + 4-block aggregated PCLMULQDQ GHASH!
     mov rbx, qword ptr [rbp + 16]                   # in
@@ -210,85 +210,85 @@ xpe_aes_gcm_raw:
     mov r13, qword ptr [rbp + 32]                   # out
     mov r14, qword ptr [rbp + 48]                   # is_dec
     mov r15d, 2                                     # ctr = 2
-    movdqu xmm14, xmmword ptr [rsp + 336]           # g_acc
+    movups xmm14, xmmword ptr [rsp + 336]           # g_acc
 
 .Lxgcm_4blk:
     cmp r12, 64; jb .Lxgcm_1blk
-    movdqu xmm0, xmmword ptr [rsp + 240]
-    movdqa xmm1, xmm0; movdqa xmm2, xmm0; movdqa xmm3, xmm0
+    movups xmm0, xmmword ptr [rsp + 240]
+    movaps xmm1, xmm0; movaps xmm2, xmm0; movaps xmm3, xmm0
     mov eax, r15d; bswap eax; pinsrd xmm0, eax, 3
     lea eax, [r15d + 1]; bswap eax; pinsrd xmm1, eax, 3
     lea eax, [r15d + 2]; bswap eax; pinsrd xmm2, eax, 3
     lea eax, [r15d + 3]; bswap eax; pinsrd xmm3, eax, 3
     add r15d, 4
     mov rdi, rsp; mov rsi, qword ptr [rsp + 368]; call xpe_aes_enc4
-    movdqu xmm10, xmmword ptr [rbx]
-    movdqu xmm11, xmmword ptr [rbx + 16]
-    movdqu xmm12, xmmword ptr [rbx + 32]
-    movdqu xmm13, xmmword ptr [rbx + 48]
+    movups xmm10, xmmword ptr [rbx]
+    movups xmm11, xmmword ptr [rbx + 16]
+    movups xmm12, xmmword ptr [rbx + 32]
+    movups xmm13, xmmword ptr [rbx + 48]
     add rbx, 64
     pxor xmm0, xmm10; pxor xmm1, xmm11; pxor xmm2, xmm12; pxor xmm3, xmm13
-    movdqu xmmword ptr [r13], xmm0
-    movdqu xmmword ptr [r13 + 16], xmm1
-    movdqu xmmword ptr [r13 + 32], xmm2
-    movdqu xmmword ptr [r13 + 48], xmm3
+    movups xmmword ptr [r13], xmm0
+    movups xmmword ptr [r13 + 16], xmm1
+    movups xmmword ptr [r13 + 32], xmm2
+    movups xmmword ptr [r13 + 48], xmm3
     add r13, 64
     test r14, r14; jnz 4f
-    movdqa xmm10, xmm0; movdqa xmm11, xmm1; movdqa xmm12, xmm2; movdqa xmm13, xmm3
+    movaps xmm10, xmm0; movaps xmm11, xmm1; movaps xmm12, xmm2; movaps xmm13, xmm3
 4:  pshufb xmm10, xmm15; pxor xmm10, xmm14
     pshufb xmm11, xmm15; pshufb xmm12, xmm15; pshufb xmm13, xmm15
     # Aggregated 4-block Karatsuba PCLMULQDQ: xmm10*H4 ^ xmm11*H3 ^ xmm12*H2 ^ xmm13*H1
-    movdqu xmm0, xmmword ptr [rsp + 320]            # H4
-    movdqa xmm4, xmm10; pclmulqdq xmm4, xmm0, 0x00
-    movdqa xmm5, xmm10; pclmulqdq xmm5, xmm0, 0x11
-    movdqa xmm6, xmm10; pclmulqdq xmm6, xmm0, 0x01
-    movdqa xmm7, xmm10; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
+    movups xmm0, xmmword ptr [rsp + 320]            # H4
+    movaps xmm4, xmm10; pclmulqdq xmm4, xmm0, 0x00
+    movaps xmm5, xmm10; pclmulqdq xmm5, xmm0, 0x11
+    movaps xmm6, xmm10; pclmulqdq xmm6, xmm0, 0x01
+    movaps xmm7, xmm10; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
 
-    movdqu xmm0, xmmword ptr [rsp + 304]            # H3
-    movdqa xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
-    movdqa xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
-    movdqa xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
-    movdqa xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
+    movups xmm0, xmmword ptr [rsp + 304]            # H3
+    movaps xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
+    movaps xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
+    movaps xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
+    movaps xmm7, xmm11; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
 
-    movdqu xmm0, xmmword ptr [rsp + 288]            # H2
-    movdqa xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
-    movdqa xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
-    movdqa xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
-    movdqa xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
+    movups xmm0, xmmword ptr [rsp + 288]            # H2
+    movaps xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
+    movaps xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
+    movaps xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
+    movaps xmm7, xmm12; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
 
-    movdqu xmm0, xmmword ptr [rsp + 272]            # H1
-    movdqa xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
-    movdqa xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
-    movdqa xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
-    movdqa xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
+    movups xmm0, xmmword ptr [rsp + 272]            # H1
+    movaps xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x00; pxor xmm4, xmm7
+    movaps xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x11; pxor xmm5, xmm7
+    movaps xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x01; pxor xmm6, xmm7
+    movaps xmm7, xmm13; pclmulqdq xmm7, xmm0, 0x10; pxor xmm6, xmm7
 
-    movdqa xmm7, xmm6; pslldq xmm7, 8; pxor xmm4, xmm7
+    movaps xmm7, xmm6; pslldq xmm7, 8; pxor xmm4, xmm7
     psrldq xmm6, 8; pxor xmm5, xmm6
     call xpe_ghash_reduce
-    movdqa xmm14, xmm4
+    movaps xmm14, xmm4
     sub r12, 64; jmp .Lxgcm_4blk
 
 .Lxgcm_1blk:
-    movdqu xmmword ptr [rsp + 336], xmm14
+    movups xmmword ptr [rsp + 336], xmm14
 5:  cmp r12, 16; jb .Lxgcm_rem
-    movdqu xmm0, xmmword ptr [rsp + 240]
+    movups xmm0, xmmword ptr [rsp + 240]
     mov eax, r15d; inc r15d; bswap eax; pinsrd xmm0, eax, 3
     mov rdi, rsp; mov rsi, qword ptr [rsp + 368]; call xpe_aes_enc1
-    movdqu xmm10, xmmword ptr [rbx]; add rbx, 16
-    pxor xmm0, xmm10; movdqu xmmword ptr [r13], xmm0; add r13, 16
-    test r14, r14; jz 51f; movdqa xmm0, xmm10
+    movups xmm10, xmmword ptr [rbx]; add rbx, 16
+    pxor xmm0, xmm10; movups xmmword ptr [r13], xmm0; add r13, 16
+    test r14, r14; jz 51f; movaps xmm0, xmm10
 51: pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
-    movdqu xmmword ptr [rsp + 336], xmm0
+    movups xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
+    movups xmmword ptr [rsp + 336], xmm0
     sub r12, 16; jmp 5b
 
 .Lxgcm_rem:
     test r12, r12; jz .Lxgcm_fin
-    movdqu xmm0, xmmword ptr [rsp + 240]
+    movups xmm0, xmmword ptr [rsp + 240]
     mov eax, r15d; bswap eax; pinsrd xmm0, eax, 3
     mov rdi, rsp; mov rsi, qword ptr [rsp + 368]; call xpe_aes_enc1
-    movdqu xmmword ptr [rsp + 240], xmm0
+    movups xmmword ptr [rsp + 240], xmm0
     lea rdi, [rsp + 352]; xor esi, esi; mov edx, 16; call xpe_memset
     xor ecx, ecx
 6:  cmp rcx, r12; jae 7f
@@ -298,23 +298,23 @@ xpe_aes_gcm_raw:
     test r14, r14; jnz 61f; mov al, dl
 61: mov byte ptr [rsp + 352 + rcx], al
     inc rcx; jmp 6b
-7:  movdqu xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
-    movdqu xmmword ptr [rsp + 336], xmm0
+7:  movups xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
+    movups xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
+    movups xmmword ptr [rsp + 336], xmm0
 
 .Lxgcm_fin:
     mov rax, qword ptr [rsp + 376]; shl rax, 3; bswap rax; mov qword ptr [rsp + 352], rax
     mov rax, qword ptr [rbp + 24];  shl rax, 3; bswap rax; mov qword ptr [rsp + 360], rax
-    movdqu xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
-    movdqu xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
+    movups xmm0, xmmword ptr [rsp + 352]; pshufb xmm0, xmm15
+    movups xmm1, xmmword ptr [rsp + 336]; pxor xmm0, xmm1
+    movups xmm1, xmmword ptr [rsp + 272]; call xpe_ghash_mul
     pshufb xmm0, xmm15
-    movdqu xmm1, xmmword ptr [rsp + 256]; pxor xmm0, xmm1
-    movdqu xmmword ptr [rsp + 352], xmm0
+    movups xmm1, xmmword ptr [rsp + 256]; pxor xmm0, xmm1
+    movups xmmword ptr [rsp + 352], xmm0
     mov rax, qword ptr [rbp + 40]                   # tag_ptr
     test r14, r14; jnz .Lxgcm_ver
-    movdqu xmmword ptr [rax], xmm0
+    movups xmmword ptr [rax], xmm0
     mov rax, qword ptr [rbp + 24]; jmp .Lxgcm_done
 .Lxgcm_ver:
     lea rdi, [rsp + 352]; mov rsi, rax; mov edx, 16; call xpe_ct_memcmp
@@ -336,22 +336,22 @@ xpe_aes_gcm_raw:
 
 # xpe_chacha20_block(rdi=key32, esi=ctr, rdx=nonce12, rcx=out64)
 xpe_chacha20_block:
-    movdqu xmm0, xmmword ptr [rip + .Lxcc_const]
-    movdqu xmm1, xmmword ptr [rdi]
-    movdqu xmm2, xmmword ptr [rdi + 16]
+    movups xmm0, xmmword ptr [rip + .Lxcc_const]
+    movups xmm1, xmmword ptr [rdi]
+    movups xmm2, xmmword ptr [rdi + 16]
     movd xmm3, esi
     pinsrd xmm3, dword ptr [rdx], 1
     pinsrd xmm3, dword ptr [rdx + 4], 2
     pinsrd xmm3, dword ptr [rdx + 8], 3
-    movdqa xmm4, xmm0; movdqa xmm5, xmm1; movdqa xmm6, xmm2; movdqa xmm7, xmm3
-    movdqu xmm14, xmmword ptr [rip + .Lxcc_r16]
-    movdqu xmm15, xmmword ptr [rip + .Lxcc_r8]
+    movaps xmm4, xmm0; movaps xmm5, xmm1; movaps xmm6, xmm2; movaps xmm7, xmm3
+    movups xmm14, xmmword ptr [rip + .Lxcc_r16]
+    movups xmm15, xmmword ptr [rip + .Lxcc_r8]
     mov eax, 10
 1:  .macro XCC_QR
         paddd xmm0, xmm1; pxor xmm3, xmm0; pshufb xmm3, xmm14
-        paddd xmm2, xmm3; pxor xmm1, xmm2; movdqa xmm8, xmm1; pslld xmm8, 12; psrld xmm1, 20; por xmm1, xmm8
+        paddd xmm2, xmm3; pxor xmm1, xmm2; movaps xmm8, xmm1; pslld xmm8, 12; psrld xmm1, 20; por xmm1, xmm8
         paddd xmm0, xmm1; pxor xmm3, xmm0; pshufb xmm3, xmm15
-        paddd xmm2, xmm3; pxor xmm1, xmm2; movdqa xmm8, xmm1; pslld xmm8, 7;  psrld xmm1, 25; por xmm1, xmm8
+        paddd xmm2, xmm3; pxor xmm1, xmm2; movaps xmm8, xmm1; pslld xmm8, 7;  psrld xmm1, 25; por xmm1, xmm8
     .endm
     XCC_QR
     pshufd xmm1, xmm1, 0x39; pshufd xmm2, xmm2, 0x4e; pshufd xmm3, xmm3, 0x93
@@ -359,10 +359,10 @@ xpe_chacha20_block:
     pshufd xmm1, xmm1, 0x93; pshufd xmm2, xmm2, 0x4e; pshufd xmm3, xmm3, 0x39
     dec eax; jnz 1b
     paddd xmm0, xmm4; paddd xmm1, xmm5; paddd xmm2, xmm6; paddd xmm3, xmm7
-    movdqu xmmword ptr [rcx], xmm0
-    movdqu xmmword ptr [rcx + 16], xmm1
-    movdqu xmmword ptr [rcx + 32], xmm2
-    movdqu xmmword ptr [rcx + 48], xmm3
+    movups xmmword ptr [rcx], xmm0
+    movups xmmword ptr [rcx + 16], xmm1
+    movups xmmword ptr [rcx + 32], xmm2
+    movups xmmword ptr [rcx + 48], xmm3
     ret
 
 # xpe_chacha20_xor(rdi=key32, esi=ctr, rdx=nonce12, rcx=in, r8=out, r9=len)
@@ -376,10 +376,10 @@ xpe_chacha20_xor:
     mov rdi, rbx; mov esi, r12d; inc r12d; mov rdx, r13; mov rcx, rsp; call xpe_chacha20_block
     mov r9, qword ptr [rsp + 64]
     cmp r9, 64; jb 2f
-    movdqu xmm0, xmmword ptr [r14];      pxor xmm0, xmmword ptr [rsp];      movdqu xmmword ptr [r15], xmm0
-    movdqu xmm1, xmmword ptr [r14 + 16]; pxor xmm1, xmmword ptr [rsp + 16]; movdqu xmmword ptr [r15 + 16], xmm1
-    movdqu xmm2, xmmword ptr [r14 + 32]; pxor xmm2, xmmword ptr [rsp + 32]; movdqu xmmword ptr [r15 + 32], xmm2
-    movdqu xmm3, xmmword ptr [r14 + 48]; pxor xmm3, xmmword ptr [rsp + 48]; movdqu xmmword ptr [r15 + 48], xmm3
+    movups xmm0, xmmword ptr [r14];      pxor xmm0, xmmword ptr [rsp];      movups xmmword ptr [r15], xmm0
+    movups xmm1, xmmword ptr [r14 + 16]; pxor xmm1, xmmword ptr [rsp + 16]; movups xmmword ptr [r15 + 16], xmm1
+    movups xmm2, xmmword ptr [r14 + 32]; pxor xmm2, xmmword ptr [rsp + 32]; movups xmmword ptr [r15 + 32], xmm2
+    movups xmm3, xmmword ptr [r14 + 48]; pxor xmm3, xmmword ptr [rsp + 48]; movups xmmword ptr [r15 + 48], xmm3
     add r14, 64; add r15, 64; sub qword ptr [rsp + 64], 64; jmp 1b
 2:  xor ecx, ecx
 3:  cmp rcx, r9; jae 9f
@@ -485,7 +485,7 @@ xpe_chacha_poly_raw:
     lea rdi, [rsp + 64]; lea rsi, [rsp + 128]; call xpe_poly_final
     mov rax, qword ptr [rbp + 40]
     test r15, r15; jnz 3f
-    movdqu xmm0, xmmword ptr [rsp + 128]; movdqu xmmword ptr [rax], xmm0
+    movups xmm0, xmmword ptr [rsp + 128]; movups xmmword ptr [rax], xmm0
     mov rax, qword ptr [rbp + 24]; jmp 9f
 3:  lea rdi, [rsp + 128]; mov rsi, rax; mov edx, 16; call xpe_ct_memcmp
     test eax, eax; jz 4f

@@ -13,7 +13,7 @@
 .Lac_net_lb:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     je .Lac_net_lb_2arg
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_expr_a
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
     jne 1f
     mov edi, 0xB2700000; call a64_emit32    # orr x0, x0, #0x10000 (SO_REUSEPORT flag)
@@ -31,7 +31,7 @@
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_NET_TCP_LISTEN_REUSE
     jne 1f
     mov edi, 0xB2700000; call a64_emit32    # orr x0, x0, #0x10000 (SO_REUSEPORT flag)
-1:  mov edi, 1; call a64_pop                # x1 = ip_net
+1:  call a64_pop_x1                # x1 = ip_net
     mov edi, r14d; mov esi, r15d; call a64_emit_bl_helper
     jmp .Lae_ret
 
@@ -41,7 +41,7 @@
 .Lac_net_close:
     mov r14d, HELPER_NET_CLOSE; mov r15d, HBIT_NET_CLOSE
 .Lac_net_1arg:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a64_emit_expr
+    call a64_expr_a
     mov edi, r14d; mov esi, r15d; call a64_emit_bl_helper
     jmp .Lae_ret
 
@@ -56,20 +56,19 @@
     jmp .Lac_net_2arg
 
 .Lac_net_udp_sendto:
-    mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0          # fd
+    call a64_sym_r13_push  # fd
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0          # ip
+    call a64_expr_r13_push          # ip
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; call a64_emit_expr; call a64_push_x0          # port
+    call a64_expr_r13_push          # port
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     call a64_emit_expr
     mov edi, 0xAA0003E3; call a64_emit32                        # mov x3, x0 (msg)
-    mov edi, 2; call a64_pop                                    # x2 = port
-    mov edi, 1; call a64_pop                                    # x1 = ip
+    call a64_pop_x2                                    # x2 = port
+    call a64_pop_x1                                    # x1 = ip
     xor edi, edi; call a64_pop                                  # x0 = fd
     mov edi, HELPER_NET_UDP_SENDTO; mov esi, HBIT_NET_UDP_SENDTO; call a64_emit_bl_helper
     jmp .Lae_ret

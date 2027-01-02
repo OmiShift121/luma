@@ -63,6 +63,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         shutil.copy(ROOT / "Makefile", root)
+        (root / "tools").mkdir()
+        shutil.copy(ROOT / "tools/host_info.sh", root / "tools")
         shutil.copytree(ROOT / "compiler", root / "compiler")
         shutil.copytree(ROOT / "compiler_selfhost/src", root / "compiler_selfhost/src",
                         ignore=shutil.ignore_patterns("build_info.lm"))

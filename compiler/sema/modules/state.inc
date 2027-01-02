@@ -11,16 +11,16 @@ g_recv_used:     .quad 0    # network receive buffers can be reused at the same 
 s_cur_fnsym:     .quad 0    # FnSym of the function being checked
 s_fn_meta_base:  .quad 0    # this function's first entry in g_var_meta
 s_narrow_cnt:    .quad 0    # active null-narrowing stack depth
-s_narrow_id:     .space 64 * 4
-s_narrow_ty:     .space 64 * 4
+s_narrow_node:   .quad 0    # the last `a && b` or `a || b` that was checked, and
+s_narrow_top:    .quad 0    # the stack depth while its right side was checked
 s_narrow_invalid: .quad 0   # reassignments on paths reaching the current statement
 s_defer_writes:  .quad 0    # active narrowings assigned in the guarded remainder
 s_loop_reads:    .quad 0    # narrowings used by a loop condition or body
 s_loop_again:    .quad 0    # invalidations on explicit continue paths
 s_try_depth:     .quad 0    # nesting depth of try { ... } blocks
 s_try_err_ty:    .quad 0    # inferred error type E for current try block
-s_gfn_count:     .quad 0    # generic function templates (up to 1024)
-s_gfn_inst_cnt:  .quad 0    # monomorphization cache entries (up to 8192)
+s_gfn_count:     .quad 0    # generic function templates 
+s_gfn_inst_cnt:  .quad 0    # monomorphization cache entries 
 s_closure_hint:  .quad 0    # active flag (0 or 1); followed by 32-bit hint fields
 s_hint_nparams:  .quad 0
 s_hint_ret:      .quad 0
@@ -32,21 +32,24 @@ s_fn_thunks_dirty: .quad 0         # high-water mark of written s_fn_thunks entr
 s_lam_depth:     .quad 0    # active nested lambda sema depth (0..3)
 .equ LAM_HDR_SIZE, 152
 s_lam_hdr:       .space 4 * LAM_HDR_SIZE   # saved outer scalar sema globals per depth
-s_lam_vars:      .space 4 * 256 * 64   # saved outer g_vars per depth
-s_lam_vmeta:     .space 4 * 512 * 4    # saved outer g_var_meta types per depth
-s_lam_vimm:      .space 4 * 512        # saved outer g_var_meta imm flags per depth
-s_lam_narrow:    .space 4 * 64 * 8     # saved outer narrow_id/ty per depth
+s_var_saved:     .quad 0    # variables of the outer functions of a closure, kept at the end of g_vars
+s_vmeta_saved:   .quad 0    # and their types, at the end of g_var_meta
+s_var_ht_n:      .quad 0    # g_vars[0..n) are linked into s_var_ht
 s_cap_bound_cnt: .quad 0    # bound-variable stack during capture scan
 s_comb_cnt:      .quad 0    # cached combinator helper functions (up to 4096)
 s_fn_ht_built:   .quad 0    # number of g_fns entries indexed in s_fn_ht_slots
 s_fn_ht_base:    .quad 0    # cached g_fns pointer (invalidates table if reset)
-s_fn_ht_mask:    .quad 0    # dynamic power-of-2 mask (1023, 8191, or 65535)
+s_fn_ht_mask:    .quad 0    # dynamic power-of-2 mask (1023, 8191, 65535 or 524287)
 
 # Keep large generic and closure tables off the counter pages.
-s_gfns:          .space 1024 * 32   # { node(4), ntparams(4), name_ptr(8), name_len(4), def_tok(4), mod(4), pad(4) }
-s_gfn_insts:     .space 8192 * 24  # { gfn_idx(4), targs[4](16), fn_idx(4) }
-s_fn_thunks:     .space 65536 * 4  # cached thunk fn_idx+1 per named fn_idx
-s_cap_bound_ptr: .space 2048 * 8
-s_cap_bound_len: .space 2048 * 4
-s_fn_ht_slots:   .space 65536 * 4  # O(1) open-addressed (mod, name) -> fn_idx + 1 (0=empty)
+s_gfns:          .space GFN_MAX * 32   # { node(4), ntparams(4), name_ptr(8), name_len(4), def_tok(4), mod(4), pad(4) }
+s_gfn_insts:     .space GFN_INST_MAX * 24  # { gfn_idx(4), targs[4](16), fn_idx(4) }
+s_fn_thunks:     .space FN_MAX * 4  # cached thunk fn_idx+1 per named fn_idx
+s_cap_bound_ptr: .space CAP_BOUND_MAX * 8
+s_cap_bound_len: .space CAP_BOUND_MAX * 4
+s_fn_ht_slots:   .space FN_MAX * 2 * 4  # O(1) open-addressed (mod, name) -> fn_idx + 1 (0=empty)
+s_narrow_id:     .space NARROW_MAX * 4
+s_narrow_ty:     .space NARROW_MAX * 4
+s_lam_narrow:    .space 4 * NARROW_MAX * 8  # of the outer functions of a closure
+s_var_ht:        .space VAR_HT_SLOTS * 4  # newest variable + 1 per name hash; each links to the one before
 s_comb_cache:    .space 4096 * 16  # { op(4), param0_ty(4), cb_ty(4), fn_idx(4) }

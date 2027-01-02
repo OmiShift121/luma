@@ -1,11 +1,29 @@
 # compiler/backend/x86_64/modules/emit_utils.inc — x86_64 encoders, var access, divmod & traps
 
 # Low-Level Byte & Register Encoding Primitives
+.global emit_u8
 emit_u8:
     mov rax, qword ptr [rip + g_code_len]
     mov rcx, qword ptr [rip + g_code_buf]
     mov byte ptr [rcx + rax], dil
     inc rax
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
+emit_u16:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov word ptr [rcx + rax], di
+    add rax, 2
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
+# The fourth byte is written too; the next instruction replaces it.
+emit_u24:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov dword ptr [rcx + rax], edi
+    add rax, 3
     mov qword ptr [rip + g_code_len], rax
     ret
 
@@ -25,6 +43,7 @@ emit_u64:
     mov qword ptr [rip + g_code_len], rax
     ret
 
+.global emit_bytes
 emit_bytes:
     push rbx
     mov rbx, rsi
@@ -68,13 +87,11 @@ emit_call_helper:
     mov edi, 0xE8
     call emit_u8
     mov r8, qword ptr [rip + g_code_len]
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdx
     mov edi, r8d
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     ret
 
 emit_call_helper2:
@@ -84,13 +101,11 @@ emit_call_helper2:
     mov edi, 0xE8
     call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdx
     mov edi, ebx
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -415,6 +430,9 @@ cg_rax_reuse:
     mov rdx, qword ptr [rip + cg_rax_kind]
     mov rcx, qword ptr [rip + cg_rax_val]
     inc eax
+    cmp edx, 4
+    jne 9f
+    dec qword ptr [rip + g_patch_count]     # the reference goes with its instruction
 9:  ret
 
 # cg_rax_take(edi=dst hardware reg): mov dst, rax where rax is dead afterwards
@@ -425,19 +443,7 @@ cg_rax_take:
     test eax, eax
     jz 1f
     mov edi, ebx
-    mov rsi, rcx
-    test edx, edx
-    jnz 2f
-    cmp ecx, ebx
-    je 9f
-    call emit_mov_hw
-    jmp 9f
-2:  cmp edx, 2
-    je 3f
-    call emit_mov_hw_imm
-    jmp 9f
-3:  mov rdx, qword ptr [rip + cg_rax_disp]
-    call emit_lea_hw
+    call cg_rax_put
     jmp 9f
 1:  mov edi, ebx
     xor esi, esi
@@ -448,6 +454,62 @@ cg_rax_take:
     mov qword ptr [rip + cg_rax_copy_hw], rax
 9:  pop rbx
     ret
+
+# cg_rax_put(edi=dst hardware reg, rdx=kind, rcx=value): what cg_rax_reuse removed, in dst
+cg_rax_put:
+    mov rsi, rcx
+    cmp edx, 1
+    je emit_mov_hw_imm
+    ja 2f
+    cmp esi, edi
+    jne emit_mov_hw
+    ret
+2:  cmp edx, 3
+    je 3f
+    ja emit_lea_rodata
+    mov rdx, qword ptr [rip + cg_rax_disp]
+    jmp emit_lea_hw
+3:  mov esi, edi
+    mov rdx, rcx
+    mov edi, 0x8B
+    jmp emit_frame_op
+
+# emit_lea_rodata(edi=dst hardware reg, esi=offset in the constants): lea dst, [rip + constant]
+emit_lea_rodata:
+    push rsi
+    push rdi
+    shr edi, 3
+    lea edi, [rdi * 4 + 0x48]
+    call emit_u8
+    mov edi, 0x8D; call emit_u8
+    pop rdi
+    and edi, 7
+    lea edi, [rdi * 8 + 0x05]
+    call emit_u8
+    pop rdx
+    push qword ptr [rip + g_code_len]
+    push rdx
+    call emit_zero32
+    pop rdx
+    pop rdi
+    mov esi, PATCH_RODATA
+    xor ecx, ecx
+    jmp patch_add
+
+# cg_rax_undo(rdi=start): an operand was saved by the code at start and a second one evaluated
+# after it. rsi = where that one began. If it is a single instruction, remove both and return
+# eax = 1 with its kind and value in rdx and rcx.
+cg_rax_undo:
+    xor eax, eax
+    cmp rsi, qword ptr [rip + cg_rax_start]
+    jne 9f
+    push rdi
+    call cg_rax_reuse
+    pop rdi
+    test eax, eax
+    jz 9f
+    mov qword ptr [rip + g_code_len], rdi
+9:  ret
 
 # cg_arg_simple(rdi=expr idx, r12=call): a single move into the ABI register
 # suffices for constants and scalar locals outside the destination registers.
@@ -503,7 +565,7 @@ emit_pop_hw:
 # cg_rax_push(): push rax where rax is dead afterwards
 cg_rax_push:
     cmp qword ptr [rip + cg_rax_kind], 2
-    je 3f
+    jae 3f
     call cg_rax_reuse
     test eax, eax
     jz 3f
@@ -618,12 +680,42 @@ cg_load_var_rax:
     movzx edi, byte ptr [rcx + rax]
     jmp cg_rax_from_hw
 .Lclv_stack:
-    push rax
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x8B; call emit_u8
-    mov edi, 0x85
-    pop rsi
-    jmp emit_frame_disp
+    movsxd rdx, eax
+    mov rcx, qword ptr [rip + g_code_len]
+    cmp rcx, qword ptr [rip + cg_rax_copy_end]
+    jne 1f
+    cmp rdx, qword ptr [rip + cg_rax_copy_hw]
+    jne 1f                                  # else rax was just stored there
+    mov qword ptr [rip + cg_rax_copy_end], -1
+    mov qword ptr [rip + cg_rax_end], -1
+    ret
+1:  push rcx
+    push rdx
+    mov edi, 0x8B
+    xor esi, esi
+    call emit_frame_op
+    pop rdx
+    pop rdi
+    mov esi, 3
+    jmp cg_rax_note
+
+# cg_narrow_rax(eax=type): rax holds a value from C, where the unused part of a register can hold
+# anything. Emits the sign or zero extension that Luma values have; nothing for 64-bit types.
+cg_narrow_rax:
+    cmp eax, TY_BOOL; je 2f
+    sub eax, TY_I8; jb 1f
+    cmp eax, TY_U32 - TY_I8; ja 1f
+3:  lea rcx, [rip + .Lnarrow_rax]
+    mov edi, dword ptr [rcx + rax * 4]
+4:  push rdi
+    call emit_u8
+    pop rdi
+    shr edi, 8
+    jnz 4b
+    ret
+2:  mov eax, TY_U8 - TY_I8
+    jmp 3b
+1:  ret
 
 # cg_store_var_rax(edi=var_id) -> stores RAX into variable; RAX is dead afterwards
 cg_store_var_rax:
@@ -636,7 +728,7 @@ cg_store_var_rax:
 .Lcsv_stack:
     push rax
     cmp qword ptr [rip + cg_rax_kind], 2
-    je 3f
+    jae 3f
     call cg_rax_reuse
     test eax, eax
     jz 3f
@@ -660,8 +752,7 @@ cg_store_var_rax:
     jne 4f
     # mov qword ptr [rbp + off], imm32
     push rcx
-    mov edi, 0x48; call emit_u8
-    mov edi, 0xC7; call emit_u8
+    mov edi, 0xC748; call emit_u16
     mov edi, 0x85
     pop rax
     pop rsi
@@ -672,11 +763,16 @@ cg_store_var_rax:
 4:  xor edi, edi
     mov rsi, rcx
     call emit_mov_hw_imm
-3:    mov edi, 0x48; call emit_u8
-    mov edi, 0x89; call emit_u8
-    mov edi, 0x85
-    pop rsi
-    jmp emit_frame_disp
+3:  mov edx, dword ptr [rsp]
+    mov edi, 0x89
+    xor esi, esi
+    call emit_frame_op
+    pop rdx
+    movsxd rdx, edx
+    mov qword ptr [rip + cg_rax_copy_hw], rdx   # the slot matches rax now
+    mov rax, qword ptr [rip + g_code_len]
+    mov qword ptr [rip + cg_rax_copy_end], rax
+    ret
 
 # emit_frame_op(edi=opcode, esi=hardware register or /extension, edx=frame offset)
 # REX.W with a possible extended register in the ModRM reg field.
@@ -799,8 +895,7 @@ cg_remainder_multiplier:
 # generated program's rax, the divisor is in the compiler's rsi.
 cg_emit_remainder_high:
     mov edi, 2; call emit_mov_hw_imm
-    mov edi, 0xF748; call emit_u16
-    mov edi, 0xE2; call emit_u8             # mul rdx
+    mov edi, 0xE2F748; call emit_u24  # mul rdx
     mov edi, 2; jmp cg_rax_from_hw
 
 # For (x * a + y) % d, distribute the reciprocal multiply over the sum.
@@ -853,9 +948,7 @@ cg_try_affine_remainder:
     mov edi, 1; xor esi, esi; call emit_mov_hw
     mov edi, r12d; call cg_load_var_rax
     mov edi, 2; pop rsi; call emit_mov_hw_imm
-    mov edi, 0xC2AF0F48; call emit_u32
-    mov edi, 0x0148; call emit_u16
-    mov edi, 0xC8; call emit_u8             # add rax, rcx
+    mov edi, 0xC2AF0F48; call emit_u32; mov edi, 0xC80148; call emit_u24  # add rax, rcx
     mov rsi, r14; call cg_emit_remainder_high
     pop r15; pop r12; pop rbx
     mov eax, 1; ret
@@ -930,15 +1023,14 @@ cg_emit_magic_divmod:
     test r13d, 1
     jz 1f
     # mov rcx, rax (48 89 C1) - save original x for remainder
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
+    mov edi, 0xC18948; call emit_u24
 1:  # movabs rdx, M (48 BA <M>)
-    mov edi, 0x48; call emit_u8; mov edi, 0xBA; call emit_u8
+    mov edi, 0xBA48; call emit_u16
     mov rdi, r14;  call emit_u64
     # imul rdx, rax (48 0F AF D0)
-    mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8
-    mov edi, 0xAF; call emit_u8; mov edi, 0xD0; call emit_u8
+    mov edi, 0xD0AF0F48; call emit_u32
     # shr rdx, S (48 C1 EA <S>)
-    mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8
+    mov edi, 0xC148; call emit_u16
     mov edi, 0xEA; call emit_u8; mov edi, ebx;  call emit_u8
     jmp .Lmdm_sign_done
 .Lmdm_fum_next:
@@ -954,39 +1046,37 @@ cg_emit_magic_divmod:
     mov ebx, ecx            # need_add
 
     # mov rcx, rax (48 89 C1) - save original x
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8
+    mov edi, 0xC18948; call emit_u24
     # movabs rdx, M (48 BA <M>)
-    mov edi, 0x48; call emit_u8; mov edi, 0xBA; call emit_u8
+    mov edi, 0xBA48; call emit_u16
     mov rdi, r14;  call emit_u64
     test ebx, ebx
     jz 1f
     test r13d, 2
     jz 1f
     # x >= 0 and M >= 2^63: mul rdx (48 F7 E2) gives the high half of x * M directly
-    mov edi, 0x48; call emit_u8; mov edi, 0xF7; call emit_u8; mov edi, 0xE2; call emit_u8
+    mov edi, 0xE2F748; call emit_u24
     jmp .Lmdm_shift
 1:  # imul rdx (48 F7 EA) -> rdx = signed high 64 bits of rax * M
-    mov edi, 0x48; call emit_u8; mov edi, 0xF7; call emit_u8; mov edi, 0xEA; call emit_u8
+    mov edi, 0xEAF748; call emit_u24
 
     test ebx, ebx
     jz .Lmdm_shift
     # add rdx, rcx (48 01 CA)
-    mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xCA; call emit_u8
+    mov edi, 0xCA0148; call emit_u24
 
 .Lmdm_shift:
     test r15d, r15d
     jz .Lmdm_sign
     # sar rdx, s (48 C1 FA <s>)
-    mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8; mov edi, 0xFA; call emit_u8
+    mov edi, 0xFAC148; call emit_u24
     mov edi, r15d; call emit_u8
 
 .Lmdm_sign:
     test r13d, 2
     jnz .Lmdm_sign_done
     # mov rax, rcx (48 89 C8); shr rax, 63 (48 C1 E8 3F); add rdx, rax (48 01 C2)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC8; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0xC1; call emit_u8; mov edi, 0xE8; call emit_u8; mov edi, 0x3F; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x01; call emit_u8; mov edi, 0xC2; call emit_u8
+    movabs rdi, 0x483FE8C148C88948; call emit_u64; mov edi, 0xC201; call emit_u16
 
 .Lmdm_sign_done:
     test r13d, 1
@@ -1001,17 +1091,17 @@ cg_emit_magic_divmod:
     cmp rax, r12
     jne .Lmdm_mod64
     # imul rdx, rdx, d32 (48 69 D2 <d32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x69; call emit_u8; mov edi, 0xD2; call emit_u8
+    mov edi, 0xD26948; call emit_u24
     mov edi, r12d; call emit_u32
     jmp .Lmdm_sub
 .Lmdm_mod64:
     # movabs rax, d64; imul rdx, rax (48 0F AF D0)
-    mov edi, 0x48; call emit_u8; mov edi, 0xB8; call emit_u8
+    mov edi, 0xB848; call emit_u16
     mov rdi, r12;  call emit_u64
-    mov edi, 0x48; call emit_u8; mov edi, 0x0F; call emit_u8; mov edi, 0xAF; call emit_u8; mov edi, 0xD0; call emit_u8
+    mov edi, 0xD0AF0F48; call emit_u32
 .Lmdm_sub:
     # sub rcx, rdx (48 29 D1); mov rax, rcx
-    mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xD1; call emit_u8
+    mov edi, 0xD12948; call emit_u24
     mov edi, 1
     call cg_rax_from_hw
 
@@ -1103,20 +1193,18 @@ cg_trap_call:
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ebx, byte ptr [rax + FN_OFF_MOD]
+    movzx ebx, word ptr [rax + FN_OFF_MOD]
     lea rax, [rip + cg_mod_trap]
     mov dword ptr [rax + rbx * 4], 1
     mov edi, 0xE8
     call emit_u8
     mov rdi, qword ptr [rip + g_code_len]
     push rdi
-    xor edi, edi
-    call emit_u32
+    call emit_zero32
     pop rdi
     mov esi, PATCH_TRAP_MOD
     mov edx, ebx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -1206,7 +1294,7 @@ cg_emit_skip_trap_px:
     mov edi, ebx
     xor edi, 0xF1                           # short ok-jcc 7x -> near trap-jcc 0F 8(x^1)
     call emit_u8
-    xor edi, edi; call emit_u32
+    call emit_zero32
     jmp .Lst_ret
 .Lst_inline:
     cmp qword ptr [rip + cg_guard], 0
@@ -1298,11 +1386,9 @@ cg_flush_traps:
     cmp r15, -1
     jne 2f
     mov r15, qword ptr [rip + g_code_len]   # the first release stub falls into the shared tail
-    mov edi, 0x4C; call emit_u8             # lea r8, [rip + name]
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x05; call emit_u8
+    mov edi, 0x58D4C; call emit_u24  # lea r8, [rip + name]
     mov r14, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, qword ptr [rip + cg_cur_fn_idx]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
@@ -1312,8 +1398,7 @@ cg_flush_traps:
     mov edi, r14d
     mov esi, PATCH_RODATA
     mov edx, eax
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 5:  call cg_trap_call
     jmp 4f
 2:  mov rax, r15                            # jmp back to the shared tail (short when in range)
@@ -1327,7 +1412,7 @@ cg_flush_traps:
     jmp 4f
 3:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 4:  mov eax, r13d
 .Lft_have:

@@ -21,7 +21,7 @@
 
 # Advance one 128-bit lane by the stride in xmm7 and combine the next lane.
 .macro XCRC_FOLD lane, next
-    movdqa xmm4, \lane
+    movaps xmm4, \lane
     pclmulqdq \lane, xmm7, 0x00
     pclmulqdq xmm4, xmm7, 0x11
     pxor \lane, \next
@@ -118,39 +118,39 @@ xpe_crc32_raw:
 .Lxcrc_sse:
     # The runtime is copied into generated code at arbitrary alignment.
     movd xmm4, eax
-    movdqu xmm0, xmmword ptr [rdi]
-    movdqu xmm1, xmmword ptr [rdi + 16]
-    movdqu xmm2, xmmword ptr [rdi + 32]
-    movdqu xmm3, xmmword ptr [rdi + 48]
+    movups xmm0, xmmword ptr [rdi]
+    movups xmm1, xmmword ptr [rdi + 16]
+    movups xmm2, xmmword ptr [rdi + 32]
+    movups xmm3, xmmword ptr [rdi + 48]
     pxor xmm0, xmm4
     add rdi, 64
     sub rsi, 64
     cmp rsi, 64
     jb .Lxcrc_merge
-    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k512]
+    movups xmm7, xmmword ptr [rip + .Lxcrc_k512]
 .Lxcrc_four:
-    movdqu xmm5, xmmword ptr [rdi]
+    movups xmm5, xmmword ptr [rdi]
     XCRC_FOLD xmm0, xmm5
-    movdqu xmm5, xmmword ptr [rdi + 16]
+    movups xmm5, xmmword ptr [rdi + 16]
     XCRC_FOLD xmm1, xmm5
-    movdqu xmm5, xmmword ptr [rdi + 32]
+    movups xmm5, xmmword ptr [rdi + 32]
     XCRC_FOLD xmm2, xmm5
-    movdqu xmm5, xmmword ptr [rdi + 48]
+    movups xmm5, xmmword ptr [rdi + 48]
     XCRC_FOLD xmm3, xmm5
     add rdi, 64
     sub rsi, 64
     cmp rsi, 64
     jae .Lxcrc_four
 .Lxcrc_merge:
-    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k256]
+    movups xmm7, xmmword ptr [rip + .Lxcrc_k256]
     XCRC_FOLD xmm0, xmm2
     XCRC_FOLD xmm1, xmm3
-    movdqu xmm7, xmmword ptr [rip + .Lxcrc_k128]
+    movups xmm7, xmmword ptr [rip + .Lxcrc_k128]
     XCRC_FOLD xmm0, xmm1
     cmp rsi, 16
     jb .Lxcrc_reduce_block
 .Lxcrc_one:
-    movdqu xmm5, xmmword ptr [rdi]
+    movups xmm5, xmmword ptr [rdi]
     XCRC_FOLD xmm0, xmm5
     add rdi, 16
     sub rsi, 16
@@ -159,19 +159,19 @@ xpe_crc32_raw:
 .Lxcrc_reduce_block:
     # Fold 128 bits to 96, then 64. Keep only the low 32 bits for each
     # reduction step. Bits 32..63 of the final XOR hold the CRC.
-    movdqa xmm1, xmm0
+    movaps xmm1, xmm0
     pclmulqdq xmm0, xmm7, 0x10
     psrldq xmm1, 8
     pxor xmm0, xmm1
     movq xmm7, qword ptr [rip + .Lxcrc_k64]
     movd xmm6, eax
-    movdqa xmm1, xmm0
+    movaps xmm1, xmm0
     pand xmm0, xmm6
     pclmulqdq xmm0, xmm7, 0x00
     psrldq xmm1, 4
     pxor xmm0, xmm1
-    movdqu xmm7, xmmword ptr [rip + .Lxcrc_reduce]
-    movdqa xmm1, xmm0
+    movups xmm7, xmmword ptr [rip + .Lxcrc_reduce]
+    movaps xmm1, xmm0
     pand xmm0, xmm6
     pclmulqdq xmm0, xmm7, 0x00
     pand xmm0, xmm6

@@ -14,6 +14,8 @@
 .equ O_RDONLY,           0
 .equ O_WCT,              0x241
 .equ PROT_RW,            3
+.equ AT_HWCAP,           16
+.equ HWCAP_SHA2_BIT,     6
 .equ MAP_PRIV_ANON,      0x22
 .equ SIGCHLD,            17
 
@@ -46,6 +48,11 @@
 .equ L64_STAT_NLINK_OFF, 20
 .equ L64_STAT_SIZE_OFF,  48
 
+.arch armv8-a+sha2
+.section .bss
+.p2align 3
+host_hwcap: .zero 8
+
 .section .text
 .p2align 2
 
@@ -59,7 +66,25 @@ _start:
     add x3, x1, #1
     add x3, x2, x3, lsl #3            // rdx = envp
     mov x29, #0
-    b luma_entry
+    mov x9, x3                        // the auxiliary vector follows the environment
+1:  ldr x10, [x9], #8
+    cbnz x10, 1b
+2:  ldp x10, x11, [x9], #16
+    cbz x10, 3f
+    cmp x10, #AT_HWCAP
+    b.ne 2b
+    adrp x9, host_hwcap
+    str x11, [x9, :lo12:host_hwcap]
+3:  b luma_entry
+
+.global sys_sha256_blocks
+sys_sha256_blocks:
+    adrp x9, host_hwcap
+    ldr x9, [x9, :lo12:host_hwcap]
+    tbnz x9, #HWCAP_SHA2_BIT, sha256_rounds
+    mov x0, #0
+    ret
+.include "compiler/common/sha256_arm64.inc"
 
 .global sys_default_target
 sys_default_target:

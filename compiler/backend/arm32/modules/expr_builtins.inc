@@ -3,34 +3,35 @@
 a32_emit_binop:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .La32b_add
-    cmp ebx, TOK_MINUS;      je .La32b_sub
-    cmp ebx, TOK_STAR;       je .La32b_mul
-    cmp ebx, TOK_SLASH;      je .La32b_div
-    cmp ebx, TOK_PERCENT;    je .La32b_rem
-    cmp ebx, TOK_AMP;        je .La32b_and
-    cmp ebx, TOK_PIPE;       je .La32b_or
-    cmp ebx, TOK_CARET;      je .La32b_xor
-    cmp ebx, TOK_SHL;        je .La32b_shl
-    cmp ebx, TOK_SHR;        je .La32b_shr
-    cmp ebx, TOK_EQ;         je .La32b_eq
-    cmp ebx, TOK_NEQ;        je .La32b_neq
-    cmp ebx, TOK_LT;         je .La32b_lt
-    cmp ebx, TOK_LE;         je .La32b_le
-    cmp ebx, TOK_GT;         je .La32b_gt
-    cmp ebx, TOK_GE;         je .La32b_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .La32b_addw
-    cmp ebx, TOK_MINUS_WRAP; je .La32b_subw
-    cmp ebx, TOK_STAR_WRAP;  je .La32b_mulw
-    cmp ebx, TOK_PLUS_SAT;   je .La32b_sat
-    cmp ebx, TOK_MINUS_SAT;  je .La32b_sat
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .La32b_add
+    CASE ebx, TOK_MINUS, .La32b_sub
+    CASE ebx, TOK_STAR, .La32b_mul
+    CASE ebx, TOK_SLASH, .La32b_div
+    CASE ebx, TOK_PERCENT, .La32b_rem
+    CASE ebx, TOK_AMP, .La32b_and
+    CASE ebx, TOK_PIPE, .La32b_or
+    CASE ebx, TOK_CARET, .La32b_xor
+    CASE ebx, TOK_SHL, .La32b_shl
+    CASE ebx, TOK_SHR, .La32b_shr
+    CASE ebx, TOK_EQ, .La32b_eq
+    CASE ebx, TOK_NEQ, .La32b_neq
+    CASE ebx, TOK_LT, .La32b_lt
+    CASE ebx, TOK_LE, .La32b_le
+    CASE ebx, TOK_GT, .La32b_gt
+    CASE ebx, TOK_GE, .La32b_ge
+    CASE ebx, TOK_PLUS_WRAP, .La32b_addw
+    CASE ebx, TOK_MINUS_WRAP, .La32b_subw
+    CASE ebx, TOK_STAR_WRAP, .La32b_mulw
+    CASE ebx, TOK_PLUS_SAT, .La32b_sat
+    CASE ebx, TOK_MINUS_SAT, .La32b_sat
+    SWITCH_END
     cmp ebx, TOK_STAR_SAT;   jne .La32b_ret
     cmp r12d, TY_U32; je 1f
     cmp r12d, TY_U64; jne .La32b_sat
-1:  mov edi, 0xE0832190; call a32_emit32            # umull r2, r3, r0, r1
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, 0x01A00002; call a32_emit32            # moveq r0, r2
-    mov edi, 0x13E00000; call a32_emit32            # mvnne r0, #0
+1:
+    WORD_PAIR 0xE0832190, 0xE3530000  # umull r2, r3, r0, r1 ; cmp r3, #0
+    WORD_PAIR 0x01A00002, 0x13E00000  # moveq r0, r2 ; mvnne r0, #0
     jmp .La32b_ret
 
 # Align the N-bit value to the top of a 64-bit word, so saturation
@@ -75,8 +76,7 @@ a32_emit_binop:
     mov edi, 0xE0000190; call a32_emit32            # mul r0, r0, r1 (Wait: Rd=r0, Rn=r0, Rm=r1 -> use r2!)
     # Note: on older ARM Rd==Rn unpredictable; use mul r2, r0, r1; mov r0, r2
     mov rax, qword ptr [rip + g_code_len]; sub rax, 4; mov qword ptr [rip + g_code_len], rax
-    mov edi, 0xE0020190; call a32_emit32            # mul r2, r0, r1
-    mov edi, 0xE1A00002; call a32_emit32            # mov r0, r2
+    WORD_PAIR 0xE0020190, 0xE1A00002  # mul r2, r0, r1 ; mov r0, r2
     mov edi, r12d; call a32_emit_wrap; jmp .La32b_ret
 
 .La32b_add:
@@ -108,17 +108,15 @@ a32_emit_binop:
     cmp r12d, TY_I32; je 3f
     cmp r12d, TY_I64; jne 1f
 3:  # smull r2, r3, r0, r1 -> r2=lo, r3=hi; mov r0, r2; cmp r3, r0, asr #31; bne trap
-    mov edi, 0xE0C32190; call a32_emit32            # smull r2, r3, r0, r1
-    mov edi, 0xE1A00002; call a32_emit32            # mov r0, r2
-    mov edi, 0xE1530FC0; call a32_emit32            # cmp r3, r0, asr #31
+    WORD_PAIR 0xE0C32190, 0xE1A00002  # smull r2, r3, r0, r1 ; mov r0, r2
+    mov edi, 0xE1530FC0; call a32_emit32  # cmp r3, r0, asr #31
     mov edi, CC_NE; mov esi, TRAP_OVERFLOW; call a32_emit_b_trap; jmp .La32b_ret
 2:  # umull r2, r3, r0, r1 -> r2=lo, r3=hi; mov r0, r2; cmp r3, #0; bne trap
-    mov edi, 0xE0832190; call a32_emit32
-    mov edi, 0xE1A00002; call a32_emit32
+    WORD_PAIR 0xE0832190, 0xE1A00002
     mov edi, 0xE3530000; call a32_emit32
     mov edi, CC_NE; mov esi, TRAP_OVERFLOW; call a32_emit_b_trap; jmp .La32b_ret
-1:  mov edi, 0xE0020190; call a32_emit32            # mul r2, r0, r1
-    mov edi, 0xE1A00002; call a32_emit32
+1:
+    WORD_PAIR 0xE0020190, 0xE1A00002  # mul r2, r0, r1
     mov edi, r12d; call a32_emit_norm_check; jmp .La32b_ret
 
 .La32b_div:
@@ -132,8 +130,8 @@ a32_emit_binop:
     cmp r12d, TY_I8;  jne 10f; mov esi, -128; jmp 11f
 10: cmp r12d, TY_I16; jne 11f; mov esi, -32768
 11: mov edi, 2; call a32_mov_imm32
-    mov edi, 0xE1500002; call a32_emit32            # cmp r0, MIN
-    mov edi, CC_NE; call a32_emit_b_ph; push rax
+    mov edi, 0xE1500002; call a32_word_b_ne            # cmp r0, MIN
+    push rax
     mov edi, 0xE3710001; call a32_emit32            # cmn r1, #1 (cmp r1, #-1)
     mov edi, CC_EQ; mov esi, TRAP_OVERFLOW; call a32_emit_b_trap
     pop rdi; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -186,8 +184,7 @@ a32_emit_binop:
 .La32b_ge:
     mov edi, r12d; call a32_is_unsigned; mov ebx, CC_GE; test eax, eax; jz .La32b_cmp; mov ebx, CC_CS
 .La32b_cmp:
-    mov edi, 0xE1500001; call a32_emit32            # cmp r0, r1
-    mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
+    WORD_PAIR 0xE1500001, 0xE3A00000  # cmp r0, r1 ; mov r0, #0
     mov edi, ebx; shl edi, 28; or edi, 0x03A00001; call a32_emit32 # mov<cc> r0, #1
 .La32b_ret:
     pop r12; pop rbx; ret
@@ -196,38 +193,38 @@ a32_emit_binop:
 a32_emit_binop64:
     push rbx; push r12
     mov ebx, edi; mov r12d, esi
-    cmp ebx, TOK_PLUS;       je .La32b64_add
-    cmp ebx, TOK_PLUS_SAT;   je .La32b64_add
-    cmp ebx, TOK_MINUS;      je .La32b64_sub
-    cmp ebx, TOK_MINUS_SAT;  je .La32b64_sub
-    cmp ebx, TOK_STAR;       je .La32b64_mul
-    cmp ebx, TOK_STAR_SAT;   je .La32b64_mul
-    cmp ebx, TOK_SLASH;      je .La32b64_div
-    cmp ebx, TOK_PERCENT;    je .La32b64_rem
-    cmp ebx, TOK_AMP;        je .La32b64_and
-    cmp ebx, TOK_PIPE;       je .La32b64_or
-    cmp ebx, TOK_CARET;      je .La32b64_xor
-    cmp ebx, TOK_SHL;        je .La32b64_shl
-    cmp ebx, TOK_SHR;        je .La32b64_shr
-    cmp ebx, TOK_EQ;         je .La32b64_eq
-    cmp ebx, TOK_NEQ;        je .La32b64_neq
-    cmp ebx, TOK_LT;         je .La32b64_lt
-    cmp ebx, TOK_LE;         je .La32b64_le
-    cmp ebx, TOK_GT;         je .La32b64_gt
-    cmp ebx, TOK_GE;         je .La32b64_ge
-    cmp ebx, TOK_PLUS_WRAP;  je .La32b64_addw
-    cmp ebx, TOK_MINUS_WRAP; je .La32b64_subw
-    cmp ebx, TOK_STAR_WRAP;  je .La32b64_mulw
+    SWITCH_SMALL ebx
+    CASE ebx, TOK_PLUS, .La32b64_add
+    CASE ebx, TOK_PLUS_SAT, .La32b64_add
+    CASE ebx, TOK_MINUS, .La32b64_sub
+    CASE ebx, TOK_MINUS_SAT, .La32b64_sub
+    CASE ebx, TOK_STAR, .La32b64_mul
+    CASE ebx, TOK_STAR_SAT, .La32b64_mul
+    CASE ebx, TOK_SLASH, .La32b64_div
+    CASE ebx, TOK_PERCENT, .La32b64_rem
+    CASE ebx, TOK_AMP, .La32b64_and
+    CASE ebx, TOK_PIPE, .La32b64_or
+    CASE ebx, TOK_CARET, .La32b64_xor
+    CASE ebx, TOK_SHL, .La32b64_shl
+    CASE ebx, TOK_SHR, .La32b64_shr
+    CASE ebx, TOK_EQ, .La32b64_eq
+    CASE ebx, TOK_NEQ, .La32b64_neq
+    CASE ebx, TOK_LT, .La32b64_lt
+    CASE ebx, TOK_LE, .La32b64_le
+    CASE ebx, TOK_GT, .La32b64_gt
+    CASE ebx, TOK_GE, .La32b64_ge
+    CASE ebx, TOK_PLUS_WRAP, .La32b64_addw
+    CASE ebx, TOK_MINUS_WRAP, .La32b64_subw
+    CASE ebx, TOK_STAR_WRAP, .La32b64_mulw
+    SWITCH_END
     jmp .La32b64_ret
 
 .La32b64_addw:
-    mov edi, 0xE0900002; call a32_emit32            # adds r0, r0, r2
-    mov edi, 0xE0A11003; call a32_emit32            # adc r1, r1, r3
+    WORD_PAIR 0xE0900002, 0xE0A11003  # adds r0, r0, r2 ; adc r1, r1, r3
     jmp .La32b64_ret
 
 .La32b64_subw:
-    mov edi, 0xE0500002; call a32_emit32            # subs r0, r0, r2
-    mov edi, 0xE0C11003; call a32_emit32            # sbc r1, r1, r3
+    WORD_PAIR 0xE0500002, 0xE0C11003  # subs r0, r0, r2 ; sbc r1, r1, r3
     jmp .La32b64_ret
 
 .La32b64_mulw:
@@ -236,8 +233,7 @@ a32_emit_binop64:
     jmp .La32b64_ret
 
 .La32b64_add:
-    mov edi, 0xE0900002; call a32_emit32            # adds r0, r0, r2
-    mov edi, 0xE0B11003; call a32_emit32            # adcs r1, r1, r3
+    WORD_PAIR 0xE0900002, 0xE0B11003  # adds r0, r0, r2 ; adcs r1, r1, r3
     cmp ebx, TOK_PLUS_SAT; je .La32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .La32b64_ret
     mov edi, CC_VS
@@ -247,8 +243,7 @@ a32_emit_binop64:
     jmp .La32b64_ret
 
 .La32b64_sub:
-    mov edi, 0xE0500002; call a32_emit32            # subs r0, r0, r2
-    mov edi, 0xE0D11003; call a32_emit32            # sbcs r1, r1, r3
+    WORD_PAIR 0xE0500002, 0xE0D11003  # subs r0, r0, r2 ; sbcs r1, r1, r3
     cmp ebx, TOK_MINUS_SAT; je .La32b64_sat
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .La32b64_ret
     mov edi, CC_VS
@@ -260,15 +255,13 @@ a32_emit_binop64:
 # If a signed add/sub overflows, clamp according to the inverted result sign.
 .La32b64_sat:
     cmp r12d, TY_U64; je 1f
-    mov edi, 0x61A00FC1; call a32_emit32            # movvs r0, r1, asr #31
-    mov edi, 0x62201102; call a32_emit32            # eorvs r1, r0, #0x80000000
+    WORD_PAIR 0x61A00FC1, 0x62201102  # movvs r0, r1, asr #31 ; eorvs r1, r0, #0x80000000
     jmp .La32b64_ret
 1:  cmp ebx, TOK_MINUS_SAT; je 2f
-    mov edi, 0x23E00000; call a32_emit32            # mvncs r0, #0
-    mov edi, 0x23E01000; call a32_emit32            # mvncs r1, #0
+    WORD_PAIR 0x23E00000, 0x23E01000  # mvncs r0, #0 ; mvncs r1, #0
     jmp .La32b64_ret
-2:  mov edi, 0x33A00000; call a32_emit32            # movcc r0, #0
-    mov edi, 0x33A01000; call a32_emit32            # movcc r1, #0
+2:
+    WORD_PAIR 0x33A00000, 0x33A01000  # movcc r0, #0 ; movcc r1, #0
     jmp .La32b64_ret
 
 .La32b64_mul:
@@ -301,31 +294,26 @@ a32_emit_binop64:
     jmp .La32b64_ret
 
 .La32b64_and:
-    mov edi, 0xE0000002; call a32_emit32            # and r0, r0, r2
-    mov edi, 0xE0011003; call a32_emit32            # and r1, r1, r3
+    WORD_PAIR 0xE0000002, 0xE0011003  # and r0, r0, r2 ; and r1, r1, r3
     jmp .La32b64_ret
 
 .La32b64_or:
-    mov edi, 0xE1800002; call a32_emit32            # orr r0, r0, r2
-    mov edi, 0xE1811003; call a32_emit32            # orr r1, r1, r3
+    WORD_PAIR 0xE1800002, 0xE1811003  # orr r0, r0, r2 ; orr r1, r1, r3
     jmp .La32b64_ret
 
 .La32b64_xor:
-    mov edi, 0xE0200002; call a32_emit32            # eor r0, r0, r2
-    mov edi, 0xE0211003; call a32_emit32            # eor r1, r1, r3
+    WORD_PAIR 0xE0200002, 0xE0211003  # eor r0, r0, r2 ; eor r1, r1, r3
     jmp .La32b64_ret
 
 .La32b64_shl:
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, 0x03520040; call a32_emit32            # cmpeq r2, #64
+    WORD_PAIR 0xE3530000, 0x03520040  # cmp r3, #0 ; cmpeq r2, #64
     mov edi, CC_CS; mov esi, TRAP_SHIFT; call a32_emit_b_trap
     mov edi, 0xE3A0C000; call a32_emit32            # mov r12, #0 (shl)
     mov edi, A32_HELPER_SH64; call a32_emit_bl_helper
     jmp .La32b64_ret
 
 .La32b64_shr:
-    mov edi, 0xE3530000; call a32_emit32            # cmp r3, #0
-    mov edi, 0x03520040; call a32_emit32            # cmpeq r2, #64
+    WORD_PAIR 0xE3530000, 0x03520040  # cmp r3, #0 ; cmpeq r2, #64
     mov edi, CC_CS; mov esi, TRAP_SHIFT; call a32_emit_b_trap
     mov esi, 1
     cmp r12d, TY_U64; jne 1f
@@ -335,43 +323,35 @@ a32_emit_binop64:
     jmp .La32b64_ret
 
 .La32b64_eq:
-    mov edi, 0xE1500002; call a32_emit32            # cmp r0, r2
-    mov edi, 0x01510003; call a32_emit32            # cmpeq r1, r3
-    mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
-    mov edi, 0x03A00001; call a32_emit32            # moveq r0, #1
+    WORD_PAIR 0xE1500002, 0x01510003  # cmp r0, r2 ; cmpeq r1, r3
+    WORD_PAIR 0xE3A00000, 0x03A00001  # mov r0, #0 ; moveq r0, #1
     jmp .La32b64_ret
 
 .La32b64_neq:
-    mov edi, 0xE1500002; call a32_emit32            # cmp r0, r2
-    mov edi, 0x01510003; call a32_emit32            # cmpeq r1, r3
-    mov edi, 0xE3A00000; call a32_emit32            # mov r0, #0
-    mov edi, 0x13A00001; call a32_emit32            # movne r0, #1
+    WORD_PAIR 0xE1500002, 0x01510003  # cmp r0, r2 ; cmpeq r1, r3
+    WORD_PAIR 0xE3A00000, 0x13A00001  # mov r0, #0 ; movne r0, #1
     jmp .La32b64_ret
 
 .La32b64_lt:
-    mov edi, 0xE050C002; call a32_emit32            # subs r12, r0, r2
-    mov edi, 0xE0D1C003; call a32_emit32            # sbcs r12, r1, r3
+    WORD_PAIR 0xE050C002, 0xE0D1C003  # subs r12, r0, r2 ; sbcs r12, r1, r3
     mov ebx, CC_LT
     cmp r12d, TY_U64; jne .La32b64_setcc
     mov ebx, CC_CC; jmp .La32b64_setcc
 
 .La32b64_ge:
-    mov edi, 0xE050C002; call a32_emit32            # subs r12, r0, r2
-    mov edi, 0xE0D1C003; call a32_emit32            # sbcs r12, r1, r3
+    WORD_PAIR 0xE050C002, 0xE0D1C003  # subs r12, r0, r2 ; sbcs r12, r1, r3
     mov ebx, CC_GE
     cmp r12d, TY_U64; jne .La32b64_setcc
     mov ebx, CC_CS; jmp .La32b64_setcc
 
 .La32b64_gt:
-    mov edi, 0xE052C000; call a32_emit32            # subs r12, r2, r0
-    mov edi, 0xE0D3C001; call a32_emit32            # sbcs r12, r3, r1
+    WORD_PAIR 0xE052C000, 0xE0D3C001  # subs r12, r2, r0 ; sbcs r12, r3, r1
     mov ebx, CC_LT
     cmp r12d, TY_U64; jne .La32b64_setcc
     mov ebx, CC_CC; jmp .La32b64_setcc
 
 .La32b64_le:
-    mov edi, 0xE052C000; call a32_emit32            # subs r12, r2, r0
-    mov edi, 0xE0D3C001; call a32_emit32            # sbcs r12, r3, r1
+    WORD_PAIR 0xE052C000, 0xE0D3C001  # subs r12, r2, r0 ; sbcs r12, r3, r1
     mov ebx, CC_GE
     cmp r12d, TY_U64; jne .La32b64_setcc
     mov ebx, CC_CS
@@ -393,23 +373,25 @@ a32_emit_expr:
     cmp eax, NODE_IDENT; jne .La32e_unsupported
 1:  cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F32; je .La32e_unsupported
     cmp dword ptr [r12 + NODE_OFF_TYPE], TY_F64; je .La32e_unsupported
-    cmp eax, NODE_INT;        je .La32e_int
-    cmp eax, NODE_BOOL;       je .La32e_int
-    cmp eax, NODE_STR;        je .La32e_str
-    cmp eax, NODE_IDENT;      je .La32e_ident
-    cmp eax, NODE_STRUCT_LIT; je .La32e_struct_lit
-    cmp eax, NODE_FIELD;      je .La32e_field
-    cmp eax, NODE_ENUM_VAL;   je .La32e_enum_val
-    cmp eax, NODE_RES_OK;     je .La32e_result
-    cmp eax, NODE_RES_ERR;    je .La32e_result
-    cmp eax, NODE_TRY_OP;     je .La32e_try_op
-    cmp eax, NODE_UNARY;      je .La32e_unary
-    cmp eax, NODE_BINARY;     je .La32e_binary
-    cmp eax, NODE_CAST;       je .La32e_cast
-    cmp eax, NODE_INDEX;      je .La32e_index
-    cmp eax, NODE_LEN;        je .La32e_len
-    cmp eax, NODE_METHOD;     je .La32e_method
-    cmp eax, NODE_CALL;       je .La32e_call
+    SWITCH_SMALL eax
+    CASE eax, NODE_INT, .La32e_int
+    CASE eax, NODE_BOOL, .La32e_int
+    CASE eax, NODE_STR, .La32e_str
+    CASE eax, NODE_IDENT, .La32e_ident
+    CASE eax, NODE_STRUCT_LIT, .La32e_struct_lit
+    CASE eax, NODE_FIELD, .La32e_field
+    CASE eax, NODE_ENUM_VAL, .La32e_enum_val
+    CASE eax, NODE_RES_OK, .La32e_result
+    CASE eax, NODE_RES_ERR, .La32e_result
+    CASE eax, NODE_TRY_OP, .La32e_try_op
+    CASE eax, NODE_UNARY, .La32e_unary
+    CASE eax, NODE_BINARY, .La32e_binary
+    CASE eax, NODE_CAST, .La32e_cast
+    CASE eax, NODE_INDEX, .La32e_index
+    CASE eax, NODE_LEN, .La32e_len
+    CASE eax, NODE_METHOD, .La32e_method
+    CASE eax, NODE_CALL, .La32e_call
+    SWITCH_END
     jmp .La32e_unsupported
 
 .La32e_int:
@@ -461,8 +443,7 @@ a32_emit_expr:
     jmp 2f
 1:  cmp dword ptr [r12 + NODE_OFF_KIND], NODE_ENUM_VAL; je .La32e_unsupported
     push rax
-    mov edi, 0xE1A01000; call a32_emit32            # mov r1, r0
-    mov edi, 0xE2822008; call a32_emit32            # add r2, r2, #8
+    WORD_PAIR 0xE1A01000, 0xE2822008  # mov r1, r0 ; add r2, r2, #8
     pop rdi; call a32_emit_memcpy
 2:  add ebx, 8
     movsxd r14, dword ptr [r14 + NODE_OFF_NEXT]
@@ -474,12 +455,11 @@ a32_emit_expr:
     jmp .La32e_ret
 
 .La32e_try_op:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
-    mov edi, 0xE5901000; call a32_emit32            # ldr r1, [r0]
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, CC_EQ; call a32_emit_b_ph; mov r13, rax
+    call a32_expr_a
+    WORD_PAIR 0xE5901000, 0xE3510000  # ldr r1, [r0] ; cmp r1, #0
+    call a32_b_eq; mov r13, rax
     cmp dword ptr [r12 + NODE_OFF_SYM], 0; je 1f
-    mov edi, CC_AL; call a32_emit_b_ph
+    call a32_b_al
     mov edi, eax; mov esi, dword ptr [rip + a32_catch_off]; call a32_patch_b
     jmp 2f
 1:  # Only copy tag and error payload. The caller's ok type may differ.
@@ -520,7 +500,7 @@ a32_emit_expr:
 2:  mov edi, r13d; xor esi, esi; call a32_lea_var; jmp .La32e_ret
 
 .La32e_field:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, 0xE1A02000; call a32_emit32
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     test ecx, ecx; jz 1f
@@ -530,7 +510,7 @@ a32_emit_expr:
 2:  call a32_load_r2; jmp .La32e_ret
 
 .La32e_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp eax, TOK_BANG;  je 1f
     cmp eax, TOK_TILDE; je 2f
@@ -538,14 +518,14 @@ a32_emit_expr:
     test eax, eax; jnz 3f
     mov edi, 0xE2600000; call a32_emit32            # rsb r0, r0, #0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call a32_emit_wrap; jmp .La32e_ret
-3:  mov edi, 0xE2700000; call a32_emit32            # rsbs r0, r0, #0
-    mov edi, 0xE2F11000; call a32_emit32            # rscs r1, r1, #0
+3:
+    WORD_PAIR 0xE2700000, 0xE2F11000  # rsbs r0, r0, #0 ; rscs r1, r1, #0
     cmp qword ptr [rip + g_no_ovf_checks], 0; jne .La32e_ret
     mov edi, CC_VS; mov esi, TRAP_OVERFLOW; call a32_emit_b_trap
     jmp .La32e_ret
-1:  mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
-    mov edi, 0xE3A00000; call a32_emit32
-    mov edi, 0x03A00001; call a32_emit32            # moveq r0, #1
+1:
+    WORD_PAIR 0xE3500000, 0xE3A00000  # cmp r0, #0
+    mov edi, 0x3A00001; call a32_emit32  # moveq r0, #1
     jmp .La32e_ret
 2:  mov edi, 0xE1E00000; call a32_emit32            # mvn r0, r0
     mov edi, dword ptr [r12 + NODE_OFF_TYPE]; call a32_is_64
@@ -560,7 +540,7 @@ a32_emit_expr:
     cmp ebx, TOK_OR;  je .La32e_or
     mov r13d, dword ptr [r12 + NODE_OFF_AUX]
     mov edi, r13d; call a32_is_64; test eax, eax; jnz .La32e_binary64
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     xor edi, edi; call a32_push
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
     mov edi, 0xE1A01000; call a32_emit32            # mov r1, r0 (rhs)
@@ -578,34 +558,31 @@ a32_emit_expr:
 1:  mov edi, ebx; mov esi, r13d; call a32_emit_binop; jmp .La32e_ret
 
 .La32e_binary64:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, 0xE92D0003; call a32_emit32            # push {r0, r1} (lhs)
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
-    mov edi, 0xE1A02000; call a32_emit32            # mov r2, r0 (rhs lo)
-    mov edi, 0xE1A03001; call a32_emit32            # mov r3, r1 (rhs hi)
-    mov edi, 0xE8BD0003; call a32_emit32            # pop {r0, r1} (lhs)
+    WORD_PAIR 0xE1A02000, 0xE1A03001  # mov r2, r0 (rhs lo) ; mov r3, r1 (rhs hi)
+    mov edi, 0xE8BD0003; call a32_emit32  # pop {r0, r1} (lhs)
     mov edi, ebx; mov esi, r13d; call a32_emit_binop64; jmp .La32e_ret
 
 .La32e_and:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
-    mov edi, 0xE3500000; call a32_emit32
-    mov edi, CC_EQ; call a32_emit_b_ph; mov r13, rax
+    call a32_expr_a
+    mov edi, 0xE3500000; call a32_word_b_eq
+    mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
-    mov edi, 0xE3500000; call a32_emit32
-    mov edi, 0xE3A00000; call a32_emit32
-    mov edi, 0x13A00001; call a32_emit32            # movne r0, #1
+    WORD_PAIR 0xE3500000, 0xE3A00000
+    mov edi, 0x13A00001; call a32_emit32  # movne r0, #1
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     jmp .La32e_ret
 
 .La32e_or:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
-    mov edi, 0xE3500000; call a32_emit32
-    mov edi, CC_NE; call a32_emit_b_ph; mov r13, rax
+    call a32_expr_a
+    mov edi, 0xE3500000; call a32_word_b_ne
+    mov r13, rax
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
-    mov edi, 0xE3500000; call a32_emit32
-    mov edi, 0xE3A00000; call a32_emit32
-    mov edi, 0x13A00001; call a32_emit32
-    mov edi, CC_AL; call a32_emit_b_ph; mov r14, rax
+    WORD_PAIR 0xE3500000, 0xE3A00000
+    mov edi, 0x13A00001; call a32_word_b_al
+    mov r14, rax
     mov edi, r13d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
     mov edi, 0xE3A00001; call a32_emit32
     mov edi, r14d; mov rsi, qword ptr [rip + g_code_len]; call a32_patch_b
@@ -663,8 +640,8 @@ a32_emit_expr:
     test eax, VMETA_BYREF; jnz 1f
     call a32_lea_var; jmp 2f
 1:  call a32_load_var
-2:  mov edi, 0xE5900008; call a32_emit32            # ldr r0, [r0, #8]
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
+2:
+    WORD_PAIR 0xE5900008, 0xE3A01000  # ldr r0, [r0, #8] ; mov r1, #0
     jmp .La32e_ret
 
 .La32e_len:
@@ -682,7 +659,7 @@ a32_emit_expr:
     jmp .La32e_ret
 
 .La32e_two_args:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     xor edi, edi; call a32_push
     mov rdi, qword ptr [r12 + NODE_OFF_B]; call a32_emit_expr
     mov edi, 0xE1A01000; call a32_emit32             # mov r1, r0
@@ -691,7 +668,7 @@ a32_emit_expr:
     jmp .La32e_ret
 
 .La32e_slice:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     xor edi, edi; call a32_push
     mov r13, qword ptr [r12 + NODE_OFF_B]
     mov rdi, r13; call a32_emit_expr
@@ -722,23 +699,21 @@ a32_emit_expr:
     cmp ebx, BUILTIN_SB_APPEND_INT; je .La32e_sb_append_int
     mov r14d, HELPER_SB_TO_STR
     cmp ebx, BUILTIN_SB_TO_STR; je .La32e_string_unary
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     cmp ebx, BUILTIN_SB_CLEAR; jne 1f
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
-    mov edi, 0xE5801008; call a32_emit32            # str r1, [r0, #8]
+    WORD_PAIR 0xE3A01000, 0xE5801008  # mov r1, #0 ; str r1, [r0, #8]
     jmp .La32e_ret
 1:  mov edi, 0xE5900008; call a32_emit32            # ldr r0, [r0, #8]
     cmp ebx, BUILTIN_VEC_LEN; jne 2f
     mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
     jmp .La32e_ret
 2:  cmp ebx, BUILTIN_VEC_IS_EMPTY; jne .La32e_unsupported
-    mov edi, 0xE3500000; call a32_emit32            # cmp r0, #0
-    mov edi, 0x03A00001; call a32_emit32            # moveq r0, #1
-    mov edi, 0x13A00000; call a32_emit32            # movne r0, #0
+    WORD_PAIR 0xE3500000, 0x03A00001  # cmp r0, #0 ; moveq r0, #1
+    mov edi, 0x13A00000; call a32_emit32  # movne r0, #0
     jmp .La32e_ret
 
 .La32e_sb_append_int:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     xor edi, edi; call a32_push                     # push sb ptr
     mov r13, qword ptr [r12 + NODE_OFF_B]
     mov rdi, r13; call a32_emit_expr
@@ -748,14 +723,14 @@ a32_emit_expr:
     mov edi, ebx; call a32_is_unsigned; test eax, eax; jnz 2f
     mov edi, 0xE1A01FC0; call a32_emit32; jmp 1f    # mov r1, r0, asr #31
 2:  mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
-1:  mov edi, 0xE1A02000; call a32_emit32            # mov r2, r0 (val lo)
-    mov edi, 0xE1A03001; call a32_emit32            # mov r3, r1 (val hi)
+1:
+    WORD_PAIR 0xE1A02000, 0xE1A03001  # mov r2, r0 (val lo) ; mov r3, r1 (val hi)
     xor edi, edi; call a32_pop                      # pop r0 (sb ptr)
     mov edi, HELPER_SB_APPEND_INT; call a32_emit_bl_helper
     jmp .La32e_ret
 
 .La32e_to_string:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov ebx, dword ptr [r12 + NODE_OFF_AUX]
     cmp ebx, TY_STR; je .La32e_ret
     cmp ebx, TY_BOOL; je .La32e_bool_string
@@ -794,48 +769,50 @@ a32_emit_expr:
     mov r14d, HELPER_STR_LEN
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_STR_LEN; jne .La32e_unsupported
 .La32e_string_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, r14d; call a32_emit_bl_helper; jmp .La32e_ret
 
 # --- Calls & Builtins ---
 .La32e_call:
     mov ebx, dword ptr [r12 + NODE_OFF_SYM]
-    cmp ebx, BUILTIN_PRINT;          je .La32c_print
-    cmp ebx, BUILTIN_PRINTLN;        je .La32c_println
-    cmp ebx, BUILTIN_PANIC;          je .La32c_panic
-    cmp ebx, BUILTIN_ASSERT;         je .La32c_assert
-    cmp ebx, BUILTIN_STR_EQ;         je .La32c_str_eq
-    cmp ebx, BUILTIN_MEM_READ;       je .La32c_mrd32
-    cmp ebx, BUILTIN_MEM_READ8;      je .La32c_mrd8
-    cmp ebx, BUILTIN_MEM_READ16;     je .La32c_mrd16
-    cmp ebx, BUILTIN_MEM_READ32;     je .La32c_mrd32
-    cmp ebx, BUILTIN_MEM_WRITE;      je .La32c_mwr32
-    cmp ebx, BUILTIN_MEM_WRITE8;     je .La32c_mwr8
-    cmp ebx, BUILTIN_MEM_WRITE16;    je .La32c_mwr16
-    cmp ebx, BUILTIN_MEM_WRITE32;    je .La32c_mwr32
-    cmp ebx, BUILTIN_ADDR_OF;        je .La32c_addr_of
-    cmp ebx, BUILTIN_FN_PTR;         je .La32c_fn_ptr
-    cmp ebx, BUILTIN_ASM;            je .La32c_asm
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .La32c_fs_write_file
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .La32c_fs_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .La32c_fs_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .La32c_fs_write_exec
-    cmp ebx, BUILTIN_FS_EXISTS;      je .La32c_fs_exists
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .La32c_fs_is_file
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .La32c_fs_is_dir
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .La32c_fs_file_size
-    cmp ebx, BUILTIN_FS_RENAME;      je .La32c_fs_rename
-    cmp ebx, BUILTIN_FS_RMDIR;       je .La32c_fs_rmdir
-    cmp ebx, BUILTIN_FS_REMOVE;      je .La32c_fs_remove
-    cmp ebx, BUILTIN_FS_MKDIR;       je .La32c_fs_mkdir
-    cmp ebx, BUILTIN_OS_CHDIR;       je .La32c_os_chdir
-    cmp ebx, BUILTIN_OS_NOW_MS;      je .La32c_os_now_ms
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .La32c_sleep_ms
-    cmp ebx, BUILTIN_OS_PID;         je .La32c_os_pid
-    cmp ebx, BUILTIN_OS_ARGC;        je .La32c_os_argc
-    cmp ebx, BUILTIN_OS_ARG_STR;     je .La32c_os_arg_str
-    cmp ebx, BUILTIN_OS_EXIT;        je .La32c_os_exit
-    cmp ebx, BUILTIN_OS_EXEC;        je .La32c_os_exec
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_PRINT, .La32c_print
+    CASE ebx, BUILTIN_PRINTLN, .La32c_println
+    CASE ebx, BUILTIN_PANIC, .La32c_panic
+    CASE ebx, BUILTIN_ASSERT, .La32c_assert
+    CASE ebx, BUILTIN_STR_EQ, .La32c_str_eq
+    CASE ebx, BUILTIN_MEM_READ, .La32c_mrd32
+    CASE ebx, BUILTIN_MEM_READ8, .La32c_mrd8
+    CASE ebx, BUILTIN_MEM_READ16, .La32c_mrd16
+    CASE ebx, BUILTIN_MEM_READ32, .La32c_mrd32
+    CASE ebx, BUILTIN_MEM_WRITE, .La32c_mwr32
+    CASE ebx, BUILTIN_MEM_WRITE8, .La32c_mwr8
+    CASE ebx, BUILTIN_MEM_WRITE16, .La32c_mwr16
+    CASE ebx, BUILTIN_MEM_WRITE32, .La32c_mwr32
+    CASE ebx, BUILTIN_ADDR_OF, .La32c_addr_of
+    CASE ebx, BUILTIN_FN_PTR, .La32c_fn_ptr
+    CASE ebx, BUILTIN_ASM, .La32c_asm
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .La32c_fs_write_file
+    CASE ebx, BUILTIN_FS_READ_BYTES, .La32c_fs_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .La32c_fs_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .La32c_fs_write_exec
+    CASE ebx, BUILTIN_FS_EXISTS, .La32c_fs_exists
+    CASE ebx, BUILTIN_FS_IS_FILE, .La32c_fs_is_file
+    CASE ebx, BUILTIN_FS_IS_DIR, .La32c_fs_is_dir
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .La32c_fs_file_size
+    CASE ebx, BUILTIN_FS_RENAME, .La32c_fs_rename
+    CASE ebx, BUILTIN_FS_RMDIR, .La32c_fs_rmdir
+    CASE ebx, BUILTIN_FS_REMOVE, .La32c_fs_remove
+    CASE ebx, BUILTIN_FS_MKDIR, .La32c_fs_mkdir
+    CASE ebx, BUILTIN_OS_CHDIR, .La32c_os_chdir
+    CASE ebx, BUILTIN_OS_NOW_MS, .La32c_os_now_ms
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .La32c_sleep_ms
+    CASE ebx, BUILTIN_OS_PID, .La32c_os_pid
+    CASE ebx, BUILTIN_OS_ARGC, .La32c_os_argc
+    CASE ebx, BUILTIN_OS_ARG_STR, .La32c_os_arg_str
+    CASE ebx, BUILTIN_OS_EXIT, .La32c_os_exit
+    CASE ebx, BUILTIN_OS_EXEC, .La32c_os_exec
+    SWITCH_END
 
     # User function call: push args right-to-left on stack
     cmp rbx, qword ptr [rip + g_fn_count]
@@ -894,7 +871,7 @@ a32_emit_expr:
     push rcx
     mov r13, qword ptr [rip + g_code_len]
     mov edi, 0xEB000000; call a32_emit32
-    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; xor ecx, ecx; call patch_add
+    mov edi, r13d; mov esi, PATCH_CALL_FN; mov edx, ebx; call patch_add_plain
     pop rcx
     test ecx, ecx; jz .La32e_ret
     shl ecx, 2
@@ -939,7 +916,7 @@ a32_emit_expr:
     mov edi, HELPER_TRAP; call a32_emit_bl_helper; jmp .La32e_ret
 
 .La32c_assert:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, 0xE3500000; call a32_emit32
     mov edi, CC_EQ; xor esi, esi; call a32_emit_b_trap; jmp .La32e_ret
 
@@ -956,7 +933,7 @@ a32_emit_expr:
 .La32c_mrd16: mov r14d, TY_U16; jmp .La32c_mrd
 .La32c_mrd32: mov r14d, TY_U32
 .La32c_mrd:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, 0xE1A02000; call a32_emit32
     mov edi, r14d; call a32_load_r2
     cmp ebx, BUILTIN_MEM_READ; jne .La32e_ret
@@ -1039,35 +1016,36 @@ a32_emit_expr:
     mov edi, HELPER_OS_ARGC; call a32_emit_bl_helper; jmp .La32e_ret
 
 .La32c_os_arg_str:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, HELPER_OS_ARG; call a32_emit_bl_helper; jmp .La32e_ret
 
 .La32c_sleep_ms:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, HELPER_OS_MISC; call a32_emit_bl_helper; jmp .La32e_ret
 
 .La32c_os_pid:
-    mov edi, 0xE1A0C007; call a32_emit32            # mov r12, r7
-    mov edi, 0xE3A07014; call a32_emit32            # SYS_getpid = 20
-    mov edi, 0xEF000000; call a32_emit32            # svc #0
-    mov edi, 0xE1A0700C; call a32_emit32            # mov r7, r12
-    mov edi, 0xE3A01000; call a32_emit32            # mov r1, #0
+    WORDS
+    .long 0xE1A0C007         # mov r12, r7
+    .long 0xE3A07014         # SYS_getpid = 20
+    .long 0xEF000000         # svc #0
+    .long 0xE1A0700C         # mov r7, r12
+    .long 0xE3A01000         # mov r1, #0
+    WORDS_END
     jmp .La32e_ret
 
 .La32c_os_exit:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
-    mov edi, 0xE3A070F8; call a32_emit32            # mov r7, #248
-    mov edi, 0xEF000000; call a32_emit32            # svc #0
+    call a32_expr_a
+    WORD_PAIR 0xE3A070F8, 0xEF000000  # mov r7, #248 ; svc #0
     jmp .La32e_ret
 
 .La32c_os_exec:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, HELPER_OS_EXEC; call a32_emit_bl_helper
     mov edi, 0xE1A01FC0; call a32_emit32            # mov r1, r0, asr #31
     jmp .La32e_ret
 
 .La32c_fs_exists:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     mov edi, HELPER_FS_EXISTS; call a32_emit_bl_helper; jmp .La32e_ret
 
 .La32c_fs_is_file:
@@ -1077,7 +1055,7 @@ a32_emit_expr:
 .La32c_fs_file_size:
     xor r14d, r14d
 .La32c_stat:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     test r14d, r14d; jnz 1f
     mov edi, dword ptr [r12 + NODE_OFF_D]; mov esi, 3; call a32_lea_var
 1:  mov edi, 2; mov esi, r14d; call a32_mov_imm32
@@ -1105,7 +1083,7 @@ a32_emit_expr:
 .La32c_fs_mkdir:
     mov r14d, 39                                   # SYS_mkdir
 .La32c_path:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]; call a32_emit_expr
+    call a32_expr_a
     cmp r14d, 39; jne .La32c_path_call
     mov edi, 1; mov esi, 0755; call a32_mov_imm32
 .La32c_path_call:
@@ -1152,10 +1130,8 @@ a32_emit_expr:
     mov rax, r14; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]; call a32_emit_expr # r1:r0 = len
     mov edi, 2; call a32_pop                        # r2 = cap
-    mov edi, 0xE3510000; call a32_emit32            # cmp r1, #0
-    mov edi, 0xB3A02000; call a32_emit32            # movlt r2, #0
-    mov edi, 0x01500002; call a32_emit32            # cmpeq r0, r2
-    mov edi, 0x31A02000; call a32_emit32            # movlo r2, r0
+    WORD_PAIR 0xE3510000, 0xB3A02000  # cmp r1, #0 ; movlt r2, #0
+    WORD_PAIR 0x01500002, 0x31A02000  # cmpeq r0, r2 ; movlo r2, r0
     mov edi, 1; call a32_pop                        # r1 = ptr
     xor edi, edi; call a32_pop                      # r0 = path
     mov edi, 3; mov esi, r15d; call a32_mov_imm32   # r3 = mode

@@ -64,6 +64,135 @@ if python3 "$ROOT/tests/cli/busy_output.py" "$LUMA"; then
 else
     fail "Rebuilding a busy executable"
 fi
+if python3 "$ROOT/tests/regressions/rebuild_after_run.py" "$LUMA"; then
+    ok "A rebuilt program runs while another process holds the old file"
+else
+    fail "Running a rebuilt program"
+fi
+if python3 "$ROOT/tests/cli/bytes_ops.py" "$LUMA"; then
+    ok "Byte operations and SHA-1 are right at every length"
+else
+    fail "Byte operations or SHA-1"
+fi
+if python3 "$ROOT/tests/cli/entry_guard.py" "$LUMA"; then
+    ok "Recursive base cases are right for every comparison and type"
+else
+    fail "Recursive base cases"
+fi
+if python3 "$ROOT/tests/regressions/saved_registers.py" "$LUMA"; then
+    ok "Functions keep the register values of their callers"
+else
+    fail "Register values lost across a call"
+fi
+if python3 "$ROOT/tests/regressions/boot_sector.py" "$LUMA"; then
+    ok "A boot sector prints every line"
+else
+    fail "Boot sector output"
+fi
+if python3 "$ROOT/tests/regressions/no_crash.py" "$LUMA"; then
+    ok "The compiler never crashes on any target"
+else
+    fail "Compiler crash on some target"
+fi
+if python3 "$ROOT/tests/regressions/hidden_calls.py" "$LUMA"; then
+    ok "Registers survive string joins and comparisons"
+else
+    fail "Registers are lost in string joins or comparisons"
+fi
+if python3 "$ROOT/tests/regressions/new_project.py" "$LUMA"; then
+    ok "New projects run on this computer"
+else
+    fail "New projects do not run on this computer"
+fi
+if python3 "$ROOT/tests/cli/if_divide.py" "$LUMA"; then
+    ok "Divisions in a branch-free if"
+else
+    fail "Divisions in a branch-free if"
+fi
+if python3 "$ROOT/tests/regressions/loop_memory.py" "$LUMA"; then
+    ok "Loops reuse string memory and keep strings that leave"
+else
+    fail "Loops keep memory or lose strings"
+fi
+if python3 "$ROOT/tests/regressions/cross_constants.py" "$LUMA"; then
+    ok "Composed loop constants"
+else
+    fail "Composed loop constants are wrong"
+fi
+if python3 "$ROOT/tests/regressions/guard_pages.py" "$LUMA"; then
+    ok "Library routines stay inside their buffers"
+else
+    fail "A library routine reads or writes past a buffer"
+fi
+if python3 "$ROOT/tests/regressions/same_bytes.py" "$LUMA"; then
+    ok "Every build gives the same bytes twice"
+else
+    fail "Every build gives the same bytes twice"
+fi
+if python3 "$ROOT/tools/pack_texts.py" --check; then
+    ok "Packed texts match compiler/texts"
+else
+    fail "Packed texts match compiler/texts"
+fi
+if python3 "$ROOT/tests/regressions/translator.py" "$LUMA"; then
+    ok "ARM64 translation keeps every statement"
+else
+    fail "ARM64 translation keeps every statement"
+fi
+
+if python3 "$ROOT/tests/regressions/c_calls.py" "$LUMA"; then
+    ok "calls between C and Luma (x86-64 System V)"
+else
+    fail "calls between C and Luma (x86-64 System V)"
+fi
+
+if python3 "$ROOT/tests/regressions/cortex_m.py" "$LUMA"; then
+    ok "addresses and strings on Cortex-M"
+else
+    fail "addresses and strings on Cortex-M"
+fi
+
+if python3 "$ROOT/tests/regressions/many_files.py" "$LUMA"; then
+    ok "programs with hundreds of source files"
+else
+    fail "programs with hundreds of source files"
+fi
+
+if python3 "$ROOT/tests/regressions/libc_digests.py" "$LUMA"; then
+    ok "C library digests on each level of x86-64 processor"
+else
+    fail "C library digests on each level of x86-64 processor"
+fi
+if python3 "$ROOT/tests/regressions/cpu_features.py" "$LUMA"; then
+    ok "Crypto on ARM64 processors without crypto instructions"
+else
+    fail "Crypto needs instructions that some ARM64 processors lack"
+fi
+if python3 "$ROOT/tests/cli/digest_lengths.py" "$LUMA"; then
+    ok "SHA-1 and Base64 of every length"
+else
+    fail "SHA-1 or Base64 is wrong for some length"
+fi
+if python3 "$ROOT/tests/regressions/limits.py" "$LUMA"; then
+    ok "Very large and very deep programs run or give a named error"
+else
+    fail "Very large and very deep programs"
+fi
+if python3 "$ROOT/tests/fuzz/hostile.py" "$LUMA" --count 2000; then
+    ok "Damaged source files never crash or hang the compiler"
+else
+    fail "Damaged source files crash or hang the compiler"
+fi
+if python3 "$ROOT/tests/fuzz/programs.py" "$LUMA" --count 400; then
+    ok "Random programs give the calculated results in every build mode"
+else
+    fail "Random programs give wrong results"
+fi
+if python3 "$ROOT/tests/cli/ext_isolation.py" "$LUMA"; then
+    ok "Every crypto, encoding, time, path and network extension works on its own"
+else
+    fail "Extension operations linked on their own"
+fi
 
 # 3. Direct script mode (Python/Node style) — hello.lm
 OUT="$("$LUMA" "$ROOT/examples/scripts/hello.lm")"
@@ -151,6 +280,12 @@ if python3 "$ROOT/tests/cli/stdlib_ext.py" "$LUMA"; then
     ok "Standard library hashes, HMAC and byte counts"
 else
     fail "Standard library extensions"
+fi
+
+if sh "$ROOT/tests/libc_ext/all.sh" "$LUMA"; then
+    ok "C library builtins: native, linked, TLS, threads, leaks and libc comparison"
+else
+    fail "C library builtins"
 fi
 
 if as -64 -I "$ROOT" -o "$TMP/rand_initial.o" "$ROOT/tests/cli/rand_initial.s" &&
@@ -304,7 +439,7 @@ else
 fi
 
 # 11d. Output must be identical with default multi-core and --single-core
-for SRC in "$ROOT"/tests/run/*.lm; do
+for SRC in "$ROOT"/tests/run/*.lm "$ROOT"/tests/regressions/*.lm; do
     NAME="$(basename "$SRC" .lm)"
     EXPECTED="$(cat "${SRC%.lm}.out")"
     MC_RC=0; MC_OUT="$("$LUMA" "$SRC" 2>&1)" || MC_RC=$?

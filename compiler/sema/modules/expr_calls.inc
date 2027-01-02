@@ -99,7 +99,7 @@ sema_expr:
     add r14, qword ptr [rip + g_nodes]
     cmp dword ptr [r14 + NODE_OFF_KIND], NODE_CALL
     jne .Lse_ret
-    cmp dword ptr [r14 + NODE_OFF_SYM], 0x10000
+    cmp dword ptr [r14 + NODE_OFF_SYM], BUILTIN_BASE
     jae .Lse_ret
     mov dword ptr [r12 + NODE_OFF_EXTRA], 1
     or dword ptr [r14 + NODE_OFF_FLAGS], FLAG_FN_ASYNC
@@ -137,9 +137,7 @@ sema_expr:
     lea rcx, [rip + .Le_lit_cause]
     lea r8, [rip + .Le_lit_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_int_nb:
     mov eax, TY_I64
     test dword ptr [r12 + NODE_OFF_FLAGS], FLAG_LIT_BIG
@@ -204,9 +202,7 @@ sema_expr:
     lea r8, [rip + .Le_noindex_help]
 .Lse_noindex_report:
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -266,14 +262,11 @@ sema_expr:
     lea rcx, [rip + .Le_arrlit_cause]
     lea r8, [rip + .Le_arrlit_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_i64
 
 .Lse_cast:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov dword ptr [r12 + NODE_OFF_AUX], r13d    # record source type for float/int codegen
     mov r14d, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -302,9 +295,7 @@ sema_expr:
     lea rcx, [rip + .Le_cast_cause]
     lea r8, [rip + .Le_cast_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r14d, TY_I64
 .Lse_cast_ok:
     mov dword ptr [r12 + NODE_OFF_TYPE], r14d
@@ -331,7 +322,7 @@ sema_expr:
     call sema_find_fn
     cmp rax, -1
     je .Lse_id_undef
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_id_undef
     mov r13, rax                            # fn_idx
     shl rax, FN_SHIFT
@@ -389,9 +380,7 @@ sema_expr:
     lea rcx, [rip + .Le_undef_var_cause]
     lea r8, [rip + .Le_undef_var_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     jmp .Lse_ret
 
@@ -437,15 +426,12 @@ sema_expr:
     lea rdx, [rip + .Le_unsafe_var_title]
     lea rcx, [rip + .Le_unsafe_var_cause]
     lea r8, [rip + .Le_unsafe_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
     jmp .Lse_ret
 
 .Lse_unary:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
     cmp ecx, TOK_BANG
@@ -471,9 +457,7 @@ sema_expr:
     lea rcx, [rip + .Le_neg_cause]
     lea r8, [rip + .Le_neg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_un_typed:
     mov dword ptr [r12 + NODE_OFF_TYPE], r13d
     mov eax, r13d
@@ -489,11 +473,9 @@ sema_expr:
     je .Lse_bin_logic
     cmp ecx, TOK_OR
     je .Lse_bin_logic
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax           # lhs type
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax           # rhs type
 
     mov ecx, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -538,9 +520,7 @@ sema_expr:
     lea rcx, [rip + .Le_ty_mix_cause]
     lea r8, [rip + .Le_ty_mix_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov r15d, r13d
 .Lse_bin_typed:
     mov dword ptr [r12 + NODE_OFF_AUX], r15d     # operand type (drives signed/unsigned codegen)
@@ -629,19 +609,35 @@ sema_expr:
     jmp .Lse_ret
 
 .Lse_bin_logic:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     push qword ptr [rip + s_narrow_cnt]
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_AND
+    # In `a && b && c` the checks found in `a` are still on the stack, just above its end.
+    mov rax, rdi
+    shl rax, NODE_SHIFT
+    add rax, qword ptr [rip + g_nodes]
+    cmp rax, qword ptr [rip + s_narrow_node]
+    jne 3f
+    mov ecx, dword ptr [rax + NODE_OFF_EXTRA]
+    cmp ecx, dword ptr [r12 + NODE_OFF_EXTRA]
+    jne 3f
+    mov rcx, qword ptr [rip + s_narrow_top]
+    mov qword ptr [rip + s_narrow_cnt], rcx
+    mov rdi, qword ptr [rax + NODE_OFF_B]
+3:  cmp dword ptr [r12 + NODE_OFF_EXTRA], TOK_AND
     jne 2f
     call sema_narrow_from_true_cond
     jmp 1f
 2:  call sema_narrow_from_false_cond
-1:  mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+1:  push qword ptr [rip + s_narrow_cnt]
+    push 0                                  # keep the stack aligned
+    call sema_expr_b
     mov r14d, eax
+    mov qword ptr [rip + s_narrow_node], r12
+    mov rax, qword ptr [rsp + 8]
+    mov qword ptr [rip + s_narrow_top], rax
+    add rsp, 16
     pop qword ptr [rip + s_narrow_cnt]
     jmp .Lse_bin_cmp
 .Lse_bin_tyerr:
@@ -651,9 +647,7 @@ sema_expr:
     lea rcx, [rip + .Le_ty_op_cause]
     lea r8, [rip + .Le_ty_op_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     mov eax, TY_I64
     jmp .Lse_ret
@@ -670,9 +664,7 @@ sema_expr:
     lea rcx, [rip + .Le_ty_strcmp_cause]
     lea r8, [rip + .Le_ty_strcmp_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_bin_bool:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_BOOL
     mov eax, TY_BOOL
@@ -806,7 +798,7 @@ sema_expr:
     xor r15d, r15d
     cmp rax, -1
     je .Lse_c_args_with_hint
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_c_args_with_hint
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
@@ -941,7 +933,7 @@ sema_expr:
     call sema_find_fn
     cmp rax, -1
     je .Lse_c_try_gfn
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_bi_net
     jmp .Lse_c_user
 
@@ -951,7 +943,7 @@ sema_expr:
     mov rsi, r15
     call sema_find_gfn
     cmp rax, -1
-    je .Lse_c_maybe_await
+    je .Lse_c_libc
     mov edi, eax
     mov rsi, r12
     call sema_call_gfn
@@ -959,6 +951,13 @@ sema_expr:
     je .Lse_c_undef
     mov qword ptr [r12 + NODE_OFF_C], 0
     jmp .Lse_c_user
+
+.Lse_c_libc:
+    # C and POSIX functions the compiler provides
+    cmp qword ptr [r12 + NODE_OFF_C], 0; jne .Lse_c_undef
+    call sema_libc_builtin
+    cmp rax, -1
+    jne .Lse_c_user
 
 .Lse_c_maybe_await:
     # A declared callable named `await` takes precedence. For the operator
@@ -1006,38 +1005,13 @@ sema_expr:
     mov qword ptr [r12 + NODE_OFF_B], 0
     jmp .Lse_c_user
 10: shl rax, IMP_SHIFT
-    mov rcx, qword ptr [rip + g_imp_tab]
-    mov eax, dword ptr [rcx + rax + IMP_OFF_TARGET]
-    cmp eax, MOD_BUILTIN_NET
-    je .Lse_c_ns_net
-    cmp eax, MOD_BUILTIN_FS
-    je .Lse_c_ns_fs
-    cmp eax, MOD_BUILTIN_OS
-    je .Lse_c_ns_os
-    cmp eax, MOD_BUILTIN_MATH
-    je .Lse_c_ns_math
-    cmp eax, MOD_BUILTIN_UEFI
-    je .Lse_c_ns_uefi
-    cmp eax, MOD_BUILTIN_SYNC
-    je .Lse_c_ns_sync
-    cmp eax, MOD_BUILTIN_JSON
-    je .Lse_c_ns_json
-    cmp eax, MOD_BUILTIN_REGEX
-    je .Lse_c_ns_regex
-    cmp eax, MOD_BUILTIN_CRYPTO
-    je .Lse_c_ns_crypto
-    cmp eax, MOD_BUILTIN_ENCODING
-    je .Lse_c_ns_enc
-    cmp eax, MOD_BUILTIN_TIME
-    je .Lse_c_ns_time
-    cmp eax, MOD_BUILTIN_RAND
-    je .Lse_c_ns_rand
-    cmp eax, MOD_BUILTIN_PATH
-    je .Lse_c_ns_path
-    cmp eax, MOD_BUILTIN_GZIP
-    je .Lse_c_ns_gzip
-    cmp eax, MOD_BUILTIN_TLS
-    je .Lse_c_ns_tls
+    add rax, qword ptr [rip + g_imp_tab]
+    mov rcx, rax
+    mov eax, dword ptr [rcx + IMP_OFF_TARGET]
+    call sema_builtin_module
+    test rdx, rdx
+    jnz .Lse_c_ns_builtin
+    mov eax, dword ptr [rcx + IMP_OFF_TARGET]
     # User file module namespace: look up exported function in target module
     push qword ptr [rip + g_cur_mod]
     mov qword ptr [rip + g_cur_mod], rax
@@ -1048,129 +1022,20 @@ sema_expr:
     pop qword ptr [rip + g_cur_mod]
     test rax, rax
     js .Lse_c_undef
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lse_c_undef
     mov rcx, rax
     shl rcx, FN_SHIFT
     add rcx, qword ptr [rip + g_fns]
-    movzx edx, byte ptr [rcx + FN_OFF_MOD]
+    movzx edx, word ptr [rcx + FN_OFF_MOD]
     cmp edx, ebx
     jne .Lse_c_undef
     test dword ptr [rcx + FN_OFF_FLAGS], FLAG_EXPORT
     jnz .Lse_c_user
     jmp .Lse_c_undef
-.Lse_c_ns_net:
+.Lse_c_ns_builtin:
     mov rdi, r14
     mov rsi, r15
-    call sema_net_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_fs:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_fs_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_os:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_os_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_math:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_math_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_uefi:
-    mov rdi, r14
-    mov rsi, r15
-    call sema_uefi_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_sync:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_sync_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_json:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_json_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_regex:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_regex_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_crypto:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_crypto_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_gzip:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_gzip_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_tls:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_tls_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_enc:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_encoding_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_time:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_time_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_rand:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_rand_tab]
-    call sema_tab_builtin_by_name
-    test eax, eax
-    jnz .Lse_bi_net
-    jmp .Lse_c_undef
-.Lse_c_ns_path:
-    mov rdi, r14
-    mov rsi, r15
-    lea rdx, [rip + .Lbi_path_tab]
     call sema_tab_builtin_by_name
     test eax, eax
     jnz .Lse_bi_net
@@ -1202,9 +1067,7 @@ sema_expr:
     lea rcx, [rip + .Le_undef_var_cause]
     lea r8, [rip + .Le_undef_var_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     mov eax, TY_I64
     jmp .Lse_ret
@@ -1217,9 +1080,7 @@ sema_expr:
     lea rcx, [rip + .Le_undef_fn_cause]
     lea r8, [rip + .Le_undef_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     mov eax, TY_I64
     jmp .Lse_ret
@@ -1261,9 +1122,7 @@ sema_expr:
     lea rcx, [rip + .Le_print_cause]
     lea r8, [rip + .Le_print_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_ret_void
 
 .Lse_bi_str_eq:
@@ -1272,22 +1131,14 @@ sema_expr:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne .Lse_arity_err_bi
     mov r13, qword ptr [r12 + NODE_OFF_A]
-    mov rdi, r13; mov esi, TY_STR; call sema_coerce
+    mov rdi, r13; call sema_want_str
     cmp eax, -1; je .Lse_bse_tyerr
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
-    mov rdi, r13; mov esi, TY_STR; call sema_coerce
+    mov rdi, r13; call sema_want_str
     cmp eax, -1; jne .Lse_bse_ok
 .Lse_bse_tyerr:
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 .Lse_bse_ok:
     mov eax, TY_BOOL
     jmp .Lse_ret
@@ -1298,19 +1149,10 @@ sema_expr:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne .Lse_ret_void
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_bi_assert:
@@ -1327,18 +1169,9 @@ sema_expr:
     mov rax, qword ptr [r12 + NODE_OFF_A]
     shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1; jne .Lse_ret_void
-2:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+2:  call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_bi_x86_check:
@@ -1363,9 +1196,7 @@ sema_expr:
     lea rcx, [rip + .Le_port_cause]
     lea r8, [rip + .Le_port_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     ret
 
 .Lse_bi_inb:
@@ -1373,20 +1204,14 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_U8
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]; lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]; lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_unsafe
 1:  call .Lse_bi_x86_check
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_A]
     mov esi, TY_U16; call sema_coerce
     cmp eax, -1; jne 2f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_arg
 2:  mov eax, TY_U8
     jmp .Lse_ret
 
@@ -1395,10 +1220,7 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]; lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]; lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_unsafe
 1:  call .Lse_bi_x86_check
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne .Lse_arity_err_bi
@@ -1410,10 +1232,7 @@ sema_expr:
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
     mov esi, TY_U8; call sema_coerce
     cmp eax, -1; jne .Lse_ret_void
-2:  mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]; lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+2:  call sema_err_arg
     jmp .Lse_ret_void
 
 .Lse_bi_asm:
@@ -1421,10 +1240,7 @@ sema_expr:
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_VOID
     cmp qword ptr [rip + s_in_unsafe], 0
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_unsafe_code]; lea rdx, [rip + .Le_unsafe_op_title]
-    lea rcx, [rip + .Le_unsafe_op_cause]; lea r8, [rip + .Le_unsafe_op_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    call sema_err_unsafe
 1:  cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rax, qword ptr [r12 + NODE_OFF_A]
@@ -1434,7 +1250,7 @@ sema_expr:
     mov edi, dword ptr [r12 + NODE_OFF_TOK]
     lea rsi, [rip + .Le_ty_code]; lea rdx, [rip + .Le_asm_title]
     lea rcx, [rip + .Le_asm_cause]; lea r8, [rip + .Le_asm_help]
-    xor r9d, r9d; push qword ptr [rip + g_cur_fn_tok]; call diag_report_tok; add rsp, 8
+    xor r9d, r9d; call diag_report_fn
     jmp .Lse_ret_void
 
 .Lse_bi_int_parse:
@@ -1444,24 +1260,13 @@ sema_expr:
     mov esi, TY_STR
     call result_intern
     mov r15d, eax                           # res_ty = Result<T, str>
-    mov dword ptr [r12 + NODE_OFF_TYPE], r15d
-    mov edi, r15d
-    call sema_alloc_temp_var
+    call sema_temp_for
     mov qword ptr [r12 + NODE_OFF_D], rax   # hidden Result temp slot
     mov rdi, qword ptr [r12 + NODE_OFF_A]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 1:  mov eax, r15d
     jmp .Lse_ret
 
@@ -1480,8 +1285,7 @@ sema_expr:
 # --- Method Call Resolution (`expr.method(args...)`) ---
 .Lse_method:
     # Evaluate receiver FIRST so combinators, optionals, and struct methods can hint closures
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax                           # receiver type
 
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
@@ -1559,9 +1363,7 @@ sema_expr:
     lea rcx, [rip + .Le_qq_rhs_cause]
     lea r8, [rip + .Le_qq_rhs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_mou_ok
 .Lse_mou_chain:
     mov rdi, rbx
@@ -1584,8 +1386,7 @@ sema_expr:
     call sema_hint_push
     mov edi, 1; mov esi, TY_UNKNOWN; mov edx, ebx; xor ecx, ecx
     call sema_hint_set
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     call sema_hint_pop
     mov r14d, eax                           # cb_ty
     cmp r14d, TY_FN_BASE; jb .Lse_m_comb_badcb
@@ -1725,8 +1526,7 @@ sema_expr:
 31: call sema_hint_push
     mov edi, 1; mov esi, edx; mov edx, r14d; xor ecx, ecx
     call sema_hint_set
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     call sema_hint_pop
     mov ecx, eax                            # cb_ty
     cmp ecx, TY_FN_BASE; jb .Lse_m_comb_badcb
@@ -1763,7 +1563,7 @@ sema_expr:
     # 1-arg value combinators: includes(10), indexOf(11), lastIndexOf(12) -> arg0: elem_ty
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    call sema_expr_b
     mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, r14d; call sema_coerce
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, ebx; mov esi, r15d; mov edx, r14d
@@ -1775,8 +1575,8 @@ sema_expr:
     # join(sep: str): str
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; mov esi, TY_STR; call sema_coerce
+    call sema_expr_b
+    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_want_str
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, 13; mov esi, r15d; mov edx, TY_STR
     mov ecx, dword ptr [r12 + NODE_OFF_TOK]
@@ -1792,10 +1592,10 @@ sema_expr:
     movsxd r9, dword ptr [rax + NODE_OFF_NEXT]
     push r8; push r9
     mov rdi, r8; call sema_expr
-    mov rdi, qword ptr [rsp + 8]; mov esi, TY_I64; call sema_coerce
+    mov rdi, qword ptr [rsp + 8]; call sema_want_i64
     cmp eax, -1; je 1f
     mov rdi, qword ptr [rsp]; call sema_expr
-    mov rdi, qword ptr [rsp]; mov esi, TY_I64; call sema_coerce
+    mov rdi, qword ptr [rsp]; call sema_want_i64
 1:  pop r9; pop r8
     cmp eax, -1; je .Lse_m_comb_badcb
     mov edi, 14; mov esi, r15d; mov edx, TY_I64
@@ -1807,7 +1607,7 @@ sema_expr:
     # concat(other: Vec<T> | readonly T[] | T[N]): Vec<T>
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
-    mov rdi, qword ptr [r12 + NODE_OFF_B]; call sema_expr
+    call sema_expr_b
     mov ecx, eax                            # other_ty
     mov edi, ecx; call ty_vec_elem
     test eax, eax; jz 1f
@@ -1891,15 +1691,7 @@ sema_expr:
     jmp .Lse_c_user
 
 .Lse_m_comb_badcb:
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1935,8 +1727,7 @@ sema_expr:
     jmp 13b
 
 .Lse_method_after_args:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax                           # receiver type
     cmp dword ptr [r12 + NODE_OFF_SYM], BUILTIN_TO_STRING
     jne 14f
@@ -2175,9 +1966,7 @@ sema_expr:
     lea rcx, [rip + .Le_m_undef_cause]
     lea r8, [rip + .Le_m_undef_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -2199,15 +1988,7 @@ sema_expr:
     cmp r13d, TY_STR;  je 1f
     mov edi, r13d; call ty_is_int; test eax, eax; jnz 1f
     mov edi, r13d; call ty_is_float; test eax, eax; jnz 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 1:  mov eax, TY_STR
     jmp .Lse_ret
 
@@ -2234,11 +2015,11 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 2
     jne .Lse_arity_err_bi
     mov r13, qword ptr [r12 + NODE_OFF_B]
-    mov rdi, r13; mov esi, TY_I64; call sema_coerce
+    mov rdi, r13; call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr_str
     mov rax, r13; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     movsxd rdi, dword ptr [rax + NODE_OFF_NEXT]
-    mov esi, TY_I64; call sema_coerce
+    call sema_want_i64
     cmp eax, -1; je .Lsbn_tyerr_str
     mov eax, TY_STR
     jmp .Lse_ret
@@ -2257,19 +2038,10 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 1:  mov eax, TY_BOOL
     jmp .Lse_ret
 
@@ -2279,19 +2051,10 @@ sema_cache_loop_len:
     cmp dword ptr [r12 + NODE_OFF_EXTRA], 1
     jne .Lse_arity_err_bi
     mov rdi, qword ptr [r12 + NODE_OFF_B]
-    mov esi, TY_STR
-    call sema_coerce
+    call sema_want_str
     cmp eax, -1
     jne 1f
-    mov edi, dword ptr [r12 + NODE_OFF_TOK]
-    lea rsi, [rip + .Le_ty_code]
-    lea rdx, [rip + .Le_ty_arg_title]
-    lea rcx, [rip + .Le_ty_arg_cause]
-    lea r8, [rip + .Le_ty_arg_help]
-    xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call sema_err_arg
 1:  mov edi, TY_OPT_BASE + TY_I64
     call sema_alloc_temp_var
     mov qword ptr [r12 + NODE_OFF_D], rax   # temp 16B i64? slot
@@ -2318,158 +2081,160 @@ sema_cache_loop_len:
     mov ebx, eax                            # builtin id
     mov r13d, dword ptr [r12 + NODE_OFF_EXTRA] # argc
     mov r14, qword ptr [r12 + NODE_OFF_A]   # arg0
-    cmp ebx, BUILTIN_FS_OPEN_READ;  je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_OPEN_WRITE; je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_OPEN_APPEND;je .Lsbf_stream_open
-    cmp ebx, BUILTIN_FS_READ;       je .Lsbf_stream_io
-    cmp ebx, BUILTIN_FS_WRITE;      je .Lsbf_stream_io
-    cmp ebx, BUILTIN_FS_CLOSE;      je .Lsbf_stream_close
-    cmp ebx, BUILTIN_MATH_SQRT;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ABS;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_FLOOR;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_CEIL;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ROUND;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_TRUNC;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_SIN;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_COS;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_TAN;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_EXP;       je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LN;        je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LOG2;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_LOG10;     je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ATAN;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ASIN;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_ACOS;      je .Lsbm_unary
-    cmp ebx, BUILTIN_MATH_IS_NAN;    je .Lsbm_unary_bool
-    cmp ebx, BUILTIN_MATH_IS_INF;    je .Lsbm_unary_bool
-    cmp ebx, BUILTIN_MATH_MIN;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_MAX;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_FMOD;      je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_POW;       je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_ATAN2;     je .Lsbm_binary
-    cmp ebx, BUILTIN_MATH_PI;        je .Lsbm_const
-    cmp ebx, BUILTIN_MATH_E;         je .Lsbm_const
-    cmp ebx, BUILTIN_NET_TCP_LISTEN; je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_TCP_LISTEN_REUSE; je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_UDP_BIND;   je .Lsbn_listen_bind
-    cmp ebx, BUILTIN_NET_RECV_BYTES; je .Lsbn_wait
-    cmp ebx, BUILTIN_NET_SEND_BYTES; je .Lsbn_send_bytes
-    cmp ebx, BUILTIN_NET_COPY_BYTES; je .Lsbn_copy_bytes
-    cmp ebx, BUILTIN_NET_FIND_HDR;   je .Lsbn_find_hdr
-    cmp ebx, BUILTIN_NET_UDP_RECV_FROM; je .Lsbn_udp_recv_from
-    cmp ebx, BUILTIN_NET_UDP_SEND_BYTES; je .Lsbn_udp_send_bytes
-    cmp ebx, BUILTIN_NET_UDP_RECV_BATCH; je .Lsbn_udp_recv_batch
-    cmp ebx, BUILTIN_NET_UDP_SEND_BATCH; je .Lsbn_udp_send_batch
-    cmp ebx, BUILTIN_NET_READ_U32BE;  je .Lsbn_read_u32be
-    cmp ebx, BUILTIN_NET_WRITE_U32BE; je .Lsbn_write_u32be
-    cmp ebx, BUILTIN_NET_READ_U64BE;  je .Lsbn_read_u32be
-    cmp ebx, BUILTIN_NET_WRITE_U64BE; je .Lsbn_write_u32be
-    cmp ebx, BUILTIN_NET_EQ_BYTES;    je .Lsbn_eq_bytes
-    cmp ebx, BUILTIN_NET_WAIT;       je .Lsbn_wait
-    cmp ebx, BUILTIN_NET_TCP_ACCEPT; je .Lsbn_accept
-    cmp ebx, BUILTIN_NET_CLOSE;      je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_TCP_CONNECT;je .Lsbn_str_i64
-    cmp ebx, BUILTIN_NET_SEND;       je .Lsbn_i64_str
-    cmp ebx, BUILTIN_NET_RECV;       je .Lsbn_recv
-    cmp ebx, BUILTIN_NET_UDP_RECV;   je .Lsbn_recv
-    cmp ebx, BUILTIN_NET_UDP_SENDTO; je .Lsbn_udp_sendto
-    cmp ebx, BUILTIN_FS_READ_FILE;   je .Lsbf_read_file
-    cmp ebx, BUILTIN_FS_WRITE_FILE;  je .Lsbf_write_file
-    cmp ebx, BUILTIN_FS_EXISTS;      je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_REMOVE;      je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_READ_LINE;   je .Lsbf_read_line
-    cmp ebx, BUILTIN_FS_READ_BYTES;  je .Lsbf_read_bytes
-    cmp ebx, BUILTIN_FS_WRITE_BYTES; je .Lsbf_write_bytes
-    cmp ebx, BUILTIN_FS_WRITE_EXEC;  je .Lsbf_write_bytes
-    cmp ebx, BUILTIN_FS_MKDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_RMDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_IS_DIR;      je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_IS_FILE;     je .Lsbf_exists
-    cmp ebx, BUILTIN_FS_FILE_SIZE;   je .Lsbf_remove
-    cmp ebx, BUILTIN_FS_RENAME;      je .Lsbf_write_file
-    cmp ebx, BUILTIN_FS_LIST_DIR;    je .Lsbf_list_dir
-    cmp ebx, BUILTIN_OS_ARGC;        je .Lsbo_argc
-    cmp ebx, BUILTIN_OS_ARG;         je .Lsbo_arg
-    cmp ebx, BUILTIN_OS_ARG_STR;     je .Lsbo_arg_str
-    cmp ebx, BUILTIN_OS_ENV;         je .Lsbo_env
-    cmp ebx, BUILTIN_OS_NOW_MS;      je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_EXIT;        je .Lsbo_exit
-    cmp ebx, BUILTIN_UEFI_ARCH;      je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_VENDOR;    je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_CMDLINE;   je .Lsbu_str
-    cmp ebx, BUILTIN_UEFI_SPEC_MAJ;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_SPEC_MIN;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_FW_REV;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_MEM_BYTES; je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_READ_KEY;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_WAIT_KEY;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_SYSTAB;    je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_IMGH;      je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_CLEAR;     je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_REBOOT;    je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_SHUTDOWN;  je .Lsbu_void_0
-    cmp ebx, BUILTIN_UEFI_SLEEP_MS;  je .Lsbu_void_i64
-    cmp ebx, BUILTIN_UEFI_EN_CURSOR; je .Lsbu_void_bool
-    cmp ebx, BUILTIN_UEFI_SETCOLOR;  je .Lsbu_void_2i64
-    cmp ebx, BUILTIN_UEFI_SETCURSOR; je .Lsbu_void_2i64
-    cmp ebx, BUILTIN_UEFI_FEXISTS;   je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_FSIZE;     je .Lsbu_i64_str
-    cmp ebx, BUILTIN_UEFI_READFILE;  je .Lsbu_optstr_str
-    cmp ebx, BUILTIN_UEFI_BOOTIMG;   je .Lsbu_i64_2str
-    cmp ebx, BUILTIN_UEFI_GOP_W;     je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_H;     je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_STRIDE;je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_FMT;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_SIZE;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_FB;    je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_GOP_RECT;  je .Lsbu_void_5i64
-    cmp ebx, BUILTIN_UEFI_ALLOC_PG;  je .Lsbu_unsafe_i64_1i64
-    cmp ebx, BUILTIN_UEFI_FREE_PG;   je .Lsbu_unsafe_void_2i64
-    cmp ebx, BUILTIN_UEFI_EXIT_BS;   je .Lsbu_unsafe_i64
-    cmp ebx, BUILTIN_UEFI_LOC_PROTO; je .Lsbu_unsafe_i64_2i64
-    cmp ebx, BUILTIN_UEFI_TIME_Y;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_MO;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_D;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_H;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_MI;   je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_TIME_S;    je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_WRITEFILE; je .Lsbu_bool_2str
-    cmp ebx, BUILTIN_UEFI_REMOVEFILE;je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_MKDIR;     je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_LISTDIR;   je .Lsbu_list_dir
-    cmp ebx, BUILTIN_UEFI_READ_BYTES;je .Lsbu_read_bytes
-    cmp ebx, BUILTIN_UEFI_WRITE_BYTES;je .Lsbu_write_bytes
-    cmp ebx, BUILTIN_UEFI_CON_COLS;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_CON_ROWS;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MCNT;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MODE;  je .Lsbu_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MW;    je .Lsbu_i64_i64
-    cmp ebx, BUILTIN_UEFI_GOP_MH;    je .Lsbu_i64_i64
-    cmp ebx, BUILTIN_UEFI_GOP_SETM;  je .Lsbu_bool_i64
-    cmp ebx, BUILTIN_UEFI_GETVAR;    je .Lsbu_optstr_str
-    cmp ebx, BUILTIN_UEFI_SETVAR;    je .Lsbu_bool_2str
-    cmp ebx, BUILTIN_UEFI_DELVAR;    je .Lsbu_bool_str
-    cmp ebx, BUILTIN_UEFI_SECBOOT;   je .Lsbu_bool_0
-    cmp ebx, BUILTIN_UEFI_CFGTAB;    je .Lsbu_unsafe_i64_2i64
-    cmp ebx, BUILTIN_UEFI_WATCHDOG;  je .Lsbu_bool_i64
-    cmp ebx, BUILTIN_OS_PID;         je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_FORK;        je .Lsbo_fork
-    cmp ebx, BUILTIN_OS_SLEEP_MS;    je .Lsbo_exit
-    cmp ebx, BUILTIN_OS_CWD;         je .Lsbo_cwd
-    cmp ebx, BUILTIN_OS_CHDIR;       je .Lsbf_remove
-    cmp ebx, BUILTIN_OS_EXEC;        je .Lsbo_exec
-    cmp ebx, BUILTIN_OS_EXEC_OUT;    je .Lsbo_exec_out
-    cmp ebx, BUILTIN_OS_STR_MARK;    je .Lsbo_str_scope
-    cmp ebx, BUILTIN_OS_STR_REWIND;  je .Lsbo_str_scope
-    cmp ebx, BUILTIN_OS_STR_ALLOC;   je .Lsbo_str_alloc
-    cmp ebx, BUILTIN_OS_PTR_TO_STR;  je .Lsbo_ptr_to_str
-    cmp ebx, BUILTIN_NET_SET_NONBLOCK; je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_PEER_IPV4;    je .Lsbn_i64_1
-    cmp ebx, BUILTIN_NET_EPOLL_CREATE; je .Lsbn_i64_0
-    cmp ebx, BUILTIN_NET_EPOLL_ADD;    je .Lsbn_i64_3
-    cmp ebx, BUILTIN_NET_EPOLL_MOD;    je .Lsbn_i64_3
-    cmp ebx, BUILTIN_NET_EPOLL_DEL;    je .Lsbn_i64_2
-    cmp ebx, BUILTIN_NET_EPOLL_WAIT;   je .Lsbn_epoll_wait
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_FS_OPEN_READ, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_OPEN_WRITE, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_OPEN_APPEND, .Lsbf_stream_open
+    CASE ebx, BUILTIN_FS_READ, .Lsbf_stream_io
+    CASE ebx, BUILTIN_FS_WRITE, .Lsbf_stream_io
+    CASE ebx, BUILTIN_FS_CLOSE, .Lsbf_stream_close
+    CASE ebx, BUILTIN_MATH_SQRT, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ABS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_FLOOR, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_CEIL, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ROUND, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_TRUNC, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_SIN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_COS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_TAN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_EXP, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LOG2, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_LOG10, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ATAN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ASIN, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_ACOS, .Lsbm_unary
+    CASE ebx, BUILTIN_MATH_IS_NAN, .Lsbm_unary_bool
+    CASE ebx, BUILTIN_MATH_IS_INF, .Lsbm_unary_bool
+    CASE ebx, BUILTIN_MATH_MIN, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_MAX, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_FMOD, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_POW, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_ATAN2, .Lsbm_binary
+    CASE ebx, BUILTIN_MATH_PI, .Lsbm_const
+    CASE ebx, BUILTIN_MATH_E, .Lsbm_const
+    CASE ebx, BUILTIN_NET_TCP_LISTEN, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_TCP_LISTEN_REUSE, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_UDP_BIND, .Lsbn_listen_bind
+    CASE ebx, BUILTIN_NET_RECV_BYTES, .Lsbn_wait
+    CASE ebx, BUILTIN_NET_SEND_BYTES, .Lsbn_send_bytes
+    CASE ebx, BUILTIN_NET_COPY_BYTES, .Lsbn_copy_bytes
+    CASE ebx, BUILTIN_NET_FIND_HDR, .Lsbn_find_hdr
+    CASE ebx, BUILTIN_NET_UDP_RECV_FROM, .Lsbn_udp_recv_from
+    CASE ebx, BUILTIN_NET_UDP_SEND_BYTES, .Lsbn_udp_send_bytes
+    CASE ebx, BUILTIN_NET_UDP_RECV_BATCH, .Lsbn_udp_recv_batch
+    CASE ebx, BUILTIN_NET_UDP_SEND_BATCH, .Lsbn_udp_send_batch
+    CASE ebx, BUILTIN_NET_READ_U32BE, .Lsbn_read_u32be
+    CASE ebx, BUILTIN_NET_WRITE_U32BE, .Lsbn_write_u32be
+    CASE ebx, BUILTIN_NET_READ_U64BE, .Lsbn_read_u32be
+    CASE ebx, BUILTIN_NET_WRITE_U64BE, .Lsbn_write_u32be
+    CASE ebx, BUILTIN_NET_EQ_BYTES, .Lsbn_eq_bytes
+    CASE ebx, BUILTIN_NET_WAIT, .Lsbn_wait
+    CASE ebx, BUILTIN_NET_TCP_ACCEPT, .Lsbn_accept
+    CASE ebx, BUILTIN_NET_CLOSE, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_TCP_CONNECT, .Lsbn_str_i64
+    CASE ebx, BUILTIN_NET_SEND, .Lsbn_i64_str
+    CASE ebx, BUILTIN_NET_RECV, .Lsbn_recv
+    CASE ebx, BUILTIN_NET_UDP_RECV, .Lsbn_recv
+    CASE ebx, BUILTIN_NET_UDP_SENDTO, .Lsbn_udp_sendto
+    CASE ebx, BUILTIN_FS_READ_FILE, .Lsbf_read_file
+    CASE ebx, BUILTIN_FS_WRITE_FILE, .Lsbf_write_file
+    CASE ebx, BUILTIN_FS_EXISTS, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_REMOVE, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_READ_LINE, .Lsbf_read_line
+    CASE ebx, BUILTIN_FS_READ_BYTES, .Lsbf_read_bytes
+    CASE ebx, BUILTIN_FS_WRITE_BYTES, .Lsbf_write_bytes
+    CASE ebx, BUILTIN_FS_WRITE_EXEC, .Lsbf_write_bytes
+    CASE ebx, BUILTIN_FS_MKDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_RMDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_IS_DIR, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_IS_FILE, .Lsbf_exists
+    CASE ebx, BUILTIN_FS_FILE_SIZE, .Lsbf_remove
+    CASE ebx, BUILTIN_FS_RENAME, .Lsbf_write_file
+    CASE ebx, BUILTIN_FS_LIST_DIR, .Lsbf_list_dir
+    CASE ebx, BUILTIN_OS_ARGC, .Lsbo_argc
+    CASE ebx, BUILTIN_OS_ARG, .Lsbo_arg
+    CASE ebx, BUILTIN_OS_ARG_STR, .Lsbo_arg_str
+    CASE ebx, BUILTIN_OS_ENV, .Lsbo_env
+    CASE ebx, BUILTIN_OS_NOW_MS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_EXIT, .Lsbo_exit
+    CASE ebx, BUILTIN_UEFI_ARCH, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_VENDOR, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_CMDLINE, .Lsbu_str
+    CASE ebx, BUILTIN_UEFI_SPEC_MAJ, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_SPEC_MIN, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_FW_REV, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_MEM_BYTES, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_READ_KEY, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_WAIT_KEY, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_SYSTAB, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_IMGH, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_CLEAR, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_REBOOT, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_SHUTDOWN, .Lsbu_void_0
+    CASE ebx, BUILTIN_UEFI_SLEEP_MS, .Lsbu_void_i64
+    CASE ebx, BUILTIN_UEFI_EN_CURSOR, .Lsbu_void_bool
+    CASE ebx, BUILTIN_UEFI_SETCOLOR, .Lsbu_void_2i64
+    CASE ebx, BUILTIN_UEFI_SETCURSOR, .Lsbu_void_2i64
+    CASE ebx, BUILTIN_UEFI_FEXISTS, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_FSIZE, .Lsbu_i64_str
+    CASE ebx, BUILTIN_UEFI_READFILE, .Lsbu_optstr_str
+    CASE ebx, BUILTIN_UEFI_BOOTIMG, .Lsbu_i64_2str
+    CASE ebx, BUILTIN_UEFI_GOP_W, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_H, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_STRIDE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_FMT, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_SIZE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_FB, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_GOP_RECT, .Lsbu_void_5i64
+    CASE ebx, BUILTIN_UEFI_ALLOC_PG, .Lsbu_unsafe_i64_1i64
+    CASE ebx, BUILTIN_UEFI_FREE_PG, .Lsbu_unsafe_void_2i64
+    CASE ebx, BUILTIN_UEFI_EXIT_BS, .Lsbu_unsafe_i64
+    CASE ebx, BUILTIN_UEFI_LOC_PROTO, .Lsbu_unsafe_i64_2i64
+    CASE ebx, BUILTIN_UEFI_TIME_Y, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_MO, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_D, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_H, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_MI, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_TIME_S, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_WRITEFILE, .Lsbu_bool_2str
+    CASE ebx, BUILTIN_UEFI_REMOVEFILE, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_MKDIR, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_LISTDIR, .Lsbu_list_dir
+    CASE ebx, BUILTIN_UEFI_READ_BYTES, .Lsbu_read_bytes
+    CASE ebx, BUILTIN_UEFI_WRITE_BYTES, .Lsbu_write_bytes
+    CASE ebx, BUILTIN_UEFI_CON_COLS, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_CON_ROWS, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MCNT, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MODE, .Lsbu_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MW, .Lsbu_i64_i64
+    CASE ebx, BUILTIN_UEFI_GOP_MH, .Lsbu_i64_i64
+    CASE ebx, BUILTIN_UEFI_GOP_SETM, .Lsbu_bool_i64
+    CASE ebx, BUILTIN_UEFI_GETVAR, .Lsbu_optstr_str
+    CASE ebx, BUILTIN_UEFI_SETVAR, .Lsbu_bool_2str
+    CASE ebx, BUILTIN_UEFI_DELVAR, .Lsbu_bool_str
+    CASE ebx, BUILTIN_UEFI_SECBOOT, .Lsbu_bool_0
+    CASE ebx, BUILTIN_UEFI_CFGTAB, .Lsbu_unsafe_i64_2i64
+    CASE ebx, BUILTIN_UEFI_WATCHDOG, .Lsbu_bool_i64
+    CASE ebx, BUILTIN_OS_PID, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_FORK, .Lsbo_fork
+    CASE ebx, BUILTIN_OS_SLEEP_MS, .Lsbo_exit
+    CASE ebx, BUILTIN_OS_CWD, .Lsbo_cwd
+    CASE ebx, BUILTIN_OS_CHDIR, .Lsbf_remove
+    CASE ebx, BUILTIN_OS_EXEC, .Lsbo_exec
+    CASE ebx, BUILTIN_OS_EXEC_OUT, .Lsbo_exec_out
+    CASE ebx, BUILTIN_OS_STR_MARK, .Lsbo_str_scope
+    CASE ebx, BUILTIN_OS_STR_REWIND, .Lsbo_str_scope
+    CASE ebx, BUILTIN_OS_STR_ALLOC, .Lsbo_str_alloc
+    CASE ebx, BUILTIN_OS_PTR_TO_STR, .Lsbo_ptr_to_str
+    CASE ebx, BUILTIN_NET_SET_NONBLOCK, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_PEER_IPV4, .Lsbn_i64_1
+    CASE ebx, BUILTIN_NET_EPOLL_CREATE, .Lsbn_i64_0
+    CASE ebx, BUILTIN_NET_EPOLL_ADD, .Lsbn_i64_3
+    CASE ebx, BUILTIN_NET_EPOLL_MOD, .Lsbn_i64_3
+    CASE ebx, BUILTIN_NET_EPOLL_DEL, .Lsbn_i64_2
+    CASE ebx, BUILTIN_NET_EPOLL_WAIT, .Lsbn_epoll_wait
+    SWITCH_END
     # Only handle operations dereference the first argument. Constructors
     # take ordinary integers and join takes a worker ID.
     cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD
@@ -2493,78 +2258,84 @@ sema_cache_loop_len:
     lea rdx, [rip + .Le_sync_lifetime_title]
     lea rcx, [rip + .Le_sync_lifetime_cause]
     lea r8, [rip + .Le_sync_lifetime_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lsync_dispatch:
-    cmp ebx, BUILTIN_SYNC_JOIN;        je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_NEW;  je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_LOAD; je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_ATOMIC_STORE;je .Lsbs_void_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_ADD;  je .Lsbs_i64_2
-    cmp ebx, BUILTIN_SYNC_ATOMIC_CAS;  je .Lsbs_bool_3
-    cmp ebx, BUILTIN_SYNC_ATOMIC_FREE; je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_NEW;   je .Lsbs_i64_0
-    cmp ebx, BUILTIN_SYNC_MUTEX_LOCK;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_UNLOCK;je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_MUTEX_FREE;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_CHAN_NEW;    je .Lsbs_i64_1
-    cmp ebx, BUILTIN_SYNC_CHAN_SEND;   je .Lsbs_bool_2
-    cmp ebx, BUILTIN_SYNC_CHAN_RECV;   je .Lsbs_chan_recv
-    cmp ebx, BUILTIN_SYNC_CHAN_CLOSE;  je .Lsbs_void_1
-    cmp ebx, BUILTIN_SYNC_CHAN_FREE;   je .Lsbs_void_1
-    cmp ebx, BUILTIN_JSON_VALIDATE;    je .Lsbj_bool_1str
-    cmp ebx, BUILTIN_JSON_HAS;         je .Lsbj_bool_2str
-    cmp ebx, BUILTIN_JSON_GET_STR;     je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_GET_INT;     je .Lsbj_opti64_2str
-    cmp ebx, BUILTIN_JSON_GET_FLOAT;   je .Lsbj_optf64_2str
-    cmp ebx, BUILTIN_JSON_GET_BOOL;    je .Lsbj_optbool_2str
-    cmp ebx, BUILTIN_JSON_GET_RAW;     je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_GET_PATH;    je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_JSON_ARRAY_LEN;   je .Lsbj_i64_1str
-    cmp ebx, BUILTIN_JSON_ARRAY_GET;   je .Lsbj_optstr_str_i64
-    cmp ebx, BUILTIN_JSON_STRINGIFY_STR; je .Lsbj_str_1str
-    cmp ebx, BUILTIN_JSON_MINIFY;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_JSON_COUNT_MATCHES; je .Lsbj_i64_3str
-    cmp ebx, BUILTIN_REGEX_TEST;       je .Lsbj_bool_2str
-    cmp ebx, BUILTIN_REGEX_FIND;       je .Lsbj_optstr_2str
-    cmp ebx, BUILTIN_REGEX_FIND_INDEX; je .Lsbj_opti64_2str
-    cmp ebx, BUILTIN_REGEX_COUNT;      je .Lsbj_i64_2str
-    cmp ebx, BUILTIN_REGEX_FIND_ALL;   je .Lsbj_vecstr_2str
-    cmp ebx, BUILTIN_REGEX_REPLACE;    je .Lsbj_str_3str
-    cmp ebx, BUILTIN_REGEX_REPLACE_ALL;je .Lsbj_str_3str
-    cmp ebx, BUILTIN_REGEX_SPLIT;      je .Lsbj_vecstr_2str
-    cmp ebx, BUILTIN_NET_SHUTDOWN;     je .Lsbn_i64_2
-    cmp ebx, BUILTIN_OS_CPU_COUNT;     je .Lsbo_now_ms
-    cmp ebx, BUILTIN_OS_PLATFORM;      je .Lsbx_str_0
-    cmp ebx, BUILTIN_OS_ARCH;          je .Lsbx_str_0
-    cmp ebx, BUILTIN_OS_KILL;          je .Lsbn_i64_2
-    cmp ebx, BUILTIN_OS_TEMP_DIR;      je .Lsbx_str_0
-    cmp ebx, BUILTIN_CRYPTO_SHA256;    je .Lsbj_str_1str
-    cmp ebx, BUILTIN_CRYPTO_SHA256_B;  je .Lsbx_str_u8buf_i64
-    cmp ebx, BUILTIN_CRYPTO_MD5;       je .Lsbj_str_1str
-    cmp ebx, BUILTIN_CRYPTO_MD5_B;     je .Lsbx_str_u8buf_i64
-    cmp ebx, BUILTIN_CRYPTO_HMAC256;   je .Lsbx_str_2str
-    cmp ebx, BUILTIN_CRYPTO_RAND_B;    je .Lsbx_i64_mu8buf_i64
-    cmp ebx, BUILTIN_ENC_B64_ENC;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_ENC_B64_DEC;      je .Lsbx_optstr_1str
-    cmp ebx, BUILTIN_ENC_HEX_ENC;      je .Lsbj_str_1str
-    cmp ebx, BUILTIN_ENC_HEX_DEC;      je .Lsbx_optstr_1str
-    cmp ebx, BUILTIN_TIME_NOW_NS;      je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_UNIX_MS;     je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_UNIX_SEC;    je .Lsbo_now_ms
-    cmp ebx, BUILTIN_TIME_SLEEP_US;    je .Lsbo_exit
-    cmp ebx, BUILTIN_RAND_SEED;        je .Lsbx_void_1i64
-    cmp ebx, BUILTIN_RAND_U64;         je .Lsbx_u64_0
-    cmp ebx, BUILTIN_RAND_I64;         je .Lsbx_i64_0
-    cmp ebx, BUILTIN_RAND_RANGE;       je .Lsbx_i64_2
-    cmp ebx, BUILTIN_RAND_F64;         je .Lsbm_const
-    cmp ebx, BUILTIN_RAND_SECURE_U64;  je .Lsbx_u64_0_hosted
-    cmp ebx, BUILTIN_PATH_JOIN;        je .Lsbx_str_2str
-    cmp ebx, BUILTIN_PATH_BASENAME;    je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PATH_DIRNAME;     je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PATH_EXT;         je .Lsbj_str_1str
-    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_arity_err_bi
+    SWITCH_BUILTIN ebx
+    CASE ebx, BUILTIN_SYNC_JOIN, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_NEW, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_LOAD, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_ATOMIC_STORE, .Lsbs_void_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_ADD, .Lsbs_i64_2
+    CASE ebx, BUILTIN_SYNC_ATOMIC_CAS, .Lsbs_bool_3
+    CASE ebx, BUILTIN_SYNC_ATOMIC_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_NEW, .Lsbs_i64_0
+    CASE ebx, BUILTIN_SYNC_MUTEX_LOCK, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_UNLOCK, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_MUTEX_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_CHAN_NEW, .Lsbs_i64_1
+    CASE ebx, BUILTIN_SYNC_CHAN_SEND, .Lsbs_bool_2
+    CASE ebx, BUILTIN_SYNC_CHAN_RECV, .Lsbs_chan_recv
+    CASE ebx, BUILTIN_SYNC_CHAN_CLOSE, .Lsbs_void_1
+    CASE ebx, BUILTIN_SYNC_CHAN_FREE, .Lsbs_void_1
+    CASE ebx, BUILTIN_JSON_VALIDATE, .Lsbj_bool_1str
+    CASE ebx, BUILTIN_JSON_HAS, .Lsbj_bool_2str
+    CASE ebx, BUILTIN_JSON_GET_STR, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_GET_INT, .Lsbj_opti64_2str
+    CASE ebx, BUILTIN_JSON_GET_FLOAT, .Lsbj_optf64_2str
+    CASE ebx, BUILTIN_JSON_GET_BOOL, .Lsbj_optbool_2str
+    CASE ebx, BUILTIN_JSON_GET_RAW, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_GET_PATH, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_JSON_ARRAY_LEN, .Lsbj_i64_1str
+    CASE ebx, BUILTIN_JSON_ARRAY_GET, .Lsbj_optstr_str_i64
+    CASE ebx, BUILTIN_JSON_STRINGIFY_STR, .Lsbj_str_1str
+    CASE ebx, BUILTIN_JSON_MINIFY, .Lsbj_str_1str
+    CASE ebx, BUILTIN_JSON_COUNT_MATCHES, .Lsbj_i64_3str
+    CASE ebx, BUILTIN_REGEX_TEST, .Lsbj_bool_2str
+    CASE ebx, BUILTIN_REGEX_FIND, .Lsbj_optstr_2str
+    CASE ebx, BUILTIN_REGEX_FIND_INDEX, .Lsbj_opti64_2str
+    CASE ebx, BUILTIN_REGEX_COUNT, .Lsbj_i64_2str
+    CASE ebx, BUILTIN_REGEX_FIND_ALL, .Lsbj_vecstr_2str
+    CASE ebx, BUILTIN_REGEX_REPLACE, .Lsbj_str_3str
+    CASE ebx, BUILTIN_REGEX_REPLACE_ALL, .Lsbj_str_3str
+    CASE ebx, BUILTIN_REGEX_SPLIT, .Lsbj_vecstr_2str
+    CASE ebx, BUILTIN_NET_SHUTDOWN, .Lsbn_i64_2
+    CASE ebx, BUILTIN_OS_CPU_COUNT, .Lsbo_now_ms
+    CASE ebx, BUILTIN_OS_PLATFORM, .Lsbx_str_0
+    CASE ebx, BUILTIN_OS_ARCH, .Lsbx_str_0
+    CASE ebx, BUILTIN_OS_KILL, .Lsbn_i64_2
+    CASE ebx, BUILTIN_OS_TEMP_DIR, .Lsbx_str_0
+    CASE ebx, BUILTIN_CRYPTO_SHA256, .Lsbj_str_1str
+    CASE ebx, BUILTIN_CRYPTO_SHA256_B, .Lsbx_str_u8buf_i64
+    CASE ebx, BUILTIN_CRYPTO_MD5, .Lsbj_str_1str
+    CASE ebx, BUILTIN_CRYPTO_MD5_B, .Lsbx_str_u8buf_i64
+    CASE ebx, BUILTIN_CRYPTO_HMAC256, .Lsbx_str_2str
+    CASE ebx, BUILTIN_CRYPTO_RAND_B, .Lsbx_i64_mu8buf_i64
+    CASE ebx, BUILTIN_ENC_B64_ENC, .Lsbj_str_1str
+    CASE ebx, BUILTIN_ENC_B64_DEC, .Lsbx_optstr_1str
+    CASE ebx, BUILTIN_ENC_HEX_ENC, .Lsbj_str_1str
+    CASE ebx, BUILTIN_ENC_HEX_DEC, .Lsbx_optstr_1str
+    CASE ebx, BUILTIN_TIME_NOW_NS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_UNIX_MS, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_UNIX_SEC, .Lsbo_now_ms
+    CASE ebx, BUILTIN_TIME_SLEEP_US, .Lsbo_exit
+    CASE ebx, BUILTIN_RAND_SEED, .Lsbx_void_1i64
+    CASE ebx, BUILTIN_RAND_U64, .Lsbx_u64_0
+    CASE ebx, BUILTIN_RAND_I64, .Lsbx_i64_0
+    CASE ebx, BUILTIN_RAND_RANGE, .Lsbx_i64_2
+    CASE ebx, BUILTIN_RAND_F64, .Lsbm_const
+    CASE ebx, BUILTIN_RAND_SECURE_U64, .Lsbx_u64_0_hosted
+    CASE ebx, BUILTIN_PATH_JOIN, .Lsbx_str_2str
+    CASE ebx, BUILTIN_PATH_BASENAME, .Lsbj_str_1str
+    CASE ebx, BUILTIN_PATH_DIRNAME, .Lsbj_str_1str
+    CASE ebx, BUILTIN_PATH_EXT, .Lsbj_str_1str
+    SWITCH_END
+    cmp ebx, BUILTIN_BITS_POPCOUNT;    jb .Lse_bi_chk_prod
+    cmp ebx, BUILTIN_BITS_IS_POW2;     jbe .Lsbx_bits_ext
+.Lse_bi_chk_prod:
+    cmp ebx, BUILTIN_PROD_BASE;        jb .Lse_bi_chk_enc
     cmp ebx, BUILTIN_PROD_LAST;        jbe .Lsbx_prod_ext
+.Lse_bi_chk_enc:
+    cmp ebx, BUILTIN_ENC_B64U_DEC;     jb .Lse_arity_err_bi
+    cmp ebx, BUILTIN_ENC_URL_DEC;      jbe .Lsbx_optstr_1str
     jmp .Lse_arity_err_bi
 

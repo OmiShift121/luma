@@ -4,7 +4,7 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
-.equ A32_MAX_JUMPS,  16384
+.equ A32_MAX_JUMPS,  JUMPS_MAX
 .equ A32_MAX_TRAPS,  65536
 .equ A32_HELPER_DIVMOD,   HELPER_MEM_READ
 .equ A32_HELPER_DIVMOD64, HELPER_PAR_FOR
@@ -69,3 +69,4 @@ a32_ensure_bufs:
 .include "compiler/backend/arm32/modules/driver_fn_stmt.inc"
 .include "compiler/backend/arm32/modules/expr_builtins.inc"
 .include "compiler/backend/arm32/modules/runtime.inc"
+.include "compiler/backend/arm32/modules/short_calls.inc"

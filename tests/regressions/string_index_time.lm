@@ -1,0 +1,10 @@
+// s[i] on ARM64 counted the length of the text again for each index. Four million indexes into a
+// text of 4 MB then took minutes.
+function main() {
+    let sb = StringBuilder.new();
+    for (let i = 0; i < 65536; i += 1) { sb.append("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"); }
+    const s = sb.toString();
+    let sum: i64 = 0;
+    for (let i = 0; i < s.len(); i += 1) { sum += s[i] as i64; }
+    println(sum);
+}

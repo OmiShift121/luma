@@ -1,0 +1,5 @@
+@test
+function test_basic() {
+    const expected = 42;
+    assert(expected == 20 + 22);
+}

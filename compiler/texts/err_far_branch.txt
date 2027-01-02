@@ -1,0 +1,2 @@
+error[E0501]: a function is too large for ARM64: one of its branches reaches further than 1 MiB
+  help / what you can do: split the function into smaller ones

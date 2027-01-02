@@ -930,6 +930,101 @@ cg_emit_inl_self:
 
 # cg_try_emit_shrinkwrap(rdi=body_block_idx)
 # Emits a zero-push early return guard when first stmt is `if (p0 <=|<|== imm8) { return p0|imm; }`.
+# Return from a simple base case before any register is saved (rdi = function)
+cg_emit_entry_guard:
+    push rbx
+    push r12
+    call entry_guard
+    mov r12d, eax
+    test eax, eax
+    jz 9f
+    mov ebx, dword ptr [rip + eg_lhs + 8]
+    cmp qword ptr [rip + eg_rhs], 1
+    je 1f
+    mov esi, 0x83                           # cmp a, imm8
+    mov edi, ebx
+    mov edx, 7
+    call cg_eg_rr
+    mov edi, dword ptr [rip + eg_rhs + 8]
+    call emit_u8
+    jmp 2f
+1:  lea rcx, [rip + .Labi_hw]
+    mov eax, dword ptr [rip + eg_rhs + 8]
+    movzx edx, byte ptr [rcx + rax]
+    mov esi, 0x39                           # cmp a, b
+    mov edi, ebx
+    call cg_eg_rr
+2:  mov ecx, dword ptr [rip + eg_op]
+    lea rax, [rip + .Leg_inverse]
+    movzx edi, byte ptr [rax + rcx - TOK_EQ]
+    call emit_u8
+    mov rbx, qword ptr [rip + g_code_len]
+    xor edi, edi
+    call emit_u8
+    cmp qword ptr [rip + eg_ret], 1
+    je 3f
+    mov rdi, qword ptr [rip + eg_ret + 8]
+    call emit_load_imm_rax
+    jmp 4f
+3:  mov edi, 0x48                           # mov rax, c
+    mov eax, dword ptr [rip + eg_ret + 8]
+    lea rcx, [rip + .Labi_hw]
+    movzx edx, byte ptr [rcx + rax]
+    push rdx
+    cmp edx, 8
+    jb 31f
+    mov edi, 0x4C
+31: call emit_u8
+    mov edi, 0x89
+    call emit_u8
+    pop rdi
+    and edi, 7
+    shl edi, 3
+    or edi, 0xC0
+    call emit_u8
+4:  mov edi, 0xC3                           # ret
+    call emit_u8
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rbx
+    dec eax
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov byte ptr [rcx + rbx], al
+    cmp r12d, 1
+    jne 9f
+    mov qword ptr [rip + cg_sw_done], 1     # the body need not test it again
+9:  pop r12
+    pop rbx
+    ret
+
+# REX.W opcode modrm: edi = argument number (rm), esi = opcode, edx = reg field
+cg_eg_rr:
+    lea rcx, [rip + .Labi_hw]
+    mov eax, edi
+    movzx eax, byte ptr [rcx + rax]
+    mov edi, 0x48
+    cmp eax, 8
+    jb 1f
+    or edi, 1
+1:  cmp edx, 8
+    jb 2f
+    or edi, 4
+2:  and eax, 7
+    and edx, 7
+    shl edx, 3
+    or eax, edx
+    or eax, 0xC0
+    push rax
+    push rsi
+    call emit_u8
+    pop rdi
+    call emit_u8
+    pop rdi
+    jmp emit_u8
+
+SEC_RODATA
+.Leg_inverse:  .byte 0x75, 0x74, 0x7D, 0x7F, 0x7E, 0x7C # jne, je, jge, jg, jle, jl
+SEC_TEXT
+
 cg_try_emit_shrinkwrap:
     push rbp
     mov rbp, rsp
@@ -1000,14 +1095,22 @@ cg_try_emit_shrinkwrap:
 .Lsw_emit:
     mov qword ptr [rip + cg_sw_done], 1
     # Emit: cmp rdi, imm8 (48 83 FF <imm8>) -> j<inv_cc> .fall_to_prologue
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xFF; call emit_u8
+    mov edi, 0xFF8348; call emit_u24
     mov edi, r14d; call emit_u8
     mov edi, 0x0F; call emit_u8
     cmp ebx, TOK_LE; je .Lsw_jg
     cmp ebx, TOK_LT; je .Lsw_jge
     mov edi, 0x85; jmp .Lsw_jcc             # == -> jne
-.Lsw_jg:  mov edi, 0x8F; jmp .Lsw_jcc
-.Lsw_jge: mov edi, 0x8D
+.Lsw_jg:
+    mov edi, 0x8F
+    mov eax, 0x87                           # ja
+    jmp .Lsw_sign
+.Lsw_jge:
+    mov edi, 0x8D
+    mov eax, 0x83                           # jae
+.Lsw_sign:
+    cmp dword ptr [r13 + NODE_OFF_AUX], TY_U64
+    cmove edi, eax                          # u64 compares unsigned
 .Lsw_jcc:
     call emit_u8
     mov r13, qword ptr [rip + g_code_len]
@@ -1016,8 +1119,7 @@ cg_try_emit_shrinkwrap:
     cmp dword ptr [r12 + NODE_OFF_KIND], NODE_INT
     je .Lsw_ret_imm
     # mov rax, rdi (48 89 F8); ret (C3)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xF8; call emit_u8
-    mov edi, 0xC3; call emit_u8
+    mov edi, 0xC3F88948; call emit_u32
     jmp .Lsw_patch
 .Lsw_ret_imm:
     mov rdi, qword ptr [r12 + NODE_OFF_A]
@@ -1122,15 +1224,11 @@ cg_sw_second:
 .Lsw_emit_prefix:
     test ebx, ebx
     jz .Lsw_free
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x81; call emit_u8
-    mov edi, 0xFF; call emit_u8
+    mov edi, 0xFF8148; call emit_u24
     lea edi, [r12 + rbx]; call emit_u32    # cmp rdi, K + count
     mov edi, 0x7F; call emit_u8
     lea edi, [rbx * 8 + 12]; call emit_u8  # jg prologue
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x05; call emit_u8
+    mov edi, 0x58D48; call emit_u24
     lea edi, [r12 * 8 + 3]
     neg edi; call emit_u32                 # lea rax, [rip + 5 - 8*(K+1)]
     mov edi, 0xF8048B48; call emit_u32     # mov rax, [rax + rdi*8]
@@ -1381,14 +1479,16 @@ cg_sw_self_minus:
     mov rsi, r13
     shl rsi, 23
     add rsi, r15                        # stack top
-    mov qword ptr [rsi - 8], r12        # pool_ptr
-    mov qword ptr [rsi - 16], r13       # tid
-    sub rsi, 16                         # child rsp (16B aligned)
+    mov qword ptr [rsi - 24], r12       # pool_ptr
+    mov qword ptr [rsi - 32], r13       # tid
+    sub rsi, 32                         # child rsp (16B aligned), 16 bytes for tls
 
-    mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
     xor edx, edx
     xor r10d, r10d
-    xor r8d, r8d
+    mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
+.Lpf_tls:                               # the flags must come right before
+    xor r8d, r8d                        # tls = 0, or .Lrt_tls_rsi
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56                         # SYS_CLONE
     syscall
     test rax, rax
@@ -1781,11 +1881,11 @@ cg_emit_par_binrec_wrapper:
     #   lea rsi, [rip + step_disp32]   (48 8D 35 <disp32>)
     #   lea rdx, [rip + seq_disp32]    (48 8D 15 <disp32>)
     #   call __rt_par_binrec; ret
-    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x35; call emit_u8
+    mov edi, 0x358D48; call emit_u24
     mov r13, qword ptr [rip + g_code_len]   # step_lea_off
     xor edi, edi; call emit_u32
 
-    mov edi, 0x48; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x15; call emit_u8
+    mov edi, 0x158D48; call emit_u24
     mov r14, qword ptr [rip + g_code_len]   # seq_lea_off
     xor edi, edi; call emit_u32
 
@@ -1800,9 +1900,7 @@ cg_emit_par_binrec_wrapper:
     call cg_tre_shape
     mov rdi, rax
     call cg_set_loc
-    mov edi, 0x48; call emit_u8
-    mov edi, 0x85; call emit_u8
-    mov edi, 0xD2; call emit_u8
+    mov edi, 0xD28548; call emit_u24
     mov edi, 0x74
     mov esi, TRAP_OVERFLOW
     call cg_emit_skip_trap
@@ -1820,10 +1918,7 @@ cg_emit_par_binrec_wrapper:
     mov dword ptr [rax], 4
 
     # push rbx (53); push r12 (41 54); mov rbx, rdi (48 89 FB); mov r12, rsi (49 89 F4)
-    mov edi, 0x53; call emit_u8
-    mov edi, 0x41; call emit_u8; mov edi, 0x54; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xFB; call emit_u8
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xF4; call emit_u8
+    movabs rdi, 0x8949FB8948544153; call emit_u64; mov edi, 0xF4; call emit_u8
 
     # Locate stmt1 (NODE_IF) and stmt2 (NODE_RETURN)
     mov eax, dword ptr [r12 + FN_OFF_NODE]
@@ -1841,7 +1936,7 @@ cg_emit_par_binrec_wrapper:
     shl rcx, NODE_SHIFT; add rcx, qword ptr [rip + g_nodes]
     mov rdx, qword ptr [rcx + NODE_OFF_A]   # imm8
     push rdx
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xFB; call emit_u8
+    mov edi, 0xFB8348; call emit_u24
     pop rdi; call emit_u8
     mov edi, 0x0F; call emit_u8
     cmp ebx, TOK_LE; je .Lpbw_jg
@@ -1862,10 +1957,7 @@ cg_emit_par_binrec_wrapper:
     mov rdi, qword ptr [rax + NODE_OFF_A]   # base expr (var 0 or imm)
     call cg_emit_expr
     # mov rdx, rax (48 89 C2); xor eax, eax (31 C0); pop r12 (41 5C); pop rbx (5B); ret (C3)
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC2; call emit_u8
-    mov edi, 0x31; call emit_u8; mov edi, 0xC0; call emit_u8
-    mov edi, 0x41; call emit_u8; mov edi, 0x5C; call emit_u8
-    mov edi, 0x5B; call emit_u8; mov edi, 0xC3; call emit_u8
+    movabs rdi, 0x5B5C41C031C28948; call emit_u64; mov edi, 0xC3; call emit_u8
 
     # .split: patch jcc_to_split_off
     mov rax, qword ptr [rip + g_code_len]
@@ -1892,22 +1984,18 @@ cg_emit_par_binrec_wrapper:
     shl rbx, NODE_SHIFT; add rbx, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [rbx + NODE_OFF_A]
     call cg_emit_expr
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8
-    mov edi, 0x04; call emit_u8; mov edi, 0x24; call emit_u8
+    mov edi, 0x24048949; call emit_u32
 
     # Eval e2 -> mov [r12 + 8], rax (49 89 44 24 08)
     shl r15, NODE_SHIFT; add r15, qword ptr [rip + g_nodes]
     mov rdi, qword ptr [r15 + NODE_OFF_A]
     call cg_emit_expr
-    mov edi, 0x49; call emit_u8; mov edi, 0x89; call emit_u8
-    mov edi, 0x44; call emit_u8; mov edi, 0x24; call emit_u8; mov edi, 0x08; call emit_u8
+    mov edi, 0x24448949; call emit_u32; mov edi, 0x8; call emit_u8
     mov rdi, r13
     call cg_fact_undo
 
     # mov eax, 1 (B8 01 00 00 00); pop r12; pop rbx; ret
-    mov edi, 0xB8; call emit_u8; mov edi, 1; call emit_u32
-    mov edi, 0x41; call emit_u8; mov edi, 0x5C; call emit_u8
-    mov edi, 0x5B; call emit_u8; mov edi, 0xC3; call emit_u8
+    movabs rdi, 0x5B5C4100000001B8; call emit_u64; mov edi, 0xC3; call emit_u8
 
     # Align sequential f_seq entry to 16 bytes & patch seq_lea_off
     call cg_align16
@@ -2192,11 +2280,14 @@ cg_emit_par_binrec_wrapper:
     mov eax, 10                         # SYS_MPROTECT guard page
     syscall
     mov rsi, rbx; shl rsi, 16; add rsi, r15
-    mov qword ptr [rsi - 8], r12        # worker_fn
-    mov qword ptr [rsi - 16], r13       # snap
-    sub rsi, 16                         # child rsp (16B aligned)
+    mov qword ptr [rsi - 24], r12       # worker_fn
+    mov qword ptr [rsi - 32], r13       # snap
+    sub rsi, 32                         # child rsp (16B aligned), 16 bytes for tls
+    xor edx, edx; xor r10d, r10d
     mov edi, 0x10F00                    # CLONE_VM|FS|FILES|SIGHAND|THREAD
-    xor edx, edx; xor r10d, r10d; xor r8d, r8d
+.Lpa_tls:                               # the flags must come right before
+    xor r8d, r8d                        # tls = 0, or .Lrt_tls_rsi
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56                         # SYS_CLONE
     syscall
     test rax, rax; jz 50f
@@ -2239,38 +2330,31 @@ cg_emit_par_slice_dc_wrapper:
 
     # Entry stub: if (lo < 0 || hi >= len || hi - lo < 1024) jmp seq_fn
     # test rdx, rdx (48 85 D2); js seq (0F 88 <rel32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x85; call emit_u8; mov edi, 0xD2; call emit_u8
-    mov edi, 0x0F; call emit_u8; mov edi, 0x88; call emit_u8
+    mov edi, 0xFD28548; call emit_u32; mov edi, 0x88; call emit_u8
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 0], rax
     xor edi, edi; call emit_u32
     # cmp rcx, rsi (48 39 F1); jge seq (0F 8D <rel32>)
-    mov edi, 0x48; call emit_u8; mov edi, 0x39; call emit_u8; mov edi, 0xF1; call emit_u8
-    mov edi, 0x0F; call emit_u8; mov edi, 0x8D; call emit_u8
+    mov edi, 0xFF13948; call emit_u32; mov edi, 0x8D; call emit_u8
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 8], rax
     xor edi, edi; call emit_u32
     # mov rax, rcx (48 89 C8); sub rax, rdx (48 29 D0); cmp rax, 1024 (48 3D 00 04 00 00); jl seq
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xC8; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x29; call emit_u8; mov edi, 0xD0; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x3D; call emit_u8; mov edi, 1024; call emit_u32
-    mov edi, 0x0F; call emit_u8; mov edi, 0x8C; call emit_u8
+    movabs rdi, 0x3D48D02948C88948; call emit_u64; mov edi, 0x400; call emit_u32; mov edi, 0x8C0F; call emit_u16
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 16], rax
     xor edi, edi; call emit_u32
     # lea r8, [rip + part_fn] (4C 8D 05 <disp32>); lea r9, [rip + seq_fn] (4C 8D 0D <disp32>)
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x05; call emit_u8
+    mov edi, 0x58D4C; call emit_u24
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 24], rax
-    xor edi, edi; call emit_u32
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x0D; call emit_u8
+    xor edi, edi; call emit_u32; mov edi, 0xD8D4C; call emit_u24
     mov rax, qword ptr [rip + g_code_len]; mov qword ptr [rsp + 32], rax
     xor edi, edi; call emit_u32
     # mov r10d, elem_shift (41 BA <u32>); sub rsp, 8; call __rt_par_slice_dc; add rsp, 8; ret
-    mov edi, 0x41; call emit_u8; mov edi, 0xBA; call emit_u8
+    mov edi, 0xBA41; call emit_u16
     mov edi, dword ptr [rsp + 40]; call emit_u32
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xEC; call emit_u8; mov edi, 8; call emit_u8
+    mov edi, 0x8EC8348; call emit_u32
     mov edi, HELPER_PAR_SLICE_DC
     mov esi, HBIT_PAR_SLICE_DC | HBIT_PAR_FOR
     call emit_call_helper
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8; mov edi, 0xC4; call emit_u8; mov edi, 8; call emit_u8
-    mov edi, 0xC3; call emit_u8
+    mov edi, 0x8C48348; call emit_u32; mov edi, 0xC3; call emit_u8
 
     # --- Emit leaf part_fn(rdi=xs_ptr, rsi=xs_len, rdx=lo, rcx=hi) -> rax=mid ---
     call cg_align16
@@ -2342,15 +2426,14 @@ cg_emit_par_slice_dc_wrapper:
     test r9d, r9d; jz .Lpfs_params
     mov qword ptr [rip + cg_has_frame], 1
     push r9; push r10
-    mov edi, 0x55; call emit_u8
-    mov edi, 0x48; call emit_u8; mov edi, 0x89; call emit_u8; mov edi, 0xE5; call emit_u8
+    mov edi, 0xE5894855; call emit_u32
     pop r10; pop r9
     inc r10d
     add r9d, 15; and r9d, -16
     test r10d, 1; jnz 2f
     add r9d, 8
 2:  mov qword ptr [rip + cg_frame_bytes], r9
-    mov edi, 0x48; call emit_u8; mov edi, 0x81; call emit_u8; mov edi, 0xEC; call emit_u8
+    mov edi, 0xEC8148; call emit_u24
     mov edi, r9d; call emit_u32
 .Lpfs_params:
     mov r14, qword ptr [r13 + NODE_OFF_A]
@@ -2444,7 +2527,6 @@ SEC_RODATA
 .Lfc_inv_tab:   .byte TOK_NEQ, TOK_EQ, TOK_GE, TOK_GT, TOK_LE, TOK_LT
 .Lcg_main:      .asciz "main"
 .Lcg_s_x86_64:  .ascii "x86_64"
-.Lcg_no_main:   .asciz "error[E0302]: missing entry point function 'main'\n  caused by: executable targets require either 'function main()' or top-level statements\n  help / what you can do: add 'function main() { ... }' to your source file\n"
 # Narrow-type normalization: `movsx/movzx rcx, <low part of rax>` and the same into rax,
 # indexed by (type - TY_I8): i8, i16, i32, u8, u16, u32
 .Lnop_tab:  .byte 0x90,0,0,0,0,0,0,0, 0x66,0x90,0,0,0,0,0,0, 0x0F,0x1F,0x00,0,0,0,0,0, 0x0F,0x1F,0x40,0x00,0,0,0,0
@@ -2507,6 +2589,8 @@ SEC_RODATA
 .Lreg_hi:       .byte 1, 1, 1, 1, 0, 1, 1, 1, 1
 .Lreg_hw:       .byte 10, 11, 8, 9, 3, 12, 13, 14, 15
 # SysV ABI incoming param regs: rdi(7,0), rsi(6,0), rdx(2,0), rcx(1,0), r8(0,1), r9(1,1)
+.p2align 2
+.Lnarrow_rax:    .long 0xC0BE0F48, 0xC0BF0F48, 0xC06348, 0xC0B60F, 0xC0B70F, 0xC089  # i8 .. u32
 .Labi_r3:       .byte 7, 6, 2, 1, 0, 1
 .Labi_hw:       .byte 7, 6, 2, 1, 8, 9
 .Labi_hi:       .byte 0, 0, 0, 0, 1, 1
@@ -2547,16 +2631,9 @@ SEC_RODATA
 .Lext_reg_rex:   .byte 0x48, 0x48, 0x48, 0x48, 0x4C, 0x4C
 .Lext_reg_mod:   .byte 0x7C, 0x74, 0x54, 0x4C, 0x44, 0x4C
 
-.Lcg_ext_err:
-    .asciz "error[E0501]: extern \"C\" calls require object output (--obj or --target linux-kernel)\n  caused by: static ELF64 mode has no dynamic linker to resolve foreign symbols\n  help / what you can do: compile an object file with 'luma build --obj file.lm -o file.o' and link with 'cc file.o -l<lib>'\n"
-.Lcg_kern_print_err:
-    .asciz "error[E0501]: print/println cannot be used with freestanding --target linux-kernel\n  caused by: kernel object files cannot invoke Linux userspace write syscalls\n  help / what you can do: remove print/println for '--target linux-kernel', or use '--obj' for hosted Linux C linking\n"
-.Lcg_net_err:
-    .asciz "error[E0501]: built-in 'net' module requires a hosted OS target\n  caused by: freestanding targets cannot use OS socket calls\n  help / what you can do: build for a supported desktop OS or use --obj for hosted Linux x86-64 linking\n"
 .Lcg_s_true:   .asciz "true"
 .Lcg_s_false:  .asciz "false"
 .Lcg_s_assert: .asciz "assertion failed"
-.Lcg_asm_err:  .asciz "error[E0501]: unknown or unsupported inline asm instruction for x86_64\n  help / what you can do: use supported instructions (nop, cli, sti, hlt, pause, mfence, lfence, sfence, cpuid, rdtsc, syscall, sysretq, iretq, ud2, wbinvd, invd, cld, std, int3, rdmsr, wrmsr, swapgs, ret, or .byte 0xNN)\n"
 .Lasm_dotbyte: .asciz ".byte "
 .Lasm_s_nop:   .asciz "nop"
 .Lasm_s_cli:   .asciz "cli"
@@ -2640,6 +2717,16 @@ SEC_RODATA
 .Lx64_prod_ext_blob:
 .include "compiler/backend/x86_64/prod_ext_blob.lz.inc"
 .Lx64_prod_ext_blob_end:
+.p2align 3
+.Lx64_libc_ext_blob:
+.include "compiler/backend/x86_64/libc_ext_blob.lz.inc"
+.Lx64_libc_ext_blob_end:
+.p2align 3
+.Lx64_libc_ext_tab:
+.include "compiler/backend/x86_64/libc_ext_tab_blob.inc"
+# Thread block for builtins' errno: lea r8, [rsi + 16] or [rbx + 512]; mov [r8], r8
+.Lrt_tls_rsi: .byte 0x4C, 0x8D, 0x46, 0x10, 0x4D, 0x89, 0x00, 0x0F, 0x1F, 0x00
+.Lrt_tls_rbx: .byte 0x4C, 0x8D, 0x83, 0x00, 0x02, 0x00, 0x00, 0x4D, 0x89, 0x00
 .Lx64_s_darwin:  .asciz "darwin"
 .Lx64_s_freebsd: .asciz "freebsd"
 .Lx64_s_linux:   .asciz "linux"

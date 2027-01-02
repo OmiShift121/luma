@@ -1,0 +1,7 @@
+@target("linux-kernel")
+@singleCore
+
+// Freestanding OS / Linux Kernel Module Skeleton
+function main() {
+    const ok = 1;
+}

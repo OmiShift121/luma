@@ -3,11 +3,15 @@
 .global sema_run
 sema_run:
     mov qword ptr [rip + g_recv_used], 0
+    mov qword ptr [rip + g_libc_used], 0
+    mov qword ptr [rip + g_libc_ssl], 0
     mov qword ptr [rip + s_gfn_count], 0
     mov qword ptr [rip + s_gfn_inst_cnt], 0
     mov qword ptr [rip + s_closure_hint], 0
     mov qword ptr [rip + s_hint_sp], 0
     mov qword ptr [rip + s_lam_depth], 0
+    mov qword ptr [rip + s_var_saved], 0
+    mov qword ptr [rip + s_vmeta_saved], 0
     mov qword ptr [rip + s_comb_cnt], 0
     push rdi
     mov rsi, qword ptr [rip + s_fn_thunks_dirty]
@@ -62,8 +66,8 @@ sema_run:
     jz .Ls1_non_generic
     mov rdx, rax
     mov rbx, qword ptr [rip + s_gfn_count]
-    cmp rbx, 1024
-    jae .Ls1_next
+    cmp rbx, GFN_MAX
+    jae .Lsema_full
     inc qword ptr [rip + s_gfn_count]
     shl rbx, 5                              # 32B per GFn entry
     lea rcx, [rip + s_gfns]
@@ -113,6 +117,8 @@ sema_run:
 
 .Ls1_reg_fn:
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     mov rcx, rbx
     inc rcx
     mov qword ptr [rip + g_fn_count], rcx
@@ -136,9 +142,8 @@ sema_run:
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
     mov dword ptr [r15 + FN_OFF_VMETA], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 0
     mov rax, qword ptr [rip + g_cur_mod]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
 
     # Aggregate return values use a hidden sret pointer in ABI reg 0
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
@@ -216,10 +221,7 @@ sema_run:
 .Ls1_pt_report:
     mov rdi, r14
     lea rsi, [rip + .Le_np_code]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
 
 .Ls1_next:
     movsxd r12, dword ptr [r13 + NODE_OFF_NEXT]
@@ -243,7 +245,7 @@ sema_run:
     mov r13, r12
     shl r13, FN_SHIFT
     add r13, qword ptr [rip + g_fns]        # r13 = FnSym ptr
-    movzx edi, byte ptr [r13 + FN_OFF_MOD]
+    movzx edi, word ptr [r13 + FN_OFF_MOD]
     call mod_set
 
     # Check after resolving --target and @target. Only the hosted 64-bit
@@ -262,7 +264,7 @@ sema_run:
     test dword ptr [r13 + FN_OFF_FLAGS], FLAG_FN_SRET
     jz .Ls2_bad_array
     # The executable entry point has no caller-provided result slot.
-    cmp byte ptr [r13 + FN_OFF_MOD], 0
+    cmp word ptr [r13 + FN_OFF_MOD], 0
     jne .Ls2_array_target
     cmp dword ptr [r13 + FN_OFF_NAME_LEN], 4
     jne .Ls2_array_target
@@ -289,10 +291,7 @@ sema_run:
     lea rdx, [rip + .Le_arr_ret_title]
     lea rcx, [rip + .Le_arr_ret_cause]
     lea r8, [rip + .Le_arr_ret_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Ls2_next
 .Ls2_sig_ok:
     # Extern declarations have a signature but no body.
@@ -375,9 +374,7 @@ sema_run:
     lea rcx, [rip + .Le_mut_param_cause]
     lea r8, [rip + .Le_mut_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rsi
     xor edx, edx
 1:  or edx, FLAG_PARAM
@@ -412,9 +409,7 @@ sema_run:
     lea rcx, [rip + .Le_arr_no_ret_cause]
     lea r8, [rip + .Le_arr_no_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Ls2_frame:
     # Compute 16-byte aligned stack frame size & store total unique var_ids
     mov rax, qword ptr [rip + s_fn_var_total]
@@ -448,6 +443,32 @@ sema_run:
     leave
     ret
 
+# Errors that many checks share, at the token of the node r12 points to
+sema_err_arg:                       # an argument has the wrong type
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+sema_err_arg_at:                    # the same at token edi
+    lea rsi, [rip + .Le_ty_code]
+    lea rdx, [rip + .Le_ty_arg_title]
+    lea rcx, [rip + .Le_ty_arg_cause]
+    lea r8, [rip + .Le_ty_arg_help]
+    xor r9d, r9d
+    jmp diag_report_fn
+sema_err_unsafe:                    # an unsafe operation in safe code
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_unsafe_code]
+    lea rdx, [rip + .Le_unsafe_op_title]
+    lea rcx, [rip + .Le_unsafe_op_cause]
+    lea r8, [rip + .Le_unsafe_op_help]
+    xor r9d, r9d
+    jmp diag_report_fn
+sema_err_immut:                     # a write to an immutable variable; r9 = its token + 1
+    mov edi, dword ptr [r12 + NODE_OFF_TOK]
+    lea rsi, [rip + .Le_immut_code]
+    lea rdx, [rip + .Le_immut_title]
+    lea rcx, [rip + .Le_immut_cause]
+    lea r8, [rip + .Le_immut_help]
+    jmp diag_report_fn
+
 # sema_array_param_error(rax=NODE_PARAM ptr)
 sema_array_param_error:
     mov edi, dword ptr [rax + NODE_OFF_TOK]
@@ -455,10 +476,7 @@ sema_array_param_error:
     lea rdx, [rip + .Le_arr_param_title]
     lea rcx, [rip + .Le_arr_param_cause]
     lea r8, [rip + .Le_arr_param_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     ret
 
 # sema_check_extern(rdi=FnSym): Windows x64 imports use simple DLL basenames
@@ -531,10 +549,7 @@ sema_check_extern:
 .Lext_report:
     mov edi, dword ptr [rdi + FN_OFF_DEF_TOK]
     lea rsi, [rip + .Le_fsos_code]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     ret
 
 # Resolve an immutable alias by its unique ID, even if the name is shadowed.

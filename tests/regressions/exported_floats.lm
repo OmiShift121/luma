@@ -1,0 +1,49 @@
+// Calling an export "C" function from Luma: on x86-64 its f64 and f32 parameters were passed in the
+// wrong registers (silent wrong result), and an unused one crashed the program. The same with a
+// slice parameter or a struct result next to them, and with more than eight of them.
+export "C" function mix(a: f64, n: i32, unused: f64, b: f32, k: u8, t: bool): f64 {
+    if (n > 100) { return mix(a, n - 1, 1.0, b, k, t) + 1.0; }
+    let r = a * 10.0 + (b as f64) + (n as f64) + (k as f64);
+    if (t) { r = r + 1000.0; }
+    return r;
+}
+export "C" function half(a: f64): f64 { return a / 2.0; }
+export "C" function many(a: i64, b: f64, c: i64, d: i64, e: i64, f: i64, g: f64, h: i64): f64 {
+    return b * 100.0 + g + ((a + c + d + e + f + h * 2) as f64);
+}
+struct Pair { x: f64; n: i64 }
+export "C" function pair(a: f64, n: i64): Pair { return Pair { x: a * 2.0, n: n }; }
+export "C" function sum(xs: f64[], k: f64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64): f64 {
+    let t = k;
+    for (const x of xs) { t = t + x; }
+    return t + ((a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6) as f64);
+}
+export "C" function twelve(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: i32, k: f32, l: f64): f64 {
+    return a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + ((j * 10) as f64) + (k as f64) * 11.0 + l * 12.0;
+}
+export "C" function wide(xs: f64[], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64, k: i64, l: i64, m: i64, ys: f64[]): f64 {
+    return xs[0] + a + b * 2.0 + c * 3.0 + d * 4.0 + e * 5.0 + f * 6.0 + g * 7.0 + h * 8.0 + i * 9.0 + j * 10.0 + ((k + l * 2 + m * 3) as f64) + ys[1] * 1000.0;
+}
+function ap(f: (f64) => f64, x: f64): f64 { return f(x); }
+function main() {
+    let h: f32 = 0.5;
+    println(mix(1.5, -7, 9.0, h, 200, true));
+    println(mix(1.5, 103, 9.0, h, 200, false));
+    println(mix(2.0, 1, 0.0, h, 1, true));
+
+    println(half(half(10.0)));
+    println(many(1, half(3.0), 2, 3, 4, 5, half(half(1.0)), 6));
+    println(ap((x: f64) => half(x) + 1.0, 8.0));
+    let v: i64[4] = [1, 2, 3, 4];
+    let s: f64 = 0.0;
+    for (let i = 0; i < 4; i += 1) { s = s + half(v[i] as f64); }
+    println(s);
+    const p = pair(half(2.5), 7);
+    println(p.x);
+    println(p.n);
+    let two: f64[2] = [1.0, 2.5];
+    println(sum(two, half(0.5), 1, 1, 1, 1, 1, 1));
+    println(twelve(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, -1, h, 3.0));
+    println(wide(two, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, half(6.0), 1, 2, 3, two));
+    println(ap(half, 5.0));
+}

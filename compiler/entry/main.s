@@ -30,7 +30,7 @@ m_link_count:   .quad 0
 .global g_native_link
 g_native_link:  .quad 0         # build/run needs an intermediate ELF object for cc
 m_link_args:    .space LINK_ARG_CAP * 8
-m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
+m_cc_argv:      .space (LINK_ARG_CAP + 7) * 8    # cc, object, -o, output, args, -lssl, -lcrypto, NULL
 m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
 m_test_count:   .quad 0
@@ -75,6 +75,25 @@ luma_entry:
     call arena_init
     test rax, rax
     js fatal_arena_oom
+.if HOST_WIN64
+    lea rax, [rsp - PARSE_STACK_SMALL]      # Windows checks the stack bounds of a thread
+    mov rcx, rax
+.else
+    mov edi, STACK_CAP
+    call sys_mmap_anon
+    test rax, rax
+    js 1f
+    add rax, STACK_CAP
+    mov rsp, rax
+    sub rax, PARSE_STACK
+    lea rcx, [rax + PARSE_STACK - BLOCK_STACK]
+    jmp 2f
+1:  lea rax, [rsp - PARSE_STACK_SMALL]
+    mov rcx, rax
+2:
+.endif
+    mov qword ptr [rip + g_parse_floor], rax
+    mov qword ptr [rip + g_block_floor], rcx
     call sys_default_target
     mov qword ptr [rip + g_target], rax
     call multicore_detect
@@ -98,8 +117,10 @@ luma_entry:
     mov rdi, r15; lea rsi, [rip + .Lf_help]; call cstr_eq; test eax, eax; jnz 2f
     mov rdi, r15; lea rsi, [rip + .Lf_h];    call cstr_eq; test eax, eax; jnz 2f
 1:  jmp qword ptr [r14 + 16]
-2:  mov edi, STDOUT_FD
-    mov rsi, qword ptr [r14 + 8]
+2:  mov edi, dword ptr [r14 + 8]
+    call text_get
+    mov rsi, rax
+    mov edi, STDOUT_FD
     call write_cstr
     xor edi, edi
     call sys_exit
@@ -117,15 +138,19 @@ luma_entry:
 
 # --- `luma --help`, `luma help [command]` ---
 .Lshow_help_exit0:
+    mov edi, TEXT_HELP
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    lea rsi, [rip + .Lhelp_text]
     call write_cstr
     xor edi, edi
     call sys_exit
 
 .Lusage_exit2:
+    mov edi, TEXT_HELP
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_text]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -146,8 +171,10 @@ luma_entry:
     add r14, 24
     jmp .Lch_find
 .Lch_found:
+    mov edi, dword ptr [r14 + 8]
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    mov rsi, qword ptr [r14 + 8]
     call write_cstr
     xor edi, edi
     call sys_exit
@@ -177,14 +204,18 @@ luma_entry:
     call cstr_eq
     test eax, eax
     jz .Ltargets_usage
+    mov edi, TEXT_TARGETS
+    call text_get
+    mov rsi, rax
     mov edi, STDOUT_FD
-    lea rsi, [rip + .Ltarget_list]
     call write_cstr
     xor edi, edi
     call sys_exit
 .Ltargets_usage:
+    mov edi, TEXT_HELP_TARGETS
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_targets]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -243,8 +274,10 @@ luma_entry:
     mov edi, eax
     call sys_exit
 .Lci_usage:
+    mov edi, TEXT_HELP_INSTALL
+    call text_get
+    mov rsi, rax
     mov edi, STDERR_FD
-    lea rsi, [rip + .Lhelp_install]
     call write_cstr
     mov edi, 2
     call sys_exit
@@ -681,16 +714,23 @@ luma_entry:
 1:  lea rax, [rip + .Ldef_main_lm]
     mov qword ptr [rip + m_in_file], rax
     jmp .Lct_run_file
+.Lct_ssl:
+    # Tests run as static executables in memory, without a linker.
+    mov edi, TEXT_ERR_TEST_SSL
+    call text_err
+    jmp .Lexit_fail
 .Lct_no_proj:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_no_input]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_INPUT
+    call text_err
     jmp .Lexit_fail
 
 .Lct_run_file:
+    mov qword ptr [rip + g_native_link], 0
     call prepare_codegen
     test eax, eax
     jnz .Lexit_fail
+    cmp qword ptr [rip + g_libc_ssl], 0
+    jne .Lct_ssl
     call require_runnable_target
 
     # Pass 1: count module-0 functions marked @test or named test_* (0 params)
@@ -999,7 +1039,7 @@ fatal_arena_oom:
 # main_is_test_fn(rdi=fn_ptr) -> eax = 1 if module-0 0-param non-extern @test or test_*
 main_is_test_fn:
     xor eax, eax
-    cmp byte ptr [rdi + FN_OFF_MOD], 0
+    cmp word ptr [rdi + FN_OFF_MOD], 0
     jne 9f
     cmp dword ptr [rdi + FN_OFF_NPARAMS], 0
     jne 9f
@@ -1421,9 +1461,8 @@ resolve_input_only:
 1:  xor eax, eax
     ret
 .Lrio_no_proj:
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_no_input]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_INPUT
+    call text_err
 .Lrio_ver_err:
     mov eax, 1
     ret
@@ -1534,6 +1573,14 @@ run_frontend_and_sema:
 
     # Directives and CLI overrides have now selected the final platform.
     # Only the optimizer and backend need the intermediate object target.
+    # TLS builtins come from OpenSSL. An explicit --obj leaves the linking to
+    # the caller.
+    cmp qword ptr [rip + g_libc_ssl], 0
+    je 1f
+    cmp qword ptr [rip + g_target], TARGET_X86_64
+    jne 1f
+    mov qword ptr [rip + g_native_link], 1
+1:
     cmp qword ptr [rip + g_native_link], 0
     je .Lrfs_spin
     cmp qword ptr [rip + g_target], TARGET_X86_64
@@ -1573,6 +1620,7 @@ run_frontend_and_sema:
 
 # compile_pipeline() -> runs full frontend + sema + opt + target backend
 compile_pipeline:
+    mov qword ptr [rip + g_native_link], 0
     # Explicit --obj stops before linking, even with project dependencies.
     cmp qword ptr [rip + m_cli_target], TARGET_OBJ
     je 1f
@@ -1602,9 +1650,8 @@ require_runnable_target:
     call sys_is_runnable_target
     test eax, eax
     jnz 1f
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lerr_run_nonhost]
-    call write_cstr
+    mov edi, TEXT_ERR_RUN_TARGET
+    call text_err
     jmp .Lexit_fail
 1:  ret
 
@@ -1751,6 +1798,11 @@ link_with_cc_quiet:
     inc r13
     inc rcx
     jmp 3b
+4:  cmp qword ptr [rip + g_libc_ssl], 0
+    je 4f
+    lea rax, [rip + .Llnk_ssl];       mov qword ptr [rbx + r13 * 8], rax
+    lea rax, [rip + .Llnk_crypto];    mov qword ptr [rbx + r13 * 8 + 8], rax
+    add r13d, 2
 4:  mov qword ptr [rbx + r13 * 8], 0
 
     mov rdi, rbx
@@ -1781,6 +1833,11 @@ link_with_cc_quiet:
     jne 1f
     lea rsi, [rip + .Lerr_musl]
 1:  call write_cstr
+    cmp qword ptr [rip + g_libc_ssl], 0
+    je .Llwc_err
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_cc_ssl]
+    call write_cstr
 .Llwc_err:
     pop rax
     mov eax, 1
@@ -1852,6 +1909,9 @@ SEC_RODATA
 .Llnk_ok2:      .asciz " (native C/FFI via cc)\n"
 .Lerr_cc_fail:  .asciz "error: native linker (cc) failed\n"
 .Lerr_link_target: .asciz "error[E0501]: native linking requires a Linux x86_64 host and target\n  help / what you can do: omit linker flags for cross-builds; use named DLL imports on windows-x86_64\n"
+.Lerr_cc_ssl: .asciz "  note: SSL_* and TLS_* builtins link with OpenSSL 1.1 or later; install its development package (libssl-dev, openssl-devel)\n"
+.Llnk_ssl:      .asciz "-lssl"
+.Llnk_crypto:   .asciz "-lcrypto"
 .Lerr_link_count: .asciz "error: too many native linker arguments (maximum 4096)\n"
 .Lerr_link_redirect: .asciz "error: invalid linker argument; use -o to select output and --link for file paths only\n"
 .Lerr_obj_target: .asciz "error: --obj requires the x86_64 object target\n"
@@ -1885,31 +1945,6 @@ SEC_RODATA
 .Lc_version:    .asciz "version"
 .Lc_targets:    .asciz "targets"
 .Lc_list:       .asciz "list"
-.Lhelp_targets: .asciz "Usage: luma targets list\n\nList build targets, output formats and uses.\n"
-.Ltarget_list:
-    .ascii "Target            Format    Use\n"
-    .ascii "x86_64            ELF64     Linux\n"
-    .ascii "linux-arm64       ELF64     Linux\n"
-    .ascii "linux-x86         ELF32     Linux\n"
-    .ascii "linux-arm32       ELF32     Linux\n"
-    .ascii "riscv64           ELF64     Linux\n"
-    .ascii "riscv32           ELF32     Linux\n"
-    .ascii "windows-x86_64    PE32+     Windows\n"
-    .ascii "windows-arm64     PE32+     Windows\n"
-    .ascii "windows-x86       PE32      Windows\n"
-    .ascii "windows-arm32     PE32      Windows\n"
-    .ascii "macos-x86_64      Mach-O    macOS\n"
-    .ascii "macos-arm64       Mach-O    macOS\n"
-    .ascii "freebsd-x86_64    ELF64     FreeBSD\n"
-    .ascii "freebsd-arm64     ELF64     FreeBSD\n"
-    .ascii "obj               ELF64     x86-64 object\n"
-    .ascii "esp32s3-c         GNU C     ESP32-S3 component for ESP-IDF (.c)\n"
-    .ascii "linux-kernel-c    GNU C     freestanding component for Kbuild (.c)\n"
-    .ascii "linux-kernel      ELF64     freestanding x86-64 object\n"
-    .ascii "mbr               raw       x86 BIOS boot sector\n"
-    .ascii "uefi              PE32+     x86-64 firmware\n"
-    .ascii "uefi-arm64        PE32+     ARM64 firmware\n"
-    .asciz "arm-cortex-m      UF2       Cortex-M3 (QEMU lm3s6965evb, pico alias)\n"
 .Lc_lsp:        .asciz "lsp"
 
 .Ls_nl:         .asciz "\n"
@@ -1965,47 +2000,8 @@ SEC_RODATA
 .Lerr_two1:     .asciz "error: more than one input file ('"
 .Lerr_two2:     .asciz "')\n  help / what you can do: pass a single .lm file\n"
 
-.Lhelp_text:
-    .ascii "Luma is a small, memory-safe systems language with a compiler written in x86_64 assembly.\n\n"
-    .ascii "Usage:\n"
-    .ascii "    luma <file.lm> [flags] [--] [args...]   run a file directly\n"
-    .ascii "    luma <command> [arguments]\n\n"
-    .ascii "Commands:\n"
-    .ascii "    new        create a new project\n"
-    .ascii "    install    add a library or restore project dependencies\n"
-    .ascii "    build      compile a project or file\n"
-    .ascii "    package    archive a release executable (Linux x86-64 host)\n"
-    .ascii "    run        compile and run a project or file\n"
-    .ascii "    check      check types and memory safety only\n"
-    .ascii "    test       discover and run @test / test_* functions\n"
-    .ascii "    fmt        format Luma source files\n"
-    .ascii "    lsp        start the built-in Language Server Protocol (stdio) server\n"
-    .ascii "    targets    list supported build targets with 'luma targets list'\n"
-    .ascii "    version    print the Luma version\n"
-    .ascii "    help       show help for a command\n\n"
-    .ascii "Options:\n"
-    .ascii "    -h, --help       print help\n"
-    .ascii "    -V, --version    print version info (-vV for more detail)\n\n"
-    .asciz "Run 'luma help <command>' for more information on a command.\n"
 
-.Lhelp_new:
-    .ascii "Usage: luma new <name> [--template <template>]\n\n"
-    .ascii "Create a new directory with luma.toml and src/main.lm. The destination must not exist.\n\n"
-    .ascii "Options:\n"
-    .asciz "    --template <template>    app (default), http, lib, mbr, uefi, kernel, embedded\n"
 
-.Lhelp_install:
-    .ascii "Usage: luma install NAME[@X.Y.Z]\n"
-    .ascii "       luma install --path DIR\n"
-    .ascii "       luma install --git URL (--tag TAG | --branch BRANCH) [--subdir DIR]\n"
-    .ascii "       luma install --git URL --rev COMMIT [--subdir DIR] [--offline]\n"
-    .ascii "       luma install [--locked] [--offline]\n\n"
-    .ascii "Names use the luma-lang/library catalog. For example, luma install sqlite@0.1.0.\n"
-    .ascii "Git URLs use HTTPS or file:///. Use --rev for a full 40-digit commit.\n"
-    .ascii "Repeat an add command to update its pin in luma.toml and luma.lock.\n"
-    .ascii "Run luma install to restore .luma/ and write luma.lock. Commit the lockfile.\n"
-    .ascii "    --locked     require a matching lockfile and pinned sources\n"
-    .asciz "    --offline    use existing checkouts without fetching\n"
 
 .Lf_libc:       .asciz "--libc"
 .Lf_static:     .asciz "--static"
@@ -2038,7 +2034,6 @@ SEC_RODATA
 .Lerr_all_host:  .asciz "error: --all-targets requires the full Linux x86-64 compiler\n"
 .Lerr_all_process: .asciz "error: could not start or wait for a target build\n"
 .Lc_package:      .asciz "package"
-.Lhelp_package:   .asciz "Usage: luma package [--all-targets | --target T] [build flags]\n\nBuild a desktop project in release mode and archive each executable in build/release. Requires GNU tar on Linux x86-64. Native dependencies stay external.\n"
 .Lerr_package_host: .asciz "error: luma package requires the full Linux x86-64 compiler\n"
 .Lerr_package_usage: .asciz "error: luma package needs a desktop project with a portable name, without a file, -o, --obj or --lib\n"
 .Lerr_package:    .asciz "error: could not create the package. Check GNU tar on PATH and write access to build/release\n"
@@ -2059,79 +2054,13 @@ SEC_RODATA
 .Lpkg_dir:        .asciz "build/release"
 .Lpkg_end:        .asciz "--"
 .Lpkg_ok:         .asciz "Packaged -> "
-.Lhelp_build:
-    .ascii "Usage: luma build [options] [FILE]\n\n"
-    .ascii "Compile FILE, or src/main.lm when run inside a project.\n\n"
-    .ascii "Options:\n"
-    .ascii "    -o <path>          output file (default: a.exe for Windows, a.out for Unix, a.o with --obj, libluma.so with --lib)\n"
-    .ascii "    --obj, -c          emit relocatable ELF64 .o for linking with C/system libraries\n"
-    .ascii "    --lib              build a native shared library (.so) exporting 'export \"C\"' symbols\n"
-    .ascii "    --release            smaller binary; runtime errors name the function, not the line\n"
-    .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic; bounds checks stay on)\n"
-    .ascii "    --libc glibc|musl    link with cc or musl-gcc on Linux x86-64\n"
-    .ascii "    --static             link native dependencies statically\n"
-    .ascii "    --sysroot=DIR        select the native linker's library root\n"
-    .ascii "    --all-targets        build the project target list (Linux host, six by default)\n"
-    .ascii "    --target <target>    x86_64, linux-arm64, linux-arm32, linux-x86, freebsd-x86_64, freebsd-arm64, riscv64, riscv32, arm-cortex-m, pico, macos-arm64, macos-x86_64, windows-x86_64, windows-x86, windows-arm64, windows-arm32, obj, linux-kernel, linux-kernel-c, esp32s3-c, uefi, uefi-arm64, mbr\n"
-    .ascii "    --single-core        do not run loops on several cores\n"
-    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
-    .ascii "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
-    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
-    .asciz "    --fast               same as --release --no-overflow-checks --no-bounds-checks\n"
 
-.Lhelp_run:
-    .ascii "Usage: luma run [options] [FILE] [-- ARGS...]\n\n"
-    .ascii "Compile FILE or the current project. Use -- to pass arguments verbatim.\nExample: luma run -- 8080\n"
-    .ascii "`luma FILE` does the same.\n\n"
-    .ascii "Options:\n"
-    .ascii "    --release            same code as `luma build --release`\n"
-    .ascii "    --tcp-spin N|auto    poll before blocking TCP reads (0-128 or auto for bursts, default 0, standalone Linux x86_64)\n"
-    .ascii "    --no-overflow-checks disable integer overflow traps (wrapping arithmetic)\n"
-    .ascii "    --single-core        do not run loops on several cores\n"
-    .ascii "    --multi-core         enable multi-core mode using host CPU count\n"
-    .asciz "    --cores <N>, -j <N>  set CPU core count (1-256; 1 = single-core)\n"
 
-.Lhelp_check:
-    .ascii "Usage: luma check [FILE]\n\n"
-    .asciz "Check types and memory safety of FILE, or the current project, without generating code.\n"
 
-.Lhelp_test:
-    .ascii "Usage: luma test [options] [FILE]\n\n"
-    .ascii "Discover and run all '@test' and 'test_*' functions in isolated processes.\n"
-    .asciz "Inside a project, runs tests/basic.lm (or src/main.lm) when FILE is omitted.\n"
 
-.Lhelp_fmt:
-    .ascii "Usage: luma fmt [--check | --stdout] [FILE...]\n"
-    .ascii "       luma fmt --stdin\n\n"
-    .ascii "Format files in place using 4-space indentation and preserving comments.\n"
-    .ascii "With no files, format src/main.lm in the current project.\n"
-    .ascii "The mode flag applies to all files, regardless of its position.\n\n"
-    .ascii "Options:\n"
-    .ascii "    --check     exit 1 if any file is not formatted\n"
-    .ascii "    --stdout    print formatted output to stdout without modifying files\n"
-    .asciz "    --stdin     read source from stdin and print formatted output to stdout\n"
 
-.Lhelp_version:
-    .ascii "Usage: luma version [-v]\n\n"
-    .ascii "Print the Luma version, commit and build date.\n\n"
-    .ascii "Options:\n"
-    .asciz "    -v, --verbose    also print the edition, host and CPU count (same as luma -vV)\n"
 
-.Lhelp_help:
-    .ascii "Usage: luma help [command]\n\n"
-    .asciz "Show help for a command, or the list of commands.\n"
 
-.Lhelp_lsp:
-    .ascii "Usage: luma lsp\n\n"
-    .ascii "Start the built-in Language Server Protocol (LSP 3.17) server over JSON-RPC stdio.\n\n"
-    .ascii "Capabilities:\n"
-    .ascii "    - Live type & memory-safety diagnostics (textDocument/publishDiagnostics)\n"
-    .ascii "    - Type signature & doc hover (textDocument/hover)\n"
-    .ascii "    - Go-to-definition across files (textDocument/definition)\n"
-    .ascii "    - Find references in a file and its imports (textDocument/references)\n"
-    .ascii "    - Document outline symbols (textDocument/documentSymbol)\n"
-    .ascii "    - Code completion including '.' members (textDocument/completion)\n"
-    .asciz "    - In-memory formatting via luma fmt (textDocument/formatting)\n"
 
 SEC_RELRO
 .p2align 3
@@ -2164,30 +2093,28 @@ project_targets:
 
 # name, help text, handler
 .Lcmd_tab:
-    .quad .Lc_install, .Lhelp_install, .Lcmd_install
-    .quad .Lc_new,     .Lhelp_new,     .Lcmd_new
-    .quad .Lc_build,   .Lhelp_build,   .Lcmd_build
-    .quad .Lc_package, .Lhelp_package, .Lcmd_package
-    .quad .Lc_run,     .Lhelp_run,     .Lcmd_run
-    .quad .Lc_check,   .Lhelp_check,   .Lcmd_check
-    .quad .Lc_test,    .Lhelp_test,    .Lcmd_test
-    .quad .Lc_fmt,     .Lhelp_fmt,     .Lcmd_fmt
-    .quad .Lc_lsp,     .Lhelp_lsp,     .Lcmd_lsp
-    .quad .Lc_targets, .Lhelp_targets, .Lcmd_targets
-    .quad .Lc_version, .Lhelp_version, .Lcmd_version
-    .quad .Lc_help,    .Lhelp_help,    .Lcmd_help
+    .quad .Lc_install, TEXT_HELP_INSTALL, .Lcmd_install
+    .quad .Lc_new,     TEXT_HELP_NEW,     .Lcmd_new
+    .quad .Lc_build,   TEXT_HELP_BUILD,   .Lcmd_build
+    .quad .Lc_package, TEXT_HELP_PACKAGE, .Lcmd_package
+    .quad .Lc_run,     TEXT_HELP_RUN,     .Lcmd_run
+    .quad .Lc_check,   TEXT_HELP_CHECK,   .Lcmd_check
+    .quad .Lc_test,    TEXT_HELP_TEST,    .Lcmd_test
+    .quad .Lc_fmt,     TEXT_HELP_FMT,     .Lcmd_fmt
+    .quad .Lc_lsp,     TEXT_HELP_LSP,     .Lcmd_lsp
+    .quad .Lc_targets, TEXT_HELP_TARGETS, .Lcmd_targets
+    .quad .Lc_version, TEXT_HELP_VERSION, .Lcmd_version
+    .quad .Lc_help,    TEXT_HELP_HELP,    .Lcmd_help
     .quad 0
 
 SEC_RODATA
 .Lerr_new_usage:.asciz "error: expected a project directory and an optional template\n  usage: luma new <directory> [--template app|http|lib|mbr|uefi|kernel|embedded]\n"
-.Lerr_no_input: .asciz "error: no input file provided and no 'luma.toml' found in current directory\n  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'\n"
 .Lerr_open1:    .asciz "error: could not open source file '"
 .Lerr_open2:    .asciz "'\n  help / what you can do: verify the file path exists and is readable\n"
 .Lerr_wout:     .asciz "error: failed to write output binary file\n"
 .Lerr_collision1: .asciz "error: refusing to overwrite build input '"
 .Lerr_collision2: .asciz "'\n  help / what you can do: choose a different output path with -o\n"
 .Lerr_oom:      .asciz "fatal: mmap arena allocation failed\n"
-.Lerr_run_nonhost: .asciz "error[E0501]: cannot run this target on the current host\n  help / what you can do: check the target in luma.toml or use 'luma build' to cross-compile\n"
 
 .Lb_ok1:        .asciz "Compiled -> "
 .Lb_ok2:        .asciz " ("

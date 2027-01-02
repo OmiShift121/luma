@@ -1,0 +1,70 @@
+namespace kernels
+
+priv fn loop_() -> i64 {
+    let x: i64 = 42; let s: i64 = 0; let i: i64 = 0
+    while i < 20000000 {
+        x = x * 16807 % 2147483647
+        if x % 2 == 0 { s = s + x % 7 } else { s = s ^ (x / 8) }
+        i = i + 1
+    }
+    s
+}
+priv fn tak(x: i64, y: i64, z: i64) -> i64 {
+    if y < x { return tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y)) }
+    z
+}
+priv fn fib(n: i64) -> i64 { if n < 2 { return n }; fib(n - 1) + fib(n - 2) }
+priv fn mem(src: Vec<u8>, mut dst: Vec<u8>) -> i64 {
+    let n: u64 = src.len(); let t: i64 = 0; let i: u64 = 0u64
+    while i < 100u64 {
+        std.slice.copy_bytes(mut dst, src)
+        dst[n - 1u64 - i] = 1u8
+        t = t + std.bytes.find_byte(dst, 0u64, n, 1u8).to_i64()
+        if std.bytes.eq(dst, src) { t = t + 1 }
+        i = i + 1u64
+    }
+    t
+}
+priv fn churn() -> i64 {
+    let v: Vec<str> = Vec.new<str>(); let t: i64 = 0; let i: u64 = 0u64
+    while i < 1024u64 { v.push(""); i = i + 1u64 }
+    i = 0u64
+    while i < 1000000u64 {
+        v[i % 1024u64] = "key-$i"
+        t = t + v[i * 7u64 % 1024u64].len().to_i64()
+        i = i + 1u64
+    }
+    t
+}
+priv fn b64(src: Vec<u8>) -> i64 {
+    let s = std.bytes.of_str(std.enc.base64_str(src, std.enc.Base64.Standard))
+    s.len().to_i64() + s[s.len() / 2u64].to_i64()
+}
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let k: str = args[0u64]
+    let reps: i64 = std.num.parse_i64(args[1u64])?
+    let big: i64 = std.num.parse_i64("32")?
+    let hex = std.bytes.of_str("0123456789abcdef")
+    let src: Vec<u8> = Vec.filled<u8>(1048576u64, 0u8)
+    let dst: Vec<u8> = Vec.filled<u8>(1048576u64, 0u8)
+    let i: u64 = 0u64
+    while i < 1048576u64 { src[i] = hex[i % 16u64]; i = i + 1u64 }
+    let out: str = ""
+    let r: i64 = 0
+    while r < reps {
+        let t: u64 = std.perf.now_ns()
+        let o: str = ""
+        if k == "loop" { let x = loop_(); o = "$x" }
+        else if k == "tak" { let x = tak(24, 16, 8); o = "$x" }
+        else if k == "fib" { let x = fib(big); o = "$x" }
+        else if k == "mem" { let x = mem(src, mut dst); o = "$x" }
+        else if k == "churn" { let x = churn(); o = "$x" }
+        else if k == "sha1" { o = std.enc.hex_str(std.crypto.sha1(src)) }
+        else { let x = b64(src); o = "$x" }
+        let d: u64 = std.perf.now_ns() - t
+        out = "$out$o $d\n"
+        r = r + 1
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
+}

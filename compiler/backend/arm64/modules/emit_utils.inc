@@ -56,6 +56,9 @@ a64_patch_b19:
     mov rax, qword ptr [rip + g_code_buf]
     mov ecx, esi
     sub ecx, edi
+    lea edx, [rcx + 0x100000]
+    cmp edx, 0x200000                       # these reach 1 MiB in either direction
+    jae 1f
     sar ecx, 2
     and ecx, 0x7FFFF
     shl ecx, 5
@@ -63,6 +66,38 @@ a64_patch_b19:
     and edx, 0xFF00001F
     or edx, ecx
     mov dword ptr [rax + rdi], edx
+    ret
+1:  mov dword ptr [rip + a64_far_branch], 1
+    ret
+
+# a64_emit_fn_addr(edi=rd, esi=fn_idx): rd = address of a function. ADR reaches 1 MiB, so a
+# program that could be larger takes ADRP + ADD.
+.global a64_emit_fn_addr
+a64_emit_fn_addr:
+    push rbx
+    push r12
+    mov ebx, edi
+    mov r12d, esi
+    mov rdi, qword ptr [rip + g_code_len]
+    mov esi, PATCH_CALL_FN
+    mov edx, r12d
+    call patch_add_plain
+    mov edi, 0x10000000
+    cmp qword ptr [rip + g_node_count], A64_ADR_NODES
+    ja 1f
+    or edi, ebx
+    call a64_emit32
+    jmp 2f
+1:  mov edi, 0x90000000
+    or edi, ebx
+    call a64_emit32
+    mov edi, ebx
+    shl edi, 5
+    or edi, ebx
+    or edi, 0x91000000                      # add rd, rd, #lo12
+    call a64_emit32
+2:  pop r12
+    pop rbx
     ret
 
 # a64_emit_b_ph() -> eax = insn_off of `b .`
@@ -121,8 +156,7 @@ a64_emit_bl_helper:
     pop rdx
     mov edi, r8d
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     ret
 
 # a64_emit_bl_helper2(edi=helper_id >= 64, esi=HBIT2_*)
@@ -136,8 +170,7 @@ a64_emit_bl_helper2:
     pop rdx
     mov edi, ebx
     mov esi, PATCH_HELPER
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -162,8 +195,7 @@ a64_emit_adr_rodata:
     pop rdx
     mov edi, r8d
     mov esi, PATCH_RODATA
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     pop rbx
     ret
 
@@ -351,30 +383,32 @@ a64_emit_pack_sa:
     jmp 2f
 1:  mov edi, 0xD2804209                     # movz x9, #0x0210 (BSD sin_len=16, AF_INET=2)
 2:  call a64_emit32
-    mov edi, 0x790003E9; call a64_emit32    # strh w9, [sp, #0]
-    mov edi, 0x5AC00689; call a64_emit32    # rev16 w9, w20 (htons(port))
-    mov edi, 0x790007E9; call a64_emit32    # strh w9, [sp, #2]
-    mov edi, 0xB90007F5; call a64_emit32    # str w21, [sp, #4]
-    mov edi, 0xF90007FF; call a64_emit32    # str xzr, [sp, #8]
+    WORDS
+    .long 0x790003E9         # strh w9, [sp, #0]
+    .long 0x5AC00689         # rev16 w9, w20 (htons(port))
+    .long 0x790007E9         # strh w9, [sp, #2]
+    .long 0xB90007F5         # str w21, [sp, #4]
+    .long 0xF90007FF         # str xzr, [sp, #8]
+    WORDS_END
     ret
 
 # a64_emit_net_pro(): save x29,x30,x19..x22 + reserve 32B scratch at [sp]
 .global a64_emit_net_pro
 a64_emit_net_pro:
-    mov edi, 0xA9BD7BFD; call a64_emit32    # stp x29, x30, [sp, #-48]!
-    mov edi, 0xA90153F3; call a64_emit32    # stp x19, x20, [sp, #16]
-    mov edi, 0xA9025BF5; call a64_emit32    # stp x21, x22, [sp, #32]
-    mov edi, 0xD10083FF; call a64_emit32    # sub sp, sp, #32
+    WORD_PAIR 0xA9BD7BFD, 0xA90153F3  # stp x29, x30, [sp, #-48]! ; stp x19, x20, [sp, #16]
+    WORD_PAIR 0xA9025BF5, 0xD10083FF  # stp x21, x22, [sp, #32] ; sub sp, sp, #32
     ret
 
 # a64_emit_net_epi(): release 32B scratch, restore x19..x22,x29,x30, ret
 .global a64_emit_net_epi
 a64_emit_net_epi:
-    mov edi, 0x910083FF; call a64_emit32    # add sp, sp, #32
-    mov edi, 0xA9425BF5; call a64_emit32    # ldp x21, x22, [sp, #32]
-    mov edi, 0xA94153F3; call a64_emit32    # ldp x19, x20, [sp, #16]
-    mov edi, 0xA8C37BFD; call a64_emit32    # ldp x29, x30, [sp], #48
-    mov edi, 0xD65F03C0; call a64_emit32    # ret
+    WORDS
+    .long 0x910083FF         # add sp, sp, #32
+    .long 0xA9425BF5         # ldp x21, x22, [sp, #32]
+    .long 0xA94153F3         # ldp x19, x20, [sp, #16]
+    .long 0xA8C37BFD         # ldp x29, x30, [sp], #48
+    .long 0xD65F03C0         # ret
+    WORDS_END
     ret
 
 # a64_var_type(edi=var_id) -> eax
@@ -580,7 +614,9 @@ a64_record_trap:
     dec rax
     mov rcx, qword ptr [rip + a64_trap_reg]
     mov dword ptr [rcx + rax * 4], 0
-9:  ret
+    ret
+9:  mov dword ptr [rip + a64_far_branch], 1 # an unpatched branch would jump to itself
+    ret
 
 # a64_emit_bcond_trap(edi=fail_cond, esi=trap_kind)
 a64_emit_bcond_trap:
@@ -589,6 +625,26 @@ a64_emit_bcond_trap:
     pop rsi
     mov edi, eax
     jmp a64_record_trap
+
+# a64_trap_island(): between two statements of a very large function, emit the pending trap
+# stubs before the first recorded branch gets out of reach of them.
+a64_trap_island:
+    cmp qword ptr [rip + a64_trap_cnt], 0
+    je 9f
+    mov rcx, qword ptr [rip + a64_trap_tab]
+    mov ecx, dword ptr [rcx]
+    mov rax, qword ptr [rip + g_code_len]
+    sub rax, rcx
+    cmp rax, 0x80000
+    jb 9f
+    push rbx
+    call a64_emit_b_ph
+    mov ebx, eax
+    call a64_flush_traps
+    mov edi, ebx
+    call a64_patch_b26_here
+    pop rbx
+9:  ret
 
 # a64_flush_traps(): emit cold trap stubs at function end and patch every recorded branch
 a64_flush_traps:
@@ -724,7 +780,7 @@ a64_flush_traps:
     mov eax, dword ptr [r13 + 8]
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx r14d, byte ptr [rax + FN_OFF_MOD]
+    movzx r14d, word ptr [rax + FN_OFF_MOD]
     lea rcx, [rip + a64_mod_trap]
     mov dword ptr [rcx + r14 * 4], 1
     mov r8, qword ptr [rip + g_code_len]
@@ -733,8 +789,7 @@ a64_flush_traps:
     mov edi, r8d
     mov esi, PATCH_TRAP_MOD
     mov edx, r14d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     jmp .Laft_next
 
 .Laft_call_single:
@@ -1028,14 +1083,12 @@ a64_emit_binop:
     cmp r15d, TY_I64
     jne 1f
     mov edi, 6                              # b.vs
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 1:  cmp r15d, TY_U64
     jne 2f
     mov edi, 2                              # b.cs (carry = unsigned add overflow)
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 2:  mov edi, r15d
     call a64_emit_norm_check
@@ -1049,14 +1102,12 @@ a64_emit_binop:
     cmp r15d, TY_I64
     jne 1f
     mov edi, 6                              # b.vs
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 1:  cmp r15d, TY_U64
     jne 2f
     mov edi, 3                              # b.cc (no carry = unsigned borrow/underflow)
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 2:  mov edi, r15d
     call a64_emit_norm_check
@@ -1076,18 +1127,14 @@ a64_emit_binop:
     call a64_emit_norm_check
     jmp .Lab_ret
 .Lab_mul_i64:
-    mov edi, 0x9B017C02; call a64_emit32    # mul x2, x0, x1
-    mov edi, 0x9B417C03; call a64_emit32    # smulh x3, x0, x1
-    mov edi, 0xEB82FC7F; call a64_emit32    # cmp x3, x2, asr #63
-    mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
+    WORD_PAIR 0x9B017C02, 0x9B417C03  # mul x2, x0, x1 ; smulh x3, x0, x1
+    WORD_PAIR 0xEB82FC7F, 0xAA0203E0  # cmp x3, x2, asr #63 ; mov x0, x2
     mov edi, 1                              # b.ne
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     jmp .Lab_ret
 .Lab_mul_u64:
-    mov edi, 0x9B017C02; call a64_emit32    # mul x2, x0, x1
-    mov edi, 0x9BC17C03; call a64_emit32    # umulh x3, x0, x1
-    mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
+    WORD_PAIR 0x9B017C02, 0x9BC17C03  # mul x2, x0, x1 ; umulh x3, x0, x1
+    mov edi, 0xAA0203E0; call a64_emit32  # mov x0, x2
     mov edi, 3
     call a64_emit_cbnz_ph
     mov edi, eax
@@ -1120,20 +1167,16 @@ a64_emit_binop:
     jne .Lab_sdiv
     cmp ebx, TOK_SLASH
     jne .Lab_sdiv
-    mov edi, 0xB100043F; call a64_emit32    # cmn x1, #1 (x1 == -1?)
-    mov edi, 1                              # b.ne skip
-    call a64_emit_bcond_ph
+    mov edi, 0xB100043F; call a64_word_b_ne    # cmn x1, #1 (x1 == -1?) ; b.ne skip
     push rax
     mov edi, 2
     mov rsi, 0x8000000000000000
     call a64_mov_imm64
     mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
     mov edi, 0                              # b.eq trap_ovf
-    mov esi, TRAP_OVERFLOW
-    call a64_emit_bcond_trap
+    call a64_trap_ne
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
 .Lab_sdiv:
     mov edi, 0x9AC10C02; call a64_emit32    # sdiv x2, x0, x1
     jmp .Lab_div_fin
@@ -1204,8 +1247,7 @@ a64_emit_binop:
     call a64_mov_imm64
     mov edi, 0xCA81FC40; call a64_emit32    # eor x0, x2, x1, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 
 .Lab_subs:
@@ -1224,41 +1266,41 @@ a64_emit_binop:
     call a64_mov_imm64
     mov edi, 0xCAA1FC40; call a64_emit32    # eon x0, x2, x1, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 
 .Lab_muls:
     cmp r15d, TY_U64; jne 1f
-    mov edi, 0x9B017C02; call a64_emit32    # mul x2, x0, x1
-    mov edi, 0x9BC17C03; call a64_emit32    # umulh x3, x0, x1
-    mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
-    mov edi, 0xF100007F; call a64_emit32    # cmp x3, #0
-    mov edi, 0xDA9F0000; call a64_emit32    # csinv x0, x0, xzr, eq (~0 when x3 != 0)
+    WORDS
+    .long 0x9B017C02         # mul x2, x0, x1
+    .long 0x9BC17C03         # umulh x3, x0, x1
+    .long 0xAA0203E0         # mov x0, x2
+    .long 0xF100007F         # cmp x3, #0
+    .long 0xDA9F0000         # csinv x0, x0, xzr, eq (~0 when x3 != 0)
+    WORDS_END
     jmp .Lab_ret
 1:  cmp r15d, TY_I64; jne .Lab_muls_narrow
-    mov edi, 0xCA010004; call a64_emit32    # eor x4, x0, x1 (sign xor)
-    mov edi, 0x9B017C02; call a64_emit32    # mul x2, x0, x1
-    mov edi, 0x9B417C03; call a64_emit32    # smulh x3, x0, x1
-    mov edi, 0xEB82FC7F; call a64_emit32    # cmp x3, x2, asr #63
-    mov edi, 0xAA0203E0; call a64_emit32    # mov x0, x2
-    mov edi, 0                              # b.eq ok
-    call a64_emit_bcond_ph
+    WORDS
+    .long 0xCA010004         # eor x4, x0, x1 (sign xor)
+    .long 0x9B017C02         # mul x2, x0, x1
+    .long 0x9B417C03         # smulh x3, x0, x1
+    .long 0xEB82FC7F         # cmp x3, x2, asr #63
+    .long 0xAA0203E0         # mov x0, x2
+    WORDS_END
+    call a64_b_eq                              # b.eq ok
     push rax
     mov edi, 2
     mov rsi, 0x7FFFFFFFFFFFFFFF
     call a64_mov_imm64
     mov edi, 0xCA84FC40; call a64_emit32    # eor x0, x2, x4, asr #63
     pop rdi
-    mov rsi, qword ptr [rip + g_code_len]
-    call a64_patch_b19
+    call a64_patch_b19_here
     jmp .Lab_ret
 .Lab_muls_narrow:
     mov edi, 0x9B017C00; call a64_emit32    # mul x0, x0, x1
     cmp r15d, TY_U32; jne .Lab_sat_narrow
     # The full u32 product can exceed i64.MAX. Saturate if any upper bit is set.
-    mov edi, 0xF2607C1F; call a64_emit32    # tst x0, #0xffffffff00000000
-    mov edi, 0x5A9F0000; call a64_emit32    # csinv w0, w0, wzr, eq
+    WORD_PAIR 0xF2607C1F, 0x5A9F0000  # tst x0, #0xffffffff00000000 ; csinv w0, w0, wzr, eq
     jmp .Lab_ret
 
 .Lab_sat_u64_max:
@@ -1276,8 +1318,7 @@ a64_emit_binop:
 
 .Lab_float:
     cmp r15d, TY_F32; je .Lab_f32
-    mov edi, 0x9E670000; call a64_emit32    # fmov d0, x0
-    mov edi, 0x9E670021; call a64_emit32    # fmov d1, x1
+    WORD_PAIR 0x9E670000, 0x9E670021  # fmov d0, x0 ; fmov d1, x1
     mov edi, 0x1E612800                     # fadd d0, d0, d1
     cmp ebx, TOK_PLUS;  je 1f
     mov edi, 0x1E613800                     # fsub
@@ -1289,8 +1330,7 @@ a64_emit_binop:
     mov edi, 0x9E660000; call a64_emit32    # fmov x0, d0
     jmp .Lab_ret
 .Lab_f32:
-    mov edi, 0x1E270000; call a64_emit32    # fmov s0, w0
-    mov edi, 0x1E270021; call a64_emit32    # fmov s1, w1
+    WORD_PAIR 0x1E270000, 0x1E270021  # fmov s0, w0 ; fmov s1, w1
     mov edi, 0x1E212800                     # fadd s0, s0, s1
     cmp ebx, TOK_PLUS;  je 2f
     mov edi, 0x1E213800                     # fsub
@@ -1349,15 +1389,13 @@ a64_emit_elem_addr:
     mov esi, r12d
     shr esi, 16                             # N
     call a64_mov_imm64
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (index for trap)
-    mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
+    WORD_PAIR 0xAA0003E1, 0xEB02001F  # mov x1, x0 (index for trap) ; cmp x0, x2
     mov edi, 2                              # b.hs trap_index
     mov esi, TRAP_INDEX
     call a64_emit_bcond_trap
 .Laea_arr_addr:
     mov edi, ebx
-    mov esi, 3                              # x3 = base addr
-    call a64_lea_var
+    call a64_lea_var_x3                              # x3 = base addr
     jmp .Laea_scale
 
 .Laea_vec:
@@ -1366,9 +1404,8 @@ a64_emit_elem_addr:
     call a64_emit_vec_ptr                   # x3 = &vec (x0 = index preserved)
     test r13d, r13d
     jz .Laea_vec_ptr
-    mov edi, 0xF9400462; call a64_emit32    # ldr x2, [x3, #8] (len)
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (index for trap)
-    mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
+    WORD_PAIR 0xF9400462, 0xAA0003E1  # ldr x2, [x3, #8] (len) ; mov x1, x0 (index for trap)
+    mov edi, 0xEB02001F; call a64_emit32  # cmp x0, x2
     mov edi, 2                              # b.hs trap_index
     mov esi, TRAP_INDEX
     call a64_emit_bcond_trap
@@ -1380,17 +1417,14 @@ a64_emit_elem_addr:
     test r13d, r13d
     jz .Laea_slice_ptr
     lea edi, [ebx + 1]                      # length variable
-    mov esi, 2                              # x2 = len
-    call a64_load_var
-    mov edi, 0xAA0003E1; call a64_emit32    # mov x1, x0 (index for trap)
-    mov edi, 0xEB02001F; call a64_emit32    # cmp x0, x2
+    call a64_load_var_x2                              # x2 = len
+    WORD_PAIR 0xAA0003E1, 0xEB02001F  # mov x1, x0 (index for trap) ; cmp x0, x2
     mov edi, 2                              # b.hs trap_index
     mov esi, TRAP_INDEX
     call a64_emit_bcond_trap
 .Laea_slice_ptr:
     mov edi, ebx
-    mov esi, 3                              # x3 = ptr
-    call a64_load_var
+    call a64_load_var_x3                              # x3 = ptr
 
 .Laea_scale:
     # x3 = x3 + x0 * elem_size

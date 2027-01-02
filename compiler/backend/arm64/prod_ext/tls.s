@@ -2676,6 +2676,7 @@ tls_app_recv:
 // ============================================================================
 // Op 32: tls.connect(host: str, port: i64) -> handle (STRICT default: TLS 1.2..1.3 ONLY!)
 .Lpe_op_tls_connect:
+    bl pe_need_aes
     mov x24, #0x0303        // min_ver = TLS 1.2
     mov x25, #0x0304        // max_ver = TLS 1.3
     mov x26, #0             // is_dtls = 0
@@ -2683,6 +2684,7 @@ tls_app_recv:
 
 // Op 33: tls.connectVersion(host: str, port: i64, minVer: i64, maxVer: i64) -> handle
 .Lpe_op_tls_connect_ver:
+    bl pe_need_aes
     ldr x24, [x19, #32]
     ldr x25, [x19, #48]
     mov x26, #0
@@ -2690,6 +2692,7 @@ tls_app_recv:
 
 // Op 43: tls.dtlsConnect(host: str, port: i64, minVer: i64, maxVer: i64) -> handle
 .Lpe_op_dtls_connect:
+    bl pe_need_aes
     ldr x24, [x19, #32]
     ldr x25, [x19, #48]
     cbnz x24, 1f
@@ -2785,6 +2788,7 @@ tls_app_recv:
 
 // Op 36: tls.accept(srv) -> conn_handle
 .Lpe_op_tls_accept:
+    bl pe_need_aes
     ldr x0, [x19, #0]
     bl tls_get_obj
     cbz x0, .Lpe_ret_neg1
@@ -2833,6 +2837,7 @@ tls_app_recv:
 
 // Op 45: tls.dtlsAccept(srv) -> conn_handle (runs DTLS server handshake on bound UDP socket!)
 .Lpe_op_dtls_accept:
+    bl pe_need_aes
     ldr x0, [x19, #0]
     bl tls_get_obj
     cbz x0, .Lpe_ret_neg1
@@ -2865,6 +2870,7 @@ tls_app_recv:
 
 // Op 46: tls.wrapFd(fd, isServer, hostOrCert, keyPem, minVer, maxVer) -> conn_handle
 .Lpe_op_tls_wrap_fd:
+    bl pe_need_aes
     mov x0, #0x544C
     bl tls_alloc_obj
     cmp x0, #0

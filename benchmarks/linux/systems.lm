@@ -1,0 +1,82 @@
+import * as fs from "fs";
+import * as os from "os";
+import * as time from "time";
+
+function number(s: str): i64 { let n: i64 = 0; for (let i: i64 = 0; i < s.len() as i64; i += 1) { n = n * 10 + s[i] as i64 - 48; } return n; }
+function rss(): i64 {
+    let text = ""; switch (fs.readFile("/proc/self/statm")) { case ok(t): { text = t; } case err(_): { return 0; } } let n: i64 = 0; let field: i64 = 0;
+    for (let i: i64 = 0; i < text.len() as i64; i += 1) { if (text[i] == 32) { field += 1; } else if (field == 1) { n = n * 10 + text[i] as i64 - 48; } }
+    return n * 4;
+}
+function churn(): i64 {
+    let x: i64 = 1; let t: i64 = 0;
+    unsafe {
+        const p = calloc(1024, 8); const size = calloc(1024, 8);
+        for (let i: i64 = 0; i < 200000; i += 1) {
+            x = (x * 1103515245 + 12345) % 2147483648;
+            const j = x / 65536 % 1024 * 8; const s = 16 + x / 256 % 3000; const q = memRead(p + j);
+            if (q == 0) { const m = calloc(1, s as u64); memWrite8(m, 1); memWrite(p + j, m); memWrite(size + j, s); t += s; }
+            else if (x / 4194304 % 4 == 0) { const z = memRead(size + j) + s; const m = realloc(q, z as u64); memWrite(p + j, m); memWrite(size + j, z); t += memRead8(m) as i64; }
+            else { free(q); memWrite(p + j, 0); }
+        }
+        for (let j: i64 = 0; j < 1024; j += 1) { free(memRead(p + j * 8)); }
+        free(p); free(size);
+    }
+    return t;
+}
+function run(op: str, a: i64, b: i64, n: i64): i64 {
+    const loops = 67108864 / (n + 64); let t: i64 = 0; const z = n as u64;
+    unsafe {
+        if (op == "memcpy") { for (let i: i64 = 0; i < loops; i += 1) { memWrite8(a, i % 256); memcpy(b, a, z); t += memRead8(b) as i64; } }
+        else if (op == "memmove") { for (let i: i64 = 0; i < loops; i += 1) { memWrite8(a, i % 256); memmove(a + 1, a, z); t += memRead8(a + 1) as i64; } }
+        else if (op == "memcmp") { memcpy(b, a, z); memWrite8(b + n - 1, 121); for (let i: i64 = 0; i < loops; i += 1) { if (memcmp(a, b, z) < 0) { t += 1; } } }
+        else if (op == "strlen") { for (let i: i64 = 0; i < loops; i += 1) { t += strlen(a) as i64; } }
+        else if (op == "memmem") { memWrite32(a + n - 4, 1684234849); for (let i: i64 = 0; i < loops; i += 1) { t += memmem(a, z, "abcd", 4) - a; } }
+        else if (op == "sha1") { const h = calloc(1, 20); SHA1(a, z, h); for (let i: i64 = 0; i < 20; i += 1) { t = t * 31 % 1000000007 + memRead8(h + i) as i64; } free(h); }
+        else if (op == "base64") { t = EVP_EncodeBlock(b, a, n as i32) as i64; t += memRead8(b + t / 2) as i64; }
+        else { t = churn(); }
+    }
+    return t;
+}
+function serve(port: i64): i64 { unsafe {
+    const addr = calloc(1, 16); const one = calloc(1, 4);
+    memWrite8(addr, 2); memWrite8(addr + 2, port / 256); memWrite8(addr + 3, port % 256); memWrite8(addr + 4, 127); memWrite8(addr + 7, 1); memWrite32(one, 1);
+    const l = socket(2, 526337, 0); setsockopt(l, 1, 2, one, 4);
+    if (bind(l, addr, 16) != 0 || listen(l, 1024) != 0) { return 1; }
+    const ep = epoll_create1(0); const ev = calloc(256, 12); const buf = calloc(1, 65536);
+    memWrite32(ev, 1); memWrite(ev + 4, l as i64); epoll_ctl(ep, 1, l, ev); println("ready");
+    while (true) {
+        const n = epoll_wait(ep, ev, 256, -1);
+        for (let i: i64 = 0; i < n as i64; i += 1) {
+            const fd = memRead(ev + i * 12 + 4) as i32;
+            if (fd == l) { while (true) {
+                const c = accept4(l, 0, 0, 526336); if (c < 0) { break; }
+                setsockopt(c, 6, 1, one, 4); memWrite32(addr, 1); memWrite(addr + 4, c as i64); epoll_ctl(ep, 1, c, addr);
+            } } else {
+                const r = recv(fd, buf, 65536, 0);
+                if (r <= 0) { if (r == 0 || memRead32(__errno_location()) != 11) { close(fd); } }
+                else { let at: i64 = 0; while (at < r) { const w = send(fd, buf + at, (r - at) as u64, 16384); if (w > 0) { at += w; } else if (memRead32(__errno_location()) != 11) { break; } } }
+            }
+        }
+    }
+} return 0; }
+@singleCore
+function main(): i64 {
+    const op = os.argStr(1); const n = number(os.argStr(2));
+    if (op == "serve") { return serve(n); }
+    unsafe {
+        if (op == "rss") {
+            const p = calloc(32768, 8);
+            for (let i: i64 = 0; i < 32768; i += 1) { const q = calloc(1, 2048); memWrite8(q, 1); memWrite(p + i * 8, q); }
+            const before = rss(); for (let i: i64 = 0; i < 32768; i += 1) { free(memRead(p + i * 8)); } malloc_trim(0);
+            println(before.toString() + " " + rss().toString()); return 0;
+        }
+        const a = malloc((n + 65) as u64); const b = malloc((n * 4 / 3 + 65) as u64);
+        for (let r = number(os.argStr(3)); r > 0; r -= 1) {
+            for (let i: i64 = 0; i < n; i += 1) { memWrite8(a + i, 120); memWrite8(b + i, 120); } memWrite8(a + n, 0);
+            const t = time.nowNs(); const s = run(op, a, b, n); const d = time.nowNs() - t;
+            println(s.toString() + " " + d.toString());
+        }
+    }
+    return 0;
+}

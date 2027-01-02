@@ -404,7 +404,19 @@ write_entire_file:
     push r14
     mov r12, rsi
     mov r13, rdx
-    mov rdx, rcx
+    mov rbx, rdi
+    mov r14, rcx
+    # macOS keeps the signature of an executable that has run. New contents
+    # in the same file would be killed at launch, so start a new file.
+    test ecx, 0111
+    jz 1f
+    call sys_replace_mode
+    test eax, eax
+    js 1f
+    mov rdi, rbx
+    call sys_unlink
+1:  mov rdi, rbx
+    mov rdx, r14
     mov esi, O_WCT
     call sys_open
     test eax, eax
@@ -663,3 +675,5 @@ SEC_RODATA
 .Ldsig_fpe:     .asciz " (SIGFPE: integer division by zero or overflow)\n"
 .Ldsig_segv:    .asciz " (SIGSEGV: invalid memory access or stack overflow)\n"
 .Ldsig_other:   .asciz "\n"
+
+.include "compiler/common/sha256_x64.inc"
