@@ -517,7 +517,11 @@ cg_emit_switch:
     push r13
     push r14
     push r15
-    sub rsp, 4184
+    # Touch each Windows stack guard page before moving past it (#887).
+    sub rsp, 2048
+    mov qword ptr [rsp], 0
+    sub rsp, 2136
+    mov qword ptr [rsp], 0
     # [rbp-48]=end_cnt, [rbp-56]=is_tagged_enum, [rbp-64]=saved cg_fact_n, [rbp-72]=skip_off,
     # [rbp-80]=jt_tbl_off (-1 if linear), [rbp-88]=jt_min, [rbp-96]=jt_span, [rbp-104]=jt_def_ph
     # [rsp+0..4095]=u32 end_jmp_offs[1024]

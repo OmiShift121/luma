@@ -168,6 +168,16 @@ block when the next statement after the conditional closes the socket.
 This allows Linux to coalesce the output.
 Always check for errors or short writes when delivery matters.
 
+The native Unix runtimes resolve A and AAAA records using up to three
+IPv4 or IPv6 nameservers from the first 4096 bytes of `/etc/resolv.conf`.
+Each lookup rereads the file. An explicit ARM64 `LUMA_DNS_SERVER` IPv4
+address with an optional port takes precedence. A lookup returns an empty
+string if no usable resolver is configured. There is no built-in public
+resolver. Timeouts, SERVFAIL and REFUSED advance to the next server,
+with up to three attempts in total. NXDOMAIN stops the lookup. Literal IP
+addresses and localhost are handled locally. Search suffixes and `ndots`
+are unsupported.
+
 `net.recvBytes(fd, buf)` reads once into a mutable byte array, slice or
 pre-sized `Vec<u8>`. It returns the number of bytes copied, including any
 zero bytes. Use only the bytes at indices 0 through count − 1.

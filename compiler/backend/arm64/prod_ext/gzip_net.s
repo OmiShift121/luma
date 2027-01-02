@@ -4,7 +4,7 @@
 //   - RFC 1951 DEFLATE (inline 64-bit BitWriter + 4-way hash table + stored-block fallback)
 //   - RFC 1951 INFLATE (64-bit BitReader + 9-bit flat Huffman LUT + bulk stored copy)
 //   - RFC 1952 GZIP wrapper (multi-member + zero-padding support)
-//   - RFC 1035 UDP DNS Resolver (IPv4 A + IPv6 AAAA via /etc/resolv.conf with 1.1.1.1 fallback, retries, plus localhost)
+//   - RFC 1035 UDP DNS Resolver (IPv4 A + IPv6 AAAA via configured IPv4/IPv6 nameservers, retries, plus localhost)
 //   - IPv6 TCP/UDP Sockets (AF_INET6, Linux + macOS + FreeBSD direct syscalls)
 
 // ============================================================================
@@ -2050,206 +2050,200 @@ pe_load_env_dns:
     .ascii "LUMA_DNS_SERVER="
 .p2align 2
 
-// pe_load_resolv(x0=out_u32_arr, x1=max_cnt, x2=out_port_u16_ptr) -> x0=count (1..max_cnt, fallback 1.1.1.1:53, #64)
-// Checks LUMA_DNS_SERVER=<ipv4>[:<port>] first; otherwise reads /etc/resolv.conf via direct syscalls
-// (Linux openat, Darwin/FreeBSD open; read up to 2047B; close) and parses IPv4 `nameserver` entries.
-pe_load_resolv:
-    sub sp, sp, #2160
-    stp x29, x30, [sp, #0]
+// pe_dns_servers(x0=three 32-byte slots) -> x0=past the last configured server.
+// Each slot holds a native sockaddr and its length at +28. Read per lookup so
+// changes to the host resolver configuration take effect without a restart.
+pe_dns_servers:
+    stp x29, x30, [sp, #-64]!
     mov x29, sp
     stp x23, x24, [sp, #16]
     stp x25, x26, [sp, #32]
     stp x27, x28, [sp, #48]
-    // [sp+64..95]: tok[32], [sp+96..99]: tmp_ip4, [sp+112..2159]: buf[2048]
-    mov x23, x0                 // out_u32_arr
-    mov x24, x1                 // max_cnt
-    mov x25, #0                 // count = 0
-    cbz x2, .Llr_no_port
-    mov w9, #53
-    strh w9, [x2]               // default DNS port = 53
-.Llr_no_port:
-    cbz x24, .Llr_done
+    sub sp, sp, #4096
+    sub sp, sp, #32             // extra byte for EOF check, IP scratch at fp-16
+    mov x23, x0
+    add x24, x0, #96
 
-    // Check LUMA_DNS_SERVER=<ipv4>[:<port>] environment override first (#64)
-    mov x0, x23                 // out_ip4_ptr = &out_u32_arr[0]
-    mov x1, x2                  // out_port_u16_ptr
+    // A valid explicit IPv4 override is the only server in this case.
+    add x0, x23, #4
+    sub x1, x29, #16
     bl pe_load_env_dns
-    cbz x0, .Llr_try_resolv
-    mov x25, #1
-    b .Llr_done
-
-.Llr_try_resolv:
-    // Open /etc/resolv.conf (O_RDONLY=0): Linux openat(56), Darwin/FreeBSD open(5)
-    cbz x22, .Llr_open_lin
+    cbz x0, .Ldns_conf_file
+    mov w9, #2
+    mov w10, #0x0210
+    cmp x22, #0
+    csel w9, w9, w10, eq
+    strh w9, [x23]
+    ldurh w9, [x29, #-16]
+    rev16 w9, w9
+    strh w9, [x23, #2]
+    str xzr, [x23, #8]
+    mov w9, #16
+    str w9, [x23, #28]
+    add x23, x23, #32
+    b .Ldns_conf_done
+.Ldns_conf_file:
     adr x0, .Ldns_resolv_path
-    mov x1, #0                  // O_RDONLY
+    mov x1, #0
     mov x2, #0
-    mov x16, #5                 // Darwin/FreeBSD open
-    bl pe_syscall6
-    b .Llr_open_chk
-.Llr_open_lin:
+    mov x16, #5                 // Darwin/FreeBSD open(path, O_RDONLY, 0)
+    cbnz x22, 1f
+    mov x1, x0
     mov x0, #-100               // AT_FDCWD
-    adr x1, .Ldns_resolv_path
-    mov x2, #0                  // O_RDONLY
     mov x3, #0
     mov x8, #56                 // Linux openat
-    svc #0
-.Llr_open_chk:
+1:  bl pe_syscall6
     cmp x0, #0
-    b.lt .Llr_fallback
-    mov x26, x0                 // fd
-    add x28, sp, #112           // buf
-    mov x27, #0                 // total_read = 0
-.Llr_read_lp:
-    mov x9, #2047
-    sub x2, x9, x27             // rem = 2047 - total_read
-    cbz x2, .Llr_read_done
-    mov x0, x26                 // fd
-    add x1, x28, x27            // buf + total_read
-    mov x8, #63                 // Linux read
-    mov x16, #3                 // Darwin/FreeBSD read
-    bl pe_syscall6
-    cmn x0, #4                  // EINTR?
-    b.eq .Llr_read_lp
-    cmp x0, #0
-    b.le .Llr_read_done
-    add x27, x27, x0
-    b .Llr_read_lp
-.Llr_read_done:
-    mov x0, x26                 // close(fd)
-    mov x8, #57                 // Linux close
-    mov x16, #6                 // Darwin/FreeBSD close
-    bl pe_syscall6
-    cbz x27, .Llr_fallback
-    strb wzr, [x28, x27]        // NUL-terminate buffer
-    mov x26, x28                // cursor p = buf
-
-.Llr_line:
-    cmp x25, x24                // count >= max_cnt?
-    b.hs .Llr_fallback
-    ldrb w9, [x26]
-    cbz w9, .Llr_fallback
-    // Skip leading spaces/tabs
-.Llr_lws:
-    ldrb w9, [x26]
-    cmp w9, #' '
-    b.eq .Llr_lws_adv
-    cmp w9, #'\t'
-    b.ne .Llr_chk_hdr
-.Llr_lws_adv:
-    add x26, x26, #1
-    b .Llr_lws
-.Llr_chk_hdr:
-    cbz w9, .Llr_fallback
-    cmp w9, #'#'
-    b.eq .Llr_skip_line
-    cmp w9, #';'
-    b.eq .Llr_skip_line
-    cmp w9, #'\n'
-    b.eq .Llr_skip_line
-    cmp w9, #'\r'
-    b.eq .Llr_skip_line
-    // Match "nameserver"
-    adr x9, .Ldns_ns_kw         // "nameserver" (10 bytes)
-    mov x10, #0
-.Llr_ns_cmp:
-    ldrb w11, [x9, x10]
-    cbz w11, .Llr_ns_ws
-    ldrb w12, [x26, x10]
-    cmp w12, w11
-    b.ne .Llr_skip_line
-    add x10, x10, #1
-    b .Llr_ns_cmp
-.Llr_ns_ws:
-    ldrb w11, [x26, x10]
-    cmp w11, #' '
-    b.eq .Llr_ns_sp
-    cmp w11, #'\t'
-    b.ne .Llr_skip_line
-.Llr_ns_sp:
-    add x26, x26, x10
-.Llr_ns_skip:
-    ldrb w11, [x26]
-    cmp w11, #' '
-    b.eq .Llr_ns_sadv
-    cmp w11, #'\t'
-    b.ne .Llr_ns_tok
-.Llr_ns_sadv:
-    add x26, x26, #1
-    b .Llr_ns_skip
-.Llr_ns_tok:
-    add x9, sp, #64             // tok[32]
-    mov x10, #0
-.Llr_tok_lp:
-    ldrb w11, [x26]
-    cbz w11, .Llr_tok_end
-    cmp w11, #' '
-    b.eq .Llr_tok_end
-    cmp w11, #'\t'
-    b.eq .Llr_tok_end
-    cmp w11, #'\r'
-    b.eq .Llr_tok_end
-    cmp w11, #'\n'
-    b.eq .Llr_tok_end
-    cmp w11, #'#'
-    b.eq .Llr_tok_end
-    cmp w11, #';'
-    b.eq .Llr_tok_end
-    cmp x10, #16                // IPv4 max length is 15 ("255.255.255.255")
-    b.hs .Llr_skip_line
-    strb w11, [x9, x10]
-    add x10, x10, #1
-    add x26, x26, #1
-    b .Llr_tok_lp
-.Llr_tok_end:
-    cbz x10, .Llr_skip_line
-    strb wzr, [x9, x10]
-    add x0, sp, #64
-    add x1, sp, #96             // tmp_ip4
-    bl pe_parse_ipv4
-    cbz x0, .Llr_skip_line
-    ldr w9, [sp, #96]
-    str w9, [x23, x25, lsl #2]
-    add x25, x25, #1
-.Llr_skip_line:
-    ldrb w9, [x26]
-    cbz w9, .Llr_fallback
-    add x26, x26, #1
-    cmp w9, #'\n'
-    b.ne .Llr_skip_line
-    b .Llr_line
-
-.Llr_fallback:
-    cbnz x25, .Llr_done
-    mov w9, #0x0101
-    movk w9, #0x0101, lsl #16   // 1.1.1.1 fallback
-    str w9, [x23, #0]
-    mov x25, #1
-.Llr_done:
+    b.lt .Ldns_conf_done
+    mov x25, x0                 // fd
+    mov x26, #0                 // bytes read
+    mov x27, #4097
+.Ldns_conf_read:
     mov x0, x25
+    add x1, sp, x26
+    sub x2, x27, x26
+    mov x8, #63
+    mov x16, #3
+    bl pe_syscall6
+    cmn x0, #4                  // EINTR
+    b.eq .Ldns_conf_read
+    cmp x0, #0
+    b.lt .Ldns_conf_error
+    b.eq .Ldns_conf_eof
+    add x26, x26, x0
+    cmp x26, x27
+    b.lo .Ldns_conf_read
+    // File exceeds the limit. Only consider complete lines in the first 4 KiB.
+    mov x26, #4096
+    b .Ldns_conf_close
+.Ldns_conf_error:
+    mov x26, #0
+    b .Ldns_conf_close
+.Ldns_conf_eof:
+    mov w9, #10                 // include a final line without a newline
+    strb w9, [sp, x26]
+    add x26, x26, #1
+.Ldns_conf_close:
+    mov x0, x25
+    mov x8, #57
+    mov x16, #6
+    bl pe_syscall6
+    mov x25, sp                 // cursor
+    add x26, sp, x26            // end of input
+
+.Ldns_conf_line:
+    mov x27, x25                // line start
+    mov x28, x25                // end excluding comments and trailing whitespace
+.Ldns_conf_char:
+    cmp x25, x26
+    b.hs .Ldns_conf_done
+    ldrb w9, [x25], #1
+    cmp w9, #10
+    b.eq .Ldns_conf_parse
+    cmp w9, #'#'
+    b.eq .Ldns_conf_comment
+    cmp w9, #';'
+    b.eq .Ldns_conf_comment
+    cbz w9, .Ldns_conf_invalid
+    cmp w9, #' '
+    b.eq .Ldns_conf_char
+    cmp w9, #9
+    b.eq .Ldns_conf_char
+    cmp w9, #13
+    b.eq .Ldns_conf_char
+    mov x28, x25
+    b .Ldns_conf_char
+.Ldns_conf_invalid:
+    mov x28, x27                // discard line with embedded NUL
+.Ldns_conf_comment:
+    cmp x25, x26
+    b.hs .Ldns_conf_done
+    ldrb w9, [x25], #1
+    cmp w9, #10
+    b.ne .Ldns_conf_comment
+.Ldns_conf_parse:
+    strb wzr, [x28]
+    bl .Ldns_conf_spaces
+    adr x10, .Ldns_nameserver
+1:  ldrb w11, [x10], #1
+    cbz w11, 2f
+    cmp w9, w11
+    b.ne .Ldns_conf_line
+    ldrb w9, [x27, #1]!
+    b 1b
+2:  mov x28, x27
+    bl .Ldns_conf_spaces
+    cmp x27, x28
+    b.eq .Ldns_conf_line        // require whitespace after "nameserver"
+
+    // Parse the entire remaining string to reject extra tokens.
+    mov x0, x27
+    sub x1, x29, #16
+    bl pe_parse_ipv4
+    cbz x0, .Ldns_conf_ipv6
+    mov w9, #2                  // Linux AF_INET
+    mov w10, #0x0210            // Darwin/FreeBSD sin_len, sin_family
+    cmp x22, #0
+    csel w9, w9, w10, eq
+    movk w9, #0x3500, lsl #16   // port 53, network byte order
+    str w9, [x23]
+    ldur w9, [x29, #-16]
+    str w9, [x23, #4]
+    str xzr, [x23, #8]
+    mov w9, #16
+    b .Ldns_conf_append
+.Ldns_conf_ipv6:
+    mov x0, x27
+    sub x1, x29, #16
+    bl pe_parse_ipv6
+    cbz x0, .Ldns_conf_line
+    mov x0, x23
+    sub x1, x29, #16
+    mov w2, #53
+    bl pe_make_sa6
+    mov w9, #28
+.Ldns_conf_append:
+    str w9, [x23, #28]
+    add x23, x23, #32
+    cmp x23, x24
+    b.lo .Ldns_conf_line
+.Ldns_conf_done:
+    mov x0, x23
+    mov sp, x29
     ldp x27, x28, [sp, #48]
     ldp x25, x26, [sp, #32]
     ldp x23, x24, [sp, #16]
-    ldp x29, x30, [sp, #0]
-    add sp, sp, #2160
+    ldp x29, x30, [sp], #64
     ret
+
+.Ldns_conf_spaces:
+    ldrb w9, [x27]
+    cmp w9, #' '
+    b.eq 1f
+    cmp w9, #9
+    b.eq 1f
+    cmp w9, #13
+    b.ne 2f
+1:  add x27, x27, #1
+    b .Ldns_conf_spaces
+2:  ret
 
 .Ldns_resolv_path:
     .asciz "/etc/resolv.conf"
-.Ldns_ns_kw:
+.Ldns_nameserver:
     .asciz "nameserver"
 .p2align 2
 
 // pe_dns_query(x0=host, w1=qtype(1=A,28=AAAA), x2=out_ip) -> x0=1 ok, 0 fail
 pe_dns_query:
-    sub sp, sp, #1120
+    sub sp, sp, #1200
     stp x29, x30, [sp, #0]
     mov x29, sp
     stp x23, x24, [sp, #16]
     stp x25, x26, [sp, #32]
     stp x27, x28, [sp, #48]
     // [sp+64..575]: pkt(512B), [sp+576..1087]: resp(512B)
-    // [sp+1088..1103]: ns_arr[4] (16B), [sp+1104]: ns_cnt, [sp+1108]: max_attempts, [sp+1112]: ns_idx
+    // [sp+1088..1183]: three sockaddr slots, [sp+1184]: attempts left
     mov x23, x0                 // host
     mov w24, w1                 // qtype
     mov x25, x2                 // out_ip
@@ -2326,6 +2320,8 @@ pe_dns_query:
     strb w9, [sp, #69]          // QDCOUNT=1
     mov x26, #12                // pos
     mov x9, x23                 // s
+    ldrb w10, [x9]
+    cbz w10, .Ldns_fail
 5:  ldrb w10, [x9]
     cbz w10, 6f
     mov x11, x9
@@ -2336,9 +2332,12 @@ pe_dns_query:
     add x11, x11, #1
     b 51b
 52: sub x13, x11, x9            // label len
-    cbz x13, 6f
+    cbz x13, .Ldns_fail
     cmp x13, #63
-    b.hi 6f
+    b.hi .Ldns_fail
+    add x14, x26, x13
+    cmp x14, #(12 + 255 - 2)   // include length and root octets
+    b.hi .Ldns_fail
     add x14, sp, #64
     strb w13, [x14, x26]
     add x26, x26, #1
@@ -2362,60 +2361,33 @@ pe_dns_query:
     strh w9, [x14, x26]
     add x26, x26, #2
 
-    // Load DNS nameservers from LUMA_DNS_SERVER or /etc/resolv.conf (fallback 1.1.1.1:53, #64)
-    add x0, sp, #1088
-    mov x1, #4
-    add x2, sp, #1116           // &ns_port (u16 host order, default 53)
-    bl pe_load_resolv           // x0 = ns_cnt (1..4)
-    str w0, [sp, #1104]         // ns_cnt
+    add x23, sp, #1088
+    mov x0, x23
+    bl pe_dns_servers
+    mov x28, x0                 // exclusive end
+    cmp x23, x28
+    b.hs .Ldns_fail
     mov w9, #3
-    cmp w0, w9
-    csel w9, w0, w9, hi         // max_attempts = max(3, ns_cnt)
-    str w9, [sp, #1108]         // max_attempts
-    str wzr, [sp, #1112]        // ns_idx = 0
-
-    // Send UDP query across discovered nameservers: >=3 attempts, 1000ms timeout each, retrying EINTR (#64, #150)
-    mov x0, #2                  // AF_INET
-    mov x1, #2                  // SOCK_DGRAM
+    str w9, [sp, #1184]
+.Ldns_try:
+    ldrb w0, [x23]
+    cbz x22, 7f
+    ldrb w0, [x23, #1]          // Darwin/FreeBSD family follows length
+7:  mov x1, #2                  // SOCK_DGRAM
     mov x2, #0
-    mov x8, #198                // Linux socket
-    mov x16, #97                // Darwin socket
+    mov x8, #198
+    mov x16, #97
     bl pe_syscall6
     cmp x0, #0
-    b.lt .Ldns_fail
-    mov x27, x0                 // fd
-
-    mov x28, #0                 // attempt counter
-.Ldns_try:
-    ldr w9, [sp, #1108]         // max_attempts
-    cmp w28, w9
-    b.hs .Ldns_close_fail
-    // Build sockaddr_in for ns_arr[ns_idx]:53 in [sp+576..591]
-    str xzr, [sp, #576]
-    str xzr, [sp, #584]
-    cbz x22, 7f
-    mov w9, #16
-    strb w9, [sp, #576]
-    mov w9, #2
-    strb w9, [sp, #577]
-    b 71f
-7:  mov w9, #2
-    strh w9, [sp, #576]
-71: ldrh w9, [sp, #1116]        // ns_port (host byte order)
-    rev16 w9, w9                // network byte order (big-endian)
-    strh w9, [sp, #578]
-    ldr w10, [sp, #1112]        // ns_idx
-    add x11, sp, #1088          // ns_arr
-    ldr w9, [x11, x10, lsl #2]  // ns_arr[ns_idx] (network byte order)
-    str w9, [sp, #580]
-
+    b.lt .Ldns_advance
+    mov x27, x0
 .Ldns_send:
     mov x0, x27
     add x1, sp, #64
     mov x2, x26
     mov x3, #0
-    add x4, sp, #576
-    mov x5, #16
+    mov x4, x23
+    ldr w5, [x23, #28]
     mov x8, #206                // Linux sendto
     mov x16, #133               // Darwin sendto
     bl pe_syscall6
@@ -2451,6 +2423,8 @@ pe_dns_query:
     b.eq .Ldns_poll
     cmp x0, #0
     b.le .Ldns_next_try
+    ldrh w9, [sp, #582]
+    tbz w9, #0, .Ldns_next_try
 
 .Ldns_recv:
     mov x0, x27
@@ -2470,7 +2444,14 @@ pe_dns_query:
     ldrh w10, [sp, #576]
     cmp w9, w10
     b.ne .Ldns_next_try
-    mov x28, x0                 // rn
+    ldrb w9, [sp, #579]
+    and w9, w9, #15
+    cmp w9, #2                  // SERVFAIL
+    b.eq .Ldns_next_try
+    cmp w9, #5                  // REFUSED
+    b.eq .Ldns_next_try
+    cbnz w9, .Ldns_close_fail   // e.g. NXDOMAIN
+    mov x28, x0                 // response length
     mov x0, x27
     mov x8, #57
     mov x16, #6
@@ -2478,13 +2459,19 @@ pe_dns_query:
     b .Ldns_parse
 
 .Ldns_next_try:
-    add x28, x28, #1
-    ldr w9, [sp, #1112]         // ns_idx
-    add w9, w9, #1
-    ldr w10, [sp, #1104]        // ns_cnt
-    cmp w9, w10
-    csel w9, wzr, w9, hs
-    str w9, [sp, #1112]
+    mov x0, x27
+    mov x8, #57
+    mov x16, #6
+    bl pe_syscall6
+.Ldns_advance:
+    ldr w9, [sp, #1184]
+    subs w9, w9, #1
+    b.eq .Ldns_fail
+    str w9, [sp, #1184]
+    add x23, x23, #32
+    cmp x23, x28
+    b.lo .Ldns_try
+    add x23, sp, #1088
     b .Ldns_try
 
 .Ldns_parse:
@@ -2578,7 +2565,7 @@ pe_dns_query:
     ldp x25, x26, [sp, #32]
     ldp x23, x24, [sp, #16]
     ldp x29, x30, [sp, #0]
-    add sp, sp, #1120
+    add sp, sp, #1200
     ret
 
 .Ldns_localhost:

@@ -833,152 +833,125 @@ xpe_make_sa6:
     mov rax, qword ptr [rsi+8]; mov qword ptr [rdi+16], rax
     ret
 
-.Lxdns_loc:         .asciz "localhost"
-.Lxdns_resolv_path: .asciz "/etc/resolv.conf"
-.Lxdns_ns_kw:       .asciz "nameserver"
+.Lxdns_loc: .asciz "localhost"
+.Lxdns_conf: .asciz "/etc/resolv.conf"
+.Lxdns_ns: .ascii "nameserver"
 
-# xpe_load_resolv(rdi=out_u32_arr, esi=max_cnt) -> eax=count (1..max_cnt, fallback 1.1.1.1, #64)
-# Reads /etc/resolv.conf via direct syscalls (Linux openat, Darwin/FreeBSD open; read up to 2047B; close),
-# parses IPv4 `nameserver` entries (ignoring comments, IPv6, and malformed entries), up to max_cnt.
-xpe_load_resolv:
-    push rbp; mov rbp, rsp
+# xpe_nameservers(rdi=three 32-byte slots) -> eax=count
+# Each slot contains a sockaddr followed by its length at +28. Keep the
+# configuration local to this lookup so concurrent queries share no state.
+xpe_nameservers:
     push rbx; push r12; push r13; push r14
-    sub rsp, 2112
-    # [rsp+0..31]: tok[32], [rsp+32..35]: tmp_ip4, [rsp+40..47]: total_read, [rsp+48..2095]: buf[2048]
-    mov r12, rdi
-    mov r13d, esi
-    xor r14d, r14d                              # count = 0
-    test r13d, r13d; jz .Lxlr_done
-
-    # Open /etc/resolv.conf (O_RDONLY=0): Linux openat(257), Darwin/FreeBSD open(5)
-    test r15, r15; jnz .Lxlr_open_bsd
-    mov rdi, -100                               # AT_FDCWD
-    lea rsi, [rip + .Lxdns_resolv_path]
-    xor edx, edx                                # O_RDONLY
-    xor r10d, r10d
-    mov eax, 257                                # Linux x86_64 openat
-    syscall
-    jmp .Lxlr_open_chk
-.Lxlr_open_bsd:
-    lea rdi, [rip + .Lxdns_resolv_path]
-    xor esi, esi                                # O_RDONLY
-    xor edx, edx
-    mov ecx, 5                                  # Darwin/FreeBSD open
-    call xpe_syscall6
-.Lxlr_open_chk:
-    test rax, rax; js .Lxlr_fallback
-    mov rbx, rax                                # fd
-    mov qword ptr [rsp + 40], 0                 # total_read = 0
-.Lxlr_read_lp:
-    mov rdx, 2047
-    mov rax, qword ptr [rsp + 40]
-    sub rdx, rax                                # rem = 2047 - total_read
-    jz .Lxlr_read_done
-    mov rdi, rbx                                # fd
-    lea rsi, [rsp + 48 + rax]                   # buf + total_read
-    xor eax, eax                                # Linux read = 0
-    mov ecx, 3                                  # Darwin/FreeBSD read = 3
-    call xpe_syscall6
-    cmp rax, -4; je .Lxlr_read_lp               # retry EINTR
-    test rax, rax; jle .Lxlr_read_done
-    add qword ptr [rsp + 40], rax
-    jmp .Lxlr_read_lp
-.Lxlr_read_done:
-    mov rdi, rbx                                # close(fd)
-    mov eax, 3                                  # Linux close = 3
-    mov ecx, 6                                  # Darwin/FreeBSD close = 6
-    call xpe_syscall6
-    mov rax, qword ptr [rsp + 40]
-    test rax, rax; jz .Lxlr_fallback
-    mov byte ptr [rsp + 48 + rax], 0            # NUL-terminate buf
-    lea rbx, [rsp + 48]                         # p = buf
-
-.Lxlr_line:
-    cmp r14d, r13d; jae .Lxlr_fallback
-    movzx eax, byte ptr [rbx]
-    test eax, eax; jz .Lxlr_fallback
-.Lxlr_lws:
-    movzx eax, byte ptr [rbx]
-    cmp eax, ' '; je .Lxlr_lws_adv
-    cmp eax, '\t'; jne .Lxlr_chk_hdr
-.Lxlr_lws_adv:
-    inc rbx; jmp .Lxlr_lws
-.Lxlr_chk_hdr:
-    test eax, eax; jz .Lxlr_fallback
-    cmp eax, '#'; je .Lxlr_skip_line
-    cmp eax, ';'; je .Lxlr_skip_line
-    cmp eax, '\n'; je .Lxlr_skip_line
-    cmp eax, '\r'; je .Lxlr_skip_line
-    # Match "nameserver"
-    lea r8, [rip + .Lxdns_ns_kw]
-    xor ecx, ecx
-.Lxlr_ns_cmp:
-    movzx eax, byte ptr [r8 + rcx]
-    test eax, eax; jz .Lxlr_ns_ws
-    cmp al, byte ptr [rbx + rcx]; jne .Lxlr_skip_line
-    inc rcx; jmp .Lxlr_ns_cmp
-.Lxlr_ns_ws:
-    movzx eax, byte ptr [rbx + rcx]
-    cmp eax, ' '; je .Lxlr_ns_sp
-    cmp eax, '\t'; jne .Lxlr_skip_line
-.Lxlr_ns_sp:
-    add rbx, rcx
-.Lxlr_ns_skip:
-    movzx eax, byte ptr [rbx]
-    cmp eax, ' '; je .Lxlr_ns_sadv
-    cmp eax, '\t'; jne .Lxlr_ns_tok
-.Lxlr_ns_sadv:
-    inc rbx; jmp .Lxlr_ns_skip
-.Lxlr_ns_tok:
-    xor ecx, ecx
-.Lxlr_tok_lp:
-    movzx eax, byte ptr [rbx]
-    test eax, eax; jz .Lxlr_tok_end
-    cmp eax, ' '; je .Lxlr_tok_end
-    cmp eax, '\t'; je .Lxlr_tok_end
-    cmp eax, '\r'; je .Lxlr_tok_end
-    cmp eax, '\n'; je .Lxlr_tok_end
-    cmp eax, '#'; je .Lxlr_tok_end
-    cmp eax, ';'; je .Lxlr_tok_end
-    cmp ecx, 16; jae .Lxlr_skip_line
-    mov byte ptr [rsp + rcx], al
-    inc rcx; inc rbx; jmp .Lxlr_tok_lp
-.Lxlr_tok_end:
-    test ecx, ecx; jz .Lxlr_skip_line
-    mov byte ptr [rsp + rcx], 0
-    mov rdi, rsp
-    lea rsi, [rsp + 32]                         # tmp_ip4
+    sub rsp, 4136                         # file [0..4096], IP [4112..4127], token [4128..4135]
+    mov r14, rdi
+    xor ebx, ebx
+    lea rdi, [rip + .Lxdns_conf]
+    xor esi, esi; xor edx, edx
+    mov eax, 2; mov ecx, 5; call xpe_syscall6  # open(O_RDONLY)
+    test rax, rax; js .Lxns_done
+    mov r12, rax
+    xor r13d, r13d
+.Lxns_read:
+    mov rdi, r12; lea rsi, [rsp + r13]
+    mov edx, 4097; sub rdx, r13
+    xor eax, eax; mov ecx, 3; call xpe_syscall6
+    cmp rax, -4; je .Lxns_read            # EINTR
+    test rax, rax; jz .Lxns_close
+    js .Lxns_error
+    add r13, rax
+    cmp r13, 4097; jb .Lxns_read
+    jmp .Lxns_close
+.Lxns_error:
+    xor r13d, r13d                        # discard partial input on read failure
+.Lxns_close:
+    mov rdi, r12; mov eax, 3; mov ecx, 6; call xpe_syscall6
+    # Accept a final line without a newline only at EOF. Never parse a
+    # truncated address at the end of the 4096-byte window.
+    cmp r13, 4096; ja .Lxns_truncated
+    mov byte ptr [rsp + r13], 10
+    inc r13
+    jmp .Lxns_start
+.Lxns_truncated:
+    mov r13d, 4096
+.Lxns_start:
+    mov r12, rsp
+    add r13, rsp
+.Lxns_line:
+    mov rdi, r12
+1:  cmp r12, r13; jae .Lxns_done
+    inc r12
+    cmp byte ptr [r12 - 1], 10; jne 1b
+    mov byte ptr [r12 - 1], 0
+    call .Lxns_skip_space
+    lea rsi, [rip + .Lxdns_ns]
+    mov ecx, 10
+    repe cmpsb
+    jne .Lxns_line
+    mov rdx, rdi
+    call .Lxns_skip_space
+    cmp rdi, rdx; je .Lxns_line           # require a separator after the keyword
+    mov qword ptr [rsp + 4128], rdi
+.Lxns_token:
+    mov al, byte ptr [rdi]
+    cmp al, 32; jbe .Lxns_tail
+    cmp al, '#'; je .Lxns_tail
+    cmp al, ';'; je .Lxns_tail
+    inc rdi; jmp .Lxns_token
+.Lxns_tail:
+    mov rdx, rdi
+    call .Lxns_skip_space
+    cmp byte ptr [rdi], '#'; je .Lxns_address
+    cmp byte ptr [rdi], ';'; je .Lxns_address
+    lea rax, [r12 - 1]
+    cmp rdi, rax; jne .Lxns_line          # trailing junk
+.Lxns_address:
+    mov byte ptr [rdx], 0
+    mov rdi, qword ptr [rsp + 4128]
+    lea rsi, [r14 + 4]
     call xpe_parse_ipv4
-    test eax, eax; jz .Lxlr_skip_line
-    mov eax, dword ptr [rsp + 32]
-    mov dword ptr [r12 + r14 * 4], eax
-    inc r14d
-.Lxlr_skip_line:
-    movzx eax, byte ptr [rbx]
-    test eax, eax; jz .Lxlr_fallback
-    inc rbx
-    cmp eax, '\n'; jne .Lxlr_skip_line
-    jmp .Lxlr_line
-
-.Lxlr_fallback:
-    test r14d, r14d; jnz .Lxlr_done
-    mov dword ptr [r12], 0x01010101             # 1.1.1.1 fallback
-    mov r14d, 1
-.Lxlr_done:
-    mov eax, r14d
-    add rsp, 2112
-    pop r14; pop r13; pop r12; pop rbx; pop rbp
+    test eax, eax; jz .Lxns_v6
+    mov word ptr [r14], 2                # Linux AF_INET
+    test r15, r15; jz 1f
+    mov word ptr [r14], 0x0210           # BSD sin_len, sin_family
+1:  mov word ptr [r14 + 2], 0x3500
+    mov qword ptr [r14 + 8], 0
+    mov dword ptr [r14 + 28], 16
+    jmp .Lxns_add
+.Lxns_v6:
+    mov rdi, qword ptr [rsp + 4128]
+    lea rsi, [rsp + 4112]
+    call xpe_parse_ipv6
+    test eax, eax; jz .Lxns_line
+    mov rdi, r14; lea rsi, [rsp + 4112]; mov edx, 53
+    call xpe_make_sa6
+    mov dword ptr [r14 + 28], 28
+.Lxns_add:
+    add r14, 32
+    inc ebx
+    cmp ebx, 3; jb .Lxns_line
+.Lxns_done:
+    mov eax, ebx
+    add rsp, 4136
+    pop r14; pop r13; pop r12; pop rbx
     ret
 
+.Lxns_skip_space:
+    mov al, byte ptr [rdi]
+    cmp al, 32; je 1f
+    cmp al, 9; je 1f
+    cmp al, 13; jne 2f
+1:  inc rdi; jmp .Lxns_skip_space
+2:  ret
+
 # xpe_dns_query(rdi=host, esi=qtype, rdx=out_ip) -> eax=1 ok, 0 fail
-# Queries /etc/resolv.conf nameservers (fallback 1.1.1.1) across >=3 attempts (1000ms timeout each; retries EINTR).
+# Use only configured nameservers, with up to three 1-second attempts (#64, #150).
 xpe_dns_query:
     push rbp; mov rbp, rsp
     push rbx; push r12; push r13; push r14
-    sub rsp, 1088
+    sub rsp, 1168
     # [rsp+0..511]: pkt(512B), [rsp+512..1023]: resp(512B)
     # [rsp+1024]: fd, [rsp+1032]: pkt_len, [rsp+1040]: attempt
-    # [rsp+1048..1063]: ns_arr[4] (16B), [rsp+1064]: ns_cnt, [rsp+1068]: max_attempts, [rsp+1072]: ns_idx
+    # [rsp+1048]: end pointer, [rsp+1056..1151]: three sockaddr slots
     mov r12, rdi; mov r13d, esi; mov r14, rdx
     # 1. Literal IP fast path (never send IP literals or IPv6 zones to DNS, #676)
     cmp r13d, 1; jne 1f
@@ -1011,10 +984,13 @@ xpe_dns_query:
     mov rdi, rsp; mov esi, 2; call xpe_getrandom
     mov byte ptr [rsp+2], 1; mov byte ptr [rsp+5], 1
     mov ebx, 12; mov r8, r12
+    cmp byte ptr [r8], 0; je .Lxdns_fail
 5:  cmp byte ptr [r8], 0; je 6f
     mov r9, r8
 51: mov al, byte ptr [r9]; test al, al; jz 52f; cmp al, '.'; je 52f; inc r9; jmp 51b
-52: mov r10, r9; sub r10, r8; test r10, r10; jz 6f; cmp r10, 63; ja 6f
+52: mov r10, r9; sub r10, r8; test r10, r10; jz .Lxdns_fail; cmp r10, 63; ja .Lxdns_fail
+    lea rax, [rbx + r10 + 2]                    # size including length and root octets
+    cmp rax, 12 + 255; ja .Lxdns_fail
     mov byte ptr [rsp + rbx], r10b; inc rbx
     lea rdi, [rsp + rbx]; mov rsi, r8; mov rdx, r10; push r9; push r10; call xpe_memcpy; pop r10; pop r9
     add rbx, r10; mov r8, r9; cmp byte ptr [r8], 0; je 6f; inc r8; jmp 5b
@@ -1022,33 +998,23 @@ xpe_dns_query:
     mov eax, r13d; xchg al, ah; mov word ptr [rsp + rbx], ax; add rbx, 2
     mov word ptr [rsp + rbx], 0x0100; add rbx, 2
     mov qword ptr [rsp + 1032], rbx             # pkt_len
-    # Load DNS nameservers from /etc/resolv.conf (fallback 1.1.1.1, #64)
-    lea rdi, [rsp + 1048]
-    mov esi, 4
-    call xpe_load_resolv                        # eax = ns_cnt (1..4)
-    mov dword ptr [rsp + 1064], eax             # ns_cnt
-    mov ecx, 3
-    cmp eax, ecx; cmova ecx, eax                # max_attempts = max(3, ns_cnt)
-    mov dword ptr [rsp + 1068], ecx
-    mov dword ptr [rsp + 1072], 0               # ns_idx = 0
-    mov edi, 2; mov esi, 2; xor edx, edx; mov eax, 41; mov ecx, 97; call xpe_syscall6
-    test rax, rax; js .Lxdns_fail
-    mov qword ptr [rsp + 1024], rax             # fd
-    mov qword ptr [rsp + 1040], 0               # attempt = 0
+    lea r12, [rsp + 1056]
+    mov rdi, r12
+    call xpe_nameservers
+    test eax, eax; jz .Lxdns_fail
+    shl eax, 5; add rax, r12
+    mov qword ptr [rsp + 1048], rax
+    mov qword ptr [rsp + 1040], 3
 .Lxdns_try:
-    mov eax, dword ptr [rsp + 1068]             # max_attempts
-    cmp qword ptr [rsp + 1040], rax; jae .Lxdns_cl_f
-    mov qword ptr [rsp + 512], 0; mov qword ptr [rsp + 520], 0
+    movzx edi, byte ptr [r12]
     test r15, r15; jz 7f
-    mov byte ptr [rsp + 512], 16; mov byte ptr [rsp + 513], 2; jmp 71f
-7:  mov word ptr [rsp + 512], 2
-71: mov word ptr [rsp + 514], 0x3500            # port 53 (big-endian)
-    mov ecx, dword ptr [rsp + 1072]             # ns_idx
-    mov eax, dword ptr [rsp + 1048 + rcx * 4]   # ns_arr[ns_idx]
-    mov dword ptr [rsp + 516], eax
+    movzx edi, byte ptr [r12 + 1]              # Darwin/FreeBSD family follows length
+7:  mov esi, 2; xor edx, edx; mov eax, 41; mov ecx, 97; call xpe_syscall6
+    test rax, rax; js .Lxdns_advance
+    mov qword ptr [rsp + 1024], rax
 .Lxdns_send:
     mov rdi, qword ptr [rsp + 1024]; mov rsi, rsp; mov rdx, qword ptr [rsp + 1032]; xor r10d, r10d
-    lea r8, [rsp + 512]; mov r9d, 16; mov eax, 44; mov ecx, 133; call xpe_syscall6
+    mov r8, r12; mov r9d, [r12 + 28]; mov eax, 44; mov ecx, 133; call xpe_syscall6
     cmp rax, -4; je .Lxdns_send                 # retry on EINTR
     cmp rax, qword ptr [rsp + 1032]; jne .Lxdns_next_try
 .Lxdns_poll:
@@ -1057,6 +1023,7 @@ xpe_dns_query:
     lea rdi, [rsp + 512]; mov esi, 1; mov edx, 1000; mov eax, 7; mov ecx, 230; call xpe_syscall6
     cmp rax, -4; je .Lxdns_poll                 # retry on EINTR
     test rax, rax; jle .Lxdns_next_try
+    test word ptr [rsp + 518], 1; jz .Lxdns_next_try
 .Lxdns_recv:
     mov rdi, qword ptr [rsp + 1024]; lea rsi, [rsp + 512]; mov edx, 512
     xor r10d, r10d; xor r8d, r8d; xor r9d, r9d
@@ -1066,14 +1033,18 @@ xpe_dns_query:
     mov rbx, rax
     mov ax, word ptr [rsp]; cmp ax, word ptr [rsp + 512]; jne .Lxdns_next_try
     mov rdi, qword ptr [rsp + 1024]; mov eax, 3; mov ecx, 6; call xpe_syscall6
+    mov al, byte ptr [rsp + 515]; and al, 15
+    cmp al, 2; je .Lxdns_advance                # SERVFAIL
+    cmp al, 5; je .Lxdns_advance                # REFUSED
+    test al, al; jnz .Lxdns_fail               # e.g. NXDOMAIN
     jmp .Lxdns_parse
 .Lxdns_next_try:
-    inc qword ptr [rsp + 1040]
-    mov eax, dword ptr [rsp + 1072]
-    inc eax
-    xor ecx, ecx
-    cmp eax, dword ptr [rsp + 1064]; cmovae eax, ecx
-    mov dword ptr [rsp + 1072], eax
+    mov rdi, qword ptr [rsp + 1024]; mov eax, 3; mov ecx, 6; call xpe_syscall6
+.Lxdns_advance:
+    dec qword ptr [rsp + 1040]; jz .Lxdns_fail
+    add r12, 32
+    cmp r12, qword ptr [rsp + 1048]; jb .Lxdns_try
+    lea r12, [rsp + 1056]
     jmp .Lxdns_try
 
 .Lxdns_parse:
@@ -1100,11 +1071,9 @@ xpe_dns_query:
     cmp edx, esi; jne 103f
     mov rdi, r14; lea rsi, [r8 + rcx]; call xpe_memcpy; jmp .Lxdns_ok
 103: add rcx, rdx; dec r10d; jmp 10b
-.Lxdns_cl_f:
-    mov rdi, qword ptr [rsp + 1024]; mov eax, 3; mov ecx, 6; call xpe_syscall6
 .Lxdns_fail: xor eax, eax; jmp 99f
 .Lxdns_ok:   mov eax, 1
-99: add rsp, 1088
+99: add rsp, 1168
     pop r14; pop r13; pop r12; pop rbx; pop rbp; ret
 
 # Local helper: skip RFC 1035 domain name (r8=resp, rcx=rpos, rbx=rn) -> rcx=new_rpos or -1

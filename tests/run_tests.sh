@@ -3003,6 +3003,11 @@ for idx, path in enumerate(sys.argv[1:]):
         secs.append((name, vsz, va, rsz, ra))
         soff += 40
     assert [s[0] for s in secs] == [".text", ".data", ".idata", ".reloc"]
+    _, id_size, id_rva, id_raw_size, id_raw = secs[2]
+    _, _, reloc_rva, reloc_size, reloc_raw = secs[3]
+    assert 0 < id_size <= id_raw_size and id_raw_size == (id_size + 511) & -512
+    assert reloc_rva == id_rva + ((id_size + 4095) & -4096)
+    assert reloc_raw == id_raw + id_raw_size and len(data) == reloc_raw + reloc_size
     def r2o(rva):
         for _, vsz, va, rsz, ra in secs:
             if va <= rva < va + max(vsz, rsz): return ra + (rva - va)
@@ -4452,6 +4457,20 @@ else
 fi
 
 BOOTSTRAP="$TMP/dist/luma-linux-x86_64"
+dns_args=()
+if command -v qemu-aarch64 >/dev/null 2>&1; then
+    dns_args+=(--qemu qemu-aarch64)
+fi
+for compiler in "$LUMA" "$BOOTSTRAP"; do
+    if python3 -B "$ROOT/tests/cli/dns_resolver.py" "$compiler" "${dns_args[@]}"; then
+        ok "Configured DNS, fallback and retries ($(basename "$compiler"))"
+    elif [ "$?" -eq 77 ]; then
+        skip "Configured DNS requires private network and mount namespaces"
+        break
+    else
+        fail "Configured DNS ($(basename "$compiler"))"
+    fi
+done
 if timeout 45s python3 tests/fs/loop_strings.py "$LUMA" "$BOOTSTRAP"; then
     ok "String loops bound temporary memory and retain the last live value"
 else
