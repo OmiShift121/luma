@@ -1174,6 +1174,21 @@ a64_emit_regex_op:
     .endr
 .endm
 
+# Both extension entry points receive the platform in x7. Firmware has no
+# Linux auxiliary vector: HWCAP must take its unknown-platform path there.
+a64_emit_ext_platform:
+    mov edi, 0xD2800067                     # mov x7, #3 (UEFI)
+    cmp qword ptr [rip + g_target], TARGET_UEFI_ARM64
+    je 1f
+    mov edi, 0xD2800027                     # mov x7, #1 (macOS)
+    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
+    je 1f
+    mov edi, 0xD2800047                     # mov x7, #2 (FreeBSD)
+    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
+    je 1f
+    mov edi, 0xD2800007                     # mov x7, #0 (Linux)
+1:  jmp a64_emit32
+
 # --- Pure ARM64 Hardware-Accelerated Stdlib Engine (stdlib_ext_blob.s) ---
 a64_emit_stdlib_ext:
     push rbx; push r12
@@ -1201,14 +1216,7 @@ a64_emit_stdlib_ext:
     mov edi, 0x90000006; call a64_emit32    # adrp x6, bss_page
     mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     WORD_PAIR 0x914180C6, 0x910400C6  # add x6, x6, #0x60, lsl #12 ; add x6, x6, #0x100 (rand BSS state)
-    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
-    je 4f
-    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
-    je 41f
-    mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
-41: mov edi, 0xD2800047; jmp 5f             # mov x7, #2 (FreeBSD)
-4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS Apple Silicon HW crypto)
-5:  call a64_emit32
+    call a64_emit_ext_platform
     test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
     jnz 6f
     mov edi, 0xD2800010; jmp 7f             # mov x16, #0 (single-threaded: direct bump alloc safe!)
@@ -1244,14 +1252,7 @@ a64_emit_prod_ext:
     mov edi, 0x90000006; call a64_emit32    # adrp x6, bss_page
     mov edi, r8d; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     mov edi, 0x9145C0C6; call a64_emit32    # add x6, x6, #0x170, lsl #12 (bss + 0x170000)
-    cmp qword ptr [rip + g_target], TARGET_MACOS_ARM64
-    je 4f
-    cmp qword ptr [rip + g_target], TARGET_FREEBSD_ARM64
-    je 41f
-    mov edi, 0xD2800007; jmp 5f             # mov x7, #0 (Linux)
-41: mov edi, 0xD2800047; jmp 5f             # mov x7, #2 (FreeBSD)
-4:  mov edi, 0xD2800027                     # mov x7, #1 (macOS)
-5:  call a64_emit32
+    call a64_emit_ext_platform
     lea rdi, [rip + .La64_prod_ext_blob]
     mov esi, .La64_prod_ext_blob_end - .La64_prod_ext_blob
     lea rdx, [rip + g_prod_ops]
