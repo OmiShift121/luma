@@ -2292,6 +2292,8 @@ function a64EmitSyncAndExt(ir: i64[], mem: u8[], op: i64, a: i64, b: i64, tgt: i
         const returned = action <= 3 || action == 5 || action == 6 || action == 8 ||
             action == 12 || action == 13 || action == 14;
         a64Args(ir, mem, b, 1);
+        // The Linux spawn ABI expects a null extra-argument pointer for single-word workers.
+        if (action == 0 && b == 2) { a64MovImm(ir, mem, 3, 0); }
         a64MovImm(ir, mem, 0, action);
         a64CallEntry(ir, mem, syncEntry);
         if (returned) { a64Result(ir, mem); }

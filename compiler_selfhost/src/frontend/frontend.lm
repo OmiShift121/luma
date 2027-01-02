@@ -2889,7 +2889,7 @@ function parseBaseType(ir: i64[], mem: u8[]): i64 {
     return t;
 }
 
-function optional(t: i64): bool { return t >= TY_OPTION() || (t >= 176 && t < 208); }
+function optional(t: i64): bool { return (t >= TY_OPTION() && t < 256) || (t >= 176 && t < 208); }
 function optionalType(ir: i64[], elem: i64): i64 {
     if (elem < 16) { return TY_OPTION() + elem; }
     const base = genericState(ir) - 32;
@@ -5386,37 +5386,50 @@ function appendText(ir: i64[], slot: i64) {
 
 // With no vector receiver, repeat the supplied string count times.
 function joinText(ir: i64[], mem: u8[], sb: i64): i64 {
+    return joinTextParts(ir, mem, sb, -1);
+}
+
+// A chained split owns a temporary Vec<str> without a named symbol.
+function joinTextParts(ir: i64[], mem: u8[], sb: i64, vec: i64): i64 {
     const text = allocSlots(ir, 1);
     const count = allocSlots(ir, 1);
     const index = allocSlots(ir, 1);
     const buf = allocSlots(ir, 3);
     const top = newLabel(ir);
     const done = newLabel(ir);
-    if (sb == 0) { emitIR(ir, OP_STORE(), count, 0); }
+    if (sb == 0 && vec < 0) { emitIR(ir, OP_STORE(), count, 0); }
     emitIR(ir, OP_STORE(), text, 0);
     emptyVector(ir, buf, 0);
     emitIR(ir, OP_PUSH_INT(), 0, 0);
     emitIR(ir, OP_STORE(), index, 0);
     emitIR(ir, OP_LABEL(), top, 0);
     emitIR(ir, OP_LOAD(), index, 0);
-    if (sb == 0) { emitIR(ir, OP_LOAD(), count, 0); }
+    if (vec >= 0) { emitIR(ir, OP_LOAD(), vec + 1, 0); }
+    else if (sb == 0) { emitIR(ir, OP_LOAD(), count, 0); }
     else if ((ir[sb + 2] & 256) != 0) { vecField(ir, sb, 1, true); }
     else { emitIR(ir, OP_LOAD(), ir[sb + 4] + 1, 0); }
     emitIR(ir, OP_LT(), 0, 0);
     emitIR(ir, OP_JZ(), done, 0);
     const part = newLabel(ir);
-    if (sb != 0) {
+    if (sb != 0 || vec >= 0) {
         emitIR(ir, OP_LOAD(), index, 0);
         emitIR(ir, OP_JZ(), part, 0);
     }
     emitIR(ir, OP_LOAD(), text, 0);
     appendText(ir, buf);
-    if (sb != 0) {
+    if (sb != 0 || vec >= 0) {
         emitIR(ir, OP_LABEL(), part, 0);
-        pushSlicePair(ir, sb);
+        let elem = TY_STR();
+        if (vec >= 0) {
+            emitIR(ir, OP_LOAD(), vec, 0);
+            emitIR(ir, OP_LOAD(), vec + 1, 0);
+        } else {
+            pushSlicePair(ir, sb);
+            elem = ir[sb + 7];
+        }
         emitIR(ir, OP_LOAD(), index, 0);
-        indexedOp(ir, OP_IDX_LOAD(), elementWidth(ir, ir[sb + 7]));
-        formatValue(ir, mem, ir[sb + 7]);
+        indexedOp(ir, OP_IDX_LOAD(), elementWidth(ir, elem));
+        formatValue(ir, mem, elem);
         appendText(ir, buf);
     }
     emitIR(ir, OP_LOAD(), index, 0);
@@ -5984,8 +5997,23 @@ function chainedValue(ir: i64[], mem: u8[], ty: i64): i64 {
         adv(ir);
         const id = functionalId(mem, peekPos(ir), peekLen(ir));
         const unwrap = srcEqStr(mem, peekPos(ir), peekLen(ir), "unwrapOr");
+        const join = t == -TY_STR() && srcEqStr(mem, peekPos(ir), peekLen(ir), "join");
         adv(ir);
-        if (t < 0 && t > -256 && id != 0) {
+        if (join) {
+            const vec = allocSlots(ir, 3);
+            emitIR(ir, OP_LEA_SLOT(), vec + 2, -3);
+            emitIR(ir, OP_RECORD_COPY(), 24, 1);
+            emitIR(ir, OP_POP(), 0, 0);
+            if (peekK(ir) != TK_LPAREN()) { compilerLimit(ir, "join separator"); return TY_VOID(); }
+            adv(ir);
+            if (parseExpr(ir, mem) != TY_STR() || peekK(ir) != TK_RPAREN()) {
+                compilerLimit(ir, "join separator");
+                return TY_VOID();
+            }
+            adv(ir);
+            t = joinTextParts(ir, mem, 0, vec);
+            emitIR(ir, OP_VEC_FREE(), vec, elementShift(elementWidth(ir, TY_STR())));
+        } else if (t < 0 && t > -256 && id != 0) {
             const vec = allocSlots(ir, 3);
             emitIR(ir, OP_LEA_SLOT(), vec + 2, -3);
             emitIR(ir, OP_RECORD_COPY(), 24, 1);
@@ -9141,6 +9169,14 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                 mergeMoves(ir, movBefore, ir[resultTable(ir) + 42], false);
                 emitIR(ir, OP_LABEL(), lStep, 0);
                 armTextBody(ir, body, first, -1);
+                // Continue also reaches lStep. Exit before incrementing the inclusive maximum.
+                if (isInc != 0) {
+                    emitIR(ir, OP_LOAD(), slot, 0);
+                    if (endIsConst) { emitIR(ir, OP_PUSH_INT(), endConstVal, 0); }
+                    else { emitIR(ir, OP_LOAD(), endSlot, 0); }
+                    emitIR(ir, OP_NEQ(), 0, 0);
+                    emitIR(ir, OP_JZ(), lEnd, 0);
+                }
                 emitIR(ir, OP_LOAD(), slot, 0);
                 emitIR(ir, OP_PUSH_INT(), 1, 0);
                 emitIR(ir, OP_ADD(), 0, 0);
@@ -9176,8 +9212,10 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
             const lStep = newLabel(ir);
             const lCond = newLabel(ir);
             const lEnd = newLabel(ir);
-            // Buffer cond IR and step IR so we emit bottom-tested loop: JMP lCond; lBody: body; lStep: step; lCond: cond -> JNZ lBody; lEnd:
-            // Uses only existing opcodes (OP_NOT + OP_JZ) -> 100% compatible with all 12 targets, and 1 single branch/iter on ARM64!
+            // Emit a complete loop header first. If it fits the small buffers we can
+            // rotate it below the body. Otherwise keep the original label targets.
+            const header = ir[ST_IR_CNT()];
+            emitIR(ir, OP_LABEL(), lCond, 0);
             const condStart = ir[ST_IR_CNT()];
             let hasCond = false;
             if (peekK(ir) != TK_SEMI()) {
@@ -9195,10 +9233,12 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                     condBuf[ci * 3 + 1] = ir[cp0 + 1];
                     condBuf[ci * 3 + 2] = ir[cp0 + 2];
                 }
-                ir[ST_IR_CNT()] = condStart;
                 condBuffered = true;
             }
             expectTok(ir, mem, TK_SEMI(), "error[E0002]: expected ';' after for loop condition");
+            if (hasCond) { emitIR(ir, OP_JZ(), lEnd, 0); }
+            emitIR(ir, OP_JMP(), lBody, 0);
+            emitIR(ir, OP_LABEL(), lStep, 0);
             const stepStart = ir[ST_IR_CNT()];
             if (peekK(ir) != TK_RPAREN()) {
                 parseStmtOpt(ir, mem, false);
@@ -9206,14 +9246,14 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
             const stepCnt = ir[ST_IR_CNT()] - stepStart;
             let stepBuf: i64[192] = [0; 192];
             let stepBuffered = false;
-            if (stepCnt <= 64) {
+            if (condBuffered && stepCnt <= 64) {
                 for (let si: i64 = 0; si < stepCnt; si = si + 1) {
                     const sp0 = IR_BASE(ir) + (stepStart + si) * 3;
                     stepBuf[si * 3 + 0] = ir[sp0 + 0];
                     stepBuf[si * 3 + 1] = ir[sp0 + 1];
                     stepBuf[si * 3 + 2] = ir[sp0 + 2];
                 }
-                ir[ST_IR_CNT()] = stepStart;
+                ir[ST_IR_CNT()] = header;
                 stepBuffered = true;
             }
             expectTok(ir, mem, TK_RPAREN(), "error[E0002]: expected ')' after for loop header");
@@ -9299,16 +9339,8 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                     ir[IR_BASE(ir) + loopIrStart * 3 + 2] = allocSlots(ir, 2) + 1;
                 }
             } else {
-                // Fallback for infinite for(;;) or huge cond/step
-                emitIR(ir, OP_LABEL(), lCond, 0);
-                if (hasCond && !condBuffered) {
-                    emitIR(ir, OP_JZ(), lEnd, 0);
-                } else if (condBuffered) {
-                    for (let ci: i64 = 0; ci < condCnt; ci = ci + 1) {
-                        emitIR(ir, condBuf[ci * 3 + 0], condBuf[ci * 3 + 1], condBuf[ci * 3 + 2]);
-                    }
-                    emitIR(ir, OP_JZ(), lEnd, 0);
-                }
+                emitIR(ir, OP_JMP(), lCond, 0);
+                emitIR(ir, OP_LABEL(), lBody, 0);
                 const beforeBody = ir[genericState(ir) + 14];
                 const movBefore = ir[resultTable(ir) + 42];
                 const bodyExits = parseBlock(ir, mem);
@@ -9317,13 +9349,7 @@ function parseStmtOpt(ir: i64[], mem: u8[], needSemi: bool) {
                     checkLoopMoves(ir, mem, movBefore, loopSymMark);
                 }
                 mergeMoves(ir, movBefore, ir[resultTable(ir) + 42], false);
-                emitIR(ir, OP_LABEL(), lStep, 0);
-                if (stepBuffered) {
-                    for (let si: i64 = 0; si < stepCnt; si = si + 1) {
-                        emitIR(ir, stepBuf[si * 3 + 0], stepBuf[si * 3 + 1], stepBuf[si * 3 + 2]);
-                    }
-                }
-                emitIR(ir, OP_JMP(), lCond, 0);
+                emitIR(ir, OP_JMP(), lStep, 0);
                 emitIR(ir, OP_LABEL(), lEnd, 0);
             }
             ir[ST_LOOP_DEP()] = ir[ST_LOOP_DEP()] - 1;
@@ -10344,13 +10370,100 @@ function beginFunction(ir: i64[], fid: i64) {
     ir[rt + 43] = 0;
 }
 
+// A pure signed countdown with a zero base case can unwind in ascending
+// order without retaining a stack frame for each positive argument. Keep the
+// original checked addition and its source location. Calls in either operand
+// (including a second recursive call) disqualify the transformation.
+function lowerCountdownSum(ir: i64[], fid: i64, start: i64) {
+    if (ir[ST_IR_CNT()] != start + 15 || ir[ST_SLOT_NEXT()] != 1 ||
+        ir[FN_BASE(ir) + fid * 6 + 2] != TY_INT() || !isTarget64(ir[ST_TARGET()])) { return; }
+    const b = IR_BASE(ir) + start * 3;
+    if (ir[b + 3] != OP_LOAD() || ir[b + 4] != 0 || ir[b + 6] != OP_PUSH_INT() ||
+        ir[b + 7] != 0 || ir[b + 9] != OP_LE() || ir[b + 10] != 0 ||
+        ir[b + 12] != OP_JZ() || ir[b + 15] != OP_PUSH_INT() || ir[b + 16] != 0 ||
+        ir[b + 18] != OP_RET() || ir[b + 19] != 1 || ir[b + 21] != OP_LABEL() ||
+        ir[b + 22] != ir[b + 13]) { return; }
+    if (ir[b + 24] != OP_LOAD() || ir[b + 25] != 0 || ir[b + 27] != OP_LOAD() ||
+        ir[b + 28] != 0 || ir[b + 30] != OP_PUSH_INT() || ir[b + 31] != 1 ||
+        ir[b + 33] != OP_SUB() || ir[b + 36] != OP_CALL() || ir[b + 37] != fid ||
+        ir[b + 38] != 1 || ir[b + 39] != OP_ADD() || ir[b + 42] != OP_RET() ||
+        ir[b + 43] != 1) { return; }
+    const checked = ir[b + 41];
+    const sum = allocSlots(ir, 1);
+    const index = allocSlots(ir, 1);
+    const head = newLabel(ir);
+    ir[ST_IR_CNT()] = start + 8;
+    emitIR(ir, OP_PUSH_INT(), 0, 0);
+    emitIR(ir, OP_STORE(), sum, 0);
+    emitIR(ir, OP_PUSH_INT(), 0, 0);
+    emitIR(ir, OP_STORE(), index, 0);
+    emitIR(ir, OP_LABEL(), head, 0);
+    emitIR(ir, OP_LOAD(), index, 0);
+    emitIR(ir, OP_PUSH_INT(), 1, 0);
+    emitIR(ir, OP_ADD(), 0, 0);
+    emitIR(ir, OP_STORE(), index, 0);
+    emitIR(ir, OP_LOAD(), index, 0);
+    emitIR(ir, OP_LOAD(), sum, 0);
+    emitIR(ir, OP_ADD(), 0, checked);
+    emitIR(ir, OP_STORE(), sum, 0);
+    emitIR(ir, OP_LOAD(), index, 0);
+    emitIR(ir, OP_LOAD(), 0, 0);
+    emitIR(ir, OP_EQ(), 0, 0);
+    emitIR(ir, OP_JZ(), head, 0);
+    emitIR(ir, OP_LOAD(), sum, 0);
+    emitIR(ir, OP_RET(), 1, 0);
+}
+
+// Follow only forward control flow with no cleanup or work after the call.
+function voidTailExit(ir: i64[], pos: i64, stop: i64): bool {
+    let at = pos;
+    while (at < stop) {
+        if (ir[at] == OP_RET()) { return ir[at + 1] == 0; }
+        if (ir[at] == OP_LABEL()) { at += 3; continue; }
+        if (ir[at] != OP_JMP() || ir[at + 2] != 0) { return false; }
+        const dest = ir[at + 1];
+        at += 3;
+        while (at < stop && !(ir[at] == OP_LABEL() && ir[at + 1] == dest)) { at += 3; }
+    }
+    return false;
+}
+
+function lowerVoidTails(ir: i64[], fid: i64, start: i64, words: i64, rt: i64) {
+    const base = IR_BASE(ir);
+    let stop = base + ir[ST_IR_CNT()] * 3;
+    for (let at = stop - 3; at > base + start * 3; at -= 3) {
+        if (ir[at] != OP_CALL() || ir[at + 1] != fid || ir[at + 2] != words) { continue; }
+        if (!voidTailExit(ir, at + 3, stop)) { continue; }
+        if (ir[ST_IR_CNT()] + words + 1 > IR_MAX(ir)) { return; }
+        // Arguments are already evaluated on the operand stack. Assign in reverse
+        // order before branching to the same entry as a value-returning tail call.
+        for (let src = stop - 1; src >= at + 3; src -= 1) { ir[src + words * 3] = ir[src]; }
+        for (let k = 0; k < words; k += 1) {
+            ir[at + k * 3] = OP_STORE();
+            ir[at + k * 3 + 1] = words - 1 - k;
+            ir[at + k * 3 + 2] = 0;
+        }
+        const jump = at + words * 3;
+        ir[jump] = OP_JMP();
+        ir[jump + 1] = ir[rt + 36];
+        ir[jump + 2] = 0;
+        ir[ST_IR_CNT()] += words;
+        stop += words * 3;
+        ir[rt + 38] = 1;
+    }
+}
+
 function endFunction(ir: i64[], fid: i64, funcIRIdx: i64, paramWords: i64, markLeaf: bool) {
+    if (paramWords == 1 && ir[ST_VEC_CNT()] == 0) { lowerCountdownSum(ir, fid, funcIRIdx); }
     const vc = ir[ST_VEC_CNT()];
     for (let vi: i64 = 0; vi < vc; vi = vi + 1) {
         dropContainer(ir, ir[ST_VEC_SLOT0() + vi]);
     }
     emitIR(ir, OP_RET(), 0, 0);
     const rt = resultTable(ir);
+    if (ir[rt + 36] >= 0 && ir[FN_BASE(ir) + fid * 6 + 2] == TY_VOID() && vc == 0) {
+        lowerVoidTails(ir, fid, funcIRIdx, paramWords, rt);
+    }
     if (ir[rt + 38] != 0 && ir[ST_IR_CNT()] < IR_MAX(ir)) {
         // Insert OP_LABEL(tailLbl) right after OP_FUNC for direct self tail recursion.
         const insPos = funcIRIdx + 1;

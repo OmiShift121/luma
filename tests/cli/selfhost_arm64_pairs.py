@@ -32,6 +32,13 @@ unsigned_math vec_append vec_opt_agg vec_sb vec_sequence vec_slice_args vec_sum
 """.split())
 
 
+# These used to fail only when executing the self-hosted output on Linux ARM64.
+# A rejection in both modes must not silently move a regression to "unsupported".
+LINUX_REQUIRED = frozenset("""
+issue_118 issue_205 issue_220 issue_562 issue_622 issue_671 issue_738_float_to_string
+""".split())
+
+
 def run_pair(compiler, runner, work, source, expected, flags, target="linux-arm64"):
     binary = work / "program"
     binary.unlink(missing_ok=True)
@@ -128,8 +135,9 @@ def check_frame_access(compiler, runner, work, target="linux-arm64"):
 def check(compiler, runner, work, target="linux-arm64"):
     check_strided_dot(compiler, runner, work, target=target)
     check_frame_access(compiler, runner, work, target=target)
+    required = REQUIRED | LINUX_REQUIRED if target == "linux-arm64" else REQUIRED
     fixtures = {p.stem: p for p in sorted(RUN.glob("*.out"))}
-    failures = [f"{name} missing expected output" for name in sorted(REQUIRED - fixtures.keys())]
+    failures = [f"{name} missing expected output" for name in sorted(required - fixtures.keys())]
     unsupported = defaultdict(list)
     passed = set()
     for name, output in fixtures.items():
@@ -150,14 +158,14 @@ def check(compiler, runner, work, target="linux-arm64"):
         else:
             if not rejected:
                 passed.add(name)
-            elif name in REQUIRED or len(rejected) != 2:
+            elif name in required or len(rejected) != 2:
                 failures.append(f"{name} " + ", ".join(f"{p} {why}" for p, why in rejected.items()))
             else:
                 unsupported[" / ".join(dict.fromkeys(rejected.values()))].append(name)
 
     print(f"{target} matched {len(passed)}/{len(fixtures)} pairs in both debug and release")
-    if passed - REQUIRED:
-        print("Newly supported", ", ".join(sorted(passed - REQUIRED)))
+    if passed - required:
+        print("Newly supported", ", ".join(sorted(passed - required)))
     for reason, names in sorted(unsupported.items()):
         print(f"Unsupported ({len(names)}) {reason} — {', '.join(names)}")
     if failures:
