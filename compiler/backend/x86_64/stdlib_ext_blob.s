@@ -2406,16 +2406,22 @@ Lxcpu_fb:
 Lxsha_iv:
     .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
     .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+.p2align 4
 Lxbswap32_mask:
     .byte 3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12
+.p2align 4
 Lxmask_0f:
     .fill 16, 1, 0x0f
+.p2align 4
 Lxpad_36:
     .fill 16, 1, 0x36
+.p2align 4
 Lxpad_5c:
     .fill 16, 1, 0x5c
+.p2align 4
 Lxslash_vec:
     .fill 16, 1, 0x2f
+.p2align 4
 Lxb64e_shuf:
     .byte 1,0,2,1, 4,3,5,4, 7,6,8,7, 10,9,11,10
     .long 0x0fc0fc00, 0x0fc0fc00, 0x0fc0fc00, 0x0fc0fc00
@@ -2426,6 +2432,7 @@ Lxb64e_shuf:
     .fill 16, 1, 26
     .fill 16, 1, 13
     .byte 71, 252,252,252,252,252,252,252,252,252,252, 237, 240, 65, 0, 0
+.p2align 4
 Lxb64d_simd_tbl:
     .byte 0x15,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x13,0x1A,0x1B,0x1B,0x1B,0x1A
     .byte 0x10,0x10,0x01,0x02,0x04,0x08,0x04,0x08,0x10,0x10,0x10,0x10,0x10,0x10,0x10,0x10
@@ -2435,6 +2442,7 @@ Lxb64d_simd_tbl:
     .long 0x01400140, 0x01400140, 0x01400140, 0x01400140
     .long 0x00011000, 0x00011000, 0x00011000, 0x00011000
     .byte 2,1,0, 6,5,4, 10,9,8, 14,13,12, 255,255,255,255
+.p2align 4
 Lxhexd_simd_tbl:
     .fill 16, 1, 48
     .fill 16, 1, 0x20
