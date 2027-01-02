@@ -3369,10 +3369,11 @@ a64_try_mod_lcg_loop:
     mov edi, r15d; shl edi, 5; or edi, 0xEB06001F; call a64_word_b_hs # cmp xS, x6
     push rax
 
-    # Compute low64(C*M) once and carry low64(i*M) in x2. This
-    # removes one dependent multiply per trip, including the first.
+    # Both entry paths need low64(C*M) and low64(i*M). The signed
+    # loop clobbers x3 and x2 and may advance i by several trips.
+    mov rbx, qword ptr [rip + g_code_len]   # .fast_setup
     mov edi, 0x9B057CE3; call a64_emit32    # mul x3, x7, x5
-    mov edi, 0xAA1F03E2; call a64_emit32    # mov x2, xzr
+    mov edi, r14d; shl edi, 5; or edi, 0x9B057C02; call a64_emit32 # mul x2, xI, x5
     mov r13, qword ptr [rip + g_code_len]
     mov edi, r15d; shl edi, 5; or edi, 0x9B030800; call a64_emit32 # madd x0, xS, x3, x2
     mov edi, 0x9BC67C00; or edi, r15d; call a64_emit32 # umulh xS, x0, x6
@@ -3387,9 +3388,9 @@ a64_try_mod_lcg_loop:
     call a64_patch_b19_r13
     call a64_emit_b_ph; push rax                    # [DONE] b .done
 
-    # .fix_first: if initial xS was negative or >= D, run 1 checked signed iter, then rejoin if now in [0, D)!
+    # Run checked signed iterations until the updated state permits fast entry.
     mov rdi, qword ptr [rsp + 8]; call a64_patch_b19_here
-    mov rbx, qword ptr [rip + g_code_len]           # .slow_loop:
+    mov r13, qword ptr [rip + g_code_len]           # .slow_loop:
     mov edi, r15d; shl edi, 5; or edi, 0x9B077C00; call a64_emit32 # mul x0, xS, x7
     mov edi, r15d; shl edi, 5; or edi, 0x9B477C03; call a64_emit32 # smulh x3, xS, x7
     mov edi, 0xEB80FC7F; call a64_emit32
@@ -3405,9 +3406,16 @@ a64_try_mod_lcg_loop:
     or ecx, eax; or ecx, edx; or ecx, r15d; or ecx, 0xCA800000     # eor xS, xS, xS, asr #K
     mov edi, ecx; call a64_emit32
     mov edi, r14d; shl edi, 5; or edi, r14d; or edi, 0x91000400; call a64_emit32
-    mov edi, r14d; shl edi, 5; or edi, 0xEB08001F; call a64_word_b_lt
-    mov edi, eax; mov esi, ebx; call a64_patch_b19
+    mov edi, r14d; shl edi, 5; or edi, 0xEB08001F; call a64_emit32
+    mov edi, 10; call a64_emit_bcond_ph; push rax  # b.ge .done
+    # Test the post-xor state, not the signed remainder.
+    mov edi, r15d; shl edi, 5; or edi, 0xEB06001F; call a64_emit32 # cmp xS, x6
+    mov edi, 2; call a64_emit_bcond_ph            # b.hs .slow_loop
+    call a64_patch_b19_r13
+    call a64_emit_b_ph                            # b .fast_setup
+    mov edi, eax; mov esi, ebx; call a64_patch_b26
 
+    pop rdi; call a64_patch_b19_here
     pop rdi; call a64_patch_b26_here # [DONE]
     add rsp, 8
     mov eax, 1
