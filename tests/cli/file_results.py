@@ -352,11 +352,15 @@ function main() {
 
 
 def check_delay(luma, work, target, runner, live):
+    min_ms = 40 if target in LINUX else 20
     source = """import * as os from "os";
 function main() {
     os.sleepMs(-1);
     os.sleepMs(0);
+    const t0 = os.nowMs();
     os.sleepMs(40);
+    const t1 = os.nowMs();
+    println(t1 - t0);
     println(7);
 }
 """
@@ -364,10 +368,11 @@ function main() {
     if live:
         cmd = [runner, exe] if runner else [exe]
         start = time.monotonic()
-        output = subprocess.check_output(cmd, timeout=5, cwd=work)
+        output = subprocess.check_output(cmd, timeout=5, cwd=work, encoding="utf-8")
         elapsed = time.monotonic() - start
+        lines = output.strip().splitlines()
         # Win32 Sleep can finish one scheduler tick before the requested delay.
-        if output.strip() != b"7" or elapsed < 0.020:
+        if len(lines) != 2 or lines[1] != "7" or int(lines[0]) < min_ms or elapsed < min_ms / 1000.0:
             raise AssertionError((target, "sleepMs", elapsed, output))
 
 
@@ -393,7 +398,7 @@ function main() {
     os.sleepMs(25);
     const t1 = os.nowMs();
     // TIME_CHECK
-    println(t1 >= t0 + 10);
+    // SLEEP_CHECK
     println(t1 - t0 < 5000);
 
     // Deadlines and rollover past 2^32
@@ -481,7 +486,9 @@ function main() {
     sb.append(um.toString());
     println(sb.toString());
 }
-""".replace("// TIME_CHECK", "println(t0 > 1700000000000);" if linux else "println(t0 >= 0);")
+""".replace("// TIME_CHECK", "println(t0 > 1700000000000);").replace(
+        "// SLEEP_CHECK", f"println(t1 >= t0 + {25 if linux else 10});"
+    )
     expected = (
         "true\ntrue\ntrue\n"
         "4294967395\n100\n"
@@ -505,7 +512,7 @@ function main() {
     for release in (False, True):
         exe = build(luma, work, target, release, source)
         if target in WINDOWS:
-            assert b"GetTickCount64\0" in exe.read_bytes(), (target, "missing GetTickCount64")
+            assert b"GetSystemTimeAsFileTime\0" in exe.read_bytes(), (target, "missing GetSystemTimeAsFileTime")
         if live:
             cmd = [runner, exe] if runner else [exe]
             output = subprocess.check_output(cmd, cwd=work, timeout=15, encoding="utf-8")

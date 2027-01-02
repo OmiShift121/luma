@@ -183,9 +183,15 @@ backend_emit_for_target:
     cmp eax, TARGET_XTENSA
     je .Lbe_xtensa
 
-    # Kernel or unknown roadmap target
+    # Unhandled target ID (internal compiler error)
     mov edi, STDERR_FD
     lea rsi, [rip + .Lerr_target_msg]
+    call write_cstr
+    mov edi, STDERR_FD
+    mov rsi, qword ptr [rip + g_target]
+    call write_u64
+    mov edi, STDERR_FD
+    lea rsi, [rip + .Lerr_target_nl]
     call write_cstr
     mov rax, -1
     ret
@@ -417,4 +423,6 @@ target_names:
     .byte 0xFF
 
 .Lerr_target_msg:
-    .asciz "error[E0501]: target backend not yet enabled in v0.1\n  caused by: linux-kernel freestanding relocatable ELF emitter is scheduled for v0.2\n  help / what you can do: use '--target x86_64' (Linux ELF64) or '--target mbr' (512-byte 16-bit boot sector)\n"
+    .asciz "internal error: unhandled target ID "
+.Lerr_target_nl:
+    .asciz "\n"

@@ -28,9 +28,11 @@
 11: mov edi, 134                            # FreeBSD SYS_shutdown (134)
 2:  call emit_u32
     mov edi, 0x050F; call emit_u16          # syscall
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 3f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne .Lce_ret
-    mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
+3:  mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
     mov edi, 0xD8F7; call emit_u16          # neg rax
     jmp .Lce_ret
 
@@ -49,9 +51,11 @@
 11: mov edi, 37                             # FreeBSD SYS_kill (37)
 2:  call emit_u32
     mov edi, 0x050F; call emit_u16          # syscall
+    cmp qword ptr [rip + g_target], TARGET_MACOS_X64
+    je 3f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne .Lce_ret
-    mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
+3:  mov edi, 0x480373; call emit_u24        # jnc +3; REX.W
     mov edi, 0xD8F7; call emit_u16          # neg rax
     jmp .Lce_ret
 
@@ -86,15 +90,51 @@
     mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; call patch_add_plain
     jmp .Lce_ret
 
-# os.tempDir(): str
+# os.tempDir(): str (#531: TMPDIR -> /tmp on POSIX; TMP -> TEMP -> USERPROFILE -> C:\Windows\Temp on Windows; trims trailing separator)
 .Lcc_os_temp_dir:
-    lea rdi, [rip + .Lx64_s_tmp]; mov esi, 4
-    call add_rodata_cstr
-    mov rbx, rax
-    mov edi, 0x058D48; call emit_u24
+    bts qword ptr [rip + g_used_helpers], HELPER_OS_ENV
+    bts qword ptr [rip + g_used_helpers], HELPER_STR_ALLOC
     mov r13, qword ptr [rip + g_code_len]
-    call emit_zero32
-    mov edi, r13d; mov esi, PATCH_RODATA; mov rdx, rbx; call patch_add_plain
+    cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
+    je .Lcc_otd_win
+    lea rdi, [rip + .Lrt_tmp_posix_start]
+    mov esi, .Lrt_tmp_posix_end - .Lrt_tmp_posix_start
+    call emit_bytes
+    lea rdi, [rip + .Lx64_s_tmpdir]; mov esi, 6; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_p_key - .Lrt_tmp_posix_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    lea edi, [r13 + .Ltmp_p_env - .Lrt_tmp_posix_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_OS_ENV; call patch_add_plain
+    lea edi, [r13 + .Ltmp_p_alloc - .Lrt_tmp_posix_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea rdi, [rip + .Lx64_s_tmp]; mov esi, 4; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_p_def - .Lrt_tmp_posix_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    jmp .Lce_ret
+.Lcc_otd_win:
+    lea rdi, [rip + .Lrt_tmp_win_start]
+    mov esi, .Lrt_tmp_win_end - .Lrt_tmp_win_start
+    call emit_bytes
+    lea rdi, [rip + .Lx64_s_wtmp]; mov esi, 3; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_w_k1 - .Lrt_tmp_win_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    lea edi, [r13 + .Ltmp_w_e1 - .Lrt_tmp_win_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_OS_ENV; call patch_add_plain
+    lea rdi, [rip + .Lx64_s_wtemp]; mov esi, 4; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_w_k2 - .Lrt_tmp_win_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    lea edi, [r13 + .Ltmp_w_e2 - .Lrt_tmp_win_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_OS_ENV; call patch_add_plain
+    lea rdi, [rip + .Lx64_s_wuprof]; mov esi, 11; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_w_k3 - .Lrt_tmp_win_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    lea edi, [r13 + .Ltmp_w_e3 - .Lrt_tmp_win_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_OS_ENV; call patch_add_plain
+    lea rdi, [rip + .Lx64_s_wdef]; mov esi, 15; call add_rodata_cstr
+    lea edi, [r13 + .Ltmp_w_def - .Lrt_tmp_win_start + 3]
+    mov esi, PATCH_RODATA; mov rdx, rax; call patch_add_plain
+    lea edi, [r13 + .Ltmp_w_alloc - .Lrt_tmp_win_start - 4]
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     jmp .Lce_ret
 
 # 0-arg stdlib_ext ops: nowNs(8), unixMs(9), unixSec(10), rand.u64/i64(13), rand.f64(15), rand.secureU64(16), cpuCount(21)
@@ -174,7 +214,7 @@
     call .Lcc_call_stdlib_ext
     jmp .Lce_ret
 
-# Generic dispatcher for all 47 Phase 3 & Phase 4 Production Builtins (0x10110..0x1013E)
+# Generic dispatcher for all 47 Phase 3 & Phase 4 Production Builtins (BUILTIN_PROD_BASE..BUILTIN_PROD_LAST)
 .Lcc_prod_ext:
     sub ebx, BUILTIN_PROD_BASE
     mov r14d, ebx                           # op (0..46)
@@ -301,7 +341,10 @@
 # Matches `while (i < limit) { acc = acc (^ | +) rand.u64(); i = i + 1; }`
 # ============================================================================
 cg_try_rand_while:
-    push rbp; mov rbp, rsp
+    cmp qword ptr [rip + cg_prog_is_mt], 0  # never batch/hoist shared PRNG state in MT programs (#116)
+    je 0f
+    xor eax, eax; ret
+0:  push rbp; mov rbp, rsp
     push rbx; push r13; push r14; push r15
     sub rsp, 48
     # [0]=i_var, [4]=acc_var, [8]=is_add(0=xor,1=add), [16]=limit_node

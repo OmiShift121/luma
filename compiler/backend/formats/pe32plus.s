@@ -721,13 +721,13 @@ SEC_RODATA
 .Lpe_fn_8:      .asciz "DeleteFileA"
 .Lpe_fn_9:      .asciz "GetCommandLineA"
 .Lpe_fn_10:     .asciz "GetEnvironmentVariableA"
-.Lpe_fn_11:     .asciz "GetTickCount64"
+.Lpe_fn_11:     .asciz "GetSystemTimeAsFileTime"
 .Lpe_fn_12:     .asciz "GetLastError"
 .Lpe_fn_13:     .asciz "VirtualAlloc"
 .Lpe_fn_14:     .asciz "VirtualFree"
 .Lpe_fn_15:     .asciz "CreateDirectoryA"
 .Lpe_fn_16:     .asciz "RemoveDirectoryA"
-.Lpe_fn_17:     .asciz "MoveFileA"
+.Lpe_fn_17:     .asciz "MoveFileExA"
 .Lpe_fn_18:     .asciz "FindFirstFileA"
 .Lpe_fn_19:     .asciz "FindNextFileA"
 .Lpe_fn_20:     .asciz "FindClose"
@@ -748,7 +748,7 @@ SEC_RODATA
 .Lpe_fn_35:     .asciz "DeleteFileW"
 .Lpe_fn_36:     .asciz "CreateDirectoryW"
 .Lpe_fn_37:     .asciz "RemoveDirectoryW"
-.Lpe_fn_38:     .asciz "MoveFileW"
+.Lpe_fn_38:     .asciz "MoveFileExW"
 .Lpe_fn_39:     .asciz "FindFirstFileW"
 .Lpe_fn_40:     .asciz "FindNextFileW"
 .Lpe_fn_41:     .asciz "GetCurrentDirectoryW"
@@ -757,6 +757,9 @@ SEC_RODATA
 .Lpe_fn_44:     .asciz "CreateEventA"
 .Lpe_fn_45:     .asciz "SetEvent"
 .Lpe_fn_46:     .asciz "ResetEvent"
+.Lpe_fn_47:     .asciz "GetEnvironmentVariableW"
+.Lpe_fn_48:     .asciz "CreateProcessW"
+.Lpe_fn_49:     .asciz "SetConsoleOutputCP"
 .Lpe_ws2_dll:   .asciz "ws2_32.dll"
 .Lpe_ws_0:      .asciz "WSAStartup"
 .Lpe_ws_1:      .asciz "socket"
@@ -787,6 +790,7 @@ SEC_RELRO
     .quad .Lpe_fn_36, .Lpe_fn_37, .Lpe_fn_38, .Lpe_fn_39
     .quad .Lpe_fn_40, .Lpe_fn_41, .Lpe_fn_42
     .quad .Lpe_fn_43, .Lpe_fn_44, .Lpe_fn_45, .Lpe_fn_46
+    .quad .Lpe_fn_47, .Lpe_fn_48, .Lpe_fn_49
 .Lpe_ws2_names:
     .quad .Lpe_ws_0, .Lpe_ws_1, .Lpe_ws_2, .Lpe_ws_3
     .quad .Lpe_ws_4, .Lpe_ws_5, .Lpe_ws_6, .Lpe_ws_7

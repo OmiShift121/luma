@@ -71,7 +71,7 @@ def late_slice(n, arg):
             f"function main() {{ let b: u8[2] = [0; 2]; last({'1, ' * n}{arg}); }}")
 
 
-def test(compiler, root, target, runner, full=False):
+def test(compiler, root, target, runner):
     src, exe = root / "case.lm", root / "app"
 
     def compile_case(source, error=None):
@@ -98,12 +98,10 @@ def test(compiler, root, target, runner, full=False):
     (root / "bytes").unlink()
     for source, error in invalid_cases():
         compile_case(source, error)
-    # The full compiler caps declarations at six parameters.
-    if not full:
-        for n in (30, 64):
-            compile_case(late_slice(n, "1"), "E0401")
-            compile_case(late_slice(n, "b"))
-            execute([b"2"])
+    for n in (30, 64):
+        compile_case(late_slice(n, "1"), "E0401")
+        compile_case(late_slice(n, "b"))
+        execute([b"2"])
 
 
 if __name__ == "__main__":
@@ -115,7 +113,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         if args.full:
-            test(args.full.resolve(), work, "x86_64", [], full=True)
+            test(args.full.resolve(), work, "x86_64", [])
         test(args.compiler.resolve(), work, "linux-x86_64", [])
         if args.qemu:
             test(args.compiler.resolve(), work, "linux-arm64", [args.qemu])

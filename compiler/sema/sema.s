@@ -8,6 +8,10 @@
 .intel_syntax noprefix
 .include "compiler/common/defs.inc"
 
+.ifndef BUILTIN_NET_LOCAL_PORT
+.equ BUILTIN_NET_LOCAL_PORT, 0x100203
+.endif
+
 # Sema-only fields in the unused tail of each 64-byte variable slot.
 # Immutable aliases point directly to the constructor's slot in g_vars.
 .equ SEM_SYNC_FREED, 44   # u32
@@ -35,3 +39,4 @@
 .include "compiler/sema/modules/libc_ext.inc"
 .include "compiler/sema/modules/rodata_tables.inc"
 .include "compiler/sema/modules/short_calls.inc"
+.include "compiler/sema/modules/ownership.inc"
