@@ -289,6 +289,11 @@ x32_lea_var_ecx:
 
 # x32_load_ecx(edi=elem_ty): eax (or edx:eax) = [ecx]
 x32_load_ecx:
+    # A nested struct is inline: its expression evaluates to the field address.
+    cmp edi, TY_STRUCT_BASE; jb 6f
+    cmp edi, TY_ENUM_BASE; jae 6f
+    mov edi, 0xC889; jmp x32_u16  # mov eax, ecx
+6:
     cmp edi, TY_I64;  je 5f
     cmp edi, TY_U64;  je 5f
     cmp edi, TY_I8;   je 1f
@@ -306,6 +311,16 @@ x32_load_ecx:
 
 # x32_store_ecx(edi=elem_ty): [ecx] = eax (or edx:eax)
 x32_store_ecx:
+    # Copy just the field bytes, excluding any slot padding in a packed parent.
+    cmp edi, TY_STRUCT_BASE; jb 4f
+    cmp edi, TY_ENUM_BASE; jae 4f
+    call ty_exact_size
+    push rax
+    mov edi, 0xCF89C689; call x32_u32  # mov esi, eax ; mov edi, ecx
+    pop rsi
+    mov edi, 1; call x32_emit_mov_imm
+    mov edi, 0xA4F3; jmp x32_u16  # rep movsb
+4:
     cmp edi, TY_I64;  je 3f
     cmp edi, TY_U64;  je 3f
     cmp edi, TY_I8;   je 1f

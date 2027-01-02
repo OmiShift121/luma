@@ -285,6 +285,11 @@ a32_store_var_typed:
 
 # a32_load_r2(edi=elem_ty): r1:r0 (or r0) = [r2]
 a32_load_r2:
+    # A nested struct is inline: its expression evaluates to the field address.
+    cmp edi, TY_STRUCT_BASE; jb 6f
+    cmp edi, TY_ENUM_BASE; jae 6f
+    mov edi, 0xE1A00002; jmp a32_emit32  # mov r0, r2
+6:
     cmp edi, TY_I64;  je 5f
     cmp edi, TY_U64;  je 5f
     cmp edi, TY_I8;   je 1f
@@ -302,6 +307,14 @@ a32_load_r2:
 
 # a32_store_r2(edi=elem_ty): [r2] = r1:r0 (or r0)
 a32_store_r2:
+    # Copy just the field bytes, excluding any slot padding in a packed parent.
+    cmp edi, TY_STRUCT_BASE; jb 4f
+    cmp edi, TY_ENUM_BASE; jae 4f
+    push rdi
+    mov edi, 0xE1A01000; call a32_emit32  # mov r1, r0
+    pop rdi; call ty_exact_size
+    mov edi, eax; jmp a32_emit_memcpy
+4:
     cmp edi, TY_I64;  je 3f
     cmp edi, TY_U64;  je 3f
     cmp edi, TY_I8;   je 1f
