@@ -33,7 +33,6 @@ m_link_args:    .space LINK_ARG_CAP * 8
 m_cc_argv:      .space (LINK_ARG_CAP + 5) * 8    # cc, object, -o, output, args, NULL
 m_tmp_obj_path: .space 128
 m_tmp_exe_path: .space 128
-m_test_fns:     .space 256 * 8  # discovered test fn indices for `luma test`
 m_test_count:   .quad 0
 m_build_lib:    .quad 0
 m_build_obj:    .quad 0
@@ -694,39 +693,19 @@ luma_entry:
     jnz .Lexit_fail
     call require_runnable_target
 
-    # Discover module-0 functions marked @test or named test_* (0 params)
+    # Pass 1: count module-0 functions marked @test or named test_* (0 params)
     mov qword ptr [rip + m_test_count], 0
     xor r12d, r12d
 .Lct_scan:
     cmp r12, qword ptr [rip + g_fn_count]
     jae .Lct_scan_done
-    mov rax, r12
-    shl rax, FN_SHIFT
-    add rax, qword ptr [rip + g_fns]
-    cmp byte ptr [rax + FN_OFF_MOD], 0
-    jne .Lct_scan_next
-    cmp dword ptr [rax + FN_OFF_NPARAMS], 0
-    jne .Lct_scan_next
-    test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXTERN
-    jnz .Lct_scan_next
-    test dword ptr [rax + FN_OFF_FLAGS], FLAG_TEST
-    jnz .Lct_add_test
-    # Check "test_" prefix (len >= 5)
-    cmp dword ptr [rax + FN_OFF_NAME_LEN], 5
-    jb .Lct_scan_next
-    mov rcx, qword ptr [rax + FN_OFF_NAME_PTR]
-    cmp dword ptr [rcx], 0x74736574         # "test"
-    jne .Lct_scan_next
-    cmp byte ptr [rcx + 4], 95              # '_'
-    jne .Lct_scan_next
-.Lct_add_test:
-    mov rcx, qword ptr [rip + m_test_count]
-    cmp rcx, 256
-    jae .Lct_scan_next
-    lea rdx, [rip + m_test_fns]
-    mov qword ptr [rdx + rcx * 8], r12
-    inc rcx
-    mov qword ptr [rip + m_test_count], rcx
+    mov rdi, r12
+    shl rdi, FN_SHIFT
+    add rdi, qword ptr [rip + g_fns]
+    call main_is_test_fn
+    test eax, eax
+    jz .Lct_scan_next
+    inc qword ptr [rip + m_test_count]
 .Lct_scan_next:
     inc r12
     jmp .Lct_scan
@@ -736,27 +715,29 @@ luma_entry:
     mov edi, STDOUT_FD; mov rsi, qword ptr [rip + m_test_count]; call write_u64
     mov edi, STDOUT_FD; lea rsi, [rip + .Ltst_run2]; call write_cstr
 
-    xor r12d, r12d                          # idx
+    # Pass 2: walk g_fns directly so there is no fixed cap on test count
+    xor r12d, r12d                          # fn_idx
     xor r13d, r13d                          # pass count
     xor r14d, r14d                          # fail count
 .Lct_exec_loop:
-    cmp r12, qword ptr [rip + m_test_count]
+    cmp r12, qword ptr [rip + g_fn_count]
     jae .Lct_summary
-    lea rcx, [rip + m_test_fns]
-    mov rbx, qword ptr [rcx + r12 * 8]      # fn_idx
-    mov rax, rbx
-    shl rax, FN_SHIFT
-    add rax, qword ptr [rip + g_fns]
-    push rax
+    mov rdi, r12
+    shl rdi, FN_SHIFT
+    add rdi, qword ptr [rip + g_fns]
+    push rdi
+    call main_is_test_fn
+    pop rbx
+    test eax, eax
+    jz .Lct_exec_next
     mov edi, STDOUT_FD; lea rsi, [rip + .Ltst_item]; call write_cstr
-    pop rax
     mov edi, STDOUT_FD
-    mov rsi, qword ptr [rax + FN_OFF_NAME_PTR]
-    mov edx, dword ptr [rax + FN_OFF_NAME_LEN]
+    mov rsi, qword ptr [rbx + FN_OFF_NAME_PTR]
+    mov edx, dword ptr [rbx + FN_OFF_NAME_LEN]
     call sys_write
     mov edi, STDOUT_FD; lea rsi, [rip + .Ltst_dots]; call write_cstr
 
-    mov qword ptr [rip + g_test_fn_idx], rbx
+    mov qword ptr [rip + g_test_fn_idx], r12
     call backend_emit_for_target
     mov qword ptr [rip + g_test_fn_idx], -1
     test rax, rax
@@ -1014,6 +995,27 @@ fatal_arena_oom:
     call sys_exit
 
 # Shared Driver Subroutines
+
+# main_is_test_fn(rdi=fn_ptr) -> eax = 1 if module-0 0-param non-extern @test or test_*
+main_is_test_fn:
+    xor eax, eax
+    cmp byte ptr [rdi + FN_OFF_MOD], 0
+    jne 9f
+    cmp dword ptr [rdi + FN_OFF_NPARAMS], 0
+    jne 9f
+    test dword ptr [rdi + FN_OFF_FLAGS], FLAG_EXTERN
+    jnz 9f
+    test dword ptr [rdi + FN_OFF_FLAGS], FLAG_TEST
+    jnz 8f
+    cmp dword ptr [rdi + FN_OFF_NAME_LEN], 5
+    jb 9f
+    mov rcx, qword ptr [rdi + FN_OFF_NAME_PTR]
+    cmp dword ptr [rcx], 0x74736574         # "test"
+    jne 9f
+    cmp byte ptr [rcx + 4], 95              # '_'
+    jne 9f
+8:  mov eax, 1
+9:  ret
 
 # version_verbose_flag() -> eax = 1 if argv[2] is -v or --verbose
 version_verbose_flag:
