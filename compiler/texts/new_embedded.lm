@@ -1,0 +1,7 @@
+@target("arm-cortex-m")
+@singleCore
+
+// Cortex-M3 UART demo for QEMU lm3s6965evb. Do not flash to a Pico.
+function main() {
+    println("Hello ARM Cortex-M from Luma!");
+}

@@ -379,9 +379,7 @@ sema_call_gfn:
     lea rcx, [rip + .Le_tbound_cause]
     lea r8, [rip + .Le_tbound_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop r11; pop r10; pop r9; pop r8; pop rcx
 .Lscg_bbit_sh:
     shr r9, 1
@@ -428,6 +426,8 @@ sema_call_gfn:
     mov r13, rax                            # cloned NODE_FN idx
     # Register cloned NODE_FN into g_fns[g_fn_count++] (Pass 2 loop checks it automatically!)
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     inc qword ptr [rip + g_fn_count]
     mov rax, r13
     shl rax, NODE_SHIFT
@@ -474,9 +474,8 @@ sema_call_gfn:
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
     mov dword ptr [r15 + FN_OFF_VMETA], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 0
     mov eax, dword ptr [r12 + 24]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
     # Set FLAG_FN_SRET if aggregate return
     mov edi, dword ptr [r15 + FN_OFF_RET_TYPE]
     call ty_sret_size
@@ -513,7 +512,7 @@ sema_call_gfn:
     jmp 8b
 9:  # Record cache entry in s_gfn_insts
     mov rcx, qword ptr [rip + s_gfn_inst_cnt]
-    cmp rcx, 8192; jae 91f
+    cmp rcx, GFN_INST_MAX; jae 91f
     inc qword ptr [rip + s_gfn_inst_cnt]
     imul rcx, rcx, 24
     lea r8, [rip + s_gfn_insts]
@@ -555,8 +554,7 @@ sema_find_struct_method:
     mov r12, qword ptr [rcx + STRUCT_OFF_NAME_PTR]
     mov r13d, dword ptr [rcx + STRUCT_OFF_NAME_LEN]
     mov ebx, dword ptr [rcx + STRUCT_OFF_FLAGS]
-    shr ebx, 16
-    and ebx, 0xFF                           # struct's defining module id
+    shr ebx, 16                             # struct's defining module id
     lea eax, [r13d + edx + 1]
     cmp eax, 256
     jae .Lsfsm_none
@@ -578,7 +576,7 @@ sema_find_struct_method:
     mov esi, r14d
     call sema_find_fn
     pop qword ptr [rip + g_cur_mod]
-    cmp rax, 0x10000
+    cmp rax, BUILTIN_BASE
     jae .Lsfsm_none
     jmp .Lsfsm_ret
 .Lsfsm_none:
@@ -596,7 +594,6 @@ sema_find_struct_method:
     mov rbx, rax
     shl rbx, FN_SHIFT
     add rbx, qword ptr [rip + g_fns]
-    inc dword ptr [rbx + FN_OFF_CALLED]
     SEM_LSP_USE r12, rbx, FN_OFF_DEF_TOK
 
     # Safety check: calling `unsafe fn` outside `unsafe { ... }`
@@ -611,9 +608,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_unsafe_fn_title]
     lea rcx, [rip + .Le_unsafe_fn_cause]
     lea r8, [rip + .Le_unsafe_op_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 
 .Lse_cu_arity:
     mov eax, dword ptr [r12 + NODE_OFF_EXTRA]
@@ -683,9 +678,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_arity_title]
     lea rcx, [rip + .Le_arity_cause]
     lea r8, [rip + .Le_arity_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_cu_ret
 
 .Lse_cu_ptypes:
@@ -769,9 +762,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_mut_arg_cause]
     lea r8, [rip + .Le_mut_arg_help]
     push rax
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
     jmp .Lse_pt_next
 .Lse_pt_tyerr:
@@ -784,9 +775,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     push rax
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
 .Lse_pt_next:
     movsxd r13, dword ptr [rax + NODE_OFF_NEXT]
@@ -825,9 +814,7 @@ sema_find_struct_method:
     lea rdx, [rip + .Le_borrow_title]
     lea rcx, [rip + .Le_borrow_cause]
     lea r8, [rip + .Le_borrow_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_borrow_next:
     movsxd r13, dword ptr [r13 + NODE_OFF_NEXT]
     movsxd r15, dword ptr [r15 + NODE_OFF_NEXT]
@@ -877,9 +864,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ev_arity_cause]
     lea r8, [rip + .Le_ev_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_ev_slot
 .Lse_ev_types:
     mov r13, qword ptr [r12 + NODE_OFF_A]
@@ -901,9 +886,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_ev_tnext:
     mov rax, r13
     shl rax, NODE_SHIFT
@@ -988,9 +971,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_unk_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_sl_next
 .Lse_sl_found:
     mov ecx, eax
@@ -1011,9 +992,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_dup_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rax
     cmp qword ptr [rsp + 16], 0
     jne 11f
@@ -1037,9 +1016,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_ty_cause]
     lea r8, [rip + .Le_ty_let_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_sl_next:
     movsxd r15, dword ptr [rbx + NODE_OFF_NEXT]
     jmp .Lse_sl_loop
@@ -1081,9 +1058,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_miss_cause]
     lea r8, [rip + .Le_sf_miss_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_sl_alloc:
     mov edi, r13d
     call sema_alloc_temp_var
@@ -1092,8 +1067,7 @@ sema_find_struct_method:
     jmp .Lse_ret
 
 .Lse_field:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     cmp r13d, TY_STRUCT_BASE
     jb .Lse_f_nostruct
@@ -1124,9 +1098,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_not_struct_cause]
     lea r8, [rip + .Le_not_struct_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 .Lse_f_unk:
@@ -1136,15 +1108,12 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_sf_unk_cause]
     lea r8, [rip + .Le_sf_unk_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
 .Lse_coalesce:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     mov edi, r13d
     call ty_opt_inner
@@ -1154,8 +1123,7 @@ sema_find_struct_method:
     mov edi, TY_I64
     call sema_alloc_temp_var
     mov dword ptr [r12 + NODE_OFF_SYM], eax
-    mov rdi, qword ptr [r12 + NODE_OFF_B]
-    call sema_expr
+    call sema_expr_b
     mov r14d, eax
     # Chaining: `opt1 ?? opt2` (or `opt1 ?? null`) produces T?; `opt ?? fallback` produces T
     cmp r14d, r13d
@@ -1173,9 +1141,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_qq_rhs_cause]
     lea r8, [rip + .Le_qq_rhs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_qq_ok
 .Lse_qq_chain:
     mov rdi, qword ptr [r12 + NODE_OFF_B]
@@ -1193,15 +1159,12 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_qq_lhs_cause]
     lea r8, [rip + .Le_qq_lhs_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
 .Lse_try_op:
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     mov r13d, eax
     cmp r13d, TY_RES_BASE
     jb .Lse_q_notres
@@ -1237,9 +1200,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_q_fn_cause]
     lea r8, [rip + .Le_q_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lse_q_ok
 .Lse_q_in_try:
     mov dword ptr [r12 + NODE_OFF_SYM], 1
@@ -1256,9 +1217,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_try_mix_cause]
     lea r8, [rip + .Le_q_fn_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lse_q_ok:
     mov eax, r14d
     jmp .Lse_ret
@@ -1269,9 +1228,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_q_res_cause]
     lea r8, [rip + .Le_q_res_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1333,16 +1290,14 @@ sema_find_struct_method:
     mov eax, dword ptr [rsp + 8];  mov dword ptr [rip + s_hint_ptypes + 8], eax
     mov eax, dword ptr [rsp + 12]; mov dword ptr [rip + s_hint_ptypes + 12], eax
     add rsp, 16
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     call sema_hint_pop
     mov r14d, 1                             # args already evaluated
     jmp .Lsci_check_callee
 
 .Lsci_eval_callee:
     call sema_hint_push
-    mov rdi, qword ptr [r12 + NODE_OFF_A]
-    call sema_expr
+    call sema_expr_a
     call sema_hint_pop
     jmp .Lsci_check_callee
 
@@ -1369,9 +1324,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arity_cause]
     lea r8, [rip + .Le_arity_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lsci_finish
 
 .Lsci_args_ok:
@@ -1411,9 +1364,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_arg_cause]
     lea r8, [rip + .Le_ty_arg_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     pop rcx
 .Lsci_anext:
     mov rax, r15; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
@@ -1455,9 +1406,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_not_callable_cause]
     lea r8, [rip + .Le_not_callable_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov dword ptr [r12 + NODE_OFF_TYPE], TY_I64
     jmp .Lse_i64
 
@@ -1519,9 +1468,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_lam_param_cause]
     lea r8, [rip + .Le_lam_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
 .Lscl_pchk:
@@ -1537,9 +1484,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arr_param_cause]
     lea r8, [rip + .Le_arr_param_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov eax, TY_I64
     mov dword ptr [rbx + NODE_OFF_TYPE], eax
 1:  cmp r14d, 4
@@ -1568,7 +1513,7 @@ sema_find_struct_method:
     mov qword ptr [rsp + 24], 0
     mov qword ptr [rsp + 32], 0
     cmp rbx, CAP_MAX
-    jae .Lscl_cap_skip
+    jae .Lsema_full
     imul r13, rbx, CAP_ENTRY_SIZE
     lea rax, [rip + g_captures]
     add r13, rax
@@ -1587,8 +1532,8 @@ sema_find_struct_method:
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
     mov r8, qword ptr [rip + s_cap_bound_cnt]
-    cmp r8, 128
-    jae 6f
+    cmp r8, CAP_BOUND_MAX
+    jae .Lsema_full
     mov r9, qword ptr [rax + TOK_OFF_PTR]
     mov r10d, dword ptr [rax + TOK_OFF_LEN]
     lea r11, [rip + s_cap_bound_ptr]
@@ -1617,9 +1562,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_lam_depth_cause]
     lea r8, [rip + .Le_lam_depth_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     add rsp, 160
     mov eax, TY_I64
     jmp .Lse_ret
@@ -1629,6 +1572,8 @@ sema_find_struct_method:
 
     # 5. Allocate FnSym for this lambda
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     inc qword ptr [rip + g_fn_count]
     mov qword ptr [rsp + 40], rbx           # lam_fn_idx
     mov r15, rbx
@@ -1663,9 +1608,8 @@ sema_find_struct_method:
     mov al, byte ptr [rsp + 116]; mov byte ptr [r15 + FN_OFF_PTYPES + 4], al
     mov dword ptr [r15 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r15 + FN_OFF_FRAME], 0
-    mov dword ptr [r15 + FN_OFF_CALLED], 1
     mov rax, qword ptr [rip + g_cur_mod]
-    mov byte ptr [r15 + FN_OFF_MOD], al
+    mov word ptr [r15 + FN_OFF_MOD], ax
 
     # Save rollback checkpoints & clone body if return type needs inference
     mov rax, qword ptr [rip + g_vmeta_count];  mov qword ptr [rsp + 56], rax
@@ -1872,9 +1816,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_ty_ret_cause]
     lea r8, [rip + .Le_ty_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 14: pop rax
     mov edi, NODE_RETURN
     mov esi, dword ptr [r12 + NODE_OFF_TOK]
@@ -1982,9 +1924,7 @@ sema_find_struct_method:
     lea rcx, [rip + .Le_arr_ret_cause]
     lea r8, [rip + .Le_arr_ret_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     mov qword ptr [rsp + 16], TY_I64
 19:
     # 6. Restore outer function's sema state
@@ -2187,7 +2127,7 @@ sema_infer_match:
 
 # sema_make_fn_thunk(edi=orig_fn_idx, esi=ref_tok) -> eax (thunk_fn_idx or -1)
 sema_make_fn_thunk:
-    cmp edi, 65536
+    cmp edi, FN_MAX
     jb 1f
     mov eax, -1
     ret
@@ -2212,7 +2152,6 @@ sema_make_fn_thunk:
     add r12, qword ptr [rip + g_fns]        # orig FnSym
     mov r13d, dword ptr [r12 + FN_OFF_NPARAMS]
     mov r14d, dword ptr [r12 + FN_OFF_RET_TYPE]
-    inc dword ptr [r12 + FN_OFF_CALLED]
 
     # Param 0: __env: i64
     lea rdi, [rip + .Lstr_env_name]
@@ -2312,6 +2251,8 @@ sema_make_fn_thunk:
 
     # Register thunk in g_fns[g_fn_count++] (Pass 2 checks it automatically!)
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     inc qword ptr [rip + g_fn_count]
     mov rax, r15; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov dword ptr [rax + NODE_OFF_SYM], ebx
@@ -2344,9 +2285,8 @@ sema_make_fn_thunk:
     mov dword ptr [r9 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r9 + FN_OFF_FRAME], 0
     mov dword ptr [r9 + FN_OFF_VMETA], 0
-    mov dword ptr [r9 + FN_OFF_CALLED], 1
-    mov al, byte ptr [r12 + FN_OFF_MOD]
-    mov byte ptr [r9 + FN_OFF_MOD], al
+    movzx eax, word ptr [r12 + FN_OFF_MOD]
+    mov word ptr [r9 + FN_OFF_MOD], ax
     push r9
     mov edi, r14d
     call ty_agg_size
@@ -2395,8 +2335,8 @@ sema_cap_is_bound:
 # sema_cap_push_tok(edi=tok_idx): pushes token name onto s_cap_bound stack
 sema_cap_push_tok:
     mov r8, qword ptr [rip + s_cap_bound_cnt]
-    cmp r8, 128
-    jae 9f
+    cmp r8, CAP_BOUND_MAX
+    jae .Lsema_full
     movsxd rax, edi
     shl rax, TOK_SHIFT
     add rax, qword ptr [rip + g_toks]
@@ -2487,9 +2427,7 @@ sema_cap_try_var:
     lea rdx, [rip + .Le_unsafe_var_title]
     lea rcx, [rip + .Le_unsafe_var_cause]
     lea r8, [rip + .Le_unsafe_var_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 5:  # Check max 8 captures per closure
     mov ecx, dword ptr [r15 + 0]
     cmp ecx, 8
@@ -2522,9 +2460,7 @@ sema_cap_try_var:
     lea rdx, [rip + .Le_cap_own_title]
     lea rcx, [rip + .Le_cap_own_cause]
     lea r8, [rip + .Le_cap_own_help]
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
     jmp .Lctv_ret
 .Lctv_lim_err:
     mov edi, r12d
@@ -2533,9 +2469,7 @@ sema_cap_try_var:
     lea rcx, [rip + .Le_cap_limit_cause]
     lea r8, [rip + .Le_cap_limit_help]
     xor r9d, r9d
-    push qword ptr [rip + g_cur_fn_tok]
-    call diag_report_tok
-    add rsp, 8
+    call diag_report_fn
 .Lctv_ret:
     pop r15; pop r14; pop r13; pop r12; pop rbx
     ret
@@ -2748,36 +2682,54 @@ sema_lam_save_state:
     mov rax, qword ptr [rip + s_narrow_invalid]; mov qword ptr [r13 + 128], rax
     mov rax, qword ptr [rip + s_loop_reads];    mov qword ptr [r13 + 136], rax
     mov rax, qword ptr [rip + s_loop_again];    mov qword ptr [r13 + 144], rax
-    # Copy g_vars[0..min(g_var_count,256)]
+    # Move g_vars[0..g_var_count] to the end of the table
+    xor edi, edi
+    call sema_var_ht_cut
     mov rcx, qword ptr [rip + g_var_count]
-    cmp rcx, 256; jbe 1f; mov rcx, 256
-1:  shl rcx, 3                              # * 8 qwords (64B each)
-    mov rdi, rbx; shl rdi, 14               # depth * 16384
-    lea rax, [rip + s_lam_vars]; add rdi, rax
+    mov rdi, qword ptr [rip + s_var_saved]
+    add rdi, rcx
+    lea rax, [rdi + rcx]
+    cmp rax, VAR_MAX
+    jae .Lsema_full
+    mov qword ptr [rip + s_var_saved], rdi
+    neg rdi
+    add rdi, VAR_MAX
+    shl rdi, VAR_SHIFT
+    add rdi, qword ptr [rip + g_vars]
     mov rsi, qword ptr [rip + g_vars]
+    shl rcx, VAR_SHIFT - 3
     rep movsq
-    # Copy g_var_meta[s_fn_meta_base..+min(s_fn_var_total,512)] + imm flags
+    # Move this function's entries of g_var_meta there too
     mov rcx, qword ptr [rip + s_fn_var_total]
-    cmp rcx, 512; jbe 2f; mov rcx, 512
-2:  push rcx
-    mov rdi, rbx; shl rdi, 11               # depth * 2048
-    lea rax, [rip + s_lam_vmeta]; add rdi, rax
+    mov r8, qword ptr [rip + s_vmeta_saved]
+    add r8, rcx
+    mov rax, qword ptr [rip + s_fn_meta_base]
+    lea rax, [rax + rcx]
+    add rax, r8
+    cmp rax, VMETA_MAX
+    jae .Lsema_full
+    mov qword ptr [rip + s_vmeta_saved], r8
+    neg r8
+    add r8, VMETA_MAX                       # first saved entry
+    push rcx
+    mov rdi, qword ptr [rip + g_var_meta]
     mov rdx, qword ptr [rip + s_fn_meta_base]
-    mov rsi, qword ptr [rip + g_var_meta]
-    lea rsi, [rsi + rdx * 4]
+    lea rsi, [rdi + rdx * 4]
+    lea rdi, [rdi + r8 * 4]
     rep movsd
     pop rcx
-    mov rdi, rbx; shl rdi, 9                # depth * 512
-    lea rax, [rip + s_lam_vimm]; add rdi, rax
+    mov rdi, qword ptr [rip + g_var_meta]
+    lea rdi, [rdi + r8 + VMETA_IMM_OFF]
     mov rdx, qword ptr [rip + s_fn_meta_base]
     mov rsi, qword ptr [rip + g_var_meta]
     lea rsi, [rsi + rdx + VMETA_IMM_OFF]
     rep movsb
-    # Copy s_narrow_id + s_narrow_ty (512 bytes)
-    mov rdi, rbx; shl rdi, 9
+    # Copy the active entries of s_narrow_id + s_narrow_ty
+    imul rdi, rbx, NARROW_MAX * 8
     lea rax, [rip + s_lam_narrow]; add rdi, rax
-    lea rsi, [rip + s_narrow_id]; mov ecx, 64; rep movsd
-    lea rsi, [rip + s_narrow_ty]; mov ecx, 64; rep movsd
+    mov rdx, qword ptr [rip + s_narrow_cnt]
+    lea rsi, [rip + s_narrow_id]; mov rcx, rdx; rep movsd
+    lea rsi, [rip + s_narrow_ty]; mov rcx, rdx; rep movsd
     pop r13; pop r12; pop rbx
     ret
 
@@ -2798,6 +2750,8 @@ sema_lam_restore_state:
     mov rax, qword ptr [r13 + 56];  mov qword ptr [rip + s_narrow_cnt], rax
     mov rax, qword ptr [r13 + 64];  mov qword ptr [rip + s_try_depth], rax
     mov rax, qword ptr [r13 + 72];  mov qword ptr [rip + s_try_err_ty], rax
+    xor edi, edi
+    call sema_var_ht_cut                    # before the closure's own variables are overwritten
     mov rax, qword ptr [r13 + 80];  mov qword ptr [rip + g_var_count], rax
     mov rax, qword ptr [r13 + 88];  mov qword ptr [rip + g_scope_depth], rax
     mov rax, qword ptr [r13 + 96];  mov qword ptr [rip + g_cur_fn_tok], rax
@@ -2809,11 +2763,13 @@ sema_lam_restore_state:
     mov rax, qword ptr [r13 + 144]; mov qword ptr [rip + s_loop_again], rax
     # Restore g_vars
     mov rcx, qword ptr [rip + g_var_count]
-    cmp rcx, 256; jbe 1f; mov rcx, 256
-1:  shl rcx, 3
-    mov rsi, rbx; shl rsi, 14
-    lea rax, [rip + s_lam_vars]; add rsi, rax
+    mov rsi, VAR_MAX
+    sub rsi, qword ptr [rip + s_var_saved]
+    shl rsi, VAR_SHIFT
     mov rdi, qword ptr [rip + g_vars]
+    add rsi, rdi
+    sub qword ptr [rip + s_var_saved], rcx
+    shl rcx, VAR_SHIFT - 3
     rep movsq
     # Relocate outer's g_var_meta slice to current g_vmeta_count (disjoint from lambda!)
     mov rdx, qword ptr [rip + g_vmeta_count]
@@ -2821,24 +2777,28 @@ sema_lam_restore_state:
     mov rax, qword ptr [rip + s_cur_fnsym]
     mov dword ptr [rax + FN_OFF_VMETA], edx
     mov rcx, qword ptr [rip + s_fn_var_total]
-    cmp rcx, 512; jbe 2f; mov rcx, 512
-2:  push rcx
-    mov rsi, rbx; shl rsi, 11
-    lea rax, [rip + s_lam_vmeta]; add rsi, rax
+    mov r8, VMETA_MAX
+    sub r8, qword ptr [rip + s_vmeta_saved] # first saved entry
+    sub qword ptr [rip + s_vmeta_saved], rcx
+    lea rax, [rdx + rcx]
+    cmp rax, r8
+    jae .Lsema_full
+    push rcx
     mov rdi, qword ptr [rip + g_var_meta]
+    lea rsi, [rdi + r8 * 4]
     lea rdi, [rdi + rdx * 4]
     rep movsd
     pop rcx
-    mov rsi, rbx; shl rsi, 9
-    lea rax, [rip + s_lam_vimm]; add rsi, rax
     mov rdi, qword ptr [rip + g_var_meta]
+    lea rsi, [rdi + r8 + VMETA_IMM_OFF]
     lea rdi, [rdi + rdx + VMETA_IMM_OFF]
     rep movsb
     # Restore s_narrow_id + s_narrow_ty
-    mov rsi, rbx; shl rsi, 9
+    imul rsi, rbx, NARROW_MAX * 8
     lea rax, [rip + s_lam_narrow]; add rsi, rax
-    lea rdi, [rip + s_narrow_id]; mov ecx, 64; rep movsd
-    lea rdi, [rip + s_narrow_ty]; mov ecx, 64; rep movsd
+    mov rdx, qword ptr [rip + s_narrow_cnt]
+    lea rdi, [rip + s_narrow_id]; mov rcx, rdx; rep movsd
+    lea rdi, [rip + s_narrow_ty]; mov rcx, rdx; rep movsd
     pop r13; pop r12; pop rbx
     ret
 
@@ -3907,6 +3867,8 @@ sema_get_comb_fn:
     mov r15, rax                            # fn_node idx
 
     mov rbx, qword ptr [rip + g_fn_count]
+    cmp rbx, FN_MAX - 1
+    jae .Lsema_full
     inc qword ptr [rip + g_fn_count]
     mov rax, r15; shl rax, NODE_SHIFT; add rax, qword ptr [rip + g_nodes]
     mov dword ptr [rax + NODE_OFF_SYM], ebx
@@ -3941,8 +3903,7 @@ sema_get_comb_fn:
 3:  mov dword ptr [r9 + FN_OFF_CODE_OFF], 0
     mov dword ptr [r9 + FN_OFF_FRAME], 0
     mov dword ptr [r9 + FN_OFF_VMETA], 0
-    mov dword ptr [r9 + FN_OFF_CALLED], 1
-    mov rax, qword ptr [rip + g_cur_mod]; mov byte ptr [r9 + FN_OFF_MOD], al
+    mov rax, qword ptr [rip + g_cur_mod]; mov word ptr [r9 + FN_OFF_MOD], ax
     # Set FLAG_FN_SLICE_PARAMS if param0 OR param1 is readonly T[]
     movzx eax, byte ptr [rsp + 8]
     cmp eax, TY_SLICE_BASE; jb 41f
@@ -3999,10 +3960,14 @@ sema_comb_wrap_for:
 # sema_narrow_push(edi=var_id, esi=inner_ty)
 sema_narrow_push:
     mov rax, qword ptr [rip + s_narrow_cnt]
-    cmp rax, 64
-    jae 9f
+    cmp rax, NARROW_MAX
+    jae .Lsema_full
     # A new check reuses a slot that may have been invalidated in an inner scope.
+    # Checks from number 63 on share the last bit: while one of them is invalid, all are.
+    cmp rax, NARROW_BITS - 1
+    ja 1f
     btr qword ptr [rip + s_narrow_invalid], rax
+1:
     lea rcx, [rip + s_narrow_id]
     mov dword ptr [rcx + rax * 4], edi
     lea rcx, [rip + s_narrow_ty]
@@ -4021,9 +3986,12 @@ sema_narrow_lookup:
     dec rcx
     cmp dword ptr [r8 + rcx * 4], edi
     jne 1b
-    bt qword ptr [rip + s_narrow_invalid], rcx
+    mov r8d, NARROW_BITS - 1
+    cmp ecx, r8d
+    cmovb r8d, ecx
+    bt qword ptr [rip + s_narrow_invalid], r8
     jc 2f
-    bts qword ptr [rip + s_loop_reads], rcx
+    bts qword ptr [rip + s_loop_reads], r8
     mov eax, dword ptr [r9 + rcx * 4]
     ret
 2:  xor eax, eax

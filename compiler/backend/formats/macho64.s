@@ -94,7 +94,7 @@ sha256_compress:
     mov r14d, dword ptr [rdi + 24]
     mov r15d, dword ptr [rdi + 28]
 
-    lea rbx, [rip + .Lsha256_k]
+    lea rbx, [rip + sha256_k]
     xor ecx, ecx
 .Ls2_round:
     # S1 = ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)
@@ -177,6 +177,31 @@ sha256_compress:
     leave
     ret
 
+# sha256_blocks(rdi=state, rsi=data, rdx=blocks)
+sha256_blocks:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    lea rcx, [rip + sha256_k]
+    call sys_sha256_blocks
+    test eax, eax
+    jnz 2f
+1:  test r13, r13
+    jz 2f
+    mov rdi, rbx
+    mov rsi, r12
+    call sha256_compress
+    add r12, 64
+    dec r13
+    jmp 1b
+2:  pop r13
+    pop r12
+    pop rbx
+    ret
+
 # sha256_hash(rdi=data, rsi=len, rdx=out32)
 .global sha256_hash
 sha256_hash:
@@ -201,17 +226,16 @@ sha256_hash:
     call mem_copy
 
     # Process full 64-byte blocks
-.Ls2h_blk:
-    cmp r15, 64
-    jb .Ls2h_tail
     lea rdi, [rbp - 32]
     mov rsi, r12
-    call sha256_compress
-    add r12, 64
-    sub r15, 64
-    jmp .Ls2h_blk
+    mov rdx, r15
+    shr rdx, 6
+    call sha256_blocks
+    mov rax, r15
+    and rax, -64
+    add r12, rax
+    and r15d, 63
 
-.Ls2h_tail:
     # Zero 128-byte padding buffer
     lea rdi, [rbp - 160]
     mov esi, 128
@@ -233,19 +257,15 @@ sha256_hash:
     cmp r15, 56
     jae .Ls2h_two
     mov qword ptr [rbp - 160 + 56], rax
-    lea rdi, [rbp - 32]
-    lea rsi, [rbp - 160]
-    call sha256_compress
-    jmp .Ls2h_out
-
+    mov edx, 1
+    jmp .Ls2h_last
 .Ls2h_two:
     mov qword ptr [rbp - 160 + 120], rax
+    mov edx, 2
+.Ls2h_last:
     lea rdi, [rbp - 32]
     lea rsi, [rbp - 160]
-    call sha256_compress
-    lea rdi, [rbp - 32]
-    lea rsi, [rbp - 160 + 64]
-    call sha256_compress
+    call sha256_blocks
 
 .Ls2h_out:
     xor ecx, ecx
@@ -645,7 +665,7 @@ SEC_RODATA
     .long 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a
     .long 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
 
-.Lsha256_k:
+sha256_k:
     .long 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5
     .long 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5
     .long 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3

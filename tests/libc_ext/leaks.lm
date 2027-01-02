@@ -1,0 +1,33 @@
+// Repeats every operation that owns memory or a descriptor and checks that
+// neither the lowest free descriptor nor resident memory grows.
+unsafe function ptrOf(s: str): ptr { let v = s; return memRead(addrOf(v)) as ptr; }
+unsafe function residentPages(buf: ptr): i64 {
+    const fd = openat(-100, ptrOf("/proc/self/statm"), 0, 0);
+    const n = read(fd, buf, 200); close(fd);
+    let i: i64 = 0; let pages: i64 = 0;
+    while (memRead8(buf + i) != 32) { i += 1; }
+    i += 1;
+    while (i < n && memRead8(buf + i) != 32) { pages = pages * 10 + memRead8(buf + i) as i64 - 48; i += 1; }
+    return pages;
+}
+function round(buf: ptr, hints: ptr, out: ptr) { unsafe {
+    if (getaddrinfo(ptrOf("127.0.0.1"), ptrOf("80"), hints, out) == 0) { freeaddrinfo(memRead(out) as ptr); }
+    if (getaddrinfo(ptrOf("localhost"), ptrOf("80"), hints, out) == 0) { freeaddrinfo(memRead(out) as ptr); }
+    getaddrinfo(ptrOf("bad name"), 0, hints, out);
+    const s = socket(2, 2049, 0); const e = epoll_create1(0); memWrite32(buf, 1);
+    epoll_ctl(e, 1, s, buf); close(s); close(e);
+    memWrite(buf, 2048); const g = signalfd(-1, buf, 0); close(g);
+    const a = strdup(ptrOf("duplicate me")); const b = strndup(a, 5); free(a); free(b);
+    let p = calloc(1, 3000); p = realloc(p, 700000); p = realloc(p, 10); free(p);
+    memWrite(buf, 0); localtime_r(buf, buf + 8); RAND_bytes(buf, 32);
+} }
+function main(): i64 { unsafe {
+    const buf = calloc(1, 512); const hints = calloc(1, 48); const out = calloc(1, 8);
+    for (let i: i64 = 0; i < 2000; i += 1) { round(buf, hints, out); }
+    const before = residentPages(buf); const first = socket(2, 1, 0); close(first);
+    for (let i: i64 = 0; i < 30000; i += 1) { round(buf, hints, out); }
+    const after = residentPages(buf); const last = socket(2, 1, 0); close(last);
+    println("descriptor " + first.toString() + " -> " + last.toString() + ", pages " + before.toString() + " -> " + after.toString());
+    if (first != last || after > before + 16) { return 1; }
+    return 0;
+} }

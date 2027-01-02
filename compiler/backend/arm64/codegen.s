@@ -12,18 +12,23 @@
 # FN_OFF_NVARS is u16 (max 65535 locals per fn), so 65536 covers the full range!
 # Only the first 256 participate in the quadratic register allocation pass.
 .equ A64_MAX_VARS,          65536
+.equ A64_ADR_NODES,         8192    # a program with fewer syntax nodes stays below 1 MiB of code
 .equ A64_REG_VARS,          256
-.equ A64_MAX_JUMPS,         16384
+.equ A64_MAX_JUMPS,         JUMPS_MAX
 .equ A64_MAX_TRAPS,         65536
 
 SEC_BSS
 .p2align 3
+a64_icsel_heavy:    .quad 0                     # an arm of the checked `if` divides
+a64_far_branch:     .quad 0                     # a branch or address did not reach its target
 a64_var_off:        .quad 0                     # i32 positive byte offset below x29
 a64_str_cache_off:  .quad 0                     # offset below x29, or zero
 a64_frame_sz:       .quad 0
 a64_cur_fn_has_drop:.quad 0
 a64_cur_vmeta:      .quad 0
 a64_cur_fn_idx:     .quad 0
+a64_guard_fn:       .quad 0                 # function with a test before its prologue, or -1
+a64_guard_body:     .quad 0                 # where its prologue starts
 a64_trap_loc:       .quad 0
 a64_arr_elem:       .quad 0
 a64_loop_depth:     .quad 0
@@ -74,3 +79,5 @@ a64_dce_stack:      .quad 0                     # worklist for transitive DCE
 .include "compiler/backend/arm64/modules/rt_fs_os_collections.inc"
 .include "compiler/backend/arm64/modules/rt_net_epoll_simd.inc"
 .include "compiler/backend/arm64/modules/rt_sync_math_rodata.inc"
+.include "compiler/backend/arm64/modules/rt_str_build.inc"
+.include "compiler/backend/arm64/modules/short_calls.inc"

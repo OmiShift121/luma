@@ -1,0 +1,3 @@
+error[E0501]: MBR boot sector exceeds 510-byte limit
+  caused by: legacy x86 Master Boot Records must fit within 510 bytes plus the 2-byte 0xAA55 signature
+  help / what you can do: shorten strings or load a second-stage kernel from disk

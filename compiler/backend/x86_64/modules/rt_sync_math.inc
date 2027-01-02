@@ -58,10 +58,12 @@
     mov rax, qword ptr [r14 + 40]; mov qword ptr [rbx + 392], rax
 1:  lea rsi, [rbx + 0x100000 - 16]          # 16B-aligned child stack
     mov qword ptr [rsi], rbx                # pass TCB base on child stack
-    mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
     xor edx, edx                            # ptid = NULL
     mov r10, rbx                            # ctid = &tcb.cleartid
-    xor r8d, r8d                            # tls = 0
+    mov edi, CLONE_PAR_FLAGS                # VM|FS|FILES|SIGHAND|THREAD|CHILD_CLEARTID
+.Lso_tls:                                   # the flags must come right before
+    xor r8d, r8d                            # tls = 0, or .Lrt_tls_rbx
+    .byte 0x0F, 0x1F, 0x80, 0, 0, 0, 0
     mov eax, 56; syscall                    # SYS_clone
     test rax, rax
     jz .Lso_child
@@ -851,6 +853,7 @@
 
 # --- Zero-Libc Pure-SSE2 Math Helper ("math": floor/ceil/round/trunc/fmod/sin/cos/tan/exp/ln/log2/log10/pow/atan/atan2/asin/acos) ---
 # HELPER_MATH_OP(edi=op, rsi=a_bits, rdx=b_bits) -> rax=res_bits (full IEEE-754 double precision)
+    .p2align 3                              # the constants inside must land the same way on every host
 .Lrt_math_op_start:
     movq xmm0, rsi
     movq xmm1, rdx

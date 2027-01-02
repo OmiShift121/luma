@@ -1,0 +1,10 @@
+// Safe & fast Luma application (multi-core enabled by default)
+function add(a: i64, b: i64): i64 {
+    return a + b;
+}
+
+function main() {
+    const result = add(20, 22);
+    println("Hello from Luma!");
+    println(result);
+}

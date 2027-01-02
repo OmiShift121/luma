@@ -38,7 +38,7 @@ TRAPS = ("string_rebind", "overflow_parallel_prefix", "overflow_mod_prefix",
          "overflow_mem_add", "overflow_mem_address", "overflow_mem_value", "shift_assign_range",
          "index_str_hash_oob", "index_vec_horner_oob", "index_cond_swap_oob",
          "overflow_frame_product", "overflow_wide_multiplier", "shift_multiplier_range",
-         "inline_argument", "inline_order")
+         "inline_argument", "inline_order", "overflow_neg_literal")
 
 
 def check_new_project(luma, root):

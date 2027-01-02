@@ -2,22 +2,22 @@
 cg_ensure_bufs:
     cmp qword ptr [rip + cg_brk_offs], 0
     jne 1f
-    mov rdi, (16384 * 4) * 4 + (65536 * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
+    mov rdi, (JUMPS_MAX * 4) * 4 + (FN_VAR_MAX * 4) + (CG_TRAP_CAP * 32) + (CG_MAX_VARS * 16) + (CG_FACT_CAP * 24) + (CG_JS_CAP * 20)
     call sys_mmap_anon
     test rax, rax
     jns 9f
     jmp fatal_arena_oom
 9:
     mov qword ptr [rip + cg_brk_offs], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_brk_depths], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_cnt_offs], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_cnt_depths], rax
-    add rax, 16384 * 4
+    add rax, JUMPS_MAX * 4
     mov qword ptr [rip + cg_var_loc], rax
-    add rax, 65536 * 4
+    add rax, FN_VAR_MAX * 4
     mov qword ptr [rip + cg_trap_tab], rax
     add rax, CG_TRAP_CAP * 32
     mov qword ptr [rip + cg_fact_lo], rax
@@ -53,6 +53,8 @@ x86_64_codegen:
     mov qword ptr [rip + g_patch_count], 0
     mov qword ptr [rip + g_used_helpers], 0
     mov qword ptr [rip + g_used_helpers2], 0
+    mov qword ptr [rip + g_stdlib_ops], 0
+    mov qword ptr [rip + g_prod_ops], 0
     mov qword ptr [rip + cg_loop_depth], 0
     mov qword ptr [rip + cg_brk_cnt], 0
     mov qword ptr [rip + cg_cnt_cnt], 0
@@ -82,9 +84,8 @@ x86_64_codegen:
     cmp rax, -1
     jne .Lcg_has_main
 
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_no_main]
-    call write_cstr
+    mov edi, TEXT_ERR_NO_MAIN
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -111,7 +112,7 @@ x86_64_codegen:
     mov esi, .Lrt_os_save_lin_end - .Lrt_os_save_lin_start
     call emit_bytes
     lea edi, [r13 + .Losl_bss - .Lrt_os_save_lin_start + 3]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     jmp .Lcg_skip_os_save
 .Lcg_os_save_fbsd:
     # FreeBSD amd64 _start: rdi=&argc, rdi+8=argv, argv+argc*8+8=envp
@@ -120,31 +121,28 @@ x86_64_codegen:
     mov esi, .Lrt_os_save_fbsd_end - .Lrt_os_save_fbsd_start
     call emit_bytes
     lea edi, [r13 + .Losf_bss - .Lrt_os_save_fbsd_start + 3]
-    mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     jmp .Lcg_skip_os_save
 .Lcg_os_save_mac:
     call cg_save_main_args
 .Lcg_skip_os_save:
+    call cg_lx_startup
 
     # macOS LC_MAIN & FreeBSD amd64 _start enter with rsp % 16 == 8; align stack before calling main
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
     je 10f
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     jne 1f
-10: mov edi, 0x48; call emit_u8
-    mov edi, 0x83; call emit_u8
-    mov edi, 0xE4; call emit_u8
-    mov edi, 0xF0; call emit_u8
+10: mov edi, 0xF0E48348; call emit_u32
 1:
     # Linux/macOS _start: call main -> sys_exit
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi;  call emit_u32
+    call emit_zero32
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, r12d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
     mov rax, r12
     shl rax, FN_SHIFT
@@ -178,23 +176,22 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_entry_end - .Lrt_uefi_entry_start
     call emit_bytes
     lea edi, [r13 + (.Lue_p_imgh - .Lrt_uefi_entry_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; call patch_add_plain
     lea edi, [r13 + (.Lue_p_systab - .Lrt_uefi_entry_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     lea edi, [r13 + (.Lue_p_conout - .Lrt_uefi_entry_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; call patch_add_plain
     lea edi, [r13 + (.Lue_p_rsp - .Lrt_uefi_entry_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; call patch_add_plain
 
     # call main
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi;  call emit_u32
+    call emit_zero32
     mov edi, ebx
     mov esi, PATCH_CALL_FN
     mov edx, r12d
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
     mov rax, r12
     shl rax, FN_SHIFT
@@ -202,8 +199,7 @@ x86_64_codegen:
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne .Lcg_uefi_epilogue
     # void main -> return EFI_SUCCESS (0): xor eax, eax (31 C0)
-    mov edi, 0x31; call emit_u8
-    mov edi, 0xC0; call emit_u8
+    mov edi, 0xC031; call emit_u16
 
 .Lcg_uefi_epilogue:
     lea rdi, [rip + .Lrt_uefi_exit_start]
@@ -213,31 +209,30 @@ x86_64_codegen:
 
 .Lcg_win64_entry:
     # Windows x64 entry: sub rsp, 40 (16B align + 32B shadow) -> call main -> ExitProcess(rc)
-    mov edi, 0x48; call emit_u8; mov edi, 0x83; call emit_u8
-    mov edi, 0xEC; call emit_u8; mov edi, 40; call emit_u8
+    mov edi, 0x28EC8348; call emit_u32
     test qword ptr [rip + g_os_used], 2
     jz .Lcg_win_call
     mov qword ptr [rip + g_bss_size], WIN_ARGS_TEXT + WIN_ARGS_BYTES
     mov r13, qword ptr [rip + g_code_len]
     lea rdi, [rip + .Lwin_save_begin]; mov esi, .Lwin_save_end - .Lwin_save_begin; call emit_bytes
-    lea edi, [r13 + .Lwin_argv_base - .Lwin_save_begin + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwin_get_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_CMD_LINE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwin_utf8_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwin_argv_base - .Lwin_save_begin + 3]; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
+    lea edi, [r13 + .Lwin_get_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_CMD_LINE_W; call patch_add_plain
+    lea edi, [r13 + .Lwin_utf8_cmd - .Lwin_save_begin - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; call patch_add_plain
 .Lcg_win_call:
     mov edi, 0xE8; call emit_u8
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, r12d; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, ebx; mov esi, PATCH_CALL_FN; mov edx, r12d; call patch_add_plain
     mov rax, r12; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
     cmp dword ptr [rax + FN_OFF_RET_TYPE], TY_VOID
     jne 1f
-    mov edi, 0x31; call emit_u8; mov edi, 0xC9; call emit_u8   # xor ecx, ecx
+    mov edi, 0xC931; call emit_u16  # xor ecx, ecx
     jmp 2f
-1:  mov edi, 0x89; call emit_u8; mov edi, 0xC1; call emit_u8   # mov ecx, eax
-2:  mov edi, 0xFF; call emit_u8; mov edi, 0x15; call emit_u8   # call qword ptr [rip + IAT_EXIT_PROCESS]
+1:  mov edi, 0xC189; call emit_u16  # mov ecx, eax
+2:  mov edi, 0x15FF; call emit_u16  # call qword ptr [rip + IAT_EXIT_PROCESS]
     mov rbx, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, ebx; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, ebx; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
 
 .Lcg_emit_fns:
     xor r12d, r12d
@@ -270,7 +265,7 @@ x86_64_codegen:
     call cg_get_avx2_bss_off
     mov rdx, rax
     lea edi, [r13 + .Lsum_avx2_bss - .Lsum_prefix + 3]
-    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; call patch_add_plain
 .Lcg_sum_sse:
     lea rdi, [rip + .Lsum_sse]; mov esi, .Lsum_prefix_end - .Lsum_sse; call emit_bytes
 .Lcg_sum_done:
@@ -331,8 +326,11 @@ x86_64_codegen:
     lea edi, [r13 + .Lpf_bss - .Lrt_par_for_start + 3]
     mov esi, PATCH_BSS
     pop rdx
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
+    lea edi, [r13 + .Lpf_tls - .Lrt_par_for_start - 4]
+    lea esi, [r13 + .Lpf_tls - .Lrt_par_for_start]
+    lea rdx, [rip + .Lrt_tls_rsi]
+    call cg_lx_thread
 .Lcg_h6:
     test rbx, HBIT_PAR_BINREC
     jz .Lcg_h6b
@@ -350,11 +348,9 @@ x86_64_codegen:
     mov esi, .Lrt_par_slice_dc_end - .Lrt_par_slice_dc_start
     call emit_bytes
     lea edi, [r13 + .Lsdc_c1 - .Lrt_par_slice_dc_start + 1]
-    mov esi, PATCH_HELPER; mov edx, HELPER_PAR_FOR; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_PAR_FOR; call patch_add_plain
     lea edi, [r13 + .Lsdc_c2 - .Lrt_par_slice_dc_start + 1]
-    mov esi, PATCH_HELPER; mov edx, HELPER_PAR_FOR; xor ecx, ecx
-    call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_PAR_FOR; call patch_add_plain
 .Lcg_h6c:
     test rbx, HBIT_PAR_ACCEPT
     jz .Lcg_h7
@@ -363,6 +359,11 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_par_accept_start]
     mov esi, .Lrt_par_accept_end - .Lrt_par_accept_start
     call emit_bytes
+    mov rax, qword ptr [r12 + HELPER_PAR_ACCEPT * 8]
+    lea edi, [rax + .Lpa_tls - .Lrt_par_accept_start - 4]
+    lea esi, [rax + .Lpa_tls - .Lrt_par_accept_start]
+    lea rdx, [rip + .Lrt_tls_rsi]
+    call cg_lx_thread
 .Lcg_h7:
     test rbx, HBIT_PRINT_BOOL
     jz .Lcg_h8
@@ -443,11 +444,9 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8             # lea r9, [rip + path]
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx
     shl rax, MOD_SHIFT
     lea rcx, [rip + g_mod_tab]
@@ -460,8 +459,7 @@ x86_64_codegen:
     pop rdi
     mov esi, PATCH_RODATA
     mov edx, eax
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     mov rax, r13                            # jmp __rt_trap
     sub rax, qword ptr [rip + g_code_len]
     sub rax, 2
@@ -473,7 +471,7 @@ x86_64_codegen:
     jmp .Lcg_trap_mnext
 1:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 .Lcg_trap_mnext:
     inc rbx
@@ -488,16 +486,14 @@ x86_64_codegen:
     lea rdi, [r13 + (.Ltr_path - .Lrt_trap_start + 3)]
     mov esi, PATCH_RODATA
     mov edx, eax
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     jmp .Lcg_emit_common_helpers
 
 .Lcg_emit_helpers_kernel:
     test rbx, HBIT_PRINT_STR | HBIT_PRINT_NL | HBIT_PRINT_I64 | HBIT_PRINT_BOOL | HBIT_PRINT_U64
     jz .Lcg_kh3
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_kern_print_err]
-    call write_cstr
+    mov edi, TEXT_ERR_KERNEL_PRINT
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -506,8 +502,7 @@ x86_64_codegen:
     jz .Lcg_kh4
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_PANIC * 8], rax
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x0B; call emit_u8
+    mov edi, 0xB0F; call emit_u16
 .Lcg_kh4:
     test rbx, HBIT_TRAP
     jz .Lcg_emit_common_helpers
@@ -523,8 +518,7 @@ x86_64_codegen:
     inc r8
     jmp 1b
 2:  # Freestanding kernel trap: ud2 (0F 0B), zero syscalls
-    mov edi, 0x0F; call emit_u8
-    mov edi, 0x0B; call emit_u8
+    mov edi, 0xB0F; call emit_u16
     jmp .Lcg_emit_common_helpers
 
 .Lcg_emit_helpers_uefi:
@@ -545,7 +539,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_cstr_end - .Lrt_uefi_print_cstr_start
     call emit_bytes
     lea edi, [r13 + (.Lupc_p_write - .Lrt_uefi_print_cstr_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
 .Lcg_uh1:
     test rbx, HBIT_PRINT_NL
     jz .Lcg_uh2
@@ -555,7 +549,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_nl_end - .Lrt_uefi_print_nl_start
     call emit_bytes
     lea edi, [r13 + (.Lupnl_p_write - .Lrt_uefi_print_nl_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
 .Lcg_uh2:
     test rbx, HBIT_PRINT_I64
     jz .Lcg_uh5
@@ -565,7 +559,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_i64_end - .Lrt_uefi_print_i64_start
     call emit_bytes
     lea edi, [r13 + (.Lupi_p_write - .Lrt_uefi_print_i64_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
 .Lcg_uh5:
     test rbx, HBIT_PRINT_BOOL
     jz .Lcg_uh6
@@ -575,7 +569,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_bool_end - .Lrt_uefi_print_bool_start
     call emit_bytes
     lea edi, [r13 + (.Lupb_p_write - .Lrt_uefi_print_bool_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
 .Lcg_uh6:
     test rbx, HBIT_PRINT_U64
     jz .Lcg_uh6f
@@ -585,7 +579,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_u64_end - .Lrt_uefi_print_u64_start
     call emit_bytes
     lea edi, [r13 + (.Lupu_p_write - .Lrt_uefi_print_u64_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
 .Lcg_uh6f:
     test rbx, HBIT_PRINT_F64
     jz .Lcg_uh7
@@ -595,9 +589,9 @@ x86_64_codegen:
     mov esi, .Lrt_win_print_f64_end - .Lrt_win_print_f64_start
     call emit_bytes
     lea edi, [r13 + .Lwpf_p_f2s - .Lrt_win_print_f64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_F64_TO_STR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_F64_TO_STR; call patch_add_plain
     lea edi, [r13 + .Lwpf_p_pstr - .Lrt_win_print_f64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_PRINT_STR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_PRINT_STR; call patch_add_plain
 .Lcg_uh7:
     test rbx, HBIT_TRAP
     jz .Lcg_uh8
@@ -607,9 +601,9 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_trap_end - .Lrt_uefi_trap_start
     call emit_bytes
     lea edi, [r13 + (.Lutr_p_write - .Lrt_uefi_trap_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
     lea edi, [r13 + (.Lutr_p_rsp - .Lrt_uefi_trap_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; call patch_add_plain
     cmp qword ptr [rip + g_mod_count], 1
     jbe .Lcg_utrap_one
     # Multi-file build: path arrives in r9 from the file's trap entry
@@ -628,11 +622,9 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8             # lea r9, [rip + path]
-    mov edi, 0x8D; call emit_u8
-    mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24  # lea r9, [rip + path]
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx
     shl rax, MOD_SHIFT
     lea rcx, [rip + g_mod_tab]
@@ -645,8 +637,7 @@ x86_64_codegen:
     pop rdi
     mov esi, PATCH_RODATA
     mov edx, eax
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     mov rax, r13                            # jmp __rt_uefi_trap
     sub rax, qword ptr [rip + g_code_len]
     sub rax, 2
@@ -658,7 +649,7 @@ x86_64_codegen:
     jmp .Lcg_utrap_mnext
 1:  sub rax, 3
     push rax
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     pop rdi; call emit_u32
 .Lcg_utrap_mnext:
     inc rbx
@@ -673,7 +664,7 @@ x86_64_codegen:
     mov rdi, qword ptr [rip + g_src_path]
     call add_rodata_cstr
     lea edi, [r13 + (.Lutr_path_end - .Lrt_uefi_trap_start - 4)]
-    mov esi, PATCH_RODATA; mov edx, eax; xor ecx, ecx; call patch_add
+    mov esi, PATCH_RODATA; mov edx, eax; call patch_add_plain
 .Lcg_uh8:
     test rbx, HBIT_PANIC
     jz .Lcg_uh9
@@ -683,9 +674,9 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_panic_end - .Lrt_uefi_panic_start
     call emit_bytes
     lea edi, [r13 + (.Lupn_p_write - .Lrt_uefi_panic_start - 4)]
-    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_UEFI_WRITE; call patch_add_plain
     lea edi, [r13 + (.Lupn_p_rsp - .Lrt_uefi_panic_start - 4)]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_RSP; call patch_add_plain
 .Lcg_uh9:
     test rbx, HBIT_UEFI_WRITE
     jz .Lcg_uh10
@@ -695,7 +686,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_write_end - .Lrt_uefi_write_start
     call emit_bytes
     lea edi, [r13 + .Luw_p_conout - .Lrt_uefi_write_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; call patch_add_plain
 .Lcg_uh10:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_VENDOR
     jz .Lcg_uh11
@@ -705,9 +696,9 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_vendor_end - .Lrt_uefi_vendor_start
     call emit_bytes
     lea edi, [r13 + .Luv_p_buf - .Lrt_uefi_vendor_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_VENDOR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_VENDOR; call patch_add_plain
     lea edi, [r13 + .Luv_p_systab - .Lrt_uefi_vendor_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh11:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_MEM
     jz .Lcg_uh12
@@ -717,7 +708,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_mem_end - .Lrt_uefi_mem_start
     call emit_bytes
     lea edi, [r13 + .Lum_p_systab - .Lrt_uefi_mem_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh12:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_CONCTL
     jz .Lcg_uh13
@@ -727,7 +718,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_conctl_end - .Lrt_uefi_conctl_start
     call emit_bytes
     lea edi, [r13 + .Lucc_p_conout - .Lrt_uefi_conctl_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_CONOUT; call patch_add_plain
 .Lcg_uh13:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_KEY
     jz .Lcg_uh14
@@ -737,7 +728,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_key_end - .Lrt_uefi_key_start
     call emit_bytes
     lea edi, [r13 + .Luk_p_systab - .Lrt_uefi_key_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh14:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_STALL
     jz .Lcg_uh15
@@ -747,7 +738,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_stall_end - .Lrt_uefi_stall_start
     call emit_bytes
     lea edi, [r13 + .Lus_p_systab - .Lrt_uefi_stall_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh15:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_RESET
     jz .Lcg_uh16
@@ -757,7 +748,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_reset_end - .Lrt_uefi_reset_start
     call emit_bytes
     lea edi, [r13 + .Lur_p_systab - .Lrt_uefi_reset_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh16:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_FS
     jz .Lcg_uh17
@@ -767,11 +758,11 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_fs_end - .Lrt_uefi_fs_start
     call emit_bytes
     lea edi, [r13 + .Lufs_p_imgh - .Lrt_uefi_fs_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; call patch_add_plain
     lea edi, [r13 + .Lufs_p_systab - .Lrt_uefi_fs_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     lea edi, [r13 + .Lufs_p_empty - .Lrt_uefi_fs_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SIZE - 1; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SIZE - 1; call patch_add_plain
 .Lcg_uh17:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_BOOT
     jz .Lcg_uh18
@@ -781,9 +772,9 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_boot_end - .Lrt_uefi_boot_start
     call emit_bytes
     lea edi, [r13 + .Lub_p_imgh - .Lrt_uefi_boot_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; call patch_add_plain
     lea edi, [r13 + .Lub_p_systab - .Lrt_uefi_boot_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh18:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_GOP
     jz .Lcg_uh19
@@ -793,7 +784,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_gop_end - .Lrt_uefi_gop_start
     call emit_bytes
     lea edi, [r13 + .Lug_p_systab - .Lrt_uefi_gop_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh19:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_SYS
     jz .Lcg_uh20
@@ -803,9 +794,9 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_sys_end - .Lrt_uefi_sys_start
     call emit_bytes
     lea edi, [r13 + .Lusy_p_imgh - .Lrt_uefi_sys_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; call patch_add_plain
     lea edi, [r13 + .Lusy_p_systab - .Lrt_uefi_sys_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh20:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_TIME
     jz .Lcg_uh21
@@ -815,7 +806,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_time_end - .Lrt_uefi_time_start
     call emit_bytes
     lea edi, [r13 + .Lut_p_systab - .Lrt_uefi_time_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh21:
     test qword ptr [rip + g_used_helpers2], HBIT2_UEFI_BLT
     jz .Lcg_uh22
@@ -825,7 +816,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_blt_end - .Lrt_uefi_blt_start
     call emit_bytes
     lea edi, [r13 + .Lublt_p_systab - .Lrt_uefi_blt_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
 .Lcg_uh22:
     bt qword ptr [rip + g_used_helpers2], UEFI_FS_RW_BIT
     jnc .Lcg_uh23
@@ -835,15 +826,15 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_fs_rw_end - .Lrt_uefi_fs_rw_start
     call emit_bytes
     lea edi, [r13 + .Lufsrw_p_vfree - .Lrt_uefi_fs_rw_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
     lea edi, [r13 + .Lufsrw_p_imgh - .Lrt_uefi_fs_rw_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_IMGH; call patch_add_plain
     lea edi, [r13 + .Lufsrw_p_systab - .Lrt_uefi_fs_rw_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     lea edi, [r13 + .Lufsrw_p_salloc - .Lrt_uefi_fs_rw_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     lea edi, [r13 + .Lufsrw_p_vpush - .Lrt_uefi_fs_rw_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; call patch_add_plain
 .Lcg_uh23:
     bt qword ptr [rip + g_used_helpers2], UEFI_VAR_BIT
     jnc .Lcg_emit_common_helpers
@@ -853,7 +844,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_var_end - .Lrt_uefi_var_start
     call emit_bytes
     lea edi, [r13 + .Luvr_p_systab - .Lrt_uefi_var_start - 4]
-    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     jmp .Lcg_emit_common_helpers
 
 # --- Windows x86_64 PE32+ Console Runtime Helpers (kernel32.dll IAT, zero libc) ---
@@ -875,7 +866,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_cstr_end - .Lrt_uefi_print_cstr_start
     call emit_bytes
     lea edi, [r13 + .Lupc_p_write - .Lrt_uefi_print_cstr_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; call patch_add_plain
 .Lcg_wh1:
     test rbx, HBIT_PRINT_NL
     jz .Lcg_wh2
@@ -885,7 +876,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_nl_end - .Lrt_uefi_print_nl_start
     call emit_bytes
     lea edi, [r13 + .Lupnl_p_write - .Lrt_uefi_print_nl_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; call patch_add_plain
 .Lcg_wh2:
     test rbx, HBIT_PRINT_I64
     jz .Lcg_wh5
@@ -895,7 +886,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_i64_end - .Lrt_uefi_print_i64_start
     call emit_bytes
     lea edi, [r13 + .Lupi_p_write - .Lrt_uefi_print_i64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; call patch_add_plain
 .Lcg_wh5:
     test rbx, HBIT_PRINT_BOOL
     jz .Lcg_wh6
@@ -905,7 +896,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_bool_end - .Lrt_uefi_print_bool_start
     call emit_bytes
     lea edi, [r13 + .Lupb_p_write - .Lrt_uefi_print_bool_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; call patch_add_plain
 .Lcg_wh6:
     test rbx, HBIT_PRINT_U64
     jz .Lcg_wh6f
@@ -915,7 +906,7 @@ x86_64_codegen:
     mov esi, .Lrt_uefi_print_u64_end - .Lrt_uefi_print_u64_start
     call emit_bytes
     lea edi, [r13 + .Lupu_p_write - .Lrt_uefi_print_u64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_WIN_WRITE; call patch_add_plain
 .Lcg_wh6f:
     test rbx, HBIT_PRINT_F64
     jz .Lcg_wh7
@@ -925,9 +916,9 @@ x86_64_codegen:
     mov esi, .Lrt_win_print_f64_end - .Lrt_win_print_f64_start
     call emit_bytes
     lea edi, [r13 + .Lwpf_p_f2s - .Lrt_win_print_f64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_F64_TO_STR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_F64_TO_STR; call patch_add_plain
     lea edi, [r13 + .Lwpf_p_pstr - .Lrt_win_print_f64_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_PRINT_STR; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_PRINT_STR; call patch_add_plain
 .Lcg_wh7:
     test rbx, HBIT_TRAP
     jz .Lcg_wh8
@@ -937,11 +928,11 @@ x86_64_codegen:
     mov esi, .Lrt_win_trap_end - .Lrt_win_trap_start
     call emit_bytes
     lea edi, [r13 + .Lwtr_p_gsh - .Lrt_win_trap_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; call patch_add_plain
     lea edi, [r13 + .Lwtr_p_wf - .Lrt_win_trap_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
     lea edi, [r13 + .Lwtr_p_exit - .Lrt_win_trap_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
     cmp qword ptr [rip + g_mod_count], 1
     jbe .Lcg_wtrap_one
     mov rax, qword ptr [rip + g_code_buf]
@@ -959,13 +950,13 @@ x86_64_codegen:
     mov rcx, qword ptr [rip + g_code_len]
     lea ecx, [ecx + 1]
     mov dword ptr [rax + rbx * 4], ecx
-    mov edi, 0x4C; call emit_u8; mov edi, 0x8D; call emit_u8; mov edi, 0x0D; call emit_u8
+    mov edi, 0xD8D4C; call emit_u24
     push qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
+    call emit_zero32
     mov rax, rbx; shl rax, MOD_SHIFT; lea rcx, [rip + g_mod_tab]
     mov rdi, qword ptr [rcx + rax + MOD_OFF_DISP]
     push rdi; call cstr_len; mov rsi, rax; pop rdi; call add_rodata_cstr
-    pop rdi; mov esi, PATCH_RODATA; mov edx, eax; xor ecx, ecx; call patch_add
+    pop rdi; mov esi, PATCH_RODATA; mov edx, eax; call patch_add_plain
     mov rdi, r13; call cg_emit_jmp_back     # jmp __rt_win_trap
 .Lcg_wtrap_mnext:
     inc rbx
@@ -979,7 +970,7 @@ x86_64_codegen:
     mov rdi, qword ptr [rip + g_src_path]
     call add_rodata_cstr
     lea edi, [r13 + .Lwtr_path_end - .Lrt_win_trap_start - 4]
-    mov esi, PATCH_RODATA; mov edx, eax; xor ecx, ecx; call patch_add
+    mov esi, PATCH_RODATA; mov edx, eax; call patch_add_plain
 .Lcg_wh8:
     test rbx, HBIT_PANIC
     jz .Lcg_wh9
@@ -989,11 +980,11 @@ x86_64_codegen:
     mov esi, .Lrt_win_panic_end - .Lrt_win_panic_start
     call emit_bytes
     lea edi, [r13 + .Lwpn_p_gsh - .Lrt_win_panic_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; call patch_add_plain
     lea edi, [r13 + .Lwpn_p_wf - .Lrt_win_panic_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
     lea edi, [r13 + .Lwpn_p_exit - .Lrt_win_panic_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
 .Lcg_wh9:
     bt rbx, HELPER_WIN_WRITE
     jnc .Lcg_emit_common_helpers
@@ -1003,9 +994,9 @@ x86_64_codegen:
     mov esi, .Lrt_win_write_end - .Lrt_win_write_start
     call emit_bytes
     lea edi, [r13 + .Lww_p_gsh - .Lrt_win_write_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; call patch_add_plain
     lea edi, [r13 + .Lww_p_wf - .Lrt_win_write_start - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
 
 .Lcg_emit_common_helpers:
     mov rbx, qword ptr [rip + g_used_helpers]
@@ -1132,7 +1123,7 @@ x86_64_codegen:
     mov esi, .Lrt_str_alloc_end - .Lrt_str_alloc_start
     call emit_bytes
     lea edi, [r13 + .Lsa_bss - .Lrt_str_alloc_start + 3]
-    mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; pop rdx; call patch_add_plain
     lea edi, [r13 + .Lsa_grow - .Lrt_str_alloc_start - 4]
     cmp qword ptr [rip + g_target], TARGET_X86_64
     jne 6f
@@ -1147,8 +1138,7 @@ x86_64_codegen:
 6:
     mov esi, PATCH_HELPER
     mov edx, HELPER_VEC_GROW
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
 .Lcg_ch_slen:
     bt rbx, HELPER_STR_LEN
@@ -1165,7 +1155,7 @@ x86_64_codegen:
     call cg_get_se_bss_off
     mov rdx, rax
     lea edi, [r13 + .Lxsc_bss - .Lx64_slen_cache_start + 3]
-    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; call patch_add_plain
     mov r13, qword ptr [rip + g_code_len]
 .Lcg_ch_slen_body:
     cmp qword ptr [rip + g_target], TARGET_X86_64
@@ -1190,7 +1180,7 @@ x86_64_codegen:
     call cg_get_avx2_bss_off
     mov rdx, rax
     lea edi, [r13 + .Llsl_avx2_bss - .Llin_str_len_avx2 + 3]
-    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; call patch_add_plain
 
 .Lcg_ch_scat:
     bt rbx, HELPER_STR_CONCAT
@@ -1201,7 +1191,7 @@ x86_64_codegen:
     mov esi, .Lrt_str_concat_end - .Lrt_str_concat_start
     call emit_bytes
     lea edi, [r13 + .Lsc_p_alloc - .Lrt_str_concat_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_ch_sslice:
     bt rbx, HELPER_STR_SLICE
@@ -1212,9 +1202,9 @@ x86_64_codegen:
     mov esi, .Lrt_str_slice_end - .Lrt_str_slice_start
     call emit_bytes
     lea edi, [r13 + .Lss_p_len - .Lrt_str_slice_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
     lea edi, [r13 + .Lss_p_alloc - .Lrt_str_slice_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_ch_sstarts:
     bt rbx, HELPER_STR_STARTS
@@ -1234,9 +1224,9 @@ x86_64_codegen:
     mov esi, .Lrt_str_ends_end - .Lrt_str_ends_start
     call emit_bytes
     lea edi, [r13 + .Lse_p_len1 - .Lrt_str_ends_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
     lea edi, [r13 + .Lse_p_len2 - .Lrt_str_ends_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
 
 .Lcg_ch_sidx:
     # Emitted via SIMD simd_str_blob below (16B SSE2 indexOf + str_ext + O(n) MSB Radix Sort)
@@ -1250,7 +1240,7 @@ x86_64_codegen:
     mov esi, .Lrt_i64_to_str_end - .Lrt_i64_to_str_start
     call emit_bytes
     lea edi, [r13 + .Li2s_p_alloc - .Lrt_i64_to_str_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_ch_u2s:
     bt rbx, HELPER_U64_TO_STR
@@ -1261,7 +1251,7 @@ x86_64_codegen:
     mov esi, .Lrt_u64_to_str_end - .Lrt_u64_to_str_start
     call emit_bytes
     lea edi, [r13 + .Lu2s_p_alloc - .Lrt_u64_to_str_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_ch_f2s:
     bt rbx, HELPER_F64_TO_STR
@@ -1272,7 +1262,7 @@ x86_64_codegen:
     mov esi, .Lrt_f64_to_str_end - .Lrt_f64_to_str_start
     call emit_bytes
     lea edi, [r13 + .Lf2s_p_alloc - .Lrt_f64_to_str_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_ch_pi:
     bt rbx, HELPER_STR_PARSE_INT
@@ -1296,35 +1286,35 @@ x86_64_codegen:
     je .Lcg_fo_rf_fbsd
     lea rdi, [rip + .Llin_fs_rf_start]; mov esi, .Llin_fs_rf_end - .Llin_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Llin_fs_rf_pa - .Llin_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     lea edi, [r13 + .Llin_fs_rf_grow - .Llin_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_fbsd:
     lea rdi, [rip + .Lfbsd_fs_rf_start]; mov esi, .Lfbsd_fs_rf_end - .Lfbsd_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Lfbsd_fs_rf_pa - .Lfbsd_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     lea edi, [r13 + .Lfbsd_fs_rf_grow - .Lfbsd_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_mac:
     lea rdi, [rip + .Lmac_fs_rf_start]; mov esi, .Lmac_fs_rf_end - .Lmac_fs_rf_start; call emit_bytes
     lea edi, [r13 + .Lmac_fs_rf_pa - .Lmac_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     lea edi, [r13 + .Lmac_fs_rf_grow - .Lmac_fs_rf_start - 4]
-    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
     jmp .Lcg_fo_wf
 .Lcg_fo_rf_win:
     lea rdi, [rip + .Lwin_fs_rf_start]; mov esi, .Lwin_fs_rf_end - .Lwin_fs_rf_start; call emit_bytes
-    lea edi, [r13 + .Lwfrf_p_wide - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_cf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_gle - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_gfs - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_al - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_grow - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_rf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_size_err - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrf_p_ch - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrf_p_wide - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_cf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_gle - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_gfs - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_al - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_grow - .Lwin_fs_rf_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_rf - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_size_err - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
+    lea edi, [r13 + .Lwfrf_p_ch - .Lwin_fs_rf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; call patch_add_plain
 
 .Lcg_fo_wf:
     bt rbx, HELPER_FS_WRITE_FILE
@@ -1347,11 +1337,11 @@ x86_64_codegen:
     jmp .Lcg_fo_ex
 .Lcg_fo_wf_win:
     lea rdi, [rip + .Lwin_fs_wf_start]; mov esi, .Lwin_fs_wf_end - .Lwin_fs_wf_start; call emit_bytes
-    lea edi, [r13 + .Lwfwf_p_wide - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfwf_p_cf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfwf_p_gle - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfwf_p_wf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfwf_p_ch - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfwf_p_wide - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfwf_p_cf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; call patch_add_plain
+    lea edi, [r13 + .Lwfwf_p_gle - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
+    lea edi, [r13 + .Lwfwf_p_wf - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE; call patch_add_plain
+    lea edi, [r13 + .Lwfwf_p_ch - .Lwin_fs_wf_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE; call patch_add_plain
 
 .Lcg_fo_ex:
     bt rbx, HELPER_FS_EXISTS
@@ -1374,8 +1364,8 @@ x86_64_codegen:
     jmp .Lcg_fo_rm
 .Lcg_fo_ex_win:
     lea rdi, [rip + .Lwin_fs_ex_start]; mov esi, .Lwin_fs_ex_end - .Lwin_fs_ex_start; call emit_bytes
-    lea edi, [r13 + .Lwfex_p_wide - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfex_p_gfa - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfex_p_wide - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfex_p_gfa - .Lwin_fs_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; call patch_add_plain
 
 .Lcg_fo_rm:
     bt rbx, HELPER_FS_REMOVE
@@ -1398,9 +1388,9 @@ x86_64_codegen:
     jmp .Lcg_fo_ac
 .Lcg_fo_rm_win:
     lea rdi, [rip + .Lwin_fs_rm_start]; mov esi, .Lwin_fs_rm_end - .Lwin_fs_rm_start; call emit_bytes
-    lea edi, [r13 + .Lwfrm_p_wide - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrm_p_df - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_DELETE_FILE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfrm_p_gle - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfrm_p_wide - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfrm_p_df - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_DELETE_FILE_W; call patch_add_plain
+    lea edi, [r13 + .Lwfrm_p_gle - .Lwin_fs_rm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR; call patch_add_plain
 
 .Lcg_fo_ac:
     bt rbx, HELPER_OS_ARGC
@@ -1408,7 +1398,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARGC * 8], r13
     lea rdi, [rip + .Lpos_os_ac_start]; mov esi, .Lpos_os_ac_end - .Lpos_os_ac_start; call emit_bytes
-    lea edi, [r13 + .Lpoac_bss - .Lpos_os_ac_start + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lpoac_bss - .Lpos_os_ac_start + 3]; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
 
 .Lcg_fo_ag:
     bt rbx, HELPER_OS_ARG
@@ -1416,7 +1406,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_OS_ARG * 8], r13
     lea rdi, [rip + .Lpos_os_ag_start]; mov esi, .Lpos_os_ag_end - .Lpos_os_ag_start; call emit_bytes
-    lea edi, [r13 + .Lpoag_bss - .Lpos_os_ag_start + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lpoag_bss - .Lpos_os_ag_start + 3]; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
 
 .Lcg_fo_ev:
     bt rbx, HELPER_OS_ENV
@@ -1426,13 +1416,13 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je .Lcg_fo_ev_win
     lea rdi, [rip + .Lpos_os_ev_start]; mov esi, .Lpos_os_ev_end - .Lpos_os_ev_start; call emit_bytes
-    lea edi, [r13 + .Lpoev_bss - .Lpos_os_ev_start + 3]; mov esi, PATCH_BSS; xor edx, edx; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lpoev_bss - .Lpos_os_ev_start + 3]; mov esi, PATCH_BSS; xor edx, edx; call patch_add_plain
     jmp .Lcg_fo_nm
 .Lcg_fo_ev_win:
     lea rdi, [rip + .Lwin_os_ev_start]; mov esi, .Lwin_os_ev_end - .Lwin_os_ev_start; call emit_bytes
-    lea edi, [r13 + .Lwoev_p_ge1 - .Lwin_os_ev_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_ENV_VAR_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoev_p_al - .Lwin_os_ev_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoev_p_ge2 - .Lwin_os_ev_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_ENV_VAR_A; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwoev_p_ge1 - .Lwin_os_ev_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_ENV_VAR_A; call patch_add_plain
+    lea edi, [r13 + .Lwoev_p_al - .Lwin_os_ev_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lwoev_p_ge2 - .Lwin_os_ev_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_ENV_VAR_A; call patch_add_plain
 
 .Lcg_fo_nm:
     bt rbx, HELPER_OS_NOW_MS
@@ -1455,7 +1445,7 @@ x86_64_codegen:
     jmp .Lcg_fo_ex2
 .Lcg_fo_nm_win:
     lea rdi, [rip + .Lwin_os_nm_start]; mov esi, .Lwin_os_nm_end - .Lwin_os_nm_start; call emit_bytes
-    lea edi, [r13 + .Lwonm_p_gtc - .Lwin_os_nm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_TICK_CNT64; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwonm_p_gtc - .Lwin_os_nm_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_TICK_CNT64; call patch_add_plain
 
 .Lcg_fo_ex2:
     bt rbx, HELPER_OS_EXIT
@@ -1478,7 +1468,7 @@ x86_64_codegen:
     jmp .Lcg_ch_vec
 .Lcg_fo_ex2_win:
     lea rdi, [rip + .Lwin_os_ex_start]; mov esi, .Lwin_os_ex_end - .Lwin_os_ex_start; call emit_bytes
-    lea edi, [r13 + .Lwoex_p_ep - .Lwin_os_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwoex_p_ep - .Lwin_os_ex_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_EXIT_PROCESS; call patch_add_plain
 
 .Lcg_ch_vec:
     mov qword ptr [rip + cg_vcache_bss_off], -1
@@ -1513,7 +1503,7 @@ x86_64_codegen:
     je .Lcg_cv_grow_uefi
     lea rdi, [rip + .Llin_vec_grow_start]; mov esi, .Llin_vec_grow_end - .Llin_vec_grow_start; call emit_bytes
     lea edi, [r13 + .Lvg_vcache - .Llin_vec_grow_start + 3]
-    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; call patch_add_plain
     jmp .Lcg_cv_free
 .Lcg_cv_grow_fbsd:
     lea rdi, [rip + .Lfbsd_vec_grow_start]; mov esi, .Lfbsd_vec_grow_end - .Lfbsd_vec_grow_start; call emit_bytes
@@ -1523,12 +1513,12 @@ x86_64_codegen:
     jmp .Lcg_cv_free
 .Lcg_cv_grow_uefi:
     lea rdi, [rip + .Luefi_vec_grow_start]; mov esi, .Luefi_vec_grow_end - .Luefi_vec_grow_start; call emit_bytes
-    lea edi, [r13 + .Luvg_p_systab - .Luefi_vec_grow_start - 4]; mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Luvg_p_systab - .Luefi_vec_grow_start - 4]; mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     jmp .Lcg_cv_free
 .Lcg_cv_grow_win:
     lea rdi, [rip + .Lwin_vec_grow_start]; mov esi, .Lwin_vec_grow_end - .Lwin_vec_grow_start; call emit_bytes
-    lea edi, [r13 + .Lwvg_p_va - .Lwin_vec_grow_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwvg_p_vf - .Lwin_vec_grow_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwvg_p_va - .Lwin_vec_grow_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lwvg_p_vf - .Lwin_vec_grow_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; call patch_add_plain
 
 .Lcg_cv_free:
     bt rbx, HELPER_VEC_FREE
@@ -1545,7 +1535,7 @@ x86_64_codegen:
     je .Lcg_cv_free_uefi
     lea rdi, [rip + .Llin_vec_free_start]; mov esi, .Llin_vec_free_end - .Llin_vec_free_start; call emit_bytes
     lea edi, [r13 + .Lvf_vcache - .Llin_vec_free_start + 3]
-    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_vcache_bss_off]; call patch_add_plain
     jmp .Lcg_cv_push
 .Lcg_cv_free_fbsd:
     lea rdi, [rip + .Lfbsd_vec_free_start]; mov esi, .Lfbsd_vec_free_end - .Lfbsd_vec_free_start; call emit_bytes
@@ -1555,11 +1545,11 @@ x86_64_codegen:
     jmp .Lcg_cv_push
 .Lcg_cv_free_uefi:
     lea rdi, [rip + .Luefi_vec_free_start]; mov esi, .Luefi_vec_free_end - .Luefi_vec_free_start; call emit_bytes
-    lea edi, [r13 + .Luvf_p_systab - .Luefi_vec_free_start - 4]; mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Luvf_p_systab - .Luefi_vec_free_start - 4]; mov esi, PATCH_DATA; mov edx, UEFI_DATA_SYSTAB; call patch_add_plain
     jmp .Lcg_cv_push
 .Lcg_cv_free_win:
     lea rdi, [rip + .Lwin_vec_free_start]; mov esi, .Lwin_vec_free_end - .Lwin_vec_free_start; call emit_bytes
-    lea edi, [r13 + .Lwvf_p_vf - .Lwin_vec_free_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwvf_p_vf - .Lwin_vec_free_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE; call patch_add_plain
 
 .Lcg_cv_push:
     bt rbx, HELPER_VEC_PUSH
@@ -1567,7 +1557,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_VEC_PUSH * 8], r13
     lea rdi, [rip + .Lrt_vec_push_start]; mov esi, .Lrt_vec_push_end - .Lrt_vec_push_start; call emit_bytes
-    lea edi, [r13 + .Lvp_p_grow - .Lrt_vec_push_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lvp_p_grow - .Lrt_vec_push_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
 
 .Lcg_cv_pop:
     bt rbx, HELPER_VEC_POP
@@ -1582,8 +1572,8 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_SB_APPEND * 8], r13
     lea rdi, [rip + .Lrt_sb_append_start]; mov esi, .Lrt_sb_append_end - .Lrt_sb_append_start; call emit_bytes
-    lea edi, [r13 + .Lsba_p_len - .Lrt_sb_append_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lsba_p_grow - .Lrt_sb_append_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lsba_p_len - .Lrt_sb_append_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [r13 + .Lsba_p_grow - .Lrt_sb_append_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
 
 .Lcg_cv_sbb:
     bt rbx, HELPER_SB_APPEND_BYTE
@@ -1591,7 +1581,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_SB_APPEND_BYTE * 8], r13
     lea rdi, [rip + .Lrt_sb_app_byte_start]; mov esi, .Lrt_sb_app_byte_end - .Lrt_sb_app_byte_start; call emit_bytes
-    lea edi, [r13 + .Lsbb_p_grow - .Lrt_sb_app_byte_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lsbb_p_grow - .Lrt_sb_app_byte_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
 
 .Lcg_cv_sbi:
     bt rbx, HELPER_SB_APPEND_INT
@@ -1602,8 +1592,7 @@ x86_64_codegen:
     lea edi, [r13 + .Lsbi_p_grow - .Lrt_sb_app_int_start - 4]
     mov esi, PATCH_HELPER
     mov edx, HELPER_VEC_GROW
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 
 .Lcg_cv_sbt:
     bt rbx, HELPER_SB_TO_STR
@@ -1611,7 +1600,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_SB_TO_STR * 8], r13
     lea rdi, [rip + .Lrt_sb_to_str_start]; mov esi, .Lrt_sb_to_str_end - .Lrt_sb_to_str_start; call emit_bytes
-    lea edi, [r13 + .Lsbt_p_sa - .Lrt_sb_to_str_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lsbt_p_sa - .Lrt_sb_to_str_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_cv_spl:
     bt rbx, HELPER_STR_SPLIT
@@ -1619,15 +1608,15 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_SPLIT * 8], r13
     lea rdi, [rip + .Lrt_str_split_start]; mov esi, .Lrt_str_split_end - .Lrt_str_split_start; call emit_bytes
-    lea edi, [r13 + .Lspl_p_free - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_l1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_l2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_sa1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_vp1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_sa2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_vp2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_sa3 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lspl_p_vp3 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lspl_p_free - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_l1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_l2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_sa1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_vp1 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_sa2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_vp2 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_sa3 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lspl_p_vp3 - .Lrt_str_split_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; call patch_add_plain
 
 .Lcg_cv_rl:
     bt rbx, HELPER_FS_READ_LINE
@@ -1648,32 +1637,32 @@ x86_64_codegen:
     add rax, 4112
     mov qword ptr [rip + g_bss_size], rax
     lea rdi, [rip + .Llin_fs_rl_start]; mov esi, .Llin_fs_rl_end - .Llin_fs_rl_start; call emit_bytes
-    lea edi, [r13 + .Llrl_bss - .Llin_fs_rl_start + 3]; mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llrl_p_sbb0 - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llrl_p_sbb - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llrl_p_sa - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llrl_p_sbt - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llrl_p_free - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Llrl_bss - .Llin_fs_rl_start + 3]; mov esi, PATCH_BSS; pop rdx; call patch_add_plain
+    lea edi, [r13 + .Llrl_p_sbb0 - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; call patch_add_plain
+    lea edi, [r13 + .Llrl_p_sbb - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; call patch_add_plain
+    lea edi, [r13 + .Llrl_p_sa - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Llrl_p_sbt - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Llrl_p_free - .Llin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
     jmp .Lcg_cv_cln
 .Lcg_cv_rl_mac:
     lea rdi, [rip + .Lmac_fs_rl_start]; mov esi, .Lmac_fs_rl_end - .Lmac_fs_rl_start; call emit_bytes
-    lea edi, [r13 + .Lmrl_p_sbb - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmrl_p_sbt - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmrl_p_free - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmrl_p_sbb - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; call patch_add_plain
+    lea edi, [r13 + .Lmrl_p_sbt - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lmrl_p_free - .Lmac_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
     jmp .Lcg_cv_cln
 .Lcg_cv_rl_fbsd:
     lea rdi, [rip + .Lfbsd_fs_rl_start]; mov esi, .Lfbsd_fs_rl_end - .Lfbsd_fs_rl_start; call emit_bytes
-    lea edi, [r13 + .Lfrl_p_sbb - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfrl_p_sbt - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfrl_p_free - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfrl_p_sbb - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; call patch_add_plain
+    lea edi, [r13 + .Lfrl_p_sbt - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lfrl_p_free - .Lfbsd_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
     jmp .Lcg_cv_cln
 .Lcg_cv_rl_win:
     lea rdi, [rip + .Lwin_fs_rl_start]; mov esi, .Lwin_fs_rl_end - .Lwin_fs_rl_start; call emit_bytes
-    lea edi, [r13 + .Lwrl_p_gsh - .Lwin_fs_rl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwrl_p_rf - .Lwin_fs_rl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwrl_p_sbb - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwrl_p_sbt - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwrl_p_free - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwrl_p_gsh - .Lwin_fs_rl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_STD_HANDLE; call patch_add_plain
+    lea edi, [r13 + .Lwrl_p_rf - .Lwin_fs_rl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE; call patch_add_plain
+    lea edi, [r13 + .Lwrl_p_sbb - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND_BYTE; call patch_add_plain
+    lea edi, [r13 + .Lwrl_p_sbt - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lwrl_p_free - .Lwin_fs_rl_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
 
 .Lcg_cv_cln:
     bt rbx, HELPER_VEC_CLONE
@@ -1681,7 +1670,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_VEC_CLONE * 8], r13
     lea rdi, [rip + .Lrt_vec_clone_start]; mov esi, .Lrt_vec_clone_end - .Lrt_vec_clone_start; call emit_bytes
-    lea edi, [r13 + .Lvcl_p_grow - .Lrt_vec_clone_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lvcl_p_grow - .Lrt_vec_clone_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
 
 .Lcg_cm_set:
     bt rbx, HELPER_MAP_SET
@@ -1689,9 +1678,9 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_MAP_SET * 8], r13
     lea rdi, [rip + .Lrt_map_set_start]; mov esi, .Lrt_map_set_end - .Lrt_map_set_start; call emit_bytes
-    lea edi, [r13 + .Lms_p_grow - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lms_p_free - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lms_p_seq  - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lms_p_grow - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW; call patch_add_plain
+    lea edi, [r13 + .Lms_p_free - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE; call patch_add_plain
+    lea edi, [r13 + .Lms_p_seq  - .Lrt_map_set_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ;   call patch_add_plain
 
 .Lcg_cm_get:
     bt rbx, HELPER_MAP_GET
@@ -1699,7 +1688,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_MAP_GET * 8], r13
     lea rdi, [rip + .Lrt_map_get_start]; mov esi, .Lrt_map_get_end - .Lrt_map_get_start; call emit_bytes
-    lea edi, [r13 + .Lmg_p_seq - .Lrt_map_get_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmg_p_seq - .Lrt_map_get_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ; call patch_add_plain
 
 .Lcg_cm_rem:
     bt rbx, HELPER_MAP_REMOVE
@@ -1707,7 +1696,7 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_MAP_REMOVE * 8], r13
     lea rdi, [rip + .Lrt_map_rem_start]; mov esi, .Lrt_map_rem_end - .Lrt_map_rem_start; call emit_bytes
-    lea edi, [r13 + .Lmr_p_seq - .Lrt_map_rem_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmr_p_seq - .Lrt_map_rem_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_EQ; call patch_add_plain
 
 .Lcg_cs_trim:
     bt rbx, HELPER_STR_TRIM
@@ -1715,8 +1704,8 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_TRIM * 8], r13
     lea rdi, [rip + .Lrt_str_trim_start]; mov esi, .Lrt_str_trim_end - .Lrt_str_trim_start; call emit_bytes
-    lea edi, [r13 + .Ltrm_p_len - .Lrt_str_trim_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Ltrm_p_sa  - .Lrt_str_trim_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Ltrm_p_len - .Lrt_str_trim_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   call patch_add_plain
+    lea edi, [r13 + .Ltrm_p_sa  - .Lrt_str_trim_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_cs_rep:
     bt rbx, HELPER_STR_REPLACE
@@ -1724,10 +1713,10 @@ x86_64_codegen:
     mov r13, qword ptr [rip + g_code_len]
     mov qword ptr [r12 + HELPER_STR_REPLACE * 8], r13
     lea rdi, [rip + .Lrt_str_rep_start]; mov esi, .Lrt_str_rep_end - .Lrt_str_rep_start; call emit_bytes
-    lea edi, [r13 + .Lrep_p_l1 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lrep_p_l2 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lrep_p_l3 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lrep_p_sa - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lrep_p_l1 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   call patch_add_plain
+    lea edi, [r13 + .Lrep_p_l2 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   call patch_add_plain
+    lea edi, [r13 + .Lrep_p_l3 - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   call patch_add_plain
+    lea edi, [r13 + .Lrep_p_sa - .Lrt_str_rep_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
 
 .Lcg_cs_case:
     bt rbx, HELPER_STR_CASE
@@ -1747,7 +1736,7 @@ x86_64_codegen:
     mov esi, .Llin_str_case_fast_end - .Llin_str_case_fast
     call emit_bytes
     lea edi, [r13 + .Llscf_bss - .Llin_str_case_fast + 3]
-    mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; pop rdx; call patch_add_plain
     mov r13, qword ptr [rip + g_code_len]
 .Lcg_cs_case_body:
     lea rdi, [rip + .Lrt_str_case_start]
@@ -1773,9 +1762,9 @@ x86_64_codegen:
 2:  lea rdi, [rip + .Lcas_tail]
     mov esi, .Lrt_str_case_end - .Lcas_tail
     call emit_bytes
-    lea edi, [r13 + .Lcas_p_len  - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lcas_p_sa   - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lcas_p_grow - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lcas_p_len  - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_LEN;   call patch_add_plain
+    lea edi, [r13 + .Lcas_p_sa   - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lcas_p_grow - .Lrt_str_case_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_GROW;  call patch_add_plain
 
 .Lcg_fs_raw_io:
     bt rbx, HELPER_FS_RAW_IO
@@ -1798,12 +1787,12 @@ x86_64_codegen:
     jmp .Lcg_fs_path_op
 .Lcg_fs_raw_win:
     lea rdi, [rip + .Lwin_fs_raw_start]; mov esi, .Lwin_fs_raw_end - .Lwin_fs_raw_start; call emit_bytes
-    lea edi, [r13 + .Lwfraw_p_wide - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_cf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_rf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE;     xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_gle - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_wf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfraw_p_ch  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfraw_p_wide - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfraw_p_cf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; call patch_add_plain
+    lea edi, [r13 + .Lwfraw_p_rf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_READ_FILE;     call patch_add_plain
+    lea edi, [r13 + .Lwfraw_p_gle - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;call patch_add_plain
+    lea edi, [r13 + .Lwfraw_p_wf  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WRITE_FILE;    call patch_add_plain
+    lea edi, [r13 + .Lwfraw_p_ch  - .Lwin_fs_raw_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
 
 .Lcg_fs_path_op:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_PATH_OP
@@ -1826,13 +1815,13 @@ x86_64_codegen:
     jmp .Lcg_fs_stat_op
 .Lcg_fpo_win:
     lea rdi, [rip + .Lwin_fs_path_start]; mov esi, .Lwin_fs_path_end - .Lwin_fs_path_start; call emit_bytes
-    lea edi, [r13 + .Lwfpo_p_wide2 - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_wide - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_mk  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_DIR_W;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_rm  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_REMOVE_DIR_W;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_mv  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_MOVE_FILE_W;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_cd  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_CUR_DIR_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfpo_p_gle - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfpo_p_wide2 - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_wide - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_mk  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_DIR_W;  call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_rm  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_REMOVE_DIR_W;  call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_mv  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_MOVE_FILE_W;   call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_cd  - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_CUR_DIR_W; call patch_add_plain
+    lea edi, [r13 + .Lwfpo_p_gle - .Lwin_fs_path_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;call patch_add_plain
 
 .Lcg_fs_stat_op:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_STAT_OP
@@ -1855,12 +1844,12 @@ x86_64_codegen:
     jmp .Lcg_fs_list_dir
 .Lcg_fso_win:
     lea rdi, [rip + .Lwin_fs_stat_start]; mov esi, .Lwin_fs_stat_end - .Lwin_fs_stat_start; call emit_bytes
-    lea edi, [r13 + .Lwfso_p_wide - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_gfa - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_cf  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_gle - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_gfs - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfso_p_ch  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfso_p_wide - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfso_p_gfa - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_ATTR_W; call patch_add_plain
+    lea edi, [r13 + .Lwfso_p_cf  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_FILE_W; call patch_add_plain
+    lea edi, [r13 + .Lwfso_p_gle - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_LAST_ERROR;call patch_add_plain
+    lea edi, [r13 + .Lwfso_p_gfs - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_GET_FILE_SIZE; call patch_add_plain
+    lea edi, [r13 + .Lwfso_p_ch  - .Lwin_fs_stat_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
 
 .Lcg_fs_list_dir:
     test qword ptr [rip + g_used_helpers2], HBIT2_FS_LIST_DIR
@@ -1874,28 +1863,28 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     je .Lcg_fld_fbsd
     lea rdi, [rip + .Llin_fs_ld_start]; mov esi, .Llin_fs_ld_end - .Llin_fs_ld_start; call emit_bytes
-    lea edi, [r13 + .Llfld_p_sa  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Llfld_p_vp  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Llfld_p_sa  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Llfld_p_vp  - .Llin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  call patch_add_plain
     jmp .Lcg_os_misc
 .Lcg_fld_fbsd:
     lea rdi, [rip + .Lfbsd_fs_ld_start]; mov esi, .Lfbsd_fs_ld_end - .Lfbsd_fs_ld_start; call emit_bytes
-    lea edi, [r13 + .Lffld_p_sa  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lffld_p_vp  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lffld_p_sa  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lffld_p_vp  - .Lfbsd_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  call patch_add_plain
     jmp .Lcg_os_misc
 .Lcg_fld_mac:
     lea rdi, [rip + .Lmac_fs_ld_start]; mov esi, .Lmac_fs_ld_end - .Lmac_fs_ld_start; call emit_bytes
-    lea edi, [r13 + .Lmfld_p_sa  - .Lmac_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmfld_p_vp  - .Lmac_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmfld_p_sa  - .Lmac_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lmfld_p_vp  - .Lmac_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  call patch_add_plain
     jmp .Lcg_os_misc
 .Lcg_fld_win:
     lea rdi, [rip + .Lwin_fs_ld_start]; mov esi, .Lwin_fs_ld_end - .Lwin_fs_ld_start; call emit_bytes
-    lea edi, [r13 + .Lwfld_p_utf8 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_wide - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_ff  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_FIRST_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_sa2 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_vp  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_fn  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_NEXT_W; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwfld_p_fc  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_CLOSE; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwfld_p_utf8 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_wide - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_UTF8_TO_WIDE; call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_ff  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_FIRST_W; call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_sa2 - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_vp  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH;  call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_fn  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_NEXT_W; call patch_add_plain
+    lea edi, [r13 + .Lwfld_p_fc  - .Lwin_fs_ld_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_FIND_CLOSE; call patch_add_plain
 
 .Lcg_os_misc:
     test qword ptr [rip + g_used_helpers2], HBIT2_OS_MISC
@@ -1909,23 +1898,23 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     je .Lcg_om_fbsd
     lea rdi, [rip + .Llin_os_misc_start]; mov esi, .Llin_os_misc_end - .Llin_os_misc_start; call emit_bytes
-    lea edi, [r13 + .Llom_p_sa - .Llin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Llom_p_sa - .Llin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     jmp .Lcg_os_exec
 .Lcg_om_fbsd:
     lea rdi, [rip + .Lfbsd_os_misc_start]; mov esi, .Lfbsd_os_misc_end - .Lfbsd_os_misc_start; call emit_bytes
-    lea edi, [r13 + .Lfom_p_sa - .Lfbsd_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfom_p_sa - .Lfbsd_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     jmp .Lcg_os_exec
 .Lcg_om_mac:
     lea rdi, [rip + .Lmac_os_misc_start]; mov esi, .Lmac_os_misc_end - .Lmac_os_misc_start; call emit_bytes
-    lea edi, [r13 + .Lmom_p_sa - .Lmac_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmom_p_sa - .Lmac_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     jmp .Lcg_os_exec
 .Lcg_om_win:
     lea rdi, [rip + .Lwin_os_misc_start]; mov esi, .Lwin_os_misc_end - .Lwin_os_misc_start; call emit_bytes
-    lea edi, [r13 + .Lwom_p_utf8 - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwom_p_pid - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_PID;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwom_p_slp - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SLEEP;        xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwom_p_cwd - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_DIR_W;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwom_p_sa  - .Lwin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC;     xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwom_p_utf8 - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WIDE_TO_UTF8; call patch_add_plain
+    lea edi, [r13 + .Lwom_p_pid - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_PID;  call patch_add_plain
+    lea edi, [r13 + .Lwom_p_slp - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SLEEP;        call patch_add_plain
+    lea edi, [r13 + .Lwom_p_cwd - .Lwin_os_misc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_CUR_DIR_W;call patch_add_plain
+    lea edi, [r13 + .Lwom_p_sa  - .Lwin_os_misc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC;     call patch_add_plain
 
 .Lcg_os_exec:
     test qword ptr [rip + g_used_helpers2], HBIT2_OS_EXEC
@@ -1939,49 +1928,49 @@ x86_64_codegen:
     cmp qword ptr [rip + g_target], TARGET_FREEBSD_X64
     je .Lcg_oe_fbsd
     lea rdi, [rip + .Llin_os_exec_start]; mov esi, .Llin_os_exec_end - .Llin_os_exec_start; call emit_bytes
-    lea edi, [r13 + .Lloe_bss   - .Llin_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lloe_p_sba - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lloe_p_sbt - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lloe_p_vf1 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lloe_p_vf2 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lloe_bss   - .Llin_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; call patch_add_plain
+    lea edi, [r13 + .Lloe_p_sba - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; call patch_add_plain
+    lea edi, [r13 + .Lloe_p_sbt - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lloe_p_vf1 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
+    lea edi, [r13 + .Lloe_p_vf2 - .Llin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
     jmp .Lcg_ch_net
 .Lcg_oe_fbsd:
     lea rdi, [rip + .Lfbsd_os_exec_start]; mov esi, .Lfbsd_os_exec_end - .Lfbsd_os_exec_start; call emit_bytes
-    lea edi, [r13 + .Lfoe_bss   - .Lfbsd_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfoe_p_sba - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfoe_p_sbt - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfoe_p_vf1 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lfoe_p_vf2 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lfoe_bss   - .Lfbsd_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; call patch_add_plain
+    lea edi, [r13 + .Lfoe_p_sba - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; call patch_add_plain
+    lea edi, [r13 + .Lfoe_p_sbt - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lfoe_p_vf1 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
+    lea edi, [r13 + .Lfoe_p_vf2 - .Lfbsd_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
     jmp .Lcg_ch_net
 .Lcg_oe_mac:
     lea rdi, [rip + .Lmac_os_exec_start]; mov esi, .Lmac_os_exec_end - .Lmac_os_exec_start; call emit_bytes
-    lea edi, [r13 + .Lmoe_bss   - .Lmac_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmoe_p_sba - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmoe_p_sbt - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmoe_p_vf1 - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lmoe_p_vf2 - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lmoe_bss   - .Lmac_os_exec_start + 3]; mov esi, PATCH_BSS;    xor edx, edx; call patch_add_plain
+    lea edi, [r13 + .Lmoe_p_sba - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND; call patch_add_plain
+    lea edi, [r13 + .Lmoe_p_sbt - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR; call patch_add_plain
+    lea edi, [r13 + .Lmoe_p_vf1 - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
+    lea edi, [r13 + .Lmoe_p_vf2 - .Lmac_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;  call patch_add_plain
     jmp .Lcg_ch_net
 .Lcg_oe_win:
     lea rdi, [rip + .Lwin_os_exec_start]; mov esi, .Lwin_os_exec_end - .Lwin_os_exec_start; call emit_bytes
-    lea edi, [r13 + .Lwoe_p_sa  - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_cp  - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CREATE_PIPE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_shi - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SET_HANDLE_INF;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_gsh1- .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_STD_HANDLE;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_gsh2- .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_STD_HANDLE;xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_cpr - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CREATE_PROC_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch1 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch2 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch3 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_rf  - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_READ_FILE;     xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_sba - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch4 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_wso - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_WAIT_SINGLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_gec - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_EXIT_CODE; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch5 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_ch6 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_sbt - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_vf1 - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;       xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwoe_p_vf2 - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;       xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwoe_p_sa  - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC;      call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_cp  - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CREATE_PIPE;   call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_shi - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SET_HANDLE_INF;call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_gsh1- .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_STD_HANDLE;call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_gsh2- .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_STD_HANDLE;call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_cpr - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CREATE_PROC_A; call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch1 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch2 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch3 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_rf  - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_READ_FILE;     call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_sba - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_APPEND;      call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch4 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_wso - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_WAIT_SINGLE;   call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_gec - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_GET_EXIT_CODE; call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch5 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_ch6 - .Lwin_os_exec_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSE_HANDLE;  call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_sbt - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_SB_TO_STR;      call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_vf1 - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;       call patch_add_plain
+    lea edi, [r13 + .Lwoe_p_vf2 - .Lwin_os_exec_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_FREE;       call patch_add_plain
 
 .Lcg_ch_net:
     test rbx, HBIT_NET_PARSE_IPV4 | HBIT_NET_TCP_LISTEN | HBIT_NET_TCP_ACCEPT | HBIT_NET_TCP_CONNECT | HBIT_NET_SEND | HBIT_NET_RECV | HBIT_NET_CLOSE | HBIT_NET_UDP_BIND | HBIT_NET_UDP_SENDTO
@@ -1997,9 +1986,8 @@ x86_64_codegen:
     je .Lcg_net_ok
     cmp qword ptr [rip + g_target], TARGET_WINDOWS_X64
     je .Lcg_net_ok
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_net_err]
-    call write_cstr
+    mov edi, TEXT_ERR_NET_TARGET
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret
@@ -2035,12 +2023,12 @@ x86_64_codegen:
     jmp .Lcg_nh_ta
 .Lcg_nh_tl_win:
     lea rdi, [rip + .Lwin_tl_start]; mov esi, .Lwin_tl_end - .Lwin_tl_start; call emit_bytes
-    lea edi, [r13 + .Lwtl_p_wsa - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_STARTUP; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtl_p_sck - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SOCKET;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtl_p_opt - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SETSOCKOPT;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtl_p_bnd - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_BIND;        xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtl_p_lst - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_LISTEN;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtl_p_cls - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwtl_p_wsa - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_STARTUP; call patch_add_plain
+    lea edi, [r13 + .Lwtl_p_sck - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SOCKET;      call patch_add_plain
+    lea edi, [r13 + .Lwtl_p_opt - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SETSOCKOPT;  call patch_add_plain
+    lea edi, [r13 + .Lwtl_p_bnd - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_BIND;        call patch_add_plain
+    lea edi, [r13 + .Lwtl_p_lst - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_LISTEN;      call patch_add_plain
+    lea edi, [r13 + .Lwtl_p_cls - .Lwin_tl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; call patch_add_plain
 
 .Lcg_nh_ta:
     test rbx, HBIT_NET_TCP_ACCEPT
@@ -2060,7 +2048,7 @@ x86_64_codegen:
     jmp .Lcg_nh_tc
 .Lcg_nh_ta_win:
     lea rdi, [rip + .Lwin_ta_start]; mov esi, .Lwin_ta_end - .Lwin_ta_start; call emit_bytes
-    lea edi, [r13 + .Lwta_p_acc - .Lwin_ta_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_ACCEPT; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwta_p_acc - .Lwin_ta_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_ACCEPT; call patch_add_plain
 
 .Lcg_nh_tc:
     test rbx, HBIT_NET_TCP_CONNECT
@@ -2079,15 +2067,15 @@ x86_64_codegen:
     lea edi, [r13 + .Lfbsd_tc_p4 - .Lfbsd_tc_start + 1]; jmp 2f
 1:  lea rdi, [rip + .Lmac_tc_start]; mov esi, .Lmac_tc_end - .Lmac_tc_start; call emit_bytes
     lea edi, [r13 + .Lmac_tc_p4 - .Lmac_tc_start + 1]
-2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
+2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; call patch_add_plain
     jmp .Lcg_nh_sn
 .Lcg_nh_tc_win:
     lea rdi, [rip + .Lwin_tc_start]; mov esi, .Lwin_tc_end - .Lwin_tc_start; call emit_bytes
-    lea edi, [r13 + .Lwtc_p_p4  - .Lwin_tc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtc_p_wsa - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_WSA_STARTUP;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtc_p_sck - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SOCKET;        xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtc_p_con - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CONNECT;       xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwtc_p_cls - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSESOCKET;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwtc_p_p4  - .Lwin_tc_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; call patch_add_plain
+    lea edi, [r13 + .Lwtc_p_wsa - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_WSA_STARTUP;   call patch_add_plain
+    lea edi, [r13 + .Lwtc_p_sck - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SOCKET;        call patch_add_plain
+    lea edi, [r13 + .Lwtc_p_con - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CONNECT;       call patch_add_plain
+    lea edi, [r13 + .Lwtc_p_cls - .Lwin_tc_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_CLOSESOCKET;   call patch_add_plain
 
 .Lcg_nh_sn:
     test rbx, HBIT_NET_SEND
@@ -2107,7 +2095,7 @@ x86_64_codegen:
     jmp .Lcg_nh_rv
 .Lcg_nh_sn_win:
     lea rdi, [rip + .Lwin_sn_start]; mov esi, .Lwin_sn_end - .Lwin_sn_start; call emit_bytes
-    lea edi, [r13 + .Lwsn_p_snd - .Lwin_sn_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SEND; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwsn_p_snd - .Lwin_sn_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SEND; call patch_add_plain
 
 .Lcg_nh_rv:
     test rbx, HBIT_NET_RECV
@@ -2133,12 +2121,12 @@ x86_64_codegen:
     lea edi, [r13 + .Lfbsd_rv_bss - .Lfbsd_rv_start + 3]; jmp 2f
 1:  lea rdi, [rip + .Lmac_rv_start]; mov esi, .Lmac_rv_end - .Lmac_rv_start; call emit_bytes
     lea edi, [r13 + .Lmac_rv_bss - .Lmac_rv_start + 3]
-2:  mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
+2:  mov esi, PATCH_BSS; pop rdx; call patch_add_plain
     jmp .Lcg_nh_cl
 .Lcg_nh_rv_win:
     lea rdi, [rip + .Lwin_rv_start]; mov esi, .Lwin_rv_end - .Lwin_rv_start; call emit_bytes
-    lea edi, [r13 + .Lwrv_p_bss - .Lwin_rv_start - 4]; mov esi, PATCH_BSS; pop rdx; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwrv_p_rcv - .Lwin_rv_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RECV; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwrv_p_bss - .Lwin_rv_start - 4]; mov esi, PATCH_BSS; pop rdx; call patch_add_plain
+    lea edi, [r13 + .Lwrv_p_rcv - .Lwin_rv_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RECV; call patch_add_plain
 
 .Lcg_nh_cl:
     test rbx, HBIT_NET_CLOSE
@@ -2158,7 +2146,7 @@ x86_64_codegen:
     jmp .Lcg_nh_ub
 .Lcg_nh_cl_win:
     lea rdi, [rip + .Lwin_cl_start]; mov esi, .Lwin_cl_end - .Lwin_cl_start; call emit_bytes
-    lea edi, [r13 + .Lwcl_p_cls - .Lwin_cl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwcl_p_cls - .Lwin_cl_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; call patch_add_plain
 
 .Lcg_nh_ub:
     test rbx, HBIT_NET_UDP_BIND
@@ -2178,11 +2166,11 @@ x86_64_codegen:
     jmp .Lcg_nh_us
 .Lcg_nh_ub_win:
     lea rdi, [rip + .Lwin_ub_start]; mov esi, .Lwin_ub_end - .Lwin_ub_start; call emit_bytes
-    lea edi, [r13 + .Lwub_p_wsa - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_STARTUP; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwub_p_sck - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SOCKET;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwub_p_opt - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SETSOCKOPT;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwub_p_bnd - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_BIND;        xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwub_p_cls - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwub_p_wsa - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_STARTUP; call patch_add_plain
+    lea edi, [r13 + .Lwub_p_sck - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SOCKET;      call patch_add_plain
+    lea edi, [r13 + .Lwub_p_opt - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SETSOCKOPT;  call patch_add_plain
+    lea edi, [r13 + .Lwub_p_bnd - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_BIND;        call patch_add_plain
+    lea edi, [r13 + .Lwub_p_cls - .Lwin_ub_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSESOCKET; call patch_add_plain
 
 .Lcg_nh_us:
     test rbx, HBIT_NET_UDP_SENDTO
@@ -2201,12 +2189,12 @@ x86_64_codegen:
     lea edi, [r13 + .Lfbsd_us_p4 - .Lfbsd_us_start + 1]; jmp 2f
 1:  lea rdi, [rip + .Lmac_us_start]; mov esi, .Lmac_us_end - .Lmac_us_start; call emit_bytes
     lea edi, [r13 + .Lmac_us_p4 - .Lmac_us_start + 1]
-2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
+2:  mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; call patch_add_plain
     jmp .Lcg_patch
 .Lcg_nh_us_win:
     lea rdi, [rip + .Lwin_us_start]; mov esi, .Lwin_us_end - .Lwin_us_start; call emit_bytes
-    lea edi, [r13 + .Lwus_p_p4  - .Lwin_us_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lwus_p_snd - .Lwin_us_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SENDTO;        xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lwus_p_p4  - .Lwin_us_start - 4]; mov esi, PATCH_HELPER; mov edx, HELPER_NET_PARSE_IPV4; call patch_add_plain
+    lea edi, [r13 + .Lwus_p_snd - .Lwin_us_start - 4]; mov esi, PATCH_IAT;    mov edx, WIN_IAT_SENDTO;        call patch_add_plain
 
 .Lcg_patch:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_WAIT
@@ -2219,7 +2207,7 @@ x86_64_codegen:
     mov esi, .Lwin_poll_end - .Lwin_poll
     call emit_bytes
     lea edi, [r13 + .Lwpoll_call - .Lwin_poll - 4]
-    mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_POLL; xor ecx, ecx; call patch_add
+    mov esi, PATCH_IAT; mov edx, WIN_IAT_WSA_POLL; call patch_add_plain
     jmp .Lcg_poll_done
 .Lcg_poll_posix:
     lea rdi, [rip + .Llin_poll]
@@ -2252,7 +2240,7 @@ x86_64_codegen:
     lea rax, [rdx + TCP_AUTO_SLOTS * 8]
     mov qword ptr [rip + g_bss_size], rax
     lea edi, [r13 + .Ltcp_auto_table - .Ltcp_auto + 3]
-    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; call patch_add_plain
     jmp 2f
 1:  lea rdi, [rip + .Ltcp_read]
     mov esi, .Ltcp_read_end - .Ltcp_read
@@ -2278,9 +2266,9 @@ x86_64_codegen:
     call cg_get_se_bss_off
     mov rdx, rax
     lea edi, [r13 + .Lxssr_se - .Lx64_sscope_clr_start + 3]
-    mov esi, PATCH_BSS; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; call patch_add_plain
     lea edi, [r13 + .Lxssr_ar - .Lx64_sscope_clr_start + 3]
-    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_str_arena_bss_off]; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; mov rdx, qword ptr [rip + cg_str_arena_bss_off]; call patch_add_plain
     mov r13, qword ptr [rip + g_code_len]
 201:
     lea rdi, [rip + .Lrt_str_scope_start]
@@ -2289,13 +2277,11 @@ x86_64_codegen:
     lea edi, [r13 + .Lss_bss - .Lrt_str_scope_start + 3]
     mov esi, PATCH_BSS
     mov rdx, qword ptr [rip + cg_str_arena_bss_off]
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
     lea edi, [r13 + .Lss_free - .Lrt_str_scope_start - 4]
     mov esi, PATCH_HELPER
     mov edx, HELPER_VEC_FREE
-    xor ecx, ecx
-    call patch_add
+    call patch_add_plain
 21:
     test qword ptr [rip + g_used_helpers2], HBIT2_SYNC_OP
     jz 22f
@@ -2310,6 +2296,11 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_sync_op_start]
     mov esi, .Lrt_sync_op_end - .Lrt_sync_op_start
     call emit_bytes
+    mov rax, qword ptr [rip + g_helper_offs + HELPER_SYNC_OP * 8]
+    lea edi, [rax + .Lso_tls - .Lrt_sync_op_start - 4]
+    lea esi, [rax + .Lso_tls - .Lrt_sync_op_start]
+    lea rdx, [rip + .Lrt_tls_rbx]
+    call cg_lx_thread
     jmp 22f
 213:
     mov rax, qword ptr [rip + g_code_len]
@@ -2332,9 +2323,9 @@ x86_64_codegen:
     mov esi, .Lrt_sync_mac_end - .Lrt_sync_mac_start
     call emit_bytes
     lea edi, [r13 + .Lms_pcreate_end - .Lrt_sync_mac_start - 4]
-    mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; mov rdx, r14; call patch_add_plain
     lea edi, [r13 + .Lms_pjoin_end - .Lrt_sync_mac_start - 4]
-    mov esi, PATCH_BSS; lea rdx, [r14 + 8]; xor ecx, ecx; call patch_add
+    mov esi, PATCH_BSS; lea rdx, [r14 + 8]; call patch_add_plain
     jmp 22f
 212:
     mov r13, qword ptr [rip + g_code_len]
@@ -2342,36 +2333,36 @@ x86_64_codegen:
     lea rdi, [rip + .Lrt_sync_win_start]
     mov esi, .Lrt_sync_win_end - .Lrt_sync_win_start
     call emit_bytes
-    lea edi, [r13 + .Lws_p_va1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ct  - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_THREAD;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_vf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_wf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ch1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_vf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_va2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_vf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_va3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ce1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_wf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_se1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ch2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_vf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_va4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ce2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ce3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ce4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_se2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_re1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_wf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_se3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_re2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_wf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_se4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_se5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ch3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ch4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_ch5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   xor ecx, ecx; call patch_add
-    lea edi, [r13 + .Lws_p_vf5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   xor ecx, ecx; call patch_add
+    lea edi, [r13 + .Lws_p_va1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  call patch_add_plain
+    lea edi, [r13 + .Lws_p_ct  - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_THREAD;  call patch_add_plain
+    lea edi, [r13 + .Lws_p_vf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_wf1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_ch1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_vf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_va2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  call patch_add_plain
+    lea edi, [r13 + .Lws_p_vf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_va3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  call patch_add_plain
+    lea edi, [r13 + .Lws_p_ce1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; call patch_add_plain
+    lea edi, [r13 + .Lws_p_wf2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_se1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      call patch_add_plain
+    lea edi, [r13 + .Lws_p_ch2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_vf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_va4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_ALLOC;  call patch_add_plain
+    lea edi, [r13 + .Lws_p_ce2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; call patch_add_plain
+    lea edi, [r13 + .Lws_p_ce3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; call patch_add_plain
+    lea edi, [r13 + .Lws_p_ce4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CREATE_EVENT_A; call patch_add_plain
+    lea edi, [r13 + .Lws_p_se2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      call patch_add_plain
+    lea edi, [r13 + .Lws_p_re1 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_wf3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_se3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      call patch_add_plain
+    lea edi, [r13 + .Lws_p_re2 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_RESET_EVENT;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_wf4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_WAIT_SINGLE;    call patch_add_plain
+    lea edi, [r13 + .Lws_p_se4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      call patch_add_plain
+    lea edi, [r13 + .Lws_p_se5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_SET_EVENT;      call patch_add_plain
+    lea edi, [r13 + .Lws_p_ch3 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_ch4 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_ch5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_CLOSE_HANDLE;   call patch_add_plain
+    lea edi, [r13 + .Lws_p_vf5 - .Lrt_sync_win_start - 4]; mov esi, PATCH_IAT; mov edx, WIN_IAT_VIRTUAL_FREE;   call patch_add_plain
 22:
     test qword ptr [rip + g_used_helpers2], HBIT2_MATH_OP
     jz 220f
@@ -2389,10 +2380,10 @@ x86_64_codegen:
     test dword ptr [rip + g_used_helpers2], HBIT2_STR_EXT
     jz 22011f
     # Trampoline: jmp HELPER_STR_ALLOC (5B), then HELPER_STR_EXT: lea r8, [rip - 12]; jmp +5
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_STR_EXT * 8], rax
     lea rdi, [rip + .Lx64_tramp_strext]
@@ -2409,10 +2400,10 @@ x86_64_codegen:
 2202:
     test qword ptr [rip + g_used_helpers2], HBIT2_JSON_OP
     jz 2203f
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_JSON_OP * 8], rax
     lea rdi, [rip + .Lx64_tramp_json]
@@ -2424,14 +2415,14 @@ x86_64_codegen:
 2203:
     test qword ptr [rip + g_used_helpers2], HBIT2_REGEX_OP
     jz 2204f
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
-    mov edi, 0xE9; call emit_u8
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_VEC_PUSH; call patch_add_plain
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_REGEX_OP * 8], rax
     lea rdi, [rip + .Lx64_tramp_regex]
@@ -2458,18 +2449,18 @@ x86_64_codegen:
     mov edi, 0x90; call emit_u8
     jmp 22040b
 22042:
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_STDLIB_EXT * 8], rax
     lea rdi, [rip + .Lx64_tramp_json]       # lea r9, [rip - 12] (&tramp_alloc)
     mov esi, 7; call emit_bytes
     mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (rand BSS state)
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; call patch_add_plain
     mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
     xor edi, edi
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
@@ -2488,8 +2479,11 @@ x86_64_codegen:
 1:
     lea rdi, [rip + .Lx64_stdlib_ext_blob]
     mov esi, .Lx64_stdlib_ext_blob_end - .Lx64_stdlib_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_stdlib_ops]
+    xor ecx, ecx
+    call ext_link
 2205:
+    call cg_lx_emit
     bt qword ptr [rip + g_used_helpers2], PROD_EXT_BIT
     jnc 2206f
     # Allocate 4096B 64-byte aligned BSS block for prod_ext state (TLS conns, etc.)
@@ -2499,18 +2493,18 @@ x86_64_codegen:
     add rax, 4096
     mov qword ptr [rip + g_bss_size], rax
     # Trampoline `jmp HELPER_STR_ALLOC` (5B) right before entry
-    mov edi, 0xE9; call emit_u8
+    call emit_jmp_op
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_HELPER; mov edx, HELPER_STR_ALLOC; call patch_add_plain
     mov rax, qword ptr [rip + g_code_len]
     mov qword ptr [rip + g_helper_offs + HELPER_PROD_EXT * 8], rax
     lea rdi, [rip + .Lx64_tramp_json]       # lea r9, [rip - 12] (&tramp_alloc)
     mov esi, 7; call emit_bytes
     mov edi, 0x158D4C; call emit_u24        # lea r10, [rip + 0] (bss_ptr)
     mov r13, qword ptr [rip + g_code_len]
-    xor edi, edi; call emit_u32
-    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; xor ecx, ecx; call patch_add
+    call emit_zero32
+    mov edi, r13d; mov esi, PATCH_BSS; mov rdx, r14; call patch_add_plain
     mov edi, 0xBB41; call emit_u16          # mov r11d, os_flag
     xor edi, edi
     cmp qword ptr [rip + g_target], TARGET_MACOS_X64
@@ -2523,7 +2517,9 @@ x86_64_codegen:
 22051: call emit_u32
     lea rdi, [rip + .Lx64_prod_ext_blob]
     mov esi, .Lx64_prod_ext_blob_end - .Lx64_prod_ext_blob
-    call emit_lz_code
+    lea rdx, [rip + g_prod_ops]
+    xor ecx, ecx
+    call ext_link
 2206:
     test qword ptr [rip + g_used_helpers2], HBIT2_NET_EPOLL
     jz 221f
@@ -2638,9 +2634,8 @@ x86_64_codegen:
     je .Lcg_p_next
     cmp qword ptr [rip + g_target], TARGET_KERNEL
     je .Lcg_p_next
-    mov edi, STDERR_FD
-    lea rsi, [rip + .Lcg_ext_err]
-    call write_cstr
+    mov edi, TEXT_ERR_EXTERN_C
+    call text_err
     inc qword ptr [rip + g_err_count]
     mov rax, -1
     jmp .Lcg_ret

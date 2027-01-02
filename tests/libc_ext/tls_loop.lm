@@ -1,0 +1,39 @@
+// tls_loop PORT CA-FILE COUNT: repeated TLS connections must not leak.
+import * as os from "os";
+unsafe function ptrOf(s: str): ptr { let v = s; return memRead(addrOf(v)) as ptr; }
+function number(s: str): i64 {
+    let n: i64 = 0;
+    for (let i: i64 = 0; i < s.len() as i64; i += 1) { n = n * 10 + s[i] as i64 - 48; }
+    return n;
+}
+function once(port: str, ca: str): bool { unsafe {
+    const hints = calloc(1, 48); const out = calloc(1, 8); memWrite32(hints + 8, 1);
+    if (getaddrinfo(ptrOf("127.0.0.1"), ptrOf(port), hints, out) != 0) { return false; }
+    const ai = memRead(out) as ptr; const fd = socket(2, 1, 0);
+    const c = connect(fd, memRead(ai + 24) as ptr, 16); freeaddrinfo(ai); free(hints); free(out);
+    const ctx = SSL_CTX_new(TLS_client_method()); SSL_CTX_set_verify(ctx, 1, 0);
+    SSL_CTX_load_verify_locations(ctx, ca, 0);
+    const ssl = SSL_new(ctx); SSL_set_fd(ssl, fd); SSL_set1_host(ssl, ptrOf("good.test")); SSL_set_connect_state(ssl);
+    const r = SSL_do_handshake(ssl);
+    SSL_free(ssl); SSL_CTX_free(ctx); close(fd);
+    return c == 0 && r == 1;
+} }
+unsafe function heapInUse(): i64 {
+    // /proc/self/statm, second field: resident pages
+    const b = calloc(1, 256); const fd = openat(-100, ptrOf("/proc/self/statm"), 0, 0); read(fd, b, 255); close(fd);
+    let i: i64 = 0; let n: i64 = 0;
+    while (memRead8(b + i) != 32) { i += 1; }
+    i += 1;
+    while (memRead8(b + i) != 32) { n = n * 10 + memRead8(b + i) as i64 - 48; i += 1; }
+    free(b); return n;
+}
+function main(): i64 { unsafe {
+    const port = os.arg(1) ?? ""; const ca = os.arg(2) ?? ""; const count = number(os.arg(3) ?? "100"); let bad: i64 = 0;
+    for (let i: i64 = 0; i < count; i += 1) { if (!once(port, ca)) { bad += 1; } }
+    const a = heapInUse(); const f1 = socket(2, 1, 0);
+    for (let i: i64 = 0; i < count; i += 1) { if (!once(port, ca)) { bad += 1; } }
+    const b = heapInUse(); close(f1); const f2 = socket(2, 1, 0);
+    println("failed " + bad.toString() + ", pages " + a.toString() + " -> " + b.toString() + ", descriptor " + f1.toString() + " -> " + f2.toString());
+    if (bad != 0 || f1 != f2 || b > a + 64) { return 1; }
+    return 0;
+} }

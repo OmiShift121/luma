@@ -22,9 +22,7 @@ sema_sync_fn_ht:
     push rbx; push r12; push r13; push r14; push r15
     mov r14, qword ptr [rip + g_fn_count]
     mov r15, qword ptr [rip + g_fns]
-    cmp r14, 49152
-    jae .Lsfht_done                         # >75% full: caller falls back to linear
-    # Choose smallest power-of-2 mask with <50% load factor (4 KiB / 32 KiB / 256 KiB)
+    # Choose smallest power-of-2 mask with a load factor of 50% at most (4 KiB / 32 KiB / 256 KiB / 2 MiB)
     mov eax, 1023
     cmp r14, 512
     jbe 10f
@@ -32,6 +30,9 @@ sema_sync_fn_ht:
     cmp r14, 4096
     jbe 10f
     mov eax, 65535
+    cmp r14, 32768
+    jbe 10f
+    mov eax, FN_MAX * 2 - 1
 10: mov rbx, qword ptr [rip + s_fn_ht_built]
     cmp r15, qword ptr [rip + s_fn_ht_base]
     jne .Lsfht_reset
@@ -65,7 +66,7 @@ sema_sync_fn_ht:
     add r12, r15
     mov rdi, qword ptr [r12 + FN_OFF_NAME_PTR]
     mov esi, dword ptr [r12 + FN_OFF_NAME_LEN]
-    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    movzx edx, word ptr [r12 + FN_OFF_MOD]
     call sema_fn_hash
     mov r13d, eax
     lea r9, [rip + s_fn_ht_slots]
@@ -76,8 +77,8 @@ sema_sync_fn_ht:
     dec eax
     shl rax, FN_SHIFT
     add rax, r15
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
-    movzx edx, byte ptr [r12 + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
+    movzx edx, word ptr [r12 + FN_OFF_MOD]
     cmp ecx, edx
     jne .Lsfht_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -120,8 +121,6 @@ sema_find_fn:
     mov r14, qword ptr [rip + g_fn_count]
     cmp r14, 32
     jbe .Lff_linear
-    cmp r14, 49152
-    jae .Lff_linear
     cmp r14, qword ptr [rip + s_fn_ht_built]
     jne 1f
     mov rax, qword ptr [rip + g_fns]
@@ -142,7 +141,7 @@ sema_find_fn:
     push rax
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lff_ht_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -170,7 +169,7 @@ sema_find_fn:
     mov rax, rbx
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne .Lff_next
     mov ecx, dword ptr [rax + FN_OFF_NAME_LEN]
@@ -313,61 +312,37 @@ sema_find_ns_import:
 sema_builtin_module:
     xor edx, edx
     sub eax, MOD_BUILTIN_NET
-    cmp eax, MOD_BUILTIN_TLS - MOD_BUILTIN_NET
+    cmp eax, MOD_BUILTIN_BYTES - MOD_BUILTIN_NET
     ja 1f
     lea rdx, [rip + .Lbi_modules]
-    mov rdx, qword ptr [rdx + rax * 8]
+    movsxd rax, dword ptr [rdx + rax * 4]
+    add rdx, rax
 1:  ret
 
 # sema_tab_builtin_by_name(rdi=ptr, rsi=len, rdx=table) -> eax (BUILTIN_* or 0)
 sema_tab_builtin_by_name:
     push rbx
-    push r12
-    push r13
-    mov r12, rdi
-    mov r13, rsi
     mov rbx, rdx
-.Lsnb_loop:
-    mov rdx, qword ptr [rbx]
-    test rdx, rdx
-    jz .Lsnb_none
-    mov rdi, r12
-    mov rsi, r13
-    call slice_eq_cstr
+1:  movzx eax, word ptr [rbx]
     test eax, eax
-    jnz .Lsnb_hit
-    add rbx, 16
-    jmp .Lsnb_loop
-.Lsnb_hit:
-    mov eax, dword ptr [rbx + 8]
-    jmp .Lsnb_ret
-.Lsnb_none:
-    xor eax, eax
-.Lsnb_ret:
-    pop r13
-    pop r12
-    pop rbx
+    jz 4f
+    movzx ecx, byte ptr [rbx + 2]
+    add rbx, 3
+    cmp rcx, rsi
+    jne 3f
+    xor edx, edx
+2:  cmp rdx, rsi
+    jae 5f
+    mov r8b, byte ptr [rbx + rdx]
+    cmp r8b, byte ptr [rdi + rdx]
+    jne 3f
+    inc rdx
+    jmp 2b
+3:  add rbx, rcx
+    jmp 1b
+5:  add eax, BUILTIN_BASE - 1
+4:  pop rbx
     ret
-
-# sema_net_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_NET_* or 0)
-sema_net_builtin_by_name:
-    lea rdx, [rip + .Lbi_net_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_fs_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_FS_* or 0)
-sema_fs_builtin_by_name:
-    lea rdx, [rip + .Lbi_fs_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_os_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_OS_* or 0)
-sema_os_builtin_by_name:
-    lea rdx, [rip + .Lbi_os_tab]
-    jmp sema_tab_builtin_by_name
-
-# sema_uefi_builtin_by_name(rdi=ptr, rsi=len) -> eax (BUILTIN_UEFI_* or 0)
-sema_uefi_builtin_by_name:
-    lea rdx, [rip + .Lbi_uefi_tab]
-    jmp sema_tab_builtin_by_name
 
 # resolve_imports(): bind every imported name to the exported function or builtin it names
 resolve_imports:
@@ -407,12 +382,12 @@ resolve_imports:
     mov qword ptr [rip + g_cur_mod], rax
     test r13, r13
     js .Lri_missing
-    cmp r13, 0x10000
+    cmp r13, BUILTIN_BASE
     jae .Lri_missing
     mov rax, r13
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     cmp ecx, dword ptr [r12 + IMP_OFF_TARGET]
     jne .Lri_missing                        # imported there, not defined there
     test dword ptr [rax + FN_OFF_FLAGS], FLAG_EXPORT
@@ -533,12 +508,12 @@ resolve_imports:
 # sema_def_tok_of(r13=fn idx found for a clashing name) -> rax: token to show as the earlier
 # definition: the function's name, or the local name of the import it came from
 sema_def_tok_of:
-    cmp r13, 0x10000
+    cmp r13, BUILTIN_BASE
     jae 2f
     mov rax, r13
     shl rax, FN_SHIFT
     add rax, qword ptr [rip + g_fns]
-    movzx ecx, byte ptr [rax + FN_OFF_MOD]
+    movzx ecx, word ptr [rax + FN_OFF_MOD]
     mov edx, dword ptr [rax + FN_OFF_DEF_TOK]
     cmp rcx, qword ptr [rip + g_cur_mod]
     jne 1f
@@ -613,6 +588,8 @@ find_var:
     mov r12, rdi
     mov r13, rsi
     mov rbx, qword ptr [rip + g_var_count]
+    cmp rbx, VAR_HT_MIN
+    ja .Lfv_hash
     dec rbx
 .Lfv_loop:
     cmp rbx, 0
@@ -647,6 +624,103 @@ find_var:
     pop r12
     pop rbx
     ret
+.Lfv_hash:
+    call sema_var_ht_sync
+    mov rdi, r12
+    mov rsi, r13
+    call sema_var_hash
+    lea rcx, [rip + s_var_ht]
+    mov ebx, dword ptr [rcx + rax * 4]
+1:  test ebx, ebx
+    jz .Lfv_none
+    dec ebx
+    mov rax, rbx
+    shl rax, VAR_SHIFT
+    add rax, qword ptr [rip + g_vars]
+    mov ecx, dword ptr [rax + VAR_OFF_NAME_LEN]
+    cmp r13d, ecx
+    jne 2f
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, qword ptr [rax + VAR_OFF_NAME_PTR]
+    push rax
+    call slice_eq
+    mov ecx, eax
+    pop rax
+    test ecx, ecx
+    jnz .Lfv_found
+2:  mov ebx, dword ptr [rax + VAR_OFF_HNEXT]
+    jmp 1b
+
+# sema_var_hash(rdi=ptr, rsi=len) -> eax (slot in s_var_ht)
+sema_var_hash:
+    mov eax, 2166136261
+    xor r8d, r8d
+1:  cmp r8, rsi
+    jae 2f
+    movzx ecx, byte ptr [rdi + r8]
+    xor eax, ecx
+    imul eax, eax, 16777619
+    inc r8
+    jmp 1b
+2:  mov ecx, eax
+    shr ecx, 16
+    xor eax, ecx
+    and eax, VAR_HT_SLOTS - 1
+    ret
+
+# sema_var_ht_sync(): link g_vars[0..g_var_count) into s_var_ht
+sema_var_ht_sync:
+    mov rdi, qword ptr [rip + g_var_count]
+    call sema_var_ht_cut
+    push rbx
+    push r12
+    mov rbx, qword ptr [rip + s_var_ht_n]
+1:  cmp rbx, qword ptr [rip + g_var_count]
+    jae 2f
+    mov r12, rbx
+    shl r12, VAR_SHIFT
+    add r12, qword ptr [rip + g_vars]
+    mov rdi, qword ptr [r12 + VAR_OFF_NAME_PTR]
+    mov esi, dword ptr [r12 + VAR_OFF_NAME_LEN]
+    call sema_var_hash
+    mov dword ptr [r12 + VAR_OFF_HASH], eax
+    lea rcx, [rip + s_var_ht]
+    mov edx, dword ptr [rcx + rax * 4]
+    mov dword ptr [r12 + VAR_OFF_HNEXT], edx
+    inc rbx
+    mov dword ptr [rcx + rax * 4], ebx
+    jmp 1b
+2:  mov qword ptr [rip + s_var_ht_n], rbx
+    pop r12
+    pop rbx
+    ret
+
+# sema_var_ht_cut(rdi=n): unlink g_vars[n..), newest first. A scope ends by lowering
+# g_var_count, so this has to run before one of those entries is used again.
+sema_var_ht_cut:
+    mov rax, qword ptr [rip + s_var_ht_n]
+1:  cmp rax, rdi
+    jbe 2f
+    dec rax
+    mov rcx, rax
+    shl rcx, VAR_SHIFT
+    add rcx, qword ptr [rip + g_vars]
+    mov edx, dword ptr [rcx + VAR_OFF_HNEXT]
+    mov ecx, dword ptr [rcx + VAR_OFF_HASH]
+    lea r8, [rip + s_var_ht]
+    mov dword ptr [r8 + rcx * 4], edx
+    jmp 1b
+2:  cmp qword ptr [rip + s_var_ht_n], rdi
+    jbe 3f
+    mov qword ptr [rip + s_var_ht_n], rdi
+3:  ret
+
+.Lsema_full:
+    call fatal_too_large
+.Lsema_fn_full:
+    lea rsi, [rip + .Le_fn_full]
+    call fatal_error
 
 # add_var(rdi=tok_idx, esi=type_id, edx=flags) -> rax (var_idx)
 add_var:
@@ -656,6 +730,21 @@ add_var:
     mov r12, rdi            # tok_idx
     mov r13d, esi           # type_id
     mov ebx, edx            # flags
+
+    mov rdi, qword ptr [rip + g_var_count]
+    cmp rdi, qword ptr [rip + s_var_ht_n]
+    jae 1f
+    call sema_var_ht_cut
+1:  add rdi, qword ptr [rip + s_var_saved]
+    cmp rdi, VAR_MAX - 1
+    jae .Lsema_full
+    mov rdi, qword ptr [rip + s_fn_var_total]
+    cmp rdi, FN_VAR_MAX - 8
+    jae .Lsema_fn_full
+    add rdi, qword ptr [rip + s_fn_meta_base]
+    add rdi, qword ptr [rip + s_vmeta_saved]
+    cmp rdi, VMETA_MAX - 8
+    jae .Lsema_full
 
     # Allocate stack slot AND monotonic unique per-function var_id
     mov rax, qword ptr [rip + s_cur_stack_off]
@@ -753,6 +842,8 @@ sema_alloc_temp_var:
     push r12
     mov r12d, edi
     mov rbx, qword ptr [rip + s_fn_var_total]
+    cmp rbx, FN_VAR_MAX - 8
+    jae .Lsema_fn_full
     inc qword ptr [rip + s_fn_var_total]
     sub qword ptr [rip + s_cur_stack_off], 8
     mov r8, qword ptr [rip + g_var_meta]
@@ -829,10 +920,7 @@ process_directive:
     lea rdx, [rip + .Le_ver_title]
     lea rcx, [rip + .Le_ver_cause]
     lea r8, [rip + .Le_ver_help]
-    xor r9d, r9d
-    push 0
-    call diag_report_tok
-    add rsp, 8
+    call diag_report
     jmp .Lpd_done
 
 .Lpd_chk_target2:

@@ -728,7 +728,7 @@ lsp_emit_location:
     cmp rbx, qword ptr [rip + g_fn_count]
     jae .Lds_structs
     mov rax, rbx; shl rax, FN_SHIFT; add rax, qword ptr [rip + g_fns]
-    cmp byte ptr [rax + FN_OFF_MOD], 0; jne .Lds_fn_next
+    cmp word ptr [rax + FN_OFF_MOD], 0; jne .Lds_fn_next
     mov rdi, qword ptr [rax + FN_OFF_NAME_PTR]
     mov esi, dword ptr [rax + FN_OFF_NAME_LEN]
     call lsp_is_internal_name
@@ -749,7 +749,7 @@ lsp_emit_location:
     cmp rbx, qword ptr [rip + g_struct_count]
     jae .Lds_enums
     mov rax, rbx; shl rax, STRUCT_SHIFT; lea rcx, [rip + g_structs]; add rax, rcx
-    mov edx, dword ptr [rax + STRUCT_OFF_FLAGS]; shr edx, 16; and edx, 0xFF
+    mov edx, dword ptr [rax + STRUCT_OFF_FLAGS]; shr edx, 16
     test edx, edx; jnz .Lds_st_next
     mov rdi, qword ptr [rax + STRUCT_OFF_NAME_PTR]
     mov esi, dword ptr [rax + STRUCT_OFF_NAME_LEN]
@@ -851,8 +851,8 @@ lsp_emit_location:
     inc rbx
     cmp dword ptr [rax + FN_OFF_NPARAMS], 0; je .Lcmp_sm_loop
     cmp byte ptr [rax + FN_OFF_PTYPES], r14b; jne .Lcmp_sm_loop
-    mov dl, byte ptr [r13 + STRUCT_OFF_FLAGS + 2]
-    cmp byte ptr [rax + FN_OFF_MOD], dl; jne .Lcmp_sm_loop
+    movzx edx, word ptr [r13 + STRUCT_OFF_FLAGS + 2]
+    cmp word ptr [rax + FN_OFF_MOD], dx; jne .Lcmp_sm_loop
     mov ecx, dword ptr [r13 + STRUCT_OFF_NAME_LEN]
     mov edx, dword ptr [rax + FN_OFF_NAME_LEN]
     sub edx, ecx; jbe .Lcmp_sm_loop
@@ -868,15 +868,16 @@ lsp_emit_location:
 
 .Lcmp_namespace:
     mov rbx, rdx
-.Lcmp_ns_next:
-    mov rdi, qword ptr [rbx]
-    test rdi, rdi; jz .Lcmp_done
-    push rdi; call cstr_len; mov rsi, rax; pop rdi
+.Lcmp_ns_next:                              # BUILTIN_NAME entries: id, length, name
+    cmp word ptr [rbx], 0; je .Lcmp_done
+    movzx esi, byte ptr [rbx + 2]
+    lea rdi, [rbx + 3]
+    lea rbx, [rdi + rsi]
     mov edx, 3                              # CompletionItemKind.Function
     lea rcx, [rip + .Ld_fn]
     call lsp_emit_comp_item
     inc r15d
-    add rbx, 16; jmp .Lcmp_ns_next
+    jmp .Lcmp_ns_next
 
 .Lcmp_owned:
     # Each owned collection table points past its mutating methods.

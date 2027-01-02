@@ -1,0 +1,6 @@
+import { serve, text } from "http";
+
+@test
+function test_invalid_port() {
+    assert(serve(0, (req) => text(req.path)) == 2);
+}

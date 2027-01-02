@@ -78,10 +78,20 @@ g_vmeta_count:  .quad 0
 
 .global g_err_count
 g_err_count:    .quad 0
+.global g_limit_msg
+g_limit_msg:    .quad 0     # a table is full: the next error says so instead of its own title
+.global g_parse_floor
+g_parse_floor:  .quad 0     # the parser stops when the stack pointer gets below this
+.global g_block_floor
+g_block_floor:  .quad 0     # the same where a statement starts
 .global g_target
 g_target:       .quad 0
 .global g_single_core
 g_single_core:  .quad 0
+.global g_libc_used
+g_libc_used:    .quad 0      # the program calls a C library builtin
+.global g_libc_ssl
+g_libc_ssl:     .quad 0      # one of them needs OpenSSL
 .global g_cpu_count
 g_cpu_count:    .quad 0
 .global g_release
@@ -402,7 +412,7 @@ result_intern:
 4:  lea eax, [ebx + TY_RES_BASE]
     jmp 9f
 2:  cmp rbx, RES_MAX
-    jae 8f
+    jae 7f
     inc qword ptr [rip + g_result_count]
     mov edi, r12d
     call ty_agg_size
@@ -427,7 +437,9 @@ result_intern:
     mov dword ptr [rcx + rax + RES_OFF_SIZE], edx
     lea eax, [ebx + TY_RES_BASE]
     jmp 9f
-8:  mov eax, -1
+7:  lea rax, [rip + .Lar_res_full]
+    mov qword ptr [rip + g_limit_msg], rax
+    mov eax, -1
 9:  pop r13
     pop r12
     pop rbx
@@ -463,8 +475,11 @@ fntype_intern:
 4:  lea eax, [ebx + TY_FN_BASE]
     jmp 9f
 2:  cmp rbx, FNTYPE_MAX
-    jae 8f
-    inc qword ptr [rip + g_fntype_count]
+    jb 7f
+    lea rax, [rip + .Lar_fnty_full]
+    mov qword ptr [rip + g_limit_msg], rax
+    jmp 8f
+7:  inc qword ptr [rip + g_fntype_count]
     mov rax, rbx
     shl rax, FNTYPE_SHIFT
     lea rcx, [rip + g_fntypes]
@@ -755,6 +770,8 @@ node_alloc:
     mov rax, qword ptr [rip + g_node_count]
     mov rcx, rax
     inc rcx
+    cmp rcx, NODE_MAX
+    ja .Lna_full
     mov qword ptr [rip + g_node_count], rcx
 
     mov rdx, rax
@@ -779,6 +796,26 @@ node_alloc:
     mov dword ptr [rdx + NODE_OFF_SYM], -1
     ret
 
+.Lna_full:
+    jmp fatal_too_large
+
+# fatal_too_large(): a table with a fixed size is full. There is no way to go on.
+.global fatal_too_large
+fatal_too_large:
+    mov edi, TEXT_ERR_TOO_LARGE
+    call text_get
+    mov rsi, rax
+# fatal_error(rsi=message)
+.global fatal_error
+fatal_error:
+    mov edi, STDERR_FD
+    call write_cstr
+    mov edi, 1
+    call sys_exit
+.Lar_res_full:  .asciz "too many different Result types (the limit is 32)"
+.Lar_fnty_full: .asciz "too many different function types (the limit is 30)"
+.p2align 4
+
 # str_pool_alloc(rdi=len) -> rax (ptr into g_str_pool)
 .global str_pool_alloc
 str_pool_alloc:
@@ -791,11 +828,16 @@ str_pool_alloc:
     ret
 
 # patch_add(edi=code_off, esi=kind, edx=target_idx, ecx=extra)
+.global patch_add_plain
+patch_add_plain:                            # extra = 0
+    xor ecx, ecx
 .global patch_add
 patch_add:
     mov rax, qword ptr [rip + g_patch_count]
     mov r8, rax
     inc r8
+    cmp r8, PATCH_MAX
+    ja .Lna_full
     mov qword ptr [rip + g_patch_count], r8
 
     shl rax, PATCH_SHIFT
@@ -806,63 +848,320 @@ patch_add:
     mov dword ptr [rax + PATCH_OFF_EXTRA], ecx
     ret
 
-# emit_lz_code(rdi=src, esi=src_len): decode LZSS blob directly into g_code_buf + g_code_len
-# Format: tag < 128 => (tag+1) literal bytes; tag >= 128 => match dist=((tag&15)<<8)|lo,
-# len=((tag>>4)&7)+3 or next_byte+10 when ((tag>>4)&7)==7.
+.if HOST_ARM64 == 0
+# switch_REG(rcx=table, the caller's rcx on the stack), see SWITCH_SMALL in defs.inc: change the
+# return address if a case fits.
+.macro SWITCH_ROUTINE name, source, base
+.global \name
+\name:
+    push rax
+    push rdx
+    mov edx, \source
+    sub edx, \base
+    jmp switch_find
+.endm
+SWITCH_ROUTINE switch_eax, eax, 0
+SWITCH_ROUTINE switch_ebx, ebx, 0
+SWITCH_ROUTINE switch_builtin_ebx, ebx, (BUILTIN_PRINT & ~0xFFF)
+SWITCH_ROUTINE switch_builtin_ecx, "dword ptr [rsp + 24]", (BUILTIN_PRINT & ~0xFFF)
+SWITCH_ROUTINE switch_builtin_edx, edx, (BUILTIN_PRINT & ~0xFFF)
+switch_find:
+    cmp edx, 0xFFF
+    ja 2f
+    shl edx, 20
+1:  mov eax, dword ptr [rcx]
+    add rcx, 4
+    test eax, eax
+    jz 2f
+    sub eax, edx
+    cmp eax, 0x100000
+    jae 1b
+    sub rax, 0x80000
+    add qword ptr [rsp + 16], rax
+2:  pop rdx
+    pop rax
+    mov rcx, qword ptr [rsp + 8]
+    ret 8
+.endif
+
+# text_err(edi=TEXT_*): print a text to stderr
+.global text_err
+text_err:
+    call text_get
+    mov rsi, rax
+    mov edi, STDERR_FD
+    jmp write_cstr
+
+# text_get(edi=TEXT_*) -> rax=a text of compiler/texts, with a 0 at the end
+.global text_get
+text_get:
+    push rbx
+    mov ebx, edi
+    lea rsi, [rip + text_buf]
+    cmp byte ptr [rsi], 0
+    jne 1f
+    lea rdi, [rip + text_blob]
+    call lz_unpack
+1:  lea rax, [rip + text_buf]
+2:  dec ebx
+    js 4f
+3:  inc rax
+    cmp byte ptr [rax - 1], 0
+    jne 3b
+    jmp 2b
+4:  pop rbx
+    ret
+
+SEC_RODATA
+text_blob:
+.include "compiler/common/texts.lz.inc"
+SEC_BSS
+text_buf:       .zero TEXT_BYTES
+SEC_TEXT
+
+# emit_words(rdi=32-bit words, 0 at the end): append them to the code. See WORDS in defs.inc.
+.global emit_words
+emit_words:
+    mov rcx, qword ptr [rip + g_code_buf]
+    add rcx, qword ptr [rip + g_code_len]
+1:  mov eax, dword ptr [rdi]
+    add rdi, 4
+    test eax, eax
+    jz 2f
+    mov dword ptr [rcx], eax
+    add rcx, 4
+    jmp 1b
+2:  sub rcx, qword ptr [rip + g_code_buf]
+    mov qword ptr [rip + g_code_len], rcx
+    ret
+
+# emit_word(edi): append 4 bytes
+.global emit_word
+emit_word:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov dword ptr [rcx + rax], edi
+    add rax, 4
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
+# emit_word_pair(rdi): append 8 bytes
+.global emit_word_pair
+emit_word_pair:
+    mov rax, qword ptr [rip + g_code_len]
+    mov rcx, qword ptr [rip + g_code_buf]
+    mov qword ptr [rcx + rax], rdi
+    add rax, 8
+    mov qword ptr [rip + g_code_len], rax
+    ret
+
+# emit_lz_code(rdi=src): decode a blob packed by tools/huff_lz.py, where the format is
+# described, into g_code_buf + g_code_len.
+# r8 = next input, rbx = unread bits from the top, ebp = how many, r12 = bytes written,
+# r13 = their start, r14 = the size, r15d = 3 for ARM64 code and 0 for x86-64,
+# r11d = last distance
+.equ LZ_SYMBOLS, 280
+.equ LZ_SLOTS,   36
+.equ LZ_REPEAT,  34
+.equ LZ_BITS,    12                         # longest code; each table has 2^12 entries
+
+SEC_BSS
+.p2align 3
+lz_lengths:     .zero LZ_SYMBOLS + 280
+lz_tables:      .zero 5 << (LZ_BITS + 1)    # symbol * 16 + code length; the last one: distances
+
+SEC_TEXT
+.macro LZ_REFILL
+    mov rax, qword ptr [r8]
+    bswap rax
+    mov ecx, ebp
+    shr rax, cl
+    or rbx, rax
+    mov eax, 63
+    sub eax, ebp
+    shr eax, 3
+    add r8, rax
+    or ebp, 56
+.endm
+# Drop the ecx bits at the top
+.macro LZ_DROP
+    shl rbx, cl
+    sub ebp, ecx
+.endm
+
 .global emit_lz_code
 emit_lz_code:
+    mov rsi, qword ptr [rip + g_code_buf]
+    add rsi, qword ptr [rip + g_code_len]
+    mov eax, dword ptr [rdi]
+    and eax, 0x7FFFFFFF
+    add qword ptr [rip + g_code_len], rax
+# lz_unpack(rdi=src, rsi=destination)
+lz_unpack:
     push rbx
-    mov r8, rdi
-    mov eax, esi
-    lea r9, [rdi + rax]
-    mov r10, qword ptr [rip + g_code_buf]
-    mov r11, qword ptr [rip + g_code_len]
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r14d, dword ptr [rdi]
+    lea r8, [rdi + 4]
+    xor ebx, ebx
+    xor ebp, ebp
+    mov r15d, r14d
+    sar r15d, 31
+    and r15d, 3
+    and r14d, 0x7FFFFFFF
+    mov r13, rsi
+
+    lea r12, [rip + lz_tables]
+    lea r11d, [r15 + 1]                     # tables of LZ_SYMBOLS
+1:  mov r10d, LZ_SYMBOLS
+    call lz_read_table
+    add r12, 2 << LZ_BITS
+    dec r11d
+    jnz 1b
+    lea r12, [rip + lz_tables + (4 * 2 << LZ_BITS)]
+    mov r10d, LZ_SLOTS
+    call lz_read_table
+
+    lea r9, [rip + lz_tables]
+    xor r12d, r12d
 .Lelz_loop:
-    cmp r8, r9
+    cmp r12, r14
     jae .Lelz_done
-    movzx eax, byte ptr [r8]
-    inc r8
-    cmp eax, 128
+    LZ_REFILL
+    mov ecx, r12d
+    and ecx, r15d
+    shl ecx, LZ_BITS
+    mov rax, rbx
+    shr rax, 64 - LZ_BITS
+    add eax, ecx
+    movzx eax, word ptr [r9 + rax * 2]
+    mov ecx, eax
+    and ecx, 15
+    LZ_DROP
+    shr eax, 4
+    cmp eax, 256
     jae .Lelz_match
-    lea ecx, [eax + 1]
-.Lelz_lit:
-    movzx edx, byte ptr [r8]
-    inc r8
-    mov byte ptr [r10 + r11], dl
-    inc r11
-    dec ecx
-    jnz .Lelz_lit
+    mov byte ptr [r13 + r12], al
+    inc r12
     jmp .Lelz_loop
 .Lelz_match:
+    sub eax, 256
+    call lz_number
+    mov ecx, r15d
+    and ecx, 1
+    lea r10d, [rax + rcx + 2]               # length; ARM64 code starts at 3
+    mov rax, rbx
+    shr rax, 64 - LZ_BITS
+    movzx eax, word ptr [r9 + rax * 2 + (4 * 2 << LZ_BITS)]
     mov ecx, eax
-    shr ecx, 4
-    and ecx, 7
-    and eax, 15
-    shl eax, 8
-    movzx edx, byte ptr [r8]
-    inc r8
-    or eax, edx
-    cmp ecx, 7
-    jne .Lelz_mshort
-    movzx ecx, byte ptr [r8]
-    inc r8
-    add ecx, 10
-    jmp .Lelz_mcopy
-.Lelz_mshort:
-    add ecx, 3
-.Lelz_mcopy:
-    mov rbx, r11
-    sub rbx, rax
-    add rbx, r10
-.Lelz_mcl:
-    movzx edx, byte ptr [rbx]
-    inc rbx
-    mov byte ptr [r10 + r11], dl
-    inc r11
-    dec ecx
-    jnz .Lelz_mcl
+    and ecx, 15
+    LZ_DROP
+    shr eax, 4
+    cmp eax, LZ_REPEAT
+    je 1f
+    call lz_number
+    lea r11d, [rax + 1]
+    test r15d, r15d
+    jz 1f
+    shl r11d, 2
+1:  lea rdi, [r13 + r12]
+    mov rsi, rdi
+    sub rsi, r11
+    add r12, r10
+2:  movzx eax, byte ptr [rsi]
+    inc rsi
+    mov byte ptr [rdi], al
+    inc rdi
+    dec r10d
+    jnz 2b
     jmp .Lelz_loop
 .Lelz_done:
-    mov qword ptr [rip + g_code_len], r11
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
+    ret
+
+# eax = slot -> eax = number. Clobbers rcx, rdx.
+lz_number:
+    cmp eax, 4
+    jb 1f
+    mov edx, eax
+    and edx, 1
+    or edx, 2
+    shr eax, 1
+    lea ecx, [rax - 1]                      # bits that follow
+    shl edx, cl
+    mov rax, rbx
+    LZ_DROP
+    neg ecx                                 # the shift counts modulo 64
+    shr rax, cl
+    add eax, edx
+1:  ret
+
+# Code lengths of r10d symbols -> table at r12. Clobbers rax, rcx, rdx, rdi, rsi, r9.
+lz_read_table:
+    lea rsi, [rip + lz_lengths]
+    xor r9d, r9d                            # symbols read
+1:  LZ_REFILL
+    mov rdx, rbx
+    shr rdx, 60
+    mov ecx, 4
+    LZ_DROP
+    mov edi, 1
+    cmp edx, 13
+    jb 3f
+    mov rdi, rbx
+    cmp edx, 15
+    je 2f
+    shr rdi, 60
+    LZ_DROP
+    add edi, 2
+    cmp edx, 14
+    mov edx, 0
+    jne 3f
+    movzx edx, byte ptr [rsi + r9 - 1]
+    jmp 3f
+2:  shr rdi, 56
+    mov ecx, 8
+    LZ_DROP
+    add edi, 18
+    xor edx, edx
+3:  mov byte ptr [rsi + r9], dl
+    inc r9d
+    dec edi
+    jnz 3b
+    cmp r9d, r10d
+    jb 1b
+
+    # A code of n bits has 2^(12 - n) entries. Shorter codes come first, then lower symbols.
+    mov rdi, r12
+    mov edx, 1                              # n
+4:  xor r9d, r9d
+5:  movzx eax, byte ptr [rsi + r9]
+    cmp eax, edx
+    jne 7f
+    mov ecx, LZ_BITS
+    sub ecx, edx
+    mov eax, 1
+    shl eax, cl
+    mov ecx, eax
+    mov eax, r9d
+    shl eax, 4
+    or eax, edx
+6:  mov word ptr [rdi], ax
+    add rdi, 2
+    dec ecx
+    jnz 6b
+7:  inc r9d
+    cmp r9d, r10d
+    jb 5b
+    inc edx
+    cmp edx, LZ_BITS
+    jbe 4b
     ret

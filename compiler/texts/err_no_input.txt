@@ -1,0 +1,2 @@
+error: no input file provided and no 'luma.toml' found in current directory
+  help / what you can do: pass a .lm file ('luma file.lm') or run inside a project created with 'luma new <name>'

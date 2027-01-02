@@ -56,6 +56,11 @@ multicore_detect:
     ret
 
 // sys_write(x1=fd, x2=buf, x3=len) -> x0 (direct XNU write_nocancel #397)
+// Every Apple chip has the SHA-2 instructions.
+.global sys_sha256_blocks
+sys_sha256_blocks:
+.include "compiler/common/sha256_arm64.inc"
+
 .global sys_write
 sys_write:
     mov x0, x1
@@ -353,6 +358,20 @@ write_entire_file:
     mov x20, x2                       // buf
     mov x21, x3                       // len
 
+    // macOS keeps the signature of an executable that has run. New contents
+    // in the same file would be killed at launch, so start a new file.
+    mov w9, #0111
+    tst w4, w9
+    b.eq 1f
+    stp x30, x4, [x28, #-16]!
+    mov x19, x1
+    bl sys_replace_mode               // ordinary file with a single name?
+    tbnz w0, #31, 2f
+    mov x1, x19
+    bl sys_unlink
+2:  mov x1, x19
+    ldp x30, x4, [x28], #16
+1:
     mov x0, x1
     movz x1, #DARWIN_O_WCT
     mov x2, x4                        // mode

@@ -1,0 +1,25 @@
+Luma is a small, memory-safe systems language with a compiler written in x86_64 assembly.
+
+Usage:
+    luma <file.lm> [flags] [--] [args...]   run a file directly
+    luma <command> [arguments]
+
+Commands:
+    new        create a new project
+    install    add a library or restore project dependencies
+    build      compile a project or file
+    package    archive a release executable (Linux x86-64 host)
+    run        compile and run a project or file
+    check      check types and memory safety only
+    test       discover and run @test / test_* functions
+    fmt        format Luma source files
+    lsp        start the built-in Language Server Protocol (stdio) server
+    targets    list supported build targets with 'luma targets list'
+    version    print the Luma version
+    help       show help for a command
+
+Options:
+    -h, --help       print help
+    -V, --version    print version info (-vV for more detail)
+
+Run 'luma help <command>' for more information on a command.
