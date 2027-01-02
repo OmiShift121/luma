@@ -56,4 +56,28 @@ function main() {
     println(json.countMatches(ndjson, "level", "ERROR"));
     println(json.countMatches(ndjson, "code", "500"));
     println(json.countMatches(ndjson, "level", "DEBUG"));
+
+    // Escaped keys and values use the same UTF-16 decoding rules.
+    const escaped = "{\"\\uD83D\\uDE80\":\"\\ud83d\\ude80\",\"other\":\"\\ud800\\u0041\\udc00\",\"nul\":\"left\\u0000right\"}";
+    println(json.validate(escaped));
+    println(json.getStr(escaped, "🚀") ?? "NONE");
+    println(json.getPath(escaped, "🚀") ?? "NONE");
+    println(json.getStr(escaped, "other") ?? "NONE");
+    println(json.getStr(escaped, "nul") ?? "NONE");
+    println(json.getStr("{\"k\":\"\\u00g1\"}", "k") ?? "NONE");
+    println(json.validate("{\"\xed\xa0\x80\":1}"));
+    println(json.validate("\"\xf4\x90\x80\x80\""));
+
+    // Empty paths select just the root value, excluding trailing whitespace.
+    println(json.getPath("\"hi\"\n", "") ?? "NONE");
+    println(json.getPath("42\n", "") ?? "NONE");
+    println(json.getInt("{\"k\":9223372036854775808}", "k") ?? -1);
+    println(json.getPath("[1,2]", "18446744073709551616") ?? "NONE");
+
+    const records = "{\"\":\n\"on\"}\n{\"my\\\"state\":\"on\"}\n";
+    println(json.countMatches(records, "", "on"));
+    println(json.countMatches(records, "state", "on"));
+    println(json.countMatches("{\"state\":\n", "state", ""));
+    const text = "abcdefghijklmn\nabcdefghijklmn\n🚀";
+    println((json.getStr("{\"k\":" + json.stringifyStr(text) + "}", "k") ?? "") == text);
 }

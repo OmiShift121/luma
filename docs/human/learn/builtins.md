@@ -36,6 +36,16 @@ first job's ID as text. Typed lookups such as `getInt` return an optional
 value. Here `?? 0` treats a missing retry count and one of the wrong type
 the same way. Use that default only if both cases mean zero in your app.
 
+JSON getters require a document that `json.validate` accepts. Validate
+untrusted input first: a lookup can skip malformed parts of a document.
+`json.minify` removes whitespace outside strings without checking the
+input. For example, it turns the invalid document `1 2` into `12`.
+
+`getStr` and `getPath` decode a UTF-16 surrogate pair such as
+`\ud83d\ude80` as one character (🚀). They replace each unpaired surrogate
+and `\u0000` with U+FFFD (�), preserving the rest of the string. Use
+`getRaw` to keep the original escapes.
+
 The [JSON examples](../../../tests/run/json_full.lm) also cover
 `getFloat`, `getBool`, `getRaw`, `arrayGet`, string quoting with
 `stringifyStr` and counting matches in newline-delimited JSON.
