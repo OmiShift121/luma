@@ -1,0 +1,68 @@
+// Regression test for #237: `return self(...) + rhs` must preserve operand
+// order and side-effect evaluation order across types and arities.
+
+function binary(n: i64): str {
+    if (n < 2) {
+        return n.toString();
+    }
+    return binary(n / 2) + (n % 2).toString();
+}
+
+function show(n: i64): i64 {
+    println(n);
+    return n;
+}
+
+function wide(n: u64): u64 {
+    if (n == 0) {
+        return 0;
+    }
+    return wide(n - 1) + (show(n as i64) as u64);
+}
+
+function small(n: i32): i32 {
+    if (n == 0) {
+        return 0;
+    }
+    return small(n - 1) + (show(n as i64) as i32);
+}
+
+function five(n: i64, a: i64, b: i64, c: i64, d: i64): i64 {
+    if (n == 0) {
+        return a + b + c + d;
+    }
+    return five(n - 1, a, b, c, d) + show(n);
+}
+
+function single_effect(n: i64): i64 {
+    if (n == 0) {
+        return 0;
+    }
+    return single_effect(n - 1) + show(n);
+}
+
+function mark(n: i64, xs: i64[]): i64 {
+    if (n == 0) {
+        xs[0] = 40;
+        return 2;
+    }
+    return mark(n - 1, xs) + xs[0];
+}
+
+function sum_pure(n: i64): i64 {
+    if (n <= 0) {
+        return 0;
+    }
+    return sum_pure(n - 1) + n;
+}
+
+function main() {
+    println(binary(20));
+    println(wide(2));
+    println(small(2));
+    println(five(2, 1, 1, 1, 1));
+    println(single_effect(2));
+    let xs = [0];
+    println(mark(1, xs));
+    println(sum_pure(100));
+}
